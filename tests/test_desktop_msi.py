@@ -186,3 +186,20 @@ def test_the_next_version_for_the_check_is_a_newer_one(version, after):
     assert desktop_msi.following(version) == after
     old, new = ([int(n) for n in app_version.msi_version(v).split(".")] for v in (version, after))
     assert new > old
+
+
+def test_a_failed_step_shows_why_from_the_installers_log(tmp_path):
+    import desktop_msi  # noqa: PLC0415
+
+    log = tmp_path / "msi-01.log"
+    lines = [
+        "Rushes: still held: D:\\Programs\\Rushes\\rushes-uv.exe",
+        *["a step"] * 90,
+        "Property(S): Date = today",
+        "the last line",
+    ]
+    log.write_text("\n".join(lines), encoding="utf-16")
+    said = desktop_msi.end_of_log(log)
+    assert "still held" in said and said.endswith("the last line")
+    assert "Property(" not in said and len(said.splitlines()) == 41
+    assert "no log" in desktop_msi.end_of_log(tmp_path / "none.log")

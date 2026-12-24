@@ -10,6 +10,7 @@
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, NewSharingPair, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import Readiness from '../components/Readiness.svelte';
+  import { stepName } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
@@ -406,7 +407,7 @@
           {#if jobs.length}
             <ol class="jobs">
               {#each jobs as j, i (i)}
-                <li><span class="what">{j.what}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
+                <li><span class="what">{stepName(j.what)}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
               {/each}
             </ol>
           {:else}<p class="note">No recent jobs recorded for this device.</p>{/if}
@@ -618,7 +619,7 @@
   .computer form { width: 100%; }
   .computer input { flex: 1 1 12rem; min-width: 0; }
   .said { overflow-wrap: anywhere; }
-  .drow { position: relative; height: 56px; border-radius: var(--r-sm); }
+  .drow { position: relative; min-height: 56px; border-radius: var(--r-sm); }
   .drow + .drow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }
   .drow:hover, .drow.on { background: var(--c-hover); }
   .drow:hover::before, .drow.on::before, .drow:hover + .drow::before, .drow.on + .drow::before { border-color: transparent; }
@@ -627,19 +628,21 @@
   .pick::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-sm); }
   .pick:focus-visible { outline: none; }
   .pick:focus-visible::after { outline: 2px solid var(--c-accent); outline-offset: -2px; }
-  .name { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-  .kind { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .name { font-weight: 550; overflow-wrap: anywhere; }
+  .kind { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .meter { display: grid; gap: var(--s-2); min-width: 0; }
-  .meter .num, .temp { overflow: hidden; height: var(--lh-sm); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
+  .meter .num, .temp { min-height: var(--lh-sm); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .meter .none, .temp { color: var(--c-muted); }
   .bar { height: 2px; border-radius: 0; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-muted); transition: width var(--m-fast) linear; }
   .state { display: grid; min-width: 0; }
-  .state .now, .state .warn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .state .now, .state .warn { overflow-wrap: anywhere; }
   .now { color: var(--c-muted); }
   .now.busy, .facts .busy { color: var(--c-text); }
   .now.danger, .facts .danger { color: var(--c-danger); }
   .state .warn { position: relative; z-index: 1; color: var(--c-warning); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  /* on a lit row the amber alone is under 4.5 : 1 in the light theme */
+  .drow:hover .warn, .drow.on .warn { color: light-dark(color-mix(in srgb, var(--c-warning) 85%, var(--c-text)), var(--c-warning)); }
   .switch { position: relative; z-index: 1; }
   .noswitch { width: 28px; }
   .said { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-top: var(--s-4); padding: 0 var(--s-5); color: var(--c-success); }
@@ -703,10 +706,11 @@
   .more[open] summary::after { content: '▴'; }
   .more summary:hover { color: var(--c-text); }
   .opt { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); min-height: var(--h-md); }
-  .jobs { list-style: none; margin: 0; padding: 0; }
+  .jobs { container-type: inline-size; list-style: none; margin: 0; padding: 0; }
   .jobs li { display: grid; grid-template-columns: 1fr auto; column-gap: var(--s-4); align-items: baseline; min-height: var(--h-touch); padding: var(--s-2) 0; }
   .jobs li + li { border-top: 1px solid var(--c-line); }
   .jobs .where { grid-area: 2 / 1; overflow: hidden; font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  @container (max-width: 16em) { .jobs .where { overflow-wrap: anywhere; white-space: normal; } }
   .jobs .num { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: var(--fs-sm); }
 
   /* a narrow window: the inspector goes under the rows, and a row keeps its name, its state and its switch */
@@ -740,7 +744,7 @@
     .srow > .btn { min-height: var(--h-touch); }
   }
   @media (pointer: coarse) {
-    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; height: 64px; }
+    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; min-height: 64px; }
     .cols, .meter, .temp { display: none; }
     .noswitch { width: 44px; }
     .opt { min-height: var(--h-touch); }

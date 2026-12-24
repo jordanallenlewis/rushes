@@ -19,6 +19,7 @@
   import DecisionItem from '../components/DecisionItem.svelte';
   import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
+  import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
   import StyleOffer from '../components/StyleOffer.svelte';
@@ -96,6 +97,11 @@
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
   let arrange = $state(false);
   let editCuts = $state(false);
+  // a phone keeps the picture and the first decision in view: the tools, the zoom, the versions of the picture, the
+  // note and the look are behind one button. A tool that is switched on (by a key, the palette) opens them.
+  let toolsOpen = $state(false);
+  const toolOn = $derived(arrange || editCuts || source === 'ba');
+  $effect(() => { if (toolOn) toolsOpen = true; });
   let saving = $state(false);
   let skimming = $state(false);
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
@@ -195,7 +201,7 @@
         { id: 'review.undo', title: 'Undo a decision edit', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndo, run: () => s.undo() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedo, run: () => s.redo() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -344,7 +350,7 @@
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
   const applyTitle = $derived(
     !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
-      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${rerunFrom}`
+      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${stepInSentence(rerunFrom)}`
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
@@ -365,7 +371,7 @@
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
         await app.client.run(s.take, { profile: s.profile });
-        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${r.rerun_from}` : 'Feedback applied: running the project again');
+        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
@@ -711,6 +717,28 @@
   <DecisionItem {s} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
+{#snippet tools()}
+  <div class="seg tools" role="group" aria-label="Tools">
+    <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
+    <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
+    <button class="skim" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
+  </div>
+  <div class="sp"></div>
+  <div class="zoom" role="group" aria-label="Picture zoom">
+    <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
+    <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
+    <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
+  </div>
+  {#if source === 'ba'}
+    <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
+  {/if}
+  <div class="seg" role="tablist" aria-label="Picture">
+    <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
+    <button role="tab" aria-selected={source === 'master'} onclick={() => (source = 'master')}>Master</button>
+    <button role="tab" aria-selected={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
+  </div>
+{/snippet}
+
 <div class="review">
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
   {#if !pack && packError}
@@ -832,28 +860,13 @@
         </div>
 
         <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
-          <div class="seg tools" role="group" aria-label="Tools">
-            <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
-            <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
-            <button class="skim" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
-          </div>
-          <div class="sp"></div>
-          <div class="zoom" role="group" aria-label="Picture zoom">
-            <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
-            <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
-            <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
-          </div>
-          {#if source === 'ba'}
-            <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
-          {/if}
-          <div class="seg" role="tablist" aria-label="Picture">
-            <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
-            <button role="tab" aria-selected={source === 'master'} onclick={() => (source = 'master')}>Master</button>
-            <button role="tab" aria-selected={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
-          </div>
+          {#if shell.phone}
+            <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
+            <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools()}</div>
+          {:else}{@render tools()}{/if}
         </Transport>
 
-        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
@@ -969,9 +982,16 @@
     .stagewrap { flex: none; container-type: normal; }
     .stage { width: 100%; }
   }
+  @media (min-width: 860px) and (max-width: 1099px) {
+    /* a small window: the decisions stay beside the picture, as tall as the picture and its bars; the timelines follow */
+    .top { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+    .top > :global(.dl) { order: 0; height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
+  }
   @media (max-width: 600px) {
     .sp { display: none; }
-    .zoom { margin-left: auto; }
     .skim { display: none; }
+    .open-tools { margin-left: auto; }
+    .toolbox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); flex: 1 0 100%; padding: 0 var(--s-2) var(--s-2); }
+    .toolbox[hidden] { display: none; }
   }
 </style>

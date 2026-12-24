@@ -16,6 +16,7 @@
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
   import SaveProfile from '../components/SaveProfile.svelte';
+  import Select from '../components/Select.svelte';
   import StylePanel from '../components/StylePanel.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
@@ -319,6 +320,15 @@
 </Toolbar>
 <div class="profiles">
   {#if rows && current}
+    <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
+    <div class="picker">
+      <label for="pf-pick">Profile</label>
+      <Select id="pf-pick" value={current.id} onchange={(e) => select((e.currentTarget as HTMLSelectElement).value)}>
+        <optgroup label="Built in">{#each entries.built as e (e.id)}<option value={e.id}>{e.label}</option>{/each}</optgroup>
+        {#if entries.own.length}<optgroup label="Yours">{#each entries.own as e (e.id)}<option value={e.id}>{e.label}{changed(e) ? ` (${e.kind === 'draft' ? 'not saved' : 'changed'})` : ''}</option>{/each}</optgroup>{/if}
+      </Select>
+      {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in profile to make it yours.</p>{/if}
+    </div>
     <nav class="plist" bind:this={list} aria-label="Profiles">
       <h2 class="label" id="pl-built">Built in</h2>
       <ul aria-labelledby="pl-built">{#each entries.built as e (e.id)}{@render pick(e)}{/each}</ul>
@@ -334,6 +344,7 @@
           <h1>{current.label}</h1>
           <p class="about">{current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : current.about || (current.kind === 'own' ? 'Your profile' : '')}</p>
         </div>
+        {#if current.kind !== 'draft'}<p class="cli" data-testid="profile-cli" title="--profile {current.id}">On the command line <code class="mono">{current.id}</code></p>{/if}
         {#if tabs.length > 1}
           <div class="seg" role="tablist" aria-label="What the pane shows">
             {#each tabs as t (t)}<button role="tab" id="pf-tab-{t}" aria-selected={shownTab === t} aria-controls="pf-stage" tabindex={shownTab === t ? 0 : -1} onclick={() => (tab = t)}
@@ -427,15 +438,18 @@
 
 <style>
   .profiles { flex: 1; min-height: 0; display: flex; }
+  .picker { display: none; }
+  .cli { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .cli code { color: var(--c-text); }
   .plist { flex: none; width: 240px; overflow: auto; padding: var(--s-4) var(--s-4) var(--s-6); border-right: 1px solid var(--c-line); }
   .plist h2 { display: flex; align-items: center; height: var(--h-sm); padding: 0 var(--s-4); }
   .plist h2:not(:first-child) { margin-top: var(--s-5); }
   .plist ul { list-style: none; margin: 0; padding: 0; }
   .prow { position: relative; border-radius: var(--r-sm); }
   .prow:hover, .prow.on { background: var(--c-hover); }
-  .pick { display: flex; align-items: center; gap: var(--s-4); width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: none; color: var(--c-muted); font: inherit; text-align: left; }
+  .pick { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: none; color: var(--c-muted); font: inherit; text-align: left; }
   .prow.on .pick, .pick:hover { color: var(--c-text); }
-  .pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .mark { flex: none; color: var(--c-warning); font-size: var(--fs-micro); line-height: var(--lh-micro); }
   .none { padding: var(--s-2) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 
@@ -444,6 +458,8 @@
   .what { flex: 1; min-width: 0; }
   h1 { overflow: hidden; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; white-space: nowrap; }
   .about { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .what { container-type: inline-size; }
+  @container (max-width: 16em) { h1, .about { overflow-wrap: anywhere; white-space: normal; } }
   .stage { position: relative; flex: 1; min-height: 0; overflow: auto; }
   .line { position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 2px; border-radius: 0; background: var(--c-line); }
   .line i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-fast) linear; }
@@ -458,8 +474,8 @@
   .toml { margin: 0 0 var(--s-5); padding: var(--s-5) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); font-size: var(--fs-sm); line-height: var(--lh-md); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .note { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .foot { flex: none; display: flex; align-items: center; gap: var(--s-4); min-height: var(--w-toolbar); padding: var(--s-3) var(--s-6); border-top: 1px solid var(--c-line); }
-  .status { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-5); overflow: hidden; white-space: nowrap; }
-  .status .state { flex: none; color: var(--c-muted); }
+  .status { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-5); overflow: hidden; }
+  .status .state { flex: 0 1 auto; color: var(--c-muted); }
   .status .state.dirty { color: var(--c-warning); }
   .status .said { min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; }
   .status .bad { display: flex; align-items: center; gap: var(--s-2); min-width: 0; overflow: hidden; color: var(--c-danger); text-overflow: ellipsis; }
@@ -511,7 +527,15 @@
     .side :global(.edge) { display: none; }
   }
   @media (max-width: 719px) {
-    .plist { width: 100%; max-height: 200px; border-right: 0; border-bottom: 1px solid var(--c-line); }
+    .profiles { align-content: flex-start; }
+    .plist { display: none; }
+    .picker { display: grid; gap: var(--s-2); width: 100%; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); }
+    .picker label { color: var(--c-muted); font-size: var(--fs-sm); }
+    .picker :global(select) { width: 100%; min-height: var(--h-touch); font-size: var(--fs-md); }
+    .picker .none { padding: 0; }
+    .what { flex-basis: 100%; }
+    .about { overflow: visible; white-space: normal; }
+    .cli { white-space: normal; overflow-wrap: anywhere; }
     .pane { flex-basis: 100%; } /* under the list, not in no width beside it */
     .head { flex-wrap: wrap; }
     .form .input { width: 160px; }
@@ -519,7 +543,7 @@
     .status { flex-basis: 100%; }
   }
   @media (pointer: coarse) {
-    .pick { height: var(--h-touch); }
+    .pick { min-height: var(--h-touch); }
     input[type='range'] { height: var(--h-touch); }
     input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -11px; }
     .k .input { height: var(--h-touch); }

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { applyButton, resetFeedback, waitIdle } from './util';
+import { expect } from '@playwright/test';
+import { applyButton, ownServer as test } from './util';
 
 // "Make this part of your style?" (#392): Apply asks the learn rules, and the offer shows in Review with the takes behind it.
 const row = (key: string, current: unknown, proposed: unknown, why: string) => ({
@@ -7,7 +7,6 @@ const row = (key: string, current: unknown, proposed: unknown, why: string) => (
 });
 
 test.beforeEach(async ({ page }) => {
-  await waitIdle(page);
   await page.route('**/api/contract', async (route) => { // serve announces `style`; the mock has no style endpoints
     const r = await route.fetch();
     const doc = await r.json();
@@ -22,7 +21,6 @@ test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
 });
-test.afterEach(async ({ page }) => { await waitIdle(page); await resetFeedback(page); });
 
 test('Apply offers the repeated corrections as the style, and Accept writes one row', async ({ page }, info) => {
   await expect(page.getByTestId('style-offer')).toHaveCount(0);

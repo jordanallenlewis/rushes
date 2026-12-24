@@ -1,0 +1,1 @@
+Text at twice the size is no longer cut off in the sidebar, device list, outputs, profiles, decisions and shortcuts. The Look sliders, the video title and the timeline marks are at least 44 px to touch on a phone.

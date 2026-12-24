@@ -116,7 +116,7 @@ describe('StatusStrip', () => {
     // the primary is the fix for the most failures (the cut-out, 4), not the first gate's or the blur's
     const primary = screen.getAllByRole('button').filter((b) => b.classList.contains('primary') && !/Watch/.test(b.textContent!));
     expect(primary).toHaveLength(0); // with the video there, Watch is the one primary
-    const top = screen.getByRole('button', { name: 'Re-run from the matte' });
+    const top = screen.getByRole('button', { name: 'Re-run from the person cut-out' });
     expect(top.closest('.actions')).not.toBeNull();
     // each other group has its own fix, or a way to review it
     expect(within(groups[1]).getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
@@ -126,8 +126,9 @@ describe('StatusStrip', () => {
     expect(within(groups[4]).getByRole('button', { name: 'Review' })).toBeVisible();
     await fireEvent.click(within(groups[1]).getByRole('button', { name: 'Re-run with softer blur' }));
     expect(onremedy).toHaveBeenCalledWith(expect.objectContaining({ from: 'bokeh', set: ['bokeh.strength=0.3'] }));
-    // re-run estimates stay: the cost line is the leading fix's
-    expect(screen.getByText(/About \d+ min left/)).toBeVisible();
+    // the leading fix has not started: its line says when a time comes, and claims none
+    expect(screen.getByText(/The time left shows once it has started\./)).toBeVisible();
+    expect(screen.queryByText(/\d+ min/)).toBeNull();
   });
 
   it('keeps diagnostics local and copies only public metadata', async () => {

@@ -333,6 +333,11 @@ pub fn problem(code: i32, text: &str) -> String {
     }
 }
 
+/// The errors of Windows Installer that another program causes by holding a file: they can go away by themselves.
+pub fn may_be_held(code: i32) -> bool {
+    matches!(code, 1303 | 1304 | 1306 | 1310 | 1321)
+}
+
 /// Compare the first three numbers, as Windows Installer does.
 pub fn newer(there: &str, this: &str) -> bool {
     let parts = |v: &str| -> Vec<u32> {
@@ -422,6 +427,14 @@ mod tests {
         assert_eq!(v.main, Some(("Install", Act::Go)));
         assert!(v.check.is_none() && v.folder.is_none() && !v.licence);
         assert!(v.note.starts_with("0.4.0-beta.2"));
+    }
+
+    #[test]
+    fn only_a_held_file_is_worth_trying_again() {
+        assert!(may_be_held(1306) && may_be_held(1310));
+        for code in [1301, 1307, 1601, 1602, 1603, 1618, 1706] {
+            assert!(!may_be_held(code), "{code}");
+        }
     }
 
     #[test]
