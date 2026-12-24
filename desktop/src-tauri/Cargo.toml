@@ -28,4 +28,4 @@ tauri-plugin-updater = "2.9"
 
 # Asking whether the desktop shows tray icons (src/tray.rs). The version Tauri's own plugins use.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5" # MIT
+zbus = "6" # MIT
