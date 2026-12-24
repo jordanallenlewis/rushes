@@ -14,6 +14,11 @@ windows is the file's lip-sync offset; windows whose peak is weak are reported b
 
 A camera recording whose picture lags its own audio (capture latency) is fixed by a per-rush video delay; a value
 near 0 here rules that out and points at the edit instead. Read-only: it never writes next to the footage.
+
+Invariants:
+
+- One picture at a time is in memory, however long or tall the video is. A window of 12 seconds is 250 to 800 MB of
+  raw pictures. Test: tests/test_sync_probe.py::test_pictures_are_not_collected
 """
 
 from __future__ import annotations
@@ -22,11 +27,12 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import numpy as np
 
+from .ffpipe import Pipe
 from .mediapipe_runtime import mediapipe_available
 
 FPS = 30.0
@@ -41,7 +47,7 @@ STRONG_FACE_SHARE = 0.5
 MIN_STRONG_WINDOWS = 4
 MAX_SPREAD_FRAMES = 2
 
-SignalExtractor = Callable[[np.ndarray], np.ndarray]
+SignalExtractor = Callable[[Iterable[np.ndarray]], np.ndarray]
 
 
 def _probe_duration(path: Path) -> float:
@@ -54,8 +60,8 @@ def _probe_duration(path: Path) -> float:
     return float(json.loads(out)["format"]["duration"])
 
 
-def _frames(path: Path, start: float, dur: float) -> np.ndarray:
-    """Grey frames at FPS, WIDTH wide, from ``start`` for ``dur`` seconds (accurate seek)."""
+def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
+    """RGB frames at FPS, WIDTH wide, from ``start`` for ``dur`` seconds (accurate seek), one after the other."""
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", str(path)],
         capture_output=True,
@@ -64,13 +70,18 @@ def _frames(path: Path, start: float, dur: float) -> np.ndarray:
     ).stdout
     st = json.loads(probe)["streams"][0]
     h = round(int(st["height"]) * WIDTH / int(st["width"]) / 2) * 2
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:v:0",
-         "-vf", f"fps={FPS},scale={WIDTH}:{h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
-        capture_output=True,
-        check=True,
-    ).stdout  # fmt: skip
-    return np.frombuffer(raw, np.uint8).reshape(-1, h, WIDTH, 3)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:v:0",
+           "-vf", f"fps={FPS},scale={WIDTH}:{h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]  # fmt: skip
+    pipe, size, done = Pipe(cmd, stdout=True), h * WIDTH * 3, False
+    assert pipe.stdout is not None
+    try:
+        while len(raw := pipe.stdout.read(size)) == size:
+            yield np.frombuffer(raw, np.uint8).reshape(h, WIDTH, 3)
+        done = True
+    finally:
+        code, said = pipe.finish() if done else pipe.stop()
+    if code:
+        raise subprocess.CalledProcessError(code, cmd, stderr=said)
 
 
 def _audio(path: Path, start: float, dur: float) -> np.ndarray:
@@ -83,7 +94,7 @@ def _audio(path: Path, start: float, dur: float) -> np.ndarray:
     return np.frombuffer(raw, np.float32)
 
 
-def _jaw_open(frames: np.ndarray, model: Path) -> np.ndarray:
+def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
     """Per-frame MediaPipe face-landmarker ``jawOpen`` blendshape (0 closed .. 1 open); NaN where no face."""
     import mediapipe as mp  # noqa: PLC0415
     from mediapipe.tasks.python import vision  # noqa: PLC0415
@@ -95,9 +106,10 @@ def _jaw_open(frames: np.ndarray, model: Path) -> np.ndarray:
         output_face_blendshapes=True,
         num_faces=1,
     )
-    out = np.full(len(frames), np.nan)
+    out: list[float] = []
     with vision.FaceLandmarker.create_from_options(opts) as lm:
         for i, rgb in enumerate(frames):
+            out.append(np.nan)
             res = lm.detect_for_video(
                 mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)), int(i * 1000 / FPS)
             )
@@ -106,18 +118,19 @@ def _jaw_open(frames: np.ndarray, model: Path) -> np.ndarray:
                     if b.category_name == "jawOpen":
                         out[i] = float(b.score)
                         break
-    return out
+    return np.array(out, float)
 
 
-def _mouth_motion(frames: np.ndarray) -> np.ndarray:
+def _mouth_motion(frames: Iterable[np.ndarray]) -> np.ndarray:
     """Per-frame mouth-region motion; NaN where no face is found."""
     from .engines.face import YUNET_MODEL, _yunet_session, yunet_detect  # noqa: PLC0415
     from .models import model_path  # noqa: PLC0415
 
     sess = _yunet_session(str(model_path(YUNET_MODEL)), "cpu")
-    out = np.full(len(frames), np.nan)
+    out: list[float] = []
     prev = None
     for i, rgb in enumerate(frames):
+        out.append(np.nan)
         faces = yunet_detect(sess, rgb, 0.6, 0.3)
         if not faces:
             prev = None
@@ -137,7 +150,7 @@ def _mouth_motion(frames: np.ndarray) -> np.ndarray:
         if prev is not None:
             out[i] = float(np.abs(g - prev).mean())
         prev = g
-    return out
+    return np.array(out, float)
 
 
 def _envelope(audio: np.ndarray, n: int) -> np.ndarray:
@@ -300,12 +313,11 @@ def measure(
     for t, duration in ranges if ranges is not None else _ranges(total, start, windows, window):
         if t < 0 or duration <= 0 or t + duration > total + 0.01:
             continue
-        fr = _frames(video, t, duration)
         au = _audio(audio or video, t, duration)
-        motion = extractor(fr)
-        env = _envelope(au, len(fr))
+        motion = extractor(_frames(video, t, duration))
+        env = _envelope(au, len(motion))
         lag, corr, ratio = lag_frames(motion, env)
-        face = float(np.isfinite(motion).mean())
+        face = float(np.isfinite(motion).mean()) if len(motion) else 0.0
         rows.append(
             {
                 "t": round(t, 2),
