@@ -742,6 +742,8 @@ export interface DirectionAnswer {
   /** rules: the deterministic parser; model: the profile's language model proposed it; null: not understood. */
   via: 'rules' | 'model' | null;
   changes: { decision?: FeedbackDecision; profile?: Record<string, unknown>; say: string; stage: string | null; t: number | null }[];
+  /** Understood, but it would spoil the picture (captions over a face): `message` says what works. Never kept as a note. */
+  refused?: boolean;
   /** In plain words: what it will do, or why it was NOT applied. */
   message: string;
 }

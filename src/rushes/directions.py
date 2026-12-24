@@ -29,7 +29,8 @@ MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer
 # --propose it would go to the language model whole)
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
-# where the captions' last line sits (captions.position, a share of the height from the top) for a named place
+# where the captions' last line usually sits (captions.position, a share of the height from the top) for a named place;
+# on a real edit `caption_faces.settle` takes the nearest line there that stays clear of faces
 CAPTION_PLACES = {"top": 0.2, "middle": 0.55, "bottom": 0.879}
 # the stage that draws each kind of decision (what a re-run starts from; feedback.EDIT_STAGE for what apply writes)
 STAGE = {"cuts": "cut", "removed": "cut", "graphics": "graphics", "broll": "broll", "moves": "moves"}
@@ -77,7 +78,7 @@ CLAUSES = [
         ("back", rf"(?:put|bring) back {_T}"),
         ("back", rf"restore {_T}"),
         ("camera", rf"(?:(?:move|put) )?(?:the )?(?:{'|'.join(CAMERA)}) (?:to|in|into|at) {_CORNER}"),
-        ("captions", rf"(?:(?:move|put) )?(?:the )?(?:captions|subtitles) (?:to|at|in) the {_PLACE}"),
+        ("captions", rf"(?:(?:move|put) )?(?:the )?(?:captions|subtitles) (?P<exact>exactly )?(?:to|at|in) the {_PLACE}"),
     ]
 ]
 _POLITE = re.compile(r"^(?:please|kindly),? |,? (?:please|thanks|thank you)$")
@@ -210,10 +211,13 @@ def _say(*parts: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None) -> dict:
+def parse(text: str, pack: dict, *, at: float | None = None, selected: str | None = None, scene: Any = None) -> dict:
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
-    words), ``stage`` (where a re-run starts) and ``t``. Pure: nothing is written."""
+    words), ``stage`` (where a re-run starts) and ``t``. ``scene(moves_camera)`` gives the captions and faces of the edit
+    (`caption_scene`); with it a named place for the captions becomes the nearest line there that stays clear of faces,
+    and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. Pure:
+    nothing is written."""
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
     s, question = _words(text)
     if question:
@@ -246,6 +250,13 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     keys = [c["decision"]["id"] if "decision" in c else next(iter(c["profile"])) for c in changes]
     if len(set(keys)) < len(keys):
         return no("two parts of this direction change the same thing; say them one at a time")
+    moves_camera = any("camoverlay.corner" in c.get("profile", {}) for c in changes)
+    for i, c in enumerate(changes):
+        if "where" in c:
+            got = _settled(c, scene, moves_camera)
+            if isinstance(got, str):
+                return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else "")) | {"refused": True}
+            changes[i] = got
     return {"understood": True, "changes": changes, "message": "; ".join(c["say"] for c in changes)}
 
 
@@ -310,11 +321,82 @@ def _camera(m: re.Match, *_: Any) -> list[dict]:
     ]
 
 
+def _at(where: str) -> str:
+    return "in" if where == "middle" else "at"
+
+
 def _captions(m: re.Match, *_: Any) -> list[dict]:
     where = {"centre": "middle", "center": "middle"}.get(m["where"], m["where"])
     stage = fb.rerun_from([{"path": "profile.captions.position"}])
-    say = f"Put the captions at the {where}"
-    return [{"profile": {"captions.position": CAPTION_PLACES[where]}, "say": say, "stage": stage, "t": None}]
+    say = f"Put the captions {_at(where)} the {where}"
+    change = {"profile": {"captions.position": CAPTION_PLACES[where]}, "say": say, "stage": stage, "t": None}
+    return [change | {"where": where, "exact": bool(m["exact"])}]
+
+
+def _settled(c: dict, scene: Any, moves_camera: bool) -> dict | str:
+    """The captions' named place on this edit (`caption_faces.settle`), or why it would cover a face there."""
+    where, exact = c.pop("where"), c.pop("exact")
+    if exact:
+        c["say"] = f"Put the captions exactly {_at(where)} the {where}"
+    if scene is None:
+        return c
+    from .caption_faces import WARN_SHARE, settle  # noqa: PLC0415
+
+    now = scene(moves_camera)
+    got = settle(now, where, CAPTION_PLACES, exact=exact)
+    if "refused" in got:
+        return f"{got['refused']}. To have them there anyway, say “put the captions exactly {_at(where)} the {where}”"
+    c["profile"] = {"captions.position": got["position"]}
+    if now.place == "auto":  # a named place is one steady line, not a new one for each caption
+        c["profile"]["captions.place"] = "band"
+    over = exact and got["over"] > WARN_SHARE
+    if over != now.allowed:
+        c["profile"]["captions.over_faces"] = over
+    c["say"] += got["say"]
+    return c
+
+
+def caption_scene(ctx: Any, *, moves_camera: bool = False) -> Any:
+    """The captions of the run's last edit with the faces and the pictures around them (`caption_faces.Scene`).
+    ``moves_camera``: the same direction moves the camera picture, so where it is now does not count."""
+    from . import overlays as overlays_mod  # noqa: PLC0415
+    from .artifacts import read_artifact  # noqa: PLC0415
+    from .caption_band import band_for, resolve, vertical_limit  # noqa: PLC0415
+    from .caption_faces import Scene, look  # noqa: PLC0415
+    from .stages.broll import load_spans  # noqa: PLC0415
+    from .stages.captions import visible_faces  # noqa: PLC0415
+    from .timeline import from_dicts, output_fps  # noqa: PLC0415
+
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    fps = output_fps(edl)
+    pieces = from_dicts(edl["pieces"], fps)
+    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
+    platforms = list(ctx.profile.platforms.values())
+    doc = read_artifact(ctx.w("captions.json"), "captions") if ctx.w("captions.json").exists() else {}
+    cues = [c for c in (doc.get("placement") or {}).get("cues") or [] if c.get("box")]
+    if not cues and pieces:  # no captions placed yet: the widest line they can draw, for the whole video
+        band = band_for(resolve(ctx.profile.section("captions"), platforms, W, H), W, H)
+        cues = [{"t0": 0.0, "t1": pieces[-1].out1, "baseline": band.baseline, "box": list(band.box)}]
+    faces = visible_faces(ctx, pieces, load_spans(ctx), fps)
+    fixed, loose = [], []
+    for o in overlays_mod.floating(overlays_mod.load(ctx)):
+        b = o.get("box")
+        if not b or o.get("layer") == "caption" or b["w"] * b["h"] > 0.9:
+            continue
+        camera = o.get("kind") == "camera"
+        if camera and (moves_camera or o.get("style") == "cutout"):  # captions step beside a cut-out
+            continue
+        (fixed if camera else loose).append((float(o["out0"]), float(o["out1"]), (b["x"], b["y"], b["w"], b["h"])))
+    lowest = vertical_limit(platforms, W, H)
+    return Scene(
+        look(cues, (faces or {}).get("samples") or []),
+        fixed=tuple(fixed),
+        loose=tuple(loose),
+        lowest=1.0 if lowest is None else lowest,
+        checked=faces is not None,
+        place=str(ctx.p("captions.place", "band")),
+        allowed=bool(ctx.p("captions.over_faces", False)),
+    )
 
 
 _HANDLE = {"by": _by, "to": _to, "remove": _remove, "back": _back, "camera": _camera, "captions": _captions}
@@ -467,13 +549,15 @@ def parse_to_run(
         lines=int(ctx.p("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
-    r = parse(text, pack, at=at, selected=selected)
+    r = parse(text, pack, at=at, selected=selected, scene=lambda moves_camera: caption_scene(ctx, moves_camera=moves_camera))
     if r["understood"]:
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":
                 c["stage"] = stage_of("sound", _index(pack).get(c["decision"]["id"], ("", {}))[1], ctx)
         return {**r, "via": "rules", "text": text}
     why = r["message"]
+    if r.get("refused"):  # it was understood: a language model must not do it anyway, and no note asks for it again
+        return {**r, "via": "rules", "text": text, "message": f"{NOT_APPLIED}: {why}."}
     if not llm:
         return {**r, "via": None, "text": text, "message": f"{NOT_APPLIED}: {why}. {KEPT}"}
     # edits.json never picks where notes go.
