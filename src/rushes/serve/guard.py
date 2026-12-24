@@ -8,6 +8,7 @@ import ipaddress
 import os
 import re
 import stat
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..contract import RushesError
@@ -53,6 +54,16 @@ def check_bind(addr: str) -> str:
 
 def is_lan(addr: str) -> bool:
     return not ipaddress.ip_address(addr).is_loopback
+
+
+PASSED_ON = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
+
+
+def passed_on(headers: Iterable[str]) -> bool:
+    """Whether a proxy passed the request on, by the names of its headers. A proxy on this computer connects from here for
+    everybody, so what one has passed on is not from here. nginx and HAProxy send none of these by themselves: set
+    X-Forwarded-For, or start with ``--no-account``."""
+    return any(k in PASSED_ON or k.startswith("x-forwarded") for k in map(str.lower, headers))
 
 
 def _hostport(host: str, port: int) -> str:

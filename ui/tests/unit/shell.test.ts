@@ -145,3 +145,19 @@ describe('native menus', () => {
     expect(JSON.parse(JSON.stringify(nativeMenus(menus)))).toEqual(nativeMenus(menus));
   });
 });
+
+describe('coming back to the front', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+  it('asks the app with the key of this start, and does nothing without it or in a browser', async () => {
+    const assign = vi.fn();
+    const from = async (more: object) => {
+      vi.resetModules(); assign.mockClear();
+      vi.stubGlobal('window', { location: { assign }, ...more });
+      (await import('../../src/lib/platform')).comeForward();
+      return assign.mock.calls.flat();
+    };
+    expect(await from({ __RUSHES_SHELL__: {}, __RUSHES_UPDATES__: 'k3y' })).toEqual(['/desktop/come-forward?key=k3y']);
+    expect(await from({ __RUSHES_SHELL__: {} })).toEqual([]);
+    expect(await from({ __RUSHES_UPDATES__: 'k3y' })).toEqual([]);
+  });
+});

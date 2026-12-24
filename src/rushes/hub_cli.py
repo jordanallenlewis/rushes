@@ -306,18 +306,32 @@ def _publish(args: argparse.Namespace, out: Any, name: str) -> int:
 # ------------------------------------------------------------------------------------------------ the account and the switch
 def _sign_in(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
     s = hub.sign_in()
-    print(
-        f"Open {s.link}\nand confirm the code {s.code}. Only do this because you started it, just now.",
-        file=sys.stderr,
-        flush=True,
-    )
-    if _asks(args):
-        webbrowser.open(s.link)
-    while True:
+    try:
+        if not args.yes and not _asks(args):
+            raise hub.HubError(
+                "confirm", "nobody is here to say whether the account is theirs", "run it at a terminal, or add --yes", "usage"
+            )
+        print(
+            f"Open {s.link}\nand confirm the code {s.code}. Only do this because you started it, just now.",
+            file=sys.stderr,
+            flush=True,
+        )
+        if _asks(args):
+            webbrowser.open(s.link)
         time.sleep(s.every)
-        if s.ask():
-            out(args, {"handle": s.handle}, f"signed in as @{s.handle}")
+        while not s.ask():
+            time.sleep(s.every)
+        if not args.yes and not _yes(f"signed in as @{s.handle}. Is this you?"):
+            s.drop()
+            told = "the hub was told" if not hub.owes() else "the hub is told at the next contact"
+            out(args, {"handle": ""}, f"not signed in: nothing was saved, and {told}")
             return 0
+        s.keep()
+    finally:
+        s.drop()  # nothing to do once it is kept
+    hub.settle(hub.SIGN_OUT_S)
+    out(args, {"handle": s.handle}, f"signed in as @{s.handle}")
+    return 0
 
 
 def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
@@ -334,8 +348,8 @@ def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
         said = "signed out"
     else:
         said = (
-            "signed out on this computer. The hub was not told, because it could not be asked: "
-            f"to end it there too, remove the app on your page: {hub.address()}/hub"
+            "signed out on this computer. The hub was not told, because it could not be asked: Rushes tells it the next time "
+            f"it asks the hub for something. To end it there now, remove the app on your page: {hub.account_page()}"
         )
     out(args, d, said)
     return 0
@@ -346,8 +360,10 @@ def state() -> dict[str, Any]:
     return {
         "enabled": hub.enabled(),
         "address": hub.address(),
+        "account_page": hub.account_page(),
         "has_key": bool(hub.KEYS or hub.os.environ.get("RUSHES_HUB_KEY")),
         "handle": hub.account() if hub.address() else "",
+        "ending": hub.owes(),  # signed out here, and the hub has not heard of it
         "profiles": (mine := hub_styles.mine()),
         "shared": hub_styles.shared(),
         "back": {k: n for k in mine if (n := hub_styles.before(k))},

@@ -174,7 +174,7 @@ def test_an_empty_answer_shows_nothing_and_breaks_nothing(fake_hub):
 
 def test_a_slow_hub_is_given_up(fake_hub, monkeypatch):
     monkeypatch.setattr(hub, "TOTAL_S", 0.6)
-    monkeypatch.setattr(hub._ask, "__kwdefaults__", {**hub._ask.__kwdefaults__, "total": 0.6})
+    monkeypatch.setattr(hub._ask_once, "__kwdefaults__", {**hub._ask_once.__kwdefaults__, "total": 0.6})
     fake_hub.answers[LIST] = drip(0.05)  # never silent, never done
 
     def heads(h):  # a head that never ends

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { capsSeen, drawn, rememberCaps } from '../../src/lib/capsSeen';
+import { capsSeen, drawn, rememberCaps, rememberRow, rowSeen } from '../../src/lib/capsSeen';
 import type { Capabilities } from '../../src/lib/types';
 
 const caps = (over: Partial<Capabilities>): Capabilities => ({ feedback: false, draft: false, open_folder: false, signoff: false, new_take: false, upload: false, example: false, source_media: false, ...over });
@@ -35,6 +35,19 @@ describe('what the server could do last time', () => {
     rememberCaps(caps({ new_take: true, setup: true }));
     rememberCaps(caps({}));
     expect(capsSeen()).toEqual([]);
+  });
+
+  it('a row is noted by its name, and forgotten when it was not shown', () => {
+    expect(rowSeen('account')).toBe(false);
+    rememberRow('account', true);
+    rememberRow('other', true);
+    expect(rowSeen('account')).toBe(true);
+    rememberRow('account', false);
+    expect(rowSeen('account')).toBe(false);
+    expect(rowSeen('other')).toBe(true);
+    localStorage.setItem('rushes.rows.seen', '"account"');
+    document.cookie = 'rushes_rows_seen=; path=/; max-age=0';
+    expect(rowSeen('account')).toBe(false);
   });
 
   it('a damaged note is read as nothing', () => {

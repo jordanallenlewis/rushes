@@ -7,7 +7,7 @@ import { readJsonPref, writeJsonPref } from './prefs';
 
 const KEY = 'rushes.caps.seen';
 /** The capabilities a row of the first paint depends on. */
-export const LAYOUT_CAPS = ['new_take', 'setup', 'telemetry', 'ai_services'] as const;
+export const LAYOUT_CAPS = ['new_take', 'setup', 'telemetry', 'ai_services', 'hub'] as const;
 export type LayoutCap = (typeof LAYOUT_CAPS)[number];
 
 export function capsSeen(): LayoutCap[] {
@@ -23,4 +23,17 @@ export function rememberCaps(caps: Capabilities): void {
 /** Whether to draw what depends on `key`: the server's answer once it is here, before that what it said last time. */
 export function drawn(key: LayoutCap, caps: Capabilities, loaded: boolean, seen: readonly LayoutCap[]): boolean {
   return loaded ? (caps as unknown as Record<string, unknown>)[key] === true : seen.includes(key);
+}
+
+// A row that depends on more than a capability (the account: whether shared styles are switched on here) is noted
+// the same way, by its name.
+const ROWS = 'rushes.rows.seen';
+export function rowSeen(name: string): boolean {
+  const seen = readJsonPref<unknown>(ROWS, []);
+  return Array.isArray(seen) && seen.includes(name);
+}
+export function rememberRow(name: string, shown: boolean): void {
+  const seen = readJsonPref<unknown>(ROWS, []);
+  const names = Array.isArray(seen) ? seen.filter((x): x is string => typeof x === 'string') : [];
+  if (names.includes(name) !== shown) writeJsonPref(ROWS, shown ? [...names, name] : names.filter((x) => x !== name));
 }

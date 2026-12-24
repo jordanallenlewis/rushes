@@ -5,17 +5,19 @@
   import { FILES_URL } from '../../lib/home';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
+  import ToAccount from './ToAccount.svelte';
   let { trouble, onagain }: { trouble: Trouble; onagain: () => void } = $props();
-  const icon = $derived(({ closed: 'clock', off: 'eye-off', unreachable: 'cloud', gone: 'question', blocked: 'octagon', old: 'lock', signed_out: 'person', busy: 'clock', rests: 'clock', other: 'warn' })[trouble.kind]);
+  const icon = $derived(({ closed: 'clock', off: 'eye-off', unreachable: 'cloud', gone: 'question', blocked: 'octagon', old: 'lock', signed_out: 'person', busy: 'clock', rests: 'clock', you: 'person', other: 'warn' })[trouble.kind]);
 </script>
 
 <div class="trouble" data-trouble={trouble.kind}>
-  <EmptyState {icon} title={trouble.title}>
-    <p>{trouble.text}</p>
+  <EmptyState level={2} {icon} title={trouble.title}>
+    <p>{trouble.kind === 'off' && hub.elsewhere ? 'They can be switched on only on the computer Rushes runs on.' : trouble.text}</p>
     <div class="acts">
-      {#if trouble.kind === 'off'}<button class="btn primary" onclick={() => hub.turn(true)}>Switch on</button>
+      {#if trouble.kind === 'off' && hub.elsewhere}{:else if trouble.kind === 'off'}<button class="btn primary" onclick={() => hub.turn(true)}>Switch on</button>
       {:else if trouble.kind === 'closed'}<a class="btn" href={FILES_URL} target="_blank" rel="noopener noreferrer">How to send a style as a file<Icon name="external" size={14} /></a>
       {:else if trouble.kind === 'gone' || trouble.kind === 'blocked'}<a class="btn" href="#/styles">Find another style</a>
+      {:else if trouble.kind === 'you'}<ToAccount />
       {:else}<button class="btn" onclick={onagain}>Try again</button>{/if}
     </div>
   </EmptyState>

@@ -85,6 +85,8 @@ Then the studio opens. Projects go to a folder `Rushes` in your videos folder un
 **Open footage** by dropping a folder on the window, or with File, Open Footage. Files dropped while the studio asks for
 footage go into that project. A notification tells you when a run ends or needs your answer while the window is closed or minimized.
 
+**Signing in** opens your own browser. When you have confirmed the code there, the window of Rushes comes back by itself.
+
 **Links.** `rushes://` opens the app, for example `rushes://take/holiday`. A link only shows a page: it cannot start a
 run or change anything.
 

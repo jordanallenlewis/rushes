@@ -121,6 +121,11 @@ pub fn is_own(app: &AppHandle, url: &Url) -> bool {
     updates::is_own(url.host_str(), url.path(), url.as_str(), key)
 }
 
+/// The page itself went there, not a link in one of its texts: the address has the page's key.
+pub fn from_page(app: &AppHandle, url: &Url) -> bool {
+    updates::has_key(url.query(), &app.state::<Updates>().key)
+}
+
 /// The page went to an address below updates::ASKS. Called on the main thread.
 pub fn asked(app: &AppHandle, url: &Url) {
     let Some(ask) = updates::ask(url.path(), url.query(), &app.state::<Updates>().key) else {

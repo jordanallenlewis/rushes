@@ -133,10 +133,18 @@ pub fn new_key() -> String {
 
 pub const ASKS: &str = "/desktop/updates/";
 
+/// Where the page goes to bring the window back, such as after a sign-in in the browser. It needs the key too.
+pub const COME_FORWARD: &str = "/desktop/come-forward";
+
+/// Whether an address came from the page itself: it has the key the app gave the page at this start, and nothing else.
+pub fn has_key(query: Option<&str>, key: &str) -> bool {
+    !key.is_empty() && query.and_then(|q| q.strip_prefix("key=")) == Some(key)
+}
+
 /// The question in an address, or `None` when it is none or has another key than the one the app gave the page at this
 /// start: a link in a text of the studio cannot start an update.
 pub fn ask(path: &str, query: Option<&str>, key: &str) -> Option<Ask> {
-    if key.is_empty() || query?.strip_prefix("key=")? != key {
+    if !has_key(query, key) {
         return None;
     }
     Some(match path.strip_prefix(ASKS)? {
@@ -406,6 +414,18 @@ mod tests {
             assert_eq!(at(path, query), None, "{path} {query:?}");
         }
         assert_eq!(ask("/desktop/updates/install", Some("key="), ""), None);
+        // the way back to the window asks for the same
+        assert!(has_key(Some("key=k3y"), "k3y"));
+        for query in [
+            None,
+            Some(""),
+            Some("key="),
+            Some("key=k3y2"),
+            Some("x=1&key=k3y"),
+        ] {
+            assert!(!has_key(query, "k3y"), "{query:?}");
+        }
+        assert!(!has_key(Some("key="), ""));
         assert!(new_key().len() == 32 && new_key() != new_key());
     }
 
