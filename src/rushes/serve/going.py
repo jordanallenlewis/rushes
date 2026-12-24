@@ -10,11 +10,12 @@ end. The app closes it right before it stops the engine. It opens again when tol
 
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 CLOSED_S = 60.0
@@ -59,6 +60,23 @@ class Going:
             if kind == "upload":
                 self._uploaded = time.monotonic()
 
+    @contextlib.contextmanager
+    def taking(self, method: str, path: str) -> Iterator[bool]:
+        """Around the answer to a request for the studio's address ``path`` (``/api/...``), whoever hands it to a handler:
+        `Gate` for the studio's own, and what answers a paired device past it. False: refuse it (503, ``locked``, `RESTARTS`),
+        the engine is about to stop. From any thread."""
+        if method in ("GET", "HEAD", "OPTIONS") or path in FREE:
+            yield True
+            return
+        kind = kind_of(path)
+        if not self.enter(kind):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            self.leave(kind)
+
     def view(self) -> dict[str, Any]:
         # requests first: one that ends after this look has handed its edit or download on by then
         with self._lock:
@@ -90,12 +108,7 @@ class Gate:
         self.app, self.going, self.refuse = app, going, refuse
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS") or scope["path"] in FREE:
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        kind = kind_of(scope["path"])
-        if not self.going.enter(kind):
-            return await self.refuse()(scope, receive, send)
-        try:
-            return await self.app(scope, receive, send)
-        finally:
-            self.going.leave(kind)
+        with self.going.taking(scope["method"], scope["path"]) as taken:
+            await (self.app if taken else self.refuse())(scope, receive, send)

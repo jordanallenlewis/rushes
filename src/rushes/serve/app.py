@@ -2624,9 +2624,9 @@ def build_app(cfg: Config) -> Starlette:
 
     going.sources += [
         ("edit", lambda: sum(r.state in LIVE and not r.done.is_set() for r in runs.list())),
-        ("storyboard", makers.going),
+        ("storyboard", makers.count_going),
         ("download", downloads),
-        ("device", lambda: s.jobs() if (s := shared.get("on")) else 0),
+        ("device", lambda: s.jobs() + s.receiving() if (s := shared.get("on")) else 0),
     ]
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)

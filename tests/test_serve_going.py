@@ -159,3 +159,31 @@ def test_a_job_of_a_paired_device(c):
     g = c.app.state.going
     g.sources = [(k, (lambda: 2) if k == "device" else ask) for k, ask in g.sources]
     assert work(c) == {"device": 2}
+
+
+def test_what_answers_a_paired_device_past_the_gate_counts_and_is_refused_too(c):
+    """`Going.taking` is for a router of its own: from its own thread, with the studio's addresses."""
+    g = c.app.state.going
+    inside, let, seen = threading.Event(), threading.Event(), []
+
+    def answer():
+        with g.taking("PUT", "/api/takes/take1/upload/b.mp4") as taken:
+            seen.append(taken)
+            inside.set()
+            let.wait(10)
+
+    t = threading.Thread(target=answer)
+    t.start()
+    assert inside.wait(10)
+    assert work(c) == {"upload": 1} and close(c)["busy"]
+    let.set()
+    t.join(10)
+    assert seen == [True]
+    with g.taking("POST", "/api/takes/take1/run") as taken:
+        assert taken is False
+    with g.taking("GET", "/api/takes") as taken:
+        assert taken is True
+    close(c, False)
+    with pytest.raises(KeyError), g.taking("POST", "/api/takes/take1/run"):
+        raise KeyError  # a handler that fails is counted out as well
+    assert "other" not in work(c)
