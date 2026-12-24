@@ -32,7 +32,7 @@ OWNERS = {"cut": "The cut", "broll": "The extra pictures", "graphics": "The card
           "audio": "The sound"}  # fmt: skip
 STAGE = {"cut": "scan"}  # the step that writes the record of an owner, where it has another name
 WHOLE = {"chapters": "Chapters", "end": "The room for the end card", "only": "What else is shown", "spelling": "Names",
-         "music": "Music"}  # fmt: skip
+         "music": "Music", "sound": "Music and the sound of the place"}  # fmt: skip
 WHAT = {
     "words": "What is said",
     "picture": "The picture",
@@ -482,7 +482,7 @@ class _Look:
             for w, k, good, there, bad in rows if there
         ]  # fmt: skip
         out += [{"what": w, "how": plan, "seen": False} for k, w in
-                (("join", "Dissolves"), ("spelling", "How names are written"), ("music", "Music")) if k in keys]  # fmt: skip
+                (("join", "Dissolves"), ("spelling", "How names are written"), ("music", "Music"), ("sound", "Music and the sound of the place")) if k in keys]  # fmt: skip
         return out
 
     def order(self, asks: list[dict], rows: list[dict]) -> list[dict]:
@@ -682,7 +682,8 @@ class _Look:
     def _audio(self, a: dict, state: str) -> str:
         if state != "followed":
             return ""
-        got, why = follow.music(a, self.docs.get("audio") or {}, self.own)
+        rep = self.docs.get("audio") or {}
+        got, why = follow.sound(a, rep) if a["key"] == "sound" else follow.music(a, rep, self.own)
         return "" if got == "followed" else why
 
 

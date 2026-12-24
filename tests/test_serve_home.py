@@ -38,14 +38,14 @@ def test_profiles_list(root):
     names = [p["name"] for p in env["data"]]
     assert "talking-head" in names and "base" not in names
     for p in env["data"]:
-        assert set(p) == {"name", "description"} and isinstance(p["description"], str)
+        assert set(p) == {"name", "description", "level"} and isinstance(p["description"], str)
 
 
 def test_profiles_list_reads_root_profiles(root):
     (root / "profiles").mkdir()
     (root / "profiles" / "mine-xyz.toml").write_text('description = "a root profile"\n')
     data = make_client(root).get("/api/profiles", headers=AUTH).json()["data"]
-    assert {"name": "mine-xyz", "description": "a root profile"} in data
+    assert {"name": "mine-xyz", "description": "a root profile", "level": ""} in data
 
 
 # ------------------------------------------------------------------------------------------------ new take

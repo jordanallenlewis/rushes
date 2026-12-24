@@ -92,14 +92,24 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
 
 def whole(doc: dict, entries: dict) -> dict:
     """What is decided for the whole video, not for one part."""
-    thumb = doc.get("thumbnail")
+    thumb, heard = doc.get("thumbnail"), entries.get("sound") or {}
+    music = doc.get("music")
+    if mood := heard.get("music"):
+        where = (music or {}).get("where") or "all"
+        music = None if mood == "none" else {"track": "", "mood": mood, "where": where}
     return {
         "title": entries.get("title", doc["title"]),
         "thumbnail": {k: thumb[k] for k in ("file", "time", "idea")} if thumb else None,
-        "music": doc.get("music"),
+        "music": music,
+        **({"sound": heard} if heard else {}),
         "spelling": doc.get("spelling") or [],
         "chapters": [{"beat": c["beat"], "title": c["title"]} for c in doc.get("chapters") or []],
     }
+
+
+def cuts_on_beat(ctx: Ctx) -> bool:
+    """Whether the cut chooses the music as well (``cut.on_beat``): only then does another music make a new cut."""
+    return ctx.p("cut.engine", "words") == "highlights" and ctx.p("cut.on_beat", "off") != "off"
 
 
 def seen_rev(parts: list[dict], every: dict, approved: dict | None) -> str:
@@ -131,9 +141,10 @@ def changes(approved: dict, parts: list[dict], every: dict) -> list[dict]:
         "spelling": "how a name is written",
         "chapters": "the chapters",
     }
-    return out + [
-        {"id": "", "n": 0, "title": t, "what": "changed"} for k, t in names.items() if approved.get(k, every[k]) != every[k]
-    ]
+    differs = [k for k in names if approved.get(k, every[k]) != every[k]]
+    place = lambda whole: (whole.get("sound") or {}).get("place")  # noqa: E731
+    odd = [names[k] for k in differs] + (["the sound of the place"] if place(approved) != place(every) else [])
+    return out + [{"id": "", "n": 0, "title": t, "what": "changed"} for t in odd]
 
 
 def unsupported(approved: dict) -> list[dict]:
@@ -346,7 +357,7 @@ class Gate:
         for u in found:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
-        pins.write(ctx.work, bind.pins_of(approved, rows, ing))
+        pins.write(ctx.work, bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx)))
         return None
 
     def _settle(self, ctx: Ctx) -> RushesError | None:

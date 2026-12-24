@@ -19,7 +19,7 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -34,6 +34,9 @@ function checkValue(k: string, value: unknown) {
         && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
+      case 'sound': return Object.keys(row).length > 0 && Object.keys(row).every(k => k === 'music' || k === 'place')
+        && (!('place' in row) || row.place === 'up' || row.place === 'down')
+        && (!('music' in row) || ['none', 'calm', 'warm', 'upbeat', 'focus'].includes(row.music as string));
       case 'brief': return typeof value === 'string';
       case 'title': return name(value);
       case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
@@ -130,7 +133,7 @@ const PLAIN: Record<string, string> = {
   needs: 'a missing shot', files: 'what a file is for', graphics: 'a text on the picture', overlays: 'a text on the picture',
   cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
   redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
-  strategy: 'a decision about the whole video',
+  strategy: 'a decision about the whole video', sound: 'the music and the sound of the place',
 };
 export type Names = Record<string, string>;
 

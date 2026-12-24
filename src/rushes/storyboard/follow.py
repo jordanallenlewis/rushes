@@ -232,5 +232,25 @@ def music(ask: dict, rep: dict, own: str) -> tuple[str, str]:
     return "not_possible", "no music plays: " + (str(skipped[0]) if skipped else "nothing in the music folder fits")
 
 
+def sound(ask: dict, rep: dict) -> tuple[str, str]:
+    """What became of a decision about the sound (``audio.soundrun.asked``), read from what was mixed."""
+    mixed = rep.get("sound") or {}
+    played = [d for d in mixed.get("decisions") or [] if d.get("kind") == "music" and d.get("chosen")]
+    if want := ask.get("music"):
+        bed = played or "generated_music" in rep or (rep.get("stages") or {}).get("music")
+        if want == "none" and bed:
+            return "adjusted", "music plays"
+        if want != "none" and not played:
+            skipped = mixed.get("skipped") or [d["reason"] for d in mixed.get("decisions") or [] if d.get("reason")]
+            return "not_possible", "no music plays: " + (str(skipped[0]) if skipped else "nothing in the music folder fits")
+        for d in played if want != "none" else []:
+            heard = next((c.get("mood") for c in d.get("candidates") or [] if c.get("id") == d["chosen"]), None)
+            if (heard or d.get("mood")) != want:
+                return "adjusted", f"no {want} music fits; {heard or d.get('mood')} music plays"
+    if ask.get("place") and (mixed.get("asked") or {}).get("place") != ask["place"]:
+        return "adjusted", "the sound of the place is as the profile has it"
+    return ("adjusted", mixed["place"]) if ask.get("place") and mixed.get("place") else ("followed", "")
+
+
 def answers(asks: list[dict], odd: dict[str, tuple[str, str]], row: Callable[..., dict], **more: Any) -> list[dict]:
     return [row(a, *odd.get(a["key"], ("followed", "")), **more) for a in asks]

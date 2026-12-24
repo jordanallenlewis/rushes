@@ -34,6 +34,12 @@
       }
     },
     "music": { "type": ["object", "null"] },
+    "sound": {
+      "type": "object",
+      "description": "What was decided about the sound of this video, in place of the profile's: no music or its mood, and the place's own sound louder or quieter.",
+      "properties": { "music": { "enum": ["none", "calm", "warm", "upbeat", "focus"] }, "place": { "enum": ["up", "down"] } },
+      "additionalProperties": false
+    },
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },
     "heard": { "type": "object", "description": "Recording -> every word as first heard, [text, t0, t1]: the full words are matched with these.", "additionalProperties": { "type": "array" } },

@@ -365,6 +365,10 @@ def talk() -> dict:
     keep("opening")
     p.write(strategy.view(p.doc, p.words, p.history)["rest"])
     keep("the rest")
+    before = p.ops
+    p.answer("sound", "none" if any(o["id"] == "none" for o in p.rows()["sound"]["options"]) else "mood:")
+    keep("the sound")
+    p.ops = before
     p.answer("opening", f"part:{A}")
     keep("the first opening again")
     return {"board": p.doc, "cases": cases}

@@ -68,6 +68,7 @@ export class BoardSession {
   readonly media: sb.Media = {
     light: (key, piece) => this.client.light(this.take, key, `light/${String(piece).padStart(3, '0')}.mp4`),
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
+    music: (mood) => this.client.music(this.take, this.profile, mood),
     still: (key, at) => this.client.light(this.take, key, 'still.jpg', Math.round(at * 10) / 10),
   };
 
@@ -155,6 +156,11 @@ export class BoardSession {
   edit(say: string, set: Record<string, unknown>, needs?: string[]): void {
     this.settle();
     this.push({ say, set: Object.entries(set).map(([entry, to]) => ({ entry, to })), ...(needs?.length ? { needs } : {}) });
+  }
+  /** Read everything again although the storyboard is the same: what the profile says was changed. */
+  async again(): Promise<void> {
+    this.answer = this.answer && { ...this.answer, stamp: '' };
+    await this.refresh();
   }
   /** One answer: its changes, and the storyboard made again when it says what the video is about. */
   async decide(say: string, set: Change[]): Promise<void> {

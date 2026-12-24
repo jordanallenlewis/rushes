@@ -49,6 +49,9 @@ def _check_value(entry: str, value: object) -> None:
         valid = bool(row.keys() & {"keep", "t0", "t1", "camera"}) and isinstance(row.get("keep", True), bool)
         valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
+    elif section == "sound":
+        valid = bool(row) and row.keys() <= {"music", "place"} and row.get("place", "up") in ("up", "down")
+        valid &= row.get("music", "none") in ("none", "calm", "warm", "upbeat", "focus")
     elif section == "brief":
         valid = isinstance(value, str)
     elif section == "title":
@@ -193,7 +196,7 @@ _PLAIN = {
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
-    "strategy": "a decision about the whole video",
+    "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
 }  # fmt: skip
 
 

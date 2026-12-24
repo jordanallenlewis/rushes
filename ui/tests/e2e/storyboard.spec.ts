@@ -33,7 +33,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -44,13 +44,13 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     await r.fulfill({ json: got });
   });
   await page.route('**/api/takes/sample-take/storyboard?**', (r) => {
-    const stamp = `${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
+    const stamp = `${!!s.offer}:${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
       state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: data.words, captions: data.captions,
-      files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: weighed(s.ops) } : {}),
+      files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
   });
@@ -82,6 +82,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     const to = Math.min(body.length - 1, range[2] ? Number(range[2]) : body.length - 1);
     return r.fulfill({ status: 206, body: body.subarray(from, to + 1), contentType, headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${from}-${to}/${body.length}` } });
   });
+  await page.route('**/media/sample-take/@music/**', (r) => r.fulfill({ body: media.wav[0], contentType: 'audio/wav' }));
   await page.goto(`#/take/sample-take/talking-head/${hash}`);
   return s;
 }
@@ -376,7 +377,7 @@ test('hands-on decides one thing at a time, and the storyboard changes beside it
   await ask(page).getByRole('button', { name: 'Decide the rest for me' }).click();
   await expect(ask(page)).toHaveCount(0);
   await level(page, 'Hands-off');
-  await page.getByRole('button', { name: '6 things decided about the video' }).click();
+  await page.getByRole('button', { name: '7 things decided about the video' }).click();
   await shot(page, 'decided');
   // taken back into the person's hands, at any level
   await page.getByRole('button', { name: 'Let me decide this: Opening' }).click();
@@ -395,7 +396,7 @@ test('guided asks only what it cannot know; hands-off asks nothing and says why'
   await shot(page, 'guided');
   await level(page, 'Hands-off');
   await expect(ask(page)).toHaveCount(0);
-  await page.getByRole('button', { name: '6 things decided about the video' }).click();
+  await page.getByRole('button', { name: '7 things decided about the video' }).click();
   await expect(page.getByTestId('agent-decided')).toContainText('It says what the video holds.');
   await shot(page, 'hands-off');
   expect(s.posts).toBe(0);
@@ -426,5 +427,111 @@ test('decides on a phone', async ({ browser }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await pick.tap();
   await asked(page, 'Should anything else go, or come back?');
+  await context.close();
+});
+
+test('the music can be heard before it is chosen, and the storyboard plays the choice', async ({ page }) => {
+  const s = await talk(page);
+  await level(page, 'Hands-on');
+  await asked(page, 'What should somebody remember');
+  await ask(page).getByRole('button', { name: 'You decide' }).click();
+  await asked(page, 'Who tied the boat to the wall?');
+  await ask(page).getByRole('button', { name: 'You decide' }).click();
+  await ask(page).getByRole('button', { name: /^One dry night/ }).click();
+  await asked(page, 'How should it open?');
+  await ask(page).getByRole('button', { name: /^The water goes down/ }).click();
+  await asked(page, 'Should anything else go, or come back?');
+  await ask(page).getByRole('button', { name: 'Decide the rest for me' }).click();
+  await expect(ask(page)).toHaveCount(0);
+  await page.getByRole('button', { name: '7 things decided about the video' }).click();
+  await page.getByRole('button', { name: 'Let me decide this: Sound' }).click();
+  await asked(page, 'music');
+  await shot(page, 'sound');
+  const music: string[] = [];
+  page.on('request', (r) => { if (r.url().includes('/@music/')) music.push(new URL(r.url()).pathname.split('/').pop()!); });
+  await ask(page).getByRole('button', { name: /^Listen: Calm music/ }).click();
+  await expect(ask(page).getByRole('button', { name: /^Stop: Calm music/ })).toBeVisible();
+  await expect.poll(() => music).toContain('calm');
+  await shot(page, 'sound-playing');
+  await page.evaluate(() => performance.clearResourceTimings());
+  await ask(page).getByRole('button', { name: /^Calm music/ }).click();
+  await expect(ask(page)).toHaveCount(0);
+  await expect(page.getByTestId('agent-decided')).toContainText('Calm music');
+  await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+  await expect.poll(() => page.evaluate(() => [...performance.getEntriesByType('resource')].some((r) => r.name.includes('/@music/calm')))).toBe(true);
+  expect(s.ops.at(-1)?.set?.map((c) => c.entry)).toEqual(expect.arrayContaining(['sound', 'strategy/sound']));
+});
+
+const offer = { what: 'sound', times: 3, keys: ['sound.music'], own: false, name: 'my-talking-head' };
+async function learns(page: Page, s: Board) {
+  const bodies: unknown[] = [];
+  await page.route('**/api/profiles/*/learn', (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    bodies.push(r.request().postDataJSON());
+    s.offer = null;
+    return r.fulfill({ json: { rushes_json: 1, command: 'profile learn', ok: true, warnings: [], error: null, data: { rows: [], blocked_by_lock: [], rejected: [], takes: [], settled: [], profile: 'my-talking-head', written: ['sound.music'], undo: 1 } } });
+  });
+  await page.route('**/api/profiles/*/restore', (r) => { bodies.push('restored'); return r.fulfill({ json: { rushes_json: 1, command: 'profile restore', ok: true, warnings: [], error: null, data: {} } }); });
+  return bodies;
+}
+
+test('the same answer three times is offered once to the profile, and taken back', async ({ page }) => {
+  const s = await open(page, { talk: true, board: talked.board, offer });
+  const bodies = await learns(page, s);
+  await asked(page, 'the same answer in your last 3 videos');
+  await shot(page, 'offer');
+  await ask(page).getByRole('button', { name: 'Put it in my profile' }).click();
+  await expect(page.getByTestId('agent-kept')).toContainText('is now part of my-talking-head');
+  await asked(page, 'Who tied the boat to the wall?');
+  await shot(page, 'offer-yes');
+  await page.getByTestId('agent-kept').getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByTestId('agent-kept')).toContainText('Taken back.');
+  expect(bodies).toEqual([{ accept: ['sound.music'], name: 'my-talking-head' }, 'restored', { reject: ['sound.music'] }]);
+  expect(s.posts).toBe(0); // this video is as it was
+});
+
+test('a profile that asks less says so, and the person’s own choice wins', async ({ page }) => {
+  const starts = (name: string) => page.route('**/api/profiles', async (r) => {
+    const got = await (await r.fetch()).json();
+    got.data = got.data.map((p: { name: string }) => (p.name === 'talking-head' ? { ...p, level: name } : p));
+    await r.fulfill({ json: got });
+  });
+  await starts('hands-off');
+  await talk(page);
+  await expect(page.getByTestId('agent-level')).toContainText('This profile starts hands-off. You usually work guided.');
+  await expect(ask(page)).toHaveCount(0);
+  await shot(page, 'level');
+  await page.getByRole('button', { name: 'Work guided' }).click();
+  await asked(page, 'Who tied the boat to the wall?');
+  await expect(page.getByTestId('agent-level')).toHaveCount(0);
+  await page.reload();
+  await asked(page, 'Who tied the boat to the wall?');
+});
+
+test('sound, offer and level on a phone', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', baseURL: test.info().project.use.baseURL });
+  const page = await context.newPage();
+  await page.route('**/api/profiles', async (r) => {
+    const got = await (await r.fetch()).json();
+    got.data = got.data.map((p: { name: string }) => (p.name === 'talking-head' ? { ...p, level: 'hands-off' } : p));
+    await r.fulfill({ json: got });
+  });
+  const s = await open(page, { talk: true, board: talked.board, offer });
+  await learns(page, s);
+  await page.getByRole('button', { name: /^Agent/ }).click();
+  await expect(page.getByTestId('agent-level')).toBeVisible();
+  await shot(page, 'phone-level');
+  for (const b of await page.getByTestId('agent-level').getByRole('button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.getByRole('button', { name: 'Work guided' }).tap();
+  await asked(page, 'the same answer in your last 3 videos');
+  await shot(page, 'phone-offer');
+  await ask(page).getByRole('button', { name: 'No, keep asking' }).tap();
+  await asked(page, 'Who tied the boat to the wall?');
+  await page.getByRole('button', { name: '6 things decided about the video' }).tap();
+  await page.getByRole('button', { name: 'Let me decide this: Sound' }).tap();
+  await asked(page, 'music');
+  await shot(page, 'phone-sound');
+  expect((await ask(page).getByRole('button', { name: /^Listen: Calm music/ }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await context.close();
 });

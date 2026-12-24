@@ -324,7 +324,7 @@ def beat_grid(ctx: Ctx, target_s: float, out_words: list, fits) -> tuple[BeatGri
     doc["beat"]["drift"] = beats.drift()
     if why := fits(beats):
         return None, doc, why
-    asked = float(ctx.p("sound.music_start", -1.0))
+    asked = float(soundrun.settings(ctx, "cut")[1].get("music_start", -1.0))
     if asked >= 0:
         start, start_why = beatlib.nearest(beats.times, asked % music.cycle_s), "the beat nearest to sound.music_start"
     else:
@@ -2328,7 +2328,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     ]
     files += [ctx.w("salience.json"), ctx.take / "edits.json"]
     if _beat_wanted(ctx):
-        files += soundrun.library_files(ctx, ("music",))
+        files += soundrun.library_files(ctx, ("music",), "cut")
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
         files.append(Path(str(ctx.p("render.intro"))).expanduser())
     elif ctx.p("render.intro"):  # joined in front: its length is the master offset

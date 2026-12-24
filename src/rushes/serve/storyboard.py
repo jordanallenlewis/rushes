@@ -221,6 +221,7 @@ def view(
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
     doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
+    p = _profile(prof, dirs)
     boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
     return {
@@ -235,7 +236,7 @@ def view(
         "files": files,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
-        "strategy": strategy.view(doc, said, history, _profile(prof, dirs)),
+        "strategy": strategy.view(doc, said, history, p),
     }
 
 

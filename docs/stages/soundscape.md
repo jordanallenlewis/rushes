@@ -190,6 +190,19 @@ rushes run <take> --profile talking-head --set sound.sfx=off                # no
 rushes run <take> --profile talking-head --set 'sound.sfx_mute=["sfx:0123456789"]'   # drop one sound
 ```
 
+## The sound of one video
+
+A storyboard can decide the sound of its video (`sound` in the approved storyboard): `music` is `none` or a mood, and
+`place` is `up` or `down`. It goes over the profile's `[audio]` and `[sound]` for that video only.
+
+- A mood picks a track as `sound.music_mood` does, and replaces a track the profile names. When no track fits it, the
+  nearest one plays and the record says `adjusted`.
+- `place: up` plays the take's own room tone 10 dB louder in the gaps, at most -40 dBFS. It needs a second of it and at
+  least 3 dB more than the profile's bed; otherwise the usual bed plays and the record says why. `down` plays none.
+- Where nobody speaks, `place` moves the music instead: 6 dB down to hear the place, 18 dB up to cover it.
+
+The stage writes what it did to `work/followed/audio.json`, and the comparison with the storyboard reads it.
+
 ## Loudness with beds
 
 The voice bus sits at the platform target; the beds are added to it, then one master gain and the true-peak limiter

@@ -305,7 +305,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -340,7 +341,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -391,7 +393,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -442,7 +445,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -472,7 +476,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -502,7 +507,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -558,7 +564,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -600,7 +607,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -651,7 +659,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -693,7 +702,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -749,7 +759,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -797,7 +808,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -810,6 +822,130 @@
       "handed": [
        {
         "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/sound",
         "to": {
          "choice": "as-is",
          "by": "rushes",
@@ -830,7 +966,8 @@
       "title",
       "opening",
       "out",
-      "look"
+      "look",
+      "sound"
      ]
     },
     "rest": [
@@ -876,6 +1013,14 @@
      },
      {
       "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/sound",
       "to": {
        "choice": "as-is",
        "by": "rushes",
@@ -932,7 +1077,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -967,7 +1113,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -1022,7 +1169,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "decided",
@@ -1082,7 +1230,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -1112,7 +1261,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -1142,7 +1292,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -1198,7 +1349,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -1240,7 +1392,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -1291,7 +1444,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -1333,7 +1487,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -1389,7 +1544,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -1437,7 +1593,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -1457,6 +1614,130 @@
         }
        }
       ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "Who tied the boat to the wall? My grandfather.",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/sound",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
      }
     ],
     "ask": {
@@ -1467,7 +1748,8 @@
       "title",
       "opening",
       "out",
-      "look"
+      "look",
+      "sound"
      ]
     },
     "rest": [
@@ -1505,6 +1787,14 @@
      },
      {
       "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/sound",
       "to": {
        "choice": "as-is",
        "by": "rushes",
@@ -1557,7 +1847,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -1592,7 +1883,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -1643,7 +1935,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -1694,7 +1987,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -1724,7 +2018,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -1754,7 +2049,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -1810,7 +2106,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -1852,7 +2149,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -1903,7 +2201,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -1945,7 +2244,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -2001,7 +2301,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -2049,7 +2350,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -2069,6 +2371,130 @@
         }
        }
       ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/sound",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
      }
     ],
     "ask": {
@@ -2081,7 +2507,8 @@
       "title",
       "opening",
       "out",
-      "look"
+      "look",
+      "sound"
      ]
     },
     "rest": [
@@ -2119,6 +2546,14 @@
      },
      {
       "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/sound",
       "to": {
        "choice": "as-is",
        "by": "rushes",
@@ -2176,7 +2611,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -2211,7 +2647,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -2262,7 +2699,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -2313,7 +2751,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -2343,7 +2782,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -2373,7 +2813,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -2429,7 +2870,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -2471,7 +2913,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -2522,7 +2965,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -2564,7 +3008,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -2620,7 +3065,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -2668,7 +3114,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -2688,6 +3135,130 @@
         }
        }
       ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/sound",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
      }
     ],
     "ask": {
@@ -2697,7 +3268,8 @@
       "title",
       "opening",
       "out",
-      "look"
+      "look",
+      "sound"
      ]
     },
     "rest": [
@@ -2727,6 +3299,14 @@
      },
      {
       "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/sound",
       "to": {
        "choice": "as-is",
        "by": "rushes",
@@ -2792,7 +3372,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -2827,7 +3408,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -2878,7 +3460,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -2933,7 +3516,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -2963,7 +3547,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -2993,7 +3578,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "decided",
@@ -3058,7 +3644,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -3100,7 +3687,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -3151,7 +3739,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -3193,7 +3782,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -3249,7 +3839,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -3297,7 +3888,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -3317,6 +3909,130 @@
         }
        }
       ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/sound",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
      }
     ],
     "ask": {
@@ -3325,7 +4041,8 @@
      "hands-on": [
       "opening",
       "out",
-      "look"
+      "look",
+      "sound"
      ]
     },
     "rest": [
@@ -3347,6 +4064,14 @@
      },
      {
       "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/sound",
       "to": {
        "choice": "as-is",
        "by": "rushes",
@@ -3422,7 +4147,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -3457,7 +4183,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -3508,7 +4235,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -3563,7 +4291,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -3593,7 +4322,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -3623,7 +4353,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "decided",
@@ -3697,7 +4428,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -3734,7 +4466,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "decided",
@@ -3794,7 +4527,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -3836,7 +4570,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "open",
@@ -3892,7 +4627,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -3940,7 +4676,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "open",
@@ -3960,6 +4697,130 @@
         }
        }
       ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/sound",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
      }
     ],
     "ask": {
@@ -3967,7 +4828,8 @@
      "guided": [],
      "hands-on": [
       "out",
-      "look"
+      "look",
+      "sound"
      ]
     },
     "rest": [
@@ -3981,6 +4843,14 @@
      },
      {
       "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/sound",
       "to": {
        "choice": "as-is",
        "by": "rushes",
@@ -4032,6 +4902,11 @@
      "choice": "as-is",
      "by": "rushes",
      "entries": []
+    },
+    "strategy/sound": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
     }
    },
    "strategy": {
@@ -4066,7 +4941,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -4101,7 +4977,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -4152,7 +5029,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -4207,7 +5085,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -4237,7 +5116,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -4267,7 +5147,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "decided",
@@ -4341,7 +5222,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -4378,7 +5260,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "decided",
@@ -4438,7 +5321,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -4480,7 +5364,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -4536,7 +5421,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -4584,7 +5470,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -4597,6 +5484,913 @@
       "handed": [
        {
         "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/sound",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": []
+    },
+    "rest": [],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "the sound",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/ask-c9108d06": {
+     "choice": "leave",
+     "by": "rushes",
+     "entries": []
+    },
+    "title": "One dry night",
+    "strategy/title": {
+     "choice": "title:11cc0e1d",
+     "by": "person",
+     "entries": [
+      "title"
+     ]
+    },
+    "order/beat:cccccccccc": {
+     "rank": 1.0
+    },
+    "strategy/opening": {
+     "choice": "part:beat:cccccccccc",
+     "by": "person",
+     "entries": [
+      "order/beat:cccccccccc"
+     ]
+    },
+    "strategy/out": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/look": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/sound": {
+     "choice": "mood:calm",
+     "by": "person",
+     "entries": [
+      "sound"
+     ]
+    },
+    "sound": {
+     "music": "calm"
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        },
+        "hear": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": "op1",
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "title",
+          "drop": true
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "One dry night",
+      "why": "another way to say it",
+      "clear": [
+       {
+        "entry": "title",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op2",
+      "handed": [
+       {
+        "entry": "title",
+        "drop": true
+       },
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "drop": true
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        },
+        "hear": null
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        },
+        "hear": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "The water goes down",
+      "why": "The night everything changed.",
+      "clear": [
+       {
+        "entry": "order/beat:cccccccccc",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op3",
+      "handed": [
+       {
+        "entry": "order/beat:cccccccccc",
+        "drop": true
+       },
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        },
+        "hear": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        },
+        "hear": null
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "sound",
+          "drop": true
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "Calm music",
+      "why": "it leaves the words in front",
+      "clear": [
+       {
+        "entry": "sound",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op5",
+      "handed": [
+       {
+        "entry": "sound",
+        "drop": true
+       },
+       {
+        "entry": "strategy/sound",
         "to": {
          "choice": "as-is",
          "by": "rushes",
@@ -4651,6 +6445,11 @@
      "choice": "as-is",
      "by": "rushes",
      "entries": []
+    },
+    "strategy/sound": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
     }
    },
    "strategy": {
@@ -4685,7 +6484,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "part:beat:aaaaaaaaaa",
@@ -4720,7 +6520,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -4771,7 +6572,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -4826,7 +6628,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:11cc0e1d",
@@ -4856,7 +6659,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "title:d02a821b",
@@ -4886,7 +6690,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "decided",
@@ -4951,7 +6756,8 @@
          "file": "harbour.mov",
          "t0": 2.0,
          "t1": 5.5
-        }
+        },
+        "hear": null
        },
        {
         "id": "part:beat:cccccccccc",
@@ -4993,7 +6799,8 @@
          "file": "harbour.mov",
          "t0": 12.0,
          "t1": 15.1
-        }
+        },
+        "hear": null
        }
       ],
       "state": "decided",
@@ -5044,7 +6851,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        },
        {
         "id": "back:beat:eeeeeeeeee",
@@ -5086,7 +6894,8 @@
          "file": "harbour.mov",
          "t0": 0.2,
          "t1": 1.7
-        }
+        },
+        "hear": null
        }
       ],
       "state": "handed",
@@ -5142,7 +6951,8 @@
          "file": "harbour.mov",
          "t0": 17.0,
          "t1": 20.1
-        }
+        },
+        "hear": null
        },
        {
         "id": "still",
@@ -5190,7 +7000,8 @@
         "seconds": 14.18,
         "keeps": [],
         "loses": [],
-        "show": null
+        "show": null,
+        "hear": null
        }
       ],
       "state": "handed",
@@ -5203,6 +7014,130 @@
       "handed": [
        {
         "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "sound",
+      "about": "Sound",
+      "ask": "What should be heard behind the voice?",
+      "depends": "only the sound; every part stays as it is",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "No music, only the voice and the place",
+        "short": "No music",
+        "why": "the way your profile does it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Sound: No music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "none",
+         "level": 0.0
+        }
+       },
+       {
+        "id": "mood:calm",
+        "label": "Calm music",
+        "short": "Calm music",
+        "why": "it leaves the words in front",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "music": "calm"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "mood:calm",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: Calm music",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": {
+         "music": "calm",
+         "level": 1.0
+        }
+       },
+       {
+        "id": "place",
+        "label": "Hear more of the place between the words",
+        "short": "More of the place",
+        "why": "it sounds less like a studio",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "sound",
+          "to": {
+           "place": "up"
+          }
+         },
+         {
+          "entry": "strategy/sound",
+          "to": {
+           "choice": "place",
+           "by": "person",
+           "entries": [
+            "sound"
+           ]
+          }
+         }
+        ],
+        "say": "Sound: More of the place",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null,
+        "hear": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "No music",
+      "why": "the way your profile does it",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/sound",
         "to": {
          "choice": "as-is",
          "by": "rushes",

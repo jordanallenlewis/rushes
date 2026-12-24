@@ -50,7 +50,8 @@ A partial re-run counts only the work in that run.
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
-**Hands-off** is the default and runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
+A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
+**Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
 **Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
 profile; **What's this?** opens the full sign-off guide.
 

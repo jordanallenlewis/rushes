@@ -377,3 +377,40 @@ test('on a phone the profile sits under the list, at the full width', async ({ p
   expect(at!.x + at!.width).toBeLessThanOrEqual(390);
   expect(at!.width).toBeGreaterThan(20);
 });
+
+test('what a profile asks is seen and changed where the profile is edited', async ({ page }) => {
+  await page.route('**/api/contract', async (route) => {
+    const doc = await (await route.fetch()).json();
+    doc.data.serve.capabilities.style = true;
+    await route.fulfill({ json: doc });
+  });
+  const answer = (data: unknown) => ({ json: { rushes_json: 1, command: 'profile', ok: true, warnings: [], error: null, data } });
+  let settled = [{ what: 'sound', about: 'Sound', values: { 'sound.music': 'none' } }];
+  let level = '';
+  const sent: unknown[] = [];
+  await page.route('**/api/profiles/asks-me/explain', (r) => r.fulfill(answer([{ key: 'review.level', value: level, from: 'defaults' }, { key: 'sound.music', value: 'none', from: 'defaults' }])));
+  await page.route('**/api/profiles/asks-me/history', (r) => r.fulfill(answer({ profile: 'vlog', versions: [] })));
+  await page.route('**/api/profiles/asks-me/learn', (r) => {
+    if (r.request().method() === 'POST') { sent.push(r.request().postDataJSON()); settled = []; }
+    return r.fulfill(answer({ rows: [], blocked_by_lock: [], rejected: [], takes: [], settled }));
+  });
+  await page.route('**/api/profiles/asks-me/notes', (r) => {
+    const body = r.request().postDataJSON();
+    sent.push(body);
+    level = body.rows[0].value;
+    return r.fulfill(answer({ phrases: [], rows: [], unmapped: [], unchanged: [], conflicts: [], blocked_by_lock: [], warnings: [], saved: { 'review.level': level } }));
+  });
+  await duplicate(page, 'vlog');
+  await saveAs(page, 'asks-me');
+  await page.getByRole('tab', { name: 'Style' }).click();
+  const box = page.getByRole('region', { name: 'What it asks you' });
+  await expect(box).toContainText('Your answers, not asked any more');
+  if (process.env.SHOTS) { await box.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/strategy-profile.png` }); }
+  await box.getByLabel('How much it asks at first').selectOption('Hands-on');
+  await expect(page.getByText('Videos of this profile start hands-on. What you choose in a project wins.')).toBeVisible();
+  await box.getByRole('button', { name: 'Ask me again: Sound' }).click();
+  await expect(page.getByText('Sound: you are asked again.')).toBeVisible();
+  await expect(box).not.toContainText('Your answers');
+  await expect(box.getByLabel('How much it asks at first')).toHaveValue('hands-on');
+  expect(sent).toEqual([{ write: true, rows: [{ key: 'review.level', value: 'hands-on', phrase: 'chosen in the studio' }] }, { ask_again: ['sound'] }]);
+});

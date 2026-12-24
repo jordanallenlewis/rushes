@@ -38,6 +38,10 @@
   // svelte-ignore state_referenced_locally
   const runs = new TakeRuns(take);
   let busy = $state(false);
+  // the level is the one of this profile: what it starts with, or what was chosen with it
+  // svelte-ignore state_referenced_locally
+  autonomy.profile = profile;
+  void autonomy.ready(app.client);
   let startedMode = $state(autonomy.level);
   let now = $state(Date.now() / 1000);
   let moreOpen = $state(false);
@@ -165,6 +169,7 @@
   async function startRun(opts?: { from?: string; set?: string[] }) {
     busy = true;
     try {
+      await autonomy.ready(app.client);
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
       await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });

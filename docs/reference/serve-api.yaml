@@ -677,7 +677,7 @@ paths:
   /api/profiles:
     get:
       tags: [cli]
-      summary: "rushes profile list: [{name, description}] (the profiles a run of this server can use, without base; no paths)"
+      summary: "rushes profile list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the profiles a run of this server can use, without base; no paths)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -718,14 +718,14 @@ paths:
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
-      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, own (the rows can be written: your own profile, not a built-in)}; writes nothing"
+      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in)}; writes nothing"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
     post:
       tags: [cli]
-      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,...]: reject rows (not offered again for the same evidence) or write the accepted ones into your own profile (a built-in is refused)"
+      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,... [--as NAME]] [--ask-again WHAT,...]: reject rows (not offered again for the same evidence), write the accepted ones into your own profile (a built-in is refused, name writes a new one built on it), or ask a settled question again; undo: the profile version to restore"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -736,6 +736,8 @@ paths:
               properties:
                 accept: {type: array, items: {type: string}}
                 reject: {type: array, items: {type: string}}
+                ask_again: {type: array, items: {type: string, enum: [look, sound]}}
+                name: {type: string}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1156,8 +1158,9 @@ paths:
         strategy: {decisions, ask: {hands-off, guided, hands-on: [decision id]}, rest, again, unfit}: what is decided for
         the whole video (src/rushes/storyboard/strategy.py). A decision is {id, about, ask, depends, state:
         open|decided|handed|known, by, chosen, why, options: [{id, label, why, recommended, set, touches, seconds, keeps,
-        loses, show}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
-        send to .../edits as they are; again: a new brief is worth making the storyboard again for.
+        loses, show, hear}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
+        send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
+        the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1511,6 +1514,19 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {description: 'not there, or the message "no video stream" for an audio-only file', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "503": {$ref: "#/components/responses/Error"}
+  /media/{take}/@music/{mood}:
+    get:
+      tags: [media]
+      summary: The track the full edit would play for a mood, to hear before the music is decided; HEAD too, with Range
+      description: "profile: what the profile asks for. The file is found by the audio step's own rule from the profile's
+        library and the starter pack; the address never names a path."
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: mood, in: path, required: true, schema: {type: string, enum: [profile, calm, warm, upbeat, focus]}}
+        - {$ref: "#/components/parameters/profile"}
+      responses:
+        "200": {description: audio, content: {audio/flac: {}}}
+        "404": {$ref: "#/components/responses/Error"}
   /media/{take}/@light/{key}/still.jpg:
     get:
       tags: [media]

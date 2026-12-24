@@ -14,7 +14,7 @@
   import { commands } from '../lib/commands.svelte';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -36,7 +36,7 @@
 
   const kept = $derived((b.now?.parts ?? []).filter((p) => p.keep));
   const out = $derived((b.now?.parts ?? []).filter((p) => !p.keep));
-  const play_ = $derived(b.doc && b.now && b.answer ? playBoard(b.doc, b.now, b.answer, b.media) : null);
+  const play_ = $derived(b.doc && b.now && b.answer ? playBoard(b.doc, b.now, b.answer, b.media, heard(b.entries)) : null);
   const part = $derived(b.now?.parts.find((p) => p.id === selected) ?? kept[0] ?? null);
   const missing = $derived(kept.filter((p) => b.beats.get(p.id)?.seen?.kind === 'missing'));
   const ratio = $derived(play_ ? play_.width / play_.height : 16 / 9);
@@ -365,7 +365,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">A quick sketch without music.{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 

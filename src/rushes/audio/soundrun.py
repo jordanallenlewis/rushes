@@ -60,6 +60,32 @@ def section(ctx: Ctx) -> dict:
         return {}
 
 
+PLACE_UP_DB, PLACE_LEAST_DB, PLACE_MOST_DB = 10.0, -48.0, -40.0  # dB: how far the sound of the place is raised between the words
+PLACE_HEARD_DB = 3.0  # dB over the usual level (sound.ambience_db): less than this nobody hears
+SHIFT_DB = {"up": 6.0, "down": -18.0}  # dB further under the place's sound, where nobody speaks (down: in front of it)
+
+
+def asked(ctx: Ctx, step: str = "audio") -> dict:
+    """What somebody decided about the sound of this one video: ``{music: none | a mood, place: up | down}``, each only when
+    decided (``pins``, key ``sound``). {} without an approved storyboard."""
+    from ..storyboard import pins  # noqa: PLC0415 - most runs have none
+
+    row = next((a for a in pins.asks(ctx, step) if a["key"] == "sound"), {})
+    return {k: row[k] for k in ("music", "place") if row.get(k)}
+
+
+def settings(ctx: Ctx, step: str = "audio") -> tuple[dict, dict]:
+    """``([audio], [sound])`` as they hold for this video: the profile's, with the music somebody decided on in their place.
+    A mood is chosen for as ``sound.music_mood`` is, whatever track the profile names."""
+    A, S = dict(ctx.profile.section("audio") or {}), section(ctx)
+    if music := asked(ctx, step).get("music"):
+        A |= {"music": "", "music_generate": ""}
+        S |= {"music": "none" if music == "none" else "auto", "music_start": -1.0}
+        if music != "none":
+            S["music_mood"] = music
+    return A, S
+
+
 def allowed_plugins(ctx: Ctx) -> set[str]:
     return {str(x) for x in (ctx.p("plugins.allow") or [])}
 
@@ -75,9 +101,9 @@ def wants_assets(S: dict) -> bool:
     )
 
 
-def library_files(ctx: Ctx, kinds: tuple[str, ...] = ("music", "ambience")) -> list[Path]:
+def library_files(ctx: Ctx, kinds: tuple[str, ...] = ("music", "ambience"), step: str = "audio") -> list[Path]:
     """The library files a stage depends on (audio, licences and tags), for its input fingerprint."""
-    S = section(ctx)
+    A, S = settings(ctx, step) if "music" in kinds else ({}, section(ctx))
     lib = library(ctx)
     files: list[Path] = []
     if lib and lib.is_dir() and wants_assets(S):
@@ -87,8 +113,8 @@ def library_files(ctx: Ctx, kinds: tuple[str, ...] = ("music", "ambience")) -> l
             if p.is_file()
             and (p.suffix.lower() in ss.AUDIO_EXT or p.name.endswith(".licence.json") or p.name in (FOLDER_LICENCE, TAGS))
         )
-    if "music" in kinds and ctx.p("audio.music"):
-        mp = Path(str(ctx.p("audio.music"))).expanduser()
+    if A.get("music"):
+        mp = Path(str(A["music"])).expanduser()
         files += [p for p in (mp, ss.licence_file(mp)) if p.exists()]
     return files
 
@@ -136,14 +162,14 @@ def edit_music(ctx: Ctx, runtime: float, words: list[tuple[float, float]]) -> tu
     """``(the music the whole edit gets, "")`` by the rule the audio stage uses, or ``(None, why there is none)``."""
     from . import chain  # noqa: PLC0415
 
-    S = section(ctx)
+    A, S = settings(ctx, "cut")
     allowed = allowed_plugins(ctx)
-    if ctx.p("audio.music"):
-        path = Path(str(ctx.p("audio.music"))).expanduser()
+    if A.get("music"):
+        path = Path(str(A["music"])).expanduser()
         if not path.is_file():
             return None, "the music file of audio.music is missing"
         asset, pick = ss.read_asset(path, "path", allowed, kind="music"), None
-    elif str(ctx.p("audio.music_generate") or "").strip():
+    elif str(A.get("music_generate") or "").strip():
         return None, "the music is generated after the cut"
     elif str(S.get("music", "none")) == "none":
         return None, ""
@@ -194,7 +220,7 @@ def music_start(ctx: Ctx) -> float:
     """Where in its track the music starts (s): where the cut counted the beats from, else ``sound.music_start``."""
     if doc := on_beat_music(ctx):
         return float(doc["start_s"])
-    return max(0.0, float(section(ctx).get("music_start", -1.0)))
+    return max(0.0, float(settings(ctx)[1].get("music_start", -1.0)))
 
 
 def did(kind: str, key: list) -> str:
@@ -207,11 +233,17 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
     bit-identical to a run without the soundscape). Emits the music ``considering`` / ``decided`` events."""
     from . import chain  # noqa: PLC0415
 
-    S = section(ctx)
+    own, S = settings(ctx)
+    ask = asked(ctx)
+    place = ask.get("place", "")
     music, amb = str(S.get("music", "none")), str(S.get("ambience", "none"))
+    if place == "down" and words:
+        amb = "none"
     rep: dict = {"music": music, "ambience": amb, "decisions": [], "assets": [], "skipped": []}
-    if ctx.p("audio.music"):  # the PF8 explicit bed: used as it is, its licence recorded and gated
-        a = ss.read_asset(Path(str(ctx.p("audio.music"))).expanduser(), "path", allowed_plugins(ctx), kind="music")
+    if ask:
+        rep["asked"] = ask
+    if own.get("music"):  # the PF8 explicit bed: used as it is, its licence recorded and gated
+        a = ss.read_asset(Path(str(own["music"])).expanduser(), "path", allowed_plugins(ctx), kind="music")
         rep["assets"].append(a.record())
         if music != "none":
             rep["skipped"].append("sound.music: audio.music is set, that bed is used")
@@ -219,7 +251,8 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
     elif A.get("music") and music != "none":  # a generated bed (audio.music_generate, rushes#259) is the bed
         rep["skipped"].append("sound.music: audio.music_generate made the bed, that bed is used")
         music = "none"
-    if music == "none" and amb == "none":
+    raised = place == "up" and bool(words)
+    if music == "none" and amb == "none" and not raised:
         return None, rep
     cat = catalogue(ctx)
     by_id = {a.id: a for a in cat}
@@ -270,6 +303,8 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
             f"{under_db:g} dB (no duck); set music_under_db >= music_gap_db"
         )
         gap_db = under_db
+    if place and not words:  # the recording's own sound is what the music sits under
+        under_db, gap_db = under_db + SHIFT_DB[place], gap_db + SHIFT_DB[place]
     pack_amb = next((a for a in cat if a.kind == "ambience" and a.licensed), None)
     level = float(S.get("ambience_db", -58.0))
 
@@ -299,17 +334,33 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
             if dip := A.get("peak_dip"):  # the dip before the top-salience moment (rushes#665)
                 bed, info["music"]["dip"] = chain.dip_bed(bed, sr, dip)
             out.append(bed)
-        if amb != "none":
+        if amb != "none" or raised:
             pa = chain._load_stereo(pack_amb.path, sr) if pack_amb is not None and amb in ("auto", "pack") else None
             pieces = from_dicts(edl["pieces"])
             exclude = [window for a, b in privacy.prohibited_spans(ctx) for window in to_output_windows(pieces, a, b)]
-            b, info["ambience"] = ss.ambience_bed(amb, vbus, sr, w, level, pa, exclude=exclude)
+            b = None
+            if raised:
+                b, info["ambience"], rep["place"] = _louder_place(vbus, sr, w, level, exclude)
+                rep["ambience"] = "roomtone" if b is not None else amb
+            if b is None and amb != "none":
+                b, info["ambience"] = ss.ambience_bed(amb, vbus, sr, w, level, pa, exclude=exclude)
             if b is not None:
                 out.append(b)
         return out, info
 
     rep["pack_ambience"] = pack_amb.record() if pack_amb is not None and amb in ("auto", "pack") else None
     return beds_fn, rep
+
+
+def _louder_place(vbus: np.ndarray, sr: int, words: Any, level: float, exclude: list) -> tuple[Any, dict, str]:
+    """The take's own room tone, clearly louder between the words than the profile has it: ``(bed or None, info, why not)``."""
+    want = min(PLACE_MOST_DB, max(level + PLACE_UP_DB, PLACE_LEAST_DB))
+    b, info = ss.ambience_bed("roomtone", vbus, sr, words, want, None, exclude=exclude)
+    if b is None or info.get("roomtone_pool_s", 0.0) < ss.ROOMTONE_MIN_POOL:
+        return None, info, "the recording has too little of the place without a voice to raise it"
+    if info["measured_db"] < level + PLACE_HEARD_DB:
+        return None, info, "the place is too quiet in the recording to raise it without raising the noise"
+    return b, info, ""
 
 
 def finish_report(ctx: Ctx, rep: dict, stages_sound: dict | None) -> dict:

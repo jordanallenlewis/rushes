@@ -47,6 +47,7 @@ import type {
   TelemetryStatus,
   ExplainRow,
   ProfileHistory,
+  Learned,
   StyleLearn,
   StyleMatch,
   NotesBody,
@@ -410,8 +411,8 @@ export class Client {
   profileHistory(profile: string): Promise<ProfileHistory> { return this.get<ProfileHistory>(`api/profiles/${enc(profile)}/history`); }
   profileLearn(profile: string): Promise<StyleLearn> { return this.get<StyleLearn>(`api/profiles/${enc(profile)}/learn`); }
   /** Accept learned rows (written into your own profile) or reject them (not offered again). */
-  profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }> {
-    return this.post<StyleLearn & { written?: string[] }>(`api/profiles/${enc(profile)}/learn`, body);
+  profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[]; ask_again?: string[]; name?: string }): Promise<Learned> {
+    return this.post<Learned>(`api/profiles/${enc(profile)}/learn`, body);
   }
   // keep choices from a finished video (capability keep): rushes keep, and rushes profile restore to take it back
   keep(take: string, profile: string): Promise<KeepQuestion> { return this.get<KeepQuestion>(`api/takes/${enc(take)}/keep`, { profile }); }
@@ -447,6 +448,7 @@ export class Client {
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */
+  music(take: string, profile: string, mood: string): string { return this.url(`media/${enc(take)}/@music/${enc(mood)}`, { profile }, true); }
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }

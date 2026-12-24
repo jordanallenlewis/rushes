@@ -239,7 +239,7 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
 def approved(prof: Any, rows: Any) -> list[dict]:
     """The rows a person approved (``[{key, value, phrase?}]``), as rows to write: exactly those values, with no phrase
     mapped and no model asked again (a second answer can differ from the one they saw). Only keys a proposal can hold."""
-    from .profile_proposal import locked  # noqa: PLC0415
+    from .profile_proposal import locked, not_an_agent  # noqa: PLC0415
 
     def usage(what: str) -> RushesError:
         return RushesError("usage", what, fix='send the rows of the proposal: [{"key": "cut.max_pause", "value": 0.5}]')
@@ -251,7 +251,9 @@ def approved(prof: Any, rows: Any) -> list[dict]:
         if set(r) - {"key", "value", "phrase"} or "value" not in r or not isinstance(r.get("phrase", ""), str):
             raise usage("an approved row holds key, value and, if known, phrase")
         key = r.get("key")
-        if key not in proposable():
+        if key == "review.level":  # no wish maps to it: a person chose it beside the notes
+            not_an_agent()
+        elif key not in proposable():
             raise usage(f"{key!r} is not a setting style notes can change")
         if not isinstance(r["value"], (str, int, float)):  # bool is an int
             raise usage(f"{key}: the value must be text, a number, or true or false")

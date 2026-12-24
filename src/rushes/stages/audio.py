@@ -634,13 +634,14 @@ def audio(ctx: Ctx) -> None:
     _audio(ctx)
     asked = pins.asks(ctx, "audio")
     rep = read_artifact(ctx.w("audio.json"), "audio") if asked else {}
-    own = Path(str(ctx.p("audio.music") or "")).name
-    pins.record(ctx, "audio", [pins.row(a, *follow.music(a, rep, own)) for a in asked])
+    own = Path(str(soundrun.settings(ctx)[0].get("music") or "")).name
+    done = [(a, follow.sound(a, rep) if a["key"] == "sound" else follow.music(a, rep, own)) for a in asked]
+    pins.record(ctx, "audio", [pins.row(a, *got) for a, got in done])
 
 
 def _audio(ctx: Ctx) -> None:
     """Cut the master audio to the EDL (crossfaded joins, ``audio.joins``), clean and level the voice, normalise to the target loudness."""
-    A = ctx.profile.section("audio")
+    A, S = soundrun.settings(ctx)
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
@@ -676,7 +677,6 @@ def _audio(ctx: Ctx) -> None:
         return _voice(ctx, A, edit, words, edl, no_speech=no_speech)
     before = measure(edit, words)
     rep: dict = {"in": before, "steps": []}
-    S = soundrun.section(ctx)
     requested = [f"sound.{k}" for k in ("music", "ambience") if S.get(k, "none") != "none"]
     if requested:
         rep["sound"] = {
@@ -684,6 +684,10 @@ def _audio(ctx: Ctx) -> None:
             "assets": [],
             "skipped": [f"Skipped {' and '.join(requested)}. Set audio.chain = voice to mix soundscape beds with speech."],
         }
+    if ask := soundrun.asked(ctx):
+        rep.setdefault("sound", {"decisions": [], "assets": [], "skipped": []})["asked"] = ask
+        if "place" in ask:
+            rep["sound"]["place"] = "the simple sound chain lays nothing under a voice (audio.chain)"
     cur = edit
     filters = []
     if A["highpass"] > 0:

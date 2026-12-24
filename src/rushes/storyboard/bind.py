@@ -204,9 +204,9 @@ def problems_rev(found: list[dict]) -> str:
 
 
 # ----------------------------------------------------------------------------------------------- what each step is asked
-def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None) -> dict[str, list[dict]]:
+def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, beat: bool = False) -> dict[str, list[dict]]:
     """Step -> what the approved storyboard asks of it (``pins.write``). ``only``: what the profile would add of the same
-    kind stays out, because the storyboard shows every picture and card there is."""
+    kind stays out, because the storyboard shows every picture and card there is. ``beat``: the cut listens to the music."""
     parts = approved["parts"]
     others = {i for p, r in zip(parts, rows) if not p["again"] for i in r["words"]}
     out: dict[str, list[dict]] = {
@@ -259,6 +259,11 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None) -> dic
         add = places(ingest).get(thumb["file"]) if ingest else None
         at = None if add is None else round(max(0.0, thumb["time"] + add), 3)
         out["thumbnails"] = [{"key": "thumbnail", "id": "", **thumb, "at": at}]
-    if approved["music"]:
+    heard = approved.get("sound") or {}
+    if approved["music"] and not heard.get("music"):
         out["audio"] = [{"key": "music", "id": "", "music": approved["music"]}]
+    if heard:
+        out.setdefault("audio", []).append({"key": "sound", "id": "", **heard})
+        if beat and heard.get("music"):
+            out["cut"].append({"key": "sound", "id": "", "music": heard["music"]})
     return out

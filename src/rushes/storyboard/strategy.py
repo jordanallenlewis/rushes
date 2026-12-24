@@ -1,4 +1,4 @@
-"""What is decided before the parts: what the video is for, its title, how it opens, what goes, order, length and camera.
+"""What is decided before the parts: what the video is for, its title, how it opens, what goes, order, length, camera and sound.
 
 ``decisions`` reads the storyboard and the edit log and says, for each choice there is, what the options from this footage
 are, what each would change, which one Rushes suggests and why. It never calls a model: with one, the proposal already holds
@@ -12,6 +12,7 @@ Invariants:
 - Hands-off asks nothing, guided at most two questions. Test: tests/test_storyboard_strategy.py::test_who_is_asked_what
 - What Rushes suggests before anybody answered is the storyboard as it is. Test: tests/test_storyboard_strategy.py::test_handing_back_changes_nothing_by_itself
 - An answer that is changed takes its own edits back and nothing else. Test: tests/test_storyboard_strategy.py::test_any_answers_can_all_be_taken_back
+- Only an answer that would hold for any video can go into a profile (``habit``). Test: tests/test_storyboard_habits.py::test_answers_of_one_video_never_become_a_habit
 - A change made by hand is never overwritten by an answer; it is named. Test: tests/test_storyboard_strategy.py::test_changes_by_hand_stay
 """
 
@@ -33,7 +34,8 @@ GUIDED_MOST = 2
 SHORT_S = 20.0  # a video this short is not asked to be shorter
 LEVELS = ("hands-off", "guided", "hands-on")
 ABOUT = {"point": "What it is for", "title": "Title", "opening": "Opening", "out": "What to leave out", "order": "Order",
-         "length": "Length", "look": "Camera"}  # fmt: skip
+         "length": "Length", "look": "Camera", "sound": "Sound"}  # fmt: skip
+HABITS = {"look": "moves", "sound": "sound"}  # the decisions a profile can settle for good, and their section of it
 _NOT_A_NAME = re.compile(
     r"^(?:take|img|dsc|dji|gopr|gx|gh|mvi|vid|video|clip|new|untitled|project|recording|test)?[\W\d_]*$", re.I
 )
@@ -205,7 +207,7 @@ class Choice:
 
     def option(
         self, key: str, label: str, why: str, wanted: dict | None = None, *, now: bool = False, show: str = "", say: str = "",
-        short: str = "",
+        short: str = "", hear: tuple[str, float] | None = None,
     ) -> None:  # fmt: skip
         s = self.s
         changes, stays = s.changes(self.what, wanted or {})
@@ -225,6 +227,7 @@ class Choice:
                 "keeps": stays,
                 "loses": [s.name(k) for k in touches if was[k]["keep"] and not new[k]["keep"] and s.touched_by_hand(k)],
                 "show": s.show(show) if show else None,
+                "hear": {"music": hear[0], "level": hear[1]} if hear else None,  # the start of the video with this music
             }
         )  # fmt: skip
 
@@ -488,6 +491,7 @@ def _look(s: Sheet, prof: Any) -> dict | None:
     names = lambda some: " and ".join(f"“{s.name(k)}”" for k in some) if len(some) < 3 else f"{len(some)} parts"  # noqa: E731
     want = lambda some: {f"beats/{k}/camera": {"camera": "push-in" if k in some else "still"} for k in speaking}  # noqa: E731
     c = Choice(s, "look", "Should the camera move?", "the parts where somebody is on camera")
+    known = "your profile says so" if own(prof, "moves.style") else ""
     if proposed:
         c.option("as-is", f"Move in slowly on {names(proposed)}", "it brings you closer where it matters", {},
                  now=choice in ("", "as-is"), show=proposed[0], short=f"Slowly closer on {names(proposed)}")  # fmt: skip
@@ -499,7 +503,89 @@ def _look(s: Sheet, prof: Any) -> dict | None:
         best = sorted(on_camera, key=lambda k: (-s.strength(k), -s.n[k]))[:1]
         c.option("closer", f"Move in slowly on {names(best)}", "it brings you closer once, at the line that matters most", want(best),
                  now=choice == "closer", show=best[0], short=f"Slowly closer on {names(best)}")  # fmt: skip
-    return c.done()
+    return c.done(known=known)
+
+
+FAST = 2.9  # words a second: somebody who speaks faster than this carries lively music
+MOODS = {"calm": ("Calm music", "it leaves the words in front"), "upbeat": ("Lively music", "it goes with how fast this moves"),
+         "warm": ("Warm music", "it feels friendly without pushing"), "focus": ("Music to concentrate", "even and quiet")}  # fmt: skip
+
+
+_HEARD = ("sound.music", "sound.music_mood", "sound.ambience", "sound.music_gap_db")
+
+
+def own(prof: Any, key: str) -> bool:
+    """Whether the person's own profile says ``key``: not a built-in one, and not a style somebody else shared."""
+    from ..profiles import BUILTIN, shared_file  # noqa: PLC0415
+
+    source = str((getattr(prof, "source", None) or {}).get(key, ""))
+    path = Path(source)
+    return source.endswith(".toml") and BUILTIN.resolve() not in path.resolve().parents and not shared_file(path)
+
+
+def habit(what: str, choice: str, prof: Any) -> dict[str, Any]:
+    """The settings that give this answer in every video, or {} when it belongs to one video: a title, an order, what to
+    leave out, an opening, a length weighed on these parts, one part to move in on."""
+    kind, _, mood = choice.partition(":")
+    if what == "look":
+        return {"still": {"moves.style": "off"}, "as-is": {"moves.style": prof.get("moves.style")}}.get(choice, {})
+    if what != "sound" or prof.get("audio.music"):
+        return {}
+    if kind == "mood" and mood in MOODS:
+        return {"sound.music": "auto", "sound.music_mood": mood}
+    if choice == "front":
+        db = {k: float(prof.get(k)) + 6.0 for k in ("sound.music_under_db", "sound.music_gap_db")}
+        return db if db["sound.music_gap_db"] <= 30 and db["sound.music_under_db"] <= 40 else {}
+    return {"none": {"sound.music": "none"}, "place": {"sound.ambience": "roomtone", "sound.ambience_db": -48.0},
+            "as-is": {"sound.music": prof.get("sound.music")}}.get(choice, {})  # fmt: skip
+
+
+def mood_for(pace: float) -> str:
+    return "upbeat" if pace >= FAST else "calm"
+
+
+def _sound(s: Sheet, prof: Any) -> dict | None:
+    """Music or none, its mood and the place's own sound: one question, with what the full edit of this footage can play."""
+    get = (lambda k, d: prof.get(k, d)) if prof is not None else (lambda k, d: d)
+    music, beds = s.doc.get("music"), not s.speech or str(get("audio.chain", "voice")) == "voice"
+    if not beds and not (music and music["track"]):
+        return None
+    words = sum(len(s.text(r["id"]).split()) for r in s.kept)
+    # without words, a video of short views moves fast
+    pace = words / max(1.0, sum(r["s"] for r in s.kept)) if s.speech else FAST + 2.5 - sum(r["s"] for r in s.kept) / len(s.kept)
+    choice = str((s.entries.get("strategy/sound") or {}).get("choice", ""))
+    taken = choice.partition(":")[2]
+    now_ = lambda key: (choice or "as-is") == key  # noqa: E731
+    c = Choice(s, "sound", "What should be heard with it?" if not s.speech else "What should be heard behind the voice?",
+               "only the sound; every part stays as it is")  # fmt: skip
+    ends = " at the beginning and the end" if music and music["where"] == "bookends" else ""
+    place = "only the voice and the place" if s.speech else "only what was recorded there"
+    if music:
+        track = Path(music["track"]).stem if music["track"] else ""
+        label = f"“{track}”" if track else MOODS[music["mood"]][0] if music["mood"] in MOODS else "Music that fits each section"
+        c.option("as-is", f"{label}{ends}", "the way your profile does it", {}, now=now_("as-is"), hear=("profile", 1.0))
+        c.option("none", f"No music, {place}", "nothing competes with the words" if s.speech else "it feels like being there",
+                 {"sound": {"music": "none"}}, now=now_("none"), short="No music", hear=("none", 0.0))  # fmt: skip
+    else:
+        c.option("as-is", f"No music, {place}", "the way your profile does it", {}, now=now_("as-is"), short="No music",
+                 hear=("none", 0.0))  # fmt: skip
+    if beds:
+        usual = (music or {}).get("mood")
+        best = mood_for(pace)
+        mood = taken if choice.startswith("mood:") and taken in MOODS else best if best != usual else "warm"
+        if s.speech or not music:
+            c.option(f"mood:{mood}", MOODS[mood][0], MOODS[mood][1], {"sound": {"music": mood}}, now=now_(f"mood:{mood}"),
+                     hear=(mood, 1.0))  # fmt: skip
+        if not s.speech and music:
+            c.option("front", "The place in front, music quietly behind it", "wind, water and voices stay to be heard",
+                     {"sound": {"place": "up"}}, now=now_("front"), short="The place in front of the music",
+                     hear=("profile", 0.5))  # fmt: skip
+        if s.speech and not music:
+            c.option("place", "Hear more of the place between the words", "it sounds less like a studio",
+                     {"sound": {"place": "up"}}, now=now_("place"), short="More of the place")  # fmt: skip
+    settled = [k for k in (*_HEARD, "audio.music") if own(prof, k)]
+    known = "your profile names this track" if music and music["track"] else "your profile says so" if settled else ""
+    return c.done(known=known)
 
 
 def _asked(s: Sheet) -> list[dict]:
@@ -532,6 +618,7 @@ def decisions(doc: dict, words: dict[str, dict], history: dict, prof: Any = None
     steps: list[Callable[[], dict | None]] = [
         lambda: _point(s), lambda: _title(s), lambda: _opening(s, point), lambda: _out(s, held),
         lambda: _order(s, {k for k in (first,) if k}), lambda: _length(s, held, prof), lambda: _look(s, prof),
+        lambda: _sound(s, prof),
     ]  # fmt: skip
     rows = [got for step in steps if (got := step())]
     return [*rows[:1], *_asked(s), *rows[1:]] if rows and rows[0]["id"] == "point" else [*_asked(s), *rows]

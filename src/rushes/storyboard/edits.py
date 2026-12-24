@@ -6,7 +6,7 @@ holds the examples both must agree on.
 
 Entries, each one small thing so that every change can be undone on its own, in any order:
 ``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still}, ``order/<id>`` {rank}, ``title`` text,
-``brief`` text, ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), and
+``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
 
@@ -32,7 +32,7 @@ TITLE_MOST = 120
 CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
 CAPTION_CHARS_TALL = 18  # and of short-vertical
 BRIEF_MOST = 2000
-SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy")
+SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound")
 
 
 def r3(x: float) -> float:
@@ -130,7 +130,7 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             continue
         if section == "brief" and value is not None and len(value) > BRIEF_MOST:
             raise _no(f"This is longer than {BRIEF_MOST} characters.")
-        if section in ("storyboard", "brief", "strategy"):
+        if section in ("storyboard", "brief", "strategy", "sound"):
             continue
         key, _, what = rest.partition("/")
         if key not in parts:

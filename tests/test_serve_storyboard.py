@@ -368,3 +368,20 @@ def test_a_run_says_who_approves(client, take, monkeypatch):
     assert client.post("/api/takes/harbour/run", json={"storyboard": "off"}).status_code == 400
     assert client.post("/api/takes/harbour/run", json={"set": ["review.storyboard=off"]}).status_code == 400
     assert len(seen) == 2
+
+
+def test_the_music_of_an_option_can_be_heard(client, take):
+    got = client.get("/media/harbour/@music/calm?profile=talking-head")
+    assert got.status_code == 200 and got.headers["content-type"].startswith("audio/") and got.content
+    assert client.head("/media/harbour/@music/calm?profile=talking-head").status_code == 200
+    for mood in ("loud", "..%2Fx", "CALM"):
+        assert client.get(f"/media/harbour/@music/{mood}?profile=talking-head").status_code == 404
+    assert client.get("/media/harbour/@music/calm?profile=talking-head", headers={"Authorization": "Bearer no"}).status_code in (
+        401,
+        403,
+    )
+    client.cookies.clear()
+
+
+def test_the_page_is_told_what_was_answered_before(client):
+    assert show(client)["strategy"]["offer"] is None

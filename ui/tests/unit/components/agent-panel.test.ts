@@ -26,7 +26,7 @@ beforeEach(() => {
     return { message, reply, run: null, next: null, rerun_from: null };
   });
 });
-afterEach(() => { cleanup(); app.caps = original; autonomy.level = 'guided'; vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); app.caps = original; autonomy.set('guided'); vi.restoreAllMocks(); });
 
 function open() {
   const s = new Session('take', 'profile');
@@ -264,13 +264,13 @@ it('shows the preview inside a sheet, preserves answer mode and exposes unfamili
   expect(screen.getByText('Kept: zoom')).toBeVisible();
 });
 
-function talk(step = 'nothing decided') {
+function talk(step = 'nothing decided', offered: () => unknown = () => null) {
   const s = open().s;
   const board = new BoardSession(app.client, s.take, s.profile);
   const at = (name: string) => talked.cases.find(c => c.name === name)!;
   const answer = (name: string, operations: unknown[]) => ({
     ...examples, board: talked.board, state: 'ready', stamp: name, rev: 'abc', newest: 'abc', making: null, files: {},
-    log: { start: {}, operations }, strategy: at(name).strategy,
+    log: { start: {}, operations }, strategy: { ...at(name).strategy, offer: offered() },
   }) as unknown as BoardAnswer;
   board.answer = answer(step, []);
   const sent: { say?: string; set: Change[] }[] = [];
@@ -288,7 +288,7 @@ function talk(step = 'nothing decided') {
 
 it('asks one thing at a time at hands-on, and sends an answer as one edit', async () => {
   const { sent, then } = talk();
-  autonomy.level = 'hands-on';
+  autonomy.set('hands-on');
   expect(await screen.findByText('What should somebody remember from this video?')).toBeVisible();
   expect(screen.getAllByTestId('agent-question')).toHaveLength(1);
   then('point handed back');
@@ -314,8 +314,8 @@ it('takes the answer in own words, and makes the storyboard again when it says w
 
 it('asks nothing at hands-off, says what was decided and why, and gives any of it back', async () => {
   talk();
-  autonomy.level = 'hands-off';
-  await fireEvent.click(await screen.findByText('6 things decided about the video'));
+  autonomy.set('hands-off');
+  await fireEvent.click(await screen.findByText('7 things decided about the video'));
   expect(screen.queryByTestId('agent-question')).toBeNull();
   expect(screen.getByText('It says what the video holds.')).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: 'Let me decide this: Title' }));
@@ -326,17 +326,17 @@ it('asks nothing at hands-off, says what was decided and why, and gives any of i
 
 it('hands over the rest in one edit, and changing the level keeps every answer', async () => {
   const { sent, then } = talk('title');
-  autonomy.level = 'hands-on';
+  autonomy.set('hands-on');
   await screen.findByText('How should it open?');
-  autonomy.level = 'guided';
+  autonomy.set('guided');
   await waitFor(() => expect(screen.queryByTestId('agent-question')).toBeNull());
-  autonomy.level = 'hands-on';
+  autonomy.set('hands-on');
   await screen.findByText('How should it open?');
   then('the rest');
   await fireEvent.click(screen.getByText('Decide the rest for me'));
   await waitFor(() => expect(screen.queryByTestId('agent-question')).toBeNull());
   expect(sent.filter(o => o.say)).toHaveLength(1);
-  await fireEvent.click(screen.getByText('6 things decided about the video'));
+  await fireEvent.click(screen.getByText('7 things decided about the video'));
   expect(screen.getByText('One dry night')).toBeVisible();
 });
 
@@ -428,4 +428,63 @@ it('keeps planning records and empty choices out of the conversation', async () 
   expect(screen.queryByTestId('agent-decision')).toBeNull();
   expect(screen.queryByTestId('agent-question')).toBeNull();
   expect(s.agent.decisions).toHaveLength(3);
+});
+
+const offer = { what: 'sound', times: 3, keys: ['sound.music'], own: true, name: 'mine' };
+function withOffer(o: Partial<typeof offer> = {}) {
+  let now: typeof offer | null = { ...offer, ...o };
+  const t = talk('nothing decided', () => now);
+  const learn = vi.spyOn(app.client, 'profileLearnAnswer').mockImplementation(async () => (now = null, { rows: [], blocked_by_lock: [], rejected: [], takes: [], profile: o.name ?? 'mine', written: ['sound.music'], undo: 4 }));
+  return { ...t, learn };
+}
+
+it('offers the same answer once, puts it in the profile, and takes it back', async () => {
+  const { learn, sent, s } = withOffer();
+  expect(await screen.findByText(/the same answer in your last 3 videos/)).toBeVisible();
+  expect(screen.getAllByTestId('agent-question')).toHaveLength(1);
+  await fireEvent.click(screen.getByRole('button', { name: 'Put it in my profile' }));
+  expect(await screen.findByTestId('agent-kept')).toHaveTextContent('is now part of mine, so I stop asking');
+  expect(learn).toHaveBeenCalledWith(s.profile, { accept: ['sound.music'] });
+  expect(await screen.findByText('Who tied the boat to the wall?')).toBeVisible();
+  expect(sent.filter(o => o.say)).toHaveLength(0); // this video is not changed by it
+  const back = vi.spyOn(app.client, 'restoreProfile').mockResolvedValue({} as never);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled());
+  await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(screen.getByTestId('agent-kept')).toHaveTextContent('Taken back.'));
+  expect(back).toHaveBeenCalledWith('mine', 4);
+  expect(learn).toHaveBeenLastCalledWith(s.profile, { reject: ['sound.music'] });
+});
+
+it('remembers a no, and makes a new profile where the one in use is not the person’s own', async () => {
+  const first = withOffer();
+  await fireEvent.click(await screen.findByRole('button', { name: 'No, keep asking' }));
+  expect(await screen.findByText('Who tied the boat to the wall?')).toBeVisible();
+  expect(first.learn).toHaveBeenCalledWith(first.s.profile, { reject: ['sound.music'] });
+  expect(screen.queryByTestId('agent-kept')).toBeNull();
+  cleanup();
+  const { learn, s } = withOffer({ own: false, name: 'my-talking-head' });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Put it in my profile' }));
+  expect(await screen.findByTestId('agent-kept')).toHaveTextContent('Choose it for your next video.');
+  expect(learn).toHaveBeenLastCalledWith(s.profile, { accept: ['sound.music'], name: 'my-talking-head' });
+});
+
+it('offers nothing at hands-off', async () => {
+  autonomy.set('hands-off');
+  withOffer();
+  expect(await screen.findByText(/things decided about the video/)).toBeVisible();
+  expect(screen.queryByTestId('agent-question')).toBeNull();
+});
+
+it('says when a profile asks less than its person usually wants', async () => {
+  autonomy.set('hands-on');
+  const { s } = talk();
+  autonomy.profile = s.profile;
+  autonomy.know([{ name: s.profile, level: 'hands-off' }]);
+  try {
+    expect(await screen.findByTestId('agent-level')).toHaveTextContent('This profile starts hands-off. You usually work hands-on.');
+    expect(screen.queryByTestId('agent-question')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Work hands-on' }));
+    expect(await screen.findByText('What should somebody remember from this video?')).toBeVisible();
+    expect(screen.queryByTestId('agent-level')).toBeNull();
+  } finally { autonomy.know([]); autonomy.profile = ''; }
 });

@@ -20,7 +20,7 @@ minor release.
 | `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |
-| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
+| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--as` `--ask` `--ask-again` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
 | `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | use other computers on your network: share this one and list its pairs; pair, list, remove |

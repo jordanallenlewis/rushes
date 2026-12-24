@@ -169,7 +169,8 @@ export interface SetupCheck {
 /** POST /api/ai/test: one short request; `sent` false means nothing left the machine. */
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
-export interface ProfileRow { name: string; description: string; }
+/** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
+export interface ProfileRow { name: string; description: string; level?: string }
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
   choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
@@ -856,7 +857,11 @@ export interface LearnRow {
   evidence: { takes: string[]; decisions: string[]; of: number };
 }
 /** own: the rows can be written (your own profile, not a built-in). */
-export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean }
+export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean; settled?: Settled[] }
+/** What an answer to a suggestion did. undo: the version in the profile's history from before it. */
+export interface Learned extends StyleLearn { profile?: string; written?: string[]; undo?: number | null }
+/** A question about the whole video that the person's own answers settled in this profile. */
+export interface Settled { what: string; about: string; values: Record<string, unknown> }
 /** `rushes keep` (#906): what the person could keep from a finished video. ask: time to ask, once. */
 export type KeepAnswer = 'always' | 'video' | 'again';
 export interface KeepRow { key: string; label: string; was: string; now: string; why: string; current: unknown; proposed: unknown; answer: KeepAnswer | null }

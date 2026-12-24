@@ -269,7 +269,7 @@ def _check(q: dict, choices: dict[str, str], rev: str | None) -> None:
         raise RushesError("usage", f"{', '.join(bad)}: the answer is always, video or again", fix="pick one of the three")
 
 
-def _new_profile(prof: Any, name: str) -> Any:
+def new_profile(prof: Any, name: str) -> Any:
     """An empty profile ``name`` that builds on ``prof``. Refuses a name that exists anywhere profiles are looked for."""
     from . import profiles as P  # noqa: PLC0415
     from .profile_builder import profile_slug  # noqa: PLC0415
@@ -316,7 +316,7 @@ def answer(
                     f"{prof.name} is built in, so it is not changed",
                     fix=f"save a copy under a name of your own: --as {q['copy_name']}",
                 )
-            to = prof if name is None else _new_profile(prof, name)
+            to = prof if name is None else new_profile(prof, name)
             try:
                 path = profile_proposal.write(to, rows, provenance=PROVENANCE, reason="kept from a finished video")
             except BaseException:

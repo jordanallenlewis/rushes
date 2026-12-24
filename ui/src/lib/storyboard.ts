@@ -58,6 +58,8 @@ export interface Strategy {
   again: boolean;
   /** Changes made before that do not fit the storyboard shown now. */
   unfit: string[];
+  /** The same answer for the third time: ask once whether it goes into the profile (`own`), or a new one called `name`. */
+  offer?: { what: string; times: number; keys: string[]; own: boolean; name: string } | null;
 }
 export interface Decision {
   id: string; about: string; ask: string; depends: string; free: 'brief' | 'title' | 'note'; unknown: boolean;
@@ -72,6 +74,15 @@ export interface Option {
   /** Changes made by hand that stay instead, and parts changed by hand that go. */
   keeps: string[]; loses: string[];
   show: { part: string } | null;
+  /** The start of the video with this music: 'none', a mood, or 'profile' for what the profile plays. */
+  hear?: Heard | null;
+}
+export interface Heard { music: string; level: number }
+/** The music somebody decided on, to hear in the storyboard; null: nobody has, and the storyboard plays none. */
+export function heard(entries: Entries): Heard | null {
+  const own = entries.sound as { music?: string; place?: 'up' | 'down' } | undefined;
+  if (own?.music) return { music: own.music, level: 1 };
+  return own?.place === 'up' ? { music: 'profile', level: 0.5 } : null;
 }
 /** What the person approved, against what the page shows. */
 export interface Approval {
@@ -320,7 +331,8 @@ export function promiseOf(doc: BoardDoc, title: string): { titles: string[]; thu
 
 // ---- playing ----
 
-export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string }
+export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string }
+const MUSIC_GAIN = 0.5; // a first impression of the music, not the mix: that is made by the full edit
 const JOINS: Record<string, Join> = {
   dissolve: { style: 'dissolve', s: 0.4 }, dip: { style: 'dip', s: 0.6 }, whip: { style: 'whip', s: 0.3 },
   zoom: { style: 'zoom', s: 0.4 }, slide: { style: 'slide', s: 0.4 },
@@ -348,7 +360,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'>, media: Media): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -420,7 +432,8 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       });
     }
   });
-  return { width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
+  const music = sound && sound.music !== 'none' && media.music ? { url: media.music(sound.music), gain: MUSIC_GAIN * sound.level, under: 0.3 } : undefined;
+  return { music, width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
 }
 
 // ---- history ----

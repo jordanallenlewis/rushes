@@ -14,13 +14,59 @@ import type { CopilotLevel, RunRequest } from './types';
 export type Autonomy = 'hands-off' | 'guided' | 'hands-on';
 
 const KEY = 'rushes.autonomy';
+const OWN = 'rushes.autonomy.profiles';
+const LEVELS: Autonomy[] = ['hands-off', 'guided', 'hands-on'];
+const known = (v: unknown): v is Autonomy => LEVELS.includes(v as Autonomy);
+/** What the person chose for a profile that names a level of its own (review.level), and which level that was. */
+type Chosen = Record<string, { instead: Autonomy; level: Autonomy }>;
+function chosenBefore(): Chosen {
+  try { return (JSON.parse(readPref(OWN) || '{}') as Chosen | null) ?? {}; } catch { return {}; }
+}
 
-class AutonomyState {
-  level = $state<Autonomy>((readPref(KEY) as Autonomy | null) || 'guided');
+/** The level in force: what the person chose with this profile, else what the profile starts with, else the last choice. */
+export class AutonomyState {
+  /** The profile of the page that is open. */
+  profile = $state('');
   // Only an explicit choice is stored (set below), so users who never picked a level get the guided default.
+  private last = $state<Autonomy | null>(known(readPref(KEY)) ? (readPref(KEY) as Autonomy) : null);
+  private starts = $state<Record<string, Autonomy>>({});
+  private chosen = $state<Chosen>(chosenBefore());
+  private asked: Promise<void> | null = null;
+
+  of(profile: string): Autonomy {
+    const start = this.starts[profile];
+    const own = this.chosen[profile];
+    if (start && own?.instead === start && known(own.level)) return own.level;
+    return start ?? this.last ?? 'guided';
+  }
+  readonly level: Autonomy = $derived(this.of(this.profile));
+  /** The person's own last level, where the open profile asks less than that and nobody has said anything yet. */
+  readonly lowered: Autonomy | null = $derived.by(() => {
+    const mine = this.last ?? 'guided';
+    const start = this.starts[this.profile];
+    return start && this.chosen[this.profile]?.instead !== start && LEVELS.indexOf(start) < LEVELS.indexOf(mine) ? mine : null;
+  });
   set(v: Autonomy) {
-    this.level = v;
+    this.last = v;
     writePref(KEY, v);
+    const start = this.starts[this.profile];
+    if (start) this.choose(this.profile, start, v);
+  }
+  private choose(profile: string, instead: Autonomy, level: Autonomy): void {
+    this.chosen = { ...this.chosen, [profile]: { instead, level } };
+    writePref(OWN, JSON.stringify(this.chosen));
+  }
+  know(rows: { name: string; level?: string }[]): void {
+    this.starts = Object.fromEntries(rows.flatMap((r) => (known(r.level) ? [[r.name, r.level]] : [])));
+  }
+  /** The person changed what the profile says: nothing to be told about, it is their choice too. */
+  startsWith(profile: string, level: string): void {
+    this.know([...Object.entries(this.starts).filter(([name]) => name !== profile).map(([name, l]) => ({ name, level: l })), { name: profile, level }]);
+    if (known(level)) this.choose(profile, level, level);
+  }
+  /** Asks the server once which profiles name a level. A run waits for it, so that none starts with less than its profile says. */
+  ready(client: { profiles(): Promise<{ name: string; level?: string }[]> }): Promise<void> {
+    return (this.asked ??= client.profiles().then((rows) => this.know(rows)).catch(() => { this.asked = null; }));
   }
 }
 export const autonomy = new AutonomyState();

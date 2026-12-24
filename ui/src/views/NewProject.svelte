@@ -9,7 +9,7 @@
   import { cleanProfileDescription, compareProfiles, fmtBytes, profileName, suggestTakeName, takeNameProblem } from '../lib/home';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { dropped } from '../lib/dropped';
-  import { describeAutonomy } from '../lib/autonomy-text';
+  import { describeAutonomy, startsLower } from '../lib/autonomy-text';
   import { pipelineLayout } from '../lib/pipelineGraph';
   import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -35,9 +35,10 @@
   let advancedOpen = $state(false);
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
   const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && uploads.every((u) => u.state !== 'sending' && u.state !== 'waiting'));
+  $effect(() => { autonomy.profile = profile; });
   const autonomyText = $derived(describeAutonomy(autonomy.level, null).text);
   const autonomyName = $derived(({ 'hands-off': 'Hands-off', guided: 'Guided', 'hands-on': 'Hands-on' } as const)[autonomy.level]);
-  const choiceSummary = $derived(`${autonomyName} review, all steps on`);
+  const choiceSummary = $derived(`${autonomyName} review${autonomy.lowered ? ', as this profile starts' : ''}, all steps on`);
   const stages = ['ingest', 'transcribe', 'cut', 'picture', 'audio', 'captions', 'render'];
   const graph = pipelineLayout({ order: stages, deps: { ingest: [], transcribe: ['ingest'], cut: ['transcribe'], picture: ['cut'], audio: ['cut'], captions: ['cut'], render: ['picture', 'audio', 'captions'] } });
   async function focusStep(current: Step) { await tick(); window.scrollTo({ top: 0 }); document.querySelector('.new-project')?.scrollTo({ top: 0 }); document.getElementById(`h-${current}`)?.focus({ preventScroll: true }); }
@@ -96,7 +97,9 @@
   async function copyPath() { try { await navigator.clipboard.writeText(folder); copied = true; setTimeout(() => (copied = false), 1600); } catch { const el = document.getElementById('folder-path'); if (el) getSelection()?.selectAllChildren(el); app.toast('info', 'Path selected: press Ctrl+C or Cmd+C to copy it'); } }
   async function loadProfiles() {
     try {
-      profiles = (await app.client.profiles()).filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
+      const rows = await app.client.profiles();
+      autonomy.know(rows);
+      profiles = rows.filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
       if (!profiles.some((p) => p.name === profile)) profile = profiles[0]?.name ?? '';
     } catch { profileError = true; }
   }
@@ -152,7 +155,7 @@
           <div class="nav"><button class="btn ghost" onclick={() => (step = 'footage')}><Icon name="back" />Footage</button><button class="btn primary" disabled={!profiles?.length} onclick={() => (step = 'start')}>Continue<Icon name="next" /></button></div>
         </section>
       {:else}
-        <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small></dd></div></dl>{#if take && app.caps.copilot}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}<p class="help">{boardFirst ? 'You see the video as a storyboard first. Nothing is rendered before you approve it.' : app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button>{#if !boardFirst}<button class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{/if}{#if app.caps.storyboard}<button class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
+        <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small>{#if autonomy.lowered}{@const mine = autonomy.lowered}<small>{startsLower(autonomy.level, mine)}</small><button class="btn sm" onclick={() => autonomy.set(mine)}>Work {mine} instead</button>{/if}</dd></div></dl>{#if take && app.caps.copilot}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}<p class="help">{boardFirst ? 'You see the video as a storyboard first. Nothing is rendered before you approve it.' : app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button>{#if !boardFirst}<button class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{/if}{#if app.caps.storyboard}<button class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
       {/if}
     </div>
   {/if}

@@ -2648,6 +2648,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "against it. An agent can neither approve nor change this.",
             {"enum": ["ask", "auto", "off"]},
         ),
+        "level": (
+            S,
+            "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), "
+            "guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = "
+            "the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",
+            {"enum": ["", "hands-off", "guided", "hands-on"]},
+        ),
     },
     "style": {
         "notes": (
