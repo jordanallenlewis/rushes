@@ -27,6 +27,8 @@ export interface Capabilities {
   thread?: boolean;
   /** GET versions, versions/compare and POST versions/{n}/revert (#43). */
   versions?: boolean;
+  /** GET/POST /api/takes/{take}/edits and GET .../edits/compare: undo anything, named versions (#850). */
+  edits?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
@@ -713,7 +715,33 @@ export interface ThreadSaid {
   run: Run | null;
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
+/** What a change makes again: the stages in order, and the time measured in this project (null: not known yet). */
+export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string }
+export interface EditChange {
+  op: string; say: string; by: 'person' | 'agent' | 'model' | 'profile' | 'file'; at: string;
+  state: 'on' | 'undone' | 'waiting'; why: string[]; sections: string[];
+}
+/** A named state of the edit; `after`: how many changes came before it. */
+export interface EditVersion { op: string; name: string; at: string; by: EditChange['by']; after: number }
+export interface EditsView {
+  changes: EditChange[]; versions: EditVersion[];
+  /** What the next undo and redo act on. */
+  undo: string | null; redo: string | null; total: number;
+  /** False while a run still reads the edits file: it follows by itself. */
+  written: boolean;
+  /** What the next run makes (null: the video shows every change, or there is none yet). */
+  waiting: EditEffect | null;
+}
+export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
+export interface EditStepDone {
+  changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
+  /** Later changes that have to go with it: nothing was changed. */
+  ask: { op: string; say: string; why: string }[];
+}
+export interface EditDifference { entry: string; say: string; was: unknown; now: unknown }
 export interface FeedbackApplied {
+  /** Only of a dry run: what applying makes again. */
+  effect?: EditEffect | null;
   applied: { id: string; action: string }[];
   /** Entries the applied-log already holds (applied by an earlier Apply): skipped. */
   already?: { id: string; action: string }[];

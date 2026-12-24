@@ -78,4 +78,5 @@ decision references and times, without the words of the footage. Rushes checks p
 
 Use **Undo** on a change card even after reopening the page. Storyboard changes use the board history.
 For a full edit, use the original profile on the same installation. Undo restores the edit and its feedback.
-If another edit replaced that choice, undo the newer change first. Run again to update an already rendered video.
+If another edit replaced that choice, undo the newer change first, or open [History](gui.md#undo-anything-in-any-order)
+and undo both there. Run again to update an already rendered video.

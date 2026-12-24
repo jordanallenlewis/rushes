@@ -180,6 +180,7 @@ def card_box(band: Band | None) -> tuple[tuple[float, float, float, float], str 
 @stage(
     "cards",
     reads=["cards", "render.width", "render.height", "brand_values", *BAND_KEYS],
+    edits=("cards",),
     inputs=_inputs,
     outputs=["work/cards.json"],
     engine="graphics",

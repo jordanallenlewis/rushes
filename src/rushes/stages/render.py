@@ -685,6 +685,7 @@ def in_source_order(pieces: list[dict]) -> bool:
         ),
         *("cache.range_max_gb", *MEZZANINE_KEYS, "transitions.bumper"),
     ],
+    edits=("redact?",),
     inputs=_inputs,
     outputs=["out/master.mp4"],
     tool="ffmpeg",

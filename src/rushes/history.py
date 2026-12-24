@@ -323,11 +323,13 @@ def revert(run: Path, take: Path, n: int) -> dict:
     at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
     re-keys the stages the restored edits touch and makes the same outputs again."""
 
-    from .artifacts import write_artifact  # noqa: PLC0415
+    from . import edit_history, edit_log, origin  # noqa: PLC0415
+    from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
     run, take = Path(run), Path(take)
+    edit_log.settle(take)
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
         record(run, take, prune=False)  # protect the target until the restore commits
@@ -351,12 +353,11 @@ def revert(run: Path, take: Path, n: int) -> dict:
             tmp = out / f".{f.name}.revert"
             shutil.copy2(f, tmp)
             tmp.replace(out / f.name)
-        if (src / "edits.json").is_file():
-            tmp = take / ".edits.json.revert"
-            shutil.copy2(src / "edits.json", tmp)
-            tmp.replace(ep)
-        elif ep.is_file():
-            ep.unlink()  # the version had no edits; the newer ones are in its folder and in edits-before
+        kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
+        edits = read_artifact(kept, "edits") if kept.is_file() else {}
+        edit_history.become(take, edits, f"Went back to the finished version {n}", origin.who())
+        if not kept.is_file():
+            ep.unlink(missing_ok=True)
         turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
         turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
         turn["summary"] = (

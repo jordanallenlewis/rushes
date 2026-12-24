@@ -190,6 +190,16 @@ def running_stage() -> str | None:
     return getattr(_RUNNING, "stage", None)
 
 
+@contextmanager
+def as_runner() -> Iterator[None]:
+    """The runner's own work between two parts of a stage (copying earlier results): no access of that stage."""
+    before, _RUNNING.stage = running_stage(), None
+    try:
+        yield
+    finally:
+        _RUNNING.stage = before
+
+
 def _utilization_call(ctx: "Ctx", recorder: Any, method: str, *args: Any) -> tuple[bool, Any]:
     """Call optional run diagnostics fail-open; one warning disables every later recorder call for this run."""
     try:
@@ -212,7 +222,8 @@ def _utilization_call(ctx: "Ctx", recorder: Any, method: str, *args: Any) -> tup
 
 
 # A stage input in the take folder: the edits file people and agents write (``inputs=[..., TAKE_EDITS]``). Every stage
-# that calls ``ctx.edits()`` declares it, so editing edits.json re-runs exactly those stages.
+# that calls ``ctx.edits()`` declares it and names the sections it reads (``@stage(edits=...)``): only those are in its
+# key, so an edit re-runs exactly the stages that read it (#850; ``rushes.edit_effects`` prints the table).
 TAKE_EDITS = "<take>/edits.json"
 # edits.json sections a stage reads through its own keyed copy, left out of the file's key for every other stage:
 # a camera-move veto (``moves``, the moves stage's work/edits_moves.json), a B-roll veto (``broll``, the broll
@@ -314,6 +325,9 @@ class Stage:
     uses_engine: Callable[["Ctx"], bool] | None = None  # whether this run's settings use ``engine`` (None: always)
     idle: Callable[["Ctx"], Any] | None = None  # called when the stage does not run (cache hit, stages.skip)
     cpu_cost: int = 1  # relative weight when concurrently admitted stages divide the run's CPU budget
+    # The edits.json sections in the stage's key: through ``TAKE_EDITS``, its own keyed copy or ``key_values``.
+    # "redact?" is only whether there is any. None: the whole file (a stage that does not say)
+    edits: tuple[str, ...] | None = None
 
     def input_paths(self, ctx: "Ctx") -> list[Path]:
         if callable(self.inputs):
@@ -358,6 +372,7 @@ def stage(
     uses_engine: Callable | None = None,
     idle: Callable | None = None,
     cpu_cost: int = 1,
+    edits: tuple[str, ...] | None = None,
 ) -> Callable:
     def deco(fn: Callable) -> Callable:
         doc = (inspect.getdoc(fn) or "").splitlines()
@@ -381,6 +396,7 @@ def stage(
             uses_engine=uses_engine,
             idle=idle,
             cpu_cost=max(1, int(cpu_cost)),
+            edits=edits,
         )
         return fn
 
@@ -435,6 +451,10 @@ class Ctx:
         if not self.apply_take_profile:
             return
         f = Path(self.take) / "edits.json"
+        try:  # an edit recorded while a run read the file, or cut short by a crash, reaches it here
+            importlib.import_module(".edit_log", __package__).settle(self.take)
+        except (OSError, RushesError) as e:
+            log(f"edits: the history could not be read ({e}); edits.json is used as it is")
         if f.exists():
             values = read_artifact(f, "edits").get("profile") or {}
             if values:
@@ -645,7 +665,9 @@ def _file_id(p: Path) -> list[int] | None:
     return [st.st_size, st.st_mtime_ns] if p.is_file() else None
 
 
-def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None) -> list[str]:
+def _input_fps(
+    ctx: Ctx, paths: list[Path], consumer: str | None = None, *, sections: tuple[str, ...] | None = None, asked: bool = False
+) -> list[str]:
     """Input fingerprints (ADR 0005). Rushes (files outside the run folder) are hashed in full. A file a stage wrote is
     keyed by the producer's recorded stage key (``state.json`` ``files``), as long as the file is still the one that
     stage wrote (same size and mtime); otherwise, and for a stage's own earlier output (scan rewrites edl.json), the
@@ -653,7 +675,10 @@ def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None) -> list
 
     Small JSON artifacts are deliberately not keyed by their content: several are indexes of binary files they do not
     hash (matte.json lists work/matte/<range>.mkv; camoverlay and bokeh read the alphas through it), so an index that
-    came out byte-identical over changed alphas must still re-run its consumers. The producer's key vouches for both."""
+    came out byte-identical over changed alphas must still re-run its consumers. The producer's key vouches for both.
+
+    ``sections``: the edits.json sections in the key (None: the whole file). ``asked``: a file the consumer rewrote is
+    keyed as it was handed over, by the stage that makes it (``asked_key``)."""
     paths = [Path(p) for p in paths]
     edits = Path(ctx.take) / "edits.json"
     is_rush = [p.is_file() and not p.is_relative_to(ctx.outdir) and p != edits for p in paths]
@@ -665,22 +690,55 @@ def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None) -> list
             out.append(f"{p.name}:{next(hashes)}")
             continue
         if p == edits:
-            out.append(edits_fp(p))
+            out.append(edits_fp(p, sections))
             continue
-        out.append(run_file_fp(ctx.outdir, produced, p, consumer))
+        maker = _maker(ctx, produced, p, consumer) if asked else None
+        out.append(maker or run_file_fp(ctx.outdir, produced, p, consumer))
     return out
 
 
-def edits_fp(p: Path) -> str:
+def _maker(ctx: Ctx, produced: dict, p: Path, consumer: str | None) -> str | None:
+    """The fingerprint ``p`` had before ``consumer`` rewrote it: by the stage that has it as an output, or None."""
+    rel = p.relative_to(ctx.outdir).as_posix() if p.is_relative_to(ctx.outdir) else ""
+    if (produced.get(rel) or {}).get("stage") != consumer:
+        return None
+    records = load_state(ctx)["stages"]
+    for st in REGISTRY.values():
+        if st.name != consumer and rel in st.outputs and (key := (records.get(st.name) or {}).get("key")):
+            return f"{p.name}:{st.name}:{key}"
+    return None
+
+
+def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
     """The key of the take's edits.json: its content without ``EDITS_KEY_EXCLUDED`` (a file that does not parse is
-    keyed whole, so the stage that reads it reports the error)."""
+    keyed whole, so the stage that reads it reports the error). With ``sections`` only those count: no file, an empty
+    one and an empty list are the same, and so are two orders of a list whose order means nothing."""
+    if sections is not None and not p.exists():
+        data: Any = {}
+        return _sections_fp(data, sections)
     try:
         data = json.loads(p.read_text())
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
         return fhash([p])
+    if sections is not None:
+        return _sections_fp(data, sections)
     view = {k: v for k, v in data.items() if k not in EDITS_KEY_EXCLUDED}
+    return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _sections_fp(data: dict, sections: tuple[str, ...]) -> str:
+    view: dict[str, Any] = {}
+    for name in sections:
+        section = name.rstrip("?")
+        if not (value := data.get(section)) and value != 0:
+            continue
+        if name.endswith("?"):
+            value = True
+        elif section in ("cut", "keep", "keep_trims") and isinstance(value, list):
+            value = sorted({json.dumps(v) for v in value})
+        view[name] = value
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -758,8 +816,9 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None) -> str:
-    """The stage key. Overrides record the engine and direct frame processing device that actually ran."""
+def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
+    """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
+    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
@@ -782,7 +841,7 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         engine_fp if engine_fp is not None else _engine_fp(ctx, st),
         tool_fingerprint(st.tool),
         values,
-        _input_fps(ctx, st.input_paths(ctx), st.name),
+        _input_fps(ctx, st.input_paths(ctx), st.name, sections=st.edits, asked=asked),
     )
 
 
@@ -834,6 +893,19 @@ def _record_produced(ctx: Ctx, name: str, key: str, before: dict[str, list[int]]
         for rel in [r for r in files if r not in after]:
             del files[rel]
         write_artifact(state_path(ctx), "state", st)
+
+
+@contextmanager
+def _still_made_by(ctx: Ctx, rel: str) -> Iterator[None]:
+    """The runner completes a file a stage made: it stays that stage's result (kept and found again as such)."""
+    before = _file_id(ctx.outdir / rel)
+    yield
+    with STATE_LOCK:
+        state = load_state(ctx)
+        rec = (state.get("files") or {}).get(rel)
+        if rec and before and rec["id"] == before and rec["id"] != (now_ := _file_id(ctx.outdir / rel)):
+            rec["id"] = now_
+            write_artifact(state_path(ctx), "state", state)
 
 
 def qa_inputs(take: Path, profile: Profile) -> str | None:
@@ -907,6 +979,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "notices",
             "chosen",
             "mesh",
+            "asked_key",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1002,6 +1075,9 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.name == "render" and not _signoff_gate(ctx):
         return False
+    kept = importlib.import_module(".kept", __package__)
+    asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
+    kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
     ctx._shared.setdefault("ran", set()).add(st.name)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
@@ -1066,6 +1142,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             key = cache_key(ctx, st, ran, frames_on=frames_on)
         elif chosen := _engine_choice(ctx, st):  # a fallback has none: it is redone once its device is free
             info = {**info, "chosen": chosen}
+        if asked is not None and asked != key:
+            info = {**info, "asked_key": asked}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
@@ -1164,6 +1242,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("qa_heal", None)
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
+            if ok:
+                importlib.import_module(".kept", __package__).remember(ctx)
             heal = ctx._shared.pop("qa_heal", None)
             if ok or not heal or ctx.p("review.signoff", False):
                 return ok
@@ -1186,6 +1266,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
         _release_when_done(lock, [ctx])
+        with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
+            importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
 
 
 def _repair_changes_the_edit(ctx: Ctx, heal: dict, restart: str) -> bool:
@@ -1800,7 +1882,10 @@ def _run(
     inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
-        # a finished stage needs no device: a missing worker or model never stops the run over it
+        # a finished stage needs no device: a missing worker or model never stops the run over it; neither does one whose
+        # earlier result is still kept (an undone edit, #850)
+        if not force:
+            importlib.import_module(".kept", __package__).bring_back(ctx, stages, names, deps)
         done = set() if force else _standing(ctx, stages, names, deps)
         plans = preflight_plan(ctx, stages, [n for n in names if n not in done])
     except RushesError as e:
@@ -1930,7 +2015,8 @@ def _run(
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)
         check = "qa" in names or (jobs and ctx.o("qa.json").exists())
         if check and (ok or ctx.failed == "qa") and "qa" not in (ctx.p("stages.skip") or []):
-            lost = job_report.finish_report(ctx)
+            with _still_made_by(ctx, "out/qa.json"):
+                lost = job_report.finish_report(ctx)
             if lost and ok:
                 message = f"QA failed first_choice: missing editing skills for {', '.join(lost)}"
                 checks = read_artifact(ctx.o("qa.json"), "qa")["failed_checks"]

@@ -179,6 +179,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         "scan.pii",
         "scan.words",
     ],
+    edits=("chapters", "redact?"),
     inputs=["work/sentences.json", "work/flags.json", TAKE_EDITS],
     outputs=["work/plan.json", "work/salience.json"],
     writes=["work/plan_llm.json"],

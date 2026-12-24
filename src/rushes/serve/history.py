@@ -1,0 +1,80 @@
+"""The edit history over HTTP (#850): the list, one step (undo, redo, back, name, forget), and two versions side by side.
+
+A step runs inside this process and never starts a run. It is taken while a run is working as well: the history has it
+at once, edits.json follows when the run has let go of it (``written`` is false until then).
+
+Invariants:
+- A step is taken while a run holds the take. Test: tests/test_serve_edits.py::test_undo_while_a_run_is_working
+- Two pages at once: a step names its change, so the second page never undoes another one. Test: tests/test_serve_edits.py::test_two_pages_at_once
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from .. import edit_effects, edit_history, edit_log, origin
+from ..contract import RushesError
+from ..pipeline import Ctx
+from ..profiles import Profile, load
+
+OP = re.compile(r"[A-Za-z0-9_-]{1,64}")
+AGREED_MOST = 5000
+
+
+def context(take: Path, run: Path, prof: str, dirs: list[str]) -> tuple[Ctx, Profile]:
+    """The run, and the style without this video's own values."""
+    base = load(prof, dirs)
+    return Ctx(take=take, outdir=run, profile=base), base
+
+
+def _ctx(take: Path, run: Path, prof: str, dirs: list[str]) -> Ctx:
+    return context(take, run, prof, dirs)[0]
+
+
+def _op(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not OP.fullmatch(value):
+        raise RushesError("usage", "This change is not in the history.", fix="Reload the page.")
+    return value
+
+
+def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
+    """The answer of ``GET /edits``: ``edit_history.view`` with ``written`` and ``waiting``, what the next run makes
+    (None: the video shows every change, or it is not known because no run of this version finished yet)."""
+    if not (take / edit_log.LOG).exists() and not (take / "edits.json").exists():
+        return edit_history.view({"start": {}, "operations": []}) | {"written": True, "waiting": None}
+    written = edit_log.settle(take)
+    seen = edit_history.view(edit_log.load(take))
+    ready = (run / "state.json").is_file()
+    now = edit_log.document(edit_log.snapshot(take))
+    return seen | {"written": written, "waiting": edit_effects.waiting(_ctx(take, run, prof, dirs), now) if ready else None}
+
+
+def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """The answer of ``POST /edits``: what was done or has to be agreed to first, what it makes again, and the list."""
+    agreed, dry = body.get("agreed", []), body.get("dry", False)
+    if body.keys() - {"action", "op", "name", "agreed", "dry", "profile"} or not isinstance(dry, bool):
+        raise RushesError("usage", "This step is not one the history knows.", fix='{"action": "undo", "op": "id"}')
+    if not isinstance(agreed, list) or len(agreed) > AGREED_MOST or not all(isinstance(x, str) for x in agreed):
+        raise RushesError("usage", "agreed is a list of changes", fix='"agreed": ["id"]')
+    name = body.get("name")
+    if name is not None and not isinstance(name, str):
+        raise RushesError("usage", "A name is text.", fix='"name": "First version"')
+    done = edit_history.act(
+        take, str(body.get("action") or ""), by=origin.who(), op=_op(body.get("op")), name=name, agreed=agreed, dry=dry
+    )
+    before, after = done.pop("before"), done.pop("after")
+    effect = edit_effects.effect(_ctx(take, run, prof, dirs), before, after) if (run / "state.json").is_file() else None
+    return done | {"effect": effect, "edits": show(take, run, prof, dirs)}
+
+
+def compare(take: Path, a: Any, b: Any) -> dict:
+    first = _op(a)
+    if first is None:
+        raise RushesError("usage", "Compare needs a version.", fix="?a=<id>, and b=<id> for a second one")
+    known = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
+    history = edit_log.load(take) if known else {"start": {}, "operations": []}
+    return {"differences": edit_history.compare(history, first, _op(b))}

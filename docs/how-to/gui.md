@@ -148,6 +148,28 @@ draft](feedback.md)) and runs the take again; the captions, sound, B-roll and gr
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
 
+## Undo anything, in any order
+
+**History** in the right pane (press `H`; on a phone it is in the **More** menu) lists every change of the edit, newest
+first, with who made it: you or the agent. It holds what was applied from Review, from a message or by hand in
+`edits.json`. The storyboard shows its own changes beside the board.
+
+- **Undo** on a row takes that one change back and keeps the later ones. **Put back** returns it.
+- `Ctrl+Z` and `Ctrl+Shift+Z` (`Cmd` on a Mac) undo and redo step by step, first the decisions you have not applied yet,
+  then the changes of the edit. There is no limit on the number of steps.
+- When a later change needs the older one, or changed the same thing again, the studio names it and asks whether to
+  undo both. Until you agree nothing changes.
+- The clock on a row goes back to that point. **Name this version** keeps a name for the edit as it is now, to compare it
+  or go back to it later. A name holds the decisions, not a copy of the video.
+- An undo changes the edit, not the finished video. **Update the video** runs what is out of date. The line above it says
+  how many steps that is and about how long, from times measured in this project, or "not known yet". Results from before
+  are used again when they are still kept.
+
+You can undo while a run is working. The run finishes with the edit it started with, and your change reaches the edit when it ends.
+
+In a terminal, `rushes edits list <take>` shows the same list, and `undo`, `redo`, `back`, `name`, `compare` and `forget`
+take the steps. `--dry-run` only says what would happen. [What each edit makes again](../reference/edits.md) has the full table.
+
 ## Type a direction
 
 In Review, open [Agent](agent-panel.md) and select a decision. The **About** chip gives “this” a target.

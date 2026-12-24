@@ -157,6 +157,7 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
 @stage(
     "retakes",
     reads=["retakes", "llm", "transcribe.language", "scan.secrets", "scan.pii", "scan.words"],
+    edits=("takes",),
     inputs=_inputs,
     outputs=["work/flags.json"],
     needs=["work/sentences.json", "work/words.json", "work/ingest.json", "work/voice.wav"],

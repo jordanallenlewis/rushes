@@ -9,6 +9,7 @@ import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, Rushes
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
+import { EditHistory } from './editHistory.svelte';
 import { whileVisible } from './whileVisible';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
@@ -60,6 +61,12 @@ export class Session {
   private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
   canUndo = $state(false);
   canRedo = $state(false);
+  /** Every change that was applied, by you or the agent (#850). Unsaved decisions above are undone first. */
+  readonly edits: EditHistory;
+  /** Which of the two the last steps back were in, so that Redo returns them in the same order. */
+  private wentBack: ('here' | 'applied')[] = [];
+  get canUndoAny(): boolean { return this.canUndo || this.edits.undoable; }
+  get canRedoAny(): boolean { return this.canRedo || this.edits.redoable; }
 
   private ws: WebSocket | null = null;
   private closed = false;
@@ -74,6 +81,7 @@ export class Session {
     readonly profile: string,
   ) {
     this.frames = new FrameHistory(take, profile);
+    this.edits = new EditHistory(take, profile);
   }
 
   open(): void {
@@ -156,7 +164,10 @@ export class Session {
     }
     this.run = r;
     this.agent = a;
-    if (ended) void this.refresh();
+    if (ended) {
+      void this.refresh();
+      void this.edits.refresh();
+    }
   }
 
   private reconnect(): void {
@@ -244,6 +255,7 @@ export class Session {
     this.undoStack.push({ fb: this.fb, changes: this.changes });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
+    this.wentBack = [];
     const next = fn(this.fb, this.changes);
     this.settle(next.fb, next.changes);
     this.canUndo = true;
@@ -264,6 +276,24 @@ export class Session {
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = this.redoStack.length > 0;
+  }
+
+  /** Undo the last thing: a decision not applied yet, else the last change of the edit. */
+  async undoAny(): Promise<void> {
+    if (this.canUndo) {
+      this.undo();
+      this.wentBack.push('here');
+    } else if (await this.edits.undo()) this.wentBack.push('applied');
+  }
+  /** Yes to undoing the later changes with it. */
+  async undoTogether(): Promise<void> {
+    if (await this.edits.agree()) this.wentBack.push('applied');
+  }
+  async redoAny(): Promise<void> {
+    const last = this.wentBack.pop();
+    if (this.canRedo && last !== 'applied') this.redo();
+    else if (this.edits.redoable) await this.edits.redo();
+    else if (this.canRedo) this.redo();
   }
 
   async loadFeedback(changedId?: string): Promise<void> {

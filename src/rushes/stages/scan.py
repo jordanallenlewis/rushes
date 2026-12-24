@@ -484,6 +484,7 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
     "scan",
     reads=["scan"],
     # ingest.json: OCR samples the main rush at its picture offset, so a changed video delay re-runs the scan
+    edits=("redact",),
     inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
     outputs=["work/scan.json", "work/redact.json"],
     tool="ffmpeg",

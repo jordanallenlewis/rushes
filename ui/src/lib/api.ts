@@ -24,6 +24,10 @@ import type {
   CompareStage,
   FeedbackApplied,
   DirectionAnswer,
+  EditDifference,
+  EditStep,
+  EditStepDone,
+  EditsView,
   NewTake,
   ProfileQuestion,
   ProfileRow,
@@ -170,6 +174,7 @@ export class Client {
       frame_history: !!caps.frame_history,
       thread: caps.thread === true,
       versions: caps.versions === true,
+      edits: caps.edits === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
@@ -227,6 +232,21 @@ export class Client {
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, choice ?? {}, { profile });
+  }
+  /** What Apply would make again for these decisions; nothing is written. */
+  previewFeedback(take: string, profile: string, feedback: Feedback): Promise<FeedbackApplied> {
+    return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, { dry_run: true, feedback }, { profile });
+  }
+  /** Every change of the edit, its named versions, and what the video does not show yet. */
+  edits(take: string, profile: string): Promise<EditsView> {
+    return this.get<EditsView>(`api/takes/${enc(take)}/edits`, { profile });
+  }
+  editStep(take: string, profile: string, step: EditStep): Promise<EditStepDone> {
+    return this.post<EditStepDone>(`api/takes/${enc(take)}/edits`, step, { profile });
+  }
+  /** What is different at `b` (now without one) against `a`. */
+  compareEdits(take: string, a: string, b?: string): Promise<{ differences: EditDifference[] }> {
+    return this.get<{ differences: EditDifference[] }>(`api/takes/${enc(take)}/edits/compare`, { a, b });
   }
   /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
   parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {

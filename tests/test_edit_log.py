@@ -19,7 +19,9 @@ OPS = EXAMPLES["operations"]
 
 @pytest.mark.parametrize("case", EXAMPLES["cases"], ids=lambda case: case["name"])
 def test_examples(case):
-    assert edit_log.add_up(case["start"], [OPS[k] for k in case["ops"]]) == case["expected"]
+    got = edit_log.add_up(case["start"], [OPS[k] for k in case["ops"]])
+    assert got == case["expected"]
+    assert list(got["entries"]) == case.get("keys", list(got["entries"]))
 
 
 @st.composite

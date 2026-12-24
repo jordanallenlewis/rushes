@@ -4504,6 +4504,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
     values = {**values, "tool_ready": ctx._shared.get("tool_ready"), "overlays": ctx.edits().get("overlays", [])}
+    if own := ctx.edits().get("graphics"):  # a graphic whose time a person chose is not held to its phrase
+        values["graphics"] = own
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -4542,6 +4544,7 @@ def _uses_asr(ctx: Ctx) -> bool:
     engine="asr",
     uses_engine=_uses_asr,
     key_values=_qa_key_values,
+    edits=("overlays", "graphics"),
     inputs=_inputs,
     outputs=["out/qa.json"],
     tool="ffmpeg",

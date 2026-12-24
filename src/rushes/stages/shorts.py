@@ -283,6 +283,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
             *MEZZANINE_KEYS,
         ),
     ],
+    edits=("shorts", "redact?"),
     inputs=_inputs,
     outputs=["out/shorts.json"],
     tool="ffmpeg",

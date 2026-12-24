@@ -15,7 +15,7 @@ export const INSPECTOR = { min: 280, max: 420, base: scale.layout.inspector };
 export const RAIL_BELOW = 1280;
 /** At this width and above the inspector is open the first time a view is shown. */
 export const INSPECTOR_FROM = 1400;
-export type InspectorTab = 'item' | 'agent';
+export type InspectorTab = 'item' | 'agent' | 'history';
 
 export interface StatusLine {
   /** The state in a word or two: "Running", "Done". */

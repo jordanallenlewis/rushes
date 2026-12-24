@@ -1470,6 +1470,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
         "hardware.remote_families",
         "models.auto_fetch_core",
     ],
+    edits=("thumbnail", "redact?"),
     inputs=_inputs,
     key_values=_key_values,
     outputs=["out/thumbnails.json"],

@@ -1094,6 +1094,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
         *BAND_KEYS,
     ],
+    edits=("graphics", "overlays", "redact?"),
     inputs=_inputs,
     outputs=["work/graphics.json"],
     engine="graphics",

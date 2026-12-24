@@ -500,6 +500,7 @@ def matched_seams(
     "broll",
     version=5,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
+    edits=("broll",),
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",

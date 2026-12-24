@@ -327,6 +327,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
         *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"),
         *J.reads("layout"),
     ],
+    edits=("layout",),
     inputs=_inputs,
     outputs=["work/layout.json"],
     tool="ffmpeg",

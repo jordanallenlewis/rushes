@@ -1956,6 +1956,7 @@ def end_card_hold(ctx: Ctx) -> float:
         "review.signoff",
         "transcribe.language",
     ],
+    edits=("cut", "keep", "keep_trims", "cold_open", "redact?"),
     inputs=_cut_inputs,
     outputs=["work/edl.json", "work/trims.json"],
     needs=[

@@ -1054,6 +1054,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
         "camoverlay.margin",
         *J.reads("layout"),
     ],
+    edits=("moves",),
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
