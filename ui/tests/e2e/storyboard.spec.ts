@@ -190,6 +190,34 @@ test('everything works from the keyboard, with undo and redo in any order', asyn
   await expect(page.getByRole('tabpanel')).not.toContainText('/');
 });
 
+test('undoing a change a later one stands on names the later one and asks', async ({ page }) => {
+  const id = data.board.beats[1].id;
+  const at = (op: string, say: string, set: Op['set'], needs?: string[]) => ({ schema: 'rushes.edit_log/1', by: 'person', at: '2026-01-01T10:00:00Z', op, say, set, ...(needs ? { needs } : {}) });
+  const s = await open(page, { ops: [
+    at('one', 'Brought back “Tied to the wall”', [{ entry: `beats/${id}/keep`, to: { keep: true } }]),
+    at('two', 'Moved “Tied to the wall”', [{ entry: `order/${id}`, to: { rank: 0.5 } }], [`beats/${id}/keep`]),
+  ] as Op[] });
+  const steps: Record<string, unknown>[] = [];
+  await page.route('**/api/takes/sample-take/edits?**', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    const body = r.request().postDataJSON() as { op: string; agreed?: string[] };
+    steps.push(body);
+    const list = await (await r.fetch({ method: 'GET', postData: undefined })).json();
+    const yes = !!body.agreed?.length;
+    if (yes) s.ops = [...s.ops, { ...at('three', '', []), set: undefined, say: undefined, undo: ['one', 'two'] } as unknown as Op];
+    await r.fulfill({ json: { ...list, data: { changed: yes, say: yes ? 'Undone: 2 changes.' : 'Undo both?', ops: ['one'], ask: yes ? [] : [{ op: 'two', say: 'Moved “Tied to the wall”', why: 'It needs a part this change brought back.' }], written: true, effect: null, edits: list.data } } });
+  });
+  await expect.poll(() => names(page).then((n) => n.length)).toBeGreaterThan(0);
+  await page.keyboard.press('h');
+  await page.getByRole('button', { name: 'Undo: Brought back “Tied to the wall”' }).click();
+  const ask = page.getByRole('alertdialog');
+  await expect(ask).toContainText('Moved “Tied to the wall”');
+  expect(s.posts, 'nothing is undone before the answer').toBe(0);
+  await ask.getByRole('button', { name: 'Undo both' }).click();
+  await expect(page.getByRole('button', { name: /^Put back:/ })).toHaveCount(2);
+  expect(steps.map((x) => x.agreed ?? [])).toEqual([[], ['two']]);
+});
+
 test('the title can be changed, and other titles and a thumbnail show only when there are some', async ({ page }) => {
   const board = { ...data.board, alternative_titles: ['One dry night', 'What the water hid'], thumbnail: { file: 'harbour.mov', time: 3, idea: 'The bare hull in the mud.', shot: 1 } };
   const s = await open(page, { board });

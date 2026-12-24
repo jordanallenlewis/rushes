@@ -4,12 +4,13 @@
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
-  import { clock, computerGroups, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
+  import { clock, computerGroups, copySize, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, NewSharingPair, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import Readiness from '../components/Readiness.svelte';
+  import { stepName } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
@@ -176,6 +177,15 @@
     sharingBusy = true;
     try { sharing = await app.client.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
   }
+  /** Remove the copies of footage paired devices sent here; what was freed and what was kept is said in the row. */
+  let cleared = $state('');
+  async function clearCopies() {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { const { cleared: done, ...now } = await app.client.clearCopies(); sharing = now; cleared = done.said; }
+    catch (e) { app.error(e, 'Could not clear the copies'); }
+    finally { sharingBusy = false; }
+  }
   /** Remove a device paired with this one: its runs here stop, and neither can use the other. */
   async function removePair(p: SharingPair) {
     try {
@@ -295,6 +305,17 @@
   </div>
 {/snippet}
 
+{#snippet copiesRow(c: NonNullable<Sharing['copies']>)}
+  <div class="srow" data-testid="sharing-copies">
+    <span class="what">Copies of footage</span>
+    <div class="says">{c.files ? copySize(c.bytes) : 'None now'}{#if c.files && c.limit !== null}{' '}<span class="dim">of at most {copySize(c.limit)}</span>{/if}<small id="hw-copies-about">{c.about}</small>
+      <span role="status" aria-live="polite" class="cleared">{cleared}</span></div>
+    {#if (c.files || cleared) && app.caps.open_folder}
+      <button class="btn" aria-describedby="hw-copies-about" aria-disabled={sharingBusy} onclick={clearCopies}>Clear copies</button>
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet details()}
   <div class="insp" data-testid="device-details">
     {#if current}
@@ -386,7 +407,7 @@
           {#if jobs.length}
             <ol class="jobs">
               {#each jobs as j, i (i)}
-                <li><span class="what">{j.what}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
+                <li><span class="what">{stepName(j.what)}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
               {/each}
             </ol>
           {:else}<p class="note">No recent jobs recorded for this device.</p>{/if}
@@ -538,6 +559,7 @@
                   <div class="srow"><span class="what"></span><div class="says"><progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div></div>
                 {:else if request?.message}<div class="srow"><span class="what"></span><div class="says">{request.message}</div></div>{/if}
               {/if}
+              {#if sharing.copies}{@render copiesRow(sharing.copies)}{/if}
             </div>
           {:else if firewall?.permission && firewall.state === null}
             <div class="srows">
@@ -546,7 +568,10 @@
                 <div class="says">Kept for the next time<small>Nothing here listens while this is off. Windows asks you to confirm the removal.</small></div>
                 <button class="btn" disabled={sharingBusy} onclick={() => share(false, true)}>Remove the permission</button>
               </div>
+              {#if sharing.copies?.files || (sharing.copies && cleared)}{@render copiesRow(sharing.copies)}{/if}
             </div>
+          {:else if sharing.copies?.files || (sharing.copies && cleared)}
+            <div class="srows">{@render copiesRow(sharing.copies)}</div>
           {/if}
           {#if sharing.pairs?.length}
             <div class="cols pcols" aria-hidden="true"><span>May use this device</span><span>Added</span><span>Last used</span></div>
@@ -643,6 +668,7 @@
   .srow small { display: block; color: var(--c-muted); }
   .srow > .btn, .srow > .switch, .srow > .acts { grid-column: 5 / -1; grid-row: 1; justify-self: end; }
   .srow:has(> .btn, > .acts) .says { grid-column: 2 / 5; }
+  .srow .cleared:not(:empty) { display: block; margin-top: var(--s-2); }
   .srow .code { font-size: var(--fs-lg); line-height: var(--lh-lg); }
   .srow progress { display: block; width: 100%; }
   .pcols { margin-top: var(--s-5); }

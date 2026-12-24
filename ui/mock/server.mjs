@@ -779,7 +779,7 @@ CAPS.hardware_live = CAPS.setup && !argv.includes('--no-hardware-live');
 CAPS.workers = CAPS.setup && !argv.includes('--no-workers');
 const BOOT = Date.now() / 1000;
 let workerOffline = null;
-const JOBS = [['Matting', 96], ['Speech to text', 41], ['Eye contact', 133], ['Export', 58], ['Matting', 88], ['Speech to text', 39], ['Export', 61], ['Upscale', 204], ['Matting', 92], ['Speech to text', 44], ['Export', 57], ['Matting', 90]];
+const JOBS = [['matte', 96], ['transcribe', 41], ['bokeh', 133], ['render', 58], ['matte', 88], ['transcribe', 39], ['render', 61], ['thumbnails', 204], ['matte', 92], ['transcribe', 44], ['render', 57], ['matte', 90]];
 const jobsOf = (from, count) => JOBS.slice(from, from + count).map(([what, seconds], i) => ({ what, project: i % 3 === 2 ? 'obs-take' : 'sample-take', seconds, ended: Math.round(BOOT - 600 * (i + 1)) }));
 function liveSample() {
   const t = Date.now() / 1000;
@@ -788,14 +788,14 @@ function liveSample() {
   const other = hardware.programs.big.reduce((n, p) => n + p.mib, 0);
   const none = { doing: null, since: null, used_mib: null, total_mib: null, util: null, temp_c: null };
   const devices = [
-    { ...none, id: 'nvidia-0', state: going ? 'busy' : 'ready', doing: going ? 'Matting' : null, used_mib: Math.round(other + 620 + (going ? 5200 : 0) + 180 * wave(7)), total_mib: 16384, util: Math.round((going ? 62 : 9) + 24 * wave(5)), temp_c: Math.round((going ? 66 : 51) + 4 * wave(11)) },
+    { ...none, id: 'nvidia-0', state: going ? 'busy' : 'ready', doing: going ? 'matte' : null, used_mib: Math.round(other + 620 + (going ? 5200 : 0) + 180 * wave(7)), total_mib: 16384, util: Math.round((going ? 62 : 9) + 24 * wave(5)), temp_c: Math.round((going ? 66 : 51) + 4 * wave(11)) },
     { ...none, id: 'intel-0', state: 'ready', util: Math.round(3 + 5 * wave(9, 0.3)) },
     { ...none, id: 'cpu', state: 'ready', used_mib: Math.round(9800 + 700 * wave(13)), total_mib: 32768, util: Math.round((going ? 38 : 7) + 12 * wave(4, 0.5)), temp_c: Math.round(47 + 5 * wave(17)) },
   ];
   if (hardware.worker) {
     devices.push(workerOffline
       ? { ...none, id: 'worker', state: 'offline', since: workerOffline }
-      : { ...none, id: 'worker', state: hardware.worker.state === 'busy' ? 'busy' : 'ready', doing: hardware.worker.state === 'busy' ? 'Matting' : null, used_mib: Math.round(1400 + 260 * wave(8, 0.2)), total_mib: (hardware.worker.memory_gb ?? 24) * 1024, util: Math.round(4 + 9 * wave(6, 0.7)), temp_c: Math.round(44 + 3 * wave(15)) });
+      : { ...none, id: 'worker', state: hardware.worker.state === 'busy' ? 'busy' : 'ready', doing: hardware.worker.state === 'busy' ? 'matte' : null, used_mib: Math.round(1400 + 260 * wave(8, 0.2)), total_mib: (hardware.worker.memory_gb ?? 24) * 1024, util: Math.round(4 + 9 * wave(6, 0.7)), temp_c: Math.round(44 + 3 * wave(15)) });
   }
   return { at: t, devices, jobs: { 'nvidia-0': jobsOf(0, 10), worker: hardware.worker ? jobsOf(2, 4) : [], cpu: jobsOf(1, 3), 'intel-0': [] } };
 }
@@ -817,6 +817,7 @@ const paired = [];
 const SHARE_ABOUT = "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. With discovery installed, this network also sees its GPU, memory and Rushes version.";
 const NO_WALL = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
 const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, firewall: { ...NO_WALL }, about: SHARE_ABOUT };
+sharing.copies = { bytes: 18.2e9, files: 14, limit: 20e9, about: 'These are copies of footage that paired devices sent here. Removing them never touches an original: a device that needs one again sends it again. One that no edit used for 3 days goes by itself.' };
 // The firewall of the mock's computer (POST /mock/firewall): null lets others in; "ask" is a new Windows computer whose
 // owner says Yes, "no" one who says No; "public" a network Windows calls public. The words are those of firewall.py.
 let wall = null;
@@ -944,6 +945,12 @@ liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
   const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null, both: true };
   if (!sharing.automatic) sharing.preparation = { key: 'one', pair: pair.id, state: 'waiting', total: 224005088, parts: readiness('other').parts };
   return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: { ...pair, reached: true } });
+});
+liveRoute('POST', '/api/sharing/copies/clear', 'sharing', 'serve sharing copies clear', () => {
+  const kept = Math.min(1.2e9, sharing.copies.bytes); const freed = sharing.copies.bytes - kept;
+  sharing.copies = { ...sharing.copies, bytes: kept, files: 1 };
+  const said = `${freed ? `Freed ${(freed / 1e9).toFixed(1)} GB.` : 'Nothing was freed.'} Kept 1.2 GB in use: a device works with it now or did in the last 30 minutes.`;
+  return { ...sharing, cleared: { freed, kept, locked: 0, said } };
 });
 liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing pair remove', (b, p) => {
   if (!sharing.pairs.some((x) => x.id === p.pair)) return { refused: 'no such pair', status: 404 };

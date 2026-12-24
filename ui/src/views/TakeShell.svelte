@@ -344,7 +344,7 @@
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
-      <div class="panel missing"><EmptyState icon="warn" title={s.loadError === 'project' ? `No project called ${take}` : `No profile called ${profile}`}><p>{s.loadError === 'project' ? 'It may have been renamed, moved or deleted.' : 'It may have been renamed or deleted. Open the project from the list to use the profile it was made with.'}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
+      <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
@@ -434,6 +434,7 @@
   .side.open { display: flex; }
   .agent-panel { flex: 1; min-height: 0; }
   .agent-panel :global(aside) { height: 100%; border: 0; border-radius: 0; }
+  .missing .why { overflow-wrap: anywhere; }
   .missing { flex: 1; display: grid; place-items: center; padding: var(--s-8); }
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }

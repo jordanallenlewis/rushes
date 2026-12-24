@@ -45,6 +45,7 @@ import type {
   Workers,
   PairedWorker,
   Sharing,
+  SharingCleared,
   PairAnswer,
   KeyValue,
   ProfilePreview,
@@ -376,6 +377,10 @@ export class Client {
   setSharing(on: boolean, ask = false): Promise<Sharing> {
     return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: true } : { on });
   }
+  /** Remove the copies of footage paired devices sent here, except those in use. Only for the person at this device. */
+  clearCopies(): Promise<SharingCleared> {
+    return this.post<SharingCleared>('api/sharing/copies/clear', {});
+  }
   /** Open a new pairing code on this computer (the one before it closes). */
   showSharingCode(): Promise<Sharing> {
     return this.post<Sharing>('api/sharing/code', {});
@@ -493,7 +498,7 @@ export class Client {
   music(take: string, profile: string, mood: string): string { return this.url(`media/${enc(take)}/@music/${enc(mood)}`, { profile }, true); }
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
-  poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
+  poster(take: string, name: string, at?: number): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, { at }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
   async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);

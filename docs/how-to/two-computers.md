@@ -168,6 +168,33 @@ rushes worker pairs                 # id, name, added, last used
 rushes worker pairs --remove ID
 ```
 
+## The copies this device keeps
+
+A device that helps keeps a copy of each file it was sent, so that the next piece of the same edit needs no second
+upload. They are only copies. The originals stay on the device that sent them, and removing a copy never touches an
+original: a device that needs one again sends it again by itself.
+
+The copies go away without your help:
+
+- One that no edit used for 3 days is removed, also while nothing runs and right after a start.
+- Together they take at most a quarter of the disk space that is free without them, and never more than 20 GB. When
+  your disk fills up later, the ones unused longest are removed within a minute or so.
+
+To remove them now, choose **Clear copies** in **Hardware**, under Others may use this device. The row shows how much
+they take, also while sharing is off. Afterwards it says how much was freed and how much was kept because it is in use:
+a job reads it, it is still arriving, or a device used it in the last 30 minutes and may ask for it next. A file that
+another program holds open is removed as soon as that program lets go. In a terminal:
+
+```bash
+rushes worker copies                # how much they take
+rushes worker copies --clear        # remove all that are not in use
+rushes worker copies --clear --json
+```
+
+Only the person at the device can do this. A paired device cannot, and neither can a studio opened from another device.
+Old copies are removed while the studio, the desktop app or `rushes worker share` runs. If you use none of them any more,
+run the command once.
+
 ## Check for missing parts
 
 After **Pair**, Rushes checks the shared computer. **Hardware** shows the same check under each computer.

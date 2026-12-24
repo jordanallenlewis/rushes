@@ -87,6 +87,8 @@ def test_a_dry_run_says_what_is_made_again_and_writes_nothing(project):
     assert done["effect"]["say"].startswith("Makes ") and done["history"] == []
     assert not (ctx.take / "edits.json").exists() and not (ctx.take / edit_log.LOG).exists()
     kept.folder(ctx).mkdir()
-    (kept.folder(ctx) / kept.LAST).write_text(json.dumps({"cut": [1]}))  # an earlier change the video still shows
+    (kept.folder(ctx) / kept.LAST).write_text(
+        json.dumps({"edits": {"cut": [1]}, "asks": {}})
+    )  # an earlier change the video still shows
     done = feedback.apply_to_run(ctx, load("talking-head"), dry_run=True, direction=direct)
     assert done["effect"]["stages"][0] == "cut"  # the next run makes both

@@ -530,7 +530,8 @@ v0.1's `rushes.llm` stays the only path to a model. Additions:
 ### 8.10 Web UI look and components
 
 The studio (`rushes serve`, ADR 0019) is monochrome: cool neutral greys, with the accent equal to the text colour, so
-the one primary action of a screen is an inverse fill. Colour is only for success, warning, danger and the playhead.
+the one primary action of a screen is an inverse fill. Colour is only for success, warning, danger, the playhead and,
+on the timeline, what a person changed and has not applied yet.
 `ui/src/lib/tokens.ts` is the single source (computed in OKLCH; the website, the desktop window and the marketing
 pictures use the same palette); unit tests check every contrast pair (WCAG AA, also with higher contrast on) and that
 components use token variables only. The theme is System, Dark or Light; System follows the OS while the page is open.
@@ -543,6 +544,7 @@ components use token variables only. The theme is System, Dark or Light; System 
 | `accent` / `accentText` | `#ecedef` / `#0b0c0f` | `#151619` / `#ffffff` | the primary action, the focus ring |
 | `success` | `#6dc88f` | `#1e7546` | done (with an icon and a word, never colour alone) |
 | `warning` | `#f0ba59` | `#955e00` | needs attention |
+| `changed` | `#2ee6b6` | `#0b8465` | a dragged cut that waits to be applied, on the timeline |
 | `danger` / `dangerFill` | `#f2716a` / `#b63132` | `#b63132` / `#b63132` | errors, the playhead, destructive buttons |
 
 Scales, also from `tokens.ts`: text 11, 12, 13 (body), 15, 18, 22 and 28 px; spacing 2 to 64 px in twelve steps; four

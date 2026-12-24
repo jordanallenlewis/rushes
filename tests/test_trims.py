@@ -804,6 +804,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.stages.cut",
         "rushes.lint",
         "rushes.trims",
+        "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in
         "rushes.edges",
         "rushes.storyboard",  # the approved storyboard decides which words play
         "rushes.storyboard.follow_cut",

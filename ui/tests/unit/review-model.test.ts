@@ -16,6 +16,18 @@ describe('decision list', () => {
     for (let i = 1; i < list.length; i++) expect(list[i].t0).toBeGreaterThanOrEqual(list[i - 1].t0);
   });
 
+  it('lists pieces and removed parts without words, with their place in the recording and their reason', () => {
+    const [a, b] = P.cuts;
+    const bare = { ...a, sids: [], text: undefined, sentences: undefined, reason: 'Chosen for its movement: 84 of 100' };
+    const gone = { ...P.removed[0], id: 'removed:00000000ff', sid: undefined, text: '', reasons: ['edits.json'], src0: 1, src1: 2 };
+    const got = decisions({ ...P, cuts: [bare, { ...b, sids: [], text: undefined }], removed: [gone] } as unknown as ReviewPack);
+    const by = (id: string) => got.find((d) => d.id === id)!;
+    expect(by(a.id)).toMatchObject({ text: 'Chosen for its movement: 84 of 100', votable: true, shot: { t0: a.src0, t1: a.src1 }, t0: a.out0 });
+    expect(by(b.id).text).toBe('A piece without words');
+    expect(by(gone.id)).toMatchObject({ text: 'A part without words · you cut it', votable: true, shot: { t0: 1, t1: 2 } });
+    expect(list.every((d) => !d.shot)).toBe(true); // a piece with words needs no picture
+  });
+
   it('places a removed sentence where it was cut out', () => {
     const r = P.removed[0];
     const d = list.find((x) => x.id === r.id)!;

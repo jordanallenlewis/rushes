@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import edit_log
+from . import cut_spans, edit_log
 from .contract import RushesError
 from .edit_log import undoes
 from .util import now
@@ -109,6 +109,19 @@ def _was_name(operations: list[dict], r: dict) -> bool:
     return bool(undoes(r)) and names.issuperset(undoes(r))
 
 
+def _again(keys: set[str], touched: set[str]) -> list[str]:
+    """The entries of ``keys`` that change something ``touched`` did: the same entry, or a stretch of the recording that
+    meets one of its stretches (an edge dragged twice leaves two of them side by side)."""
+
+    def stretches(entries: set[str]) -> dict[str, tuple[str, int, int]]:
+        found = (k.partition("/") for k in entries)
+        return {f"{s}/{rest}": cut_spans.parse(rest) for s, _, rest in found if s in cut_spans.FIELDS and "#" not in rest}
+
+    before = stretches(touched).values()
+    meets = {k for k, (r, a, b) in stretches(keys).items() if any(r == q and a <= y and x <= b for q, x, y in before)}
+    return sorted(keys & touched | meets)
+
+
 def with_it(start: dict, operations: list[dict], op: str) -> dict[str, list[str]]:
     """The later changes that undoing ``op`` would leave without effect or without meaning, and why: each needs
     something only an undone change set, or changed the same thing again. In log order, ``op`` itself left out."""
@@ -126,7 +139,7 @@ def with_it(start: dict, operations: list[dict], op: str) -> dict[str, list[str]
             elif r["op"] not in off and "set" in r:
                 if gone := [k for k in after["waiting"].get(r["op"], []) if r["op"] not in before["waiting"]]:
                     found[r["op"]] = [f"It needs {edit_log.plain(k)}, which this change made." for k in gone]
-                elif again := sorted(_keys(r) & touched):
+                elif again := _again(_keys(r), touched):
                     found[r["op"]] = [f"It changed {edit_log.plain(k)} again." for k in again]
         if not found:
             order = [r["op"] for r in operations]

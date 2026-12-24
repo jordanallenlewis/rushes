@@ -5,6 +5,7 @@
   import type { Envelope } from '../lib/types';
   import { app } from '../lib/app.svelte';
   import { fmtTime } from '../lib/runModel';
+  import { stepInSentence, stepName } from '../lib/stepNames';
 
   let {
     take, profile, stage, at, compact = false, onstage,
@@ -38,7 +39,7 @@
       /* not an envelope */
     }
     const { text, fix } = plainError(new ApiError(r.status, env));
-    throw { message: env?.error ? sentence(text) : `No before / after for ${stage} at ${fmtTime(t, true)}.`, fix: env?.error ? sentence(fix) : '' } satisfies Why;
+    throw { message: env?.error ? sentence(text) : `No before / after for ${stepInSentence(stage)} at ${fmtTime(t, true)}.`, fix: env?.error ? sentence(fix) : '' } satisfies Why;
   }
   $effect(() => {
     const b = before;
@@ -60,7 +61,7 @@
     };
   });
   function onerr() {
-    failed = { message: `The ${stage} picture at ${fmtTime(t, true)} could not be shown.`, fix: '' };
+    failed = { message: `The picture of ${stepInSentence(stage)} at ${fmtTime(t, true)} could not be shown.`, fix: '' };
   }
   function key(e: KeyboardEvent) {
     if (e.key === 'ArrowLeft') wipe = Math.max(0, wipe - 5);
@@ -90,10 +91,10 @@
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="stack" class:ready={loaded >= 2} onpointerdown={drag} onpointermove={drag}>
-      {#if pics}<img src={pics.after} alt="{stage}: after" onload={() => loaded++} onerror={onerr} />
-      <img class="top" src={pics.before} alt="{stage}: before" style="clip-path: inset(0 {100 - wipe}% 0 0)" onload={() => loaded++} onerror={onerr} />{/if}
+      {#if pics}<img src={pics.after} alt="{stepName(stage)}: after" onload={() => loaded++} onerror={onerr} />
+      <img class="top" src={pics.before} alt="{stepName(stage)}: before" style="clip-path: inset(0 {100 - wipe}% 0 0)" onload={() => loaded++} onerror={onerr} />{/if}
       <div class="bar" style="left:{wipe}%" role="slider" tabindex="0" aria-label="Before / after wipe" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(wipe)} onkeydown={key}><span></span></div>
-      <span class="tag l">Before</span><span class="tag r">After · {stage}</span>
+      <span class="tag l">Before</span><span class="tag r">After · {stepName(stage)}</span>
       {#if loaded < 2}<div class="skeleton cover"></div>{/if}
     </div>
   {/if}

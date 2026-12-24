@@ -34,7 +34,7 @@ With `shorts.fit = "reframe"` (the default), each Short is built from the master
 
 - The window finder is deterministic. It keeps only windows between `min_s` and `max_s` seconds of output time, skips windows that open with a connective ("and", "so", "but", "this"), ends on a sentence that finishes with `.` or `!`, and scores on opener strength, filler density, back-references ("as I said", "earlier") and closeness to the middle of the length range. Chosen windows do not overlap.
 - Rendering reuses the `render` window path and encoder, so the mezzanine, overlays, GPU encoder and CPU fallback behave the same way as for the master.
-- Running captions reuse the chunking rules from [captions](captions.md) in `highlight` style: one line targeting 18 characters in every fit, with aligned word colour. Emphasis Shorts reuse the selected records from `work/captions.json` instead of selecting a denser set.
+- Running captions reuse the chunking rules from [captions](captions.md) in `highlight` style: one line in every fit, with aligned word colour. A line targets 18 characters and is never longer than the upright picture's own safe width allows, measured in the font, size and outline that draw it: a longer one becomes more captions, and a single word too wide for the line is drawn smaller. Emphasis Shorts reuse the selected records from `work/captions.json` instead of selecting a denser set.
 - The crop path is a small renderer of this stage's own. The shared crop+scale renderer of the zoom and moves stages (DESIGN 10.10/10.10b) is meant to take it over.
 
 Alternatives:
@@ -65,7 +65,7 @@ Alternatives:
 | `shorts.max_speed` | `0.6` | reframe: the fastest crop move, in source frame widths per second. |
 | `shorts.target_lufs` | `-14.0` | Integrated loudness of each Short. |
 | `shorts.true_peak` | `-1.0` | True-peak ceiling of each Short (dBTP). |
-| `captions.max_chars` | `32` | The portrait default is 18. Explicit profile settings take precedence. |
+| `captions.max_chars` | `32` | The portrait default is 18. A longer setting of your profile is used as far as the safe width allows. |
 | `hardware.accel`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate` | see [render](render.md) | Encoder choice and AAC bitrate. |
 | `picture.*` | see [picture](picture.md) | Denoise, LUT and eq filters carry over. |
 | `platforms` | `["youtube"]` | Vertical platform files give the safe zones (the built-in `shorts` one when none is listed). |

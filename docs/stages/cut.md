@@ -381,6 +381,20 @@ Override single decisions in `edits.json` in the take folder, using sentence ids
 {"cut": [12, 13], "keep": [4]}
 ```
 
+An edit without words (`highlights`, `silence`, `auto-editor`) goes by stretches of the recording instead, in
+milliseconds: `cut_spans` leaves one out, `keep_spans` puts one in. The engine chooses as it would without them, so
+every other piece stays where it is. An edit laid on the beat of its music is then no longer promised to be on it, and a
+notice says so.
+
+With an approved storyboard these two lists come after it and before it in rank: a part without words that a person left
+out, shortened or made longer in Review stays that way, keeps its place in the approved order, and the final check
+(`storyboard_match`) says "changed by you in Review" instead of failing. Take the change back and the approved cut is
+there again. Speech goes by its sentences, so a stretch never adds or removes a spoken word of an approved part.
+
+```json
+{"cut_spans": ["main:5000-8000"], "keep_spans": ["main:21500-23000"]}
+```
+
 The `auto-editor` engine needs the `cut` extra: `pip install "rushes[cut]"`.
 
 ## How to update the tool

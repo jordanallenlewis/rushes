@@ -66,11 +66,12 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import notes
+from . import cut_spans, notes
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
 
+SETS = ("cut", "keep", *cut_spans.FIELDS)  # edits.json lists whose items are put in and taken out one by one
 FILE = "feedback.json"
 BY_FILE = "feedback_by.json"  # beside it: who made each entry
 LOG_FILE = "feedback_log.json"
@@ -108,6 +109,7 @@ MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (
 # The stage that reads each edits.json section (``profile`` values go by the stages' declared ``reads``): after apply,
 # a re-run starts at the earliest one the changes touch; the cache still keys every stage after it.
 EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "cold_open": "cut", "chapters": "plan", "redact": "scan"}
+EDIT_STAGE |= dict.fromkeys(cut_spans.FIELDS, "cut")
 EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
 EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
 EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from retakes
@@ -288,9 +290,9 @@ def _index(pack: dict) -> dict[str, tuple[str, dict]]:
     return {e["id"]: (sec, e) for sec in KINDS for e in pack.get(sec) or []}
 
 
-def _set(ed: dict, field: str, add: set[int] | tuple = (), drop: set[int] | tuple = ()) -> None:
-    """Sentence-id list ``field`` with ``add`` in and ``drop`` out (a set assignment: applying it twice is a no-op)."""
-    cur = {int(x) for x in ed.get(field) or []}
+def _set(ed: dict, field: str, add: set | tuple = (), drop: set | tuple = ()) -> None:
+    """Sentence-id (or stretch) list ``field`` with ``add`` in and ``drop`` out (a set assignment: applying it twice is a no-op)."""
+    cur = set(ed.get(field) or [])
     new = (cur | set(add)) - set(drop)
     if new != cur or field in ed:
         ed[field] = sorted(new)
@@ -333,13 +335,15 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "cuts":
         sids = {int(s) for s in e.get("sids") or []}
         if not sids:
-            return [], "the piece holds no sentence (silence or auto-editor engine): cut it by sentence ids"
+            return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
         _set(ed, "cut", add=sids)
         _set(ed, "keep", drop=sids)
         return [
             {"path": "cut", "op": "add", "value": sorted(sids)},
             {"path": "keep", "op": "remove", "value": sorted(sids)},
         ], None
+    if sec == "removed" and e.get("sid") is None:  # a stretch without words: it leaves cut_spans
+        return cut_spans.edit(ed, "keep_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
     if sec == "removed":
         sid = int(e["sid"])
         _set(ed, "keep", add={sid})
@@ -510,6 +514,7 @@ def _mid(x: dict, a: str = "src0", b: str = "src1") -> float:
 
 
 NO_MOVE = "the edge passes the middle of no sentence: the cut keeps or drops whole sentences, so it stays where it is"
+STILL = "the piece is as long as before"
 ALL_GONE = "the drag leaves out every sentence of the piece: reject the piece instead"
 
 
@@ -521,6 +526,8 @@ def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
     is ``gone`` (a sentence split over two pieces is judged on this piece's part only, never on the other one); a
     filler kept by a veto inside the piece that the new edges leave out loses its veto (``drop_trims``). An edge that
     did not move changes nothing, and neither does a drag that would leave out every sentence (reject the piece).
+    A piece without words has no sentences to go by: its edges go where they are dragged, and ``longer`` / ``shorter``
+    are the stretches of the recording that come in and go out.
     Returns those lists, the clamped ``src0`` / ``src1``, ``warnings`` and ``why`` (why nothing is done, in plain
     words; None when something is)."""
     lo, hi = piece_room(pack, e)
@@ -528,9 +535,7 @@ def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
     a0, a1 = float(e["src0"]), float(e["src1"])
     n0, n1 = float(edges.get("src0", a0)), float(edges.get("src1", a1))
     out: dict = {"src0": n0, "src1": n1, "back": [], "gone": [], "trims": [], "drop_trims": [], "warnings": [], "why": None}
-    if not e.get("sids"):
-        out["why"] = "the piece holds no sentence (silence or auto-editor engine): the cut follows the sound there"
-        return out
+    out |= {"longer": [], "shorter": []}
     if n0 < lo - 1e-6:
         out["warnings"].append(
             f"the start stops at {lo:.2f} s, {'the end of the piece before' if lo > 0 else 'the start of the source'}"
@@ -543,7 +548,11 @@ def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
         n1 = hi
     out["src0"], out["src1"] = n0, n1
     if abs(n0 - a0) <= 1e-6 and abs(n1 - a1) <= 1e-6:
-        out["why"] = NO_MOVE + " (the edge did not move)"
+        out["why"] = (NO_MOVE if e.get("sids") else STILL) + " (the edge did not move)"
+        return out
+    if not e.get("sids"):
+        out["longer"] = [[a, b] for a, b in ((n0, a0), (a1, n1)) if b - a > 1e-6]
+        out["shorter"] = [[a, b] for a, b in ((a0, n0), (n1, a1)) if b - a > 1e-6]
         return out
 
     def comes_back(m: float) -> bool:  # outside the piece now, inside the dragged edges and the room
@@ -557,7 +566,7 @@ def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
         p0, p1 = max(float(x["src0"]), a0), min(float(x["src1"]), a1)
         if p1 > p0:
             parts.append((int(x["sid"]), (p0 + p1) / 2))
-    back = {int(r["sid"]) for r in pack.get("removed") or [] if comes_back(_mid(r))}
+    back = {int(r["sid"]) for r in pack.get("removed") or [] if r.get("sid") is not None and comes_back(_mid(r))}
     gone = {sid for sid, m in parts if left_out(m)}
     trims, drop_trims = set(), set()
     for t in pack.get("trims") or []:
@@ -599,12 +608,16 @@ def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str 
     if fx["why"]:
         return [], fx["why"], fx["warnings"]
     warn = list(fx["warnings"])
+    if fx["longer"] or fx["shorter"]:
+        rush = str(e.get("rush", "main"))
+        spans = [("keep_spans", s) for s in fx["longer"]] + [("cut_spans", s) for s in fx["shorter"]]
+        return [c for field, (a, b) in spans for c in cut_spans.edit(ed, field, rush, a, b)], None, warn
     body = [c for c in pack.get("cuts") or [] if not c.get("cold_open")]
     others = {int(s) for c in body if c["id"] != e["id"] for s in c.get("sids") or []}
     split = sorted(set(fx["gone"]) & others)
     if split:
         warn.append(f"sentence {', '.join(map(str, split))} also runs in another piece: it leaves that piece too")
-    why_out = {int(r["sid"]): list(r.get("reasons") or []) for r in pack.get("removed") or []}
+    why_out = {int(r["sid"]): list(r.get("reasons") or []) for r in pack.get("removed") or [] if r.get("sid") is not None}
     flagged = {int(x["sid"]) for x in e.get("sentences") or [] if x.get("reasons")}
     changes: list[dict] = []
     if fx["back"]:
@@ -685,8 +698,9 @@ def _previous(ed: dict, after: dict, changes: list[dict], pack: dict) -> dict:
             previous[key] = ed.get(key)
         elif key == "chapters":
             previous[key] = [{"id": c["plan_sid"], "title": c["title"]} for c in pack[key]]
-        elif key in ("cut", "keep"):
-            previous[key] = sorted(set(ed.get(key, [])) & set(change["value"]))
+        elif key in SETS:
+            held = set(ed.get(key, [])) & set(change["value"])
+            previous[key] = sorted(held | set(previous.get(key, [])))
         else:
             previous[key] = [item for item in ed.get(key, []) if item not in after.get(key, [])]
     return previous
@@ -727,11 +741,12 @@ def _undo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict]:
     for change in changes:
         key, value = change["path"], change["value"]
         old = row["previous"][key]
-        if key in ("cut", "keep"):
+        if key in SETS:
+            old = set(old) & set(value)
             current = set(ed.get(key, [])) & set(value)
             if current != (set(value) if change["op"] == "add" else set()):
                 raise conflict
-            _set(ed, key, add=set(old), drop=current - set(old))
+            _set(ed, key, add=old, drop=current - old)
         elif key == "chapters":
             chapters = ed.get(key, [])
             if any(c["id"] == value["id"] for c in chapters):
@@ -788,8 +803,8 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
         if row["section"] == "chapters" and key == switch:
             previous.pop(key, None)  # set again below, only when this removes the last chapter
             continue
-        if key in ("cut", "keep"):
-            if set(ed.get(key, [])) & set(value) != set(old):
+        if key in SETS:
+            if set(ed.get(key, [])) & set(value) != set(old) & set(value):
                 raise conflict
             _set(ed, key, **{"add" if change["op"] == "add" else "drop": set(value)})
         elif key == "chapters":
@@ -1318,7 +1333,7 @@ def apply_to_run(
                 section, item = index[key]
                 if item.get("stale") or set(item.get("sids", [])) & set(edits.get("keep", [])):
                     continue
-                if section == "removed" and item["sid"] in edits.get("cut", []):
+                if section == "removed" and item.get("sid") in edits.get("cut", []):
                     continue
                 if section == "chapters" and edits.get("chapters"):
                     if not copilot_action or edits["chapters"] != _remaining_chapters(pack, log):

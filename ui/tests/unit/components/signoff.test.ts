@@ -19,8 +19,8 @@ describe('Signoff', () => {
     await fireEvent.click(button);
     const rows = [...screen.getByRole('dialog', { name: 'Sign-off' }).querySelectorAll<HTMLElement>('[data-group]')];
     expect(rows.map((r) => r.dataset.state)).toEqual(['signed', 'stale', 'missing']);
-    expect(rows[1].textContent).toContain('bokeh');
-    expect(rows[2].textContent).toContain('run render');
+    expect(rows[1].textContent).toContain('blur');
+    expect(rows[2].textContent).toContain('needs the render first');
     // a group that cannot be signed yet has its button and its note off
     expect(rows[2].querySelector('button')?.disabled).toBe(true);
     expect(rows[0].querySelector('button')?.textContent).toBe('Sign again');

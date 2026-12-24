@@ -5,7 +5,7 @@
   import { spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
   import { proposeDirection } from '../lib/direct';
-  import { plainStage } from '../lib/remedies';
+  import { stepName } from '../lib/stepNames';
   import { KIND_WORD, rowState } from '../lib/reviewFilters';
   import { outdated, type Decision } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
@@ -94,7 +94,7 @@
       <dl>
         <dt>Decision</dt><dd class="mono">{d.id}</dd>
         {#if d.rev}<dt>Revision</dt><dd class="mono">{d.rev}</dd>{/if}
-        {#if a?.stage}<dt>Step</dt><dd>{plainStage(a.stage).replace(/^the /, '')}</dd>{/if}
+        {#if a?.stage}<dt>Step</dt><dd>{stepName(a.stage)}</dd>{/if}
         {#if a?.why || d.reason}<dt>Original reason</dt><dd>{a?.why || d.reason}</dd>{/if}
         {#if a?.raw}<dt>Edit plan</dt><dd class="mono">{a.raw}</dd>{/if}
       </dl>

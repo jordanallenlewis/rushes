@@ -2,7 +2,8 @@
   // The phase rail: four columns (Cut, Look & sound, Package, Deliver), each as wide as the time it is expected to
   // take, so the bar moves at an even pace. Pointing at a phase, or moving the focus to it, lists its steps.
   import type { PhaseView } from '../lib/runState';
-  import { phaseShares, plainStage } from '../lib/runState';
+  import { phaseShares } from '../lib/runState';
+  import { stepInSentence } from '../lib/stepNames';
   import { fmtSecs, headline } from '../lib/runModel';
   import { popIn, popOut } from '../lib/motion';
   import Icon from './Icon.svelte';
@@ -14,7 +15,7 @@
   const shares = $derived(phaseShares(shown));
   const current = $derived(shown.find((p) => p.state === 'failed' || p.state === 'running') ?? shown.find((p) => p.state === 'waiting'));
   const failedAt = (p: PhaseView) => p.segments.find((s) => s.status === 'failed')?.stage;
-  const nowLabel = $derived(!current ? '' : `${current.name}  ${current.done} of ${current.total}${current.state === 'failed' ? ` · stopped at ${failedAt(current) === 'qa' ? 'the final check' : plainStage(failedAt(current) ?? '')}` : ''}${waitingForSignoff && current.id === 'deliver' ? ' · waits for your sign-off' : ''}`);
+  const nowLabel = $derived(!current ? '' : `${current.name}  ${current.done} of ${current.total}${current.state === 'failed' ? ` · stopped at ${failedAt(current) === 'qa' ? 'the final check' : stepInSentence(failedAt(current) ?? '')}` : ''}${waitingForSignoff && current.id === 'deliver' ? ' · waits for your sign-off' : ''}`);
   const stateWord = (p: PhaseView) => p.state === 'done' ? 'done' : p.state === 'failed' ? 'failed' : p.state === 'running' ? 'running' : 'waiting';
   const filled = (p: PhaseView) => Math.round((p.progress ?? (p.total ? p.done / p.total : 0)) * 1000) / 10;
   const stepWord = (s: PhaseView['segments'][number]) => s.status === 'done' ? (fmtSecs(s.secs) || 'done') : s.status === 'running' ? (s.fraction ? `${Math.round(s.fraction * 100)}%` : 'running') : s.status === 'failed' ? 'stopped' : 'waiting';
@@ -36,7 +37,7 @@
           <b>{phase.name}</b>
           <span class="num">{phase.done} of {phase.total}</span>
           {#if phase.state === 'done' && phase.secs}<span class="num took">{fmtSecs(phase.secs)}</span>{/if}
-          {#if phase.state === 'failed'}<span>{failedAt(phase) === 'qa' ? 'stopped at the final check' : `stopped at ${plainStage(failedAt(phase) ?? '')}`}</span>{/if}
+          {#if phase.state === 'failed'}<span>{failedAt(phase) === 'qa' ? 'stopped at the final check' : `stopped at ${stepInSentence(failedAt(phase) ?? '')}`}</span>{/if}
           {#if waitingForSignoff && phase.id === 'deliver'}<span>waits for your sign-off</span>{/if}
         </span>
       </button>

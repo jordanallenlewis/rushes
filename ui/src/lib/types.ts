@@ -181,7 +181,11 @@ export interface Sharing {
   /** The owner switched sharing off, so the pairing dialog does not suggest it. */
   declined?: boolean;
   firewall?: SharingFirewall;
+  /** The copies of footage paired devices sent here: bytes on this disk, and the most they may take now. */
+  copies?: { bytes: number; files: number; limit: number | null; about: string };
 }
+/** POST /api/sharing/copies/clear: `said` is what was freed and what was kept because it is in use, in words. */
+export interface SharingCleared extends Sharing { cleared: { freed: number; kept: number; locked: number; said: string }; }
 /** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
  * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
  * `permission`: Rushes' Windows rule exists. */
@@ -579,13 +583,17 @@ export interface CutEntry extends EntryBase {
   f1: number;
   frames: number;
   sids: number[];
-  text: string;
+  /** What is said in it; absent for a piece without words. */
+  text?: string;
+  /** A piece without words: why it is in the edit, in plain words. */
+  reason?: string;
   /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
    * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
   sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
 }
 export interface RemovedEntry extends EntryBase {
-  sid: number;
+  /** Absent for a stretch without words that a person left out. */
+  sid?: number;
   src0: number;
   src1: number;
   text: string;
@@ -761,7 +769,7 @@ export interface ThreadSaid {
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
 /** What a change makes again: the stages in order, and the time measured in this project (null: not known yet). */
-export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string }
+export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
 export interface EditChange {
   op: string; say: string; by: 'person' | 'agent' | 'model' | 'profile' | 'file'; at: string;
   state: 'on' | 'undone' | 'waiting'; why: string[]; sections: string[];

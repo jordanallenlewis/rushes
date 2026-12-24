@@ -249,6 +249,69 @@ def test_opening_a_project_from_before_changes_nothing(sample_run, capsys):
     assert [p.read_bytes() for p in files] == was and not (run.take / "edits.json").exists()
 
 
+# ------------------------------------------------------------------------------------------- a stretch changed by hand
+def recorded(take, pack, *drags):
+    """Each drag applied the way Review does it: the document it makes, and the rows it is in the history."""
+    from rushes import feedback
+
+    for drag in drags:
+        doc = {"schema": "rushes.feedback/1", "decisions": [drag]}
+        before = edit_log.document(edit_log.sync(take)["entries"])
+        res = feedback.apply(pack, doc, json.loads(json.dumps(before)), scoped=True)
+        rows = feedback._history_rows(before, res["edits"], res, doc, pack, {}, [])
+        edit_log.write(take, rows)
+        yield rows
+
+
+def test_one_drag_is_one_change(tmp_path):
+    """It takes from one list, puts into the other and splits what was there, and goes back as one."""
+    from .test_pieces_without_words import _pack
+
+    before = {"schema": "rushes.edits/2", "cut_spans": ["main:1000-2000", "main:5500-7000"], "keep_spans": ["main:14000-15000"]}
+    (tmp_path / "edits.json").write_text(json.dumps(before))
+    pack = _pack()
+    drag = {"id": pack["cuts"][0]["id"], "action": "change", "edges": {"src0": 1.5, "src1": 5.0}}
+    ((row,),) = recorded(tmp_path, pack, drag)
+    after = json.loads((tmp_path / "edits.json").read_text())
+    assert after["cut_spans"] == ["main:1000-1500", "main:5000-5500", "main:5500-7000"]
+    assert len(row["set"]) >= 3 and [c["op"] for c in edit_history.view(edit_log.load(tmp_path))["changes"]] == [row["op"]]
+    edit_history.act(tmp_path, "undo", by="person")
+    assert json.loads((tmp_path / "edits.json").read_text()) == before
+    edit_history.act(tmp_path, "redo", by="person")
+    assert json.loads((tmp_path / "edits.json").read_text()) == after
+
+
+def test_a_drag_on_a_stretch_another_drag_made_goes_with_it(tmp_path):
+    """The end at 5, then at 4: without the first alone a loose second between 5 and 6 would come back."""
+    from .test_pieces_without_words import _pack
+
+    pack = _pack()
+    cut = {"id": pack["cuts"][0]["id"], "action": "change"}
+    (one,), (two,) = recorded(
+        tmp_path, pack, cut | {"edges": {"src0": 2.0, "src1": 5.0}}, cut | {"edges": {"src0": 2.0, "src1": 4.0}}
+    )
+    got = edit_history.act(tmp_path, "undo", op=one["op"], by="person")
+    assert not got["changed"] and [a["op"] for a in got["ask"]] == [two["op"]]
+    edit_history.act(tmp_path, "undo", op=one["op"], by="person", agreed=[two["op"]])
+    assert not any(k.startswith(("cut_spans", "keep_spans")) for k in edit_log.snapshot(tmp_path))
+
+
+def test_undoing_a_change_by_hand_gives_the_approved_cut_back(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    from .test_storyboard_bind import SILENT, cut_of, rows_of, spans
+
+    ctx, first, _ = cut_of(tmp_path, SILENT, lines=["mm"], duration=10.0)
+    assert spans(first) == [(6.0, 8.0), (3.0, 5.0)]
+    hand = edit_history.row(
+        "person", say="Leave a stretch out", set=[{"entry": "cut_spans/main:6000-7000", "to": "main:6000-7000"}]
+    )
+    edit_log.write(ctx.take, [hand])
+    assert spans(build_edl(ctx)) == [(7.0, 8.0), (3.0, 5.0)] and rows_of(ctx)[0]["state"] == "adjusted", "the hand wins"
+    edit_history.act(ctx.take, "undo", op=hand["op"], by="person")
+    assert build_edl(ctx)["pieces"] == first["pieces"] and all(r["state"] == "followed" for r in rows_of(ctx))
+
+
 # ------------------------------------------------------------------------------------------------------- the table
 EXAMPLES = {
     "beats": lambda b: {f"beats/{b[0]['id']}/keep": {"keep": False}},

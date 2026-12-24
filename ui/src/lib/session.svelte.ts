@@ -10,6 +10,7 @@ import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
+import { leanedOn } from './editLog';
 import { whileVisible } from './whileVisible';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
@@ -23,6 +24,24 @@ export function usable(ev: unknown): ev is RushesEvent {
   if (typeof e.type !== 'string') return false;
   if (e.type === 'run_start' && !(Array.isArray(e.stages) && e.stages.every((x) => typeof x === 'string'))) return false;
   return true;
+}
+
+/** Why a project cannot be shown: what is wrong, in the words of the page, and what to do about it. */
+export interface LoadError {
+  title: string;
+  text: string;
+}
+const noProject = (take: string): LoadError => ({ title: `No project called ${take}`, text: 'It may have been renamed, moved or deleted.' });
+
+/** Why the profile cannot be used. Only a profile that is not there is called missing: one that is there but points
+ * at a missing file names that file, and any other fault shows the reason the server gives. */
+export function profileProblem(profile: string, e: ApiError): LoadError {
+  const file = e.envelope?.error?.file?.split(/[\\/]/).pop();
+  if (file) return { title: `The brand file ${file} is missing`, text: `The profile ${profile} uses it. ${e.fix}` };
+  const gone = /^no (?:built-in )?profile named '([^']+)'|^the shared style (\S+) is not on this computer/.exec(e.message);
+  const name = gone?.[1] ?? gone?.[2]; // another name: a profile this one builds on
+  if (name && (profile === name || profile.endsWith(`:${name}`))) return { title: `No profile called ${profile}`, text: 'It may have been renamed or deleted. Open the project from the list to use the profile it was made with.' };
+  return { title: `The profile ${profile} cannot be used`, text: e.message };
 }
 
 export class Session {
@@ -47,7 +66,7 @@ export class Session {
   signoff = $state<SignoffStatus | null>(null);
   lastSecs = $state<Record<string, number>>({});
   /** the address names a project or a profile that is not there */
-  loadError = $state<'project' | 'profile' | null>(null);
+  loadError = $state<LoadError | null>(null);
   /** #22 live scrub: frames each stage rendered so far in this run. */
   readonly frames: FrameHistory;
 
@@ -85,6 +104,7 @@ export class Session {
   ) {
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
+    this.edits.onstep = () => void this.board?.refresh();
   }
 
   open(): void {
@@ -192,7 +212,7 @@ export class Session {
     ]);
     const knownTake = takes.status === 'fulfilled' ? takes.value.find((x) => x.take === this.take) : undefined;
     if (knownTake) this.sources = takeSources(knownTake);
-    else if (takes.status === 'fulfilled') this.failLoad('project');
+    else if (takes.status === 'fulfilled') this.failLoad(noProject(this.take));
     if (status.status === 'fulfilled') {
       this.status = status.value;
       if (this.run.run && !this.run.unneeded && this.status.unneeded) {
@@ -203,9 +223,9 @@ export class Session {
       this.lastSecs = secs;
       this.loadError = null;
     } else if (status.reason instanceof ApiError && status.reason.status === 400) {
-      this.failLoad('profile');
+      this.failLoad(profileProblem(this.profile, status.reason));
     } else if (status.reason instanceof ApiError && status.reason.status === 404 && takes.status === 'fulfilled' && !knownTake) {
-      this.failLoad('project');
+      this.failLoad(noProject(this.take));
     }
     if (words.status === 'fulfilled') this.words = words.value;
     if (edl.status === 'fulfilled') this.edl = edl.value;
@@ -214,7 +234,7 @@ export class Session {
     await this.refreshRun();
   }
 
-  private failLoad(missing: 'project' | 'profile'): void {
+  private failLoad(missing: LoadError): void {
     this.loadError = missing;
     this.conn = 'closed';
     this.ws?.close();
@@ -249,7 +269,26 @@ export class Session {
    * the only change (or back to what was saved) clears "Save feedback". */
   private settle(fb: FeedbackState, changes: Session['changes']): void {
     this.changes = changes;
-    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };  }
+    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
+    this.keepDraft();
+  }
+  /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
+  private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
+  private keepDraft(): void {
+    try {
+      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile() }));
+      else sessionStorage.removeItem(this.draftKey);
+    } catch { /* private mode, or no room: Save feedback still keeps it */ }
+  }
+  /** The unsaved edits this tab held before the reload, when the file they were made on is still the same. */
+  private draftOf(base: string): Feedback | null {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback } | null;
+      return kept?.base === base ? kept.file : null;
+    } catch {
+      return null;
+    }
+  }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
     const f = toFeedback(fb);
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
@@ -289,6 +328,12 @@ export class Session {
       this.wentBack.push('here');
     } else if (await this.edits.undo()) this.wentBack.push('applied');
   }
+  /** Undo one change of the storyboard. When later ones stand on it the history names them and asks. */
+  undoOnBoard(op: string | null): void {
+    const b = this.board;
+    if (b && op && app.caps.edits && leanedOn(b.operations, b.state.undone, op)) void b.sent.then(() => this.edits.undo(op));
+    else b?.undo(op);
+  }
   /** Yes to undoing the later changes with it. */
   async undoTogether(): Promise<void> {
     if (await this.edits.agree()) this.wentBack.push('applied');
@@ -321,7 +366,11 @@ export class Session {
         for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
         if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
         else this.settle(saved, changes);
-      } else this.settle(saved, changes);
+      } else {
+        const draft = this.draftOf(this.savedKey);
+        this.settle(saved, changes);
+        if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
+      }
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;

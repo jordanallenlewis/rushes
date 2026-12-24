@@ -16,6 +16,8 @@ export class EditHistory {
   busy = $state(false);
   readonly undoable = $derived(!!this.view?.undo && !this.busy);
   readonly redoable = $derived(!!this.view?.redo && !this.busy);
+  /** Told after each step: the storyboard shows the same log. */
+  onstep: (() => void) | null = null;
   private asked = 0;
 
   constructor(readonly take: string, readonly profile: string) {}
@@ -57,6 +59,7 @@ export class EditHistory {
       this.view = done.edits;
       if (!done.ask.length) this.said = done.say;
       else if (step.op) this.asking = { op: step.op, say: done.say, ask: done.ask };
+      if (done.changed) this.onstep?.();
       return done.changed;
     } catch (e) {
       app.error(e, 'Could not change the history');

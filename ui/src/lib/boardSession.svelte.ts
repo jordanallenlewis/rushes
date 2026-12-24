@@ -29,7 +29,8 @@ export class BoardSession {
   private waiting = $state.raw<Operation[]>([]);
   private sending = false;
   /** The edits on their way, and the look at what the server makes of them. */
-  private sent: Promise<void> = Promise.resolve();
+  /** Done when every change made so far has reached the server. */
+  sent: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private open_ = false;
   private asked = 0;

@@ -766,7 +766,7 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
             continue
         if name.endswith("?"):
             value = True
-        elif name in ("cut", "keep", "keep_trims") and isinstance(value, list):
+        elif name in ("cut", "keep", "keep_trims", "cut_spans", "keep_spans") and isinstance(value, list):
             value = sorted({json.dumps(v): v for v in value}.values(), key=lambda v: (str(type(v)), v))
         view[name] = value
     if not view:

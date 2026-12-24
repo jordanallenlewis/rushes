@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import examples from '../../../tests/data/edit-log-examples.json';
-import { addUp, reasons, type Operation } from '../../src/lib/editLog';
+import { addUp, leanedOn, reasons, type Operation } from '../../src/lib/editLog';
 
 const operations = examples.operations as Record<string, Operation>;
 it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: string[]; expected: unknown; keys?: string[] }[])('$name', ({ start, ops, expected, keys }) => {
@@ -40,4 +40,16 @@ it('adds up 1,000 moves including tied ranks within the page budget', () => {
     return elapsed;
   });
   expect(samples.sort((a, b) => a - b)[5]).toBeLessThanOrEqual(20);
+});
+
+describe('leanedOn', () => {
+  const row = (op: string, set: string[], needs?: string[]) => ({ schema: 'rushes.edit_log/1', op, by: 'person', at: '2026-01-01T00:00:00Z', set: set.map((entry) => ({ entry, drop: true })), ...(needs ? { needs } : {}) }) as unknown as Operation;
+  const rows = [row('a', ['beats/x/keep', 'strategy/point']), row('b', ['title']), row('c', ['order/x'], ['beats/x/keep']), row('d', ['strategy/point'])];
+  it('is true while a later change needs it or changed the same again', () => {
+    expect(leanedOn(rows, [], 'a')).toBe(true);
+    expect(leanedOn(rows, ['c'], 'a')).toBe(true);
+    expect(leanedOn(rows, ['c', 'd'], 'a')).toBe(false);
+    expect(leanedOn(rows, [], 'b')).toBe(false);
+    expect(leanedOn(rows, [], 'd')).toBe(false);
+  });
 });

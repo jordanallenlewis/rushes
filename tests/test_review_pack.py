@@ -6,6 +6,7 @@ import json
 import os
 import random
 import re
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -666,12 +667,72 @@ def test_removed_sentences_say_why():
     edl = {"engine": "words", "fps": 30.0, "pieces": pieces, "kept_sentences": [0], "cut_sentences": [1, 2]}
     p = pack(edl, words=words, sentences=sents, flags={"1": ["retake", "said again later"]}, edits_cut={2})
     assert [(r["sid"], r["reasons"]) for r in p["removed"]] == [(1, ["retake"]), (2, ["edits.json"])]
-    # the silence engine keeps whole sentences only: one outside every piece is listed with the engine as its reason,
+    # the silence engine keeps whole sentences only: one outside every piece was too quiet to count,
     # one flagged but still inside a piece is kept (not removed)
     sil = {"engine": "silence", "fps": 30.0, "pieces": pieces, "kept_sentences": [0], "cut_sentences": [0]}
     q = pack(sil, words=words, sentences=sents, flags={"0": ["filler"]})
     assert [r["sid"] for r in q["removed"]] == [1, 2]
-    assert q["removed"][0]["reasons"] == ["not wholly inside a kept piece (silence engine)"]
+    assert q["removed"][0]["reasons"] == ["quiet"]
+
+
+@pytest.mark.parametrize(
+    ("engine", "warning", "more", "code"),
+    [
+        ("words", None, {"shortened": {1}}, "length"),
+        ("words", None, {"shortened": {1}, "scanned": {1}}, "scan"),
+        (
+            "words",
+            "dropped sentence 1 ('c d.'): the recording cuts it off at its end with the voice still sounding; keep it",
+            {},
+            "cut_off",
+        ),
+        (
+            "words",
+            "dropped sentence 1 ('c d.'): the source picture under it is damaged; keep it over a still picture",
+            {},
+            "damaged",
+        ),
+        ("words", "dropped sentence 1 (no_voice): no sound under it and no word aligned; keep it", {}, "no_voice"),
+        (
+            "words",
+            "ending trimmed to the last complete sentence: the source ends mid-sentence (dropped sentences 1, 2, ending 'e f.'); keep them",
+            {},
+            "fragment",
+        ),
+        ("words", "dropped sentence 1: its words overlap the next ones", {}, "no_clean_cut"),
+        ("words", "dropped sentence 12 (no_voice): no sound under it", {}, "unknown"),
+        ("words", "dropped sentences [1, 2]: no sound under them (only partly kept)", {}, "no_voice"),
+        ("words", None, {}, "unknown"),
+        ("highlights", None, {}, "not_chosen"),
+        ("auto-editor", None, {}, "quiet"),
+    ],
+)
+def test_a_removed_sentence_takes_its_reason_from_the_record_that_knows_it(engine, warning, more, code):
+    words, sents = _two_piece_take()
+    edl = {"engine": engine, "fps": 30.0, "pieces": make_pieces(sents, [0], 30.0, 4.0), "kept_sentences": [0]}
+    edl["warnings"] = [warning] if warning else []
+    r = pack(edl, words=words, sentences=sents, **more)["removed"][0]
+    assert (r["sid"], r["reasons"]) == (1, [code])
+    said = rp.WHY_REMOVED[code]
+    assert "engine" not in said and "_" not in said
+
+
+def test_a_part_of_a_sentence_and_a_filler_say_so():
+    words, sents = _two_piece_take()
+    pieces = place([{"src0": 0.9, "src1": 1.9, "sids": [0]}], 30.0)
+    p = pack({"engine": "silence", "fps": 30.0, "pieces": pieces, "kept_sentences": [0]}, words=words, sentences=sents)
+    assert [r["reasons"] for r in p["removed"]] == [["partly"], ["quiet"]]
+    sents[1]["text"] = "Um, uh."
+    p = pack({"engine": "words", "fps": 30.0, "pieces": pieces, "kept_sentences": [0]}, words=words, sentences=sents)
+    assert p["removed"][0]["reasons"] == ["filler"]
+
+
+def test_the_studio_says_every_reason_in_the_same_words():
+    ui = (Path(__file__).parents[1] / "ui/src/lib/decisionText.ts").read_text()
+    steps = json.loads((Path(__file__).parents[1] / "ui/src/lib/step-names.json").read_text())
+    ui = ui.replace("`${stepInSentence('scan')} left it out`", f"'the {steps['scan']['name'].lower()} left it out'")
+    for code, said in rp.WHY_REMOVED.items():
+        assert re.search(rf"(?:\b|'){re.escape(code)}'?: '{re.escape(said)}'", ui), (code, said)
 
 
 # ------------------------------------------------------------------------------------------------ schema and content

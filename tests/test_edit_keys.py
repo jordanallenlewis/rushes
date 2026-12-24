@@ -15,6 +15,8 @@ READERS = {
     "cut": {"cut", "scan"},
     "keep": {"cut", "scan", "captions"},
     "keep_trims": {"cut", "scan"},
+    "cut_spans": {"cut", "scan"},
+    "keep_spans": {"cut", "scan"},
     "cold_open": {"cut", "scan"},
     "chapters": {"plan"},
     "takes": {"retakes"},
@@ -27,12 +29,15 @@ READERS = {
     "layout": {"layout"},
     "thumbnail": {"thumbnails"},
     "shorts": {"shorts"},
-    "redact": {"cut", "scan", "render"},
+    # with an area hidden no words or pictures go to an outside service (``rushes.privacy``): so the steps that ask one
+    "redact": {"cut", "scan", "render", "plan", "graphics", "thumbnails", "shorts"},
 }
 VALUES = {
     "cut": [1],
     "keep": [1],
     "keep_trims": ["trim:0123456789"],
+    "cut_spans": ["main:1000-2000"],
+    "keep_spans": ["main:1000-2000"],
     "cold_open": 1,
     "chapters": [{"id": 0, "title": "The start"}],
     "takes": [{"line": 1, "t": 2.0}],
@@ -79,7 +84,7 @@ def test_an_edit_runs_only_the_steps_that_read_it(ctx_factory, section):
 def test_every_section_has_its_readers():
     """A new section of edits.json needs a row here, and a reader declared at its stage."""
     assert set(READERS) == set(_schema("edits")["properties"]) - {"schema", "profile"}
-    declared = {s for st in load_stages().values() for s in st.edits}
+    declared = {s.rstrip("?") for st in load_stages().values() for s in st.edits}
     assert declared == set(READERS)
 
 

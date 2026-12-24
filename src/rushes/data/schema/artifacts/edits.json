@@ -31,6 +31,22 @@
       },
       "description": "word-level trims to keep (veto), by anchor (trim:<rush>:<ms0>-<ms1>) or review-pack id (trim:<hex>) from work/trims.json"
     },
+    "cut_spans": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+:[0-9]+-[0-9]+$"
+      },
+      "description": "stretches of the recording to leave out where the edit has no words to go by (cut.engine highlights, silence or auto-editor): <rush>:<start>-<end> in milliseconds, such as main:5000-8000. Rejecting a piece without words, or dragging its edge inwards, writes them"
+    },
+    "keep_spans": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+:[0-9]+-[0-9]+$"
+      },
+      "description": "stretches of the recording to put into such an edit, written the same way; dragging the edge of a piece without words outwards writes them"
+    },
     "chapters": {
       "type": "array",
       "items": {

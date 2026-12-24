@@ -51,6 +51,7 @@ STORYBOARD = {
 }
 KINDS = {
     "cut": "Take a sentence out", "keep": "Keep a sentence, or bring one back", "keep_trims": "Keep a word or a pause",
+    "cut_spans": "Take a stretch of the recording out", "keep_spans": "Put a stretch of the recording in",
     "cold_open": "Choose the opening", "takes": "Choose another take of a script line", "chapters": "Set the chapters",
     "redact": "Hide an area (the first one, or taking the last one away)", "overlays": "Add a graphic", "graphics": "Change, move or hide a graphic",
     "captions": "Change or hide a caption", "moves": "Change or leave out a camera move", "broll": "Change or leave out a clip over the voice",

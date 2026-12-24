@@ -207,7 +207,7 @@ test('rejecting a piece and restoring a removed sentence, then Apply, re-runs fr
   const body = (await started).postDataJSON();
   expect(body).toMatchObject({ profile: 'talking-head' });
   expect(body.from).toBeUndefined(); // no --from: the cache re-runs every stage that is out of date, not only the cut on
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from cut' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from the cut' })).toBeVisible();
 });
 
 // Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
@@ -325,9 +325,9 @@ test('after Apply the drag leaves the pending list and the file, and a second Ap
   page.on('request', (r) => {
     if (r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname)) runs.push(r.url());
   });
-  await expect(applyButton(page)).toHaveAttribute('title', /run the project again from cut/);
+  await expect(applyButton(page)).toHaveAttribute('title', /run the project again from the cut/);
   await applyButton(page).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from cut' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from the cut' })).toBeVisible();
   await expect(shape).not.toContainText('Piece 3 starts');
   const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
   expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
@@ -353,6 +353,56 @@ test('a note draft moves with its original time to the one Agent box without sen
   await expect(page.getByRole('button', { name: 'Remove reference to ' + time })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Agent' })).toHaveCount(0);
   await expect(note).toHaveCount(0);
+});
+
+// A video without speech: its pieces have no words, only their picture and why they were chosen.
+test('pieces without words are listed with their reason, and can be rejected and dragged', async ({ page }) => {
+  await page.route(/\/review-pack\?/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    body.data.cuts = body.data.cuts.map((c: Record<string, unknown>) => ({ ...c, sids: [], text: undefined, sentences: undefined, reason: 'Chosen for its movement: 84 of 100' }));
+    body.data.removed = [];
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.route(/\/edl\?/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    const edl = body.data ?? body;
+    edl.pieces = edl.pieces.map((p: Record<string, unknown>) => ({ ...p, sids: [] }));
+    await route.fulfill({ response: r, json: body });
+  });
+  await resetFeedback(page);
+  await page.reload();
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Piece 3' });
+  await expect(row).toContainText('Chosen for its movement: 84 of 100');
+  await row.getByRole('button', { name: /^Reject/ }).click();
+  await expect(row).toHaveAttribute('data-state', 'rejected');
+  await page.keyboard.press('Control+z');
+  await dragStart(page, 3, 6.6);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
+});
+
+// A dragged edge stays where it was dragged, in the colour of a person's change, until it is applied, dropped or undone.
+test('a dragged cut stays in the timeline until it is undone, also after a reload', async ({ page }) => {
+  await resetFeedback(page);
+  await page.reload();
+  const mint = 'rgb(46, 230, 182)';
+  const band = page.locator('.lane.wave [data-changed="2-in"]');
+  const handle = page.getByRole('button', { name: 'Drag the start of piece 3' });
+  await dragStart(page, 3, 5.1);
+  await expect(band).toBeVisible();
+  await expect(handle).toHaveCSS('background-color', mint);
+  const at = (await handle.boundingBox())!;
+  expect(Math.abs(at.x - (await detailX(page, 5.1)))).toBeLessThan(12); // where it was dropped, not back at the join
+  await page.reload();
+  await seekOverview(page, 5.1);
+  await expect(band).toBeVisible(); // not saved, not in Edit cuts: still shown
+  await expect(band).toHaveCSS('border-left-color', mint);
+  await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveAccessibleName('Save feedback (unsaved)');
+  await page.keyboard.press('Control+z');
+  await expect(band).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  await expect(handle).not.toHaveCSS('background-color', mint);
 });
 
 // #849: what the finished video did with the storyboard that was approved, each difference with its reason

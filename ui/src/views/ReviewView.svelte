@@ -19,6 +19,7 @@
   import DecisionItem from '../components/DecisionItem.svelte';
   import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
+  import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
   import StoryboardMatch from '../components/StoryboardMatch.svelte';
@@ -33,8 +34,9 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
-  import { alignedCuts, dragEdge } from '../lib/cutEdges';
+  import { alignedCuts, dragEdge, proposedEdges } from '../lib/cutEdges';
   import { sourceLayout } from '../lib/sourceTime';
+  import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import MarkLayer from '../components/MarkLayer.svelte';
 
@@ -110,6 +112,9 @@
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
   const worth = $derived(worthIds(joined));
+  // a piece without words is told by its picture
+  const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
+  const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
@@ -142,6 +147,8 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
+  // a dragged edge stays where it was dragged, until it is applied, dropped or undone
+  const edgesNow = $derived(proposedEdges(cuts, s.changes));
   const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
@@ -201,7 +208,7 @@
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -350,7 +357,7 @@
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
   const applyTitle = $derived(
     !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
-      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${rerunFrom}`
+      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${stepInSentence(rerunFrom)}`
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
@@ -387,7 +394,7 @@
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
         await app.client.run(s.take, { profile: s.profile });
-        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${r.rerun_from}` : 'Feedback applied: running the project again');
+        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
@@ -411,7 +418,7 @@
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
       if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
-      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
@@ -779,7 +786,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} onseek={pick} {onvote} />
+      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">
@@ -902,6 +909,7 @@
     notes={s.fb.notes}
     flags={flagsNow}
     editCuts={editCuts && !!cuts}
+    proposed={edgesNow}
     {skimming}
     {oncutdrag}
     {onskim}
@@ -1001,6 +1009,11 @@
     .viewer { overflow: visible; }
     .stagewrap { flex: none; container-type: normal; }
     .stage { width: 100%; }
+  }
+  @media (min-width: 860px) and (max-width: 1099px) {
+    /* a small window: the decisions stay beside the picture, as tall as the picture and its bars; the timelines follow */
+    .top { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+    .top > :global(.dl) { order: 0; height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
   }
   @media (max-width: 600px) {
     .sp { display: none; }

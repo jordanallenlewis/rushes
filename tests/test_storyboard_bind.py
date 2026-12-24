@@ -4,11 +4,13 @@ import random
 
 import pytest
 
+from rushes import review_pack
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import cache_key, load_stages
 from rushes.stages.captions import caption_stream
 from rushes.stages.cut import build_edl
-from rushes.storyboard import approve, bind, pins
+from rushes.storyboard import approve, bind, check, pins
+from rushes.storyboard.follow_cut import PLANNED
 
 from .test_edges import _cut_ctx
 from .test_storyboard_approve import approve_cli, board, ctx_of, go, started  # noqa: F401 - a fixture
@@ -149,7 +151,7 @@ def cut_of(tmp_path, parts, *, chapters=(), edits=None, duration=None, prohibit=
     ctx.profile.values.update(values)
     got = [part(k + 1, *(at[p["line"]] if "line" in p else p["span"]), **{a: b for a, b in p.items() if a not in ("line", "span")})
            for k, p in enumerate(parts)]  # fmt: skip
-    doc = approved(got, spec, chapters)
+    doc = ctx.approved = approved(got, spec, chapters)
     words = read_artifact(ctx.w("words.json"), "words")
     pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
     edl = build_edl(ctx, prohibit=prohibit)
@@ -221,7 +223,7 @@ def test_a_later_change_in_review_comes_before_the_storyboard(tmp_path):
     assert said == f"{SAID[0]} {SAID[1]} {SAID[2]}"
     rows = rows_of(ctx)
     assert [r["state"] for r in rows] == ["followed", "adjusted", "not_possible"]
-    assert "Review" in rows[1]["why"] and "Review" in rows[2]["why"]
+    assert all("changed by you in Review" in r["why"] for r in rows[1:])
 
 
 def test_a_stretch_without_words_plays_in_its_place(tmp_path):
@@ -238,6 +240,89 @@ def test_a_recording_without_speech_follows_the_storyboard(tmp_path):
     ctx, edl, _ = cut_of(tmp_path, [{"span": (6.0, 8.0)}, {"span": (3.0, 5.0)}], lines=["mm"], duration=10.0)
     assert [(p["src0"], p["src1"]) for p in edl["pieces"]] == [(6.0, 8.0), (3.0, 5.0)]
     assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+SILENT = [{"span": (6.0, 8.0)}, {"span": (3.0, 5.0)}]
+
+
+def spans(edl):
+    return [(round(p["src0"], 2), round(p["src1"], 2)) for p in edl["pieces"]]
+
+
+@pytest.mark.parametrize(
+    ("edits", "plays", "why"),
+    [
+        ({"cut_spans": ["main:6000-7000"]}, [(7.0, 8.0), (3.0, 5.0)], "1.0 s are left out"),
+        ({"cut_spans": ["main:6000-8000"]}, [(3.0, 5.0)], "this part is left out"),
+        ({"cut_spans": ["main:6500-7000"]}, [(6.0, 6.5), (7.0, 8.0), (3.0, 5.0)], "0.5 s are left out"),
+        ({"keep_spans": ["main:8000-9000"]}, [(6.0, 9.0), (3.0, 5.0)], "1.0 s are put in"),
+        ({"keep_spans": ["main:5500-6000"], "cut_spans": ["main:7000-8000"]}, [(5.5, 7.0), (3.0, 5.0)], "left out and 0.5 s are put in"),
+    ],
+)  # fmt: skip
+def test_a_change_by_hand_wins_over_the_storyboard(tmp_path, edits, plays, why):
+    say = lambda n, e: cut_of(tmp_path / n, SILENT, lines=["mm"], duration=10.0, edits=e)  # noqa: E731
+    ctx, edl, _ = say("changed", {"schema": "rushes.edits/2"} | edits)
+    assert spans(edl) == plays, "the other part and the order stay as approved"
+    first, second = rows_of(ctx)
+    assert first["state"] == "adjusted" and first["why"].startswith("changed by you in Review: ") and why in first["why"]
+    assert second["state"] == "followed"
+    _, back, _ = say("withdrawn", {"schema": "rushes.edits/2"})
+    assert spans(back) == [(6.0, 8.0), (3.0, 5.0)] and all(p["reason"] == PLANNED for p in back["pieces"])
+
+
+def test_the_final_check_accepts_what_the_person_changed(tmp_path):
+    """``storyboard_match`` notes a change made in Review and does not stop the video, also when it has words in it; the
+    same cut without the change in Review is a fault."""
+
+    def judge(name, edits, forget=False):
+        ctx, edl, _ = cut_of(tmp_path / name, SILENT, lines=["mm"], duration=10.0, edits={"schema": "rushes.edits/2"} | edits)
+        words = read_artifact(ctx.w("words.json"), "words")
+        rows = rows_of(ctx)
+        docs = {"words": words, "edl": edl, "ingest": read_artifact(ctx.w("ingest.json"), "ingest")}
+        if forget:
+            rows = [pins.row({"key": r["key"], "id": r["id"]}) for r in rows]
+        return check.match(ctx.approved, docs, {"cut": rows}, None, {}, skipped=set(check.OWNERS) - {"cut"}), edl
+
+    res, _ = judge("as approved", {})
+    assert not res["faults"] and res["as_approved"] == 2
+    res, _ = judge("out", {"cut_spans": ["main:6000-8000"]})
+    assert not res["faults"] and "Part 1: changed by you in Review: this part is left out." in res["text"]
+    res, _ = judge("longer", {"keep_spans": ["main:8000-9000"]})
+    assert not res["faults"] and res["as_approved"] == 1 and "1.0 s are put in" in res["text"], res["text"]
+    res, edl = judge("with speech", {"keep_spans": ["main:500-2000"]})  # its one word is on no part of the storyboard
+    assert not res["faults"] and spans(edl)[0] == (0.5, 2.0), res["text"]
+    res, _ = judge("forgotten", {"cut_spans": ["main:6000-8000"]}, forget=True)
+    assert res["faults"] == 1
+
+
+def test_a_part_put_in_by_hand_plays_after_the_part_before_it(tmp_path):
+    ctx, edl, _ = cut_of(tmp_path, SILENT, lines=["mm"], duration=12.0, edits={"schema": "rushes.edits/2", "keep_spans": ["main:9500-10500"]})  # fmt: skip
+    assert spans(edl) == [(6.0, 8.0), (9.5, 10.5), (3.0, 5.0)]
+    assert [r["state"] for r in rows_of(ctx)] == ["adjusted", "followed"]
+
+
+def test_a_change_by_hand_beside_spoken_parts(tmp_path):
+    parts = [{"line": 1}, {"span": (12.0, 14.5)}, {"line": 0}]
+    edits = {"schema": "rushes.edits/2", "cut_spans": ["main:12000-13000"]}
+    ctx, edl, said = cut_of(tmp_path, parts, lines=[*SAID[:3]], duration=16.0, edits=edits)
+    assert said == f"{SAID[1]} {SAID[0]}"
+    assert [r["state"] for r in rows_of(ctx)] == ["followed", "adjusted", "followed"]
+    assert not any("cut_spans" in w for w in edl["warnings"])
+    # speech goes by its sentences: a stretch over it changes no word and says so
+    spec, at = script([*SAID[:3]])
+    over = {"schema": "rushes.edits/2", "cut_spans": [f"main:{round(at[1][0] * 1000)}-{round(at[1][1] * 1000)}"]}
+    _, edl, said = cut_of(tmp_path / "speech", parts, lines=[*SAID[:3]], duration=16.0, edits=over)
+    assert said == f"{SAID[1]} {SAID[0]}" and any("leave that out by its sentence" in w for w in edl["warnings"])
+
+
+def test_review_says_what_the_storyboard_left_out(tmp_path):
+    ctx, edl, _ = cut_of(tmp_path, [{"line": 0}, {"line": 3}], edits={"schema": "rushes.edits/2", "cut": [3], "keep": [2]})
+    sents = read_artifact(ctx.w("sentences.json"), "sentences")
+    board = review_pack.board_reasons(ctx.work, sents)
+    p = review_pack.pack(edl, sentences=sents, flags={"1": ["retake"], "2": ["retake"]}, edits_cut={3}, board=board)
+    assert {r["sid"]: r["reasons"] for r in p["removed"]} == {1: ["storyboard"], 3: ["edits.json"], 4: ["storyboard"]}
+    by = {s["sid"]: s.get("reasons") for c in p["cuts"] for s in c["sentences"]}
+    assert by == {0: None, 2: ["storyboard"]}, "letting go of the keep is enough to leave it out again"
 
 
 def test_chapters_are_where_the_storyboard_has_them(tmp_path):

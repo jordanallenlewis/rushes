@@ -6,6 +6,8 @@ taken out is cut speech like any other. Private or damaged words and later edits
 
 Invariants:
 - The approved words play, in the approved order, and nothing else. Test: tests/test_storyboard_bind.py::test_the_cut_plays_the_approved_words_in_the_approved_order
+- A stretch a person left out or put in in Review wins over the storyboard, and its part says so; without it the approved
+  cut is back. Test: tests/test_storyboard_bind.py::test_a_change_by_hand_wins_over_the_storyboard
 - A word that may not play is left out and the part says why. Test: tests/test_storyboard_bind.py::test_private_words_are_left_out_and_the_part_says_so
 """
 
@@ -14,8 +16,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .. import cut_spans
 from . import pins
 
+HAND = "changed by you in Review"
+PLANNED = "the approved storyboard has it here"  # why a stretch without words is in the edit
 NEAR_S = 0.25  # a stretch without words is as approved when its length is this close
 
 
@@ -30,6 +35,8 @@ class Board:
         self.end_card = any(a["key"] == "end" for a in asks)
         self.of_word = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
         self.private, self.cut, self.keep = private, cut, keep
+        self.taken: list[list[float]] = []  # what a person left out by hand of the stretches without words (seconds)
+        self.added: list[tuple[float, float, int]] = []  # what they put in: start, end, the part it plays in or after
         self.gone: dict[int, str] = {}  # approved word -> why it does not play
         self.sure = {i for a in self.parts for i in a["sure"]}
         others = {i for a in self.parts if not a.get("again") for i in a["words"]}
@@ -52,7 +59,7 @@ class Board:
             if s["id"] in private:
                 why = "something private is said in it"
             elif s["id"] in cut:
-                why = "you took the sentence out in Review"
+                why = HAND
             for a, b in _runs(wanted):
                 ws = words[a : b + 1]
                 reason = why or ("" if s["id"] in keep or not damaged(ws) else "the picture is damaged there")
@@ -94,11 +101,64 @@ class Board:
         taken = [(p["src0"], p["src1"]) for p in pieces]
         for k, a in self.silent:
             for t0, t1 in a["spans"]:
-                new = without([{"src0": t0, "src1": t1, "sids": []}], sorted([*avoid, *taken]))
+                new = without([{"src0": t0, "src1": t1, "sids": [], "reason": PLANNED}], sorted([*avoid, *taken]))
                 new = [p for p in new if p["src1"] - p["src0"] >= 0.12]
                 placed += [(k, p) for p in new]
                 taken += [(p["src0"], p["src1"]) for p in new]
         return [p for _, p in sorted(placed, key=lambda x: x[0])]
+
+    def by_hand(
+        self, pieces: list[dict], words: list[dict], edits: dict, fps: float, avoid: list[tuple[float, float]], why: str
+    ) -> tuple[list[dict], str]:
+        """``pieces`` with the stretches a person left out or put in in Review (``edits.json`` ``cut_spans`` and
+        ``keep_spans``), and a notice for what they could not change: speech goes by its sentences. A piece keeps its place
+        in the approved order; ``why`` is the reason a changed piece carries."""
+        f = lambda t: round(float(t) * fps)  # noqa: E731
+        at = lambda p: (f(p["src0"]), f(p["src1"]))  # noqa: E731
+        silent = lambda p: not self.kept_words or not p.get("sids")  # noqa: E731
+        out, notes = [dict(p) for p in pieces], []
+        shut = [(int(a * fps), -int(-b * fps // 1)) for a, b in avoid]
+        speech = [(int(w["t0"] * fps), -int(-w["t1"] * fps // 1)) for w in words] if self.kept_words else []
+        self.taken = cut_spans.seconds(edits, "cut_spans")
+        for want in cut_spans.frames(edits, "keep_spans", fps):
+            free = cut_spans.minus([want], [*shut, *map(at, out)])
+            room = cut_spans.minus(free, speech)
+            if room != free:
+                notes.append("a part you put in has speech in it: put that back by its sentence")
+            for a, b in room:
+                grow = next((i for i, p in enumerate(out) if silent(p) and abs(at(p)[1] - a) <= 1), None)
+                lead = next((i for i, p in enumerate(out) if silent(p) and abs(at(p)[0] - b) <= 1), None)
+                if grow is not None:
+                    i, new = grow, {"src1": round(b / fps, 4)}
+                elif lead is not None:
+                    i, new = lead, {"src0": round(a / fps, 4)}
+                else:
+                    before = [(at(p)[1], i) for i, p in enumerate(out) if at(p)[1] <= a]
+                    i = max(before)[1] + 1 if before else 0
+                    out.insert(i, {"src0": round(a / fps, 4), "src1": round(b / fps, 4), "sids": []})
+                    new = {}
+                out[i] |= new | {"reason": why}
+                near = out[i] if new else out[i - 1 if i else min(1, len(out) - 1)]
+                self.added.append((a / fps, b / fps, self._part_of(near, words)))
+        left: list[dict] = []
+        for p in out:
+            parts = cut_spans.minus([at(p)], cut := cut_spans.frames(edits, "cut_spans", fps))
+            if parts == [at(p)] or not silent(p):
+                if parts != [at(p)] and cut:
+                    notes.append("a part you left out has speech in it: leave that out by its sentence")
+                left.append(p)
+                continue
+            left += [p | {"src0": round(a / fps, 4), "src1": round(b / fps, 4), "reason": why} for a, b in parts if b - a > 1]
+        return left, "; ".join(dict.fromkeys(notes))
+
+    def _part_of(self, piece: dict, words: list[dict]) -> int:
+        """The part a piece plays, by the stretch it shows most of or its first word."""
+        a, b = float(piece["src0"]), float(piece["src1"])
+        shown = [(sum(max(0.0, min(b, t1) - max(a, t0)) for t0, t1 in s["spans"]), k) for k, s in self.silent]
+        if shown and max(shown)[0] > 0 and not piece.get("sids"):
+            return max(shown, key=lambda x: x[0])[1]
+        said = [w["i"] for w in words if w["i"] in self.kept_words and a <= (w["t0"] + w["t1"]) / 2 < b]
+        return self.order[said[0]] if said else max(shown, default=(0.0, 0), key=lambda x: x[0])[1]
 
     def silent_part(self, pieces: list[dict]) -> list[int | None]:
         """Per piece the part without words it shows, or None."""
@@ -117,9 +177,20 @@ class Board:
         mid = lambda w: (w["t0"] + w["t1"]) / 2  # noqa: E731
         plays = {w["i"] for w in words if w["i"] not in removed and any(p["src0"] <= mid(w) < p["src1"] for p in body)}
         done = [self._part(a, k, words, body, plays, edl, note) for k, a in enumerate(self.parts)]
+        spoken = [bool(a["words"]) for a in self.parts]
         for k, r in enumerate(done):
-            if back := sorted(i for i in self.back if self.order[i] == k):
-                r["back"] = back
+            put_in = [(t0, t1) for t0, t1, part in self.added if part == k]
+            back = {i for i in self.back if self.order[i] == k}
+            back |= {w["i"] for w in words if w["i"] in plays and any(t0 <= mid(w) < t1 for t0, t1 in put_in)}
+            if back:
+                r["back"] = sorted(back)
+            if put_in and spoken[k]:
+                more = f"{sum(t1 - t0 for t0, t1 in put_in):.1f} s are put in after it"
+                r |= (
+                    {"state": "adjusted", "why": f"{HAND}: {more}"}
+                    if r["state"] == "followed"
+                    else {"why": f"{r['why']}; {more}"}
+                )
         if self.chapters:
             asked, got = [c["title"] for c in self.chapters["chapters"]], [c["title"] for c in edl["chapters"]]
             if got == asked:
@@ -142,6 +213,15 @@ class Board:
         if not a["words"]:
             want = sum(t1 - t0 for t0, t1 in a["spans"])
             got = sum(max(0.0, min(t1, p["src1"]) - max(t0, p["src0"])) for t0, t1 in a["spans"] for p in body)
+            over = lambda s0, s1: sum(max(0.0, min(s1, t1) - max(s0, t0)) for t0, t1 in a["spans"])  # noqa: E731
+            hand = min(max(0.0, want - got), sum(over(s0, s1) for s0, s1 in self.taken))
+            more = sum(t1 - t0 for t0, t1, part in self.added if part == k)
+            if hand > 0.02 or more > 0.02:  # the storyboard gives way to what the person did after it
+                if got <= 0.12 and more <= 0.02:
+                    return pins.row(a, "adjusted", f"{HAND}: this part is left out")
+                said = [f"{hand:.1f} s are left out"] if hand > 0.02 else []
+                said += [f"{more:.1f} s are put in"] if more > 0.02 else []
+                return pins.row(a, "adjusted", f"{HAND}: {' and '.join(said)}")
             if abs(want - got) <= NEAR_S:
                 return pins.row(a)
             why = "the picture is damaged there, something private is said, or it already plays in another part"
@@ -150,7 +230,7 @@ class Board:
         lost = [i for i in a["words"] if (i not in plays or self.order[i] != k) and (i in self.sure or i in self.gone)]
         if not lost:
             back = {self.of_word[i] for i in self.back if self.order[i] == k}
-            return pins.row(a, "adjusted", "you put words back in Review") if back else pins.row(a)
+            return pins.row(a, "adjusted", f"{HAND}: words are back in it") if back else pins.row(a)
         i = next((i for i in lost if i in self.gone), lost[0])
         why = self.gone.get(i) or (
             "its words already play in another part" if self.order[i] != k else "there is no clean cut around its words"

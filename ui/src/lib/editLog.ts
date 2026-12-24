@@ -21,7 +21,7 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -48,6 +48,8 @@ function checkValue(k: string, value: unknown) {
       case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;
       case 'cut':
       case 'keep': return Number.isInteger(value) && k === section + '/' + value;
+      case 'cut_spans':
+      case 'keep_spans': return typeof value === 'string' && /^[A-Za-z0-9_-]+:\d+-\d+$/.test(value);
       case 'keep_trims': return typeof value === 'string' && value.startsWith('trim:');
       case 'cold_open': return value === 'off' || (number(value) && Number.isInteger(value) && value >= 0);
       case 'thumbnail': return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -140,7 +142,7 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
 const PLAIN: Record<string, string> = {
   beats: 'a part of the video', order: 'the place of a part', title: 'the title', brief: 'what the video is for',
   storyboard: 'the storyboard you see', thumbnail: 'the thumbnail', captions: 'a caption', cut: 'a cut',
-  keep: 'a sentence that stays', keep_trims: 'a word that stays', chapters: 'a chapter', joins: 'how two parts join',
+  keep: 'a sentence that stays', keep_trims: 'a word that stays', cut_spans: 'a part left out', keep_spans: 'a part put in', chapters: 'a chapter', joins: 'how two parts join',
   needs: 'a missing shot', files: 'what a file is for', graphics: 'a text on the picture', overlays: 'a text on the picture',
   cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
   redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
@@ -166,4 +168,14 @@ export function reasons(state: EditState, op: string, names: Names = {}, say: Na
     result.push(`${what[0].toUpperCase()}${what.slice(1)} was changed again later${say[winner] ? `: ${say[winner]}` : ''}.`);
   }
   return result;
+}
+
+/** Whether a later change in force needs what `op` set, or changed the same again: then the undo is a question. */
+export function leanedOn(rows: readonly Operation[], undone: readonly string[], op: string): boolean {
+  const at = rows.findIndex((r) => r.op === op);
+  const row = rows[at];
+  if (!row || !('set' in row)) return false;
+  const mine = new Set(row.set.map((c) => c.entry));
+  return rows.slice(at + 1).some((r) => 'set' in r && !undone.includes(r.op)
+    && (r.set.some((c) => mine.has(c.entry)) || !!r.needs?.some((k) => mine.has(k))));
 }

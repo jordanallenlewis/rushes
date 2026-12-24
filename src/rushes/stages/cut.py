@@ -20,6 +20,7 @@ Invariants:
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
+- Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
@@ -37,6 +38,7 @@ from typing import Any
 import numpy as np
 
 from .. import cold_open, damage, decisions, highlights, privacy, selector
+from .. import cut_spans as spanlib
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import on_beat as onbeat
@@ -303,10 +305,18 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
     return [{k: p[k] for k in ("src0", "src1", "sids")} for p in pieces]
 
 
-def say_why(ctx: Ctx, choice: HighlightChoice, pieces: list[dict], named: list[list[float]]) -> None:
-    """Put the reason for every shot of the finished highlights edit on its piece, in work/decisions.json and the events."""
+BY_HAND = "you put it in or changed its length"
+
+
+def say_why(
+    ctx: Ctx, choice: HighlightChoice, pieces: list[dict], named: list[list[float]], hand: list[list[float]] = ()
+) -> None:
+    """Put the reason for every shot of the finished highlights edit on its piece, in work/decisions.json and the events.
+    ``hand``: the stretches a person put in in Review (``edits.json`` ``keep_spans``)."""
     shots = []
     for p, why in zip(pieces, choice.reasons(pieces, named)):
+        if any(a < p["src1"] and p["src0"] < b for a, b in hand):
+            why = BY_HAND
         p["reason"] = why
         shots.append({"t": round(p["out0"], 3), "src0": round(p["src0"], 3), "src1": round(p["src1"], 3), "reason": why})
     first, last = min(p["src0"] for p in pieces), max(p["src1"] for p in pieces)
@@ -485,6 +495,18 @@ def beat_cuts(
     return best.pieces, doc.get("notice", "")
 
 
+def off_the_beat(ctx: Ctx) -> str:
+    """After a change by hand to an edit laid on its music: the cuts no longer promise the beat (the ``cuts_on_beat``
+    check and the audio stage read work/music.json). The notice, or "" when the edit was not on the beat."""
+    f = ctx.w(soundrun.MUSIC_FILE)
+    doc = read_artifact(f, "music") if f.exists() else {}
+    if not doc.get("on_beat"):
+        return ""
+    note = NO_BEAT_CUTS + "you left out or put in a part by hand."
+    write_artifact(f, "music", {k: v for k, v in doc.items() if k != "cuts"} | {"on_beat": False, "notice": note})
+    return note
+
+
 def board_beats(
     ctx: Ctx, board: Board, pieces: list[dict], words: list[dict], avoid: list[tuple[float, float]], ends: list[float],
     fps: float, duration: float,
@@ -509,7 +531,7 @@ def board_beats(
     of = board.silent_part(pieces)
     shut = sorted([*avoid, *((float(w["t0"]), float(w["t1"])) for w in words)])
     laid = onbeat.nudge(
-        [(p["src0"], p["src1"]) for p in pieces], [None if s else k for s, k in zip(spoken, of)], grid.times, grid.down,
+        [(p["src0"], p["src1"]) for p in pieces], [None if s or p.get("reason") == BY_HAND else k for p, s, k in zip(pieces, spoken, of)], grid.times, grid.down,
         fps=fps, reach_s=NEAR_S, blocked=shut, ends=[0.0, *ends, duration],
     )  # fmt: skip
     for p, (a, b) in zip(pieces, laid.spans):
@@ -2030,6 +2052,20 @@ def build_edl(
             pieces = [dict(p, sids=[]) for p in laid]
         if note:
             warn_edges.append(note)
+    by_hand = any(ed.get(k) for k in spanlib.FIELDS)
+    if board is not None:
+        pass  # below, once every approved part is in its place
+    elif by_hand and eng == "words":
+        warn_edges.append("cut_spans and keep_spans in edits.json are for an edit without words; this one goes by its sentences")
+    elif by_hand:  # what a person left out or put in, last: nothing else in the edit moves
+        changed = spanlib.apply(pieces, ed, float(ing["fps"]), float(ing["duration"]))
+        changed = privacy.without_spans(changed, sorted([*frame_drops, *avoid]))
+        if joins:
+            changed = highlights.split_at_joins(changed, joins, float(ing["fps"]))
+        if [(p["src0"], p["src1"]) for p in changed] != [(p["src0"], p["src1"]) for p in pieces]:
+            pieces = changed
+            if note := off_the_beat(ctx):
+                warn_edges.append(note)
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     if reorder and pieces:
         pieces = assemble_script(pieces, kept_words, sent_of, order, ing["fps"])
@@ -2045,6 +2081,15 @@ def build_edl(
         snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
         if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
             edge_info = {}  # the video starts or ends on a picture without a voice: there is no first or last word to frame
+    if board is not None and by_hand:  # what a person did in Review comes before the storyboard
+        ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
+        pieces, note = board.by_hand(pieces, words, ed, float(ing["fps"]), [*frame_drops, *avoid], BY_HAND)
+        for p in pieces:
+            p["src1"] = min(p["src1"], float(ing["duration"]))
+        if note:
+            warn_edges.append(note)
+        if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
+            edge_info = {}
     if board is not None:
         pieces = place(pieces, out_fps)
         shots = [*scene_starts(ctx), *clip_joins(ing)]
@@ -2180,7 +2225,13 @@ def build_edl(
         warn.append("chapters dropped: " + "; ".join(ch_probs))
     hold_foreign_shots(ctx, pieces, out_fps, video_offset_s(ing, "main"))
     if choice is not None:
-        say_why(ctx, choice, pieces, [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids])
+        say_why(
+            ctx,
+            choice,
+            pieces,
+            [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids],
+            spanlib.seconds(ed, "keep_spans"),
+        )
     flashes = [a for a, b in damage.take_spans(damaged_rushes(ctx).get("cam")) if b - a <= damage.HOLD_S + 1e-6]
     if flashes := [t for t in flashes if any(p["src0"] <= t < p["src1"] for p in pieces)]:
         warn.append(
@@ -2405,8 +2456,8 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 
 @stage(
     "cut",
-    edits=("cut", "keep", "keep_trims", "cold_open", "redact?"),
-    version=8,
+    edits=("cut", "keep", "keep_trims", "cut_spans", "keep_spans", "cold_open", "redact?"),
+    version=9,
     reads=[
         "cut",
         "scan.enabled",

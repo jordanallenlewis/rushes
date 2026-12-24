@@ -20,6 +20,12 @@ export function takeSources(t: Pick<Take, 'videos' | 'sources'>): Source[] {
   return t.videos.map((file) => ({ file, role: guessRole(file, t.videos.length === 1) }));
 }
 
+/** The one recording take times count in, or null: several joined recordings have times of their own. */
+export function mainRecording(sources: Source[], duration: number): Source | null {
+  const main = sources.filter((x) => x.role === 'main');
+  return main.length === 1 && typeof main[0].duration === 'number' && Math.abs(main[0].duration - duration) <= 0.5 ? main[0] : null;
+}
+
 export const ROLE_LABEL: Record<SourceRole, string> = {
   main: 'Main', cam: 'Camera', screen: 'Screen', program: 'Program', audio: 'Audio', other: 'Source',
 };
