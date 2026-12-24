@@ -1,6 +1,6 @@
 # One mesh, one pool of projects
 
-Status: design. Part 1 (projects of a paired device) and part 2 (whole-mesh membership) are built in that order. The
+Status: part 1 (projects of a paired device) is built; part 2 (whole-mesh membership) is a design. The
 decision in short is [ADR 0027](../adr/0027-projects-stay-with-their-holder.md). It extends
 [home-computers.md](home-computers.md) (how two devices pair) and [both-computers.md](both-computers.md) (how a run uses
 them). Related: #903, #910, #866.
@@ -77,30 +77,35 @@ hostile or taken over, a holder that is hostile, a device that was removed.
 | The studio is made to call other addresses (SSRF) | The address is not in the request. It comes from the row of a paired device, the certificate is pinned, redirects are refused |
 | A hostile holder answers with a page or a script | The member's studio sends on only a few headers, only media, text and JSON types (anything else as a download), and adds `sandbox` to the policy. Answers are bounded: 32 MB for data, 4 MB a piece for media |
 | A hostile member fills the disk or the processor | 16 MB a request, six requests and four event streams at a time per pair, uploads bounded by the studio's rules (size, 1 GB kept free, two at a time), the heavy jobs behind the studio's own queue |
-| Paths and private lines leak | Answers lose the holder's folders (names inside a project stay). Run records lose the command line, the process number and the log tail. A failure inside the holder is one plain sentence. Nothing a member asked for is logged beyond method, route pattern and pair id |
-| Permission is taken away in the middle | It is read again for every request and every 5 s on an event stream. Media comes in pieces, so playback stops at the next one. Switching off also closes that pair's connections. A run the member started goes on: it belongs to the holder, who can stop it |
+| Paths and private lines leak | Answers lose the holder's folders (names inside a project stay); the files of a project are sent as they are. Run records lose the command line, the process number and the log tail. A failure inside the holder is one plain sentence. Nothing a member asked for is logged beyond method, route pattern and pair id |
+| Permission is taken away in the middle | It is read again for every request and every 2 s on an event stream. Media comes in pieces, so playback stops at the next one. The pair's connections stay: its device may still help with models. A run the member started goes on: it belongs to the holder, who can stop it |
 | Removed devices | The token is refused at once (today's rule); the kept list of its projects is deleted on the member |
 | A stranger on the network | Today's limits of the sharing port: no token, no answer, 15 s, few connections |
 
 **What a member with the permission can do**, said plainly in the dialog: see the footage and videos of the shared
-projects, change their edits, start and stop runs there (with that device's AI service), copy footage in, make a new
-project. **What it cannot do:** delete a project or an original, see folders, change settings or styles, sign in to anything,
+projects, change their edits, start and stop runs there, copy footage in, make a new project. **What it cannot do:** delete a project or an original, see folders, change settings or styles, sign in to anything,
 publish.
 
-A member that may change projects can use the holder's processor and its AI plan. That is the point of the feature, and
-the reason it is asked.
+A member that may change projects can use the holder's processor. That is the point of the feature, and the reason it is
+asked.
+
+**AI services** (a plan or a key of the holder) are for one person, so they work on a project opened from another device
+only between two devices of the same person: the holder's owner said that the member is their own device, and the
+member's owner said the same of the holder (the member says so with each request; it can only make itself get less).
+Otherwise the request runs with hosted services off (`rushes.hosted`), a run it starts too, and local models do the work.
+The project says so where the agent is. A pair in one direction has nobody to say it on one side, so there they are off.
 
 ## 5. Permission
 
-Kept on the holder, in the row of the pair: `projects` is `true`, `false` or missing.
+Kept on the holder, in the row of the pair: `projects` (it may open them) and `own` (it is this owner's own device too),
+each `true`, `false` or missing. Missing means: not asked, which is no.
 
-- **Pairs made before** have it missing. The holder asks its owner once, on its own screen (Home and Hardware): "Notebook is
-  in your device mesh. May it open the projects on this device?" with what that includes, **Allow** and **Not now**. Not
-  now is kept and not asked again; the switch stays in Hardware. The question comes from the holder itself, so no
-  device can make it appear or repeat it.
-- **New pairs:** the dialog that shows a code and the one that takes it hold the switch **It may also open the projects on
-  this device**, on, with one line on what that means. Each owner decides for their own device. An older Rushes or the
-  command line that says nothing leaves it missing: asked later.
+- **One question, for new pairs and those made before:** "Is Notebook your own device?" and then the switch "Notebook may open
+  the projects on this device" with what that includes. The switch starts on for an own device and off for somebody
+  else's. Nothing is allowed before **Save**; **Later** asks again the next time the studio opens. It stands in the dialog
+  that just paired, on Home and in Hardware, and the answer can be changed in Hardware.
+- The question comes from the holder itself, from its own list of pairs. The pairing exchange carries nothing about it, so
+  no device can ask for it, claim it or repeat the question.
 - **One project** can be kept back: **Keep on this device only** in its menu. It then does not exist for members. The list is
   kept beside the pairs by folder, so renaming the project in the studio does not open it.
 - **On a device without a screen**: `rushes worker projects` lists and sets both.
@@ -129,10 +134,11 @@ projects are open to you, what the studio there can do, and the projects.
 | Holder | What works | What the page says |
 |---|---|---|
 | Same release line (0.4.1 and 0.4.5) | Everything | Nothing |
-| Another release line, same contract | Looking: list, watch, review pages, results | "Studio PC runs Rushes 0.3.9. You can watch here. To change it, update that device." |
+| Another release line, same contract | Looking: list, watch, review pages, results | On the project itself, before anything is tried: "Look only. You can look at this project, but not change it: Studio PC runs another release of Rushes (0.3.9). Update Rushes on Studio PC." |
 | Another contract, or none | The name in the list | "Update Rushes on Studio PC to see its projects." |
 
-The side to update is the older one. The member checks before it sends a change, so a half-understood write never leaves.
+The side to update is the older one. The member checks before it sends a change, so a half-understood write never leaves, and
+the holder refuses one all the same.
 
 ## 8. Slow, asleep, gone
 
@@ -153,7 +159,8 @@ The side to update is the older one. The member checks before it sends a change,
 
 - **Home:** one list. A project held elsewhere has the device's name beside its state, in the same quiet type. With more
   than one device a menu filters by device. A device that asks, is off or needs an update is one line above the list.
-- **A project:** the same pages. The name of the device stands beside the project's name. What does not work from here
+- **A project:** the same pages. The name of the device stands beside the project's name, and a line under it says when
+  nothing can be changed now and why. What does not work from here
   (open the folder, delete) is not shown.
 - **Hardware:** each device says whether it may open the projects here (a switch) and whether you can open its projects.
 - Device names are the names of the computers.
@@ -162,8 +169,8 @@ The side to update is the older one. The member checks before it sends a change,
 
 ### 10.1 Mine, or somebody else's
 
-Whole-mesh joining is right for one person with four devices and wrong for a friend's laptop. So pairing asks one question
-on each side: **This is my own device** (on) or not.
+Whole-mesh joining is right for one person with four devices and wrong for a friend's laptop. The question of part 1
+(`own`, section 5) already tells them apart.
 
 - **Both say yes:** the device joins the mesh. Every member of the mesh gets to know it, and it gets to know them.
 - **One says no:** today's pair between two devices. Nobody else hears of it, and it brings nobody in.
