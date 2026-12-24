@@ -1,5 +1,6 @@
 """The sound of a finished video keeps the mix's peaks (`rushes.render.sound_peaks`, the encoder settings in `render.ff`)."""
 
+import shutil
 import subprocess
 
 import numpy as np
@@ -64,10 +65,16 @@ def film(tmp_path, name, bitrate, sound):
     sf.write(mix, sound, RATE, subtype="FLOAT")
     enc = EncoderChoice.delivery("cpu", "libx264", 23)
     encode_delivery(pic, mix, enc, out, fps=30.0, frames=30 * SECONDS, audio_bitrate=bitrate)
-    wav = tmp_path / "heard.wav"
-    atomic_ffmpeg(wav, "-i", out, "-vn", "-c:a", "pcm_f32le")
-    cmd = ["ffmpeg", "-v", "error", "-i", str(out), "-map", "0:v", "-c", "copy", "-f", "framemd5", "-"]
-    return measure(wav), measure(mix), subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    heard, picture = judge(out)
+    return heard, measure(mix), picture
+
+
+def judge(video):
+    """Its sound measured, and the picture's packets."""
+    wav = video.with_name("heard.wav")
+    atomic_ffmpeg(wav, "-i", video, "-vn", "-c:a", "pcm_f32le")
+    cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v", "-c", "copy", "-f", "framemd5", "-"]
+    return measure(wav), subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
 
 
 def test_the_encoder_does_not_turn_drums_into_spikes(tmp_path, monkeypatch):
@@ -80,10 +87,15 @@ def test_the_encoder_does_not_turn_drums_into_spikes(tmp_path, monkeypatch):
 @pytest.mark.parametrize("bitrate", ["384k", "320k"])
 def test_a_raised_peak_is_turned_down_and_the_picture_stays(tmp_path, monkeypatch, bitrate):
     sound = raised_sound(tmp_path, bitrate)
-    with monkeypatch.context() as m:
-        m.setattr(sound_peaks, "hold", lambda *a: False)
-        raised, _mix, picture = film(tmp_path, "film", bitrate, sound)
+    hold, left_alone = sound_peaks.hold, tmp_path / "left-alone.mp4"
+
+    def watched(video, *a):  # the same encode before the peak is turned down: two encodes of a picture may differ
+        shutil.copyfile(video, left_alone)
+        return hold(video, *a)
+
+    monkeypatch.setattr(sound_peaks, "hold", watched)
     heard, mix, same = film(tmp_path, "film", bitrate, sound)
+    raised, picture = judge(left_alone)
     assert raised["TP"] > mix["TP"] + RAISED_DB, "the film's encode did not raise the peak that the sound's own did"
     assert heard["TP"] < raised["TP"]
     assert heard["TP"] <= mix["TP"] + sound_peaks.ALLOWED_DB + 0.1 and heard["clipped"] == 0
