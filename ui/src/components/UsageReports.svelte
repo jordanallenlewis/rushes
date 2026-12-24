@@ -74,7 +74,8 @@
   .row > button { flex: none; }
   .what { display: flex; flex-direction: column; min-width: 0; }
   .what small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .line { min-height: 1lh; margin-bottom: var(--s-3); color: var(--c-muted); }
+  /* room for two lines, which it takes where the letters are wider or the column is narrow: its length never moves the rows */
+  .line { min-height: 2lh; margin-bottom: var(--s-3); color: var(--c-muted); }
   .dim { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .text { padding: var(--s-2) 0 var(--s-5); }
   .text[hidden] { display: none; }
