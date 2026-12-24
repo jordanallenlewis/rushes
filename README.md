@@ -9,14 +9,14 @@
 Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
 or hand it the whole run.</p>
 
-<!-- HERO: a 7-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
+<!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
      30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
 <p align="center">
   <a href="https://rushes.cloud/media/rushes-film.mp4"><img src="docs/assets/demo/hero.webp" width="800"
-    alt="An animated loop. The Rushes logo and tagline sit in a turning ring of raw video clips. The camera dives into a raw interview take shown as its waveform; the silences and fillers snap shut and the take gets shorter. The joined line opens onto the edited picture, where the spoken words are captions and a temperature map has arrived as B-roll. The frame splits into the wide video, a vertical Short and thumbnails, these multiply into a wall, and the wall folds back into the Rushes mark."></a><br>
+    alt="An animated loop. The name Rushes, its letters filled with a rocket on its launch pad, opens onto the long recording laid out as a strip of pictures over its sound. The dull parts dim, are cut and drop out, and the strip gets shorter. The engines light. A pointer drags a part that was cut back into the strip, and the liftoff plays. A gold frame closes on the climbing rocket and lifts it out as an upright video, and the name closes over the picture again."></a><br>
   <sub><a href="https://rushes.cloud/media/rushes-film.mp4">Watch with sound (30 s film)</a>
   · <a href="#example">The example run</a><br>
-  Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.</sub>
+  Footage in the loop: NASA / Kennedy Space Center (public domain). NASA does not endorse this project.</sub>
 </p>
 
 <p align="center">
