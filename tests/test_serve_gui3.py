@@ -39,7 +39,7 @@ def test_feedback_show_save_apply(reviewed):
     c = make_client(root)
     r = c.get("/api/takes/take1/feedback", headers=AUTH)
     assert r.status_code == 200 and r.json()["command"] == "feedback show"
-    assert r.json()["data"] == {"schema": "rushes.feedback/1", "decisions": [], "notes": []}
+    assert r.json()["data"] == {"schema": "rushes.feedback/1", "decisions": [], "notes": [], "rev": "none"}
     cap = p["captions"][0]
     doc = {
         "schema": "rushes.feedback/1",
