@@ -161,6 +161,18 @@ def test_peaks_cached(served):
     assert c.get("/api/takes/take/data/peaks", params={"n": 5}, headers=AUTH).status_code == 400
 
 
+def test_the_recordings_own_peaks_beside_a_master(served):
+    """of=source: what a dragged cut edge brings back is drawn from the recording, also when a master exists."""
+    c = make_client(served)
+    master = c.get("/api/takes/take/data/peaks", params={"n": 300}, headers=AUTH).json()["data"]
+    own = c.get("/api/takes/take/data/peaks", params={"n": 300, "of": "source"}, headers=AUTH).json()["data"]
+    assert own["schema"] == "rushes.peaks/1" and own["from"] == "source" and len(own["peaks"]) == 300
+    assert own["source"] != master["source"] == "out/master.mp4"
+    assert c.get("/api/takes/take/data/peaks", params={"n": 300}, headers=AUTH).json()["data"] == master
+    r = c.get("/api/takes/take/data/peaks", params={"of": "mix"}, headers=AUTH)
+    assert r.status_code == 400 and "video or source" in r.text
+
+
 # ------------------------------------------------------------------------------------------------ OBS-style multi-file take
 
 

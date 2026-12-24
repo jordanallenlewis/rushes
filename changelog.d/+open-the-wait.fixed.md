@@ -1,0 +1,1 @@
+In Review, dragging the edge of a piece into a stretch the cut took out now opens the timeline at that cut: what comes back appears there with its own waveform and its length, and the later pieces move over. It used to be painted over the pieces before it, which do not change.

@@ -309,6 +309,9 @@ test('an edge dragged out into a wait brings the wait back', async ({ page }) =>
 });
 
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
+  // an edge an earlier test saved opens the timeline, and what comes after it lies later there: drop it first
+  for (const x of await page.getByRole('button', { name: /^Drop Piece/ }).all()) await x.click();
+  await expect(page.locator('.lane.wave [data-changed]')).toHaveCount(0);
   // a little later than where piece 5 starts: past the middle of no sentence
   await dragStart(page, 5, 17.3);
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toBeVisible();
@@ -398,8 +401,7 @@ test('a dragged cut stays in the timeline until it is undone, also after a reloa
   await dragStart(page, 3, 5.1);
   await expect(band).toBeVisible();
   await expect(handle).toHaveCSS('background-color', mint);
-  const at = (await handle.boundingBox())!;
-  expect(Math.abs(at.x - (await detailX(page, 5.1)))).toBeLessThan(12); // where it was dropped, not back at the join
+  expect((await band.boundingBox())!.width).toBeGreaterThan(50); // still open, not back at the join
   await page.reload();
   await seekOverview(page, 5.1);
   await expect(band).toBeVisible(); // not saved, not in Edit cuts: still shown
@@ -464,4 +466,107 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   await page.reload();
   await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
   await expect(box).toHaveCount(0);
+});
+
+// What a dragged edge brings back opens the lane at its cut; the pieces before it are never covered.
+test.describe('a cut edge dragged into a wait opens the lane', () => {
+  const wave = '.lane.wave';
+  const box = async (page: Page, sel: string) => (await page.locator(sel).first().boundingBox())!;
+  const settled = async (page: Page) => {
+    let was = -1;
+    await expect.poll(async () => { const x = (await box(page, `${wave} [data-changed]`)).x; const same = x === was; was = x; return same; }, { intervals: [60] }).toBe(true);
+  };
+  /** Presses the handle and pulls it `px` sideways; the hand stays down. */
+  async function pull(page: Page, name: string, px: number) {
+    const handle = page.getByRole('button', { name, exact: true });
+    const h = (await handle.boundingBox())!;
+    const y = h.y + h.height / 2;
+    await page.mouse.move(h.x + h.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(h.x + h.width / 2 + px, y, { steps: 8 });
+    expect(Math.abs((await handle.boundingBox())!.x - h.x - px)).toBeLessThan(1); // under the hand
+  }
+  const mark = (page: Page, n: number) => page.locator('.marks [data-mark^="cut:"]').filter({ hasText: `Piece ${n}` });
+  test.beforeEach(async ({ page }) => {
+    await resetFeedback(page);
+    await page.reload();
+    await page.getByRole('button', { name: 'Edit cuts' }).click();
+    await seekOverview(page, 16.4);
+  });
+
+  test('beside the piece before it, with its own sound and its length', async ({ page }) => {
+    const later = (await mark(page, 5).boundingBox())!;
+    const lane = await box(page, wave);
+    await pull(page, 'Drag the start of piece 5', -40);
+    const band = `${wave} [data-changed="4-in"]`;
+    const beside = async () => {
+      const [b, four, five] = [await box(page, band), (await mark(page, 4).boundingBox())!, (await mark(page, 5).boundingBox())!];
+      expect(Math.abs(four.x + four.width - b.x)).toBeLessThan(1.5); // starts where piece 4 ends
+      expect(Math.abs(b.x + b.width - five.x)).toBeLessThan(1.5); // and ends where piece 5 began
+      return { b, five };
+    };
+    const held = await beside();
+    expect(Math.abs(held.five.x - later.x)).toBeLessThan(1); // the hand's own side of the cut stays
+    expect(held.b.width).toBeGreaterThan(35);
+    await expect(page.locator(`${band} path`)).toHaveAttribute('d', /^M/);
+    const [play, over] = [await box(page, '[data-testid=playhead]'), await box(page, '[data-testid=overview]')];
+    expect(play.y).toBeGreaterThan(over.y + over.height - 1); // the overview has its own line while the detail is held
+    await page.mouse.up();
+    await settled(page);
+    const { b } = await beside();
+    expect(Math.abs(b.width - held.b.width)).toBeLessThan(0.5);
+    expect((await box(page, '[data-testid=playhead]')).y).toBeLessThan(over.y + 1); // one line again
+    expect((await box(page, wave)).width).toBe(lane.width);
+    await page.keyboard.press('Control+z');
+    await expect(page.locator(band)).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await mark(page, 5).boundingBox())!.x - later.x)).toBeLessThan(1);
+  });
+
+  test('an end pulled out opens after its piece, and what is cut off stays inside its piece', async ({ page }) => {
+    const four = (await mark(page, 4).boundingBox())!;
+    await pull(page, 'Drag the end of piece 4', 40);
+    const b = await box(page, `${wave} [data-changed="3-out"]`);
+    expect(Math.abs(b.x - (four.x + four.width))).toBeLessThan(1.5);
+    expect((await mark(page, 4).boundingBox())!.x).toBeCloseTo(four.x, 0);
+    expect((await mark(page, 5).boundingBox())!.x).toBeGreaterThan(four.x + four.width + 35);
+    await page.mouse.move(four.x + four.width - 46, b.y + b.height / 2, { steps: 5 }); // back past the cut: shorter
+    const less = await box(page, `${wave} [data-changed="3-out"].less`);
+    expect(less.x + less.width).toBeLessThan(four.x + four.width + 1.5);
+    expect(Math.abs((await mark(page, 5).boundingBox())!.x - four.x - four.width)).toBeLessThan(1.5); // closed again
+    await page.mouse.up();
+  });
+
+  test('what is saved is the edge where the hand left it, whatever the lane shows', async ({ page }) => {
+    const [t0, t1] = await page.locator('.tl .detail').evaluate((el) => [Number((el as HTMLElement).dataset.t0), Number((el as HTMLElement).dataset.t1)]);
+    const perPx = (t1 - t0) / (await box(page, wave)).width;
+    const { src0, id } = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/review-pack?profile=talking-head')).json()).data.cuts.sort((a: { out0: number }, b: { out0: number }) => a.out0 - b.out0)[4]);
+    const save = async () => {
+      const post = page.waitForRequest((r) => r.method() === 'POST' && /\/feedback$/.test(new URL(r.url()).pathname));
+      await page.getByRole('button', { name: /^Save feedback/ }).click();
+      return (await post).postDataJSON().decisions.find((d: { id: string }) => d.id === id).edges;
+    };
+    await pull(page, 'Drag the start of piece 5', -40);
+    await page.mouse.up();
+    expect(Math.abs((await save()).src0 - (src0 - 40 * perPx))).toBeLessThan(0.0021);
+    // a second pull of the open edge starts from where the first left it
+    await settled(page);
+    await pull(page, 'Drag the start of piece 5', 15);
+    await page.mouse.up();
+    expect(Math.abs((await save()).src0 - (src0 - 25 * perPx))).toBeLessThan(0.0031);
+  });
+
+  test('two at once, dropping one closes only that one, and less motion settles at once', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pull(page, 'Drag the start of piece 5', -40);
+    await page.mouse.up();
+    await pull(page, 'Drag the end of piece 3', 20);
+    await page.mouse.up();
+    await expect(page.locator(`${wave} [data-changed]`)).toHaveCount(2);
+    const shape = page.getByRole('region', { name: 'Shape the video' });
+    await shape.locator('.proposed li').filter({ hasText: 'Piece 3' }).getByRole('button').click();
+    await expect(page.locator(`${wave} [data-changed]`)).toHaveCount(1);
+    await expect(page.locator(`${wave} [data-changed="4-in"]`)).toBeVisible();
+    await page.getByRole('slider', { name: 'Playhead' }).press('ArrowRight'); // the keys still move the playhead in the video's own time
+    await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:17\./);
+  });
 });
