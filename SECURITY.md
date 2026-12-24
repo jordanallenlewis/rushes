@@ -49,7 +49,9 @@ each of them off:
 Rushes looks for a language model server on your own machine (ports 8080, 11434 and 1234 on `127.0.0.1`) unless
 `llm.provider = "none"`.
 
-`rushes profile hub off` switches everything about shared styles off. The list that says which styles are real is signed;
+`rushes profile hub off` switches everything about shared styles off, with one exception: signing out, or leaving a
+sign-in half done, is still told to the site, so that the sign-in ends there too (`RUSHES_HUB_URL=none` stops that as
+well). The list that says which styles are real is signed;
 Rushes checks the signature, and every rule for a [shared style](docs/reference/shared-styles.md) again, on your computer.
 
 Rushes has no telemetry. Two libraries it uses do, in their newer releases, and Rushes keeps both quiet: ONNX Runtime

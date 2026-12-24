@@ -472,10 +472,8 @@ test('says how many parts are as approved, and why one is not', async ({ page })
 test.describe('a cut edge dragged into a wait opens the lane', () => {
   const wave = '.lane.wave';
   const box = async (page: Page, sel: string) => (await page.locator(sel).first().boundingBox())!;
-  const settled = async (page: Page) => {
-    let was = -1;
-    await expect.poll(async () => { const x = (await box(page, `${wave} [data-changed]`)).x; const same = x === was; was = x; return same; }, { intervals: [60] }).toBe(true);
-  };
+  /** The timeline says itself when it is at rest: two equal positions in a row may only mean that no frame was drawn. */
+  const settled = (page: Page) => expect(page.locator('.tl .stretch.live')).toHaveCount(0);
   /** Presses the handle and pulls it `px` sideways; the hand stays down. */
   async function pull(page: Page, name: string, px: number) {
     const handle = page.getByRole('button', { name, exact: true });
@@ -553,6 +551,20 @@ test.describe('a cut edge dragged into a wait opens the lane', () => {
     await pull(page, 'Drag the start of piece 5', 15);
     await page.mouse.up();
     expect(Math.abs((await save()).src0 - (src0 - 25 * perPx))).toBeLessThan(0.0031);
+  });
+
+  test('with less motion a change is on screen at once, not a frame later', async ({ page }) => {
+    // moved and measured in one go, with no frame between: how fast the machine draws does not matter
+    const lag = () => page.locator(`${wave} .strip`).evaluate((el) => {
+      const was = el.getBoundingClientRect().x;
+      el.style.transform = `translateX(${new DOMMatrix(getComputedStyle(el).transform).e - 50}px)`;
+      return el.getBoundingClientRect().x - was + 50;
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' }); // the system's setting
+    expect(Math.abs(await lag())).toBeLessThan(0.1);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => { document.documentElement.dataset.motion = 'reduce'; }); // the studio's own
+    expect(Math.abs(await lag())).toBeLessThan(0.1);
   });
 
   test('two at once, dropping one closes only that one, and less motion settles at once', async ({ page }) => {
