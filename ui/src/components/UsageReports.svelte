@@ -13,15 +13,15 @@
   const line = $derived(now && !setup ? reportsLine(now) : '');
 
   onMount(() => {
-    app.client.telemetry().then((s) => { now = s; if (!setup) on = reportsOn(s); }).catch((e) => app.error(e, 'Could not read the choice about usage reports'));
+    app.here.telemetry().then((s) => { now = s; if (!setup) on = reportsOn(s); }).catch((e) => app.error(e, 'Could not read the choice about usage reports'));
   });
   async function change(body: { enabled?: boolean; seen?: boolean; reset?: boolean }, failed: string) {
     if (busy) return;
     busy = true;
     try {
-      now = await app.client.setTelemetry(body);
+      now = await app.here.setTelemetry(body);
       on = reportsOn(now);
-      if (report) report = await app.client.telemetryReport(); // what is shown stays what would be sent
+      if (report) report = await app.here.telemetryReport(); // what is shown stays what would be sent
       if (body.reset) app.toast('ok', 'The random id was replaced.');
     } catch (e) { app.error(e, failed); } finally { busy = false; }
   }
@@ -33,7 +33,7 @@
     if (report) { report = null; return; }
     if (busy) return;
     busy = true;
-    try { report = await app.client.telemetryReport(); } catch (e) { app.error(e, 'Could not make the report'); } finally { busy = false; }
+    try { report = await app.here.telemetryReport(); } catch (e) { app.error(e, 'Could not make the report'); } finally { busy = false; }
   }
   const KIND = { waiting: 'Waiting to be sent, exactly like this:', last: 'The last report, exactly like this:', example: 'An example from this computer, exactly as it would be sent:' } as const;
 </script>

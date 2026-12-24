@@ -25,7 +25,7 @@
     busy = true;
     problem = '';
     try {
-      report = await app.client.readiness(id, install ? selected.map(p => p.id) : undefined);
+      report = await app.here.readiness(id, install ? selected.map(p => p.id) : undefined);
     } catch (e) {
       problem = e instanceof Error ? e.message : 'Could not reach this computer. Try again.';
     } finally { busy = false; }

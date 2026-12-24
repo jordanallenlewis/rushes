@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hostedText } from '../lib/mesh.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
@@ -21,6 +22,7 @@
   import FinalCheck from '../components/FinalCheck.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
+  import MeshNotice from '../components/MeshNotice.svelte';
   import RunNotice from '../components/RunNotice.svelte';
   import RunSwitcher from '../components/RunSwitcher.svelte';
   import Toolbar from '../components/Toolbar.svelte';
@@ -35,6 +37,8 @@
   import RunView from './RunView.svelte';
   import StoryboardView from './StoryboardView.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { take, profile }: { take: string; profile: string } = $props();
   // svelte-ignore state_referenced_locally
   const s = new Session(take, profile);
@@ -44,7 +48,7 @@
   // the level is the one of this profile: what it starts with, or what was chosen with it
   // svelte-ignore state_referenced_locally
   autonomy.profile = profile;
-  void autonomy.ready(app.client);
+  void autonomy.ready(app.here);
   let startedMode = $state(autonomy.level);
   let now = $state(Date.now() / 1000);
   let moreOpen = $state(false);
@@ -57,7 +61,9 @@
   let count = $state(0);
   let blocking = $state(false);
   let sheet = $state<HTMLDialogElement>();
-  const inspectorOpen = $derived(shell.inspector() && !s.loadError);
+  // its device is away and nothing of the project was read yet: say that, never "not started"
+  const unseen = $derived(!!s.stop && !s.stop.look && !s.status && !s.loadError);
+  const inspectorOpen = $derived(shell.inspector() && !s.loadError && !unseen);
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
@@ -150,7 +156,7 @@
   let renaming = $state(false); let deleting = $state(false);
   async function saveName(name: string | null) {
     renaming = false;
-    try { await app.client.rename(take, profile, name); await runs.refresh(); void shell.refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
+    try { await client.rename(take, profile, name); await runs.refresh(); void shell.refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
   }
   async function confirmDelete(_targets: unknown, hide = false) {
     deleting = false;
@@ -175,7 +181,14 @@
   const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
-  const readOnly = $derived(!!s.profileMissing);
+  // and nothing of a project can change while its device is off or runs another release (ADR 0027)
+  const readOnly = $derived(s.readOnly);
+  let wasStopped = false;
+  $effect(() => {
+    const stopped = !!s.stop;
+    if (wasStopped && !stopped) untrack(() => { void s.refresh(); void runs.refresh(); if (app.caps.feedback) void s.loadFeedback(); });
+    wasStopped = stopped;
+  });
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsReview = $derived(!!summary.needsYou?.group);
@@ -202,8 +215,8 @@
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
       { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !!app.caps.open_folder, run: () => void openOut() },
-      { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row, run: () => (renaming = true) },
-      { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row, run: () => (deleting = true) },
+      { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row && !s.stop, run: () => (renaming = true) },
+      { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row && !app.route.device, run: () => (deleting = true) },
     ], 'project');
     return () => { clearInterval(timer); unbind(); s.close(); runs.close(); shell.status = null; };
   });
@@ -211,10 +224,10 @@
   async function startRun(opts?: { from?: string; set?: string[] }) {
     busy = true;
     try {
-      await autonomy.ready(app.client);
+      await autonomy.ready(app.here);
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
+      await client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
@@ -228,9 +241,10 @@
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
     if (!s.active) return;
+    if (s.stop) return app.toast('info', s.stop.text);
     busy = true;
     try {
-      const next = await app.client.control(s.active.run_id, action);
+      const next = await client.control(s.active.run_id, action);
       s.active = next.state === 'running' || next.state === 'paused' ? next : null;
       if (action === 'cancel') app.toast('info', 'Run cancelled');
       void shell.refresh();
@@ -253,7 +267,7 @@
     const action = confirmState?.action; confirmState = null; if (runAction) action?.();
   }
   async function openOut() {
-    try { const result = await app.client.openFolder(take, profile, 'out'); app.toast('ok', `Opened ${result.path}`); }
+    try { const result = await client.openFolder(take, profile, 'out'); app.toast('ok', `Opened ${result.path}`); }
     catch (error) {
       const path = (error as { envelope?: { error?: { file?: string } } }).envelope?.error?.file;
       if (path) { await navigator.clipboard?.writeText(path).catch(() => undefined); app.toast('info', `Output path copied: ${path}`); }
@@ -284,15 +298,15 @@
   const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
-    if (s.loadError) { shell.status = null; return; }
+    if (s.loadError || unseen) { shell.status = null; return; }
     shell.status = { text: pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
   });
 </script>
 
 <svelte:window onpointerdown={outside} />
 
-<Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
-  {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
+<Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile}${app.on ? `, on ${app.on.name}` : ''})`, testid: 'project-name' }]}>
+  {#snippet tail()}{#if app.on}<span class="on" data-testid="project-device" title="This project is on {app.on.name}"><Icon name="monitor" size={12} /><span class="sr-only">On </span><span class="nm">{app.on.name}</span></span>{/if}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -302,13 +316,13 @@
     </div>
   {/snippet}
   {#snippet trailing()}
-    {#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
+    {#if !s.loadError && !unseen}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
     {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
     {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}{/if}
-    {#if !s.loadError}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
+    {#if !s.loadError && !unseen}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
     {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
@@ -327,8 +341,8 @@
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
           {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
-          {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
-          <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
+          {#if app.caps.projects && row && !s.stop}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>{/if}
+          {#if app.caps.projects && row && !app.route.device}<button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
@@ -338,13 +352,16 @@
   {/snippet}
 </Toolbar>
 
+{#if s.stop && !unseen}<MeshNotice stop={s.stop} />{/if}
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
-{#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
+{#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} {client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
+    {:else if unseen && s.stop}
+      <div class="panel missing"><EmptyState icon="cloud" title={s.stop.short}><p class="why">{s.stop.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
@@ -352,6 +369,7 @@
       <RunView oncontrol={() => control(paused ? 'resume' : 'pause')} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   {#snippet conversation()}
+    {#if app.on && !s.stop && hostedText(app.on)}<p class="hosted" data-testid="mesh-hosted">{hostedText(app.on)}</p>{/if}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
     <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
   {/snippet}
@@ -364,7 +382,7 @@
     <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
       {@render conversation()}
     </dialog>
-  {:else}
+  {:else if !unseen}
     <div class="side" class:open={inspectorOpen}>
       <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} history={historyTab ? past : undefined} />
     </div>
@@ -410,6 +428,10 @@
   dialog::backdrop { background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
   /* the sheet itself takes the focus when it opens: no ring on its first control, no keyboard */
   dialog:focus { outline: none; }
+  .on { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
+  .on .nm { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 600px) { .on .nm { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+  .hosted { margin: 0; padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
   /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */

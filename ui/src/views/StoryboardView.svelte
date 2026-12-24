@@ -17,9 +17,11 @@
   import { shell } from '../lib/shell.svelte';
   import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
-  const b = new BoardSession(app.client, take, profile);
+  const b = new BoardSession(client, take, profile);
   $effect(() => {
     if (!s) return;
     s.board = b;

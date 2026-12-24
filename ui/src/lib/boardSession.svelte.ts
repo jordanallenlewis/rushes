@@ -1,6 +1,7 @@
 // One open storyboard: what the server has, the edits on their way, and what the two add up to.
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
+import { app } from './app.svelte';
 import { ApiError } from './api';
 import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
 import * as sb from './storyboard';
@@ -191,6 +192,8 @@ export class BoardSession {
 
   private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
+    const stop = app.mesh.stop(this.client.device);
+    if (stop) return void (this.refused = stop.text);
     this.refused = null;
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });
     const rows = [row(what)];

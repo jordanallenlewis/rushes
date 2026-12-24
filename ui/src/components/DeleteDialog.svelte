@@ -27,7 +27,7 @@
     void (async () => {
       for (const t of targets) {
         try {
-          const d = await app.client.deleteProjects(t.take, t.profiles, { dry_run: true });
+          const d = await app.here.deleteProjects(t.take, t.profiles, { dry_run: true });
           for (const p of d.projects) sizes[`${t.take}/${p.profile}`] = p.bytes;
         } catch { /* sizes stay unknown; the delete itself reports any problem */ }
       }

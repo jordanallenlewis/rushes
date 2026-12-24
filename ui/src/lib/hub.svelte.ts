@@ -40,7 +40,7 @@ class Hub {
 
   async load(): Promise<void> {
     if (!app.caps.hub) return;
-    try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ }
+    try { this.state = await app.here.hub(); } catch { /* the list says what is wrong */ }
   }
   /** The list from its first page, or the next one. */
   async search(next = false): Promise<void> {
@@ -49,7 +49,7 @@ class Hub {
     this.loading = true;
     if (!next) this.scroll = 0;
     try {
-      const d = await app.client.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, sort: this.sort, page }, this.abort.signal);
+      const d = await app.here.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, sort: this.sort, page }, this.abort.signal);
       if (n !== this.asked) return;
       const known = new Set(next ? this.styles?.map((s) => s.id) : []);
       this.styles = next ? [...(this.styles ?? []), ...d.styles.filter((s) => !known.has(s.id))] : d.styles;
@@ -63,7 +63,7 @@ class Hub {
   async check(): Promise<void> {
     if (this.checking) return;
     this.checking = true;
-    try { this.have = (await app.client.styleUpdates()).profiles; this.checked = true; } finally { this.checking = false; }
+    try { this.have = (await app.here.styleUpdates()).profiles; this.checked = true; } finally { this.checking = false; }
   }
   /** The word beside a profile: what the last check found, against the version it has now. */
   news(profile: string): '' | 'Update' | 'Taken down' {
@@ -73,14 +73,14 @@ class Hub {
   }
   clear(): void { this.q = ''; this.kind = ''; this.pace = ''; void this.search(); }
   async turn(on: boolean): Promise<void> {
-    try { this.state = await app.client.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
+    try { this.state = await app.here.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
   }
 
   async signIn(): Promise<void> {
     if (this.signing) return;
     this.signing = true; this.signProblem = ''; this.untold = false;
     try {
-      const signin = await app.client.hubSignIn();
+      const signin = await app.here.hubSignIn();
       if (this.state) this.state = { ...this.state, signin };
       else await this.load();
       this.wait();
@@ -100,11 +100,11 @@ class Hub {
   /** Leave the code alone: nothing is signed in, and the server stops waiting. */
   async cancelSignIn(): Promise<void> {
     clearTimeout(this.timer); this.signing = false; this.signProblem = '';
-    try { await app.client.hubSignOut(); } catch { /* nothing was signed in */ }
+    try { await app.here.hubSignOut(); } catch { /* nothing was signed in */ }
     await this.load();
   }
   async signOut(): Promise<void> {
-    try { const d = await app.client.hubSignOut(); await this.load(); this.untold = d.signed_out && d.told === false; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
+    try { const d = await app.here.hubSignOut(); await this.load(); this.untold = d.signed_out && d.told === false; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }
 export const hub = new Hub();

@@ -123,7 +123,7 @@ class Tasks {
     if (typeof WebSocket !== 'function') return;
     let sock: WebSocket;
     try {
-      sock = new WebSocket(app.client.eventsUrl(r.take, r.profile));
+      sock = new WebSocket(app.here.eventsUrl(r.take, r.profile));
     } catch {
       return; // the row still shows its name, its time and the step of the last event
     }
@@ -140,7 +140,7 @@ class Tasks {
     };
     // A stream the server closes (it is busy, or the run is over) is not asked for again until the popover reopens.
     if (!this.secs[key]) {
-      void app.client.status(r.take, r.profile).then((status) => {
+      void app.here.status(r.take, r.profile).then((status) => {
         const secs: Record<string, number> = {};
         for (const [stage, v] of Object.entries(status.stages ?? {})) if (typeof v.secs === 'number') secs[stage] = v.secs;
         this.secs = { ...this.secs, [key]: secs };

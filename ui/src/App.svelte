@@ -7,6 +7,7 @@
   import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
   import { shell } from './lib/shell.svelte';
   import { appearance } from './lib/theme.svelte';
+  import { whileVisible } from './lib/whileVisible';
   import { THEMES } from './lib/tokens';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
@@ -33,6 +34,14 @@
     return () => off.forEach((f) => f());
   });
 
+  // the devices of the mesh: often while the list or a project of theirs is open, seldom otherwise
+  const looking = $derived(app.route.view === 'takes' || app.route.view === 'hardware' || !!app.route.device);
+  $effect(() => {
+    if (!app.hereCaps.mesh_projects) return;
+    void app.mesh.refresh(app.here);
+    return whileVisible(() => void app.mesh.refresh(app.here), looking ? 4000 : 20000);
+  });
+
   // the native shell's menu bar and window background follow the registry and the theme
   let keyed = -1000;
   $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
@@ -54,8 +63,11 @@
   <Sidebar />
   <div class="col">
     <div class="view">
-      {#if app.route.view === 'new'}
-        {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
+      {#if app.route.device && !app.mesh.known && !app.capsLoaded}
+        <!-- how that device is comes first: its pages say when nothing can be changed there -->
+        <div class="skeleton wait" aria-busy="true"></div>
+      {:else if app.route.view === 'new'}
+        {#key `${app.route.device ?? ''}/${app.route.take ?? ''}`}<NewProject take={app.route.take} />{/key}
       {:else if app.route.view === 'settings'}
         <Settings />
       {:else if app.route.view === 'hardware'}
@@ -68,7 +80,7 @@
         <!-- the first-run sheet (#/setup) lies over the project list -->
         <Takes behind={app.route.view === 'setup'} />
       {:else}
-        {#key `${app.route.take}/${app.route.profile}`}
+        {#key `${app.route.device ?? ''}/${app.route.take}/${app.route.profile}`}
           <TakeShell take={app.route.take} profile={app.route.profile} />
         {/key}
       {/if}

@@ -4,6 +4,8 @@
   import type { CopilotLevel } from '../lib/types';
   import Select from './Select.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { take, profile, level = $bindable('off'), named = true }: { take: string; profile: string; level?: CopilotLevel; /** false: the list around it already shows the name. */ named?: boolean } = $props();
   let available = $state<boolean | null>(null);
   let failed = $state(false);
@@ -11,7 +13,7 @@
     let current = true;
     available = null;
     failed = false;
-    app.client.copilotAvailable(profile).then(result => {
+    client.copilotAvailable(profile).then(result => {
       if (current) available = result.copilot === true;
     }).catch(() => { if (current) failed = true; });
     return () => { current = false; };

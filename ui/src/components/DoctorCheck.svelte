@@ -18,7 +18,7 @@
     phase = 'loading';
     line = 'Checking…';
     try {
-      const a = await app.client.doctor();
+      const a = await app.here.doctor();
       rows = doctorRows(a);
       notes = a.warnings;
       phase = 'ready';

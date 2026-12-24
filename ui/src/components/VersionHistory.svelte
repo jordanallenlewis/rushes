@@ -6,6 +6,8 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   // Each kept version of the project (#43): pick two to play side by side, or go back to one. Going back restores
   // that version's edits and outputs as a new version.
   let { take, profile, versions, onreverted }: { take: string; profile: string; versions: Version[]; onreverted?: () => void } = $props();
@@ -24,7 +26,7 @@
     if (picked.length !== 2) return;
     const [a, b] = [...picked].sort((x, y) => x - y);
     busy = true;
-    try { compared = await app.client.compareVersions(take, profile, a, b); }
+    try { compared = await client.compareVersions(take, profile, a, b); }
     catch (e) { app.error(e, 'Could not compare the versions'); }
     finally { busy = false; }
   }
@@ -32,7 +34,7 @@
     asking = null;
     busy = true;
     try {
-      const r = await app.client.revertVersion(take, profile, v.n);
+      const r = await client.revertVersion(take, profile, v.n);
       app.toast('ok', r.turn.summary);
       compared = null;
       picked = [];
@@ -42,7 +44,7 @@
   }
   const media = (v: Version) => {
     const main = v.outputs.find((o) => o.kind === 'main');
-    return main ? app.client.preview(take, profile, `${v.version}/${main.path}`) : null;
+    return main ? client.preview(take, profile, `${v.version}/${main.path}`) : null;
   };
   const figures = (v: Version) => {
     const main = v.outputs.find((o) => o.kind === 'main');

@@ -10,9 +10,14 @@
   import type { NewPair, PairedWorker, Sharing } from '../lib/types';
   import FirewallStep from './FirewallStep.svelte';
   import Icon from './Icon.svelte';
+  import MeshAsk from './MeshAsk.svelte';
 
   let { onclose, onadded, ownAddress }: { ownAddress?: string | null; onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[], sharing?: Sharing) => void } = $props();
   let paired = $state<PairedWorker>();
+  // the pair just made is the newest this owner has said nothing about
+  let before: string[] = [];
+  let said = $state(false);
+  const question = $derived(paired ? app.mesh.ask.find((p) => !before.includes(p.id)) : undefined);
   let made = $state<NewPair>();
   let sharing = $state<Sharing | null>(null);
   let share = $state(false); // "Others may use this device", as it stands or as this owner sets it here
@@ -24,12 +29,12 @@
   let dialog: HTMLDivElement; let input = $state<HTMLInputElement>();
   let codeInput = $state<HTMLInputElement>();
   let searching = $state(false);
-  let results = $state<Awaited<ReturnType<typeof app.client.searchWorkers>> | null>(null);
+  let results = $state<Awaited<ReturnType<typeof app.here.searchWorkers>> | null>(null);
   async function search() {
     if (searching || pairing) return;
     searching = true;
     results = null;
-    try { results = await app.client.searchWorkers(); }
+    try { results = await app.here.searchWorkers(); }
     catch { results = { workers: [], note: 'Search unavailable. Type the address instead.' }; }
     finally { searching = false; }
   }
@@ -51,7 +56,7 @@
     const opener = document.activeElement as HTMLElement | null;
     input?.focus();
     // suggested to who never chose; an owner who switched it off is not asked again
-    if (app.caps.sharing) app.client.sharing().then((s) => { sharing = s; share = s.on || !!s.waiting || !s.declined; }).catch(() => {});
+    if (app.caps.sharing) app.here.sharing().then((s) => { sharing = s; share = s.on || !!s.waiting || !s.declined; }).catch(() => {});
     return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
   });
 
@@ -61,8 +66,9 @@
   async function pair(allow = false) {
     if (paired || !app.caps.workers || !address || self || digits.length !== 6 || pairing) return;
     pairing = true; problem = ''; asking = allow;
+    before = app.mesh.ask.map((p) => p.id);
     try {
-      const r = await app.client.pair(address, digits, share && !!sharing, allow);
+      const r = await app.here.pair(address, digits, share && !!sharing, allow);
       if (!r.worker) {
         sharing = r.sharing; stopped = true;
         await tick();
@@ -72,6 +78,7 @@
       stopped = false;
       paired = r.worker; made = r.pair; sharing = r.sharing ?? sharing;
       onadded(r.worker, r.workers, r.sharing);
+      if (app.hereCaps.mesh_projects) void app.mesh.refresh(app.here);
       await tick();
       dialog.focus();
     } catch (err) {
@@ -119,6 +126,7 @@
           </div>
         {/if}
       {/if}
+      {#if question && !said}<div class="gap"><MeshAsk pair={question} onlater={() => (said = true)} onsaid={() => (said = true)} /></div>{/if}
       <Readiness id={paired.id} />
       <div class="actions end"><button type="button" class="btn" onclick={onclose}>Done</button></div>
     {:else if stopped && firewall}

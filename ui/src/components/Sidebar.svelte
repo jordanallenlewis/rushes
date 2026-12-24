@@ -17,15 +17,16 @@
   // the settings exist on every server: the appearance and the shortcuts are this window's own
   const settings = { href: '#/settings', label: 'Settings' };
   const recent = $derived(
-    shell.takes
-      .filter((t) => !t.hidden)
-      .map((t) => {
+    app.mesh.pool(shell.takes)
+      .filter(({ t }) => !t.hidden)
+      .map(({ t, on }) => {
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
         const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
-        const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
-        return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
+        const at = on ? `#/on/${on.device}` : '#';
+        const href = run ? `${at}/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.capsOf(on?.device).new_take ? `${at}/new/${encodeURIComponent(t.take)}` : `${at}/take/${encodeURIComponent(t.take)}/${profile}/run`;
+        return { take: t.take, device: on?.device, on: on ? `, on ${on.name}` : '', name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),
@@ -41,18 +42,18 @@
 {#snippet nav(sheet: boolean)}
   <nav aria-label={sheet ? 'Mobile' : 'Main'}>
     <a class="row" href="#/" aria-current={onProjects ? 'page' : undefined} title={shell.rail && !sheet ? 'Projects' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="home" /><span class="txt">Projects</span></a>
-    {#if app.caps.new_take}<a class="row" href="#/new" aria-current={app.route.view === 'new' ? 'page' : undefined} title={shell.rail && !sheet ? 'New project' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="plus" /><span class="txt">New project</span></a>{/if}
+    {#if app.hereCaps.new_take}<a class="row" href="#/new" aria-current={app.route.view === 'new' ? 'page' : undefined} title={shell.rail && !sheet ? 'New project' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="plus" /><span class="txt">New project</span></a>{/if}
     {#if recent.length}
       <h2 class="label">Recent</h2>
       <ul class="recent" aria-label="Recent projects">
-        {#each recent as p (p.take)}
-          <li><a class="row" href={p.href} aria-current={app.route.take === p.take ? 'page' : undefined} title="{p.name} · {p.state}" onclick={() => (shell.navOpen = false)}><i class="dot {p.dot}" aria-hidden="true"></i><span class="txt">{p.name}</span><span class="sr">, {p.state}</span></a></li>
+        {#each recent as p (`${p.device ?? ''}/${p.take}`)}
+          <li><a class="row" href={p.href} aria-current={app.route.take === p.take && app.route.device === p.device ? 'page' : undefined} title="{p.name} · {p.state}{p.on}" onclick={() => (shell.navOpen = false)}><i class="dot {p.dot}" aria-hidden="true"></i><span class="txt">{p.name}</span>{#if p.device}<span class="far"><Icon name="monitor" size={12} /></span>{/if}<span class="sr">, {p.state}{p.on}</span></a></li>
         {/each}
       </ul>
     {/if}
     <span class="grow"></span>
     <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Profiles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Profiles</span></a>
-    {#if app.caps.setup}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
+    {#if app.hereCaps.setup}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
     <button class="row" data-command="help.open" title={shell.rail && !sheet ? 'Help' : undefined} onclick={() => { shell.navOpen = false; commands.toggle('?'); }}><Icon name="question" /><span class="txt">Help</span></button>

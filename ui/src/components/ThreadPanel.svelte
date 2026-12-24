@@ -17,6 +17,8 @@
   import { stepInSentence } from '../lib/stepNames';
   import Icon from './Icon.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), matchTake, timed, onsent }: {
     take: string; profile: string; s?: Session; active?: boolean; readOnly?: boolean;
     onrun?: () => void | Promise<void>;
@@ -36,7 +38,7 @@
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
   let problem = $state('');
   let replyId = $state('');
-  const kept = untrack(() => readWaiting(take, profile));
+  const kept = untrack(() => readWaiting(take, profile, client.device));
   let queue = $state<Pending[]>(kept.queue);
   /** a request phrased as a question, waiting for "do it" or "explain it" */
   let undecided = $state<{ text: string; point: Point | null } | null>(kept.undecided);
@@ -65,7 +67,7 @@
   const willAsk = $derived(!target && !choice && intent(text) === 'ask');
   $effect(() => { blocking = confirm; });
   $effect(() => { waiting = queue.flatMap(q => q.about ?? []); });
-  $effect(() => keepWaiting(take, profile, { queue, undecided }));
+  $effect(() => keepWaiting(take, profile, { queue, undecided }, client.device));
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
   const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
   export function writeAnswer(id: string) {
@@ -78,7 +80,7 @@
     if (!enabled) return;
     phase = 'loading';
     try {
-      messages = (await app.client.thread(take)).messages;
+      messages = (await client.thread(take)).messages;
       if (!sending && !failed) {
         for (const turn of queue.filter(q => arrived(q, messages))) done(turn);
         failed = queue.find(q => q.sent !== undefined) ?? null;
@@ -92,7 +94,7 @@
   }
   $effect(() => { void take; void enabled; untrack(() => void load()); });
   $effect(() => {
-    if (s && enabled && app.caps.ai_services) void app.client.aiServices(profile).then(data => {
+    if (s && enabled && app.caps.ai_services) void client.aiServices(profile).then(data => {
       noService = data.none.in_use || (data.provider === 'auto' && !data.local.in_use && !data.routing?.available.length);
     }).catch(() => {});
   });
@@ -231,7 +233,7 @@
         if (!confirmed && seconds >= 60 && s) {
           // Only count the steps downstream of a known change. Unknown directions
           // use the last whole run as an upper estimate, before any write.
-          const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
+          const parsed = await client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
           const duration = stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
@@ -242,7 +244,7 @@
         }
       }
       turn.sent = messages.length;
-      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words });
+      const said = await client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words });
       messages = appendPair(messages, said.message, said.reply);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
@@ -338,7 +340,7 @@
 {/if}
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
-    {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
+    {#if readOnly}<small>{s?.stop ? 'Messages cannot be sent now.' : 'Choose an installed profile to send messages.'}</small>{/if}
     {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
     {#if enabled && active}<small>Changes wait until this run ends</small>{/if}
     {#if point}

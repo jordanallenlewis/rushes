@@ -30,7 +30,7 @@
     saving = true; said = '';
     const next: ProfileDraft = { answers: { ...draft.answers, name: name.trim() }, set: draft.set };
     try {
-      const r = await app.client.profileSave(next.answers, replaces, next.set);
+      const r = await app.here.profileSave(next.answers, replaces, next.set);
       onsaved(r.name, next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !replaces) clash = true;

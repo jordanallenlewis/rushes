@@ -11,9 +11,11 @@
   import type { Take } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { take, run, label, disabled = false, onclick }: { take: Take; run: RunRow | undefined; label: string; disabled?: boolean; onclick: () => void } = $props();
+  let { take, device = '', run, label, disabled = false, onclick }: { take: Take; device?: string; run: RunRow | undefined; label: string; disabled?: boolean; onclick: () => void } = $props();
+  const client = $derived(app.clientOf(device));
+  const caps = $derived(app.capsOf(device));
   const ran = $derived(!!run && run.status !== 'none');
-  const poster = $derived(ran && run ? app.client.preview(take.take, run.profile, 'out/thumbnail_1.jpg') : app.caps.source_media && take.videos[0] ? app.client.poster(take.take, take.videos[0]) : null);
+  const poster = $derived(ran && run ? client.preview(take.take, run.profile, 'out/thumbnail_1.jpg') : caps.source_media && take.videos[0] ? client.poster(take.take, take.videos[0]) : null);
   let frames = $state<number[]>([]);
   let at = $state<number | null>(null); // the pointer, 0 to 1 across the picture
   const frame = $derived(at === null || !frames.length ? null : frames[Math.min(frames.length - 1, Math.floor(at * frames.length))]);
@@ -22,16 +24,16 @@
     const img = e.currentTarget as HTMLImageElement;
     const n = Number(img.dataset.fallback ?? 0);
     img.dataset.fallback = String(n + 1);
-    if (!n && ran && run) img.src = app.client.live(take.take, run.profile, 'render', 0);
-    else if (n <= 1 && ran && app.caps.source_media && take.videos[0]) img.src = app.client.poster(take.take, take.videos[0]);
+    if (!n && ran && run) img.src = client.live(take.take, run.profile, 'render', 0);
+    else if (n <= 1 && ran && caps.source_media && take.videos[0]) img.src = client.poster(take.take, take.videos[0]);
     else img.style.visibility = 'hidden';
   }
   function load() {
-    if (!ran || !run || !app.caps.frame_history) return;
-    const key = `${take.take}/${run.profile}`;
+    if (!ran || !run || !caps.frame_history) return;
+    const key = `${device}/${take.take}/${run.profile}`;
     let list = kept.get(key);
     if (!list) {
-      list = app.client.frameIndex(take.take, run.profile, 'render').then((idx) => idx.frames.filter((f) => typeof f.t_out === 'number').sort((a, b) => (a.t_out as number) - (b.t_out as number)).map((f) => f.k), () => []);
+      list = client.frameIndex(take.take, run.profile, 'render').then((idx) => idx.frames.filter((f) => typeof f.t_out === 'number').sort((a, b) => (a.t_out as number) - (b.t_out as number)).map((f) => f.k), () => []);
       kept.set(key, list);
     }
     void list.then((ks) => (frames = ks));
@@ -47,7 +49,7 @@
   <span class="placeholder"><Icon name={take.videos.length ? 'film' : 'folder'} size={20} /></span>
   {#if poster}<img src={poster} alt="" loading="lazy" onerror={fallback} />{/if}
   {#if frame !== null && run}
-    <img class="skim" src={app.client.keptFrame(take.take, run.profile, 'render', frame)} alt="" />
+    <img class="skim" src={client.keptFrame(take.take, run.profile, 'render', frame)} alt="" />
     <i class="line" style="left:{(at ?? 0) * 100}%" aria-hidden="true"></i>
   {/if}
 </button>

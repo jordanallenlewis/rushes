@@ -11,6 +11,7 @@ import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './r
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
+import type { Stop } from './mesh.svelte';
 import { whileVisible } from './whileVisible';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
@@ -45,6 +46,8 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
 }
 
 export class Session {
+  /** Of the device this project is on, also when the page has moved on meanwhile. */
+  readonly client = app.client;
   draft = $state('');
   // Keep dismissals across desktop and phone layouts for this run only.
   answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
@@ -129,7 +132,7 @@ export class Session {
     this.conn = this.retry ? 'retrying' : 'connecting';
     let ws: WebSocket;
     try {
-      ws = new WebSocket(app.client.eventsUrl(this.take, this.profile));
+      ws = new WebSocket(this.client.eventsUrl(this.take, this.profile));
     } catch {
       return this.reconnect();
     }
@@ -203,7 +206,7 @@ export class Session {
   }
 
   async refresh(): Promise<void> {
-    const c = app.client;
+    const c = this.client;
     const [status, words, edl, peaks, takes, signoff] = await Promise.allSettled([
       c.status(this.take, this.profile),
       c.words(this.take, this.profile),
@@ -244,7 +247,7 @@ export class Session {
 
   async refreshRun(): Promise<void> {
     try {
-      const runs = await app.client.runs();
+      const runs = await this.client.runs();
       this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && (r.state === 'running' || r.state === 'paused')) ?? null;
       this.runKnown = true;
       // The stream was refused because nothing had run yet: open it now that a run exists.
@@ -252,10 +255,10 @@ export class Session {
       // SCHED: run state carries each stage's lane and what it waits on; re-read it now and then while a run goes.
       if (!this.active && this.run.failed === 'qa' && ++this.statusTick % 3 === 0) {
         // Edits, notes or a replacement recording can arrive while the strip stays open.
-        this.status = await app.client.status(this.take, this.profile);
+        this.status = await this.client.status(this.take, this.profile);
       } else if (this.active && ++this.statusTick % 3 === 0) {
         try {
-          const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.client.signoff(this.take, this.profile)]);
+          const [status, signoff] = await Promise.all([this.client.status(this.take, this.profile), this.client.signoff(this.take, this.profile)]);
           this.status = status;
           this.signoff = signoff;
         } catch {
@@ -275,7 +278,7 @@ export class Session {
     this.keepDraft();
   }
   /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
-  private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
+  private get draftKey(): string { return `rushes.unsaved.${this.client.device && `${this.client.device}.`}${this.take}.${this.profile}`; }
   private keepDraft(): void {
     try {
       if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile() }));
@@ -297,6 +300,7 @@ export class Session {
   }
 
   edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }): void {
+    if (this.stop) return app.toast('info', this.stop.text);
     this.undoStack.push({ fb: this.fb, changes: this.changes });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
@@ -350,7 +354,7 @@ export class Session {
   async loadFeedback(changedId?: string): Promise<void> {
     if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
-      const f = await app.client.feedback(this.take, this.profile);
+      const f = await this.client.feedback(this.take, this.profile);
       if (this.fb.dirty && !changedId) return;
       this.savedRev = f.rev;
       const saved = fromFeedback(f);
@@ -385,9 +389,10 @@ export class Session {
   }
 
   async saveFeedback(): Promise<boolean> {
+    if (this.stop) { app.toast('info', this.stop.text); return false; }
     try {
       const file = this.feedbackFile();
-      const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
+      const done = await this.client.saveFeedback(this.take, this.profile, file, this.savedRev);
       this.savedRev = done?.rev;
       this.savedKey = JSON.stringify(file);
       this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
@@ -405,7 +410,7 @@ export class Session {
    * writes them over theirs, knowingly. */
   private async loadTheirs(): Promise<void> {
     try {
-      const f = await app.client.feedback(this.take, this.profile);
+      const f = await this.client.feedback(this.take, this.profile);
       this.savedRev = f.rev;
       this.fbText = plainText(f);
       this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
@@ -445,6 +450,11 @@ export class Session {
   get profileMissing(): ProfileMissing | null {
     return this.status?.profile_missing ?? this.signoff?.profile_missing ?? null;
   }
+
+  /** The device that holds this project cannot take a change now (it is off, or runs another release). */
+  get stop(): Stop | null { return app.mesh.stop(this.client.device); }
+  /** It shows, and nothing in it can be changed or run. */
+  get readOnly(): boolean { return !!this.profileMissing || !!this.stop; }
 
   /** Output duration known so far (EDL runtime, else the peaks' duration). */
   get duration(): number {

@@ -5,6 +5,8 @@ import type { Status } from './types';
 import { whileVisible } from './whileVisible';
 
 export class TakeRuns {
+  /** Of the device this project is on, also when the page has moved on meanwhile. */
+  readonly client = app.client;
   rows = $state<RunRow[]>([]);
   times = $state<Record<string, number | null>>({});
   statuses = $state<Record<string, Status | null>>({});
@@ -22,7 +24,7 @@ export class TakeRuns {
 
   async refresh(): Promise<void> {
     try {
-      const t = (await app.client.takes()).find((x) => x.take === this.take);
+      const t = (await this.client.takes()).find((x) => x.take === this.take);
       this.rows = (t?.runs ?? []) as RunRow[];
       this.loaded = true;
     } catch {
@@ -36,7 +38,7 @@ export class TakeRuns {
         if (r.profile in this.statuses) return;
         this.statuses[r.profile] = null;
         try {
-          this.statuses[r.profile] = await app.client.status(this.take, r.profile);
+          this.statuses[r.profile] = await this.client.status(this.take, r.profile);
         } catch {
           /* a run folder without state: no time */
         }

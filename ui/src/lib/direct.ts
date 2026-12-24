@@ -20,7 +20,7 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
     return say('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
   }
   try {
-    const a = await app.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
+    const a = await s.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
     if (a.understood && a.changes.length) {
       const got = fromDirection(a);
       const ids = new Set(got.map((c) => c.id));

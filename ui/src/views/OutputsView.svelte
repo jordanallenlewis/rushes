@@ -19,6 +19,8 @@
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import Transport from '../components/Transport.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { s, runs }: { s: Session; runs: TakeRuns } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
@@ -33,7 +35,7 @@
   async function read(f: OutputFile) {
     if (f.path in texts || !out?.text) return;
     try {
-      const r = await fetch(fileUrl(app.client, take, profile, f.path, false));
+      const r = await fetch(fileUrl(client, take, profile, f.path, false));
       if (r.ok) texts[f.path] = await r.text();
     } catch {
       /* shown as a plain file */
@@ -41,7 +43,7 @@
   }
   async function load() {
     try {
-      out = await loadOutputs(app.client, take, profile);
+      out = await loadOutputs(client, take, profile);
       failed = false;
     } catch (e) {
       failed = true;
@@ -51,7 +53,7 @@
     for (const f of out.files) if (wanted(f)) await read(f);
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
+      const q = (await client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
       const gates = Object.entries(q.gates ?? {});
       qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
     } catch {
@@ -98,7 +100,7 @@
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : Math.min(items.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)));
     if (items[next]) select(items[next].id, true);
   }
-  const thumbOf = (path: string) => fileUrl(app.client, take, profile, path);
+  const thumbOf = (path: string) => fileUrl(client, take, profile, path);
   // a text file is read when its row is opened
   $effect(() => {
     if (current?.kind === 'file' && file && (file.kind === 'text' || file.kind === 'json') && (file.size ?? 0) <= TEXT_LIMIT) void read(file);
@@ -112,7 +114,7 @@
   const natural = $derived(dims[file?.path ?? current?.id ?? ''] ?? null);
   const sized = (e: Event, key: string) => { const el = e.currentTarget as HTMLImageElement; dims[key] = { w: el.naturalWidth, h: el.naturalHeight }; };
   const videoUrl = $derived(
-    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
+    current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? client.media(take, profile, 'master') : current.id === 'draft' ? client.media(take, profile, 'draft') : fileUrl(client, take, profile, current.id),
   );
   $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; });
   function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
@@ -143,6 +145,8 @@
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
   // ---- what can be done with the selected file
+  /** The files are in a folder of this device; those of a project elsewhere are not. */
+  const canReveal = $derived(!client.device && (!!app.caps.open_folder || !!nativeShell?.reveal));
   const outdir = $derived(runs.row(profile)?.outdir ?? null);
   const pathOf = (f: OutputFile) => diskPath(outdir, f.path);
   const MIME: Record<string, string> = { video: 'video/mp4', image: 'image/jpeg', json: 'application/json', text: 'text/plain' };
@@ -157,24 +161,24 @@
   async function reveal() {
     if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
     try {
-      const r = await app.client.openFolder(take, profile, 'out');
+      const r = await client.openFolder(take, profile, 'out');
       app.toast('ok', `Opened ${r.path}`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
     }
   }
   const copyPath = () => file && copy(pathOf(file), `the path of ${fileName(file.path)}`);
-  const copyLink = () => file && copy(shareLink(fileUrl(app.client, take, profile, file.path)), `the link to ${fileName(file.path)}`);
+  const copyLink = () => file && copy(shareLink(fileUrl(client, take, profile, file.path)), `the link to ${fileName(file.path)}`);
   const canServe = (f: OutputFile) => f.kind === 'video' || f.kind === 'image' || !!out?.text;
   const more = $derived(!file ? [] : [
-    ...(app.caps.open_folder || nativeShell?.reveal ? [{ label: 'Reveal in folder', icon: 'folder', run: () => void reveal() }] : []),
+    ...(canReveal ? [{ label: 'Reveal in folder', icon: 'folder', run: () => void reveal() }] : []),
     { label: 'Copy path', icon: 'copy', run: () => void copyPath() },
-    ...(canServe(file) ? [{ label: 'Copy link', icon: 'link', run: () => void copyLink() }, { label: 'Open in a new tab', icon: 'eye', run: () => window.open(fileUrl(app.client, take, profile, file.path), '_blank', 'noopener') }] : []),
+    ...(canServe(file) ? [{ label: 'Copy link', icon: 'link', run: () => void copyLink() }, { label: 'Open in a new tab', icon: 'eye', run: () => window.open(fileUrl(client, take, profile, file.path), '_blank', 'noopener') }] : []),
   ]);
   function drag(e: DragEvent, item: OutputItem) {
     const f = item.files[0];
     if (!f || !canServe(f)) return e.preventDefault();
-    dragOut(e, { name: fileName(f.path), mime: MIME[f.kind] ?? 'application/octet-stream', url: fileUrl(app.client, take, profile, f.path, true), path: outdir ? pathOf(f) : null });
+    dragOut(e, { name: fileName(f.path), mime: MIME[f.kind] ?? 'application/octet-stream', url: fileUrl(client, take, profile, f.path, true), path: outdir && !client.device ? pathOf(f) : null });
   }
 
   // ---- Quick Export: a menu of what can be saved from this row
@@ -192,7 +196,7 @@
     // one saved file per click of a link the page makes: several are spaced so the browser takes each
     c.files.forEach((f, i) => setTimeout(() => {
       const a = document.createElement('a');
-      a.href = fileUrl(app.client, take, profile, f.path, true);
+      a.href = fileUrl(client, take, profile, f.path, true);
       a.download = fileName(f.path);
       document.body.append(a);
       a.click();
@@ -230,7 +234,7 @@
     }, 4000);
     const off = commands.register([
       { id: 'outputs.export', title: 'Export the selected output…', group: 'Outputs', keys: 'Mod+E', icon: 'down', hint: 'Export', aliases: ['save', 'download', 'quick export'], when: () => choices.length > 0, run: () => void openExport() },
-      { id: 'outputs.reveal', title: 'Reveal the selected output in its folder', group: 'Outputs', keys: 'Mod+Shift+R', icon: 'folder', aliases: ['open folder', 'finder', 'explorer'], when: () => !!file && (app.caps.open_folder || !!nativeShell?.reveal), run: () => void reveal() },
+      { id: 'outputs.reveal', title: 'Reveal the selected output in its folder', group: 'Outputs', keys: 'Mod+Shift+R', icon: 'folder', aliases: ['open folder', 'finder', 'explorer'], when: () => !!file && canReveal, run: () => void reveal() },
       { id: 'outputs.copy-path', title: 'Copy the path of the selected output', group: 'Outputs', keys: 'Mod+Shift+C', icon: 'copy', when: () => !!file, run: () => void copyPath() },
       { id: 'outputs.copy-link', title: 'Copy a link to the selected output', group: 'Outputs', icon: 'link', when: () => !!file && canServe(file), run: () => void copyLink() },
       { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => toggle() },

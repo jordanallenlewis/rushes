@@ -8,6 +8,8 @@
   import { stepInSentence, stepLower } from '../lib/stepNames';
   import Icon from './Icon.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { take, profile, status, onchange, readOnly = false }: { take: string; profile: string; status: SignoffStatus | null; onchange: (s: SignoffStatus) => void; readOnly?: boolean } = $props();
   let open = $state(false);
   let notes = $state<Record<string, string>>({});
@@ -29,7 +31,7 @@
     if (busy || !g.can_sign || readOnly) return;
     busy = g.group;
     try {
-      onchange(await app.client.sign(take, profile, g.group, notes[g.group] ?? g.note ?? ''));
+      onchange(await client.sign(take, profile, g.group, notes[g.group] ?? g.note ?? ''));
       app.toast('ok', `${names[g.group]} signed off`);
     } catch (e) {
       app.error(e, `Could not sign ${g.group}`);

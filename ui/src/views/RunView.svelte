@@ -16,10 +16,12 @@
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
-    if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
+    if (app.caps.workers) void client.workers().then((result) => { names = result; }).catch(() => {});
   });
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   const lastTurn = $derived(s.status?.turns?.at(-1) ?? null);
@@ -112,7 +114,7 @@
     if (!group) return;
     busy = true;
     try {
-      s.signoff = await app.client.sign(s.take, s.profile, group, '');
+      s.signoff = await client.sign(s.take, s.profile, group, '');
       app.toast('ok', `Signed off the ${group}`);
       await startRun();
     } catch (error) { app.error(error, `Could not sign off the ${group}`); }
@@ -120,7 +122,7 @@
   }
   async function rerun() {
     if (!selected) return;
-    try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
+    try { await client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
     catch (error) { app.error(error, `Could not restart this step`); }
   }
 </script>

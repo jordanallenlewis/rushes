@@ -29,7 +29,7 @@
     const selected = Object.fromEntries(Object.entries(pins).map(([key, value]) =>
       [key, ['auto', 'off', 'local', ...allowed].includes(value) ? value : 'off']));
     try {
-      await app.client.aiChoose('jobs', undefined, { mode, frames, services: allowed, pins: selected });
+      await app.here.aiChoose('jobs', undefined, { mode, frames, services: allowed, pins: selected });
       await reload();
       app.toast('ok', 'Job choices saved');
     } catch (e) { app.error(e, 'Could not save job choices'); }

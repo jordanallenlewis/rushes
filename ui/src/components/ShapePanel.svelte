@@ -9,6 +9,8 @@
   import type { NoteMark } from '../lib/types';
   import { applies } from '../lib/changes';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
   // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
   // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. Missing capabilities show as
@@ -77,12 +79,12 @@
     previewing = true;
     try {
       // A draft run streams no events (R1): poll the run, then reload the draft proxy.
-      const run = await app.client.run(s.take, { profile: s.profile, tier: 'draft', height: 480, set: [`bokeh.strength=${blur}`, `skin.strength=${skin}`] });
+      const run = await client.run(s.take, { profile: s.profile, tier: 'draft', height: 480, set: [`bokeh.strength=${blur}`, `skin.strength=${skin}`] });
       app.toast('info', 'Rendering a draft with the new look');
       let r = run;
       while (r.state === 'running' || r.state === 'paused') {
         await new Promise((ok) => setTimeout(ok, 1500));
-        r = await app.client.runInfo(run.run_id);
+        r = await client.runInfo(run.run_id);
       }
       if (r.state === 'done') {
         app.toast('ok', 'Draft ready');

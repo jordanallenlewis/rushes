@@ -16,6 +16,7 @@
   import FirewallStep from '../components/FirewallStep.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import MeshAsk from '../components/MeshAsk.svelte';
   import Inspector from '../components/Inspector.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
@@ -69,7 +70,7 @@
     if (renaming || !editing || [...draft].length > 60) return;
     renaming = true;
     try {
-      const { name } = await app.client.renameComputer(editing, draft);
+      const { name } = await app.here.renameComputer(editing, draft);
       revision++;
       if (hw && editing === 'local') {
         if (name) hw.name = name;
@@ -91,7 +92,7 @@
   async function load(quiet = false) {
     try {
       const before = revision;
-      const next = await app.client.hardware();
+      const next = await app.here.hardware();
       if (before !== revision) return;
       if (next.worker?.state === 'missing') offlineSince ??= Date.now() / 1000; else offlineSince = null;
       hw = next; failed = false;
@@ -106,18 +107,18 @@
   async function sample() {
     if (sampling || document.hidden) return;
     sampling = true;
-    try { live = await app.client.hardwareLive(); misses = 0; } catch { if (++misses >= 3) live = null; } finally { sampling = false; }
+    try { live = await app.here.hardwareLive(); misses = 0; } catch { if (++misses >= 3) live = null; } finally { sampling = false; }
   }
   /** The paired workers, asked now (each with a short timeout), and whether this computer is shared. */
   async function loadWorkers() {
     if (!app.caps.workers) return;
     const before = revision;
-    try { const w = await app.client.workers(); if (before !== revision) return; paired = w.workers; sharing = w.sharing; } catch { /* the rows stay as they were */ }
+    try { const w = await app.here.workers(); if (before !== revision) return; paired = w.workers; sharing = w.sharing; } catch { /* the rows stay as they were */ }
   }
   /** While this computer is shared, its code, its pairs and a new pair show here as they change. */
   async function loadSharing() {
     if (!app.caps.sharing || !sharingWanted) return;
-    try { sharing = await app.client.sharing(); } catch { /* the next tick asks again */ }
+    try { sharing = await app.here.sharing(); } catch { /* the next tick asks again */ }
   }
   // capabilities arrive after the page
   $effect(() => { if (app.caps.setup && !started) { started = true; void load(); void loadWorkers(); if (app.caps.hardware_live) void sample(); } });
@@ -135,7 +136,7 @@
     saving = true; said = '';
     do {
       again = false;
-      try { hw = await app.client.chooseHardware(choiceBody(hw, choice)); said = 'Saved. It applies to the next run.'; } catch (e) { said = ''; app.error(e, 'Could not save the hardware choice'); }
+      try { hw = await app.here.chooseHardware(choiceBody(hw, choice)); said = 'Saved. It applies to the next run.'; } catch (e) { said = ''; app.error(e, 'Could not save the hardware choice'); }
     } while (again);
     saving = false; choice = currentChoice(hw);
   }
@@ -147,20 +148,20 @@
   async function switchDevice(r: DeviceRow) {
     if (!r.worker || !r.backend) return;
     try {
-      paired = (await app.client.setWorkerDevice(r.worker, r.backend, !r.on)).workers;
+      paired = (await app.here.setWorkerDevice(r.worker, r.backend, !r.on)).workers;
       said = 'Saved. It applies to the next run.';
     } catch (e) { app.error(e, 'Could not switch the device'); }
   }
   async function removePaired(w: PairedWorker) {
     try {
-      paired = (await app.client.removeWorker(w.id)).workers;
+      paired = (await app.here.removeWorker(w.id)).workers;
       said = `${w.name || w.address} was removed. Neither device can use the other now.`;
       selected = rows[0]?.id ?? null;
     } catch (e) { app.error(e, 'Could not remove the device'); }
   }
-  async function decide(body: Parameters<typeof app.client.decide>[0]) {
+  async function decide(body: Parameters<typeof app.here.decide>[0]) {
     sharingBusy = true;
-    try { sharing = await app.client.decide(body); }
+    try { sharing = await app.here.decide(body); }
     catch (e) { app.error(e, 'Could not change download permission'); }
     finally { sharingBusy = false; }
   }
@@ -169,31 +170,42 @@
   async function share(on: boolean, ask = false) {
     if (sharingBusy) return;
     sharingBusy = true; asking = ask;
-    try { sharing = await app.client.setSharing(on, ask); } catch (e) { app.error(e, 'Could not change sharing'); } finally { sharingBusy = asking = false; }
+    try { sharing = await app.here.setSharing(on, ask); } catch (e) { app.error(e, 'Could not change sharing'); } finally { sharingBusy = asking = false; }
   }
   /** A new pairing code on this computer's screen: the only place a code opens. */
   async function showCode() {
     if (sharingBusy) return;
     sharingBusy = true;
-    try { sharing = await app.client.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
+    try { sharing = await app.here.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
   }
   /** Remove the copies of footage paired devices sent here; what was freed and what was kept is said in the row. */
   let cleared = $state('');
   async function clearCopies() {
     if (sharingBusy) return;
     sharingBusy = true;
-    try { const { cleared: done, ...now } = await app.client.clearCopies(); sharing = now; cleared = done.said; }
+    try { const { cleared: done, ...now } = await app.here.clearCopies(); sharing = now; cleared = done.said; }
     catch (e) { app.error(e, 'Could not clear the copies'); }
     finally { sharingBusy = false; }
   }
   /** Remove a device paired with this one: its runs here stop, and neither can use the other. */
   async function removePair(p: SharingPair) {
     try {
-      sharing = await app.client.removeSharingPair(p.id);
+      sharing = await app.here.removeSharingPair(p.id);
       said = `${p.name || 'That device'} was removed. Neither device can use the other now.`;
       void loadWorkers();
     } catch (e) { app.error(e, 'Could not remove the pair'); }
   }
+  /** What this owner says about a paired device: theirs too, and whether it may open the projects here. */
+  async function sayPair(p: SharingPair, what: { own?: boolean; allow?: boolean }) {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { sharing = await app.here.sayPair(p.id, what); void app.mesh.refresh(app.here); }
+    catch (e) { app.error(e, 'Could not save that'); }
+    finally { sharingBusy = false; }
+  }
+  const questions = $derived(adding ? [] : app.mesh.ask.filter((p) => !app.mesh.later.includes(p.id)));
+  /** What this device can do with the projects of the selected one. */
+  const theirs = $derived(pairedOf ? app.mesh.devices.find((d) => d.worker === pairedOf.id) ?? null : null);
   /** What the pair just made on this device can do. */
   function newPair(p: NewSharingPair): string {
     if (!p.both) return 'It may use this device.';
@@ -205,7 +217,7 @@
     if (sharingBusy) return;
     sharingBusy = true;
     try {
-      const r = await app.client.useBothWays(w.id);
+      const r = await app.here.useBothWays(w.id);
       paired = r.workers; sharing = r.sharing;
       if (r.number === null) { await tick(); document.getElementById('hw-share')?.scrollIntoView({ block: 'center' }); }
     }
@@ -215,7 +227,7 @@
   async function answer(id: string, allow: boolean) {
     if (sharingBusy) return;
     sharingBusy = true;
-    try { sharing = await app.client.answerPair(id, allow); said = allow ? 'Agreed. You may use each other in a moment.' : 'Nothing was changed.'; }
+    try { sharing = await app.here.answerPair(id, allow); said = allow ? 'Agreed. You may use each other in a moment.' : 'Nothing was changed.'; }
     catch (e) { app.error(e, 'Could not answer'); }
     finally { sharingBusy = false; }
   }
@@ -234,7 +246,7 @@
   async function release() {
     busy = true; said = '';
     try {
-      const r = await app.client.releaseHardware();
+      const r = await app.here.releaseHardware();
       said = r.kept.length ? `Still reserved until it ends: ${r.kept.map(holderText).join(', ')}.` : 'Released. Nothing was stopped.';
       await load();
     } catch (e) { app.error(e, 'Could not release the GPU'); } finally { busy = false; }
@@ -245,7 +257,7 @@
     if (!id || testing) return;
     testing = true; tested = null;
     try {
-      const r = await app.client.workerTest(id);
+      const r = await app.here.workerTest(id);
       tested = r;
       if (r.worker) paired = paired.map((w) => (w.id === r.worker.id ? r.worker : w));
     } catch (e) { app.error(e, 'Could not test the device'); } finally { testing = false; }
@@ -386,6 +398,12 @@
               <p class="note">Asks that device’s owner, who agrees there. It switches on Others may use this device{sharing && !sharing.on && firewall?.state ? ': answer the firewall’s question there first, then choose this again' : ''}.</p>
             {/if}
           {/if}
+          {#if theirs}
+            <p class="note" data-testid="worker-projects"><b>Projects:</b> {#if theirs.state === 'not_allowed'}{theirs.name} does not let this device open its projects. Its owner can allow it there, in Hardware.
+              {:else if theirs.state === 'checking'}asking {theirs.name}…
+              {:else if app.mesh.stop(theirs.device)}{app.mesh.stop(theirs.device)!.text}
+              {:else}you may open them. <a href="#/">{theirs.takes.length} {theirs.takes.length === 1 ? 'project' : 'projects'} in your list</a>.{/if}</p>
+          {/if}
           <button class="btn" disabled={testing} data-command="hardware.test-worker" onclick={testWorker}>{testing ? 'Testing…' : 'Test connection'}</button>
           <p class="result" class:bad={tested && !tested.ok} role="status" aria-live="polite">{#if tested}{tested.message}{/if}</p>
           <button class="btn ghost danger" data-testid="worker-remove" onclick={() => removePaired(pairedOf!)}>Remove this device</button>
@@ -447,6 +465,7 @@
           </div>
         </section>
       {/each}
+      {#each questions as p (p.id)}<MeshAsk pair={p} onsaid={(now) => (sharing = now)} />{/each}
       <header class="mesh">
         <h2>Device mesh</h2>
         <p class="note">{paired.some((w) => w.source === 'paired') ? 'This device and the ones paired with it. The heavy steps of an edit run on those you leave switched on.' : 'This device, and every device you pair with it. The heavy steps of an edit can then run on any of them.'}</p>
@@ -582,6 +601,12 @@
                   <span class="added"><span class="cap">{'added '}</span>{when(p.added)}</span>
                   <span class="used"><span class="cap">{'last used '}</span>{when(p.used)}</span>
                   <button class="btn sm danger" aria-label="Remove {p.name || 'this device'}" onclick={() => removePair(p)}>Remove</button>
+                  {#if app.hereCaps.mesh_projects}
+                    <div class="rights">
+                      <label><span>May open the projects here</span><button class="switch" role="switch" aria-checked={p.projects === true} aria-label="{p.name || 'This device'} may open the projects here" disabled={sharingBusy} onclick={() => sayPair(p, { allow: p.projects !== true })}></button></label>
+                      <label title="AI services work on projects only between your own devices"><span>My own device</span><button class="switch" role="switch" aria-checked={p.own === true} aria-label="{p.name || 'This device'} is my own device" disabled={sharingBusy} onclick={() => sayPair(p, { own: p.own !== true })}></button></label>
+                    </div>
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -675,6 +700,8 @@
   .pcols span:nth-child(2), .pair .added { grid-column: 2 / 4; }
   .pcols span:nth-child(3), .pair .used { grid-column: 4 / 6; }
   .pair .used { grid-row: 1; }
+  .pair .rights { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-9); padding: 0 0 var(--s-3) var(--s-4); }
+  .rights label { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   .pair .added, .pair .used { color: var(--c-muted); }
   .cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .btn.danger { color: var(--c-danger); }
