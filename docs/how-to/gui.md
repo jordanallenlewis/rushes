@@ -196,6 +196,16 @@ Send the direction and check the outcome. During a run, changes wait in the queu
 immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
 For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
 
+## Notices
+
+Short messages and cards show up at the top right, and at most three at once. A confirmation leaves by itself; a card with a
+question stays until you answer it. Hold the pointer over one to keep it, swipe it to the right or press `Escape` to close it.
+`Ctrl+8` (`Cmd+8` on a Mac) goes to the newest one. The **bell** at the end of the toolbar keeps the last thirty until you
+close the page, with what you can still do about them. What is going on right now is in **Tasks**.
+
+**Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared styles. What went
+wrong always shows.
+
 ## If the page says the UI is not built
 
 A pip-installed Rushes ships the built studio. In a source checkout, build it once (Node 22 or newer):

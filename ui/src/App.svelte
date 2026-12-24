@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app, type Toast } from './lib/app.svelte';
+  import { app } from './lib/app.svelte';
   import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
   import { commands } from './lib/commands.svelte';
   import { SCREEN_SHORTCUTS } from './lib/shortcutCatalog';
+  import { notices } from './lib/notices.svelte';
   import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
   import { shell } from './lib/shell.svelte';
   import { appearance } from './lib/theme.svelte';
@@ -17,11 +18,11 @@
   import Styles from './views/Styles.svelte';
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import NoticeStack from './components/NoticeStack.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TasksPopover from './components/TasksPopover.svelte';
-  import Toasts from './components/Toasts.svelte';
   import WindowControls from './components/WindowControls.svelte';
 
   onMount(() => {
@@ -38,14 +39,8 @@
   $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
   $effect(() => { nativeShell?.setTheme?.(appearance.mode, THEMES[appearance.mode].bg); });
 
-  // a toast that has left the screen stays readable in the status bar
-  let shown: Toast[] = [];
-  $effect(() => {
-    const now = app.toasts;
-    const gone = shown.filter((t) => !now.some((n) => n.id === t.id)).at(-1);
-    if (gone) shell.lastMessage = gone.text;
-    shown = [...now];
-  });
+  // a notice that has left the screen stays readable in the status bar
+  $effect(() => { if (notices.last) shell.lastMessage = notices.last; });
 </script>
 
 <svelte:window onkeydown={(e) => { if (commands.dispatch(e)) keyed = performance.now(); }} />
@@ -89,7 +84,7 @@
 {#if shell.tasksOpen}
   <TasksPopover />
 {/if}
-<Toasts />
+<NoticeStack />
 {#if nativeShell?.captionButtons}<WindowControls shell={nativeShell} />{/if}
 
 <style>

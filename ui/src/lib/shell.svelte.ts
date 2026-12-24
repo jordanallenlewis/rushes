@@ -32,13 +32,16 @@ const read = readJsonPref;
 const write = writeJsonPref;
 export const clampWidth = (w: number) => Math.round(Math.min(INSPECTOR.max, Math.max(INSPECTOR.min, w)));
 
+const matches = (query: string) => typeof matchMedia === 'function' && matchMedia(query).matches;
+
 class Shell {
   /** The user's choice on a wide window. */
   private railChosen = $state(read<boolean>(STORE.sidebar, false));
   /** On a narrow window the sidebar is a rail until it is opened by hand; this is that hand. */
   private narrowOpen = $state(false);
-  narrow = $state(false);
-  phone = $state(false);
+  // right from the first frame, or the sidebar would fold up as the page opens
+  narrow = $state(matches(`(max-width: ${RAIL_BELOW - 1}px)`));
+  phone = $state(matches('(max-width: 600px)'));
   /** The phone's navigation sheet. */
   navOpen = $state(false);
   private opened = $state<Partial<Record<View, boolean>>>(read(STORE.inspector, {}));
