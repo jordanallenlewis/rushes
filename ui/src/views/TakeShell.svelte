@@ -9,12 +9,14 @@
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
+  import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
   import { profileName } from '../lib/home';
   import AgentPanel from '../components/AgentPanel.svelte';
   import ModeChip from '../components/ModeChip.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import EditHistory from '../components/EditHistory.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import FinalCheck from '../components/FinalCheck.svelte';
   import Icon from '../components/Icon.svelte';
@@ -109,6 +111,42 @@
     fit();
     return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); };
   });
+  // The history of the edit (#850). The storyboard shows its own part of it beside the board.
+  let pastSheet = $state<HTMLDialogElement>();
+  let pastOpen = $state(false);
+  const hasHistory = $derived(!!app.caps.edits && !onBoard && !s.loadError);
+  const historyTab = $derived(hasHistory && (!!s.edits.view?.total || shell.tab(undefined, 'agent') === 'history'));
+  $effect(() => {
+    if (!app.caps.edits) return;
+    void s.active?.run_id; // a run took the changes, or is over and the video shows them
+    return untrack(() => { void s.edits.refresh(); return whileVisible(() => void s.edits.refresh(), 5000); });
+  });
+  function toggleHistory() {
+    if (shell.phone) {
+      if (pastOpen) pastSheet?.close();
+      else { pastOpen = true; pastSheet?.showModal(); pastSheet?.focus(); }
+      return;
+    }
+    const showing = inspectorOpen && shell.tab(undefined, 'agent') === 'history';
+    shell.setTab(showing ? (shell.slots.item ? 'item' : 'agent') : 'history');
+    if (!showing) shell.setInspector(true);
+  }
+  // Off the list, a step says in one line what it did; the list says it itself.
+  const listShown = $derived(shell.phone ? pastOpen : inspectorOpen && historyTab && shell.tab(undefined, 'agent') === 'history');
+  let told = '';
+  $effect(() => {
+    const line = s.edits.said;
+    void s.edits.view;
+    if (line === told) return;
+    told = line;
+    untrack(() => { if (line && !listShown && !s.edits.asking) app.toast('ok', line); });
+  });
+  const askText = $derived.by(() => {
+    const q = s.edits.asking;
+    if (!q) return '';
+    const rows = q.ask.slice(0, 4).map((a) => `${a.say}: ${a.why}`);
+    return [q.say, ...rows, ...(q.ask.length > 4 ? [`And ${q.ask.length - 4} more.`] : [])].join(' ');
+  });
   let renaming = $state(false); let deleting = $state(false);
   async function saveName(name: string | null) {
     renaming = false;
@@ -157,6 +195,9 @@
       { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
       { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
       { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? openSheet() : shell.toggleInspector() },
+      { id: 'panel.history', title: 'Show or hide the history of the edit', group: 'Project', keys: 'H', icon: 'clock', menu: 'View', aliases: ['changes', 'versions', 'undo older'], when: () => hasHistory, run: () => toggleHistory() },
+      { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canUndoAny, run: () => void s.undoAny() },
+      { id: 'edits.redo', title: 'Redo', group: 'Project', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canRedoAny, run: () => void s.redoAny() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
@@ -276,9 +317,10 @@
         <div class="menu popover" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
           {#if app.route.view === 'review'}
-            <button role="menuitem" data-command="review.undo" disabled={!s.canUndo} onclick={() => s.undo()}>Undo<span class="kbd">{undoKeys}</span></button>
-            <button role="menuitem" data-command="review.redo" disabled={!s.canRedo} onclick={() => s.redo()}>Redo<span class="kbd">{redoKeys}</span></button>
+            <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}>Undo<span class="kbd">{undoKeys}</span></button>
+            <button role="menuitem" data-command="review.redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}>Redo<span class="kbd">{redoKeys}</span></button>
           {/if}
+          {#if hasHistory}<button role="menuitem" data-command="panel.history" onclick={() => { closeMore(false); toggleHistory(); }}>History of the edit</button>{/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
           {#if s.active && viewHasActions}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
           {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
@@ -313,7 +355,9 @@
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
     <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
   {/snippet}
+  {#snippet past()}<EditHistory {s} {readOnly} onupdate={() => { pastSheet?.close(); void startRun(); }} onclose={shell.phone ? () => pastSheet?.close() : undefined} />{/snippet}
   {#if shell.phone}
+    <dialog bind:this={pastSheet} onclose={() => (pastOpen = false)} tabindex="-1" aria-label="History of the edit" style:--keyboard="{keyboard}px">{#if pastOpen}{@render past()}{@render question()}{/if}</dialog>
     {#if (onReview || onOutputs) && shell.slots.item}
       <div class="phone-item">{@render shell.slots.item()}</div>
     {/if}
@@ -322,10 +366,13 @@
     </dialog>
   {:else}
     <div class="side" class:open={inspectorOpen}>
-      <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} />
+      <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} history={historyTab ? past : undefined} />
     </div>
   {/if}
 </div>
+
+<!-- over the phone's sheet the question has to be inside it: an open dialog covers everything else -->
+{#snippet question()}{#if s.edits.asking}<ConfirmDialog title="Undo {s.edits.asking.ask.length === 1 ? 'both' : `all ${s.edits.asking.ask.length + 1}`}?" message={askText} confirmLabel={s.edits.asking.ask.length === 1 ? 'Undo both' : `Undo all ${s.edits.asking.ask.length + 1}`} cancelLabel="Keep everything" oncancel={() => (s.edits.asking = null)} onconfirm={() => void s.undoTogether()} />{/if}{/snippet}
 
 <nav class="phone-bar" aria-label="Project controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">
@@ -352,6 +399,7 @@
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
 {#if deleting && row}<DeleteDialog items={[{ take, profile, name: named.name, running: !!row.running || !!s.active }]} onconfirm={confirmDelete} oncancel={() => (deleting = false)} />{/if}
+{#if !pastOpen}{@render question()}{/if}
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>

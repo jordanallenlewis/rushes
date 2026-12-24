@@ -1253,7 +1253,7 @@ def apply_to_run(
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). Returns the command's data."""
-    from . import origin, review_pack  # noqa: PLC0415
+    from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
@@ -1278,6 +1278,7 @@ def apply_to_run(
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
+    edit_log.settle(take)  # an edit made while a run was reading the file comes first
     with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
 
         def build() -> dict:
@@ -1298,6 +1299,10 @@ def apply_to_run(
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
+        # an entry whose edit was undone in the history may be applied again; its row stays where versions count it
+        undone = edit_history.undone(take)
+        every = log.get("applied") or []
+        log["applied"] = [r for r in every if r.get("edit") not in undone]
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
         if copilot_action == "undo":
@@ -1378,13 +1383,21 @@ def apply_to_run(
                     standing(take, run, pack, base_profile),
                 )
             job_report.keep_notes(ctx)
-        recs = [{**r, "at": now()} for r in res["applied"] + res["approved"]]
+        steps = _history_rows(edits, new, res, doc, pack, by, sentences or []) if changed else []
+        row_of = {k: r["op"] for r in steps for k in [c["entry"] for c in r["set"]]}
+
+        def in_history(changes: list[dict]) -> dict:
+            op = next((row_of[k] for c in changes for k in edit_history._entry_keys(c) if k in row_of), None)
+            return {"edit": op} if op else {}
+
+        recs = [{**r, "at": now(), **in_history(r["changes"])} for r in res["applied"] + res["approved"]]
         for applied in res["applied"]:
             applied.pop("previous", None)
         recs += [
             {"entry": n["entry"], "id": f"note@{n['t']:g}", "action": "change", "rev": "", "section": "notes"}
             | {"changes": n.get("changes") or [], "at": now()}
             | ({"by": by[n["entry"]]} if n["entry"] in by else {})
+            | in_history(n.get("changes") or [])
             for n in res["notes"]
             if n["status"] == "applied"
         ]
@@ -1397,10 +1410,13 @@ def apply_to_run(
             if not dry_run:
                 written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
                 if changed:
-                    write_artifact(ep, "edits", new)
+                    edit_log.write(take, steps, held=True)  # the history first, then edits.json from it
                     build()  # the run's review.json follows the edits just written, so a second apply changes nothing
                 if recs or res["settings"] or res["unresolved"] or copilot_action == "undo" or redone:
-                    new_log: dict[str, Any] = {"applied": [*(log.get("applied") or []), *recs]}
+                    gone = [r for r in every if r.get("edit") in undone]
+                    kept = [r for r in every if r in gone or r in log["applied"]]
+                    kept += [r for r in log["applied"] if r not in kept]  # a suggestion put back
+                    new_log: dict[str, Any] = {"applied": [*kept, *recs]}
                     if rows := [*(log.get("settings") or []), *({**s, "at": now()} for s in res["settings"])]:
                         new_log["settings"] = rows
                     missed = [*(log.get("unresolved") or []), *({**u, "at": now()} for u in res["unresolved"])]
@@ -1434,15 +1450,40 @@ def apply_to_run(
         "proposals": proposals,
         "profile_proposal": profile_proposal,
         "edits_changed": changed,
+        "history": [] if dry_run else [r["op"] for r in steps],
         "edits": str(ep),
         "log": str(lp),
         "dry_run": dry_run,
+        "effect": _effect(ctx, edits, new) if dry_run else None,
         "rerun_from": stage,
         # no --from: it only narrows the stages, so it would skip an earlier stage still out of date (an earlier
         # Apply whose run failed); the cache re-runs every stage that is out of date and keeps the rest
         "next": f"rushes run {where(ctx)}" if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn + still_warns,
     }
+
+
+def _effect(ctx: Any, edits: dict, new: dict) -> dict | None:
+    """What the run after this apply makes again: against the edits the video was made with, when that is known."""
+    from . import edit_effects, kept  # noqa: PLC0415
+
+    last = kept.last_edits(ctx)
+    return edit_effects.effect(ctx, edits if last is None else last, new) if (Path(ctx.outdir) / "state.json").is_file() else None
+
+
+def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]) -> list[dict]:
+    """The rows of the edit history for one apply: each decision that changed something, in the reviewer's words."""
+    from . import directions, edit_history, origin  # noqa: PLC0415
+
+    entries = {entry_fp(e): e for e in doc.get("decisions") or []}
+    decided = []
+    for r in res["applied"]:
+        entry = entries.get(r["entry"]) or {"id": r["id"], "action": r["action"]}
+        decided.append((r["changes"], directions.describe(entry, pack).rstrip("."), r.get("by") or origin.who()))
+    for n in res["notes"]:
+        if n["status"] == "applied":
+            decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
+    return edit_history.steps(before, after, decided, origin.who(), sentences)
 
 
 V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)

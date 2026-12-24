@@ -7,7 +7,9 @@ export type Operation = {
   by: 'person' | 'agent' | 'model' | 'profile' | 'file';
   at: string;
   say?: string;
-} & ({ set: Change[]; needs?: string[] } | { undo: string });
+} & ({ set: Change[]; needs?: string[]; lists?: Record<string, string[]> } | { undo: string | string[] } | { name: string });
+/** The operations a row undoes: none for a change or a name. */
+export const undoes = (row: Operation): string[] => ('undo' in row ? (typeof row.undo === 'string' ? [row.undo] : row.undo) : []);
 
 export interface EditState {
   entries: Entries;
@@ -59,7 +61,7 @@ function checkValue(k: string, value: unknown) {
   if (!key(k) || !valid()) throw new Error('Invalid edit for ' + k);
 }
 
-const fields = new Set(['schema', 'op', 'by', 'at', 'say', 'set', 'needs', 'undo']);
+const fields = new Set(['schema', 'op', 'by', 'at', 'say', 'set', 'needs', 'undo', 'lists', 'name']);
 function check(row: Operation, seen: Set<string>) {
   if (row.schema !== 'rushes.edit_log/1' || !name(row.op) || seen.has(row.op)
     || !['person', 'agent', 'model', 'profile', 'file'].includes(row.by)
@@ -67,9 +69,13 @@ function check(row: Operation, seen: Set<string>) {
     || !Number.isFinite(Date.parse(row.at)) || ('say' in row && !name(row.say))
     || Object.keys(row).some(k => !fields.has(k))) throw new Error('Invalid edit record.');
   if ('undo' in row) {
-    if ('set' in row || 'needs' in row || !seen.has(row.undo)) throw new Error('Invalid undo.');
+    const targets = undoes(row);
+    if ('set' in row || 'needs' in row || 'lists' in row || 'name' in row || !targets.length || new Set(targets).size !== targets.length
+      || !targets.every(op => seen.has(op))) throw new Error('Invalid undo.');
+  } else if ('name' in row) {
+    if ('set' in row || 'needs' in row || 'lists' in row || !name(row.name)) throw new Error('Invalid name.');
   } else {
-    if (!Array.isArray(row.set) || !row.set.length || ('needs' in row && (!Array.isArray(row.needs)
+    if (!Array.isArray(row.set) || (!row.set.length && !row.lists) || ('needs' in row && (!Array.isArray(row.needs)
       || !row.needs.every(key) || new Set(row.needs).size !== row.needs.length))) throw new Error('Invalid edit.');
     const keys = new Set<string>();
     for (const change of row.set) {
@@ -90,7 +96,7 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
   const off = new Set<string>();
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if ('undo' in row && !off.has(row.op)) off.add(row.undo);
+    if (!off.has(row.op)) for (const op of undoes(row)) off.add(op);
   }
 
   const entries = { ...start };
@@ -110,6 +116,11 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
         if ('drop' in change) delete entries[change.entry];
         else entries[change.entry] = change.to;
         winners.set(change.entry, i);
+      }
+      for (const [section, keys] of Object.entries(row.lists ?? {})) {
+        const place = (k: string) => { const at = keys.indexOf(k); return at < 0 ? keys.length : at; };
+        const mine = Object.keys(entries).filter(k => k.split('/', 1)[0] === section).sort((a, b) => place(a) - place(b));
+        for (const k of mine) { const v = entries[k]; delete entries[k]; entries[k] = v; }
       }
     }
   });

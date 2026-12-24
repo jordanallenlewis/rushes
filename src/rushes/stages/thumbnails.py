@@ -1659,7 +1659,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 
 @stage(
     "thumbnails",
-    edits=["thumbnail"],
+    edits=("thumbnail", "redact?"),
     version=18,
     mem_gb=4.0,
     reads=[

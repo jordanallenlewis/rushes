@@ -7,6 +7,7 @@ Every endpoint that mirrors a CLI command builds that command's argv and answers
 from __future__ import annotations
 
 import contextlib
+import functools
 import ipaddress
 import itertools
 import json
@@ -41,6 +42,7 @@ from ..setkeys import is_safe_set_key
 from ..util import jload, log
 from . import asked as asked_mod
 from . import guard, home, spec
+from . import history as history_mod
 from . import media as media_mod
 from . import storyboard as story_mod
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -740,6 +742,15 @@ def build_app(cfg: Config) -> Starlette:
                     return feedback.apply_to_run(Ctx(t, run, profile), profile, decisions=[decision], copilot_action=action)
 
                 return _ok("feedback apply", await anyio.to_thread.run_sync(scoped))
+            if "feedback" in body:  # before Apply: what these decisions make again; nothing is saved or written
+                from .. import feedback  # noqa: PLC0415
+
+                pending = body["feedback"]
+                if not isinstance(pending, dict) or body.get("dry_run") is not True:
+                    raise RushesError("usage", "feedback goes with dry_run", fix='{"dry_run": true, "feedback": {...}}')
+                ctx, base = history_mod.context(t, run, prof, profile_dirs())
+                job = functools.partial(feedback.apply_to_run, ctx, base, dry_run=True, direction=pending)
+                return _ok("feedback apply", await anyio.to_thread.run_sync(job))
             return await cli([*argv, *profile_flags()])
 
     @handle("feedback parse")
@@ -1304,6 +1315,25 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(take, prof)
         body = await _small_body(request)
         return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+
+    @handle("edits list")
+    async def edits_ep(request: Request) -> Response:
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        return _ok("edits list", await anyio.to_thread.run_sync(history_mod.show, t, run, prof, profile_dirs()))
+
+    @handle("edits step")
+    async def edits_step_ep(request: Request) -> Response:
+        """No ``runs.hold``: an undo is taken while a run is working (``edit_log.write``)."""
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body))
+
+    @handle("edits compare")
+    async def edits_compare_ep(request: Request) -> Response:
+        t, q = take_dir(request.path_params["take"]), request.query_params
+        return _ok("edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b")))
 
     @handle("storyboard make")
     async def storyboard_make_ep(request: Request) -> Response:
@@ -2508,6 +2538,9 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/open", open_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
+        Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
+        Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
+        Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),

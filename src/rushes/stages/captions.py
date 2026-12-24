@@ -2634,9 +2634,9 @@ def _emphasis_captions(
 @stage(
     "captions",
     pins=["captions"],
-    edits=["captions", "keep"],
+    edits=("captions", "keep"),
     version=7,
-    key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
+    key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
         *("transcribe.vocabulary", "lint.proper", *NAME_KEYS),

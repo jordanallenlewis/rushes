@@ -4674,7 +4674,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    edits=["graphics", "overlays"],
+    edits=("overlays", "graphics"),
     version=13,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),

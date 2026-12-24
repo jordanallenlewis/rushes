@@ -538,7 +538,7 @@ def matched_seams(
 @stage(
     "broll",
     pins=["broll"],
-    edits=["broll"],
+    edits=("broll",),
     version=5,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
     inputs=_inputs,

@@ -8,6 +8,10 @@
     "music": {"schema": "rushes.edit_log/1", "op": "music", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "profile/sound.music", "to": false}], "needs": ["captions/b"]},
     "pair": {"schema": "rushes.edit_log/1", "op": "pair", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "profile/sound.music", "to": true}], "needs": ["beats/a", "captions/b"]},
     "drop": {"schema": "rushes.edit_log/1", "op": "drop", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [{"entry": "beats/a", "drop": true}]},
+    "uboth": {"schema": "rushes.edit_log/1", "op": "uboth", "at": "2026-01-01T10:02:11Z", "by": "person", "undo": ["show", "follow"]},
+    "named": {"schema": "rushes.edit_log/1", "op": "named", "at": "2026-01-01T10:02:11Z", "by": "person", "name": "Before the title"},
+    "unnamed": {"schema": "rushes.edit_log/1", "op": "unnamed", "at": "2026-01-01T10:02:11Z", "by": "person", "undo": "named"},
+    "swap": {"schema": "rushes.edit_log/1", "op": "swap", "at": "2026-01-01T10:02:11Z", "by": "person", "set": [], "lists": {"shorts": ["shorts/9", "shorts/2"]}},
     "u": {"schema": "rushes.edit_log/1", "op": "u", "at": "2026-01-01T10:02:11Z", "by": "person", "undo": "show"},
     "v": {"schema": "rushes.edit_log/1", "op": "v", "at": "2026-01-01T10:02:11Z", "by": "person", "undo": "hide"},
     "r": {"schema": "rushes.edit_log/1", "op": "r", "at": "2026-01-01T10:02:11Z", "by": "person", "undo": "u"},
@@ -45,6 +49,10 @@
     {"name": "restore deletion", "ops": ["drop", "d"], "start": {"beats/a": {"keep": true}}, "expected": {"entries": {"beats/a": {"keep": true}}, "undone": ["drop"], "waiting": {}, "changed": {}, "order": []}},
     {"name": "deleted dependency", "ops": ["show", "drop", "follow"], "start": {}, "expected": {"entries": {}, "undone": [], "waiting": {"follow": ["beats/a"]}, "changed": {"show": {"beats/a": "drop"}}, "order": []}},
     {"name": "independent", "ops": ["show", "title", "u"], "start": {}, "expected": {"entries": {"captions/b": {"text": "Start"}}, "undone": ["show"], "waiting": {}, "changed": {}, "order": []}},
-    {"name": "equal ranks", "ops": ["z", "b", "a"], "start": {}, "expected": {"entries": {"order/z": {"rank": 2}, "order/a": {"rank": 2}, "order/b": {"rank": 1}}, "undone": [], "waiting": {}, "changed": {}, "order": ["b", "a", "z"]}}
+    {"name": "equal ranks", "ops": ["z", "b", "a"], "start": {}, "expected": {"entries": {"order/z": {"rank": 2}, "order/a": {"rank": 2}, "order/b": {"rank": 1}}, "undone": [], "waiting": {}, "changed": {}, "order": ["b", "a", "z"]}},
+    {"name": "undo several as one step", "ops": ["show", "follow", "title", "uboth"], "start": {}, "expected": {"entries": {"captions/b": {"text": "Start"}}, "undone": ["show", "follow"], "waiting": {}, "changed": {"follow": {"captions/b": "title"}}, "order": []}},
+    {"name": "a name changes nothing", "ops": ["show", "named", "hide"], "start": {}, "expected": {"entries": {"beats/a": {"keep": false}}, "undone": [], "waiting": {}, "changed": {"show": {"beats/a": "hide"}}, "order": []}},
+    {"name": "a name taken away", "ops": ["show", "named", "unnamed"], "start": {}, "expected": {"entries": {"beats/a": {"keep": true}}, "undone": ["named"], "waiting": {}, "changed": {}, "order": []}},
+    {"name": "the order of a list", "ops": ["swap"], "start": {"shorts/2": {"from": 2}, "shorts/5": {"from": 5}, "shorts/9": {"from": 9}}, "keys": ["shorts/9", "shorts/2", "shorts/5"], "expected": {"entries": {"shorts/2": {"from": 2}, "shorts/5": {"from": 5}, "shorts/9": {"from": 9}}, "undone": [], "waiting": {}, "changed": {}, "order": []}}
   ]
 }

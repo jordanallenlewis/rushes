@@ -669,7 +669,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
-    edits=["redact"],
+    edits=("redact?",),
     version=5,
     reads=[
         *(

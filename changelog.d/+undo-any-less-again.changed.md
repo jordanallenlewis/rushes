@@ -1,0 +1,1 @@
+An edit makes only the steps again that read it: a new caption 4 steps instead of 21, a new thumbnail text 1. Undoing an edit brings the earlier results back and runs nothing; up to 20 GB of them are kept in each run folder (`RUSHES_UNDO_CACHE_GB`). The first run after this update makes the steps that read edits once more.

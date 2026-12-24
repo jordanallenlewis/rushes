@@ -2696,6 +2696,59 @@ def cmd_version(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_edits(args: argparse.Namespace) -> int:
+    from . import edit_effects, edit_history, edit_log, origin  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    if args.action == "table":
+        text = edit_effects.markdown()
+        _out(args, {"rows": edit_effects.table(_load(args))}, text.rstrip("\n"))
+        return 0
+    if not args.take:
+        raise RushesError("usage", "name the take folder", fix=f"rushes edits {args.action} <take>")
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    if args.action == "list":
+        shown = edit_history.view(edit_log.load(take))
+        lines = [f"{c['op'][:8]} {c['at']} {c['by']:<6} {c['state']:<7} {c['say']}" for c in shown["changes"]]
+        lines += [f"{v['op'][:8]} {v['at']} {v['by']:<6} named   {v['name']}" for v in shown["versions"]]
+        _out(args, shown, "\n".join(lines) or "no edits yet")
+        return 0
+    known = [r["op"] for r in edit_log.load(take)["operations"]]
+
+    def full(op: str) -> str:
+        found = [k for k in known if k.startswith(op)]
+        return op if op == edit_history.START else found[0] if len(found) == 1 else op
+
+    if args.action == "compare":
+        if not 1 <= len(args.what) <= 2:
+            raise RushesError("usage", "compare needs one or two versions", fix="rushes edits compare <take> <id> [<id>]")
+        ids = [full(x) for x in args.what]
+        rows = edit_history.compare(edit_log.load(take), ids[0], ids[1] if len(ids) == 2 else None)
+        _out(args, {"differences": rows}, "\n".join(r["say"] for r in rows) or "the same edits")
+        return 0
+    what = " ".join(args.what)
+    if args.action in ("back", "name", "forget") and not what:
+        raise RushesError("usage", f"{args.action} needs {'a name' if args.action == 'name' else 'an id'}",
+                          fix="list them with rushes edits list <take>")  # fmt: skip
+    prof = _load(args)
+    said = {"name": what} if args.action == "name" else {"op": full(what) if what else None}
+    step = {"by": origin.who(), **said, "dry": args.dry_run}
+    got = edit_history.act(take, args.action, **step)
+    if got["ask"] and args.together:
+        got = edit_history.act(take, args.action, **step, agreed=[a["op"] for a in got["ask"]])
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    got["effect"] = edit_effects.effect(ctx, got.pop("before"), got.pop("after"))
+    lines = [got["say"], *(f"  {a['op'][:8]} {a['say']}: {a['why']}" for a in got["ask"])]
+    if got["ask"]:
+        lines.append("Nothing was changed. Add --together to undo them all as one step.")
+    elif got["changed"] or args.dry_run:
+        lines.append(got["effect"]["say"])
+    _out(args, got, "\n".join(lines))
+    return 0
+
+
 def cmd_contract(args: argparse.Namespace) -> int:
     if getattr(args, "markdown", False):
         from .contract import contract_markdown  # noqa: PLC0415
@@ -3212,6 +3265,21 @@ def build_parser() -> argparse.ArgumentParser:
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.set_defaults(fn=cmd_version)
+
+    p = sub.add_parser(
+        "edits",
+        help="the history of every edit of a take: list, undo (the last change, or one by its id), redo, back (to a change, "
+        "a named version or `start`), name a version, compare two, forget a name, or table (what each edit makes again)",
+    )
+    p.add_argument("action", choices=["list", "undo", "redo", "back", "name", "compare", "forget", "table"])
+    p.add_argument("take", nargs="?", help="the take folder (not for table)")
+    p.add_argument("what", nargs="*", help="an id from list (its first characters are enough), `start`, or the new name")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--together", action="store_true", help="undo: also undo the later changes that need it")
+    p.add_argument("--dry-run", action="store_true", help="only say what would change and what would be made again")
+    p.add_argument("--markdown", action="store_true", help="table: as docs/reference/edits.md")
+    p.set_defaults(fn=cmd_edits)
 
     p = sub.add_parser(
         "project",

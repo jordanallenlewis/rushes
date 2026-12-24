@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, type Change, type EditState, type Names, type Operation } from './editLog';
+import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -184,7 +184,7 @@ export class BoardSession {
   putBack(op: string): void {
     this.settle();
     const off = new Set(this.state.undone);
-    const by = this.operations.filter((r) => 'undo' in r && r.undo === op && !off.has(r.op)).at(-1);
+    const by = this.operations.filter((r) => undoes(r).includes(op) && !off.has(r.op)).at(-1);
     if (by) this.push({ undo: by.op });
   }
 
@@ -210,7 +210,7 @@ export class BoardSession {
     let switched = false;
     while (this.waiting.length) {
       const next = this.waiting[0];
-      const quiet = !('undo' in next) && !next.say ? 2 : 1; // the note of the version goes with the edit it belongs to
+      const quiet = 'set' in next && !next.say ? 2 : 1; // the note of the version goes with the edit it belongs to
       const rows = this.waiting.slice(0, quiet);
       try {
         const got = await this.client.storyboardEdit(this.take, this.profile, rows.map(({ schema: _s, by: _b, at: _a, ...sent }) => sent as EditSent), this.known.length);
@@ -222,7 +222,7 @@ export class BoardSession {
         const gone = new Set(rows.map((r) => r.op));
         const kept: Operation[] = [];
         for (const r of this.waiting) {
-          if (gone.has(r.op) || ('undo' in r && gone.has(r.undo))) gone.add(r.op);
+          if (gone.has(r.op) || undoes(r).some((op) => gone.has(op))) gone.add(r.op);
           else kept.push(r);
         }
         this.waiting = kept;
@@ -233,9 +233,9 @@ export class BoardSession {
     if (switched || this.strategy) await this.refresh();
   }
   private touchesVersion(row: Operation): boolean {
-    if (!('undo' in row)) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;
-    const target = this.operations.find((r) => r.op === row.undo);
-    return !!target && this.touchesVersion(target);
+    if ('set' in row) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;
+    const back = undoes(row);
+    return this.operations.some((r) => back.includes(r.op) && this.touchesVersion(r));
   }
 
   // ---- shortening: shown at once, one edit when the hand rests ----

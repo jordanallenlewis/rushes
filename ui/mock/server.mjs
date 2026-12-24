@@ -31,6 +31,7 @@ const UI = path.resolve(opt('--ui', path.join(HERE, '..', 'dist')));
 const CAPS = { feedback: !argv.includes('--no-feedback'), draft: !argv.includes('--no-draft'), open_folder: !argv.includes('--no-open') };
 // --no-outputs: behave like an older serve, without the outputs listing and the out/ file endpoint (GUI3 added them).
 const NO_OUTPUTS = argv.includes('--no-outputs');
+const HISTORY = argv.includes('--history'); // a few changes by both in the edit history
 // Like serve (GUI3): `frame_history` lists the kept live frames (#22 live scrub; serve keeps work/live/<stage>/<k>.jpg);
 // `--no-frame-history` acts as an older serve. `--no-sched` drops the SCHED graph and lane fields the mock adds.
 CAPS.frame_history = !argv.includes('--no-frame-history');
@@ -341,6 +342,7 @@ function startRun(take, profile, argvList, filter) {
 }
 function finish(run, state, ok) {
   run.state = state;
+  if (state === 'done') pastOf(run.take).video = new Set(pastView(run.take).changes.filter((c) => c.state === 'on').map((c) => c.op));
   run.ended = Date.now() / 1000;
   run.exit_code = ok ? 0 : 1;
   run.envelope = env('run', { take: run.take, profile: run.profile }, ok ? null : err(state === 'cancelled' ? 'interrupted' : 'stage_failed', `run ${state}`, 'run it again'));
@@ -583,7 +585,7 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
   if (NO_NEW) return fail(res, 404, 'serve', 'usage', 'not found', 'update the server');
   if (!takeOk(res, p.take)) return; send(res, 200, env('serve take files', { take: p.take, path: path.join(SHOWN, p.take), files: filesOf(p.take).sort((a, b) => a.name.localeCompare(b.name)), other: 0 }));
 });
-Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
+Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
 const partials = new Map();
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
@@ -1119,6 +1121,97 @@ route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
   send(res, 200, env('thread say', { message, reply, rerun_from: reply.rerun_from ?? null, next: null, run: null }));
 });
 
+// The edit history like serve (#850), small: rows of the log, worked out again for every answer. `--history` starts
+// with a few changes by both; Apply adds one row for each decision.
+const pasts = new Map(); // take -> { rows, video: ops in force when the video was made }
+const pastRow = (by, what, minutes = 0) => ({ op: crypto.randomUUID().replaceAll('-', ''), by, at: new Date(Date.now() - minutes * 60_000).toISOString(), ...what });
+function pastOf(take) {
+  if (!pasts.has(take)) {
+    const rows = [];
+    if (HISTORY) {
+      rows.push(pastRow('model', { say: 'Leave out “Let me start again”', set: ['cut/4'], section: 'cut' }, 64));
+      rows.push(pastRow('person', { say: 'Bring back “This part took a week”', set: ['keep/7'], section: 'keep' }, 41));
+      rows.push(pastRow('person', { say: 'Caption at 0:42: “took a week”', set: ['captions/42'], needs: ['keep/7'], section: 'captions' }, 39));
+      rows.push(pastRow('person', { name: 'Before the shorter opening' }, 30));
+      rows.push(pastRow('agent', { say: 'Start with “Nobody checks this”', set: ['cold_open'], section: 'cold_open' }, 22));
+      rows.push(pastRow('person', { say: 'Quieter music under the voice', set: ['profile/sound.music_db'], section: 'profile' }, 5));
+    }
+    pasts.set(take, { rows, video: new Set(rows.filter((r) => r.set).slice(0, -1).map((r) => r.op)) });
+  }
+  return pasts.get(take);
+}
+const pastOff = (rows) => { const off = new Set(); for (const r of [...rows].reverse()) if (!off.has(r.op)) for (const op of r.undo ?? []) off.add(op); return off; };
+const PAST_STAGES = { cut: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], keep: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], cold_open: ['cut', 'layout', 'audio', 'captions', 'render', 'qa', 'shorts'], captions: ['captions', 'render', 'qa', 'shorts'], profile: ['audio', 'sfx', 'render', 'qa', 'shorts'] };
+function pastEffect(sections, kept = false) {
+  const stages = Object.values(PAST_STAGES).flat().filter((n, i, all) => all.indexOf(n) === i && sections.some((x) => (PAST_STAGES[x] ?? PAST_STAGES.profile).includes(n)));
+  const say = !stages.length ? 'Nothing has to be made again.' : kept ? 'Nothing has to be made again: the earlier result is still here.' : `Makes ${stages.length} steps again. Time: about ${stages.length > 5 ? '4 minutes' : '40 seconds'}.`;
+  return { stages, pieces: [], seconds: kept || !stages.length ? 0 : stages.length > 5 ? 240 : 40, kept, say };
+}
+function pastView(take) {
+  const { rows, video } = pastOf(take);
+  const off = pastOff(rows);
+  const sets = rows.filter((r) => r.set);
+  let after = 0;
+  const versions = [];
+  for (const r of rows) { if (r.set) after++; else if (r.name && !off.has(r.op)) versions.push({ op: r.op, name: r.name, at: r.at, by: r.by, after }); }
+  let redo = null;
+  for (const r of [...rows].reverse()) { if (off.has(r.op)) continue; if (r.set) break; if (r.undo?.some((op) => sets.some((x) => x.op === op))) { redo = r.op; break; } }
+  const differs = sets.filter((r) => video.has(r.op) === off.has(r.op));
+  return {
+    changes: sets.map((r) => ({ op: r.op, say: r.say, by: r.by, at: r.at, state: off.has(r.op) ? 'undone' : 'on', why: [], sections: [r.section] })),
+    versions, undo: sets.filter((r) => !off.has(r.op)).at(-1)?.op ?? null, redo, total: rows.length,
+    written: ![...runs.values()].some((x) => x.take === take && ['running', 'paused'].includes(x.state)),
+    waiting: differs.length ? pastEffect(differs.map((r) => r.section)) : null,
+  };
+}
+function pastStep(take, b) {
+  const { rows } = pastOf(take);
+  const off = pastOff(rows);
+  const row = rows.find((r) => r.op === b.op);
+  const push = (what) => rows.push(pastRow('person', what));
+  if (b.action === 'name') { push({ name: b.name.trim() }); return { changed: true, say: `Named this version “${b.name.trim()}”.` }; }
+  if (b.action === 'forget') { push({ undo: [b.op] }); return { changed: true, say: `Took the name “${row.name}” away. The changes stay.` }; }
+  if (b.action === 'back') {
+    const later = rows.slice(b.op === 'start' ? 0 : rows.indexOf(row) + 1).filter((r) => !r.name && !(r.undo && r.undo.every((op) => rows.find((x) => x.op === op)?.name)));
+    if (!later.length) return { changed: false, say: 'Nothing is different: the edit is as it was then.' };
+    push({ undo: later.map((r) => r.op) });
+    return { changed: true, say: `Went back ${b.op === 'start' ? 'before the first change' : row.name ? `to “${row.name}”` : `to: ${row.say}`}.` };
+  }
+  if (b.action === 'undo') {
+    if (off.has(b.op)) return { changed: false, say: `Undone already: ${row.say}.` };
+    const later = rows.filter((r) => r.set && !off.has(r.op) && r.needs?.some((k) => row.set.includes(k)));
+    if (later.some((r) => !(b.agreed ?? []).includes(r.op))) return { changed: false, say: `${row.say}: one later change goes with it.`, ask: later.map((r) => ({ op: r.op, say: r.say, why: 'It needs a sentence that stays, which this change made.' })) };
+    push({ undo: [b.op, ...later.map((r) => r.op)] });
+    return { changed: true, say: `Undone: ${row.say}${later.length ? ` and ${later.length} later` : ''}.` };
+  }
+  const by = row.set ? [...rows].reverse().find((r) => !off.has(r.op) && r.undo?.includes(b.op)) : row;
+  if (!by || off.has(by.op)) return { changed: false, say: 'This is in place already.' };
+  push({ undo: [by.op] });
+  const back = by.undo.map((op) => rows.find((r) => r.op === op)).filter((r) => r.set);
+  return { changed: true, say: `Back in place: ${back.length === 1 ? back[0].say : `${back.length} changes`}.` };
+}
+route('GET', '/api/takes/{take}/edits', (req, res, { take }, url) => {
+  if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take)));
+});
+route('GET', '/api/takes/{take}/edits/compare', (req, res, { take }, url) => {
+  if (!takeOk(res, take)) return;
+  const { rows } = pastOf(take);
+  const at = (op) => { const part = op ? rows.slice(0, rows.findIndex((r) => r.op === op) + 1) : rows; const off = pastOff(part); return new Map(part.filter((r) => r.set && !off.has(r.op)).map((r) => [r.set[0], r])); };
+  const [a, b] = [at(url.searchParams.get('a')), at(url.searchParams.get('b'))];
+  const WORD = { cut: 'A cut', keep: 'A sentence that stays', captions: 'A caption', cold_open: 'The opening', profile: 'A style setting' };
+  const rowsOf = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.has(k) !== b.has(k));
+  send(res, 200, env('edits compare', { differences: rowsOf.map((k) => ({ entry: k, say: `${WORD[k.split('/')[0]] ?? 'A graphic'}: only in the ${a.has(k) ? 'first' : 'second'}`, was: a.get(k)?.say ?? null, now: b.get(k)?.say ?? null })) }));
+});
+route('POST', '/api/takes/{take}/edits', async (req, res, { take }, url) => {
+  if (!takeOk(res, take, prof(url))) return;
+  const b = (await body(req)) ?? {};
+  if (!['undo', 'redo', 'back', 'name', 'forget'].includes(b.action)) return fail(res, 400, 'edits step', 'usage', 'There is no such step.', 'Use undo, redo, back, name or forget.');
+  if (b.action !== 'name' && b.op !== 'start' && !pastOf(take).rows.some((r) => r.op === b.op)) return fail(res, 400, 'edits step', 'usage', 'This change is not in the history.', 'Reload the page.');
+  const done = pastStep(take, b);
+  const seen = pastView(take);
+  send(res, 200, env('edits step', { ops: [], ask: [], written: seen.written, effect: seen.waiting ?? pastEffect([]), ...done, edits: seen }));
+});
+
 // The recorded fixture has one playable master. Both example versions preview that same media.
 const histories = new Map();
 function historyOf(take, profile) {
@@ -1347,6 +1440,10 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
     item.active = active;
     return send(res, 200, env('feedback apply', { edits_changed: changed, applied: active ? [item.decision] : [], conflicts: [], warnings: [] }));
   }
+  if (request?.dry_run && request.feedback) {
+    const sections = [...(request.feedback.decisions ?? []).filter((d) => d.action !== 'approve').map((d) => ({ caption: 'captions', cut: 'cut', removed: 'cut' })[d.id.split(':')[0]] ?? 'profile'), ...Object.keys(request.feedback.profile ?? {}).map(() => 'profile')];
+    return send(res, 200, env('feedback apply', { dry_run: true, applied: [], changes: [], conflicts: [], warnings: [], edits_changed: sections.length > 0, effect: pastEffect(sections) }));
+  }
   const fb = feedback.get(fbKey(p));
   if (!fb) return fail(res, 400, 'feedback apply', 'usage', `no feedback to apply: ${path.join(ROOT, p.take, 'feedback.json')} not found`, 'save feedback first');
   const changes = [];
@@ -1370,6 +1467,7 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
     const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
     for (const c of ch) c.source = d.id;
     applied.push({ id: d.id, action: d.action, changes: ch });
+    pastOf(p.take).rows.push(pastRow('person', { say: d.action === 'reject' ? `Left out ${d.id.split(':')[0]}` : `Changed ${d.id.split(':')[0]}`, set: [d.id], section: d.id.startsWith('caption') ? 'captions' : 'profile' }));
     changes.push(...ch);
   }
   const takeValues = edits.get(fbKey(p)) ?? {};

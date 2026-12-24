@@ -10,6 +10,8 @@ copies it into a private temporary tree, and moves the files in only when every 
 if a later one fails. Another profile of the same take whose stage key is the same
 copies them in instead of re-running: switching profile never re-runs analyze or transcribe unless a key they read
 changed. Files are copied, never linked: some writers truncate in place. The newest ``KEEP`` keys per stage stay.
+
+``rushes.kept`` keeps the results of the other stages in the same format below the run folder (``home``).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .cache import file_lock
+from .cache import _replace, file_lock
 from .util import log
 
 if TYPE_CHECKING:
@@ -34,15 +36,15 @@ if TYPE_CHECKING:
 SCHEMA = "rushes.stage_store/2"
 KEEP = 3
 MANIFEST = "manifest.json"
-_RECORD_SKIP = ("status", "at", "key", "secs", "inputs", "error", "kind", "fix", "note", "planned_key")
+_RECORD_SKIP = ("status", "at", "key", "secs", "inputs", "error", "kind", "fix", "note", "planned_key", "asked_key")
 
 
 def root(ctx: Ctx) -> Path:
     return Path(ctx.take) / "_rushes" / ".stages"
 
 
-def entry(ctx: Ctx, name: str, key: str) -> Path:
-    return root(ctx) / name / key
+def entry(ctx: Ctx, name: str, key: str, home: Path | None = None) -> Path:
+    return (Path(home) / ".stages" if home else root(ctx)) / name / key
 
 
 class _Hashing:
@@ -91,10 +93,14 @@ def _locked(stage_dir: Path) -> Iterator[None]:
         yield
 
 
-def save(ctx: Ctx, name: str, key: str, produced: list[str], record: dict[str, Any]) -> bool:
+def save(
+    ctx: Ctx, name: str, key: str, produced: list[str], record: dict[str, Any], *, home: Path | None = None, **also: Any
+) -> bool:
     """Keep ``produced`` (run-folder relative files the stage wrote under ``key``) and the stage record. True when the
-    store holds the key afterwards (saved now, or already there); False when it could not (never fails a run)."""
-    d = entry(ctx, name, key)
+    store holds the key afterwards (saved now, or already there); False when it could not (never fails a run). ``home``:
+    the folder whose ``.stages`` is meant, instead of the take's; nothing is pruned there. ``also`` goes into the
+    manifest."""
+    d = entry(ctx, name, key, home)
     try:
         with _locked(d.parent):
             if (d / MANIFEST).exists():
@@ -108,12 +114,13 @@ def save(ctx: Ctx, name: str, key: str, produced: list[str], record: dict[str, A
                     size, sha = _copy(ctx.outdir / rel, tmp / "files" / rel)
                     files.append({"path": rel, "size": size, "sha256": sha})
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
-                man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec}
+                man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
                 (tmp / MANIFEST).write_text(json.dumps(man))
-                tmp.replace(d)
+                _replace(tmp, d)  # retried on Windows: a scanner may still have a new file open
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
-            _prune(d.parent)
+            if home is None:
+                _prune(d.parent)
         return True
     except OSError as e:
         log(f"{name}: not kept in the take store ({e})")
@@ -288,11 +295,12 @@ def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
         raise
 
 
-def restore(ctx: Ctx, name: str, key: str) -> dict | None:
+def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict | None:
     """Copy a stored result for ``key`` into the run folder; its stage record, or None when there is none or it is not
     exactly what its manifest says (paths, links, sizes, SHA-256). Nothing is left in the run folder unless every file
     checks out and every move succeeds."""
-    d = entry(ctx, name, key)
+    d = entry(ctx, name, key, home)
+    anchor = Path(home or ctx.take)
     out = Path(ctx.outdir)
     try:
         with _locked(d.parent):
@@ -308,11 +316,11 @@ def restore(ctx: Ctx, name: str, key: str) -> dict | None:
                 plan.append((rel, f))
             # the store is walked from the take folder down (_rushes/.stages/<stage>/<key>/files/...), never following a
             # link, so no folder of it swapped after a check can point the restore at another tree
-            below = (d / "files").relative_to(ctx.take).as_posix()
+            below = (d / "files").relative_to(anchor).as_posix()
             out.mkdir(parents=True, exist_ok=True)
             tmp_path = Path(tempfile.mkdtemp(prefix=".store-", dir=out))
             bak_path = Path(tempfile.mkdtemp(prefix=".store-bak-", dir=out))
-            hs = [_Dirs(Path(ctx.take), create=False), _Dirs(tmp_path, create=True), _Dirs(bak_path, create=False)]
+            hs = [_Dirs(anchor, create=False), _Dirs(tmp_path, create=True), _Dirs(bak_path, create=False)]
             store, tmp, bak = hs
             try:
                 dest = _Dirs(out, create=True)

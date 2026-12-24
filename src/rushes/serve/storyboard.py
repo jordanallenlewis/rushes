@@ -292,7 +292,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
         by_op = {r["op"]: r for r in history["operations"]}
         for row in rows:
             edits.check(doc, said, row)
-            if "undo" in row and by_op[row["undo"]]["by"] == "file":
+            if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
@@ -300,7 +300,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         edits.check_result(doc, said, entries)
 
-    _, history = edit_log.record(take, rows, check)
+    _, history, _ = edit_log.write(take, rows, check)
     return {"operations": history["operations"][seen:], "total": len(history["operations"])}
 
 

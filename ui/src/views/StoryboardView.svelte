@@ -12,6 +12,7 @@
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
   import { BoardSession } from '../lib/boardSession.svelte';
   import { commands } from '../lib/commands.svelte';
+  import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
   import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
@@ -157,7 +158,7 @@
   /** After an undo or redo the picture goes to where something changed. */
   function changed(op: string | null, act: () => void) {
     let row = b.operations.find((r) => r.op === op);
-    while (row && 'undo' in row) row = b.operations.find((r) => r.op === (row as { undo: string }).undo);
+    while (row && 'undo' in row) { const back = undoes(row); row = b.operations.find((r) => back.includes(r.op)); }
     act();
     fresh();
     const id = row && partOf(row);

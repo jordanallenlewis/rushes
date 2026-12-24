@@ -2,7 +2,7 @@
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
-import type { Change, Entries, Operation } from './editLog';
+import { undoes, type Change, type Entries, type Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
 export interface Seen {
@@ -455,12 +455,12 @@ export function nextSteps(rows: Operation[], undone: string[]): { undo: string |
   let redo: string | null = null;
   for (const r of [...rows].reverse()) {
     if (off.has(r.op)) continue;
-    if (!('undo' in r)) {
+    const targets = undoes(r).map((op) => byId.get(op));
+    if (!targets.length) {
       if (listed(r)) break; // something new was done since: there is nothing ahead any more
       continue;
     }
-    const target = byId.get(r.undo);
-    if (target && listed(target)) {
+    if (targets.some((x) => x && listed(x))) {
       redo = r.op;
       break;
     }

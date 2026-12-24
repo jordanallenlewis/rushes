@@ -1165,7 +1165,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 @stage(
     "graphics",
     pins=["graphics"],
-    edits=["graphics", "overlays"],
+    edits=("graphics", "overlays", "redact?"),
     version=10,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),

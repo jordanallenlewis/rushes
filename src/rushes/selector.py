@@ -111,7 +111,7 @@ def apply(
     inputs = {
         "transcript": _digest([[s["id"], s["t0"], s["t1"], s.get("text", "")] for s in sents]),
         "policy": _digest({"selector": "earned-value", "density": density, **({"target_s": target} if target > 0 else {})}),
-        "edits": _digest(ctx.edits()),
+        "edits": _digest({k: v for k in ("cut", "keep", "keep_trims", "cold_open") if (v := ctx.edits().get(k))}),
         "salience": _digest(salience),
         "selector": VERSION,
     }

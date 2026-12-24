@@ -54,15 +54,17 @@ is made again when a device of the mesh comes or goes or a stage is far off its 
 ## Caching
 
 A stage's cache key is a hash of: its source code, the files listed in `inputs`, the profile values of the keys in
-`reads`, and the sections of the take's `edits.json` it declares (`@stage(edits=["captions"])`), so a changed caption
-re-runs no cut. A rush is hashed in full; a file a stage wrote is keyed by its producer's stage key, recorded in
+`reads`, and the sections of the take's `edits.json` it declares (`@stage(edits=("captions",))`;
+[edits.md](reference/edits.md) lists what each edit makes again), so a changed caption re-runs no cut. A rush is hashed
+in full; a file a stage wrote is keyed by its producer's stage key, recorded in
 `state.json` `files` (a file changed since, by hand, falls back to size + first/last MiB). The decisions in
 `pipeline.CONTENT_KEYED` (sentences, flags, plan, salience, edl) are keyed by their content instead: a step that ran
 again and decided the same re-runs nothing after it. A stage re-runs when its key
 changes or an output is missing. Changing `captions.max_chars` therefore re-runs captions, render, qa and the derived
 stages, but not transcription, cut or audio. `--force` ignores the cache; `--only`, `--from` and `--to` select stages.
 Ingest, analyze and transcribe also keep their results in the take (`<take>/_rushes/.stages/`), so another profile of
-the same take reuses them when their key is the same (see [caching](explanation/caching.md)).
+the same take reuses them when their key is the same (see [caching](explanation/caching.md)). Every other stage keeps its
+earlier results in the run folder (`<run>/.stages/`), so an undone edit gets them back and runs nothing.
 
 ## Determinism and models
 

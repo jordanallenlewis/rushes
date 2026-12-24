@@ -1194,7 +1194,11 @@ paths:
             schema:
               oneOf:
                 - type: object
-                  properties: {force: {type: boolean}, dry_run: {type: boolean}, profile: {type: string}}
+                  properties:
+                    force: {type: boolean}
+                    dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
+                    feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
+                    profile: {type: string}
                   additionalProperties: false
                 - type: object
                   description: Apply or undo one decision from the current co-pilot report without applying the pending feedback file.
@@ -1453,6 +1457,49 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/edits:
+    get:
+      tags: [serve]
+      summary: "The edit history (capability edits): {changes: [{op, say, by, at, state (on, undone, waiting), why, sections}] oldest first, versions: [{op, name, at, by, after}], undo, redo (what the next step acts on), total, written (false: a run still reads edits.json, it follows by itself), waiting (what the next run makes: {stages, pieces, seconds, kept, say}, or null)}"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "One step in the history, also while a run is working; it starts no run. {changed, say, ops, ask: [{op, say, why}], written, effect, edits (the new list)}. With `ask` nothing was changed: send the same step again with those ids in `agreed`"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {enum: [undo, redo, back, name, forget]}
+                op: {type: string, description: "the change or named version; without it undo and redo take the last one, back also takes `start`"}
+                name: {type: string, minLength: 1, maxLength: 80, description: "for `name`: what this state is called"}
+                agreed: {type: array, items: {type: string}, description: "later changes that may be undone with it"}
+                dry: {type: boolean, description: "only say what would happen"}
+                profile: {type: string}
+              additionalProperties: false
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/edits/compare:
+    get:
+      tags: [serve]
+      summary: "What is different between two places in the history: {differences: [{entry, say, was, now}]}"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: a, in: query, required: true, schema: {type: string}, description: "a named version, a change, or `start`"}
+        - {name: b, in: query, schema: {type: string}, description: "the same; without it the edits as they are now"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/keep:
     get:
       tags: [cli]

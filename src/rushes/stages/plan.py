@@ -167,7 +167,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 
 @stage(
     "plan",
-    edits=["chapters"],
+    edits=("chapters", "redact?"),
     version=2,
     reads=[
         "plan",

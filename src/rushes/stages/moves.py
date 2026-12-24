@@ -1047,7 +1047,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
 @stage(
     "moves",
     pins=["moves"],
-    edits=["moves"],
+    edits=("moves",),
     reads=[
         "moves",
         "screen",

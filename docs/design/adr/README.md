@@ -31,6 +31,7 @@ or rewrite one.
 | [0022](0022-desktop-app-tauri-engine-from-one-commit.md) | The desktop app is a Tauri shell around the engine's own studio, with the engine of the same commit | Proposed |
 | [0023](0023-agent-programs-and-vendor-terms.md) | Signed-in agent programs are the user's own choice; a key or a local model is the documented route | Accepted |
 | [0025](0025-windows-msi-with-its-own-windows.md) | On Windows one MSI, for one person, with windows of our own | Proposed |
+| [0026](0026-one-history-kept-results.md) | Every edit is a row of one log; stages key on the sections they read and keep their earlier results | Proposed |
 
 "Accepted" records what v0.1 already does. "Proposed" becomes "Accepted" when the maintainer approves
 [DESIGN.md](../DESIGN.md).
