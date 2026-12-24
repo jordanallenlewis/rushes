@@ -46,7 +46,16 @@ def test_ci_ignores_label_events():
     listed = {t.strip() for t in types.group(1).split(",")}
     assert listed == {"opened", "synchronize", "reopened"}, f"ci.yml pull_request types: {sorted(listed)}"
     assert re.search(r"^  workflow_call:", ci, re.M), "ci.yml: ci-full-label.yml calls it"
-    assert "github.event.action == 'labeled' && '-full-ci'" in ci, "ci.yml: a called full run needs its own group"
+    doc = yaml.safe_load(ci)
+    groups = {name: job.get("concurrency", {}).get("group", "") for name, job in doc["jobs"].items()}
+    # `test` always reports, so it may not hold up the run of the next push: it is in no group, and neither is the run
+    assert groups.pop("test") == "" and "'pull_request' && github.run_id" in doc["concurrency"]["group"]
+    assert len(set(groups.values())) == len(groups)
+    for name, group in groups.items():
+        assert "'pull_request' && github.ref || github.run_id" in group, name
+        assert "github.event.action == 'labeled' && '-full-ci'" in group, f"{name}: a called full run needs its own group"
+        matrix = doc["jobs"][name].get("strategy", {}).get("matrix", {})
+        assert all(f"matrix.{key}" in group for key in matrix if key != "include"), name
     label = (wf / "ci-full-label.yml").read_text()
     assert re.search(r"^    types: \[labeled\]$", label, re.M)
     assert "if: github.event.label.name == 'full-ci'" in label

@@ -32,14 +32,20 @@ on:
   workflow_dispatch:
   workflow_call:  # from ci-full-label.yml only, when a PR gets the label `full-ci`
 permissions: {}
+# A push to a pull request replaces its older run job by job (each job's own group below), not the run as a whole: `test`
+# has to report also when it is cancelled (a skipped required check counts as passing), and a new run in a group with the
+# old one waited until those jobs had got a runner, 13 minutes and more. Everywhere else the run is one group.
+# A called run carries the caller's event (pull_request, action `labeled`): its own groups, so it never cancels the PR's
+# own run, whose checks are the required ones; re-adding `full-ci` cancels the older full run.
 concurrency:
-  # A called run carries the caller's event (pull_request, action `labeled`): its own group, so it never cancels the
-  # PR's fast-tier run, whose checks are the required ones; re-adding `full-ci` cancels the older full run.
-  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}
+  cancel-in-progress: false
 jobs:
   lint:
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-lint-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -61,6 +67,9 @@ jobs:
     # `test` below aggregates them under the names the ruleset requires, `test (3.11)` and `test (3.13)`.
     name: shard (${{ matrix.python }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-shard-${{ matrix.python }}-${{ matrix.shard }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 60
     env:
@@ -165,6 +174,9 @@ jobs:
     # Not a required check yet; add an extra here with the tests that load it.
     name: lowest (${{ matrix.extra }})
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-lowest-${{ matrix.extra }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 20
     strategy:
@@ -202,6 +214,9 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     needs: shard
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-coverage-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -235,6 +250,9 @@ jobs:
 
   ui:
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-ui-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 30
     defaults: {run: {working-directory: ui}}
@@ -270,6 +288,9 @@ jobs:
     # over the whole history. gitleaks is its own release, checked against its digest: the gitleaks action needs an
     # answer from the GitHub API and a licence server before it scans.
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-secrets-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -294,6 +315,9 @@ jobs:
     # actionlint (syntax, expressions, shellcheck of run steps) and zizmor (workflow security: injection, credential
     # persistence, dangerous triggers, unpinned actions). Every third-party action is pinned by full commit SHA.
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-workflow-lint-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
+      cancel-in-progress: true
     permissions: {contents: read}
     timeout-minutes: 10
     steps:
