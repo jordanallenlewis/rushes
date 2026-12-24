@@ -1,0 +1,317 @@
+"""What a shared computer says about its firewall, with made-up firewalls: runs on every system, touches no real one."""
+
+from __future__ import annotations
+
+import socket
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from rushes import firewall as fw
+from rushes import worker  # loaded before a test pretends to be Windows
+
+HOST, PORT = "169.254.1.20", 8792
+EXE = r"C:\Apps\rushes\python\python.exe"
+BLOCK_TCP = "TCP Query User{11111111-2222-3333-4444-555555555555}" + EXE.lower()
+BLOCK_UDP = BLOCK_TCP.replace("TCP", "UDP", 1)
+HEAD = "v2.33|Action={}|Active=TRUE|Dir=In|"
+
+
+def allow(more: str = "", app: str = EXE) -> str:
+    return HEAD.format("Allow") + more + (f"App={app}|" if app else "") + "Name=a rule|"
+
+
+def block(more: str = "", app: str = EXE) -> str:
+    return HEAD.format("Block") + more + (f"App={app}|" if app else "") + "Name=a block|"
+
+
+def ask(rules: dict[str, str] | None = None, profile: str = "Private", **settings: int) -> fw.Answer:
+    return fw.windows(fw.WindowsState(rules or {}, {profile: settings}, (profile,)), HOST, PORT, EXE)
+
+
+NARROW = {
+    "Rushes-Sharing-TCP": allow("Protocol=6|Profile=Private|LPort=8792|RA4=LocalSubnet|RA6=LocalSubnet|"),
+    "Rushes-Sharing-UDP": allow("Protocol=17|Profile=Private|LPort=5353|RA4=LocalSubnet|RA6=LocalSubnet|"),
+}
+CANCELLED = {
+    BLOCK_TCP: block("Protocol=6|Profile=Private|", EXE.lower()),
+    BLOCK_UDP: block("Protocol=17|Profile=Private|", EXE.lower()),
+}
+
+
+def test_a_new_windows_computer_is_asked_before_anything_listens():
+    a = ask()
+    assert a.state == "ask" and a.stops and not a.remove
+    said = " ".join(a.steps)
+    assert "Press Continue" in said and "Choose Yes" in said and "Windows PowerShell" in said and "taskbar" in said
+
+
+def test_the_narrow_rule_lets_the_network_in():
+    a = ask(NARROW)
+    assert a.state == "open" and a.announce
+    assert not ask({k: v for k, v in NARROW.items() if "TCP" in k}).announce  # announcing would raise its own question
+
+
+def test_an_earlier_cancel_is_said_and_undone():
+    a = ask(CANCELLED | NARROW)  # a block wins over the rule that allows
+    assert a.state == "ask" and "earlier" in a.text and set(a.remove) == {BLOCK_TCP, BLOCK_UDP}
+
+
+def test_a_public_network_gets_the_steps_not_a_rule():
+    a = ask(NARROW, "Public")
+    assert a.state == "blocked" and any("Private network" in s for s in a.steps)
+    assert ask({"x": allow("Protocol=6|Profile=Public|")}, "Public").state == "open"  # allowed there by the person
+
+
+@pytest.mark.parametrize(
+    ("rules", "settings", "state"),
+    [
+        ({}, {"EnableFirewall": 0}, "open"),
+        ({}, {"DefaultInboundAction": 0}, "open"),
+        (NARROW, {"DoNotAllowExceptions": 1}, "blocked"),
+        ({}, {"AllowLocalPolicyMerge": 0}, "blocked"),
+        (NARROW | {"x": block("Protocol=6|")}, {}, "blocked"),  # someone's own block, not the question's
+        ({"x": allow("Protocol=6|LPort=8792|RA4=169.254.1.7|", "")}, {}, "check"),  # one computer only
+        (NARROW | {"x": block("RA4=0.0.0.0-169.254.1.6|RA4=169.254.1.8-255.255.255.255|")}, {}, "check"),
+        ({"x": allow("Protocol=6|RA4=169.254.0.0/255.255.0.0|")}, {}, "open"),
+        ({"x": allow("Protocol=6|LPort2_10=8000-9000|")}, {}, "open"),
+        # rules that are not about this program, port, network or address
+        ({"x": allow("AppPkgId=S-1-15-2|", "")}, {}, "ask"),
+        ({"x": allow("Svc=other|", "")}, {}, "ask"),
+        ({"x": allow("Protocol=6|LPort=80|")}, {}, "ask"),
+        ({"x": allow("Protocol=17|")}, {}, "ask"),
+        ({"x": allow("Protocol=6|Profile=Domain|")}, {}, "ask"),
+        ({"x": allow("LA4=198.51.100.1|", "")}, {}, "ask"),
+        ({"x": allow("Protocol=6|", r"C:\other\python.exe")}, {}, "ask"),
+        ({"x": allow("Protocol=6|").replace("Active=TRUE", "Active=FALSE")}, {}, "ask"),
+        ({"x": allow("Protocol=6|").replace("Dir=In", "Dir=Out")}, {}, "ask"),
+    ],
+)
+def test_what_a_windows_firewall_means(rules, settings, state):
+    assert ask(rules, **settings).state == state
+
+
+def test_the_windows_rule_is_narrow(monkeypatch):
+    monkeypatch.setattr(fw, "announces", lambda: True)
+    script = fw.allow_script(ask(), PORT, EXE)
+    assert '"' not in script  # it is one quoted argument
+    adds = [line for line in script.split("; ") if line.startswith("New-")]
+    assert len(adds) == 2
+    for line, port in zip(adds, ("TCP -LocalPort 8792", "UDP -LocalPort 5353"), strict=True):
+        assert port in line and f"-Program '{EXE}'" in line
+        assert "-Profile Private " in line and "-RemoteAddress LocalSubnet" in line and "'Rushes sharing'" in line
+    said = fw.scope(PORT)
+    assert "8792" in said and "5353" in said and "private network" in said and "Rushes sharing" in said
+    monkeypatch.setattr(fw, "announces", lambda: False)
+    assert "5353" not in fw.allow_script(ask(), PORT, EXE) + fw.scope(PORT)
+
+
+def test_only_the_blocks_of_the_question_are_removed():
+    other = BLOCK_TCP.replace("python.exe", "other.exe")
+    a = ask(CANCELLED | {other: block("Protocol=6|", r"C:\other.exe")})
+    script = fw.allow_script(a, PORT, EXE)
+    assert BLOCK_TCP in script and BLOCK_UDP in script and other not in script
+    assert ask({"x": block("Protocol=6|")}).remove == ()
+
+
+def test_a_path_cannot_leave_its_quotes():
+    odd = "C:\\it's \u2019; Remove-Item x\\python.exe"
+    assert fw._quoted(odd) == "'C:\\it''s \u2019\u2019; Remove-Item x\\python.exe'"
+    with pytest.raises(ValueError):
+        fw._quoted('C:\\a" -x')
+
+
+@pytest.fixture
+def windows_pc(monkeypatch):
+    """A made-up new Windows computer: ``rules`` change when its owner answers ``answers``."""
+    pc = SimpleNamespace(rules={}, answers=[], scripts=[])
+
+    def elevate(script: str) -> str:
+        pc.scripts.append(script)
+        said = pc.answers.pop(0)
+        if said == "done":
+            pc.rules = dict(NARROW) if "New-Net" in script else {}
+        return said
+
+    monkeypatch.setattr(fw.sys, "platform", "win32")
+    monkeypatch.setattr(fw, "program", lambda: EXE)
+    monkeypatch.setattr(fw, "read_windows", lambda host: fw.WindowsState(pc.rules, {}, ("Private",)))
+    monkeypatch.setattr(fw, "_values", lambda key: pc.rules)
+    monkeypatch.setattr(fw, "elevate", elevate)
+    return pc
+
+
+def test_no_then_yes(windows_pc):
+    windows_pc.rules, windows_pc.answers = dict(CANCELLED), ["cancelled", "failed", "done"]
+    a = fw.allow(HOST, PORT)
+    assert a.state == "ask" and "did not get your permission" in a.text and "Continue" in a.steps[0]
+    assert "could not add" in fw.allow(HOST, PORT).text
+    assert fw.allow(HOST, PORT).state == "open" and fw.permitted()
+    assert fw.allow(HOST, PORT).state == "open" and len(windows_pc.scripts) == 3  # allowed: Windows is not asked again
+    windows_pc.answers = ["cancelled", "done"]
+    assert fw.forget() is False
+    assert fw.forget() is True and "New-" not in windows_pc.scripts[-1]
+
+
+def test_a_firewall_that_cannot_be_read_does_not_stop_sharing(monkeypatch):
+    def broken(*a):  # noqa: ANN002, ANN202
+        raise OSError("no")
+
+    for name in ("read_windows", "macos", "linux"):
+        monkeypatch.setattr(fw, name, broken)
+    a = fw.check(HOST, PORT)
+    assert a.state == "check" and not a.stops and "Python" in a.text
+    assert fw.check("127.0.0.1", PORT).state == "open"
+
+
+def _commands(monkeypatch, answers: dict[str, str | int]) -> None:
+    def run(argv):  # noqa: ANN001, ANN202
+        got = next((v for k, v in answers.items() if any(k in a for a in argv)), None)
+        if got is None:
+            raise FileNotFoundError(argv[0])
+        return subprocess.CompletedProcess(argv, got if isinstance(got, int) else 0, got if isinstance(got, str) else "", "")
+
+    monkeypatch.setattr(fw, "_run", run)
+
+
+ON = "Firewall is enabled. (State = 1)"
+
+
+@pytest.mark.parametrize(
+    ("overall", "app", "state"),
+    [
+        ("Firewall is disabled. (State = 0)", "", "open"),
+        ("Firewall is enabled. (State = 2)", "", "blocked"),
+        (ON, "Incoming connection to the application is permitted", "open"),
+        (ON, "Incoming connection to the application is blocked", "blocked"),
+        (ON, "The application is not part of the firewall", "ask"),
+    ],
+)
+def test_macos(monkeypatch, overall, app, state):
+    _commands(monkeypatch, {"globalstate": overall, "blockall": "Block all DISABLED!", "getappblocked": app})
+    a = fw.macos("/opt/python/bin/python3.13")
+    assert a.state == state and "administrator" not in " ".join(a.steps)
+    if app and state != "open":
+        assert "python3.13" in a.text
+
+
+def test_macos_starts_after_the_explanation(monkeypatch):
+    monkeypatch.setattr(fw.sys, "platform", "darwin")
+    _commands(monkeypatch, {"globalstate": ON, "blockall": "", "getappblocked": "not part of the firewall"})
+    assert fw.check(HOST, PORT).stops
+    a = fw.allow(HOST, PORT)
+    assert not a.stops and "Choose Allow" in a.steps[0]
+
+
+def test_linux(monkeypatch, tmp_path):
+    monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
+    _commands(monkeypatch, {})
+    assert fw.linux(HOST, PORT).state == "open"
+    _commands(monkeypatch, {"--state": 0, "--query": 1})
+    a = fw.linux(HOST, PORT)
+    assert a.state == "check" and not a.stops and "password" in a.steps[0]
+    assert 'address="169.254.0.0/16"' in a.command and 'port="8792"' in a.command
+    _commands(monkeypatch, {"--state": 0, "--query-port": 0})
+    assert fw.linux(HOST, PORT).state == "open"
+    fw.UFW.write_text("# x\nENABLED=yes\n")
+    assert fw.linux("fd12::3", PORT).command == "sudo ufw allow proto tcp from fc00::/7 to any port 8792"
+
+
+def test_the_other_computer_says_where_to_look(monkeypatch):
+    from rushes import workers
+
+    monkeypatch.setattr(workers, "_checked", lambda url, studio=False: [url])
+
+    def fails(error):  # noqa: ANN001, ANN202
+        def connect(*a):  # noqa: ANN002, ANN202
+            raise error
+
+        monkeypatch.setattr(workers.lan, "peer_fingerprint", connect)
+        with pytest.raises(workers.PairError) as e:
+            workers.pair(HOST, "123456")
+        return str(e.value)
+
+    silent = fails(TimeoutError("timed out"))
+    assert "firewall" in silent and "Others may use this device" in silent and "same network" in silent
+    refused = fails(ConnectionRefusedError())
+    assert "not shared" in refused and "firewall" not in refused
+    monkeypatch.setattr(workers.sys, "platform", "darwin")
+    assert "Local Network" in fails(OSError(workers.errno.EHOSTUNREACH, "no route"))
+
+
+def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_path):
+    for module in ("starlette", "httpx", "cryptography", "spake2"):
+        pytest.importorskip(module)
+    from .test_serve_api import AUTH, make_client
+
+    started = []
+
+    def start(**kw):  # noqa: ANN003, ANN202
+        started.append(kw)
+        parts = SimpleNamespace(automatic=False, snapshot=lambda: None)
+        pairing = SimpleNamespace(current=lambda: None, on_pair=None, asks=list)
+        return SimpleNamespace(
+            worker=SimpleNamespace(preparation=parts),
+            pairing=pairing,
+            pairs=list,
+            jobs=lambda: 0,
+            url="https://x",
+            server=SimpleNamespace(server_address=(HOST, 8792)),
+            reached=False,
+            stop=lambda: None,
+        )
+
+    monkeypatch.setattr(worker.Sharing, "start", start)
+    client = make_client(tmp_path, share_host=HOST)
+    windows_pc = request.getfixturevalue("windows_pc")  # from here on: the imports above would look for real Windows parts
+
+    def post(status=200, client=client, **body):  # noqa: ANN001, ANN003, ANN202
+        r = client.post("/api/sharing", json=body, headers=AUTH)
+        assert r.status_code == status, r.text
+        return r.json()["data"]
+
+    windows_pc.answers = ["cancelled", "done", "done"]
+    s = post(on=True)
+    assert not s["on"] and s["firewall"]["state"] == "ask" and "Rushes sharing" in s["firewall"]["scope"]
+    assert not windows_pc.scripts and not started  # explained first: nothing asked, nothing listens
+    s = post(on=True, allow=True)
+    assert not s["on"] and "nothing was changed" in s["firewall"]["text"] and not started
+    s = post(on=True, allow=True)
+    assert s["on"] and s["firewall"]["state"] == "open" and s["firewall"]["reached"] is False
+    assert len(started) == 1 and started[0]["announce"] is True
+    s = post(on=False)
+    assert not s["on"] and s["firewall"]["permission"] and s["firewall"]["state"] is None
+    assert post(on=False, forget=True)["firewall"]["permission"] is False
+    for bad in ({"on": True, "forget": True}, {"on": False, "allow": True}, {"on": True, "allow": False}, {"allow": True}):
+        post(400, **bad)
+    away = make_client(tmp_path, share_host=HOST, client=("169.254.1.9", 50000))
+    post(403, away, on=True, allow=True)
+
+
+def test_another_computer_that_connects_is_the_proof(monkeypatch):
+    server = worker._SharedServer(("127.0.0.1", 0), None)
+    try:
+        for who, reached in (("127.0.0.1", False), ("169.254.1.30", True)):
+            with socket.socket() as s:
+                assert server.verify_request(s, (who, 1))
+            assert server.reached is reached
+    finally:
+        server.server_close()
+
+
+@pytest.mark.parametrize("person", [True, False])
+def test_the_terminal_explains_then_asks(windows_pc, monkeypatch, capsys, person):
+    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
+    monkeypatch.setattr(worker.sys, "stdin", SimpleNamespace(isatty=lambda: person))
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    windows_pc.answers = ["cancelled", "done"]
+    first = worker._terminal_firewall(HOST, PORT)
+    said = capsys.readouterr().out
+    assert "Windows PowerShell" in said
+    if not person:  # a service: nobody is there to answer, so nothing is asked and it shares as before
+        assert first is not None and not windows_pc.scripts
+        return
+    assert first is None and "nothing was changed" in said and "Rushes sharing" in said
+    again = worker._terminal_firewall(HOST, PORT)
+    assert again is not None and again.state == "open"

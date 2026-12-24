@@ -44,7 +44,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
     ("POST", "/api/workers/search", None),
+    ("GET", "/api/workers/{worker}/readiness", None),
+    ("POST", "/api/workers/{worker}/readiness", None),
+    ("POST", "/api/sharing/preparation", None),
     ("POST", "/api/workers/{worker}/name", None),
+    ("POST", "/api/workers/{worker}/both", None),
     ("POST", "/api/workers/{worker}/test", None),
     ("POST", "/api/workers/{worker}/device", None),
     ("POST", "/api/workers/{worker}/remove", None),
@@ -52,6 +56,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/sharing", None),
     ("POST", "/api/sharing/code", None),
     ("POST", "/api/sharing/pairs/{pair}/remove", None),
+    ("POST", "/api/sharing/pairs/{pair}/answer", None),
     ("GET", "/api/takes", None),
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
@@ -160,6 +165,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
+        "readiness": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"

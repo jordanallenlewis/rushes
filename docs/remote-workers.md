@@ -18,6 +18,15 @@ on a worker's processor sends the **whole source file**, including unused footag
 Other engines can also send whole files. The token and footage travel over **plain HTTP** unless a TLS proxy is in
 front of it. Use it only with your own machine on a trusted local network (see Security notes below).
 
+## Checking a paired computer
+
+A [paired computer](how-to/two-computers.md#check-for-missing-parts) exposes `GET /v1/readiness` and
+`POST /v1/prepare` over the pinned connection. The environment worker and its ordinary bearer token cannot
+install parts. The only request field is `ids`, a list of missing model identifiers. The receiving Rushes checks
+its own registry, reserves free space on the model disk and verifies file sizes and hashes before publishing files.
+A running worker job blocks preparation. A download blocks new worker jobs. Setup never changes the Python
+environment. Older workers can still answer health checks without supporting preparation.
+
 ## Set up the worker (GPU machine)
 
 1. Install the **same Rushes version** as the client, plus the GPU runtime. NVIDIA on Windows or Linux:

@@ -104,12 +104,14 @@ def _refuse(code: str, text: str, key: str = "", fix: str = "ask for a new expor
 
 # ------------------------------------------------------------------------------------------------ checks of text
 _URL = re.compile(r"://|\bwww\.|\bmailto:|\b(?:data|javascript):\S", re.I)
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+")
 _PATH = re.compile(r"(?:^|[\s\"'(=\[,:;])(?:~[\w-]*|\.{1,2})?/[\w.~-]|\b[A-Za-z]:[\\/]|\\")
 _ADDRESS = re.compile(
     r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])|\blocalhost\b|::|(?:\b[0-9a-f]{1,4}:){4,}|\b[a-z][\w-]*:\d{2,5}\b", re.I
 )
-_DOTTED = re.compile(r"(?<![\w.])(?:[\w-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)  # a web address or a file name
+# A web address or a file name. A part is digits and dashes, then its first letter, then anything: only one way to read
+# it, so a hostile text cannot make the search try every combination.
+_DOTTED = re.compile(r"(?<![\w.])(?:[\d-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)
 _COMMON_NAMES = frozenset({"root", "user", "admin", "home", "runner", "ubuntu", "debian", "localhost", "rushes", "computer"})
 
 

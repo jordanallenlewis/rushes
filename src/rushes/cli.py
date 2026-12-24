@@ -1207,9 +1207,60 @@ def _when(t: object) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
 
 
+def _pair_note(doc: dict[str, Any]) -> str:
+    """What a new pair can do, and what is in the way of the second direction."""
+    if not doc["both"]:
+        return (
+            "this device may use that one. That one runs an older Rushes: once it is updated, `rushes worker both` adds "
+            "the other direction"
+        )
+    if doc["reached"] is None:
+        return (
+            "this device may use that one. That one can use this device once it is shared: switch on Others may use this "
+            "device in the studio, or run `rushes worker share`"
+        )
+    if not doc["reached"]:
+        return (
+            "this device may use that one. That one gets no answer from this device yet, so not the other way round until "
+            "this device's firewall allows it: the studio says how, under Hardware, Others may use this device"
+        )
+    return "you may use each other"
+
+
+def _worker_both(args: argparse.Namespace) -> int:
+    """Offer a device this one uses to use this one too, and wait for its owner's answer."""
+    from . import lan, mesh, workers  # noqa: PLC0415
+
+    offer = workers.use_both_ways(args.id)
+    print(f"{offer['number']}: agree on the other device when it shows this number (Ctrl+C stops waiting)", file=sys.stderr)
+    until, state = time.monotonic() + lan.ASK_S, offer["state"]
+    while state == "waiting" and time.monotonic() < until:
+        time.sleep(2)
+        w = workers.find(args.id)
+        if w is None or w.get("link"):  # a studio running here asked first
+            state = "agreed" if w else "none"
+        elif w.get("offer"):
+            state = mesh.ask_again(mesh.Files.at(), w)
+        else:
+            state = "none"
+    if state != "agreed":
+        raise RushesError("usage", "the other owner did not agree", fix="the pair still works in one direction; ask again later")
+    _out(args, {"id": args.id, "both": True}, "you may use each other now")
+    return 0
+
+
 def cmd_worker(args: argparse.Namespace) -> int:
     from . import workers  # noqa: PLC0415
 
+    if args.worker_cmd in ("check", "prepare"):
+        from . import readiness  # noqa: PLC0415
+
+        try:
+            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json)
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="rushes worker check") from e
+        _out(args, {"computers": reports}, readiness.describe(reports))
+        return 0
     if args.worker_cmd == "share":
         from .worker import main as worker_main  # noqa: PLC0415
 
@@ -1222,30 +1273,41 @@ def cmd_worker(args: argparse.Namespace) -> int:
             lines = [discovery.describe(row) for row in result["workers"]]
             _out(args, result, "\n".join(lines) or result["note"])
         elif args.worker_cmd == "list":
+            workers.look_again()
             rows = workers.rows()
-            lines = [
-                f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{'  ' + r['why'] if r['why'] else ''}" for r in rows
-            ]
-            _out(args, {"workers": rows}, "\n".join(lines) or "no worker: rushes worker pair ADDRESS")
+            lines = []
+            for r in rows:
+                way = "" if r["source"] != "paired" else "  both ways" if r["both"] else "  one way"
+                asked = f"  asked: its screen shows {r['offer']}" if r["offer"] else f"  {r['said']}" if r["said"] else ""
+                why = f"  {r['why']}" if r["why"] else ""
+                lines.append(f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{why}{way}{asked}")
+            _out(args, {"workers": rows}, "\n".join(lines) or "no other device: rushes worker pair ADDRESS")
+        elif args.worker_cmd == "both":
+            return _worker_both(args)
         elif args.worker_cmd == "remove":
             if not workers.remove(args.id):
                 raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
             _out(args, {"removed": args.id}, f"removed {args.id}")
         elif args.worker_cmd == "pairs":
+            from . import mesh  # noqa: PLC0415
             from .worker import share_pairs  # noqa: PLC0415
 
-            pairing = share_pairs()
             if args.remove:
-                if not pairing.remove(args.remove):
+                if not mesh.end(mesh.Files.at(), pair=args.remove):
                     raise RushesError("usage", f"no pair {args.remove!r} on this computer", fix="rushes worker pairs lists them")
-                _out(args, {"removed": args.remove}, f"removed {args.remove}: that computer can no longer use this one")
+                _out(args, {"removed": args.remove}, f"removed {args.remove}: neither device can use the other now")
                 return 0
-            rows = pairing.pairs()
-            lines = [f"{p['id']}  {p['name'] or '-'}  added {_when(p['added'])}  last used {_when(p['used'])}" for p in rows]
+            rows = share_pairs().pairs()
+            lines = [
+                f"{p['id']}  {p['name'] or '-'}  added {_when(p['added'])}  last used {_when(p['used'])}"
+                f"  {'both ways' if p['both'] else 'one way'}"
+                for p in rows
+            ]
             _out(args, {"pairs": rows}, "\n".join(lines) or "no computer is paired with this one")
         else:
             entry = workers.pair(args.address, args.code)
-            _out(args, {"id": entry["id"], "address": entry["url"]}, f"paired with {entry['url']} ({entry['id']})")
+            doc = {"id": entry["id"], "address": entry["url"], "both": bool(entry.get("link")), "reached": entry.get("reached")}
+            _out(args, doc, f"paired with {entry['url']} ({entry['id']}): {_pair_note(doc)}")
     except workers.PairError as e:
         raise RushesError("usage", str(e), fix="check the address, and that sharing is on there") from e
     return 0
@@ -2863,24 +2925,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_telemetry)
 
     p = sub.add_parser(
-        "worker", help="use other computers on your network: share this one and list its pairs; pair, list, remove"
+        "worker",
+        help="your device mesh: share this device, pair it with others on your network, list, check, prepare, remove",
     )
     wsub = p.add_subparsers(dest="worker_cmd", required=True)
-    w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
+    w = wsub.add_parser("share", help="let paired devices use this device's GPU and processor (off: Ctrl+C)")
     w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
     w.add_argument("--port", type=int, default=8792)
-    w = wsub.add_parser("search", help="find computers sharing Rushes on this network")
+    w = wsub.add_parser("search", help="find devices sharing Rushes on this network")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code shown on its screen")
+    w = wsub.add_parser("pair", help="pair with a device using the code on its screen: each may then use the other")
     w.add_argument("address", help="the address it shows, or its name such as gpu-box.local")
     w.add_argument("--code", required=True, help="the code it shows (Show a code there, or rushes worker share)")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("pairs", help="the computers paired with this one, which may use it while it is shared")
-    w.add_argument("--remove", metavar="ID", help="remove this pair: that computer can no longer use this one")
+    w = wsub.add_parser("pairs", help="the devices paired with this one, which may use it while it is shared")
+    w.add_argument("--remove", metavar="ID", help="remove this pair on both devices")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("list", help="the workers this computer may use, asked now")
+    w = wsub.add_parser("both", help="let a device you paired in one direction use this one too; its owner agrees there")
+    w.add_argument("id", help="its id (rushes worker list)")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("remove", help="forget a paired worker here and there")
+    w = wsub.add_parser("list", help="the devices this one may use, asked now")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("check", help="check this device and the paired ones for missing parts")
+    w.add_argument("id", nargs="?", help="local or a paired computer id")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("prepare", help="review and request missing models")
+    w.add_argument("id", help="local or a paired computer id")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("remove", help="end the pair with a device, here and there")
     w.add_argument("id", help="its id (rushes worker list)")
     w.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_worker)

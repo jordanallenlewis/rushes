@@ -18,6 +18,7 @@ SIGN_FACTOR, SAME_WORDS_FACTOR = 0.5, 0.3  # what large words, and the headline'
 ANOTHER_PORTRAIT = 0.85  # after the first portrait, for a middling one: something else goes before an about equal picture
 STRONG_PORTRAIT = 0.8  # needs no such handicap
 MAX_READS = 16
+SAME_LIGHT = 14  # mean difference (0 to 255) of two small previews: below it, nearly the same picture
 
 
 def phash(image: Image.Image) -> int:
@@ -175,9 +176,12 @@ def crispness(rgb: np.ndarray, core: np.ndarray) -> float:
     return float((levels[0] / max(levels[1], 1e-6)) ** 0.5)
 
 
-def lighting(gray: np.ndarray, where: np.ndarray) -> float:
+def lighting(gray: np.ndarray, where: np.ndarray, screen: bool = False) -> float:
     """0 to 1: how well the subject (``where``, summing to 1) is lit. Dark surroundings are no fault, and white is one only
-    when the whole picture is bright (washed out): with darker surroundings it is a light, a flame, the sun or its glint."""
+    when the whole picture is bright (washed out): with darker surroundings it is a light, a flame, the sun or its glint.
+    On a recorded ``screen`` white is a page, never too much light."""
+    if screen:
+        return 1.0 - 0.5 * float(np.clip((40 - float(gray.max() - gray.min())) / 40, 0, 1))
     washed_out = float(np.clip((float(np.median(gray)) - 100) / 80, 0, 1))
     lost = float((gray > 245).mean()) * washed_out + float((where * (gray < 12)).sum())
     light = min(1.0, float((gray * where).sum()) / 120) * (1 - max(0.0, float(gray.mean()) - 120) / 120)
@@ -192,12 +196,14 @@ def picture(
     looks: dict | None = None,
     height_share: float = 0.47,
     keep_clear: list[list[float]] | None = None,
+    screen: bool = False,
 ) -> tuple[dict, np.ndarray]:
     """Score what a viewer sees of a cover, with or without people, on one scale: a clear subject beside the words, in
     focus, lit, in colour. ``position`` is the headline's place; ``auto`` takes the one that hides least of the subject
     (``wide``: left and right too), ``side`` the better of left and right. ``faces``: ``box`` in pixels and ``yaw``.
     ``height_share``: how far from the top or bottom edge the headline and its shade reach.
-    ``keep_clear``: boxes that may be a face (a visor, a mask, an animal): no portrait, but the words stay off them."""
+    ``keep_clear``: boxes that may be a face (a visor, a mask, an animal): no portrait, but the words stay off them.
+    ``screen``: a recorded screen. ``scene`` in the result is the total without what a good portrait adds."""
     height, width = rgb.shape[:2]
     image = Image.fromarray(rgb)
     small = np.asarray(image.resize((160, 90)), np.uint8)
@@ -263,7 +269,7 @@ def picture(
         view["focus"] = max(view["focus"], portrait * share)
         clarity = max(clarity, min(1.0, 0.5 + portrait) * share)
         crisp = max(crisp, min(1.0, 0.3 + portrait) * share)
-    exposure = lighting(gray, where)
+    exposure = lighting(gray, where, screen)
     # people draw the eye: a strong portrait beats a good view, a large face that is soft, dark or turned away loses to it
     people_factor = 1 + share * (1.2 * portrait - 0.5)
     if guard.any() and not people:  # perhaps a face, and the words leave it free
@@ -281,13 +287,17 @@ def picture(
         portrait=round(portrait * share, 4) if people else None,
         **view,
         total=total,
+        scene=total / max(1.0, people_factor),
     )
     return metrics, np.asarray(image.resize((24, 14)), np.float32)
 
 
-def words_in_picture(read: list[tuple[str, float, float]] | None, size: tuple[int, int], headline: list[str]) -> float:
+def words_in_picture(
+    read: list[tuple[str, float, float]] | None, size: tuple[int, int], headline: list[str], screen: bool = False
+) -> float:
     """What large readable words (a banner, a sign, a slide) leave of a picture's score: they compete with the headline,
-    most of all when they say the same. ``read``: (text, confidence, share of the picture) per line."""
+    most of all when they say the same. ``read``: (text, confidence, share of the picture) per line.
+    On a recorded ``screen`` large words are the subject: only the headline's own count against it."""
     width, height = size
     ours = {re.sub(r"\W", "", word).upper() for word in headline}
     keep = 1.0
@@ -296,11 +306,23 @@ def words_in_picture(read: list[tuple[str, float, float]] | None, size: tuple[in
         if confidence < 0.6 or len(letters) < 3:
             continue
         tall = (share * width * height / (0.6 * len(letters))) ** 0.5 / height  # a letter is about 0.6 as wide as its line
-        if tall >= LARGE_LETTERS:
+        if tall >= LARGE_LETTERS and not screen:
             keep = min(keep, SIGN_FACTOR)
         if tall >= LARGE_LETTERS / 2 and any(len(word) >= 3 and word in letters for word in ours):
             keep = min(keep, SAME_WORDS_FACTOR)
     return keep
+
+
+def views_hash(rgb: np.ndarray) -> tuple[int, int]:
+    """Horizontal differences alone miss changes along the vertical axis (e.g. a moved horizon)."""
+    image = Image.fromarray(rgb.astype(np.uint8))
+    return phash(image), phash(image.transpose(Image.Transpose.TRANSPOSE))
+
+
+def alike(one: np.ndarray, other: np.ndarray, minimum: int) -> bool:
+    """Whether two small previews are nearly the same picture."""
+    pairs = zip(views_hash(one), views_hash(other), strict=True)
+    return max((a ^ b).bit_count() for a, b in pairs) < minimum or float(np.mean(np.abs(one - other))) < SAME_LIGHT
 
 
 def distinct(
@@ -309,11 +331,13 @@ def distinct(
     n: int,
     minimum: int,
     reread: Callable[[dict], float] | None = None,
+    unusable: list[dict] | None = None,
 ) -> list[dict]:
     """The best pictures first: new views from different shots, then a second view within a shot. After a first portrait
     a view of something else goes before an equal second one. A dissolve, a (nearly) blank or washed-out picture and a
     blurred one are never used, so the list can be shorter than ``n`` or empty. ``reread(row)`` gives the factor for the
-    words in a picture; it is slow, so only the pictures about to be chosen are read, at most ``MAX_READS``."""
+    words in a picture; it is slow, so only the pictures about to be chosen are read, at most ``MAX_READS``.
+    ``unusable`` receives the best row of each shot that has no usable picture, best first."""
     # During a dissolve the middle picture closely approximates a blend of two different views.
     for left, row, right in zip(rows, rows[1:], rows[2:], strict=False):
         if left["shot"] == right["shot"] and right["t"] - left["t"] <= 2:
@@ -325,11 +349,11 @@ def distinct(
                 row["total"] *= 0.1
     usable = [row for row in rows if not row.get("transition") and row["total"] >= MIN_TOTAL]
     usable = [row for row in usable if row.get("motion_clarity", 1.0) >= MIN_CLARITY]
-    # Horizontal differences alone miss changes along the vertical axis (e.g. a moved horizon).
-    hashes = {}
-    for t, rgb in previews.items():
-        image = Image.fromarray(rgb.astype(np.uint8))
-        hashes[t] = (phash(image), phash(image.transpose(Image.Transpose.TRANSPOSE)))
+    if unusable is not None:
+        lost = {row["shot"] for row in rows} - {row["shot"] for row in usable}
+        by_shot = [max((row for row in rows if row["shot"] == shot), key=lambda row: row["total"]) for shot in lost]
+        unusable += sorted(by_shot, key=lambda row: (-row["total"], row["t"]))
+    hashes = {t: views_hash(rgb) for t, rgb in previews.items()}
 
     def is_portrait(row: dict) -> bool:
         return (row.get("portrait") or 0) >= 0.3
@@ -347,7 +371,7 @@ def distinct(
             same_shot = first and any(old["shot"] == row["shot"] for old in selected)
             if same_shot or any(
                 max((a ^ b).bit_count() for a, b in zip(hashes[row["t"]], hashes[old["t"]], strict=True)) < minimum
-                or np.mean(np.abs(previews[row["t"]] - previews[old["t"]])) < 14
+                or np.mean(np.abs(previews[row["t"]] - previews[old["t"]])) < SAME_LIGHT
                 for old in selected
             ):
                 pool.remove(row)
@@ -355,7 +379,9 @@ def distinct(
             if reread is not None and "words_factor" not in row and reads < MAX_READS:
                 reads += 1
                 row["words_factor"] = reread(row)
-                row["total"] *= row["words_factor"]
+                for key in ("total", "strength", "scene"):
+                    if key in row:
+                        row[key] *= row["words_factor"]
                 if row["words_factor"] < 1:
                     continue  # it may no longer be the best
             pool.remove(row)
