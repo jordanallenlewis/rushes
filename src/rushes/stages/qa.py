@@ -4468,6 +4468,10 @@ def _needs(profile: object) -> list[str]:
     fixed += ["work/sfx.json", "work/mix.wav", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
+    from ..storyboard.check import OWNERS  # noqa: PLC0415
+
+    # only the steps before this check say here what they made of the storyboard: the title and the thumbnail come after it
+    fixed += [f"work/followed/{owner}.json" for owner in OWNERS]
     fixed += ["work/words.json", "work/trims.json", "work/sentences.json"]  # disfluency veto positions; caption cue sentences
     return [
         *fixed,
@@ -4479,7 +4483,6 @@ def _needs(profile: object) -> list[str]:
         "work/camoverlay/**",
         "storyboard.json",
         "work/pins/*.json",
-        "work/followed/*.json",
     ]
 
 
@@ -4608,9 +4611,13 @@ def _inputs(ctx: Ctx) -> list[Path]:
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
     if (ctx.outdir / "storyboard.json").is_file():  # an approved storyboard, what was made of it and the files it shows
+        from ..storyboard.check import OWNERS  # noqa: PLC0415
         from .broll import board_files  # noqa: PLC0415
 
-        present += [ctx.outdir / "storyboard.json", *sorted(ctx.w("followed").glob("*.json"))]
+        present += [
+            ctx.outdir / "storyboard.json",
+            *(f for o in sorted(OWNERS) if (f := ctx.w("followed") / f"{o}.json").is_file()),
+        ]
         present += [p for p in board_files(ctx).values() if p is not None]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
