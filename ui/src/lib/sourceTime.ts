@@ -36,6 +36,20 @@ const REASONS: [string, string[]][] = [
 ];
 const RANK = [...REASONS.map(([r]) => r), 'cut', 'pause'];
 const plain = (flag: string) => REASONS.find(([, fs]) => fs.includes(flag))?.[0] ?? 'cut';
+const WHY: Record<string, string> = {
+  'you cut it': 'You left this out.',
+  retake: 'Left out because you said it again in another take.',
+  'false start': 'Left out as a false start.',
+  aside: 'Left out as an aside that is not meant for the video.',
+  tangent: 'Left out because it leads away from the topic.',
+  filler: 'Left out as a filler or a repeat.',
+  'for length': 'Left out to keep the video short.',
+  storyboard: 'Left out because the storyboard does not use it.',
+  'too quiet': 'Left out because it is too quiet to be meant for the video.',
+  pause: 'A pause with nothing said, closed to keep the pace.',
+};
+/** Why a gone block is out, as a sentence. */
+export const whyOut = (reason: string | null): string => WHY[reason ?? ''] ?? 'Left out by the cut.';
 const quote = (s: string) => (s.length > 40 ? `${s.slice(0, 39)}…` : s);
 
 /** The layout, or null when it cannot be drawn on one line: no pieces, several recordings, or pieces out of take
