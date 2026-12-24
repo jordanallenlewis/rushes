@@ -1,0 +1,40 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "One person talking to the camera: steady pace, large amber captions, slow camera drift, music only at the start and the end"
+extends = "builtin:talking-head"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "ca61950159643df40c82d1bf9d2e207225f72925dec132666adffc572d6fcd99"
+
+[brand_values]
+accent_color = "#FFC83D"
+
+[captions]
+max_chars = 18
+outline = 0.06
+position = 0.88
+
+[cut]
+max_pause = 0.8
+min_piece = 1.0
+post_roll = 0.35
+pre_roll = 0.25
+
+[picture]
+eq = "contrast=1.04:saturation=1.06"
+
+[screen]
+reframe = "off"
+
+[sound]
+bookend_max_s = 12.0
+music_mood = "warm"
+music_where = "bookends"
+
+[thumbnails]
+style = "poster"

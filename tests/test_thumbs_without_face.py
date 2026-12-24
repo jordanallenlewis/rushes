@@ -3,10 +3,12 @@
 import json
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
+from PIL import Image
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import thumbnails as stage_module
@@ -337,3 +339,59 @@ def test_a_portrait_from_far_outside_the_edit_needs_the_same_place(tmp_path, mon
     assert first(place, portrait, 300.0), "the same place"
     assert not first(place, elsewhere, 300.0), "another place, far away"
     assert first(place, elsewhere, 20.0), "within half a minute it belongs to the scene"
+
+
+def _say(ctx, meta):
+    ctx.o("meta.json").parent.mkdir(parents=True, exist_ok=True)
+    ctx.o("meta.json").write_text(json.dumps(meta))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["poster", "band", "face", "auto"])
+@pytest.mark.parametrize("face", [False, True])
+def test_a_video_without_a_title_gets_a_cover_without_words(ctx_factory, tmp_path, style, face):
+    """Nobody speaks and nobody gave a title: the package stage says "Untitled video", which is no headline."""
+    from rushes.phrases import NEUTRAL_TITLE
+    from rushes.pipeline import load_stages, run_stage
+
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=face, **{"thumbnails.style": style})
+    write_artifact(ctx.w("words.json"), "words", [])
+    _say(ctx, {"snippet": {"title": NEUTRAL_TITLE}})
+    assert run_stage(ctx, load_stages()["thumbnails"])
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert cards
+    for card in cards:
+        assert card["text"] == "" and json.loads(Path(card["brief"]).read_text())["text"]["words"] == []
+        assert any("package.title" in why for why in card["needs_a_look_reasons"])
+        assert not any("cover the face" in why for why in card["needs_a_look_reasons"])
+        assert Image.open(card["file"]).size == (1280, 720)
+
+
+@ffmpeg_only
+def test_a_cover_without_a_title_still_carries_the_words_of_a_card_or_the_person(ctx_factory, tmp_path):
+    from rushes.phrases import NEUTRAL_TITLE
+    from rushes.pipeline import load_stages, run_stage
+
+    for n, (over, want) in enumerate(
+        [
+            ({"thumbnails.poster.text": "OVER *THE* EDGE"}, "OVER THE EDGE"),
+            ({"package.title": "Down the north face"}, "NORTH FACE"),
+        ]
+    ):
+        ctx = _stage_ctx(ctx_factory, tmp_path / str(n), face=False, **{"thumbnails.style": "poster"}, **over)
+        title = over.get("package.title", NEUTRAL_TITLE)
+        _say(ctx, {"snippet": {"title": title}})
+        assert run_stage(ctx, load_stages()["thumbnails"])
+        assert all(want in c["text"] for c in read_artifact(ctx.o("thumbnails.json"), "thumbnails"))
+
+
+def test_only_a_video_without_a_title_makes_its_covers_again(ctx_factory):
+    from rushes.phrases import NEUTRAL_TITLE
+    from rushes.stages import thumbnails as stage
+
+    ctx = ctx_factory(**{"thumbnails.style": "poster", "thumbnails.count": 3})
+    values = {"thumbnails.style": "poster"}
+    _say(ctx, {"snippet": {"title": "Down the north face"}})
+    assert stage._key_values(ctx, values) == values  # noqa: SLF001
+    _say(ctx, {"snippet": {"title": NEUTRAL_TITLE}})
+    assert stage._key_values(ctx, values) != values  # noqa: SLF001

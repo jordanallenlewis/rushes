@@ -6,7 +6,7 @@ The soundscape is three layers under the finished voice. Each layer is a reviewa
 licence on record.
 
 With a readable, empty `work/words.json` and no words in the edit, both `simple` and `voice` mix requested beds.
-Music stays `sound.music_gap_db` below the source bus and ambience stays at `sound.ambience_db`. Neither ducks
+Music sits `sound.music_gap_db` below the loudness target, before the master gain, and ambience stays at `sound.ambience_db`. Neither ducks
 under wind or trail noise. Fades, beat alignment and the dip before a peak still apply when configured.
 With speech, use `audio.chain = "voice"` for soundscape beds. The simple chain reports skipped beds in QA notices.
 
@@ -226,7 +226,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 |---|---|---|
 | `sound.library` | `""` | Your folder of licensed music, ambience and SFX (not settable by agents: a path). |
 | `sound.music` | `"none"` | `auto`, `none` or a track id. |
-| `sound.music_mood` | `"auto"` | auto (upbeat intro, calm main section, warm outro), calm, warm, upbeat, focus. |
+| `sound.music_mood` | `"auto"` | auto (upbeat intro, calm main section, warm outro), calm, warm, upbeat, focus. A mood you name also sets the tempo it looks for: focus up to 64 bpm, calm 64-85, warm 85-100, upbeat from 100. |
 | `sound.music_sections` | `true` | Allow the intro and outro their own track. |
 | `sound.music_where` | `"all"` | `all` = music under the whole video; `bookends` = under the intro and outro only. |
 | `sound.bookend_max_s` | `20.0` | With bookends, the longest the intro and the outro may be (s, 8-60). |
