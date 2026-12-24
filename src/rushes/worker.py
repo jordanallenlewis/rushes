@@ -2,14 +2,13 @@
 
     python -m rushes.worker serve --token-file TOKEN [--host 127.0.0.1] [--port 8792] [--root DIR]
                                   [--engines matte/birefnet,...] [--allow-ip 192.168.1.10] [--busy-cmd CMD]
-                                  [--idle-exit 600] [--max-blob-gb 20] [--max-inflight 2]
+                                  [--idle-exit 600] [--max-blob-gb GB] [--max-inflight 2]
                                   [--keep-warm last|none] [--warm-headroom-gb 0.5]
 
 The client side and the wire protocol are in `rushes.engines.remote`. The worker runs Rushes' own in-process engines
 (the same code and version as the client, checked per request), with two bounded requests in flight, each in a folder under
-``--root``; it never runs plugins. Inputs arrive as sha256-named blobs (kept up to ``--max-blob-gb``, oldest evicted
-first; fewer where the disk is short, ``KEEP_FREE``), results are fetched by the client and the job folder deleted (or
-removed after an hour).
+``--root``; it never runs plugins. Inputs arrive as sha256-named blobs, copies that go by age and with the free disk
+space (`rushes.copies`); results are fetched by the client and the job folder deleted (or removed after an hour).
 
 Safety: every request except ``/v1/ping`` needs the bearer token (compared in constant time); bind to a LAN address,
 and allow only the client with ``--allow-ip`` and the host firewall. Request and result types are imported only from
@@ -30,7 +29,7 @@ does that work itself, at once.
 Invariants:
 - A device's own edit comes first, and a refused device does not wait. Test: tests/test_mesh_work.py::test_the_own_edit_comes_first_and_nobody_waits
 - Work that came from another device is never sent on. Test: tests/test_mesh_work.py::test_work_from_another_device_is_never_sent_on
-- Kept uploads never fill the owner's disk. Test: tests/test_remote.py::test_kept_uploads_leave_room_on_the_disk
+- Kept uploads never fill the owner's disk; which go and when: `rushes.copies`. Test: tests/test_remote.py::test_kept_uploads_leave_room_on_the_disk
 - A second start fails and touches nothing. Test: tests/test_lan_sharing.py::test_a_second_start_fails_and_touches_nothing
 - A silent caller is cut; a paired upload is not. Test: tests/test_lan_sharing.py::test_a_silent_caller_is_cut_but_a_paired_upload_is_not
 - Removing a pair or switching sharing off ends its work. Test: tests/test_lan_sharing.py::test_removing_a_pair_or_switching_sharing_off_ends_its_work
@@ -65,9 +64,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, discovery, firewall, lan, mesh
+from . import __version__, copies, discovery, firewall, lan, mesh
+from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
+    MISSING_INPUT,
     PROTOCOL,
     PROTOCOL_MINOR,
     SERVING,
@@ -100,7 +101,6 @@ OWN_EDIT_S = 30.0  # a device refused for that asks again after this long
 # A shared computer (`Sharing`) answers on the local network, in the studio's own process: a caller that has not shown a
 # token gets `UNAUTHENTICATED_S` seconds per request (the TLS handshake included), and connections are capped in total
 # and per address. Once a request carries a pair's token it has no time limit, so a long upload or run is never cut.
-KEEP_FREE = 10_000_000_000  # bytes of the disk that uploads leave free (5% of a disk under 200 GB)
 UNAUTHENTICATED_S = 15.0
 MAX_CONNECTIONS = 64
 MAX_CONNECTIONS_PER_ADDRESS = 16
@@ -750,6 +750,13 @@ def _busy(reason: str) -> EngineError:
     return e
 
 
+def _missing() -> EngineError:
+    """The request names a copy that is not here (any more)."""
+    e = EngineError("bad_input", MISSING_INPUT)
+    e.missing_input = True  # type: ignore[attr-defined] - sent as a field of its own (`_stream_run`)
+    return e
+
+
 class keep_awake:  # noqa: N801 - used as a context manager
     """Hold a Windows "system required" power request while a job runs, so the machine cannot sleep mid-job.
 
@@ -777,11 +784,6 @@ class keep_awake:  # noqa: N801 - used as a context manager
             _log(f"SetThreadExecutionState failed: {e}")
 
 
-def disk_room(path: Path) -> tuple[int, int]:
-    disk = shutil.disk_usage(path)
-    return disk.free, min(KEEP_FREE, disk.total // 20)
-
-
 class Worker:
     """The worker's state; `make_server` puts it behind HTTP. ``engines``: ids to offer (None = every in-process engine
     of Rushes' core ports)."""
@@ -794,7 +796,7 @@ class Worker:
         engines: Sequence[str] | None = None,
         busy_check: Callable[[], str] | None = None,
         idle_exit_s: float = 0.0,
-        max_blob_gb: float = 20.0,
+        max_blob_gb: float | None = None,
         type_prefixes: tuple[str, ...] = ("rushes.",),
         allow_ips: Sequence[str] = (),
         job_ttl_s: float = 3600.0,
@@ -812,16 +814,14 @@ class Worker:
             raise ValueError("the worker token must be at least 16 characters")
         self.token = token
         self.root = Path(root)
-        self.blobs = self.root / "blobs"
-        self.jobs = self.root / "jobs"
+        # None: a share of the free disk, at most 20 GB (`copies.Store.limit`)
+        self.store = copies.Store(self.root, None if max_blob_gb is None else int(max_blob_gb * 1e9), self._running)
+        self.blobs, self.jobs = self.store.blobs, self.store.jobs
         for d in (self.blobs, self.jobs):
             d.mkdir(parents=True, exist_ok=True)
-        if clean:  # a shared computer cleans only once it holds the folder and its port (`Sharing.start`)
-            self.clean()
         self.engine_ids = list(engines) if engines is not None else None
         self.busy_check = busy_check or (lambda: "")
         self.idle_exit_s = idle_exit_s
-        self.max_blob_bytes = int(max_blob_gb * 1e9)
         self.type_prefixes = type_prefixes
         self.allow_ips = set(allow_ips)
         self.pairing = pairing  # a shared computer (`rushes.lan.Pairing`): its pairs' tokens are accepted too
@@ -862,17 +862,27 @@ class Worker:
         self.stats = {"runs": 0, "chunks": 0}
         self._probe_lock = threading.Lock()
         self._probed: tuple[float, dict] | None = None
+        self.tidier = copies.Tidier(lambda: self.store, _log)
+        if clean:  # a shared computer cleans only once it holds the folder and its port (`Sharing.start`)
+            self.clean()
+        self.tidier.start()
         threading.Thread(target=self._watch_leases, daemon=True, name="rushes-worker-leases").start()
         threading.Thread(target=self._reap_warm_children, daemon=True, name="rushes-worker-child-reaper").start()
         atexit.register(self.close)
 
     def clean(self) -> None:
-        """Remove the jobs and partial uploads of an earlier run in ``root`` (never collected now)."""
+        """Remove the jobs and partial uploads of an earlier run in ``root`` (never collected now), and old copies."""
         for old in self.jobs.iterdir():
             with contextlib.suppress(OSError):
                 _rmtree(old)
         for part in self.blobs.glob("*.part"):
-            part.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):  # another program holds it open: it goes later, as an abandoned upload
+                part.unlink(missing_ok=True)
+        self.tidier.once()
+
+    def _running(self) -> set[str]:
+        with self.active_lock:
+            return set(self.active)
 
     def cancel_pair(self, pair_id: str | None, reason: str) -> int:
         """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
@@ -997,7 +1007,7 @@ class Worker:
     def put_chunk(self, sha: str, offset: int, data: bytes, final: bool) -> int:
         with self.blob_lock:
             done = self.blob(sha)
-            if done.exists():
+            if self.store.promise(sha):
                 return done.stat().st_size
             part = self.blobs / f"{sha}.part"
             have = part.stat().st_size if part.exists() else 0
@@ -1016,82 +1026,53 @@ class Worker:
             if h.hexdigest() != sha:
                 part.unlink(missing_ok=True)
                 raise EngineError("bad_input", "uploaded file does not match its sha256")
-            os.replace(part, done)
-            self._evict(keep=sha)
-            return done.stat().st_size
-
-    def _disk(self) -> tuple[int, int]:
-        """Free bytes on the work folder's disk, and how many of them stay free for its owner and the job's own files."""
-        return disk_room(self.blobs)
-
-    def _limit(self) -> int:
-        """The bytes uploads may take now: ``max_blob_gb``, or less where the disk is short."""
-        free, keep = self._disk()
-        used = sum(p.stat().st_size for p in self.blobs.iterdir() if p.is_file())
-        return min(self.max_blob_bytes, max(0, used + free - keep))
+            with self.store.held():
+                os.replace(part, done)
+                self.store.promise(sha)
+                self.store.make_room(self.store.limit())
+                return done.stat().st_size
 
     def _job_room(self) -> None:
         """Before a job writes its frames: drop kept uploads where the disk is short, and refuse a job it cannot hold."""
-        with self.blob_lock:
-            self._evict(keep="")
-            free, keep = self._disk()
+        with self.store.held():
+            self.store.make_room(self.store.limit())
+            free, keep = disk_room(self.blobs)
         if free < keep // 5:
             raise EngineError("unavailable", f"the disk of this computer is almost full ({free / 1e9:.1f} GB free)")
 
     def _room(self, sha: str, size: int, part: Path) -> None:
-        """Make room for ``sha`` growing to ``size`` bytes: completed and partial uploads together stay within
-        ``_limit`` (older completed blobs are evicted first); otherwise the upload is refused."""
-        cap = self.max_blob_bytes
+        """Make room for ``sha`` growing to ``size`` bytes: complete and partial copies together stay within the store's
+        limit (the ones unused longest go first); otherwise the upload is refused."""
+        cap = copies.MAX_BYTES if self.store.max_bytes is None else self.store.max_bytes
         if size > cap:
             part.unlink(missing_ok=True)
             raise EngineError("bad_input", f"file is larger than the worker's blob store (max_blob_gb = {cap / 1e9:g})")
-
-        def used() -> int:
-            return sum(p.stat().st_size for p in self.blobs.iterdir() if p != part and p.is_file())
-
-        limit = self._limit()
-        if used() + size <= limit:
-            return
-        have = part.stat().st_size if part.exists() else 0
-        self._evict(keep=sha, budget=limit - (size - have))  # its counted total includes this part's ``have`` bytes
-        if used() + size > limit:
-            if limit < cap:
-                raise EngineError(
-                    "unavailable", f"the disk of this computer is almost full ({self._disk()[0] / 1e9:.1f} GB free)"
-                )
-            raise EngineError(
-                "unavailable", f"worker blob store full: other uploads in progress use it (max_blob_gb = {cap / 1e9:g})"
-            )
-
-    def _evict(self, keep: str, budget: int | None = None) -> None:
-        files = sorted((p for p in self.blobs.iterdir() if SHA_RE.match(p.name)), key=lambda p: p.stat().st_mtime)
-        parts = sum(p.stat().st_size for p in self.blobs.iterdir() if p.name.endswith(".part") and p.is_file())
-        total = sum(p.stat().st_size for p in files) + parts  # partial uploads count, and are not evicted here
-        limit = self._limit() if budget is None else budget
-        for p in files:
-            if total <= limit:
-                break
-            if p.name == keep:
-                continue
-            total -= p.stat().st_size
-            p.unlink(missing_ok=True)
+        with self.store.held():
+            limit = self.store.limit()
+            more = size - (part.stat().st_size if part.exists() else 0)
+            if self.store.used() + more <= limit or self.store.make_room(limit - more, for_upload=True) + more <= limit:
+                return
+            free, keep = disk_room(self.blobs)
+        if free - more < keep:
+            raise EngineError("unavailable", f"the disk of this computer is almost full ({free / 1e9:.1f} GB free)")
+        if limit < cap:
+            why = f"this computer keeps at most {copies.size(limit)} of sent files, as its free disk space allows"
+            raise EngineError("unavailable", f"{why}: no room for this one now")
+        raise EngineError(
+            "unavailable", f"worker blob store full: other uploads in progress use it (max_blob_gb = {cap / 1e9:g})"
+        )
 
     def _keep_results(self, out: Path) -> None:
         """Keep a job's result files as blobs too (a hard link each): the client's next request may name one as its
-        input, and then nothing is uploaded again. Within ``max_blob_gb``; a file that does not fit is left out."""
+        input, and then nothing is uploaded again. Within the store's limit; a file that does not fit is left out."""
         for p in sorted(q for q in out.rglob("*") if q.is_file()):
-            if p.stat().st_size > self.max_blob_bytes:
+            if p.stat().st_size > self.store.limit():
                 continue
             h = hashlib.sha256()
             with open(p, "rb") as f:
                 while c := f.read(1 << 20):
                     h.update(c)
-            sha = h.hexdigest()
-            with self.blob_lock:
-                if not self.blob(sha).exists():
-                    with contextlib.suppress(OSError):  # no hard links here: the client uploads it, as before
-                        os.link(p, self.blob(sha))
-                        self._evict(keep=sha)
+            self.store.keep(h.hexdigest(), p)
 
     # ---- jobs
     def _watch_leases(self) -> None:
@@ -1470,15 +1451,6 @@ class Worker:
             )
         return result
 
-    def _sweep_jobs(self) -> None:
-        cutoff = time.time() - self.job_ttl_s
-        for d in self.jobs.iterdir():
-            try:
-                if d.stat().st_mtime < cutoff:
-                    _rmtree(d)
-            except OSError:
-                pass
-
     def run(
         self,
         msg: dict,
@@ -1501,6 +1473,7 @@ class Worker:
             )
         control = self._start_job(msg)
         job = self.jobs / control.jid
+        used: set[str] = set()
         try:
             if started is not None:
                 started(control)
@@ -1519,7 +1492,7 @@ class Worker:
             if reason:
                 raise _busy(reason)
             control.check()
-            self._sweep_jobs()
+            self.store.sweep(self.job_ttl_s)
             if job.exists():
                 raise EngineError("protocol", "job folder already exists")
             inputs, out = job / "in", job / "out"
@@ -1528,20 +1501,23 @@ class Worker:
 
             def path_for(kind: str, ref: dict) -> Path:
                 sha = str(ref.get("$blob") or "")
-                if kind != "$blob" or not SHA_RE.match(sha) or not self.blob(sha).is_file():
-                    raise EngineError("bad_input", "request refers to a file that was not uploaded")
+                if kind != "$blob" or not SHA_RE.match(sha) or not self.store.promise(sha):
+                    raise _missing()
+                used.add(sha)
+                try:
+                    return input_file(sha, ref)
+                except FileNotFoundError:  # an upload that fitted no other way took its place just now
+                    raise _missing() from None
+
+            def input_file(sha: str, ref: dict) -> Path:
                 with self.blob(sha).open("rb") as fh:
                     if fh.read(256).lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith(PLAYLIST_HEADS):
                         raise EngineError("bad_input", "a playlist cannot be sent to a worker: it names other files")
                 name = safe_relpath(str(ref.get("name") or "input")).name
                 dst = inputs / sha[:12] / name
                 dst.parent.mkdir(exist_ok=True)
-                if not dst.exists():
-                    try:
-                        os.link(self.blob(sha), dst)
-                    except OSError:
-                        shutil.copy2(self.blob(sha), dst)
-                os.utime(self.blob(sha))  # recently used blobs are evicted last
+                if not dst.exists() and not self.store.link(sha, dst):
+                    shutil.copy2(self.blob(sha), dst)
                 return dst
 
             req = decode_value(msg.get("req"), path_for, self.type_prefixes, request_types(eng))
@@ -1671,6 +1647,9 @@ class Worker:
                 raise EngineError("failed", f"worker ended the job: {control.reason or 'client request'}") from e
             raise
         finally:
+            with contextlib.suppress(OSError):
+                for sha in used:  # the next piece of the same edit needs it: its days count from here
+                    self.store.promise(sha)
             self._finish_job(control)
 
     @staticmethod
@@ -1702,6 +1681,7 @@ class Worker:
     # ---- lifecycle
     def close(self) -> None:
         """End every isolated child so none can outlive the worker."""
+        self.tidier.stop()
         self.preparation.cancel()
         with self._warm_lock:
             if self._closed:
@@ -1764,6 +1744,8 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
                 err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if getattr(e, "own_work", False):
                 err |= {"busy": True, "own_work": True, "retry_after": OWN_EDIT_S}
+            if getattr(e, "missing_input", False):
+                err["missing_input"] = True  # optional field: the client sends its files again
             if controls and controls[0].event.is_set() and controls[0].reason.startswith("lease expired"):
                 err["lease_expired"] = True  # optional field: the client may re-lease (older clients ignore it)
             result.append({"ok": False, "error": err})
@@ -1945,7 +1927,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 return
             path, _ = self._route()
             m = re.fullmatch(r"/v1/blobs/([0-9a-f]{64})", path)
-            if m and worker.blob(m.group(1)).is_file():
+            if m and worker.store.promise(m.group(1)):  # the client sends nothing now and counts on it
                 self.send_response(200)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
@@ -2250,13 +2232,12 @@ class Sharing:
 
         from .cache import RunLock  # noqa: PLC0415
         from .contract import RushesError  # noqa: PLC0415
-        from .range_cache import user_cache_dir  # noqa: PLC0415
 
         lan.require_pairing()
         host = _share_host(host)
         folder = folder or share_folder()
         pem, fp, note = lan.ensure_cert(folder)
-        root = Path(root or user_cache_dir() / "worker-share")
+        root = Path(root or copies.share_root())
         hold = RunLock(root)
         try:
             hold.__enter__()
@@ -2444,7 +2425,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--allow-ip", action="append", default=[], help="only this client address (repeatable)")
     s.add_argument("--busy-cmd", default=None, help="command run before each job; non-zero exit = busy, refuse")
     s.add_argument("--idle-exit", type=float, default=0.0, help="exit after this many idle seconds (0 = never)")
-    s.add_argument("--max-blob-gb", type=float, default=20.0, help="input files kept for reuse, oldest evicted first")
+    s.add_argument(
+        "--max-blob-gb",
+        type=float,
+        default=None,
+        help="copies of input files kept for reuse, the ones unused longest removed first (default: a quarter of the free "
+        f"disk space, at most {copies.MAX_BYTES / 1e9:g}); one unused for {copies.KEEP_DAYS} days is removed in any case",
+    )
     s.add_argument("--max-inflight", type=int, default=2, help="bounded concurrent requests (minimum and default 2)")
     s.add_argument(
         "--keep-warm",

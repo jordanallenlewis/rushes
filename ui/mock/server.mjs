@@ -815,6 +815,7 @@ const paired = [];
 const SHARE_ABOUT = "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. With discovery installed, this network also sees its GPU, memory and Rushes version.";
 const NO_WALL = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
 const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, firewall: { ...NO_WALL }, about: SHARE_ABOUT };
+sharing.copies = { bytes: 18.2e9, files: 14, limit: 20e9, about: 'These are copies of footage that paired devices sent here. Removing them never touches an original: a device that needs one again sends it again. One that no edit used for 3 days goes by itself.' };
 // The firewall of the mock's computer (POST /mock/firewall): null lets others in; "ask" is a new Windows computer whose
 // owner says Yes, "no" one who says No; "public" a network Windows calls public. The words are those of firewall.py.
 let wall = null;
@@ -942,6 +943,12 @@ liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
   const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null, both: true };
   if (!sharing.automatic) sharing.preparation = { key: 'one', pair: pair.id, state: 'waiting', total: 224005088, parts: readiness('other').parts };
   return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: { ...pair, reached: true } });
+});
+liveRoute('POST', '/api/sharing/copies/clear', 'sharing', 'serve sharing copies clear', () => {
+  const kept = Math.min(1.2e9, sharing.copies.bytes); const freed = sharing.copies.bytes - kept;
+  sharing.copies = { ...sharing.copies, bytes: kept, files: 1 };
+  const said = `${freed ? `Freed ${(freed / 1e9).toFixed(1)} GB.` : 'Nothing was freed.'} Kept 1.2 GB in use: a device works with it now or did in the last 30 minutes.`;
+  return { ...sharing, cleared: { freed, kept, locked: 0, said } };
 });
 liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing pair remove', (b, p) => {
   if (!sharing.pairs.some((x) => x.id === p.pair)) return { refused: 'no such pair', status: 404 };
