@@ -90,6 +90,10 @@ also goes to the tier as on-screen grounding. When no creative model answers, ca
 order (wrapping), set in reading order, so a take with a stat card gets its first headline from it and a take
 without one falls back to its title card or title.
 
+**No title.** When nobody speaks and `package.title` is empty, the package stage calls the video `Untitled video`. That
+name never goes on a cover: without a title, a card or words of your own the cover is a whole frame without words, in
+every style, and the stage says how to set a title. The same holds for a title that the privacy check stops.
+
 **Source frames.** Candidate frames are grabbed from the ingest rush (`work/ingest.json` `main`, or the camera rush)
 at its own resolution: a 3840x2160 rush gives 3840x2160 subject frames to the matte and compositor; a draft proxy is
 never read. `thumbnails.work_height` lowers only the picker's scoring resolution.

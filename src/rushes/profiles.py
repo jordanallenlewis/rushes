@@ -324,6 +324,7 @@ class Profile:
     provenance: dict[str, str] = field(default_factory=dict)  # flat key -> where an imported value came from
     platforms: dict[str, dict[str, Any]] = field(default_factory=dict)
     entries: dict[str, dict[str, str]] = field(default_factory=dict)  # MERGED_KEYS: key -> entry -> file it came from
+    made: dict[str, str] = field(default_factory=dict)  # flat key -> the shared style whose lock says it (still inherited)
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
@@ -380,6 +381,21 @@ def _layer(
     _merge_values(flat, source, layer, label)
 
 
+def _as_made(
+    flat: dict[str, Any], source: dict[str, str], values: dict[str, Any], label: str, entries: dict[str, dict[str, str]]
+) -> None:
+    """What the lock of a shared style filled in. The values count, but nobody chose them: ``source`` keeps the file below,
+    so whatever asks "set or inherited" gets the answer it gets without the lock."""
+    for k, v in values.items():
+        below = flat.get(k)
+        if k in MERGED_KEYS:
+            entries[k] = {name: entries.get(k, {}).get(name, label) for name in v}
+        elif isinstance(v, dict) and isinstance(below, dict):
+            v = {**below, **v}  # a card's table is one setting: its texts are not part of a style
+        flat[k] = v
+        source.setdefault(k, label)
+
+
 def _merge_values(flat: dict[str, Any], source: dict[str, str], layer: dict[str, Any], label: str) -> None:
     # A credential belongs to the provider that selected it.
     if "llm.provider" in layer and layer["llm.provider"] != flat.get("llm.provider") and flat.get("llm.api_key_env"):
@@ -422,8 +438,13 @@ def load(
     entries: dict[str, dict[str, str]] = {}
     provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
+    made: dict[str, tuple[str, str]] = {}  # key -> (file, the source below it)
     for f in reversed(chain):
-        data = _read(f)
+        data, kept = _read(f), {}
+        if "share" in data:
+            data, kept = _share().parted(data)
+            _as_made(flat, source, kept, str(f), entries)
+            made.update({k: (str(f), source[k]) for k in kept})
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):
@@ -433,8 +454,11 @@ def load(
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
         _layer(flat, source, data, str(f), entries)
+        for k in PLATFORM_KEYS.keys() & kept.keys():  # "platform" in the author's file: the lock has that day's number
+            if flat[k] == "platform":
+                flat[k] = kept[k]
         if shared_file(f):  # the checks that follow from a shared style's own settings (share.COUPLED)
-            _merge_values(flat, source, _share().derived({"extends": data["extends"], **flatten(data)}), str(f))
+            _merge_values(flat, source, _share().derived({**kept, **flatten(data)}), str(f))
         if f == chain[-1]:  # base.toml: this computer's choices go right above it
             _layer(flat, source, *_settings_layer())
     if brand_file is not None:
@@ -488,6 +512,7 @@ def load(
         source["name"] = str(path)
     entries = {k: v for k, v in entries.items() if source.get(k) != "--set"}  # --set replaces the whole table
     prof = Profile(name=own_name, path=path, values=flat, source=source, chain=chain, entries=entries)
+    prof.made = {k: f for k, (f, below) in made.items() if source.get(k) == below}
     prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
         errs = validate(prof)
@@ -675,6 +700,8 @@ def explain(prof: Profile) -> list[tuple[str, Any, str]]:
         per = prof.entries.get(k) or {}
         if len(set(per.values())) > 1:  # a merged table: each entry names its own file
             label = "; ".join(f"{e} from {name_of(f)}" for e, f in sorted(per.items()))
+        if k in prof.made:
+            label = f"{name_of(prof.made[k])} (kept as it was made)"
         if k in prof.provenance:
             label += f" (imported from {prof.provenance[k]})"
         if k in (prof.values.get("locks") or []):

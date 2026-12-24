@@ -561,7 +561,7 @@ def _record_versions(rep: dict) -> None:
 def _key_values(values: dict) -> dict:
     """The generated-bed keys (audio.music_generate*, generate.*) enter the key only when a bed is generated, so a
     profile that does not ask for one keeps its audio key (rushes#259)."""
-    values = values.copy()
+    values = soundrun.mood_key(values).copy()
     if values.get("audio.denoise") in ("auto", "deepfilternet") and find_deep_filter():
         values["deep-filter"] = _program_version("deep-filter")
     if values.get("audio.chain") == "simple" and which("ffmpeg-normalize"):

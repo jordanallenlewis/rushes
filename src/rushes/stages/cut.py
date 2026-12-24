@@ -2351,7 +2351,7 @@ def music_unread(ctx: Ctx | None, key: str) -> bool:
 def _cut_key_values(ctx: Ctx, values: dict) -> dict:
     """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
-    values = {k: v for k, v in values.items() if not music_unread(ctx, k)}
+    values = soundrun.mood_key({k: v for k, v in values.items() if not music_unread(ctx, k)})
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
