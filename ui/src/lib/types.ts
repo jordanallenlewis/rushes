@@ -226,7 +226,8 @@ export interface ProfilePreview {
 }
 export interface NewTake { take: string; path: string; created: boolean; }
 export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; }
-export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; }
+/** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
+export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 
 export interface TakeRun {
   profile: string;
@@ -256,6 +257,7 @@ export interface DeletedProject {
 export interface DeleteResult {
   take: string;
   dry_run: boolean;
+  /** No trash: what is deleted is gone, the footage too. */
   permanent: boolean;
   bytes: number;
   projects: DeletedProject[];

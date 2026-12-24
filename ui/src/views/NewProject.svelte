@@ -28,7 +28,7 @@
   let step = $state<Step>(take ? 'footage' : 'name');
   // svelte-ignore state_referenced_locally
   let name = $state(take ?? ''); let touched = $state(false); let creating = $state(false); let exists = $state(false);
-  let folder = $state(''); let files = $state<TakeFile[]>([]); let other = $state(0); let growing = $state<Set<string>>(new Set()); let loadedFiles = $state(false);
+  let folder = $state(''); let title = $state(''); const called = $derived(title || take || ''); let files = $state<TakeFile[]>([]); let other = $state(0); let growing = $state<Set<string>>(new Set()); let loadedFiles = $state(false);
   let fileError = $state(false);
   let profileError = $state(false);
   let profiles = $state<ProfileRow[] | null>(null); let profile = $state((hub.picked ?? hub.forProfile) || 'talking-head'); let startingRun = $state(false); let copied = $state(false); let nameInput = $state<HTMLInputElement | null>(null);
@@ -56,7 +56,7 @@
   async function poll() {
     if (!take) return;
     try {
-      const r = await app.client.files(take); fileError = false; folder = r.path; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
+      const r = await app.client.files(take); fileError = false; folder = r.path; title = r.title ?? ''; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`; for (const f of r.files) if (!ours.has(f.name) && last.get(f.name) !== sig(f)) nextGrowing.add(f.name);
       last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
       if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) step = 'profile'; loadedFiles = true;
@@ -142,10 +142,10 @@
   {#if app.capsLoaded && !app.caps.new_take}
     <div class="unavailable panel"><EmptyState icon="folder" title="New projects are not available"><p>This server can show existing projects, but it cannot create project folders from Studio.</p><a class="btn" href="#/">Back to projects</a></EmptyState></div>
   {:else}
-    <div class="wrap"><div class="top"><a class="btn ghost" href="#/"><Icon name="back" />All projects</a><h1>New project {#if take}<span>{take}</span>{/if}</h1></div>
+    <div class="wrap"><div class="top"><a class="btn ghost" href="#/"><Icon name="back" />All projects</a><h1>New project {#if take}<span>{called}</span>{/if}</h1></div>
       <ol class="stepper" aria-label="Steps">{#each STEPS as item, i (item.id)}<li class:done={i < idx} class:current={i === idx} aria-current={i === idx ? 'step' : undefined}><span class="dot">{#if i < idx}<Icon name="check" />{:else}{i + 1}{/if}</span><span>{item.label}</span></li>{/each}</ol>
       {#if step === 'name'}
-        <section class="panel step" aria-labelledby="h-name"><h2 id="h-name" tabindex="-1">Name your project</h2><p class="help">{take ? `Another name makes a new, empty folder. The footage stays in ${take}.` : 'This becomes the folder for your footage and everything the edit produces.'}</p>
+        <section class="panel step" aria-labelledby="h-name"><h2 id="h-name" tabindex="-1">Name your project</h2><p class="help">{take ? `Another name makes a new, empty folder. The footage stays in ${called}.` : 'This becomes the folder for your footage and everything the edit produces.'}</p>
           <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : take && name.trim() === take ? 'Keep this name' : 'Create folder'}<Icon name="next" /></button></form>
           <p id="name-msg" class="message" class:error={touched && !!problem}>{touched && problem ? problem : 'Letters, digits, spaces, dots, dashes and underscores.'}</p>
           {#if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
@@ -154,7 +154,7 @@
         <section class="panel step" aria-labelledby="h-footage"><h2 id="h-footage" tabindex="-1">Add footage</h2><p class="help">Use one recording, or camera, screen and audio files from the same take.</p>
           <div class="footage-grid">
             {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} hidden type="file" aria-label="Footage files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) void send([...f]); e.currentTarget.value = ''; }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
-            <div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>
+            {#if folder || !loadedFiles}<div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>{/if}
           </div>
           <div class="file-list"><h3>In this project</h3>{#each uploads.filter((u) => u.state !== 'done') as u (u.name)}<div class="file"><span>{u.name}</span>{#if u.state === 'failed'}<span class="error" role="alert">{u.error} Choose the file again to retry.</span>{:else}<span>{fmtBytes(u.sent)} of {fmtBytes(u.size)}</span><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
             {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
@@ -174,7 +174,7 @@
         </section>
       {:else}
         <section class="panel step last" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary">
-            {@render choice('Project', take ?? '', 'Change the project name', () => { name = take ?? ''; change('name'); })}
+            {@render choice('Project', called, 'Change the project name', () => { name = take ?? ''; change('name'); })}
             {@render choice('Footage', `${files.length} file${files.length === 1 ? '' : 's'}`, 'Change the footage', () => change('footage'))}
             {@render choice('Profile', profileName(profile), 'Change the profile', () => change('profile'))}
             {@render choice('How often to ask', autonomyName, 'Change how often to ask', () => change('profile', true), autonomy.lowered ? startsLower(autonomy.level, autonomy.lowered) : autonomyText, autonomy.lowered)}

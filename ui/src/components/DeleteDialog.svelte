@@ -12,6 +12,7 @@
   let hide = $state(false);
   let sizes = $state<Record<string, number>>({});
   let sized = $state(false);
+  let forGood = $state(false); // this server keeps no trash
   let dialog: HTMLDivElement;
   let cancel: HTMLButtonElement;
   const split = $derived(splitDelete(items));
@@ -28,6 +29,7 @@
       for (const t of targets) {
         try {
           const d = await app.client.deleteProjects(t.take, t.profiles, { dry_run: true });
+          forGood ||= d.permanent;
           for (const p of d.projects) sizes[`${t.take}/${p.profile}`] = p.bytes;
         } catch { /* sizes stay unknown; the delete itself reports any problem */ }
       }
@@ -56,9 +58,10 @@
         </ul>
       {/if}
       {#if go.length}
-        <p class="frees" data-testid="delete-frees">{#if total === null}Measuring the disk space…{:else}{freesText(total)} of renders and working files.{/if}</p>
+        <p class="frees" data-testid="delete-frees">{#if total === null}Measuring the disk space…{:else}{freesText(total)}{forGood ? '' : ' of renders and working files'}.{/if}</p>
+        {#if forGood}<p>The footage and every edit of it are deleted now. This can't be undone.</p>{:else}
         <p>The footage is kept. You can undo this for 7 days.</p>
-        <label class="also"><input type="checkbox" bind:checked={hide} />Also remove from the project list <small>(bring it back with the Hidden filter)</small></label>
+        <label class="also"><input type="checkbox" bind:checked={hide} />Also remove from the project list <small>(bring it back with the Hidden filter)</small></label>{/if}
       {:else}<p>Stop the running project first, then delete it.</p>{/if}
     </div>
     <div class="actions">

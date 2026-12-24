@@ -57,3 +57,10 @@ it('retries the same file after an upload error without leaving a stale row', as
     expect(screen.queryByRole('alert')).toBeNull();
   } finally { app.caps.upload = before; }
 });
+
+it('shows the project by its title, and no folder where there is none to copy into', async () => {
+  vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'take', path: '', title: 'Climate from space', files: [], other: 0 });
+  openProject();
+  expect(await screen.findByText('Climate from space')).toBeVisible();
+  expect(screen.queryByText('Or copy files into the project folder')).toBeNull();
+});
