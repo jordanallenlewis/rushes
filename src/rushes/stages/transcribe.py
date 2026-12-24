@@ -593,7 +593,13 @@ def faster_whisper_model(ctx: Ctx) -> str:
 
 
 def faster_whisper(
-    ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None, context: str | None = None
+    ctx: Ctx,
+    wav16: Path,
+    prompt: str | None = None,
+    *,
+    language_out: dict[str, str] | None = None,
+    context: str | None = None,
+    quick: bool = False,
 ) -> list[dict]:
     """faster-whisper through the ``asr`` engine family (ADR 0020): a remote worker with CUDA first when one is
     configured, then this machine's CUDA, then its CPU, with the busy policy and fallbacks recorded."""
@@ -617,6 +623,7 @@ def faster_whisper(
         prompt,
         context,
         str(ctx.p("transcribe.batched", "auto")),
+        quick=quick,
     )
     try:
         bound = ctx.engines.select("asr")

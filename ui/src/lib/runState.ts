@@ -226,7 +226,8 @@ export function checkName(name: string): string {
     privacy_reocr: 'private details in the picture',
     align_coverage: 'words matched to the sound',
     master_speech: 'speech in the finished video',
-    master_speech_timing: 'speech timing in the finished video',
+    master_speech_timing: 'captions against the voice',
+    sound_in_place: 'sound out of sync',
     broll_seams: 'visible edges around a clip',
     skin_change_mean: 'skin changed too much',
   };

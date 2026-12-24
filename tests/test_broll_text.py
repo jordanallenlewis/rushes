@@ -1,13 +1,21 @@
 """#194: captions over B-roll text (a year counter, chart axes) are lifted clear of it."""
 
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
 from PIL import Image
 
+import rushes
 from rushes.broll_text import MAX_LIFT, lift_for_text, sample_offsets, span_text, text_in_frame, text_overlap
 from rushes.captions_place import cue_box
+from rushes.screen import tesseract_available
 from rushes.stages.qa import caption_broll_text_gate
 
 CFG = {"size": 0.05, "position": 0.915, "outline": 0.05, "shadow": 0.06, "bold": True, "box": 0.0, "lines": 2}
 W, H = 1920, 1080
+FONTS = Path(rushes.__file__).parent / "data" / "fonts"
 
 
 def placed(t0, t1, lines=("in intense rainfall",)):
@@ -101,6 +109,54 @@ def test_no_lift_into_an_overlay_or_past_the_limit():
     high = [(0.4, CFG["position"] - MAX_LIFT - 0.05, 0.2, 0.3)]  # text up most of the frame
     lift_for_text(cues, spans, {0: high}, lambda a, b: [], CFG, W, H)
     assert cues[0]["baseline"] == CFG["position"] and cues[0]["text_overlap"] > 0
+
+
+MIDDLE = [(0.35, y / 100, 0.3, 0.03) for y in range(62, 88, 4)]  # burned captions in the middle of the insert
+
+
+def test_text_at_the_bottom_and_in_the_middle_sends_the_captions_to_the_top():
+    """#433: the lifted cue must not land on the clip's other text; one slot for the whole span, and the reason is kept."""
+    spans, axis = [{"out0": 10.0, "out1": 14.0}], [b for _, b, _ in AXIS]
+    low = [*axis, *MIDDLE]
+    cues = [placed(10.0, 11.0), placed(11.1, 13.0, ("two rows", "of text"))]
+    assert lift_for_text(cues, spans, {0: low}, lambda a, b: [], CFG, W, H, lambda k: low) == 2
+    for c in cues:
+        assert c["slot"] == "top" and c["slot_why"] and c["text_overlap"] == 0 and "warning" not in c
+        assert c["box"][1] >= 0.05 - 1e-6 and c["box"][1] + c["box"][3] < 0.3
+    # text at the top as well: nothing is clear, the captions stay where they belong and say so
+    cues = [placed(10.0, 11.0)]
+    lift_for_text(cues, spans, {0: low}, lambda a, b: [], CFG, W, H, lambda k: [*low, (0.4, 0.1, 0.2, 0.05)])
+    assert cues[0]["slot"] == "bottom" and cues[0]["baseline"] == CFG["position"] and "no clear" in cues[0]["slot_why"]
+    assert "no clear baseline" in cues[0]["warning"]
+    # the speaker's own card at the top counts too, and so does a cue that runs on over the speaker
+    cues = [placed(10.0, 11.0)]
+    lift_for_text(cues, spans, {0: low}, lambda a, b: [(0.3, 0.0, 0.4, 0.2)], CFG, W, H, lambda k: low)
+    assert cues[0]["slot"] == "bottom"
+    cues = [placed(13.5, 15.0)]
+    lift_for_text(cues, spans, {0: low}, lambda a, b: [], CFG, W, H, lambda k: low)
+    assert cues[0]["slot"] == "bottom"
+
+
+def test_the_first_clear_slot_is_taken_and_the_rest_of_the_frame_is_not_read():
+    def never(k):
+        raise AssertionError("read the whole frame although a lower slot is clear")
+
+    cues = [placed(10.0, 11.0)]
+    lift_for_text(cues, [{"out0": 10.0, "out1": 12.0}], {0: [b for _, b, _ in AXIS]}, lambda a, b: [], CFG, W, H, never)
+    assert cues[0]["slot"] == "lifted"
+    cues = [placed(10.0, 11.0)]
+    lift_for_text(cues, [{"out0": 10.0, "out1": 12.0}], {0: []}, lambda a, b: [], CFG, W, H, never)
+    assert cues[0]["slot"] == "bottom"
+
+
+def test_the_band_check_accepts_the_top_slot_and_nothing_else_up_there():
+    from rushes.caption_band import band_for
+    from rushes.stages.qa import caption_band_gate
+
+    band = band_for(CFG | {"max_chars": 32}, W, H).as_dict()
+    cue = placed(10.0, 11.0) | {"baseline": 0.16, "lifted": "broll_text"}
+    assert caption_band_gate({"band": band, "cues": [cue | {"slot": "top"}]}, [], H)[0] is True
+    assert caption_band_gate({"band": band, "cues": [cue]}, [], H)[0] is False
 
 
 class _QA:
@@ -200,3 +256,29 @@ def test_the_presenter_inset_keeps_off_a_legend_in_the_broll():
     both = avoid_text(calm, cards, [[legend, (0.1, 0.7, 0.1, 0.03)], []])
     assert both["right"][0] == both["left"][0] == 1.0
     assert C.choose_corners(groups, both, cfg)[0] == "hidden"  # nowhere clear: no card over that chart
+
+
+@pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
+@pytest.mark.parametrize(
+    ("rows", "slot"), [((0.9,), "lifted"), ((0.66, 0.74, 0.82, 0.9), "top"), ((0.1, 0.66, 0.74, 0.82, 0.9), "bottom")]
+)
+def test_a_drawn_clip_read_by_ocr_gives_the_first_clear_slot(tmp_path, rows, slot):
+    """#433 from picture to slot: a clip with its own burned captions low, in the middle and at the top."""
+    from PIL import ImageDraw, ImageFont
+
+    from rushes.stages.captions import _lift_for_broll_text
+
+    img = Image.new("RGB", (W, H), (18, 18, 22))
+    font = ImageFont.truetype(str(FONTS / "inter" / "Inter-700.ttf"), 44)
+    for y in rows:
+        ImageDraw.Draw(img).text((W / 2, y * H), "ENGINE TEST NUMBER FOUR", font=font, fill="white", anchor="mm")
+    img.save(tmp_path / "f.png")
+    clip = tmp_path / "span.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-loop", "1", "-i", tmp_path / "f.png", "-t", "2", "-r", "30", "-pix_fmt", "yuv420p", clip],
+        check=True,
+    )
+    cues = [placed(10.2, 11.8)]
+    assert _lift_for_broll_text(cues, [{"out0": 10.0, "out1": 12.0, "clip": str(clip)}], [], None, CFG, W, H) == "tesseract"
+    assert cues[0]["slot"] == slot, cues[0]
+    assert (cues[0]["text_overlap"] == 0) == (slot != "bottom")

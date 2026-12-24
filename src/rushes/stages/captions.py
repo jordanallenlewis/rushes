@@ -2406,12 +2406,13 @@ def _lift_for_broll_text(
     W: int,
     H: int,
     text: dict | None = None,
+    top_margin: float | None = None,
 ) -> str:
     """Raise the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them
     (``rushes.broll_text``; ``text``: the boxes when already read), then re-measure the picture behind the moved boxes.
     Returns the text probe used: ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues:
     nothing moves)."""
-    from ..broll_text import lift_for_text  # noqa: PLC0415
+    from ..broll_text import TOP_MARGIN, frame_reader, lift_for_text, span_text  # noqa: PLC0415
     from ..captions_place import _overlay_boxes  # noqa: PLC0415
 
     if not placed:
@@ -2420,7 +2421,14 @@ def _lift_for_broll_text(
         text, _names = _read_broll_text(bspans)
     if text is None:
         return "none"
-    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H)
+
+    def whole(k: int) -> list:  # all the text of a span's clip, read only when the captions find no room low in the frame
+        from ..screen import ocr_boxes  # noqa: PLC0415
+
+        return span_text([bspans[k]], frame_reader(), ocr_boxes, 0.0).get(0, [])
+
+    margin = max(TOP_MARGIN, top_margin or 0.0)
+    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H, whole, margin)
     for p in placed:
         if p.get("lifted") == "broll_text" and activity is not None:
             info = activity(float(p["t0"]), float(p["t1"]), p["box"])
@@ -2818,7 +2826,10 @@ def captions(ctx: Ctx) -> None:
         if auto
         else None
     )
-    text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H, broll_text)
+    buttons = (
+        max((float(p.get("safe_top_px") or 0) for p in ctx.profile.platforms.values()), default=0.0) / 1920 if H > W else 0.0
+    )
+    text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H, broll_text, buttons)
     mode_, limit_, _op = scrim_mod.scrim_cfg(C)
     for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
         p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)
@@ -2913,6 +2924,7 @@ def captions(ctx: Ctx) -> None:
                     | ({"busy": round(float(p["busy"]), 4)} if p.get("busy") is not None else {})
                     | ({"scrim": p["scrim"]} if p.get("scrim") else {})
                     | ({"lifted": p["lifted"]} if p.get("lifted") else {})
+                    | ({"slot": p["slot"], "slot_why": p["slot_why"]} if p.get("slot") else {})
                     | ({"text_overlap": p["text_overlap"]} if p.get("text_overlap") is not None else {})
                     | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
                     for p in placed or []

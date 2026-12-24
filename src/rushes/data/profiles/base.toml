@@ -492,8 +492,9 @@ overlay_margin = 0.02
 overlay_min_variance = 20.0
 overlay_min_edge_density = 0.004
 max_static_s = 0.0              # static_stretch: longest stretch with no picture change, s (0 = off; creator edits ~20)
-retranscribe = false            # master_speech: transcribe the master again and compare it with the plan
-max_word_shift_frames = 6.0     # master_speech_timing: most frames a word may be heard from its planned time
+listen = true                   # master_speech: hear the finished video again where the sound does not fit the plan
+retranscribe = false            # read the whole master, not only those places; also checks words_audible
+max_word_shift_frames = 3.0     # sound_in_place: most frames the sound may run late or early against the picture
 reocr_step = 1.0                # privacy_reocr: with [scan] ocr on, re-read the master every N s (0 = off)
 min_text_px = 30.0              # overlay_text_size: smallest overlay text, px at 1080 lines (scaled)
 min_vmaf = 90.0
