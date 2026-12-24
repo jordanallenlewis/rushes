@@ -20,6 +20,8 @@ export interface Envelope<T = unknown> {
 export interface Capabilities {
   feedback: boolean;
   draft: boolean;
+  /** False where a run cannot be held (Windows, a hosted GPU): the page offers Cancel instead. */
+  pause?: boolean;
   open_folder: boolean;
   /** Every live frame of the run kept and listed (GET /frames), for the live scrub. */
   frame_history?: boolean;

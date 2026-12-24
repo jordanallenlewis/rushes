@@ -191,6 +191,7 @@ export class Client {
     return {
       feedback: !!caps.feedback,
       draft: !!caps.draft,
+      pause: caps.pause !== false,
       open_folder: !!caps.open_folder,
       frame_history: !!caps.frame_history,
       thread: caps.thread === true,
