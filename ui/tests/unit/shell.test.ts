@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keyName } from '../../src/lib/commands.svelte';
 import { accelerator, detectChrome, detectOs, dragRegion, markPlatform, nativeMenus } from '../../src/lib/platform';
 import { clampWidth, INSPECTOR, shell } from '../../src/lib/shell.svelte';
 
+beforeEach(() => { shell.narrow = false; shell.phone = false; }); // a wide window
 afterEach(() => localStorage.clear());
 
 describe('shell state', () => {

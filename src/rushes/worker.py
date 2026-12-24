@@ -58,7 +58,7 @@ import threading
 import time
 import typing
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, is_dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -93,6 +93,7 @@ ABORT_MAX_S = CANCEL_GRACE_S + 2 * STOP_JOIN_S
 MIN_LEASE_S = 2.0
 MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
+PIECE_AFTER_S = 5.0  # footage comes in pieces, then the job that needs it: with one of them on its way, nothing is in between
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
 PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchange (`rushes.lan`): no token yet
@@ -828,6 +829,7 @@ class Worker:
         self.idle_exit_s = idle_exit_s
         self.type_prefixes = type_prefixes
         self.allow_ips = set(allow_ips)
+        self.closing: Callable[[], str] = lambda: ""  # why no footage is taken now: this process is about to stop
         self.projects: Any = None  # answers a paired device about this one's projects (`Sharing.start`)
         self.pairing = pairing  # a shared computer (`rushes.lan.Pairing`): its pairs' tokens are accepted too
         self.lan_only = lan_only  # a shared computer answers only addresses on the user's own network
@@ -865,6 +867,7 @@ class Worker:
         self.last_request = time.monotonic()
         self.running = 0
         self.stats = {"runs": 0, "chunks": 0}
+        self._pieces, self._piece_at = 0, float("-inf")  # of footage that arrive now, and when the last one had
         self._probe_lock = threading.Lock()
         self._probed: tuple[float, dict] | None = None
         self.tidier = copies.Tidier(lambda: self.store, _log)
@@ -1013,6 +1016,22 @@ class Worker:
     # ---- blobs
     def blob(self, sha: str) -> Path:
         return self.blobs / sha
+
+    @contextlib.contextmanager
+    def taking_piece(self) -> Iterator[None]:
+        with self.active_lock:
+            self._pieces += 1
+        try:
+            yield
+        finally:
+            with self.active_lock:
+                self._pieces -= 1
+                self._piece_at = time.monotonic()
+
+    def receiving(self) -> bool:
+        """Footage arrives from another device: a piece now, or one a moment ago with the next one or its job on the way."""
+        with self.active_lock:
+            return self._pieces > 0 or time.monotonic() - self._piece_at < PIECE_AFTER_S
 
     def put_chunk(self, sha: str, offset: int, data: bytes, final: bool) -> int:
         with self.blob_lock:
@@ -2015,12 +2034,21 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             n = int(self.headers.get("Content-Length") or 0)
             if not m or n > MAX_CHUNK:
                 return self._json(400, {"ok": False, "error": {"kind": "bad_input", "message": "bad upload"}})
-            data = self.rfile.read(n)
-            try:
-                size = worker.put_chunk(m.group(1), int((q.get("offset") or ["0"])[0]), data, bool(q.get("final")))
-            except (EngineError, ValueError) as e:
-                err = e if isinstance(e, EngineError) else EngineError("bad_input", str(e))
-                return self._err(400, err)
+            why, size = worker.closing(), 0
+            if not why:
+                try:
+                    with worker.taking_piece():  # the network is the longest part of it
+                        why = worker.closing()  # again, now that whoever stops this process can see the piece
+                        if not why:
+                            data = self.rfile.read(n)
+                            size = worker.put_chunk(m.group(1), int((q.get("offset") or ["0"])[0]), data, bool(q.get("final")))
+                except (EngineError, ValueError) as e:
+                    err = e if isinstance(e, EngineError) else EngineError("bad_input", str(e))
+                    return self._err(400, err)
+            if why:  # its job would be refused, too: the other device takes the work elsewhere
+                self.rfile.read(n)
+                busy = {"kind": "unavailable", "message": f"worker busy: {why}"}
+                return self._json(503, {"ok": False, "busy": True, "reason": why, "error": busy})
             self._json(200, {"ok": True, "size": size})
 
         def do_DELETE(self) -> None:  # noqa: N802
@@ -2263,6 +2291,7 @@ class Sharing:
         announce: bool = True,
         show: Callable[[str], None] = lambda s: None,
         projects: Any = None,
+        closing: Callable[[], str] | None = None,
         **worker_kw: Any,
     ) -> Sharing:
         """RuntimeError when there is no private address to share on, no way to make a certificate, or another worker
@@ -2300,6 +2329,7 @@ class Sharing:
                 **worker_kw,
             )
             worker.projects = projects
+            worker.closing = closing or worker.closing
             try:
                 srv = make_server(worker, host, port, lan.server_context(pem))
             except OSError as e:
@@ -2353,6 +2383,10 @@ class Sharing:
         """How many jobs of paired computers run or wait here now: closing Rushes would end them."""
         with self.worker.active_lock:
             return len(self.worker.owners)
+
+    def receiving(self) -> bool:
+        """Footage of a paired computer arrives, for a job that is not here yet."""
+        return self.worker.receiving()
 
     def remove_pair(self, pair_id: str) -> bool:
         """Remove a pair: its token is refused from now on, its jobs here are cancelled and its connections close. The

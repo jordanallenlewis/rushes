@@ -809,6 +809,54 @@ def test_a_kept_project_stays_kept_under_another_name(two):
     assert "after" not in names()
 
 
+# ------------------------------------------------------------------------------------------------ an update that waits
+def test_a_closed_engine_takes_nothing_from_a_paired_device(two):
+    """Before an update stops the engine it takes nothing new, whoever asks: a run, a note or footage of a paired device
+    would end with it. Looking goes on, and so does everything when it opens again."""
+    pc, book, at = two
+    w = json.loads((book.home / "config" / "workers.json").read_text())["workers"][0]
+
+    def piece() -> tuple[int, dict]:
+        """Footage for a job on the other device."""
+        host, port = w["url"].removeprefix("https://").rsplit(":", 1)
+        c = http.client.HTTPSConnection(host, int(port), context=ssl._create_unverified_context(), timeout=20)
+        data = b"footage"
+        sha = hashlib.sha256(data).hexdigest()
+        c.request("PUT", f"/v1/blobs/{sha}?offset=0&final=1", data, {"Authorization": f"Bearer {w['token']}"})
+        r = c.getresponse()
+        got = r.status, json.loads(r.read())
+        c.close()
+        return got
+
+    note = {"decisions": [], "notes": [{"t": 1.0, "text": "later"}]}
+    change = (
+        ("POST", "/api/takes/demo/run", b'{"profile": "talking-head"}'),
+        ("POST", "/api/takes/demo/feedback?profile=talking-head", json.dumps(note).encode()),
+        ("POST", "/api/takes", b'{"name": "new one"}'),
+    )
+    end = time.monotonic() + 15
+    while pc.get("/api/going")["busy"]:  # what the tests before this one sent
+        assert time.monotonic() < end
+        time.sleep(0.1)
+    runs = pc.get("/api/runs")
+    assert pc.post("/api/going", {"closed": True})["closed"] is True
+    try:
+        for method, path, body in change:
+            status, _, said = straight(book, method, path, body)
+            assert status == 503 and json.loads(said)["data"]["code"] == "locked" and b"restarts" in said, path
+        r = book.http.post(f"{at}/api/takes/demo/run", json={"profile": "talking-head"})
+        assert r.status_code == 503 and "restarts" in r.json()["error"]["message"]
+        status, said = piece()
+        assert status == 503 and said["busy"] is True and "restarts" in said["reason"]
+        assert book.get(f"{at}/api/takes/demo/files") and pc.get("/api/runs") == runs
+        assert not (pc.root / "new one").exists()
+        assert pc.get("/api/going")["work"] == []
+    finally:
+        pc.post("/api/going", {"closed": False})
+    assert piece()[0] == 200 and pc.get("/api/going")["busy"] is True  # and footage counts as work that would end
+    assert straight(book, *change[1])[0] == 200
+
+
 # ------------------------------------------------------------------------------------------------ hostile answers
 class Hostile:
     """A holder that answers what it likes, over TLS with the certificate this studio paired with."""
@@ -1007,7 +1055,7 @@ def test_only_known_fields_of_a_list_reach_the_page(hostile):
         "master": "yes",
         "updated": 1e400,
         "name": "N\u202e" + "x" * 999,
-        "argv": ["/home/x"],
+        "argv": ["/srv/x"],
     }
     take = {
         "take": "good", "path": "/etc", "videos": ["a.mp4", 7], "profiles": ["p", {}], "evil": {"x": []}, "hidden": True,

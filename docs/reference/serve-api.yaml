@@ -363,6 +363,77 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/going:
+    get:
+      tags: [serve]
+      summary: "Everything that stopping this server would end now: {busy, closed, work: [{kind: edit|storyboard|upload|feedback|download|device|other, count}]}. An upload counts for five seconds after it, for the next file"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "closed: true takes no new work (503 to requests that change something) and then answers what still goes on, as GET does; false takes it again, and so do 60 seconds. The desktop app sends it before it stops the engine. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [closed]
+              properties:
+                closed: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates:
+    get:
+      tags: [serve]
+      summary: "Which Rushes runs here and what was last heard about a newer one, offline: {version, build (short commit, empty for a release), system, method: menu|package|installer|pipx|uv|docker|source|pip, how, command, auto, checked (Unix seconds or null), newest, newer, summary, url, notes, why, page (the studio's own script, to notice an old page), here (whether the client is on this device)}. menu: the desktop app updates itself"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Look for a newer release by itself, once a day while the studio is open (off at first); the answer is GET /api/updates's. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [auto]
+              properties:
+                auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/check:
+    post:
+      tags: [serve]
+      summary: "Ask GitHub for the newest release now: GET /api/updates's answer, with why when it could not be reached. auto: only when that is switched on and a day has passed. It installs nothing, and asks nobody when the desktop app updates itself. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/telemetry:
     get:
       tags: [cli]
@@ -459,6 +530,8 @@ paths:
     get:
       tags: [serve]
       summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update, off), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}], both, offer, said}], sharing}. both: each may use the other; state off: its owner does not share it now (why says so); offer: the number to compare while its owner is asked for the other direction; said: what became of that. Never a token"
+      parameters:
+        - {name: only, in: query, schema: {type: string, enum: [paired]}, description: "paired: ask the paired devices only, not the worker of RUSHES_REMOTE_URL"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1363,6 +1436,15 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/room:
+    get:
+      tags: [serve]
+      summary: "The free space where the project is kept: {free (bytes), low (less than 5 GiB)}"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/files:
     get:
       tags: [serve]
@@ -2095,11 +2177,14 @@ paths:
         work/peaks/source-<key>.json (key: file, size, mtime, stream), the run folder made if needed without following
         a link. source names the file read (out/master.mp4, work/draft/draft.mp4, work/voice.wav or a take file name).
         404 with the message "no audio track" when the take has no file with an audio stream.
+        of=source asks for the take's own audio (from: source) also when a master or draft exists: the studio draws
+        what a dragged cut edge brings back from it. Its times are the recording's, not the video's.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
         - {name: name, in: path, required: true, schema: {enum: [words, edl, peaks]}}
         - {name: n, in: query, schema: {type: integer, minimum: 100, maximum: 20000, default: 2000}}
+        - {name: of, in: query, description: "peaks only", schema: {enum: [video, source], default: video}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "404": {$ref: "#/components/responses/Error"}

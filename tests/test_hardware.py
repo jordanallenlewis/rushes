@@ -187,6 +187,8 @@ def _fake_ort(monkeypatch, available: list[str], active: list[str] | None, raise
 
     class Sess:
         def __init__(self, path, sess_options=None, providers=None, provider_options=None):
+            if sess_options.config.get("session.disable_cpu_ep_fallback") == "1" and "CPUExecutionProvider" in providers:
+                raise RuntimeError("INVALID_ARGUMENT : Conflicting session configuration")  # as the real one
             if raises and sess_options.config.get("session.disable_cpu_ep_fallback") == "1":
                 raise RuntimeError(raises)
             self.providers = list(providers or [])

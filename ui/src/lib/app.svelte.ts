@@ -1,6 +1,9 @@
-// App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/"), toasts.
+// App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
 import { Client, capabilitiesOf } from './api';
 import { Mesh } from './mesh.svelte';
+import { sentence } from './conversation';
+import type { NoticeAction, Tone } from './noticeModel';
+import { notices } from './notices.svelte';
 import { plainError } from './plainError';
 import type { Capabilities, MeshDevice } from './types';
 
@@ -62,15 +65,6 @@ export function hashFor(r: Partial<Route>): string {
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
 }
 
-export interface Toast {
-  id: number;
-  kind: 'info' | 'ok' | 'error';
-  text: string;
-  fix?: string;
-  /** One follow-up action, such as Undo after a delete; the toast then stays longer. */
-  action?: { label: string; run: () => void };
-}
-
 const BASE = typeof location === 'undefined' ? 'http://127.0.0.1/' : location.href;
 const NOTHING: Capabilities = { feedback: false, draft: false, open_folder: false, signoff: false, new_take: false, upload: false, example: false, source_media: false };
 
@@ -83,12 +77,10 @@ class AppState {
   private readonly there = new Map<string, Client>();
   capsLoaded = $state(false);
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
-  toasts = $state<Toast[]>([]);
   sheet = $state(false);
   /** The device that holds the open project; null for this one. */
   readonly on = $derived<MeshDevice | null>(this.mesh.find(this.route.device));
   private readonly thereCaps = $derived(this.capsOf(this.route.device));
-  private n = 0;
 
   /** The studio of the device that holds the open project, and what can be done there. The same pages work with both. */
   get client(): Client { return this.clientOf(this.route.device); }
@@ -136,13 +128,9 @@ class AppState {
     location.hash = hashFor({ ...this.route, ...r });
   }
 
-  toast(kind: Toast['kind'], text: string, fix?: string, action?: Toast['action']): void {
-    const id = ++this.n;
-    this.toasts = [...this.toasts, { id, kind, text, fix, action }];
-    setTimeout(() => this.dismiss(id), action ? 12000 : kind === 'error' ? 8000 : 3500);
-  }
-  dismiss(id: number): void {
-    this.toasts = this.toasts.filter((t) => t.id !== id);
+  /** A short confirmation, or what went wrong. One follow-up action, such as Undo after a delete, makes it stay longer. */
+  toast(tone: Tone, text: string, fix?: string, action?: NoticeAction): void {
+    notices.post({ tone, text, fix: fix ? sentence(fix) : undefined, main: action });
   }
   error(e: unknown, what: string): void {
     const { text, fix } = plainError(e);

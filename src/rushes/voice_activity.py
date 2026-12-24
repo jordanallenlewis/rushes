@@ -8,6 +8,8 @@ inside faster-whisper (MIT, on the CPU), hears the difference.
 Invariants:
 - A take whose pauses are quiet keeps its own envelope, sample for sample. Test: tests/test_voice_activity.py::test_quiet_pauses_change_nothing
 - Steady background between the sentences never reads as voice. Test: tests/test_voice_activity.py::test_steady_background_is_not_voice
+- What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
+  Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
 """
 
@@ -24,6 +26,7 @@ RATE = 16000  # the detector's own rate
 THRESHOLD = 0.45  # a little under Silero's usual 0.5: a doubtful frame stays voice, so a cut-off word is still caught
 RELEASE = 0.4  # Silero's usual 0.3 keeps a sentence going up to 0.2 s into a loud background
 PAD_BEFORE_S, PAD_AFTER_S = 0.1, 0.05  # a word's soft first sound comes before the detector is sure
+QUIET_DB = -45.0  # at or under this `edges.floor_db` never takes an even level for a voice that goes on throughout
 LOUD_S = 0.3  # the sound outside the speech counts as a loud background from this much of it in all ...
 LOUD_SHARE = 0.25  # ... and this share: a quiet room's breaths and soft word ends stay under it (about 0.15 measured)
 
@@ -51,8 +54,9 @@ def speech_spans(path: Path) -> list[tuple[float, float]] | None:
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:
-    """``env`` with everything outside ``spans`` at the quiet level, when that background is loud enough to read as
-    voice; else ``env`` itself."""
+    """``env`` with everything outside ``spans`` at one quiet level, when that background is loud enough to read as
+    voice; else ``env`` itself. At the room's own level a take with little speech was mostly one even level, which
+    `edges.floor_db` reads as someone talking throughout: its floor fell 25 dB and the room became the voice."""
     if not spans or not len(env):
         return env
     speech = np.zeros(len(env), bool)
@@ -62,7 +66,7 @@ def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None,
     loud = env[~speech] > floor + edges.VOICED_DB  # what the level alone would take for a voice
     if loud.sum() * hop < LOUD_S or loud.mean() < LOUD_SHARE:
         return env
-    return np.where(speech, env, np.minimum(env, floor))
+    return np.where(speech, env, min(floor, QUIET_DB))
 
 
 def voice_envelope(path: Path, hop: float = edges.HOP) -> np.ndarray:

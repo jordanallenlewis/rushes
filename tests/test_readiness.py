@@ -226,7 +226,7 @@ def test_pinned_request_and_versions(parts, monkeypatch):
     entry = {"url": "https://192.0.2.1", "pin": "p", "token": "t"}
     monkeypatch.setattr(workers, "find", lambda _: entry)
     monkeypatch.setattr(workers, "_checked", lambda url: [url])
-    post = Mock(return_value=parts.report())
+    post = Mock(return_value=readiness.inventory(False))
     monkeypatch.setattr(workers, "_post", post)
     readiness.check("one", parts, [MODEL])
     post.assert_called_with(entry["url"], "/v1/prepare", {"ids": [MODEL]}, "p", "t", method="POST")
@@ -299,3 +299,18 @@ def test_probe_and_nvidia_instructions(tmp_path, monkeypatch):
         assert part["size"] == 2_000_000_000 and "review the licence" in part["fix"]
     finally:
         readiness._probe.cache_clear()
+
+
+def test_the_desktop_app_does_not_promise_a_part_it_leaves_out(monkeypatch):
+    fix = readiness.manual("pytorch", "menu", 0)["fix"]
+    assert "leaves this part out" in fix and "newer" not in fix
+
+
+def test_word_timing_is_only_in_this_computers_own_list(parts, monkeypatch):
+    monkeypatch.setattr(readiness, "installed", lambda module: True)
+    here = readiness.inventory(True)
+    task = next(t for t in here["tasks"] if t["id"] == readiness.ALIGN)
+    assert task["missing"] == ["wav2vec2-base-960h-onnx"]
+    part = next(p for p in here["parts"] if p["id"] == task["missing"][0])
+    assert part["download"] and part["name"] == "Word timing" and part["licence"] == "Apache-2.0"
+    assert readiness.ALIGN not in {t["id"] for t in readiness.inventory(False)["tasks"]}

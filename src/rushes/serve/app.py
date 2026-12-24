@@ -46,8 +46,9 @@ from . import guard, home, mesh_holder, mesh_member, spec
 from . import history as history_mod
 from . import media as media_mod
 from . import storyboard as story_mod
+from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
-from .runs import Runs
+from .runs import LIVE, Runs
 from .tokens import TokenReader
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mts"}
@@ -323,6 +324,7 @@ def build_app(cfg: Config) -> Starlette:
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
     pool: list[mesh_member.Pool] = []  # the projects of paired devices, once a page asks
+    going = Going()
 
     def take_dir(take: str) -> Path:
         if not safe_name(take, spaces=True):
@@ -407,6 +409,7 @@ def build_app(cfg: Config) -> Starlette:
         if env["ok"]:  # the one per-request flag: the file manager opens on the serve host, so only for a local client
             env["data"]["serve"]["capabilities"]["open_folder"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
+            env["data"]["serve"]["capabilities"]["updates"] = _loopback(request)
         return _json(env)
 
     @handle("profile questions")
@@ -1245,13 +1248,19 @@ def build_app(cfg: Config) -> Starlette:
         _, run = run_dir(take, prof)
         if name == "peaks":
             n = _int(request.query_params.get("n"), 2000, 100, 20000, "n")
+            of = request.query_params.get("of", "video")
+            if of not in ("video", "source"):
+                raise RushesError("usage", f"of must be video or source, got {of!r}", fix="leave it out for the finished video")
 
-            def fallback(n: int) -> dict:  # before any master or draft: the take's own audio
+            def own(n: int) -> dict:  # the take's own audio: asked for, or before any master or draft
                 return media.source_peaks(root, take, prof, n, ingest_settings(prof))
 
             try:
                 async with heavy:
-                    doc = await anyio.to_thread.run_sync(media.peaks, run, n, rerun_cmd(take, prof), fallback)
+                    if of == "source":
+                        doc = await anyio.to_thread.run_sync(own, n)
+                    else:
+                        doc = await anyio.to_thread.run_sync(media.peaks, run, n, rerun_cmd(take, prof), own)
                 return _ok("serve data", doc)
             except media.NotThere as e:
                 raise _NotFound(e.message, e.fix, plain=True) from None
@@ -2108,7 +2117,11 @@ def build_app(cfg: Config) -> Starlette:
 
         return _ok(
             "serve workers",
-            {"local": workers.local_name(), "workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()},
+            {
+                "local": workers.local_name(),
+                "workers": await anyio.to_thread.run_sync(workers.rows, request.query_params.get("only") == "paired"),
+                "sharing": sharing_state(),
+            },
         )
 
     @handle("serve workers search")
@@ -2309,6 +2322,8 @@ def build_app(cfg: Config) -> Starlette:
         """This device's own edit comes first: a run of this studio, whatever it uses, or one that holds the GPU."""
         from ..worker import OWN_EDIT, own_edit  # noqa: PLC0415
 
+        if going.closed:
+            return RESTARTS
         return OWN_EDIT if any(r.state == "running" and not r.exited for r in runs.list()) else own_edit()
 
     def firewall_state(s: Any) -> dict:
@@ -2383,6 +2398,7 @@ def build_app(cfg: Config) -> Starlette:
                 show=notes.append,
                 busy_check=busy_here,
                 projects=holder,
+                closing=lambda: RESTARTS if going.closed else "",
             )
         except (RuntimeError, OSError, ValueError) as e:
             shared["error"] = str(e)
@@ -2698,6 +2714,20 @@ def build_app(cfg: Config) -> Starlette:
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
+    from .updates import routes as update_routes  # noqa: PLC0415
+
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
+
+    def downloads() -> int:
+        there = [local_parts, *([s.worker.preparation] if (s := shared.get("on")) else [])]
+        return sum(p.snapshot().get("state") == "downloading" for p in there)
+
+    going.sources += [
+        ("edit", lambda: sum(r.state in LIVE and not r.done.is_set() for r in runs.list())),
+        ("storyboard", makers.count_going),
+        ("download", downloads),
+        ("device", lambda: s.jobs() + s.receiving() if (s := shared.get("on")) else 0),
+    ]
 
     @functools.cache
     def can_do() -> dict:
@@ -2705,7 +2735,7 @@ def build_app(cfg: Config) -> Starlette:
 
         return spec.capabilities(build_parser())
 
-    holder = mesh_holder.Holder(cfg.root, runs, list(routes), can_do, mesh_member.folder(), makers)
+    holder = mesh_holder.Holder(cfg.root, runs, list(routes), can_do, mesh_member.folder(), makers, going)
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():
@@ -2760,7 +2790,8 @@ def build_app(cfg: Config) -> Starlette:
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)
-    app.state.runs, app.state.makers, app.state.holder = runs, makers, holder
+    app.state.runs, app.state.makers, app.state.holder, app.state.going = runs, makers, holder, going
+    app.add_middleware(Gate, going=going, refuse=lambda: _err("serve", "locked", RESTARTS, "wait a moment, then try again", 503))
     app.add_middleware(Guard, cfg=cfg)
     return app
 

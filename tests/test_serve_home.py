@@ -834,7 +834,30 @@ def test_run_lets_a_command_exit_after_its_output_ends(monkeypatch, tmp_path):
         f"while not os.path.exists({str(waited)!r}): time.sleep(0.01)\n"
         "os._exit(3)"
     )
-    assert media._run([sys.executable, "-c", script], timeout=60) == (3, b"hi\n")
+    # the real interpreter: on Windows the one in a virtual environment is a starter that holds the output open too
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    assert media._run([python, "-c", script], timeout=60) == (3, b"hi\n")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="programs behind a starter are how Windows installs them")
+def test_run_stops_the_program_behind_a_starter_too(tmp_path):
+    """Chocolatey's ffmpeg.exe starts the real one, which holds the output: stopping only the first waited for it."""
+    import sys
+    import time
+
+    from rushes.contract import RushesError
+    from rushes.serve import media
+
+    from .programs import gone
+
+    pid = tmp_path / "pid"
+    child = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    starter = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    t0 = time.monotonic()
+    with pytest.raises(RushesError, match="took longer"):
+        media._run([sys._base_executable, "-c", starter], timeout=5)
+    assert time.monotonic() - t0 < 30
+    assert gone(int(pid.read_text()))
 
 
 def test_run_stops_a_command_that_hangs_after_its_output_ends():

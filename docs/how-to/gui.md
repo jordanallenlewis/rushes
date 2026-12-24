@@ -144,8 +144,9 @@ outwards over words the cut left out and they come back; drag it inwards over wo
 
 The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
 say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
-need to know is that."* The grip stays where you dropped it and the stretch turns mint until you apply the change, drop
-it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
+need to know is that."* The timeline opens at the cut while you pull: what comes back appears there in mint, with its own
+waveform and its length, and the later pieces move over. What you cut off is hatched inside its own piece. Both stay
+until you apply the change, drop it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
 and the studio says so. A sentence split over two pieces counts by its part inside the piece you drag. A drag that
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
@@ -195,6 +196,19 @@ this" or "why did you remove this?", or a name that is not in the video, is not 
 Send the direction and check the outcome. During a run, changes wait in the queue and questions go through
 immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
 For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
+
+## Notices and updates
+
+Short messages and cards show up at the top right, and at most three at once. Where a page has its main controls there, as
+**Keep** and **Reject** in Review, they stand in the free part below or beside them. A confirmation leaves by itself; a card with a
+question stays until you answer it. Hold the pointer over one to keep it, swipe it to the right or press `Escape` to close it.
+`Ctrl+8` (`Cmd+8` on a Mac) goes to the newest one. The **bell** at the end of the toolbar keeps the last thirty until you
+close the page, with what you can still do about them. What is going on right now is in **Tasks**.
+
+**Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared styles. What went
+wrong always shows.
+
+The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
 
 ## If the page says the UI is not built
 

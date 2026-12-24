@@ -29,6 +29,7 @@ TASKS = {
     "matte_finish/tiles": "Finish edges on the processor",
     "encode/ffmpeg": "Export video",
 }
+ALIGN = "align/words"  # no engine and never sent to another computer: only this one's own list has it
 PACKAGES = {
     "onnxruntime": ("Picture tools", "onnxruntime", "matte"),
     "mediapipe": ("Face tracking", "mediapipe", "face"),
@@ -42,6 +43,7 @@ LABELS = {
     "mediapipe-selfie-multiclass": "Skin detection",
     "video-depth-anything-small-onnx": "Depth",
     "ced-base-onnx": "Sound recognition",
+    "wav2vec2-base-960h-onnx": "Word timing",
 }
 NVIDIA = "nvidia-cuda-libraries"
 ACTIVE = ("waiting", "downloading")
@@ -99,7 +101,9 @@ def manual(pid: str, method: str, graphics_mb: int) -> dict:
     mb = graphics_mb if pid == NVIDIA else 0
     fix = f"Run python -m pip install 'rushes[{extra}]' in the Rushes environment and restart Rushes."
     if method != "python":
-        fix = "This edition does not include this part. Check for a newer Rushes installer."
+        fix = "Part of the installation is missing. Install Rushes again."
+        if pid == "pytorch":  # the app is built with the extra "all", which has no PyTorch
+            fix = "The desktop app leaves this part out. Rushes works without it, or can use a paired device that has it."
     if mb:
         fix = "In Hardware choose Install NVIDIA support and review the licence."
     return dict(
@@ -180,6 +184,8 @@ def speech_cached() -> bool:
 
 
 def inventory(local: bool) -> dict:
+    from .align import MODEL_ID  # noqa: PLC0415
+
     backends, vendors, memory = probe()
     method = update_method()
     raw = os.getenv("RUSHES_GRAPHICS_MB", "") if os.getenv("RUSHES_DESKTOP") == "cpu" else ""
@@ -220,6 +226,16 @@ def inventory(local: bool) -> dict:
         ready = gpu or (cpu and "cpu" in offered)
         state = "missing" if missing else "ready" if ready else "unavailable"
         tasks.append(dict(id=eid, name=name, state=state, missing=missing))
+    if local:
+        missing = [] if installed("onnxruntime") else ["onnxruntime"]
+        if missing:
+            parts["onnxruntime"] = manual("onnxruntime", method, graphics_mb)
+        if (m := registry.get(MODEL_ID)) and m["status"] != "fetched":
+            parts[MODEL_ID] = model_part(m)
+            missing.append(MODEL_ID)
+        tasks.append(
+            dict(id=ALIGN, name="Find every word's exact place", state="missing" if missing else "ready", missing=missing)
+        )
     return dict(version=__version__, method=method, graphics_mb=graphics_mb, tasks=tasks, parts=list(parts.values()))
 
 

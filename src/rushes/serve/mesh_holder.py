@@ -46,6 +46,7 @@ from .. import hidden, hosted, lan, workers
 from ..contract import RushesError, envelope
 from ..util import log
 from . import home, mesh_table
+from .going import RESTARTS, Going
 from .guard import safe_name
 from .mesh_table import PROJECTS_V, Pass
 from .runs import LIVE
@@ -122,9 +123,17 @@ GONE = (404, "not_found", "That project is not on that device, or its owner keep
 
 class Holder:
     def __init__(
-        self, root: Path, runs: Any, routes: list[Any], capabilities: Callable[[], dict], folder: Path, makers: Any = None
+        self,
+        root: Path,
+        runs: Any,
+        routes: list[Any],
+        capabilities: Callable[[], dict],
+        folder: Path,
+        makers: Any = None,
+        going: Going | None = None,
     ):
         self.root, self.runs, self.makers = Path(os.path.realpath(root)), runs, makers
+        self.going = going or Going()  # what stopping this engine would end; it takes nothing new while it is closed
         self.pairs = folder / "pairs.json"
         self.kept = Kept(folder)
         self._capabilities = capabilities
@@ -242,7 +251,9 @@ class Holder:
                 with self._place(pair_id, "events", STREAMS):
                     status = self._events(h, inner, query, pair)
                 return
-            with self._place(pair_id, "json", AT_ONCE):
+            with self._place(pair_id, "json", AT_ONCE), self.going.taking(h.command, inner) as taken:
+                if not taken:
+                    raise _Refused(503, "locked", RESTARTS, "Wait a moment, then try again.")
                 read = True
                 body = self._read(h, rule)
                 if (h.command, route) == ("POST", "/api/takes"):

@@ -2,6 +2,7 @@
 import { app } from './app.svelte';
 import { commands, type Command, type PaletteItem, type Provider } from './commands.svelte';
 import { DOCS_URL, FIRST_VIDEO_URL, profileName } from './home';
+import { notices } from './notices.svelte';
 import { projectName } from './projects';
 import { leadRun, viewOf } from './runs';
 import { SETTINGS_SECTIONS, sectionShown } from './settings';
@@ -31,6 +32,7 @@ export function appCommands(): Command[] {
     { id: 'nav.setup', title: 'Run the setup again', group: 'General', icon: 'rerun', aliases: ['first run', 'onboarding'], when: () => !!app.hereCaps.setup, run: () => app.go({ view: 'setup', take: null }) },
     { id: 'view.sidebar', title: 'Show or hide the sidebar', group: 'General', keys: 'Mod+\\', icon: 'sidebar', menu: 'View', aliases: ['navigation', 'rail', 'collapse'], inFields: true, run: () => shell.toggleSidebar() },
     { id: 'tasks.open', title: 'Tasks: runs that are going', group: 'General', keys: 'Mod+9', icon: 'tasks', menu: 'Window', aliases: ['background', 'queue', 'running'], run: () => (shell.tasksOpen = !shell.tasksOpen) },
+    { id: 'notices.open', title: 'Notices: go to the newest, or open the list', group: 'General', keys: 'Mod+8', icon: 'bell', menu: 'Window', aliases: ['notifications', 'messages', 'alerts', 'bell'], inFields: true, run: () => notices.jump++ },
     { id: 'help.open', title: 'Help', group: 'Help', icon: 'question', menu: 'Help', aliases: ['support', 'how to'], run: () => commands.toggle('?') },
     { id: 'help.docs', title: 'Documentation', group: 'Help', icon: 'external', menu: 'Help', aliases: ['docs', 'help', 'manual', 'guide'], run: () => openExternal(DOCS_URL) },
     { id: 'help.first-video', title: 'Your first video', group: 'Help', icon: 'external', menu: 'Help', aliases: ['tutorial', 'getting started'], run: () => openExternal(FIRST_VIDEO_URL) },

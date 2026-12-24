@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from .programs import bash
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "scrub_check.sh"
 
@@ -33,7 +35,7 @@ def run_scrub(tmp_path: Path, files: dict[str, str]) -> subprocess.CompletedProc
     (stub / "gitleaks").chmod(0o755)
     env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"}
     env.pop("RUSHES_SCRUB_EXTRA", None)
-    return subprocess.run(["bash", "scripts/scrub_check.sh"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+    return subprocess.run([bash(), "scripts/scrub_check.sh"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_a_clean_repository_passes(tmp_path):

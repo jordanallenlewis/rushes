@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { chrome, requestUpdate } from '../lib/platform';
   import { app } from '../lib/app.svelte';
   import type { Readiness } from '../lib/types';
 
@@ -43,8 +42,8 @@
   <div role="status">
     {#if problem || report?.message}
       {problem || report?.message} {report?.step ?? ''}
-      {#if report?.can_update && chrome === 'native'}
-        <button class="btn" onclick={requestUpdate}>Check for Updates</button>
+      {#if report?.can_update}
+        <a class="btn" href="#/settings/updates">Check for updates</a>
       {/if}
       <button class="btn sm" disabled={busy} onclick={() => refresh()}>Retry</button>
     {:else if !report}Checking what this computer can do…

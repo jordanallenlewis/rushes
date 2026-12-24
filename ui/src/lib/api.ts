@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { Going, VersionState } from './updateModel';
 import type {
   Capabilities,
   MeshState,
@@ -206,6 +207,14 @@ export class Client {
   rerun(take: string, profile: string, stage: string): Promise<Run> {
     return this.post<Run>(`api/takes/${enc(take)}/rerun`, { profile, stage });
   }
+  /** Which version runs and what was last heard about newer ones. Asks nobody. */
+  going(): Promise<Going> { return this.get<Going>('api/going'); }
+  engine(): Promise<VersionState> { return this.get<VersionState>('api/updates'); }
+  /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
+  checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }
+  autoUpdates(auto: boolean): Promise<VersionState> { return this.post<VersionState>('api/updates', { auto }); }
+  /** The space left where a project is kept. */
+  room(take: string): Promise<{ free: number; low: boolean }> { return this.get(`api/takes/${enc(take)}/room`); }
   runs(): Promise<Run[]> {
     return this.get<Run[]>('api/runs');
   }
@@ -290,6 +299,10 @@ export class Client {
   peaks(take: string, profile: string, n = 1200): Promise<Peaks> {
     return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n });
   }
+  /** The waveform of the recording itself, in take time (`peaks` is the finished video's). */
+  sourcePeaks(take: string, profile: string, n: number): Promise<Peaks> {
+    return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n, of: 'source' });
+  }
   copilotAvailable(profile: string) {
     return this.get<{ copilot: boolean }>('api/ai', { profile, job: 'copilot' });
   }
@@ -318,6 +331,8 @@ export class Client {
     return this.get<HardwareLive>('api/hardware/live');
   }
   /** Every worker this computer may use, asked now, and whether this computer is shared. */
+  /** The paired devices only, without the worker of RUSHES_REMOTE_URL. */
+  pairedWorkers(): Promise<Workers> { return this.get<Workers>('api/workers', { only: 'paired' }); }
   workers(): Promise<Workers> {
     return this.get<Workers>('api/workers');
   }

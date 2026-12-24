@@ -556,6 +556,8 @@ export interface DeviceEvent extends EventBase {
 export interface NoticeEvent extends EventBase {
   type: 'notice';
   video_t?: number;
+  /** The models that were missing, when that is what it is about. */
+  models?: string[];
   stage: string;
   kind: string;
   message: string;
@@ -881,6 +883,8 @@ export interface Edl {
 export interface Peaks {
   schema: string;
   source: string;
+  /** What `source` is: the finished video, its draft, or the recording itself. */
+  from?: 'master' | 'draft' | 'source';
   duration: number;
   rate: number;
   peaks: [number, number][];

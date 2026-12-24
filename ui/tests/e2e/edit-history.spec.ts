@@ -47,9 +47,9 @@ test('the usual keys undo and redo an applied change on every page, also with th
   await page.getByRole('tab', { name: 'Outputs' }).waitFor();
   await expect(page.getByRole('tab', { name: 'History' })).toBeVisible(); // the history has arrived
   await page.keyboard.press('Control+z');
-  await expect(page.getByText('Undone: Quieter music under the voice.')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Undone: Quieter music under the voice.' })).toBeVisible();
   await page.keyboard.press('Control+y');
-  await expect(page.getByText('Back in place: Quieter music under the voice.')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Back in place: Quieter music under the voice.' })).toBeVisible();
 });
 
 test('a version is named, compared and gone back to', async ({ page }) => {

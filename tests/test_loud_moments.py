@@ -156,10 +156,19 @@ def test_the_video_may_end_on_a_loud_moment(tmp_path):
     q = dict(min_tail_s=0.3, master_s=edl["runtime"], last_word_out_s=edl["runtime"] - edl["tail_s"])
     ok, info = edges.edges_gate(edl, edges_env(ctx), **q)
     assert ok, info
-    # the same end without the moment is judged as ever: sound runs on that no word accounts for
-    ctx, plain = _cut(tmp_path, [(31.5, 44.0)], duration=44.0, **{"cut.loud_moments": False})
-    assert not plain["edges"]["end_free"]
-    assert edges.edges_gate(plain, edges_env(ctx), **q)[1]["end"]["complete_ok"] is False
+
+
+@pytest.mark.parametrize("heard", [None, [(a - 0.05, b + 0.05) for _, a, b in COUNT]], ids=["by level", "with a detector"])
+def test_the_same_end_without_the_moment_is_judged_by_what_can_be_heard(tmp_path, monkeypatch, heard):
+    """Sound runs on that no word accounts for. By its level alone it may be a voice: the cut stops at the word and the
+    check says so. A detector that hears no voice in it leaves the ending its usual room. Never what is installed here."""
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda _path: heard)
+    ctx, edl = _cut(tmp_path, [(31.5, 44.0)], duration=44.0, **{"cut.loud_moments": False})
+    assert not edl["edges"]["end_free"]
+    q = dict(min_tail_s=0.3, master_s=edl["runtime"], last_word_out_s=edl["runtime"] - edl["tail_s"])
+    ok, info = edges.edges_gate(edl, edges_env(ctx), **q)
+    assert info["end"]["complete_ok"] is (heard is not None)
+    assert ok is (heard is not None), info
 
 
 def edges_env(ctx):

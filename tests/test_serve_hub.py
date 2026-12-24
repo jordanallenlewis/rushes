@@ -14,6 +14,7 @@ pytest.importorskip("httpx")
 from rushes import hub, hub_styles  # noqa: E402
 from rushes.profile_builder import user_profiles_dir  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
+from tests.clock import sleep_in  # noqa: E402
 from tests.hub_fake import TOKEN, drip, when  # noqa: E402
 from tests.test_serve_api import AUTH, BASE, make_client  # noqa: E402
 
@@ -349,7 +350,7 @@ def test_a_full_hub_says_when_to_come_back(api, fake_hub):
 
 
 def test_waiting_answers_keep_their_word_and_their_time(api, fake_hub, monkeypatch):
-    monkeypatch.setattr(hub.time, "sleep", lambda _s: None)
+    sleep_in(monkeypatch, hub, lambda _s: None)
     for code, status in (("publishing_rests", 503), ("account_again", 429)):
         fake_hub.answers[f"/hub/v1/profiles/{REF}/comments"] = (status, {"error": code, "message": "x"}, {"Retry-After": "3600"})
         d = _get(api, f"{ONE}/comments", status)
