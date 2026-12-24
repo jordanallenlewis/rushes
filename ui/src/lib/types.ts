@@ -73,6 +73,8 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** /api/hub and below: shared styles from the internet (#826, #827). */
+  hub?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -944,3 +946,38 @@ export type KeepBody = { rev: string; answers: Record<string, KeepAnswer>; name?
 export interface KeepResult { profile: string; file: string | null; written: string[]; undo: number | null; answers: Record<string, KeepAnswer> }
 export interface ProfileVersion { n: number; file: string; at: string; reason: string }
 export interface ProfileHistory { profile: string; versions: ProfileVersion[] }
+
+// ---- shared styles (/api/hub): what the server cleaned and checked. Every text in it is somebody else's.
+export type StyleKind = 'camera' | 'screen' | 'narrated' | 'vertical';
+export type StylePace = 'tight' | 'natural' | 'loose';
+export type StyleSort = 'best' | 'new' | 'name';
+export type StyleFacts = Record<string, string | number | boolean>;
+export interface HubSignin { state: 'waiting' | 'done' | 'failed'; code: string; link: string; message: string }
+/** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to. */
+export interface HubState { enabled: boolean; address: string; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
+export interface StyleCard {
+  id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
+  rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
+  facts: StyleFacts; poster: boolean; clip: boolean;
+}
+/** `copy_of`: the date of the copy on this computer when the site could not be asked.
+ * `list_old`: the date of the signed list when no newer one came for days. */
+export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
+export interface StyleVersion { version: number; changes: string; changed_settings: string[]; published_at: string }
+export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; rated_at: string }
+export interface SharedStyle extends StyleCard {
+  good_for: string; not_for: string; licence: string; versions: StyleVersion[]; videos?: { title: string; url: string; site: string }[];
+  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>; copy_of: string | null; copy_because?: string; list_old?: string | null;
+}
+export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }
+export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; works_best_with: string[]; not_carried: string[] }
+export interface StyleComment { id: string; handle: string | null; author: boolean; text: string | null; at: string | null }
+export interface StyleThread extends StyleComment { replies: StyleComment[] }
+export interface StyleUpdate { profile: string; style: string; from: number; to: number | null; current: boolean; changes?: StyleChange[]; yours?: Record<string, unknown>; done: boolean; blocked: string | null }
+/** `newest`: null when the site no longer has the style, 0 when that cannot be told now. */
+export interface StyleHave { profile: string; style: string; version: number; newest: number | null; blocked: string | null }
+export interface StylePlan {
+  status?: string; description?: string; lock?: string;
+  style: string; version: number; base: number; seen: string; file: string; licence: string; changed_settings: string[]; done: boolean; created?: boolean; note?: string;
+  settings: { key: string; label: string; value: unknown; usual: unknown }[]; left_out: { key: string; class: string; why: string }[]; lock_says_you_set: string[];
+}

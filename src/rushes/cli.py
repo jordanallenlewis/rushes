@@ -174,10 +174,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     ctx._shared["saved_profile"] = load(args.profile, args.profile_path, validate_it=False) if args.set or args.hardware else prof
     replay = {None: "record", "on": "replay", "strict": "strict"}[getattr(args, "replay", None)]
     ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
+    from .hub_styles import warnings as style_warnings  # noqa: PLC0415
     from .profiles import warnings as profile_warnings  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
-    warns = profile_warnings(prof)
+    warns = [*profile_warnings(prof), *style_warnings(prof)]
     for w in warns:
         log(f"profile warning: {w}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
@@ -304,6 +305,11 @@ def cmd_draft(args: argparse.Namespace) -> int:
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
     prof = _load(args)
+    from .hub_styles import warnings as style_warnings  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    for w in style_warnings(prof):
+        log(f"profile warning: {w}")
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
@@ -607,9 +613,12 @@ def cmd_stages(args: argparse.Namespace) -> int:
 
 
 def cmd_profile(args: argparse.Namespace) -> int:
+    from . import hub_cli  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
 
     a = args.action
+    if a in hub_cli.ACTIONS:
+        return hub_cli.run(args, _out)
     if a == "list":
         rows = P.list_profiles(args.profile_path)
         _out(
@@ -697,7 +706,9 @@ def cmd_profile(args: argparse.Namespace) -> int:
                     RushesError("profile_invalid", f"{len(errs)} profile error(s)", fix="; ".join(errs[:3])),
                 )
             )
-        warns = P.warnings(prof)
+        from .hub_styles import warnings as style_warnings  # noqa: PLC0415
+
+        warns = [*P.warnings(prof), *style_warnings(prof)]
         text = "\n".join(errs) if errs else "valid" + "".join(f"\nwarning: {w}" for w in warns)
         _out(args, {"errors": errs, "warnings": warns}, text, warnings=warns)
         return EXIT["profile_invalid"] if errs else 0
@@ -2951,12 +2962,20 @@ def build_parser() -> argparse.ArgumentParser:
     common(p, profile=False)
     p.set_defaults(fn=cmd_stages)
 
-    p = sub.add_parser("profile", help="list, show, explain, diff, validate, create or suggest profiles")
+    from . import hub, hub_cli  # noqa: PLC0415
+
+    there = hub.offered()
+    about = "your profiles, and shared styles: list, show, explain, create, find, get, publish"
+    p = sub.add_parser("profile", help=about if there else "your profiles: list, show, explain, create, export, import")
     actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
-    p.add_argument("action", choices=[*actions, "history", "restore", "export", "import"])
+    p.add_argument("action", choices=hub_cli.Actions([*actions, "history", "restore", "export", "import"]))
     p.add_argument("name", nargs="?")
-    p.add_argument("other", nargs="?", help="second profile for diff")
-    p.add_argument("more", nargs="*", help="suggest --style: more reference videos")
+    p.add_argument(
+        "other",
+        nargs="?",
+        help="second profile for diff" + ("; your name for the style (get, fork); the take (try)" if there else ""),
+    )
+    p.add_argument("more", nargs="*", help="suggest --style: more reference videos" + ("; search: more words" if there else ""))
     p.add_argument(
         "--style",
         action="store_true",
@@ -2971,7 +2990,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--dir", help="new, import: destination folder (hand-written default: ./profiles; --ask and import: user profiles)"
     )
     p.add_argument("-o", "--output", help="export: the file to write (default <name>.rushes-profile.toml)")
-    p.add_argument("--yes", action="store_true", help="export, import: replace an existing file (import keeps it in history)")
+    p.add_argument(
+        "--yes",
+        action="store_true",
+        help="export, import: replace an existing file (import keeps it in history)"
+        + (". get, update, fork, remove, withdraw, rate, report, sign-out: do not ask" if there else ""),
+    )
     p.add_argument("--lock", help="import: the style's lock file (default: <name>@<version>.lock.json beside the file)")
     p.add_argument(
         "--keep",
@@ -2999,6 +3023,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
     p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")
     p.add_argument("--min-share", type=float, default=0.6, help="learn: ... and at least this share of the takes read")
+    hub_cli.add_arguments(p)
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
 

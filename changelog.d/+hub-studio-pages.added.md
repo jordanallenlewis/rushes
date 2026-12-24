@@ -1,0 +1,1 @@
+The studio has pages for shared styles: find one by kind of video and pace, see its sample move, compare it with what you use now, try it on a video of yours, get it, update it and go back. You can also share a style of your own, rate, comment and report (#826, #827). The site itself is not open yet, so the studio does not show these pages until it is.

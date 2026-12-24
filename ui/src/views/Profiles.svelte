@@ -3,9 +3,11 @@
   // middle, and the sliders in the inspector; each slider stands for exact profile keys, shown on demand. A built-in
   // profile is never changed: it is duplicated. Nothing is saved until "Save as…".
   import { onMount, untrack } from 'svelte';
-  import { app } from '../lib/app.svelte';
+  import { app, styleHref } from '../lib/app.svelte';
   import { SENDS_TEXT, serviceGroups } from '../lib/aiServices';
   import { commands } from '../lib/commands.svelte';
+  import { hub } from '../lib/hub.svelte';
+  import { trouble } from '../lib/styleWords';
   import { cleanProfileDescription, profileName } from '../lib/home';
   import { profileStore as store } from '../lib/profiles.svelte';
   import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, saysOf, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
@@ -76,6 +78,14 @@
     } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
   }
   onMount(() => { void load(); });
+
+  // profiles that build on a shared style. Opening this page asks nobody: the site is only contacted on a click.
+  const shared = $derived(current ? hub.state?.profiles[current.id] ?? null : null);
+  const fromSite = $derived(!!hub.state?.enabled && Object.keys(hub.state.profiles).length > 0);
+  $effect(() => { if (app.caps.hub) untrack(() => { hub.forTake = null; hub.forProfile = ''; void hub.load(); }); });
+  async function checkStyles() {
+    try { await hub.check(); if (!all.some((e) => hub.news(e.id))) app.toast('ok', 'Your styles are up to date.'); } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
+  }
 
   function select(id: string) {
     said = '';
@@ -236,7 +246,7 @@
   <li class="prow" class:on={current?.id === e.id} data-profile={e.id}>
     <button class="pick" aria-current={current?.id === e.id ? 'true' : undefined} onclick={() => select(e.id)} onkeydown={(ev) => rowKeys(ev, e.id)}>
       <span class="name">{e.label}</span>
-      {#if changed(e)}<span class="mark">{e.kind === 'draft' ? 'Not saved' : 'Changed'}</span>{/if}
+      {#if changed(e)}<span class="mark">{e.kind === 'draft' ? 'Not saved' : 'Changed'}</span>{:else if hub.news(e.id)}<span class="mark">{hub.news(e.id)}</span>{:else if hub.state?.shared?.[e.id]}<span class="mark quiet">Public</span>{/if}
     </button>
   </li>
 {/snippet}
@@ -318,6 +328,10 @@
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('profiles')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>
+{#snippet styleLinks()}
+  {#if app.caps.hub}<a class="find" href="#/styles"><Icon name="search" size={14} />Find more styles</a>
+    {#if fromSite}<button class="find" onclick={checkStyles} disabled={hub.checking}><Icon name="rerun" size={14} />{hub.checking ? 'Checking…' : 'Check for updates'}</button>{/if}{/if}
+{/snippet}
 <div class="profiles">
   {#if rows && current}
     <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
@@ -327,6 +341,7 @@
         <optgroup label="Built in">{#each entries.built as e (e.id)}<option value={e.id}>{e.label}</option>{/each}</optgroup>
         {#if entries.own.length}<optgroup label="Yours">{#each entries.own as e (e.id)}<option value={e.id}>{e.label}{changed(e) ? ` (${e.kind === 'draft' ? 'not saved' : 'changed'})` : ''}</option>{/each}</optgroup>{/if}
       </Select>
+      {@render styleLinks()}
       {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in profile to make it yours.</p>{/if}
     </div>
     <nav class="plist" bind:this={list} aria-label="Profiles">
@@ -337,6 +352,7 @@
         {#if entries.own.length}<ul aria-labelledby="pl-own">{#each entries.own as e (e.id)}{@render pick(e)}{/each}</ul>
         {:else}<p class="none">None yet. Duplicate a built-in profile to make it yours.</p>{/if}
       {/if}
+      {@render styleLinks()}
     </nav>
     <main class="pane" data-kind={current.kind}>
       <header class="head">
@@ -415,6 +431,9 @@
             {/if}
           {/if}
         </p>
+        {#if shared}<a class="btn" href={styleHref(shared.split('@')[0])} onclick={() => { if (hub.news(current.id) === 'Update') hub.showUpdate = current.id; }}>{hub.news(current.id) === 'Update' ? 'See the update' : 'Its shared style'}</a>
+        {:else if hub.state?.shared?.[current.id]}<a class="btn" href={styleHref(hub.state.shared[current.id].style)}>Its public page</a>
+        {:else if app.caps.hub && current.kind === 'own' && !dirty}<a class="btn" href="#/profiles/{encodeURIComponent(current.id)}/share">Share this style</a>{/if}
         {#if work}
           {#if current.kind === 'draft'}<button class="btn ghost" onclick={discard}>Discard</button>{/if}
           <button class="btn" data-command="profiles.revert" disabled={!dirty} onclick={revert}>Revert</button>
@@ -451,6 +470,10 @@
   .prow.on .pick, .pick:hover { color: var(--c-text); }
   .pick .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .mark { flex: none; color: var(--c-warning); font-size: var(--fs-micro); line-height: var(--lh-micro); }
+  .mark.quiet { color: var(--c-muted); }
+  .find { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-sm); margin-top: var(--s-5); padding: 0 var(--s-4); border-radius: var(--r-sm); border: 0; background: none; color: var(--c-muted); font: inherit; text-decoration: none; cursor: pointer; }
+  .find + .find { margin-top: 0; }
+  .find:hover { background: var(--c-hover); color: var(--c-text); }
   .none { padding: var(--s-2) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -533,6 +556,9 @@
     .picker label { color: var(--c-muted); font-size: var(--fs-sm); }
     .picker :global(select) { width: 100%; min-height: var(--h-touch); font-size: var(--fs-md); }
     .picker .none { padding: 0; }
+    .picker:has(.find) { grid-template-columns: minmax(0, 1fr) auto; }
+    .picker label, .picker .none, .picker button.find { grid-column: 1 / -1; }
+    .picker .find { position: static; margin-top: 0; padding: 0; background: none; }
     .what { flex-basis: 100%; }
     .about { overflow: visible; white-space: normal; }
     .cli { white-space: normal; overflow-wrap: anywhere; }
@@ -544,6 +570,7 @@
   }
   @media (pointer: coarse) {
     .pick { min-height: var(--h-touch); }
+    .find { height: var(--h-touch); }
     input[type='range'] { height: var(--h-touch); }
     input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -11px; }
     .k .input { height: var(--h-touch); }

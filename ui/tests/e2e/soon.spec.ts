@@ -56,3 +56,40 @@ test('the run body is strict: an unknown key, or signoff on a serve without it, 
   const r2 = await request.post('api/takes/sample-take/run?t=e2e', { data: { profile: 'talking-head', colour: 'red' } });
   expect(r2.status()).toBe(400);
 });
+
+// Shared styles while their site is not open: no button, link or command leads there, and an old link says what works today.
+test('without a site for shared styles, nothing leads to one', async ({ page }) => {
+  const asked: string[] = []; page.on('request', (r) => { if (r.url().includes('/api/hub')) asked.push(r.url()); });
+  // a profile of one's own, the kind that could be shared
+  await page.route('**/api/profiles', async (r) => {
+    const got = await (await r.fetch()).json(); const rows = Array.isArray(got.data) ? got.data : got.data.profiles;
+    rows.push({ ...rows[0], name: 'my-own' });
+    await r.fulfill({ json: got });
+  });
+  await page.goto('#/profiles/my-own');
+  await expect(page.locator('[data-profile="my-own"]')).toBeVisible();
+  await expect(page.locator('[data-profile]').first()).toBeVisible();
+  await expect(page.locator('a[href*="#/styles"], a[href$="/share"]')).toHaveCount(0);
+  await expect(page.getByText(/find more styles|share this style|shared styles/i)).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').fill('styles');
+  await expect(palette.getByRole('option', { name: /Profiles/ })).toBeVisible();
+  await expect(palette.getByRole('option', { name: /find more styles/i })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  for (const to of ['#/styles', '#/styles/sam/loud', '#/profiles/vlog/share']) {
+    await page.goto(to);
+    await expect(page.getByRole('heading', { name: 'Shared styles are not open yet' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Go to your profiles' })).toHaveAttribute('href', '#/profiles');
+  }
+  await page.goto('#/new');
+  await page.getByLabel('Project name').fill(`closed-${Date.now()}`);
+  await page.getByRole('button', { name: 'Create folder' }).click();
+  await page.locator('input[type=file]').setInputFiles({ name: 'camera.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) });
+  await expect(page.getByTestId('take-files')).toContainText('camera.mp4');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Choose how this project runs' })).toBeVisible();
+  await expect(page.locator('.profile-grid input').first()).toBeAttached();
+  await expect(page.locator('a[href*="#/styles"]')).toHaveCount(0);
+  expect(asked).toEqual([]);
+});

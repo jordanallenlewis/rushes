@@ -14,6 +14,7 @@
   import Hardware from './views/Hardware.svelte';
   import Profiles from './views/Profiles.svelte';
   import Settings from './views/Settings.svelte';
+  import Styles from './views/Styles.svelte';
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
@@ -61,6 +62,8 @@
         <Hardware />
       {:else if app.route.view === 'profiles'}
         <Profiles />
+      {:else if app.route.view === 'styles'}
+        <Styles />
       {:else if app.route.view === 'takes' || !app.route.take}
         <!-- the first-run sheet (#/setup) lies over the project list -->
         <Takes behind={app.route.view === 'setup'} />

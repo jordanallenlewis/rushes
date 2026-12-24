@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -49,6 +49,8 @@ export default defineConfig({
         { name: 'keep', testMatch: /keep-style\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 14}/?t=e2e` } },
         // usage reports as if somebody collected them: a step in the setup, and the notice after an update
         { name: 'reports', testMatch: /usage-reports\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 15}/?t=e2e` } },
+        // shared styles: who is signed in, what is published, which profiles there are. Its sample clips are drawn first.
+        { name: 'styles', testMatch: /(?<![\w.-])styles\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 16}/?t=e2e` } },
         // it plays the storyboard: a run another file starts on the shared mock would put a second Pause on the page
         { name: 'storyboard', testMatch: /(?<![\w.-])storyboard\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 17}/?t=e2e` } },
         // it undoes and names versions, which every page of the take shows
@@ -63,7 +65,7 @@ export default defineConfig({
         { command: `node mock/server.mjs --port ${P + 10} --token e2e --speed 6 --signoff --cam-corner --ui ${dist}`, url: `http://127.0.0.1:${P + 10}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 17} --token e2e --speed 6 --signoff --cam-corner --ui ${dist}`, url: `http://127.0.0.1:${P + 17}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 11} --token e2e --speed 6 --signoff --cam-corner --ui ${dist}`, url: `http://127.0.0.1:${P + 11}/`, reuseExistingServer: false, stdout: 'ignore' },
-        { command: `node mock/server.mjs --port ${P + 1} --token e2e --speed 12 --no-feedback --no-draft --no-open --no-frame-history --no-sched --no-outputs --no-arrange --ui ${dist}`, url: `http://127.0.0.1:${P + 1}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/server.mjs --port ${P + 1} --token e2e --speed 12 --no-hub --no-feedback --no-draft --no-open --no-frame-history --no-sched --no-outputs --no-arrange --ui ${dist}`, url: `http://127.0.0.1:${P + 1}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 2} --token e2e --speed 12 --no-feedback --no-draft --no-open --no-frame-history --no-sched --no-outputs --no-arrange --ui ${dist}`, url: `http://127.0.0.1:${P + 2}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 3} --token e2e --speed 30 --signoff --cam-corner --scenario failed --ui ${dist}`, url: `http://127.0.0.1:${P + 3}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 4} --token e2e --speed 30 --signoff --cam-corner --scenario hold --ui ${dist}`, url: `http://127.0.0.1:${P + 4}/`, reuseExistingServer: false, stdout: 'ignore' },
@@ -77,5 +79,6 @@ export default defineConfig({
         { command: `node mock/server.mjs --port ${P + 14} --token e2e --speed 6 --signoff --keep --ui ${dist}`, url: `http://127.0.0.1:${P + 14}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 15} --token e2e --reports --ui ${dist}`, url: `http://127.0.0.1:${P + 15}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 18} --token e2e --speed 6 --signoff --cam-corner --history --ui ${dist}`, url: `http://127.0.0.1:${P + 18}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/hub-clips.mjs --quick && node mock/server.mjs --port ${P + 16} --token e2e --speed 12 --ui ${dist}`, url: `http://127.0.0.1:${P + 16}/`, reuseExistingServer: false, stdout: 'ignore' },
       ],
 });

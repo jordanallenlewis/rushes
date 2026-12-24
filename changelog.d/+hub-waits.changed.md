@@ -1,0 +1,1 @@
+When a site for shared styles takes no new versions for a while, takes in no more today, or you deleted your account there today, Rushes says so in one plain sentence with the time to come back. What you wrote stays in the form.

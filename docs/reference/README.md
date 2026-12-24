@@ -16,6 +16,7 @@ for a task the [how-to guides](../README.md#how-to-guides), for the reasons behi
 | [telemetry.md](telemetry.md) | by hand; schema `src/rushes/data/schema/telemetry.schema.json` (a test compares them) | The anonymous usage reports, not switched on yet: every field and why it is there |
 | [review-pack.md](review-pack.md) | by hand | `work/draft/review.json`: every decision of an edit with a stable id, and how the ids are made |
 | [shared-styles.md](shared-styles.md) | by hand; the list of settings is `RULES` in `src/rushes/share.py` | The file and the lock of a shared style, what may be in it, `profile export` and `import`, `hub:` names |
+| [hub-api.yaml](hub-api.yaml) | by hand (OpenAPI 3.1; `tests/test_hub_contract.py` holds any hub against it) | What a site for shared styles answers. Anyone may run one |
 | [../stages/](../stages/README.md) | by hand, one page per stage | What each stage does, the tool and why, its keys, inputs, outputs and gates |
 
 Tests fail when a generated page drifts from the code, so these pages always match the installed version. Agents read

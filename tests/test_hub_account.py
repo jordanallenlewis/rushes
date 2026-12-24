@@ -1,0 +1,426 @@
+"""The sign-in to a hub (#825): a code confirmed in the browser, and a token that is seen nowhere."""
+
+import json
+import logging
+import os
+import stat
+
+import pytest
+
+from rushes import hub, hub_cli, hub_styles, settings
+from rushes.cli import call, main
+from rushes.contract import RushesError
+from rushes.profile_builder import user_profiles_dir
+from tests.hub_fake import TOKEN, FakeHub, drip
+
+
+def _code(f, *a, **kw):
+    with pytest.raises(hub.HubError) as e:
+        f(*a, **kw)
+    assert TOKEN not in str(e.value) + repr(e.value.more)
+    return e.value.code
+
+
+def signed_in(fake_hub):
+    s = hub.sign_in()
+    assert s.ask()
+    return s
+
+
+def test_sign_in_waits_for_the_person_and_keeps_the_token_to_itself(fake_hub, tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    fake_hub.pending = 1
+    s = hub.sign_in()
+    assert s.link == f"{fake_hub.url}/hub/device?code=BCDF-GHJK" and "ddd" not in repr(s)
+    assert not s.ask() and hub.account() == ""
+    assert s.ask() and s.handle == hub.account() == "example"
+    f = settings.path().with_name("hub.json")
+    assert json.loads(f.read_text())[fake_hub.url]["token"] == TOKEN
+    if os.name == "posix":
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    others = [x for x in tmp_path.rglob("*") if x.is_file() and x != f]
+    assert not [x for x in others if TOKEN.encode() in x.read_bytes()] and TOKEN not in caplog.text
+    assert hub.sign_out() == {"signed_out": True, "told": True} and TOKEN not in f.read_text() and not fake_hub.tokens
+    assert hub.sign_out() == {"signed_out": False, "told": False}
+
+
+def test_sign_out_works_without_the_hub_and_says_so(fake_hub, monkeypatch, capsys):
+    down = "/hub/v1/device/token"
+    for said, told in (
+        ((503, {"error": "resting", "message": "x"}, None), False),
+        ((200, b"<html>", None), True),
+        ((401, {"error": "bad_token", "message": "over"}, None), True),
+        ((302, b"", {"Location": "https://evil.example/"}), False),
+        (drip(0.05), False),
+    ):
+        fake_hub.answers.pop(down, None)
+        signed_in(fake_hub)
+        fake_hub.answers[down] = said
+        monkeypatch.setattr(hub, "SIGN_OUT_S", 0.5)
+        assert hub.sign_out() == {"signed_out": True, "told": told} and hub.account() == ""
+    fake_hub.answers.clear()
+    signed_in(fake_hub)
+    fake_hub.close()
+    assert main(["profile", "sign-out", "--yes"]) == 0
+    text = capsys.readouterr().out
+    assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/hub" in text
+    assert TOKEN not in settings.path().with_name("hub.json").read_text() + text
+
+
+def test_a_busy_hub_does_not_end_a_sign_in(fake_hub):
+    s = hub.sign_in()
+    for said in ((503, {"error": "busy", "message": "x"}, {"Retry-After": "7"}), (429, b"", None), (502, b"<html>", None)):
+        fake_hub.answers["/hub/v1/device/token"] = said
+        assert not s.ask() and s.every <= 60
+    fake_hub.answers["/hub/v1/device/token"] = (503, {"error": "busy", "message": "x"}, {"Retry-After": "9999"})
+    assert not s.ask() and s.every == 60
+    fake_hub.answers.clear()
+    assert s.ask()
+    fake_hub.answers["/hub/v1/device"] = (503, {"error": "busy", "message": "x"}, {"Retry-After": "90"})
+    with pytest.raises(hub.HubError, match="too many people") as e:
+        hub.sign_in()
+    assert e.value.code == "busy" and "in 2 minutes" in e.value.fix
+
+
+def test_the_sign_in_goes_nowhere_else(fake_hub, tmp_path, monkeypatch):
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    hub.search()
+    hub.index()
+    hub.style("example/quick-cuts")
+    assert not [1 for _, _, head, _ in fake_hub.asked if "Authorization" in head]  # reading is anonymous
+    hub.as_person("GET", "/hub/v1/me")
+    assert fake_hub.asked[-1][2]["Authorization"] == f"Bearer {TOKEN}"
+    other = FakeHub(tmp_path)
+    try:
+        monkeypatch.setenv("RUSHES_HUB_URL", other.url)
+        assert hub.account() == "" and _code(hub.as_person, "GET", "/hub/v1/me") == "signed_out"
+        assert [p for _, p, _, _ in other.asked] == ["/hub/v1"] and "Authorization" not in other.asked.pop()[2]
+        monkeypatch.setenv("RUSHES_HUB_URL", fake_hub.url)
+        fake_hub.answers["/hub/v1/me"] = (307, b"", {"Location": f"{other.url}/hub/v1/me"})
+        assert _code(hub.as_person, "GET", "/hub/v1/me") == "bad_answer" and not other.asked
+    finally:
+        other.close()
+
+
+def test_the_page_to_open_is_always_the_hubs_own(fake_hub):
+    good = {"device_code": "d" * 43, "user_code": "BCDF-GHJK", "expires_in": 300, "interval": 1}
+    for uri in (
+        "https://evil.example/hub/device",
+        "javascript:alert(1)",
+        "//evil.example",
+        "/x\x1b[2J",
+        None,
+        "file:///hub/device",
+    ):
+        fake_hub.answers["/hub/v1/device"] = (200, good | {"verification_uri": uri}, None)
+        assert hub.sign_in().link == f"{fake_hub.url}/hub/device?code=BCDF-GHJK"
+    for change in (
+        {"user_code": "\x1b[2J"},
+        {"user_code": "a&b"},
+        {"device_code": "short"},
+        {"expires_in": 10**9},
+        {"device_code": 4},
+    ):
+        fake_hub.answers["/hub/v1/device"] = (200, good | change, None)
+        assert _code(hub.sign_in) == "bad_answer"
+    fake_hub.answers["/hub/v1/device"] = (200, good | {"interval": 0}, None)
+    assert hub.sign_in().every == 5
+
+
+def test_no_and_too_late_end_the_sign_in(fake_hub):
+    s = hub.sign_in()
+    for word, code in (("access_denied", "access_denied"), ("expired_token", "expired_token"), ("\x1b[2J", "expired_token")):
+        fake_hub.answers["/hub/v1/device/token"] = (400, {"error": word}, None)
+        assert _code(s.ask) == code
+    fake_hub.answers["/hub/v1/device/token"] = (400, {"error": "slow_down"}, None)
+    before = s.every
+    assert not s.ask() and s.every == before + 5
+    fake_hub.answers["/hub/v1/device/token"] = (200, {"access_token": "x\r\nX-Evil: 1", "scope": "hub"}, None)
+    assert _code(s.ask) == "bad_answer"
+    s.ends = 0
+    assert _code(s.ask) == "expired_token" and hub.account() == ""
+
+
+def test_a_sign_in_the_hub_forgot_is_forgotten_here(fake_hub):
+    signed_in(fake_hub)
+    fake_hub.answers["/hub/v1/me"] = (401, {"error": "signed_out", "message": "no"}, None)
+    assert _code(hub.as_person, "GET", "/hub/v1/me") == "signed_out" and hub.account() == ""
+
+
+def test_an_agent_session_has_no_name_on_the_hub(fake_hub, monkeypatch):
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert _code(hub.as_person, "GET", "/hub/v1/me") == "agent" and not fake_hub.asked
+
+
+# ---- publishing, rating, reporting
+REF = "example/my-show"
+MY = 'description = "My show"\nextends = "talking-head"\n[cut]\nmax_pause = 0.4\n[scan]\nwords = ["zanzibar", "somebody"]\n'
+
+
+def _mine(name="my-show", text=MY):
+    f = user_profiles_dir() / f"{name}.toml"
+    f.write_text(text)
+    return f
+
+
+def _posts(fake_hub):
+    return [(m, p) for m, p, _, _ in fake_hub.asked if m != "GET" and "/device" not in p]
+
+
+def test_the_person_sees_all_of_it_and_only_that_is_sent(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    plan = hub_styles.publish("my-show", changes="first one", good_for="talks")
+    text = "\n".join(plan.lines)
+    assert all(row in text for row in plan.data["file"].splitlines()) and "scan.words" in text and "first one" in text
+    assert "zanzibar" not in text + json.dumps(plan.data) and "somebody" not in text + json.dumps(plan.data)
+    assert _posts(fake_hub) == []
+    d = plan.do()
+    assert d["created"] and d["page"].endswith(f"/styles/{REF}") and not d["note"]
+    sent = json.loads(next(b for m, p, _, b in fake_hub.asked if m == "POST" and p.endswith("/versions")))
+    assert sent == {"file": plan.data["file"], "lock": plan.data["lock"], "base": 0, "licence": "CC0-1.0",
+                    "changes": "first one", "good_for": "talks"}  # fmt: skip
+    assert not [1 for m, p, _, b in fake_hub.asked if b"zanzibar" in b or b"somebody" in b or TOKEN.encode() in b]
+
+
+def test_publishing_needs_what_was_shown(fake_hub, monkeypatch, capsys):
+    signed_in(fake_hub)
+    f = _mine()
+    for argv in (["publish", "my-show"], ["publish", "my-show", "--yes"], ["publish", "my-show", "--yes", "--json"]):
+        assert main(["profile", *argv]) == 0  # no person at a terminal: it only shows
+        assert '"done": true' not in capsys.readouterr().out
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    for typed in ("", "y", "yes", "my-show"):
+        monkeypatch.setattr("builtins.input", lambda _q, t=typed: t)
+        assert main(["profile", "publish", "my-show", "--yes"]) == 0
+    assert _posts(fake_hub) == []
+    seen = hub_styles.publish("my-show").data["seen"]
+    assert hub_styles.publish("my-show").data["seen"] == seen
+    f.write_text(MY.replace("0.4", "0.5"))
+    assert hub_styles.publish("my-show").data["seen"] != seen
+    assert hub_styles.publish("my-show", good_for="talks").data["seen"] != hub_styles.publish("my-show").data["seen"]
+    monkeypatch.setattr("builtins.input", lambda _q: REF)
+    assert main(["profile", "publish", "my-show"]) == 0 and [m for m, _ in _posts(fake_hub)] == ["POST"]
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert _code(hub_styles.publish, "my-show") == "agent"
+
+
+def test_a_version_the_person_did_not_know_of_is_shown_again(fake_hub, monkeypatch, capsys):
+    signed_in(fake_hub)
+    _mine()
+    hub_styles.publish("my-show").do()
+    _mine(text=MY.replace("0.4", "0.5"))
+    asked = []
+
+    def typed(q):
+        asked.append(q)
+        if len(asked) == 1:  # meanwhile, on another computer
+            fake_hub.styles[REF][2] = fake_hub.styles[REF][1]
+        return REF
+
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    monkeypatch.setattr("builtins.input", typed)
+    assert main(["profile", "publish", "my-show"]) == 0
+    text = capsys.readouterr().out
+    assert (
+        len(asked) == 2 and "another version came in between" in text and "version 3" in text and max(fake_hub.styles[REF]) == 3
+    )
+
+
+def test_a_conflict_without_end_ends(fake_hub, monkeypatch):
+    signed_in(fake_hub)
+    _mine()
+    asked = []
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/versions"] = (409, {"error": "version_conflict", "message": "x"}, None)
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or REF)
+    assert main(["profile", "publish", "my-show"]) != 0 and len(asked) == 4
+
+
+def test_the_number_of_a_withdrawn_style_goes_on(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    hub_styles.publish("my-show").do()
+    hub_styles.withdraw("my-show").do()
+    assert _code(hub_styles.withdraw, "my-show") == "gone" and _code(hub_styles.withdraw, "never-was") == "not_found"
+    _mine(text=MY.replace("0.4", "0.5"))
+    plan = hub_styles.publish("my-show")
+    assert plan.data["base"] == 1 and "public again" in "\n".join(plan.lines)
+    assert plan.do()["created"] and max(fake_hub.styles[REF]) == 2 and REF not in fake_hub.withdrawn
+    assert _code(hub_styles.withdraw, "my-show@3") == "not_found"
+    fake_hub.removed.add(REF)
+    n = len(_posts(fake_hub))
+    assert _code(hub_styles.publish, "my-show") == "removed" and _code(hub_styles.withdraw, "my-show") == "gone"
+    assert len(_posts(fake_hub)) == n
+
+
+def test_nobody_there_is_a_no(fake_hub, monkeypatch, capsys):
+    """An empty input that calls itself a terminal, as on Windows."""
+
+    def empty(_q):
+        raise EOFError
+
+    signed_in(fake_hub)
+    _mine()
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    monkeypatch.setattr("builtins.input", empty)
+    assert main(["profile", "publish", "my-show"]) == 0 and main(["profile", "get", "example/quick-cuts"]) == 0
+    assert _posts(fake_hub) == [] and not (user_profiles_dir() / "quick-cuts.toml").exists()
+
+
+def test_private_words_stop_a_publish(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    for kw in (
+        {"good_for": "see https://evil.example"},
+        {"changes": "mail me@example.org"},
+        {"not_for": "x" * 201},
+        {"name": "Bad Name"},
+    ):
+        with pytest.raises(RushesError):
+            hub_styles.publish("my-show", **kw)
+    assert _posts(fake_hub) == []
+
+
+def test_a_hub_that_shows_something_else_is_told(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    plan = hub_styles.publish("my-show")
+    other = fake_hub.styles["example/quick-cuts"][1][0]
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/versions/1.toml"] = (200, other, None)
+    assert "other settings" in plan.do()["note"]
+
+
+def test_withdraw_rate_and_report(fake_hub):
+    fake_hub.add("sam/loud@1")
+    assert _code(hub_styles.rate, "sam/loud", 4) == "signed_out"
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    assert hub_styles.rate("sam/loud", 4, {"pacing": "well"}, "calm")["version"] == 1
+    assert hub_styles.report("sam/loud@1", "spam", "why")["done"]
+    assert _code(hub_styles.withdraw, "sam/loud") == "not_yours"
+    plan = hub_styles.withdraw("quick-cuts")
+    assert [m for m, _ in _posts(fake_hub)] == ["PUT", "POST"]
+    plan.do()
+    assert "example/quick-cuts" in fake_hub.withdrawn
+    for bad in ((0, {}), (6, {}), (None, {}), (True, {}), (3, {"evil": "well"}), (3, {"pacing": "great"})):
+        with pytest.raises(RushesError):
+            hub_styles.rate("sam/loud", *bad)
+    assert _code(hub_styles.rate, "example/quick-cuts", 5) == "own_style"
+
+
+# ---- while new versions wait, and after an account was deleted
+def _me(fake_hub):
+    signed_in(fake_hub)
+    (user_profiles_dir() / "my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.4\n')
+
+
+def test_publishing_that_rests_is_said_before_anything_is_typed(fake_hub):
+    _me(fake_hub)
+    for says, code in (
+        ({"writing": True, "publishing": False}, "publishing_rests"),
+        ({"writing": False, "publishing": False}, "read_only"),
+        ({"writing": False}, "read_only"),
+    ):
+        fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1} | says, None)
+        with pytest.raises(hub.HubError) as e:
+            hub_styles.publish("my-show")
+        assert e.value.code == code and "again later" in e.value.fix
+    for fine in (
+        (200, {"writing": True, "publishing": True}, None),
+        (200, {"writing": True}, None),
+        (200, {}, None),  # a hub that says nothing about it
+        (503, {"error": "resting", "message": "x"}, None),  # not this answer's business: publishing itself says what is wrong
+    ):
+        fake_hub.answers["/hub/v1"] = fine
+        assert hub_styles.publish("my-show").data["version"] == 1
+
+
+def test_publishing_that_rests_in_between_is_said_plainly(fake_hub):
+    _me(fake_hub)
+    plan = hub_styles.publish("my-show")
+    fake_hub.answers["/hub/v1/profiles/example/my-show/versions"] = (
+        503, {"error": "publishing_rests", "message": "x\x1b[2J"}, {"Retry-After": "3600"},
+    )  # fmt: skip
+    with pytest.raises(hub.HubError) as e:
+        plan.do()
+    assert e.value.code == "publishing_rests" and e.value.more["retry_after"] == 3600
+    assert "nothing was published" in e.value.message and "in 60 minutes" in e.value.fix and "\x1b" not in str(e.value)
+
+
+def test_a_new_account_on_the_day_the_old_one_was_deleted(fake_hub):
+    """Asking again would not help before midnight, so the wait for the code ends."""
+    s = hub.sign_in()
+    for path, ask in (("/hub/v1/device/token", s.ask), ("/hub/v1/device", hub.sign_in)):
+        fake_hub.answers[path] = (429, {"error": "account_again", "message": "x"}, {"Retry-After": "18000"})
+        with pytest.raises(hub.HubError) as e:
+            ask()
+        assert e.value.code == "account_again" and "deleted" in e.value.message and "in 5 hours" in e.value.fix
+
+
+def test_when_the_day_is_used_up_writing_waits_until_tomorrow_and_reading_goes_on(fake_hub):
+    signed_in(fake_hub)
+    path = "/hub/v1/profiles/example/quick-cuts/comments"
+    for status, word, wait, when in (
+        (503, "busy", "30000", "tomorrow"),
+        (429, "daily_limit", "30000", "tomorrow"),
+        (503, "busy", "60", "in 1 minute"),
+        (429, "daily_limit", "600", "in 10 minutes"),
+    ):
+        fake_hub.answers[path] = (status, {"error": word, "message": "The check rests"}, {"Retry-After": wait})
+        with pytest.raises(hub.HubError) as e:
+            hub_styles.comment("example/quick-cuts", "Thank you")
+        assert e.value.code == word and when in e.value.fix, (word, wait, e.value.fix)
+        if when == "tomorrow":
+            assert "still work" in e.value.fix and "signing in" not in e.value.message
+        assert hub.search()["styles"]
+
+
+# ---- what goes out in the person's name
+LINES = ("rate sam/loud --stars 4", "report sam/loud --reason spam", "withdraw quick-cuts", "sign-out")
+
+
+def _sent(fake_hub):
+    return [(m, p) for m, p, _, _ in fake_hub.asked if m != "GET"]
+
+
+def test_nothing_is_sent_in_your_name_without_a_yes(fake_hub, monkeypatch, capsys):
+    fake_hub.add("sam/loud@1")
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    for line in LINES:
+        for more in ([], ["--json"]):  # no terminal
+            env, code = call(["profile", *line.split(), *more])
+            assert code != 0 and "--yes" in env["error"]["fix"], line
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "n")
+    for line in LINES:
+        assert main(["profile", *line.split()]) == 0
+    assert len(asked) == len(LINES) and _sent(fake_hub) == [] and hub.account() == "example"
+    assert "with your handle" in capsys.readouterr().out
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    for line in LINES:
+        assert "for the person to do" in call(["profile", *line.split(), "--yes"])[0]["error"]["message"], line
+    assert _sent(fake_hub) == []
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    monkeypatch.setattr("builtins.input", lambda _q: "y")
+    assert main(["profile", *LINES[0].split()]) == 0 and len(_sent(fake_hub)) == 1
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: False)
+    for line in LINES[1:]:
+        assert main(["profile", *line.split(), "--yes"]) == 0
+    assert [m for m, _ in _sent(fake_hub)] == ["PUT", "POST", "DELETE", "DELETE"] and hub.account() == ""
+
+
+def test_the_note_of_a_report_holds_nothing_private(fake_hub):
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    for note in ("see https://evil.example", "write to me@example.org", "it is in D:/Videos/take"):
+        with pytest.raises(RushesError) as e:
+            hub_styles.report("example/quick-cuts", "spam", note)
+        assert "the note" in e.value.message
+    assert _sent(fake_hub) == []
+    assert hub_styles.report("example/quick-cuts", "spam", "It copies mine")["done"]
