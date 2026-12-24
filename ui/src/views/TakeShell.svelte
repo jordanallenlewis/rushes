@@ -6,6 +6,7 @@
   import { deviceSet } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
+  import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
@@ -207,6 +208,9 @@
     ], 'project');
     return () => { clearInterval(timer); unbind(); s.close(); runs.close(); shell.status = null; };
   });
+
+  // a part that would make the next edit better, while none is going
+  $effect(() => { if (s.status && !s.active && !readOnly && !s.loadError) void forTheNextEdit(run.notices.flatMap((n) => n.models ?? [])); });
 
   async function startRun(opts?: { from?: string; set?: string[] }) {
     busy = true;

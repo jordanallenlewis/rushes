@@ -30,6 +30,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::shared::{lock, Shared};
 use crate::{update, window};
 
+/// How to install on a Mac, with pictures. The disk image names the same address.
+const MAC_STEPS: &str = "https://rushes.cloud/install/mac";
+
 /// What the start page shows (shell/boot.js draws it).
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Screen {
@@ -143,7 +146,7 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
     let known = {
         let mut screen = lock(&shared.screen);
         let known = screen.buttons.iter().any(|b| b.id == id);
-        if known && id != "logs" {
+        if known && id != "logs" && id != "move-steps" {
             screen.buttons.clear();
         }
         known
@@ -167,6 +170,15 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
                     _ => None,
                 },
             );
+        }
+        "move-steps" => {
+            if let Err(e) = app.opener().open_url(MAC_STEPS, None::<&str>) {
+                shared.log(&format!("the install steps did not open: {e}"));
+            }
+        }
+        "stay" => {
+            shared.stays.store(true, Ordering::SeqCst);
+            launch(&app);
         }
         "ffmpeg-skip" => {
             shared.change(|s| s.without_ffmpeg = true);
@@ -227,6 +239,18 @@ fn launch_with(app: &AppHandle, graphics_choice: Option<bool>) {
 }
 
 fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
+    if shared.not_installed && !shared.stays.load(Ordering::SeqCst) {
+        return show(
+            shared,
+            Screen::new(
+                "Move Rushes to Applications first",
+                "Rushes is still running from the download. It cannot update itself from there.\n\n1. Quit Rushes.\n2. In the Rushes window, drag Rushes to Applications.\n3. Open Rushes from Applications. Your Mac may ask once more whether to open it.",
+            )
+            .button("quit", "Quit Rushes")
+            .button("move-steps", "Show the steps")
+            .button("stay", "Continue anyway"),
+        );
+    }
     let state = lock(&shared.state).clone();
     if let Some(before) = state.rollback(&shared.version) {
         shared.failed.store(true, Ordering::SeqCst);
@@ -409,7 +433,7 @@ fn choose(shared: &Shared, own: &Option<PathBuf>) -> Option<Choice> {
     if let Some(bundle) = shared
         .bundle
         .as_ref()
-        .filter(|b| shared.engines.is_installed(&b.version, Some(b)))
+        .filter(|b| shared.engines.may_start(b))
     {
         return Some(managed(shared, &bundle.version));
     }
@@ -916,7 +940,14 @@ fn watch(app: &AppHandle, this_launch: u64) {
             continue;
         };
         let notices = watcher.update(&all);
-        lock(&shared.going).runs = all;
+        let work = shared.asked_work(&ready, Duration::from_secs(5));
+        {
+            let mut going = lock(&shared.going);
+            going.runs = all;
+            if let Some(work) = work {
+                going.work = work;
+            } // no answer: as before
+        }
         if window::is_hidden(app) {
             for notice in notices {
                 notify(app, &notice.title, &notice.body);

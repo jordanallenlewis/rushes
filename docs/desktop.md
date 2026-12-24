@@ -13,7 +13,7 @@ These links always give the newest version. Every version, with its notes and ch
 | Computer | Download | How |
 |---|---|---|
 | Windows 10 or 11 | [Rushes-windows-x64.msi](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64.msi) | Open it and press Install. It installs for you only and asks for no administrator |
-| Mac with Apple silicon, macOS 15 or newer | [Rushes-macos-arm64.dmg](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-macos-arm64.dmg) | Open it and drag Rushes to Applications |
+| Mac with Apple silicon, macOS 15 or newer | [Rushes-macos-arm64.dmg](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-macos-arm64.dmg) | Open it, drag Rushes to Applications, then [open it the first time](#on-a-mac) |
 | Linux from 2022 or newer (glibc 2.35) | [Rushes-linux-x86_64.AppImage](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.AppImage) | Allow it to run (see below), then double-click it. Updates itself |
 | Debian, Ubuntu | [Rushes-linux-x86_64.deb](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.deb) | Double-click it. Does not update itself |
 
@@ -36,14 +36,35 @@ You need no terminal on any system.
     forbidden by system policy, and only the people who look after the computer can change that. Windows Server forbids it
     from the start for everybody who is no administrator
     ([DisableMSI](https://learn.microsoft.com/windows/win32/msi/disablemsi)).
-- **Mac** says that Apple could not check Rushes. Press Done, open System Settings, Privacy & Security, scroll down to
-  the line about Rushes and press Open Anyway.
 - **Ubuntu, Debian:** double-click the `.deb` and press Install.
 - **AppImage:** open the file's Properties, allow it to run as a program, then double-click it.
 
 You can [check that a file is the one this project built](#what-is-signed-and-how-to-check-it) first.
 
-Then the app does this by itself, each once:
+### On a Mac
+
+The same steps with pictures: [rushes.cloud/install/mac](https://rushes.cloud/install/mac).
+
+1. **Drag Rushes to Applications.** Open the file you downloaded. A window shows both.
+2. **Open Rushes once.** Your Mac says "Rushes" Not Opened, because Apple could not verify it. Press **Done**, not Move to
+   Trash.
+3. **Go to Privacy & Security.** Open System Settings, choose Privacy & Security and scroll down to Security.
+4. **Press Open Anyway** beside the line about Rushes. Press Open Anyway again when your Mac asks, then use Touch ID or your
+   password.
+
+You do this once. Updates that the app installs do not ask again.
+
+- **No Open Anyway?** It is there only after you tried to open Rushes, for
+  [about an hour](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). Open
+  Rushes again, press Done and look once more. Holding Control while you click no longer helps, since macOS 15.
+- **A Mac from work or school** [can forbid it](https://support.apple.com/en-us/102445). Then only the people who look after
+  it can allow Rushes.
+- **If your Mac says Rushes is damaged,** the download is not complete. Put it in the Trash and download it again.
+- **If Rushes says it is still running from the download,** quit it and do step 1.
+
+### What the app does then
+
+The app does this by itself, each once:
 
 1. It says what it is about to do, and asks whether to look for updates.
 2. It downloads [FFmpeg](https://ffmpeg.org), which reads and writes the video files, unless the computer has it. The
@@ -147,15 +168,34 @@ the app update itself. It stays in its folder, and Windows lists Rushes once.
 
 ## Updates
 
-If paired computers run different versions, **Hardware** says which one to update. On a desktop installation
-that supports updates, **Check for Updates** opens the same check as the menu. On a packaged Linux installation,
-install the newer package. A paired computer cannot update this app.
+The app looks for an update soon after the start and every six hours, downloads it quietly and checks its signature.
+Then a card in the studio says **Rushes X is ready**, with a line about what is new when the release has one:
 
-The app looks for an update soon after the start and every six hours. It downloads it quietly, checks its signature, and
-asks before it restarts. It never interrupts a run, and waits with its question while the window is closed. Switch this off in the menu: Look for Updates Automatically. Check
-for Updates in the same menu always works.
+- **Update and restart** installs it. If it was not downloaded yet, the card shows how far the download is.
+- While something is going the button says what it waits for, as in **Update when this edit finishes**. The update never
+  interrupts an edit, a storyboard that is being made, files you are adding, feedback that is being applied, a download or a
+  paired device that uses this one: it waits, then says that it restarts in ten seconds, and you can still say **Not now**.
+  In the last moment before the restart the studio takes no new work, so nothing you start then is lost halfway.
+- Right before it installs, the app looks at the release once more. A release that was called back is not installed, and
+  without an answer from GitHub nothing is.
+- The engine from before is deleted once the new one has shown the studio, but never while something still runs from it, such
+  as a long edit you started in a terminal. It goes at a later start then.
+- **Later** leaves you alone about this version for three days. A newer version is offered at once.
+- If something goes wrong, the card says what, and Rushes goes on as before.
 
-The check is one request to GitHub for `latest.json`. It says nothing about you, your computer's name or your videos;
+When no page of the studio is open, the app asks in a window of its own.
+
+**Settings, Updates** shows the version that runs and whether there is a newer one, with **Check for updates** and the
+switch **Look for updates automatically**. The menu has the same two, and they stay in step. The version is also at the
+foot of the sidebar; click it to get there. **Copy** puts the versions and the system on the clipboard for a bug report.
+
+A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
+the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
+
+If paired computers run different versions, **Hardware** says which one to update. A paired computer cannot update this app,
+and neither can a web page: the app hears only its own window.
+
+The check is a request to GitHub for `latest.json`, and a newer version is downloaded from there. That says nothing about you, your computer's name or your videos;
 GitHub sees your IP address, as with any download.
 
 - **New versions arrive in stages.** A release is first offered to a share of the installed apps. Your app draws a random
@@ -193,7 +233,8 @@ Delete the data folder as well to get its space back (on Windows the tick does t
 [tauri.conf.json](../desktop/src-tauri/tauri.conf.json) holds, decoded from base64.
 
 Not signed with a certificate from Microsoft or Apple: the Windows installer and the Mac app. That is why the system asks
-at the first start. The Mac app has an ad hoc signature, which names nobody.
+at the first start. The Mac app has an ad hoc signature over the whole app, which names nobody. It still shows a changed or
+broken file: macOS then says the app is damaged. Each release is checked for it before it goes out.
 
 Not signed either: `latest.json` itself, the list of versions. Someone who could change it on GitHub could hide an update or
 offer an older one that was signed. They could not make an app install anything that the update key did not sign. The

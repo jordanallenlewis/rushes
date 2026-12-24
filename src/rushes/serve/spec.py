@@ -93,6 +93,12 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/hub/updates", "profile update"),
     ("POST", "/api/hub/signin", "profile sign-in"),
     ("POST", "/api/hub/signout", "profile sign-out"),
+    ("GET", "/api/going", None),
+    ("POST", "/api/going", None),
+    ("GET", "/api/updates", None),
+    ("POST", "/api/updates", None),
+    ("POST", "/api/updates/check", None),
+    ("GET", "/api/takes/{take}/room", None),
     ("GET", "/api/takes/{take}/files", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
@@ -195,6 +201,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "readiness": True,
+        "going": True,  # GET/POST /api/going: everything that stopping this server would end
+        "updates": True,  # GET/POST /api/updates and POST .../check; per request: true only for a loopback client
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
