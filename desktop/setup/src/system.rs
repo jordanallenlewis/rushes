@@ -4,10 +4,12 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Storage::FileSystem::DELETE;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
@@ -242,6 +244,33 @@ pub fn close(folder: &Path) {
             }
         }
     }
+}
+
+/// Wait until nothing holds the files that are about to change, and say which are still held. A program that has just
+/// ended, or a virus scanner that looks at it, holds them for a moment; Windows Installer would then leave the change
+/// for the next restart of the computer.
+pub fn wait_for_files(folder: &Path, by: Instant) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = [PROGRAM, "rushes-uv.exe", "uninstall.exe"]
+        .map(|f| folder.join(f))
+        .into();
+    let engine = fs::read_dir(folder.join("engine"));
+    files.extend(engine.into_iter().flatten().flatten().map(|e| e.path()));
+    loop {
+        files.retain(|f| is_held(f));
+        if files.is_empty() || Instant::now() >= by {
+            return files;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Whether another program has this file open. Changes nothing in it.
+fn is_held(file: &Path) -> bool {
+    let alone = fs::OpenOptions::new()
+        .access_mode(GENERIC_WRITE.0 | DELETE.0)
+        .share_mode(0)
+        .open(file);
+    alone.is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32))
 }
 
 unsafe extern "system" fn end_session(window: HWND, pid: LPARAM) -> BOOL {
