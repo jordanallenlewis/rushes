@@ -21,7 +21,7 @@ rushes profile import my-show.rushes-profile.toml # checks both files, then writ
 | `-o FILE` | export | The file to write. The lock goes beside it |
 | `--yes` | export, import | Replace files that exist. Import keeps the old profile in its [history](../profiles.md#history-export-and-import) |
 | `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
-| `--keep made` | import | Write out every setting as it was made. Later versions of Rushes do not change the look (default) |
+| `--keep made` | import | Write out every setting as it was made, the ones the author left alone in a table of their own (`[share.made]`). Later versions of Rushes do not change the look (default). What you write above that table wins |
 | `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |
 | `--dir DIR` | import | The folder to write into (default: your profiles folder) |
 

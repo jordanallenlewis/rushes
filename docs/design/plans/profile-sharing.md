@@ -84,7 +84,7 @@ By section (each key is still listed one by one in `share.py`):
 
 | Sections | Class | Exceptions |
 |---|---|---|
-| `cut` | Shared (`cut.engine = "auto-editor"` stays: it starts another program), with `fillers`, `false_starts`, `repeats` and the trim limits | Local: `include`, `selector*`, `target_s`, `shot_min_s`, `shot_max_s`, `filler_words` |
+| `cut` | Shared (`cut.engine = "auto-editor"` stays: it starts another program), with `fillers`, `false_starts`, `repeats`, the trim limits and the length of a shot (`shot_min_s`, `shot_max_s`) | Local: `include`, `selector*`, `target_s`, `filler_words` |
 | `retakes`, `plan`, `chapters` | Shared | Local: `retakes.filler_words`, `retakes.editor_phrases` (free text can remove sentences). Never: every `*.llm` |
 | `picture`, `matte`, `skin`, `bokeh` | Shared. `picture.eq` is free text, so only `name=number` pairs of the known `eq` options pass | Local: `picture.lut`, `skin.device`. Never: `picture.plugins` |
 | `cards` | Local: they are made from web pages, and an agent session refuses the section | Never: `cards.enabled`, `cards.sources` |
@@ -138,7 +138,10 @@ On install, `share.check_lock` loads the profile with the installed Rushes and c
 something does, the page says so: "Rushes changed 3 settings this style builds on since it was made", lists them, and
 offers **Keep it as it was made** (default) or **Use today's values**. "As it was made" writes every shared key of the
 lock, also those equal to today's defaults, so that an update of Rushes after the install changes nothing. A `hub:` style
-gets the lock's values on every load. The local keys are listed apart, because the style cannot set them.
+gets the lock's values on every load. The values the author had not set stay apart from the author's own (`[share.made]`,
+`share.parted`) and count as inherited: some stages, such as the Shorts' captions, use a setting of their own unless the
+profile chose one, and a lock must not look like a choice. An export of an installed style holds the author's settings
+again and the same lock. The local keys are listed apart, because the style cannot set them.
 
 The importer cannot tell whether the lock's other values really were the defaults of `made_with`. The hub can: it must
 make the lock itself, with that version of Rushes, and refuse a file whose hash differs.
@@ -377,7 +380,7 @@ colour comes from the shared tokens.
 
 | Risk | Answer | How it is tested |
 |---|---|---|
-| Nobody publishes at first | Seed the hub with strong profiles made by the project, credited to it | Count before the hub opens |
+| Nobody publishes at first | Seed the hub with strong profiles made by the project, credited to it: the ten [starter styles](../../styles/README.md) in `examples/styles` | Count before the hub opens |
 | A key on the list turns out to be unsafe | Every key classified; review rule as in `test_setkeys.py`; signed block list | Property test: random profiles over every schema key; only shared ones survive export; an unclassified key fails |
 | A style loses what defines it | Classes by what a key does, not by who may change it; the lock names what the style could not carry | Round trip of the built-ins (3.2) |
 | A look drifts because code changed, not values | The lock covers values only, so previews are rendered again for each release and compared | Nightly: 10 profiles, style-match difference under 5 points |

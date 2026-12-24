@@ -29,6 +29,7 @@ to look things up, explanations for the reasons.
 | [how-to/two-computers.md](how-to/two-computers.md) | Your device mesh: pair the devices on your network with a code, and let them share the heavy steps of an edit |
 | [how-to/gui.md](how-to/gui.md) | Open the studio in your browser (`rushes serve`), also from another computer on your LAN |
 | [desktop.md](desktop.md) | The desktop app: install, update, uninstall, check the signatures; for the maintainer, the signing setup |
+| [styles/](styles/README.md) | Ten starter styles for the first day: what each is for, what it needs, why it looks that way |
 | [how-to/first-run-profile.md](how-to/first-run-profile.md) | Build a first profile by answering questions or inspecting a local reference video |
 | [how-to/background-blur.md](how-to/background-blur.md) | Blur the room behind a speaker and even out skin (matte, skin, bokeh) |
 | [how-to/camera-overlay.md](how-to/camera-overlay.md) | Put your camera over a screen recording, clear of the action, captions and cards |

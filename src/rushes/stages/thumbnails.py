@@ -41,6 +41,7 @@ from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
 from ..models import degraded
+from ..phrases import NEUTRAL_TITLE
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
 from ..thumbs import assemble as assemble_module
@@ -193,6 +194,8 @@ def _still_files(ctx: Ctx) -> list[Path]:
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
+    if ctx.p("thumbnails.count", 0) and not _safe_title(ctx, _title(ctx)):
+        values = {**values, "title": "none: no words"}  # such covers once carried a stand-in; no others are made again
     if not ctx.p("thumbnails.count", 0) or ctx.p("thumbnails.style") in ("band", "poster"):
         return values
     if ctx.p("thumbnails.provider_plate", True):
@@ -319,8 +322,11 @@ def _face_at(track: list[dict], take_t: float) -> list[float] | None:
 
 
 def _title(ctx: Ctx) -> str:
+    """The title of the video, or "" when it has none: the package stage's stand-in for a missing title is a name for a
+    list of videos, never the words of a cover."""
     meta = read_artifact(ctx.o("meta.json"), "meta") if ctx.o("meta.json").exists() else {}
-    return str((meta.get("snippet") or {}).get("title") or "Video")
+    title = str((meta.get("snippet") or {}).get("title") or "")
+    return "" if title == NEUTRAL_TITLE else title
 
 
 def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height: int = 0) -> Path:
@@ -469,10 +475,8 @@ def _headline_words(
 
 
 def _safe_title(ctx: Ctx, title: str) -> str:
-    for candidate in (title, "Video", "Watch"):
-        if _cleared(ctx, candidate):
-            return candidate
-    raise StageFailed("No thumbnail title passed the scan policy")
+    """The title, or "" when the scan stops it: no other words take its place."""
+    return title if _cleared(ctx, title) else ""
 
 
 def _transcript_excerpt(words: list[dict], at: float, limit: int = 2400) -> str:
@@ -1283,7 +1287,9 @@ def _band_thumbnails(
             break
         prints.add(digest)
         reasons = [f"{style} gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
-        if creative.source == "fallback" and not series:
+        if not title and not line_words and not changed:
+            reasons.append("the video has no title, so its cover has no words: set package.title")
+        elif creative.source == "fallback" and not series:
             reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
         if changed and changed.startswith("no words"):
             reasons.append(changed)
@@ -1728,6 +1734,16 @@ def thumbnails(ctx: Ctx) -> None:
     spoken = bool(read_artifact(ctx.w("words.json"), "words")) if ctx.w("words.json").exists() else None
     faceless = not presenter_faces(presenter, windows, spoken)
     style_setting = str(settings.get("style", "face") or "face")
+    title = _safe_title(ctx, _title(ctx))
+    graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
+    edit = ctx.edits().get("thumbnail") or {}
+    fixed_text = (edit.get("text") or "").strip()
+    texts = fallback_headlines(list(graphics.get("cues") or []), title)
+    fallback_texts = [row for row in texts if row[0] and _cleared(ctx, " ".join(row[0]))]
+    if style_setting not in ("band", "poster") and not fallback_texts and not (fixed_text and _cleared(ctx, fixed_text)):
+        # The face design is built around words. Without any, a whole frame is the better picture.
+        log("INFO: thumbnails: the video has no title and no words on screen: whole frames without words")
+        style_setting = "band"
     # Without a presenter, people in the footage are pictures like any other: the best of all go on the covers.
     pictures_only = style_setting != "face" and (faceless or (spoken is False and style_setting in ("band", "poster")))
     if faceless and not pictures_only:
@@ -1738,8 +1754,6 @@ def thumbnails(ctx: Ctx) -> None:
     exposure = grade(plan, role)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     headline_words = _headline_words(ctx, words, windows, redacted)
-    title = _safe_title(ctx, _title(ctx))
-    graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
     broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
     limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
     threads = ctx.compute_threads()
@@ -1781,8 +1795,6 @@ def thumbnails(ctx: Ctx) -> None:
     elif style_setting == "poster" and position == "auto" and width >= 1.5 * height:
         position = "wide"  # room for the words beside the subject too
 
-    edit = ctx.edits().get("thumbnail") or {}
-    fixed_text = (edit.get("text") or "").strip()
     cover_words, words_share = _cover_words(ctx, style_setting, fixed_text, title, (width, height))
 
     def view(rgb: np.ndarray, faces: list[list[float]]) -> tuple[int, int, int, int]:
@@ -1940,7 +1952,6 @@ def thumbnails(ctx: Ctx) -> None:
         if choice.crop is None:
             log(f"INFO: thumbnails: skipped screen panel {path.name}: {choice.reason}")
     broll = broll_frames(broll_doc, ingest) if bool(ctx.p("thumbnails.broll_plates", True)) else []
-    fallback_texts = fallback_headlines(list(graphics.get("cues") or []), title)
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     matte, matte_reason = (
         _cutout_engine(ctx)
@@ -2103,7 +2114,7 @@ def thumbnails(ctx: Ctx) -> None:
         headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
         if not _cleared(ctx, headline):
             creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
-            headline = title
+            headline = title or " ".join(fallback_texts[0][0])
             creative_brief = plain_creative(request)
             creative_brief["lines"] = [{"text": headline, "emphasis": True, "color": "white"}]
         if (side := candidate["score"].get("headline_position")) in ("left", "right"):
@@ -2250,7 +2261,7 @@ def thumbnails(ctx: Ctx) -> None:
         except (ValueError, OSError) as error:
             fallback_used = True
             asset_notes.append(f"creative assembly fell back: {error}")
-            headline = headline if fixed_text else title
+            headline = headline if fixed_text or not title else title
             assembled = plain_brief(headline, inputs)
         rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
         composed = time.monotonic()

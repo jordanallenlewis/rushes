@@ -528,3 +528,31 @@ def test_a_lock_of_any_shape_is_read_or_refused(value, key):
             share.read_lock(raw.encode())
         except share.ShareError as e:
             assert e.problems
+
+
+def test_the_length_of_a_shot_is_part_of_a_style(tmp_path):
+    """How long a shot lasts is the rhythm a viewer sees; how long the video is belongs to one video."""
+    body = MINE + '[cut]\nengine = "highlights"\nshot_min_s = 1.0\nshot_max_s = 2.5\ntarget_s = 45.0\ninclude = [[1.0, 4.0]]\n'
+    out = _export(tmp_path, body)
+    kept = {k: v for k, v in out.shared.values.items() if k.startswith("cut.")}
+    assert kept == {"cut.engine": "highlights", "cut.shot_min_s": 1.0, "cut.shot_max_s": 2.5}
+    assert {x.key for x in out.left_out} == {"cut.target_s", "cut.include"}
+    lock = share.read_lock(out.lock.encode())
+    assert (lock.shared["cut.shot_min_s"], lock.shared["cut.shot_max_s"]) == (1, 2.5) and "cut.target_s" not in lock.shared
+    for bad in ("shot_min_s = 0.3", "shot_min_s = 3.0\nshot_max_s = 2.0", "shot_max_s = 500"):
+        with pytest.raises(share.ShareError, match="shot_"):
+            share.read(style("[cut]\n" + bad).encode())
+
+
+def test_a_lock_from_before_a_setting_was_shared_still_counts(tmp_path):
+    out = _export(tmp_path)
+    doc = json.loads(out.lock)
+    for key in ("cut.shot_min_s", "cut.shot_max_s"):
+        del doc["shared"][key]
+    lock = share.read_lock(json.dumps(doc).encode())
+    check = share.check_lock(share.load_text(out.shared.text()), lock)
+    assert check.added == ["cut.shot_max_s", "cut.shot_min_s"] and not (check.changed or check.gone or check.local)
+    out.shared.share["values_sha256"] = lock.sha256
+    f = tmp_path / "kept.toml"
+    f.write_text(out.shared.installed(lock), encoding="utf-8")
+    assert P.load(str(f)).get("cut.shot_max_s") == P.load("talking-head").get("cut.shot_max_s")
