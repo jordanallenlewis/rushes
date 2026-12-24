@@ -168,6 +168,9 @@ ignore = ["E501", "E731", "B905", "E702", "E701", "E741"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test (with its setup) that runs this long hangs: print where every thread stands and end it, so the report names it.
+faulthandler_timeout = 900
+faulthandler_exit_on_timeout = true
 markers = [
   "e2e: end-to-end pipeline run on the sample take (needs ffmpeg)",
   "smoke: synthetic end-to-end smoke test (needs ffmpeg)",
