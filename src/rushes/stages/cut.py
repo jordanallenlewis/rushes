@@ -31,6 +31,7 @@ import math
 import re
 from bisect import bisect_right
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +49,7 @@ from ..contract import RushesError
 from ..decision_id import decision_key, ms
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
+from ..ffpipe import Pipe
 from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
@@ -157,9 +159,13 @@ def silence_pieces(wav: Path, duration: float, E: dict, db: float) -> list[dict]
     return out
 
 
-def highlight_frames(ctx: Ctx, duration: float) -> np.ndarray | None:
-    """One small RGB frame per score step of the take, for ``highlights.look``; None (said in the log) when the picture
-    cannot be read: the shots are then chosen by the score alone."""
+LOOK_RUN = 256  # small frames held at once
+
+
+def highlight_look(ctx: Ctx, duration: float) -> dict[str, np.ndarray] | None:
+    """``highlights.look`` over one small RGB frame per score step of the take, read a run at a time so an hour never
+    sits in memory; None (said in the log) when the picture cannot be read: the shots are then chosen by the score
+    alone."""
     if not ctx.w("ingest.json").exists():
         return None
     ing = jload(ctx.w("ingest.json"))
@@ -167,19 +173,25 @@ def highlight_frames(ctx: Ctx, duration: float) -> np.ndarray | None:
     offset = video_offset_s(ing, "main")
     w, h = highlights.LOOK_SIZE
     vf = f"setpts=PTS-STARTPTS-({offset})/TB,fps={1 / highlights.STEP:g}:start_time=0,scale={w}:{h}:flags=area,format=rgb24"
-    r = run(
+    size = w * h * 3
+    pipe = Pipe(
         ["ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0:v:0", "-an", "-t", f"{duration:.3f}", "-vf", vf]
         + ["-f", "rawvideo", "-"],
-        capture_output=True,
-        check=False,
+        stdout=True,
     )
-    n = len(r.stdout) // (w * h * 3)
-    if r.returncode != 0 or n == 0:
-        log(
-            f"WARNING: cut (highlights): no small frames of {Path(src).name}; views may repeat: {r.stderr.decode(errors='replace')[-200:]}"
-        )
+    assert pipe.stdout is not None
+    runs = iter(partial(pipe.stdout.read, LOOK_RUN * size), b"")
+    try:
+        whole = (r[: len(r) // size * size] for r in runs)
+        seen = highlights.look(np.frombuffer(r, np.uint8).reshape(-1, h, w, 3) for r in whole)
+    except BaseException:
+        pipe.abort()
+        raise
+    code, err = pipe.finish()
+    if code != 0 or not len(seen["view"]):
+        log(f"WARNING: cut (highlights): no small frames of {Path(src).name}; views may repeat: {err[-200:]}")
         return None
-    return np.frombuffer(r.stdout[: n * w * h * 3], np.uint8).reshape(n, h, w, 3)
+    return seen
 
 
 def clip_joins(ing: dict) -> list[float]:
@@ -194,6 +206,7 @@ class HighlightChoice:
 
     duration: float
     fps: float
+    signals: dict[str, np.ndarray]
     score: np.ndarray
     weights: dict[str, float]
     picture: dict[str, np.ndarray] | None
@@ -224,6 +237,18 @@ class HighlightChoice:
             fps=self.fps,
         )
 
+    def reasons(self, pieces: list[dict], named: list[list[float]] | None = None) -> list[str]:
+        """Why each piece is in the edit (``highlights.reasons``); ``named``: moments kept by hand besides the profile's."""
+        return highlights.reasons(
+            pieces,
+            self.signals,
+            duration=self.duration,
+            target_s=self.target_s,
+            shot_s=self.shot_s,
+            include=[*self.include, *(named or [])],
+            picture=self.picture,
+        )
+
 
 def highlight_choice(ctx: Ctx, ing: dict, sents: list[dict], blocked: list[tuple[float, float]]) -> HighlightChoice:
     """The highlights engine's signals: the picture's activity (work/analysis.json), the sound (work/voice.wav) and the
@@ -236,17 +261,20 @@ def highlight_choice(ctx: Ctx, ing: dict, sents: list[dict], blocked: list[tuple
         except Exception:  # noqa: BLE001 - without the picture signal the sound and the speech still choose
             main = {}
     env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP) if ctx.w("voice.wav").exists() else None
-    sig = highlights.signals(duration, activity=main.get("activity") or [], envelope=env, hop=edgelib.HOP, sentences=sents)
-    score, used = highlights.scores(sig)
     target = float(ctx.p("cut.target_s", 60.0))
     lo, hi = float(ctx.p("cut.shot_min_s", 2.0)), float(ctx.p("cut.shot_max_s", 6.0))
-    frames = highlight_frames(ctx, duration) if duration > target + lo else None  # else the take is kept whole
+    seen = highlight_look(ctx, duration) if duration > target + lo else None  # else the take is kept whole
+    sig = highlights.signals(
+        duration, activity=main.get("activity") or [], envelope=env, hop=edgelib.HOP, sentences=sents, look=seen
+    )
+    score, used = highlights.scores(sig)
     return HighlightChoice(
         duration=duration,
         fps=fps,
+        signals=sig,
         score=score,
         weights=used,
-        picture=highlights.look(frames) if frames is not None else None,
+        picture=seen,
         scenes=[float(x["t"]) for x in main.get("scenes") or []],
         joins=clip_joins(ing),
         sentences=sents,
@@ -261,9 +289,7 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
     """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots, never splitting a
     sentence and never running from one joined recording into the next. Writes work/highlights.json."""
     pieces, target, duration = choice.shots(), choice.target_s, choice.duration
-    for p in pieces:
-        if any(a < p["src1"] and p["src0"] < b for a, b in choice.include):
-            p["asked"] = True  # named in cut.include, not chosen by its score
+    pieces = [p | {"reason": why} for p, why in zip(pieces, choice.reasons(pieces))]
     jsave(
         ctx.w("highlights.json"),
         {"target_s": target, "shot_s": list(choice.shot_s), "weights": choice.weights, "shots": pieces}
@@ -274,6 +300,28 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
         f"(target {target:g}s; signals {', '.join(f'{k} {v:.2f}' for k, v in choice.weights.items()) or 'none: the take start'})"
     )
     return [{k: p[k] for k in ("src0", "src1", "sids")} for p in pieces]
+
+
+BY_HAND = "you put it in, or made it longer"
+
+
+def say_why(
+    ctx: Ctx, choice: HighlightChoice, pieces: list[dict], named: list[list[float]], hand: list[list[float]] = ()
+) -> None:
+    """Put the reason for every shot of the finished highlights edit on its piece, in work/decisions.json and the events.
+    ``hand``: the stretches a person put in in Review (``edits.json`` ``keep_spans``)."""
+    shots = []
+    for p, why in zip(pieces, choice.reasons(pieces, named)):
+        if any(a < p["src1"] and p["src0"] < b for a, b in hand):
+            why = BY_HAND
+        p["reason"] = why
+        shots.append({"t": round(p["out0"], 3), "src0": round(p["src0"], 3), "src1": round(p["src1"], 3), "reason": why})
+    first, last = min(p["src0"] for p in pieces), max(p["src1"] for p in pieces)
+    why = f"{len(pieces)} shots between {mmss(first)} and {mmss(last)} of a recording of {mmss(choice.duration)}"
+    did = decision_key("shots", ["highlights"])
+    decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "shots", "reason": why, "shots": shots})
+    ctx.events.decided("the shots of the edit", why, chosen=f"{len(pieces)} shots", decision_id=did)
+    log(f"cut (highlights): {why}; " + "; ".join(f"{mmss(s['src0'])} {s['reason']}" for s in shots))
 
 
 NO_BEAT_CUTS = "The cuts are not on the beat of the music: "
@@ -350,6 +398,7 @@ def beat_cuts(
     spans = highlights.scene_spans(choice.duration, choice.scenes, choice.joins, out_fps)
     best: onbeat.Fit | None = None
     ask, bar = choice.target_s, onbeat.BAR * beats.period
+    worth = highlights.worth_showing(choice.score, choice.picture)  # a longer shot does not grow into a spoiled picture
     for _ in range(MAX_BEAT_TRIES):
         shots = choice.shots(ask, limits, include=keep, blocked=blocked)
         for s in shots:
@@ -360,7 +409,7 @@ def beat_cuts(
                     s["must"] = (min(m[0], x), max(m[1], y))
         got = onbeat.fit(
             shots,
-            choice.score,
+            worth,
             times,
             down,
             fps=out_fps,
@@ -1977,6 +2026,14 @@ def build_edl(
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
     hold_foreign_shots(ctx, pieces, out_fps, video_offset_s(ing, "main"))
+    if choice is not None:
+        say_why(
+            ctx,
+            choice,
+            pieces,
+            [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids],
+            spanlib.seconds(ed, "keep_spans"),
+        )
     flashes = [a for a, b in damage.take_spans(damaged_rushes(ctx).get("cam")) if b - a <= damage.HOLD_S + 1e-6]
     if flashes := [t for t in flashes if any(p["src0"] <= t < p["src1"] for p in pieces)]:
         warn.append(
@@ -2138,7 +2195,7 @@ def music_unread(ctx: Ctx | None, key: str) -> bool:
 def _cut_key_values(ctx: Ctx, values: dict) -> dict:
     """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
-    values = {k: v for k, v in values.items() if not music_unread(ctx, k)}
+    values = soundrun.mood_key({k: v for k, v in values.items() if not music_unread(ctx, k)})
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
@@ -2191,7 +2248,7 @@ def end_card_hold(ctx: Ctx) -> float:
 
 @stage(
     "cut",
-    version=6,
+    version=7,
     reads=[
         "cut",
         "scan.enabled",

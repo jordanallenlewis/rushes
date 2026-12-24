@@ -238,27 +238,11 @@ def why_removed(s: dict, edl: dict, pieces: list[Piece], noted: dict[int, str], 
     return "filler" if said and said <= FILLER_ONLY and said != {"and"} else "unknown"
 
 
-SIGNALS = {"picture": "movement", "loudness": "loud sound", "onsets": "sudden sounds", "speech": "speech"}
-
-
-def picture_reason(p: Piece, edl: dict, shots: dict | None) -> str | None:
-    """Why a piece without words is in the edit, in plain words: from ``highlights.json`` for an edit chosen by picture
-    and sound; None when no record says it."""
-    if edl.get("engine") in ("silence", "auto-editor"):
-        return "There is sound here"
-    lap = lambda s: min(p.src1, float(s["src1"])) - max(p.src0, float(s["src0"]))  # noqa: E731
-    best = max((shots or {}).get("shots") or [], key=lap, default=None)
-    if best is None or lap(best) <= 0:
-        return None
-    if best.get("asked"):
-        return "Your style asks for this moment"
-    if sum(float(s["src1"]) - float(s["src0"]) for s in shots["shots"]) >= float(shots.get("source_s") or 1e9) - 0.05:
-        return "The recording is short enough to keep all of it"
-    seen = [SIGNALS[k] for k in SIGNALS if (shots.get("weights") or {}).get(k)]
-    if not seen:
-        return "Nothing in the recording stands out, so the edit starts at its beginning"
-    what = " and ".join([", ".join(seen[:-1]), seen[-1]] if len(seen) > 1 else seen)
-    return f"Chosen for its {what}: {round(100 * float(best.get('score') or 0))} of 100"
+def picture_reason(raw: dict, engine: str | None) -> str | None:
+    """Why a piece without words is in the edit, in plain words: the reason the cut wrote on it; None when it has none."""
+    if why := str(raw.get("reason") or ""):
+        return why[0].upper() + why[1:]
+    return "There is sound here" if engine in ("silence", "auto-editor") else None
 
 
 def pack(
@@ -274,7 +258,6 @@ def pack(
     flags: dict | None = None,
     edits_cut: set[int] | None = None,
     cut_out: list[str] | None = None,
-    shots: dict | None = None,
     shortened: set[int] | None = None,
     scanned: set[int] | None = None,
     stale: set[str] | None = None,
@@ -297,7 +280,7 @@ def pack(
     (``plan_source``: its ``source``; ``llm`` marks the chapters ``chosen_by: "model"``);
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
-    ``cut_out``: the stretches it leaves out (``cut_spans``); ``shots``: ``highlights.json``, what the choice by picture and sound saw;
+    ``cut_out``: the stretches it leaves out (``cut_spans``);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
@@ -335,7 +318,7 @@ def pack(
             stale=False,
             **({"cold_open": True} if p.copy else {}),
         )
-        if not sids and (reason := picture_reason(p, edl, shots)):
+        if not sids and (reason := picture_reason(raw, edl.get("engine"))):
             e["reason"] = reason
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
@@ -949,10 +932,6 @@ def build(
     lay = optional("layout")
     if lay and lay.get("appearances"):
         inputs.append("work/layout.json")
-    shots = None  # what the highlights engine chose and by which signals
-    if edl.get("engine") == "highlights" and (work / "highlights.json").exists():
-        shots = jload(work / "highlights.json")
-        inputs.append("work/highlights.json")
     shortened, scanned = set(), set()  # sentences the cut left out for the length, and the ones the scan dropped
     for name, field, into in (("selection", "drop_sentences", shortened), ("scan", "dropped_sentences", scanned)):
         if (work / f"{name}.json").exists():
@@ -1047,7 +1026,6 @@ def build(
         model_flags=jload(work / "flags.json").get("model") if flags is not None else None,
         edits_cut=edits_cut,
         cut_out=cut_out,
-        shots=shots,
         shortened=shortened,
         scanned=scanned,
         stale=stale,

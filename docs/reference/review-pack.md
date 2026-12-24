@@ -77,7 +77,7 @@ Where the entries come from:
   ordinal there for an `edits.json` card; the take time of a spoken word; or the end). A card with nothing to tie it
   to has no `anchor` and is snapped (below).
 - **Pieces without words** (`cut.engine` `highlights`, `silence` or `auto-editor`): the `reason` comes from
-  `work/highlights.json` (the signals the choice went by and the score), and stays away when no record says it. A
+  `edl.json` (what the cut wrote on the piece), and stays away when no record says it. A
   stretch `edits.json` `cut_spans` leaves out is listed under `removed` with `rush` and without a `sid`.
 - **Overlays** of a stage that the profile switches off are left out, as the render leaves them out. An overlay
   without a box has no `box`.

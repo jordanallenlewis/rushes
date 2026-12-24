@@ -18,6 +18,15 @@ on a worker's processor sends the **whole source file**, including unused footag
 Other engines can also send whole files. The token and footage travel over **plain HTTP** unless a TLS proxy is in
 front of it. Use it only with your own machine on a trusted local network (see Security notes below).
 
+## Checking a paired computer
+
+A [paired computer](how-to/two-computers.md#check-for-missing-parts) exposes `GET /v1/readiness` and
+`POST /v1/prepare` over the pinned connection. The environment worker and its ordinary bearer token cannot
+install parts. The only request field is `ids`, a list of missing model identifiers. The receiving Rushes checks
+its own registry, reserves free space on the model disk and verifies file sizes and hashes before publishing files.
+A running worker job blocks preparation. A download blocks new worker jobs. Setup never changes the Python
+environment. Older workers can still answer health checks without supporting preparation.
+
 ## Set up the worker (GPU machine)
 
 1. Install the **same Rushes version** as the client, plus the GPU runtime. NVIDIA on Windows or Linux:
@@ -235,7 +244,7 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 | `--engines` | all core engines | Engine ids to offer. Plugins are never served. |
 | `--busy-cmd` | none | Run before every job, and again once the job holds the GPU (it may have waited behind another one): a non-zero exit refuses the job (its first output line is the reason) and the client falls back. Use it to keep the GPU for games or other work. |
 | `--idle-exit` | `0` (never) | Exit after this many seconds without a request, so a supervisor can start the worker on demand. |
-| `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, earlier where the disk has less than 10 GB free (5% of a small disk), and a file larger than the store is refused. |
+| `--max-blob-gb` | a quarter of the free disk space, at most `20` | Copies of input files kept for reuse, completed and in-progress uploads together. The ones unused longest are removed first, also between jobs when the disk gets short: 10 GB (5% of a small disk) stay free in any case. A copy unused for 3 days is removed whatever the limit. A file larger than the limit is refused. `rushes worker copies --root DIR` shows them, `--clear` removes those not in use. |
 | `--max-inflight` | `2` | Requests allowed to decode/encode or transfer concurrently. GPU model calls stay bounded and ordered by the inference gate; values below 2 are raised to 2. |
 | `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | `last` keeps the most recent engine configuration loaded while the configured headroom remains; `none` releases it after every job. Isolated GPU jobs keep the model in their warm child process. |
 | `--warm-headroom-gb` | `0.5` (`RUSHES_WORKER_WARM_HEADROOM_GB`) | Free GPU memory a kept-warm model must leave after its job; with less, the model is released at once. |
@@ -317,7 +326,10 @@ list. The stage record says how many pieces each computer finished (`finished`).
   first-build latency are acceptable. Verify the worker stream contains `onnxruntime providers`, `effective precision`,
   and `fp16 numerics check`, and verify `state.json` `engines[].cache_material.precision`.
 - **Inputs once.** Files in a request are uploaded in chunks under their sha256 and reused by later requests, so an
-  input (a whole file for other engines) is sent once even when it is processed in many ranges.
+  input (a whole file for other engines) is sent once even when it is processed in many ranges. The worker keeps a file
+  for 30 minutes after it said that it has it. When a copy is gone later (its owner cleared the copies, or they were
+  old), the worker answers `missing_input` and the client sends the file again, up to twice; then the run goes on
+  elsewhere as with any worker that is `unavailable`.
 - **Results as files.** The worker returns the result with file references, the client downloads them into the
   engine's scratch folder, and the result then looks exactly like a local one (the range cache, trimming and stitching
   are unchanged).

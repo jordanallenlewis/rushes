@@ -68,6 +68,11 @@ _PRIVACY_PATTERNS = (
 )
 
 
+def is_private(text: str) -> bool:
+    """Whether a line of text holds an email, phone number, address, credential or token."""
+    return any(pattern.search(text) for pattern in _PRIVACY_PATTERNS)
+
+
 def detect_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
     """Return the first MediaPipe face's 478 frame-pixel landmarks, if available."""
     if not mediapipe_available():
@@ -94,6 +99,15 @@ def detect_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
 
 def _ocr_rows(image: Image.Image) -> list[tuple[str, float, float]] | None:
     """Return text, confidence, and box-area share; None means OCR is unavailable."""
+    lines = ocr_lines(image)
+    if lines is None:
+        return None
+    area = max(image.width * image.height, 1)
+    return [(text, score, (box[2] - box[0]) * (box[3] - box[1]) / area if box else 0.0) for text, score, box in lines]
+
+
+def ocr_lines(image: Image.Image) -> list[tuple[str, float, tuple[float, float, float, float] | None]] | None:
+    """Each line of text with its confidence and its box (left, top, right, bottom in pixels); None: OCR is unavailable."""
     try:
         from rapidocr import RapidOCR  # noqa: PLC0415
     except ImportError:
@@ -102,7 +116,6 @@ def _ocr_rows(image: Image.Image) -> list[tuple[str, float, float]] | None:
         result = RapidOCR()(image.convert("RGB"))  # an image, not an array: RapidOCR takes arrays as BGR
     except Exception:  # noqa: BLE001 - optional OCR/model failures must fail closed
         return None
-    area = max(image.width * image.height, 1)
     if hasattr(result, "txts"):
         text_values = result.txts
         texts = list(text_values) if text_values is not None else []
@@ -118,12 +131,9 @@ def _ocr_rows(image: Image.Image) -> list[tuple[str, float, float]] | None:
         boxes = [row[0] if row else None for row in rows if len(row) > 1]
     out = []
     for text, score, box in zip(texts, scores, boxes, strict=False):
-        box_area = 0.0
-        if box is not None:
-            points = np.asarray(box, np.float32).reshape(-1, 2)
-            if len(points):
-                box_area = float(np.ptp(points[:, 0]) * np.ptp(points[:, 1]) / area)
-        out.append((str(text), float(score), box_area))
+        points = np.asarray([] if box is None else box, np.float32).reshape(-1, 2)
+        bounds = (*points.min(axis=0).tolist(), *points.max(axis=0).tolist()) if len(points) else None
+        out.append((str(text), float(score), bounds))
     return out
 
 
@@ -181,7 +191,7 @@ def choose_panel_crop(image_path: Path | str) -> PanelChoice:
         rows = _ocr_rows(cropped)
         if rows is None:
             return PanelChoice(None, "ocr unavailable: not using the panel")
-        if any(any(pattern.search(text) for pattern in _PRIVACY_PATTERNS) for text, _, _ in rows):
+        if any(is_private(text) for text, _, _ in rows):
             private = True
             continue
         if any(confidence < 0.55 and box_area >= 0.01 for _, confidence, box_area in rows):

@@ -12,21 +12,16 @@ from rushes import cut_spans, highlights
 from rushes import feedback as fb
 from rushes import review_pack as rp
 from rushes.artifacts import read_artifact
-from rushes.stages.cut import build_edl
+from rushes.stages.cut import BY_HAND, build_edl
 
 from .conftest import has_ffmpeg
 from .test_edges import _cut_ctx
 from .test_highlights import _activity
 
 PIECES = [
-    {"src0": 2.0, "src1": 6.0, "out0": 0.0, "out1": 4.0, "sids": []},
+    {"src0": 2.0, "src1": 6.0, "out0": 0.0, "out1": 4.0, "sids": [], "reason": "a lot of movement"},
     {"src0": 10.0, "src1": 14.0, "out0": 4.0, "out1": 8.0, "sids": []},
 ]
-SHOTS = {
-    "source_s": 90.0,
-    "weights": {"picture": 0.5, "loudness": 0.3},
-    "shots": [{"src0": 2.0, "src1": 6.0, "score": 0.84}, {"src0": 10.0, "src1": 14.0, "score": 0.7, "asked": True}],
-}
 
 
 def _edl(engine="highlights"):
@@ -38,7 +33,7 @@ def _edl(engine="highlights"):
 
 
 def _pack(engine="highlights", **kw):
-    return rp.pack(_edl(engine), sentences=[], **({"shots": SHOTS} | kw))
+    return rp.pack(_edl(engine), sentences=[], **kw)
 
 
 def _doc(*decisions):
@@ -47,11 +42,9 @@ def _doc(*decisions):
 
 def test_a_piece_without_words_says_why_it_is_in_the_edit():
     first, second = _pack()["cuts"]
-    assert first["reason"] == "Chosen for its movement and loud sound: 84 of 100"
-    assert second["reason"] == "Your style asks for this moment"
-    assert "text" not in first
-    assert _pack("silence")["cuts"][0]["reason"] == "There is sound here"
-    assert "reason" not in _pack(shots=None)["cuts"][0]  # no record knows: nothing is made up
+    assert first["reason"] == "A lot of movement" and "text" not in first
+    assert "reason" not in second  # no record knows: nothing is made up
+    assert _pack("silence")["cuts"][1]["reason"] == "There is sound here"
 
 
 def test_a_rejected_piece_is_left_out_listed_and_can_be_put_back():
@@ -112,7 +105,9 @@ def test_the_cut_takes_out_and_puts_in_only_what_was_asked(tmp_path):
         ctx.profile.values.update(
             {"cut.engine": "highlights", "cut.target_s": 12.0, "cut.shot_min_s": 2.0, "cut.shot_max_s": 4.0}
         )
-        return ctx, [(p["src0"], p["src1"]) for p in build_edl(ctx)["pieces"]]
+        edl = build_edl(ctx)
+        ctx.edl_said = [p["reason"] for p in edl["pieces"]]
+        return ctx, [(p["src0"], p["src1"]) for p in edl["pieces"]]
 
     schema = {"schema": "rushes.edits/2"}
     ctx, first = cut(schema)
@@ -122,5 +117,6 @@ def test_the_cut_takes_out_and_puts_in_only_what_was_asked(tmp_path):
     _, without = cut(schema | {"cut_spans": [cut_spans.name("main", round(a * 1000), round(b * 1000))]})
     assert without == first[1:]
     a, b = first[-1]
-    _, longer = cut(schema | {"keep_spans": [cut_spans.name("main", round(b * 1000), round(b * 1000) + 1000)]})
+    longer_ctx, longer = cut(schema | {"keep_spans": [cut_spans.name("main", round(b * 1000), round(b * 1000) + 1000)]})
     assert longer[:-1] == first[:-1] and longer[-1] == pytest.approx((a, b + 1.0), abs=1 / 30)
+    assert longer_ctx.edl_said[-1] == BY_HAND and longer_ctx.edl_said[:-1] == ctx.edl_said[:-1]

@@ -74,7 +74,8 @@ def _find_worker(ask: Ask) -> bool | None:
         address = rows[int(address) - 1]["address"]
     if not address or address == "s":
         return None
-    print(f"  Pairing with {address} lets it process footage. Check its address on the sharing screen.")
+    print(f"  Pairing with {address} lets you use each other's device: footage of an edit goes to the other one.")
+    print("  It can use this device only while this one is shared. Check the address on the sharing screen.")
     code = ask("Code shown there (Enter to cancel): ").strip()
     if not code or code == "s":
         return None

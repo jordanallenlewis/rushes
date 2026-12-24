@@ -4,13 +4,15 @@ For footage where the words do not carry the edit (an action recording, a long r
 workshop clip under machine noise), and for any take that must come down to a set length: ``cut.target_s`` seconds of
 the take, in shots of ``cut.shot_min_s`` to ``cut.shot_max_s``, played in source order.
 
-Every step of ``STEP`` seconds gets a score from four signals, each ranked within the take (0..1), so a loud or busy
+Every step of ``STEP`` seconds gets a score from five signals, each ranked within the take (0..1), so a loud or busy
 take is judged against itself:
 
 - picture: analyze's activity (mean luma change per second), the part of the take where something moves;
 - loudness: the voice track's level (the sound of the action: sparks, a tool, a crowd);
 - onsets: how far the level rises over the second before (a hit, a start, a spark), what a cut on the sound lands on;
-- speech: a sentence of the transcript covers the step (a spoken line is a moment too).
+- speech: a sentence of the transcript covers the step (a spoken line is a moment too);
+- view: how much there is to look at (colour, sharp detail, light: ``thumbs.context.appeal``, as for thumbnails), so a
+  composed picture counts when nothing in it moves.
 
 A signal that does not vary over the take (no analysis, digital silence, no transcript) carries no weight; the others
 share it. Shots are taken best first: the window with the highest mean score inside one picture scene (it never crosses
@@ -18,12 +20,21 @@ a hard cut, except to finish a sentence), never starting or ending inside a spok
 sentence, up to ``SENTENCE_GROW`` x the longest shot, or gives it up; longer sentences are used, whole, only when the
 edit would otherwise stay under half the target), kept at least one longest shot away from the shots already
 taken so the edit covers the whole take (unless that costs more than ``SPREAD_SLACK`` of mean score: then the best
-window next to one wins), until the target is filled. Moments named in ``cut.include`` are taken first. A take no longer than the target plus one shortest shot is kept whole.
+window next to one wins), until the target is filled. Moments named in ``cut.include`` are taken first. A take no longer
+than the target plus one shortest shot is kept whole.
 
-With small frames of the take (``look``) three more rules hold, each judged on the picture itself:
+A long recording is also shown across its length: a step near a chosen shot, near measured against the distance the
+shots would have if they were evenly spread, loses up to ``PULL_COST`` (``pull``). That is a soft pull, a part that is
+better by more than it still gets several shots, and it grows with how much longer the take is than the edit
+(``PULL_FROM`` to ``PULL_FULL`` times): a take a few times the length of its edit is chosen as if there were none.
+
+With small frames of the take (``look``) four more rules hold, each judged on the picture itself:
 
 - variety: a view that is already in the edit counts for less each time it comes back (``REPEAT_COST``), so one camera
-  that happens to be busy does not fill the edit while the others are never seen;
+  that happens to be busy does not fill the edit while the others are never seen. Two pictures are one view when their
+  colours agree block by block, or when their layout does in another light (an exposure that drifts, a sun that rises);
+- spoiled pictures: one that is mostly blown out, black, out of focus or covered by something close loses up to
+  ``SPOILED_COST``, however much it moves (a glove over the lens, a lamp straight into it);
 - detail: a picture with almost nothing in it (smoke, sky, a covered lens) ranks under one that shows something;
 - fades: no shot runs across a dissolve of the source, as it never crosses a hard cut.
 
@@ -31,29 +42,47 @@ Where several recordings were joined into one take (``ingest.clips``) the joins 
 cuts, whatever the picture detector says: no shot, not even one that finishes a sentence or was asked for by name, runs
 from one recording into the next (``joins``). Shots end and start on the scene's own frames, not on the score steps.
 
+``reasons`` says in plain words why each piece of the finished edit is in it.
+
 Pure functions; the cut stage reads the inputs and places the pieces (``rushes.stages.cut``).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 import numpy as np
+from scipy.ndimage import maximum_filter1d, median_filter
+
+from .thumbs.context import appeal, frame_stats
 
 STEP = 0.25  # seconds per score step
-WEIGHTS = {"picture": 0.45, "loudness": 0.25, "onsets": 0.15, "speech": 0.15}
+WEIGHTS = {"picture": 0.45, "loudness": 0.25, "onsets": 0.15, "speech": 0.15, "view": 0.2}
 ONSET_BACK_S = 1.0  # an onset is the rise of the level over the mean of this much before it
 SPREAD_SLACK = 0.1  # a shot away from the others is taken while its mean score is at most this under the best
 SENTENCE_GROW = 3.0  # a shot grows to hold a whole sentence up to this many times cut.shot_max_s
 
-LOOK_SIZE = (64, 36)  # the small frames ``look`` reads, one per step
+PULL_COST = 0.25  # off the mean score right beside a chosen shot, down to nothing an even spacing away
+PULL_FROM, PULL_FULL = 5.0, 20.0  # take over edit length: no pull up to the first, all of it from the second
+
+LOOK_SIZE = (128, 72)  # the small frames ``look`` reads, one per step
 VIEW_GRID = (8, 6)  # a view's signature: the mean colour of this many blocks
 SAME_VIEW = (0.06, 0.12)  # RMS of two signatures (0..1): one view up to the first, unrelated from the second on
-REPEAT_COST = 0.45  # off the mean score of a shot, per shot of the very same view already in the edit; twice that when
+SAME_LAYOUT = (0.95, 0.8)  # correlation of two signatures: one view in another light from the first, unrelated at the second
+FLAT_VIEW = 0.03  # a signature that varies less than this has no layout to compare
+REPEAT_COST = 0.45  # off the mean score of a shot, per shot of the very same view already in the edit; three times when
 # the two would follow each other (one camera cutting to itself is a jump)
 BARE_SHARE = 0.3  # less picture detail than this share of the take's median is a bare picture
 BARE_COST = 2.0  # off the score of a bare step: chosen only when nothing else is left
+SPOILED_COST = 1.0  # off the score of a wholly spoiled step
+SPOILED_NEAR_S = 1.0  # s: and of the steps this near it, since a hand over the lens for a moment spoils a shot
+BLOWN = (0.2, 0.6)  # share of the picture that is burnt out: spoiled from the first, wholly at the second
+BLACK = (0.9, 0.99)  # share that is black
+SOFT = (0.25, 0.08)  # sharp detail against the take's median: out of focus or smeared from the first, wholly at the second
+COVER_GRID = (16, 9)  # blocks the picture's fine detail is read in, to find something held in front of it
+COVERED = (0.15, 0.35)  # share of the blocks that lose the detail they have both before and after
+COVER_S = 10.0  # s: before and after are the usual detail of this long on either side
 FADE_SPANS_S = (0.5, 0.75, 1.0)  # half lengths a dissolve is looked for at
 FADE_CHANGE = 0.08  # the picture before and after a dissolve differ by at least this
 FADE_MIX = 0.3  # and the frame between them is their average to within this share of that difference (a hard cut: 0.5)
@@ -80,8 +109,10 @@ def signals(
     envelope: np.ndarray | None = None,
     hop: float = 0.01,
     sentences: Sequence[dict] = (),
+    look: dict[str, np.ndarray] | None = None,
 ) -> dict[str, np.ndarray]:
-    """The raw per-step signals (picture, loudness, onsets, speech); a missing input gives no entry."""
+    """The raw per-step signals (picture, loudness, onsets, speech, view); a missing input gives no entry. ``look``: the
+    result of the function of that name."""
     n = max(1, math.ceil(duration / STEP - 1e-9))
     centres = (np.arange(n) + 0.5) * STEP
     out: dict[str, np.ndarray] = {}
@@ -105,6 +136,8 @@ def signals(
         for s in sentences:
             speech[(centres >= float(s["t0"])) & (centres < float(s["t1"]))] = 1.0
         out["speech"] = speech
+    if look is not None and len(look["appeal"]):
+        out["view"] = look["appeal"][np.minimum(np.arange(n), len(look["appeal"]) - 1)]
     return out
 
 
@@ -127,32 +160,188 @@ def scores(sig: dict[str, np.ndarray], weights: dict[str, float] | None = None) 
     return total, used
 
 
-def look(frames: np.ndarray) -> dict[str, np.ndarray]:
-    """What ``choose`` needs to know about the picture, from one small RGB frame per step (``n x h x w x 3``, 0..255):
-    ``view`` (each step's signature), ``detail`` (mean luma gradient) and ``fade`` (the step is inside a dissolve)."""
+def _ramp(x: np.ndarray, start: float, full: float) -> np.ndarray:
+    """0 up to ``start``, 1 from ``full`` on (either may be the larger)."""
+    return np.clip((x - start) / (full - start), 0.0, 1.0)
+
+
+def _look_at(frames: np.ndarray) -> dict[str, np.ndarray]:
+    """The measures of ``look`` that need one frame at a time, for a run of frames."""
     x = np.asarray(frames, dtype=np.float32) / 255.0
     n, h, w, _ = x.shape
+    small = x[:, : h // 2 * 2, : w // 2 * 2].reshape(n, h // 2, 2, w // 2, 2, 3).mean(axis=(2, 4))
     gw, gh = VIEW_GRID
-    ys, xs = np.linspace(0, h, gh + 1).astype(int), np.linspace(0, w, gw + 1).astype(int)
+    ys, xs = np.linspace(0, h // 2, gh + 1).astype(int), np.linspace(0, w // 2, gw + 1).astype(int)
     view = np.stack(
-        [x[:, ys[j] : ys[j + 1], xs[i] : xs[i + 1]].mean(axis=(1, 2)) for j in range(gh) for i in range(gw)], axis=1
+        [small[:, ys[j] : ys[j + 1], xs[i] : xs[i + 1]].mean(axis=(1, 2)) for j in range(gh) for i in range(gw)], axis=1
     ).reshape(n, -1)
-    luma = x @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    weights = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    full, luma = x @ weights, small @ weights
     detail = np.abs(np.diff(luma, axis=1)).mean(axis=(1, 2)) + np.abs(np.diff(luma, axis=2)).mean(axis=(1, 2))
-    small = x.reshape(n, -1)
+    stats = [frame_stats(f) for f in np.asarray(frames)]
+    fine = np.zeros((n, h, w), dtype=np.float32)
+    fine[:, 1:-1, 1:-1] = np.abs(
+        4 * full[:, 1:-1, 1:-1] - full[:, :-2, 1:-1] - full[:, 2:, 1:-1] - full[:, 1:-1, :-2] - full[:, 1:-1, 2:]
+    )
+    cw, ch = COVER_GRID
+    rows, cols = np.linspace(0, h, ch + 1).astype(int)[:-1], np.linspace(0, w, cw + 1).astype(int)[:-1]
+    blocks = np.add.reduceat(np.add.reduceat(fine, rows, axis=1), cols, axis=2).reshape(n, -1)
+    return {
+        "small": np.round(small * 255).astype(np.uint8).reshape(n, -1),
+        "view": view,
+        "detail": detail,
+        "blocks": blocks,
+        "sharp": np.array([s["detail"] for s in stats]),
+        "appeal": np.array([appeal(s) for s in stats]),
+        "blown": (full > 0.94).mean(axis=(1, 2)),
+        "black": (full < 0.04).mean(axis=(1, 2)),
+    }
+
+
+def covered(blocks: np.ndarray) -> np.ndarray:
+    """Per step, how much of the picture (0..1) has lost the fine detail it has both before and after: a hand, a cloth or
+    a strap close to the lens. A view that simply holds less (a sky, a new shot) has less on one side of it too."""
+    k = max(1, round(COVER_S / STEP / 2))
+    usual = median_filter(blocks, size=(2 * k + 1, 1), mode="nearest")
+    n = len(blocks)
+    at = np.arange(n)
+    around = np.minimum(usual[np.maximum(0, at - k - 1)], usual[np.minimum(n - 1, at + k + 1)])
+    return ((around > 0.35 * float(np.median(blocks))) & (blocks < 0.3 * around)).mean(axis=1)
+
+
+def look(frames: np.ndarray | Iterable[np.ndarray]) -> dict[str, np.ndarray]:
+    """What the engine needs to know about the picture, from one small RGB frame per step (``n x h x w x 3``, 0..255, or
+    runs of them one after another, so an hour is never held in full): ``view`` (each step's signature), ``detail`` (mean
+    luma gradient), ``appeal`` (how much there is to look at), ``spoiled`` (0..1: blown out, black, out of focus, covered) and
+    ``fade`` (the step is inside a dissolve)."""
+    runs = [frames[i : i + 256] for i in range(0, len(frames), 256)] if isinstance(frames, np.ndarray) else frames
+    parts = [_look_at(r) for r in runs if len(r)]
+    if not parts:
+        return {k: np.zeros(0) for k in ("view", "detail", "appeal", "spoiled", "fade")}
+    got = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+    small, detail, hidden = got.pop("small"), got["detail"], covered(got["blocks"])
+    n = len(small)
+    usual = float(np.median(got["sharp"]))
+    soft = _ramp(got["sharp"] / usual, *SOFT) if usual > 0 else np.zeros(n)
+    spoiled = np.maximum.reduce([_ramp(got["blown"], *BLOWN), _ramp(got["black"], *BLACK), soft, _ramp(hidden, *COVERED)])
+    spoiled = maximum_filter1d(spoiled, 2 * round(SPOILED_NEAR_S / STEP) + 1, mode="nearest")
     fade = np.zeros(n, dtype=bool)
     for span in FADE_SPANS_S:
         k = max(1, round(span / STEP))
         if n <= 2 * k:
             continue
-        a, mid, b = small[: n - 2 * k], small[k : n - k], small[2 * k :]
-        change = np.sqrt(((b - a) ** 2).mean(axis=1))
-        off = np.sqrt(((mid - (a + b) / 2) ** 2).mean(axis=1))
+        change, off = np.empty(n - 2 * k), np.empty(n - 2 * k)
+        for i in range(0, n - 2 * k, 1024):
+            j = min(n - 2 * k, i + 1024)
+            a, mid, b = (small[i + s : j + s].astype(np.float32) / 255 for s in (0, k, 2 * k))
+            change[i:j] = np.sqrt(((b - a) ** 2).mean(axis=1))
+            off[i:j] = np.sqrt(((mid - (a + b) / 2) ** 2).mean(axis=1))
         for i in np.flatnonzero((change >= FADE_CHANGE) & (off <= FADE_MIX * change)):
             fade[i + 1 : i + 2 * k] = True  # the steps strictly between the two clean pictures
     if fade.mean() > FADE_MAX_SHARE:
         fade[:] = False
-    return {"view": view, "detail": detail, "fade": fade}
+    return {"view": got["view"], "detail": detail, "appeal": got["appeal"] * (1 - spoiled), "spoiled": spoiled, "fade": fade}
+
+
+def pull(duration: float, target_s: float) -> float:
+    """How much the edit is pulled over the whole recording (0..1), by how much longer the take is than the edit."""
+    return float(np.clip(np.log(duration / target_s / PULL_FROM) / np.log(PULL_FULL / PULL_FROM), 0.0, 1.0))
+
+
+def even_spacing(duration: float, target_s: float, shot_s: tuple[float, float]) -> float:
+    """Seconds between the shots of an edit that is spread evenly over the take."""
+    return duration / max(2.0, target_s / (sum(shot_s) / 2))
+
+
+def _per_step(x: np.ndarray, n: int) -> np.ndarray:
+    """``x`` for ``n`` score steps (the last steps may have no frame of their own)."""
+    return x[np.minimum(np.arange(n), len(x) - 1)]
+
+
+def worth_showing(score: np.ndarray, picture: dict[str, np.ndarray] | None) -> np.ndarray:
+    """The score less what a bare or a spoiled picture costs."""
+    worth = np.asarray(score, dtype=float)
+    if picture is None or not len(picture["view"]):
+        return worth
+    detail, spoiled = _per_step(picture["detail"], len(worth)), _per_step(picture["spoiled"], len(worth))
+    return worth - BARE_COST * (detail < BARE_SHARE * float(np.median(detail))) - SPOILED_COST * spoiled
+
+
+class Views:
+    """The signatures of a take, to tell where the same view comes back."""
+
+    def __init__(self, picture: dict[str, np.ndarray], n: int):
+        self.n, self.view = n, _per_step(picture["view"], n)
+        shape = self.view.reshape(n, -1, 3)
+        shape = shape - shape.mean(axis=(1, 2), keepdims=True)
+        size = np.sqrt((shape**2).mean(axis=(1, 2)))
+        self.shape = shape.reshape(n, -1) / (np.maximum(size, FLAT_VIEW)[:, None] * math.sqrt(self.view.shape[1]))
+
+    def like(self, a: float, b: float) -> np.ndarray:
+        """Per step, how much its view is one that ``a``..``b`` shows (0..1). A shot may show more than one view (a
+        moment the user named): the nearest counts."""
+        like, i0 = np.zeros(self.n), min(self.n - 1, int(a / STEP))
+        for k in range(i0, min(self.n, max(i0 + 1, math.ceil(b / STEP))), round(1 / STEP)):
+            apart = np.sqrt(((self.view - self.view[k]) ** 2).mean(axis=1))
+            like = np.maximum(like, _ramp(apart, SAME_VIEW[1], SAME_VIEW[0]))
+            like = np.maximum(like, _ramp(self.shape @ self.shape[k], SAME_LAYOUT[1], SAME_LAYOUT[0]))
+        return like
+
+
+SAYS = {
+    "picture": "a lot of movement",
+    "loudness": "loud sound",
+    "onsets": "a sudden sound",
+    "speech": "someone speaks",
+    "view": "a clear, colourful view",
+}
+STANDS_OUT = 0.7  # a signal is a reason for a shot from this mean rank on (0.5 is the usual moment of the take)
+
+
+def reasons(
+    pieces: Sequence[dict],
+    sig: dict[str, np.ndarray],
+    *,
+    duration: float,
+    target_s: float,
+    shot_s: tuple[float, float],
+    include: Sequence[Sequence[float]] = (),
+    picture: dict[str, np.ndarray] | None = None,
+) -> list[str]:
+    """Why each piece (``src0``, ``src1``) of the finished edit is in it, in plain words. Read from the piece as it is
+    played, so it stays true after the edges were moved (to a beat, off a damaged picture)."""
+    if duration <= target_s + shot_s[0]:
+        return ["the recording is not longer than the edit, so all of it is kept"] * len(pieces)
+    ranks = {k: r for k in WEIGHTS if k in sig and (r := _rank(sig[k])) is not None}
+    n = max((len(v) for v in sig.values()), default=1)
+    seen = Views(picture, n) if picture is not None and len(picture["view"]) else None
+    far = even_spacing(duration, target_s, shot_s) / 2 if pull(duration, target_s) else math.inf
+    out = []
+    for k, p in enumerate(pieces):
+        a, b = float(p["src0"]), float(p["src1"])
+        at = slice(min(n - 1, int(a / STEP)), max(int(a / STEP) + 1, math.ceil(b / STEP)))
+        others = [(j, float(o["src0"]), float(o["src1"])) for j, o in enumerate(pieces) if j != k]
+        why = ["asked for by name"] if any(x < b and a < y for x, y in include) else []
+        level = {s: float(np.mean(r[at])) if s != "speech" else float(np.max(sig[s][at])) for s, r in ranks.items()}
+        why += [SAYS[s] for s in sorted(level, key=lambda s: -WEIGHTS[s] * level[s]) if level[s] >= STANDS_OUT]
+        if others and min(max(x - b, a - y) for _, x, y in others) >= far:
+            why.append("shows a part of the recording no other shot is near")
+        if not why:
+            mean = sum(WEIGHTS[s] * v for s, v in level.items()) / max(1e-9, sum(WEIGHTS[s] for s in level))
+            why.append(
+                "picture and sound together above the usual" if mean >= 0.5 else "the best of what was left to fill the length"
+            )
+        if seen is not None:
+            like = seen.like(a, b)
+            again = [
+                j for j, x, y in others if j < k and np.mean(like[int(x / STEP) : max(int(x / STEP) + 1, int(y / STEP))]) >= 0.5
+            ]
+            if again:
+                why.append(f"much the same view as shot {again[0] + 1}")
+            if picture is not None and float(np.mean(_per_step(picture["spoiled"], n)[at])) >= 0.5:
+                why.append("part of the picture is burnt out, dark, soft or covered")
+        out.append("; ".join(why))
+    return out
 
 
 def steps_between(flags: np.ndarray) -> list[tuple[float, float]]:
@@ -284,25 +473,15 @@ def choose(
         named = split_at_joins([{"src0": a, "src1": b} for a, b, _ in picks], joins, fps or 1000.0)
         picks = [(p["src0"], p["src1"], mean_score(p["src0"], p["src1"])) for p in named]
     total = sum(b - a for a, b, _ in picks)
-    worth = np.asarray(score, dtype=float)
-    view = None
-    if picture is not None and len(picture["view"]):
-        at = np.minimum(np.arange(n), len(picture["view"]) - 1)  # the last steps may have no frame of their own
-        view, detail = picture["view"][at], picture["detail"][at]
-        worth = worth - BARE_COST * (detail < BARE_SHARE * float(np.median(detail)))
-        faded = picture["fade"][at]
-    else:
-        faded = np.zeros(n, dtype=bool)
+    seen = Views(picture, n) if picture is not None and len(picture["view"]) else None
+    worth = worth_showing(score, picture)
+    faded = _per_step(picture["fade"], n) if picture is not None and seen is not None else np.zeros(n, dtype=bool)
+    spoiled = _per_step(picture["spoiled"], n) if picture is not None and seen is not None else np.zeros(n)
+    clear = spoiled < 0.5
     likeness: list[np.ndarray] = []  # per shot in ``picks``: how much each step's view is the one it shows (0..1)
 
     def shown(a: float, b: float) -> np.ndarray:
-        if view is None:
-            return np.zeros(n)
-        i0 = min(n - 1, int(a / STEP))
-        apart = np.full(n, np.inf)  # a shot may show more than one view (a moment the user named): the nearest counts
-        for v in view[i0 : max(i0 + 1, math.ceil(b / STEP)) : round(1 / STEP)]:
-            apart = np.minimum(apart, np.sqrt(((view - v) ** 2).mean(axis=1)))
-        return np.clip((SAME_VIEW[1] - apart) / (SAME_VIEW[1] - SAME_VIEW[0]), 0.0, 1.0)
+        return seen.like(a, b) if seen is not None else np.zeros(n)
 
     def repeats() -> np.ndarray:
         """How much of each step's view the edit shows already, and shows right before or after it."""
@@ -311,16 +490,27 @@ def choose(
         for k, at in enumerate(order):
             before = int(picks[order[k - 1]][1] / STEP) if k else 0
             after = int(picks[order[k + 1]][0] / STEP) if k + 1 < len(order) else n
-            out[before:after] += likeness[at][before:after]
+            out[before:after] += 2 * likeness[at][before:after]
+        if clear.any():  # a spoiled picture is no new view: it counts as seen as often as the usual clear one
+            out = np.maximum(out, spoiled * float(np.median(out[clear])))
         return out
 
     likeness += [shown(a, b) for a, b, _ in picks]
+    pulled = PULL_COST * pull(duration, target_s)
+    even = even_spacing(duration, target_s, (least, shot_max_s))
+
+    def crowded() -> np.ndarray:
+        """How near each step is to a chosen shot (1 beside it, 0 an even spacing away)."""
+        out = np.zeros(n)
+        for a, b, _ in picks if pulled else ():
+            out = np.maximum(out, 1 - np.maximum(0.0, np.maximum(a - centres, centres - b)) / even)
+        return out
 
     def best_window(gap: float, want: int) -> tuple[int, int, float] | None:
         closed = barred | faded | shut
         for a, b, _ in picks:
             closed[max(0, int(math.floor((a - gap) / STEP + 1e-9))) : min(n, int(math.ceil((b + gap) / STEP - 1e-9)))] = True
-        csum = np.concatenate([[0.0], np.cumsum(worth - REPEAT_COST * repeats())])
+        csum = np.concatenate([[0.0], np.cumsum(worth - REPEAT_COST * repeats() - pulled * crowded())])
         bad = np.concatenate([[0], np.cumsum(closed)])
         for win in range(min(want, n), lmin - 1, -1):
             means = (csum[win:] - csum[:-win]) / win

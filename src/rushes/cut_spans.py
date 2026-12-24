@@ -75,6 +75,11 @@ def edit(edits: dict, field: str, rush: str, a: float, b: float) -> list[dict]:
     return changes
 
 
+def seconds(edits: dict, field: str, rush: str = "main") -> list[list[float]]:
+    """The stretches of ``field`` in seconds of the recording."""
+    return [[a / 1000, b / 1000] for a, b in _of(edits, field, rush)]
+
+
 def apply(pieces: Sequence[dict], edits: dict, fps: float, duration: float, rush: str = "main") -> list[dict]:
     """``pieces`` (``src0`` / ``src1`` seconds) with the kept stretches in and the cut ones out, on whole frames.
     A stretch that touches a piece makes it longer; one on its own is a piece. A cut stretch wins over a kept one."""

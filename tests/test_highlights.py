@@ -232,7 +232,7 @@ def test_a_moving_camera_and_a_hard_cut_are_no_dissolves():
 def test_the_stage_reads_small_frames_and_goes_on_without_them(tmp_path):
     import subprocess
 
-    from rushes.stages.cut import highlight_frames
+    from rushes.stages.cut import highlight_look
 
     ctx = _cut_ctx(tmp_path, [], [], 12.0)
     clip = tmp_path / "a.mp4"
@@ -241,10 +241,10 @@ def test_the_stage_reads_small_frames_and_goes_on_without_them(tmp_path):
         check=True,
     )
     ctx.w("ingest.json").write_text(json.dumps({"main": str(clip)}))
-    frames = highlight_frames(ctx, 12.0)
-    assert frames is not None and abs(len(frames) - 48) <= 1 and frames.shape[1:] == (36, 64, 3)
+    look = highlight_look(ctx, 12.0)
+    assert look is not None and {len(v) for v in look.values()} <= {47, 48, 49}
     ctx.w("ingest.json").write_text(json.dumps({"main": str(tmp_path / "gone.mp4")}))
-    assert highlight_frames(ctx, 12.0) is None
+    assert highlight_look(ctx, 12.0) is None
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -252,7 +252,7 @@ def test_the_stage_reads_small_frames_and_goes_on_without_them(tmp_path):
 def test_offset_grid(tmp_path, offset):
     import subprocess
 
-    from rushes.stages.cut import highlight_frames
+    from rushes.stages.cut import highlight_look
 
     ctx = _cut_ctx(tmp_path, [], [], 2.0)
     clip = tmp_path / "grid.mp4"
@@ -272,15 +272,15 @@ def test_offset_grid(tmp_path, offset):
     ctx.w("ingest.json").write_text(
         json.dumps({"main": str(clip), "offsets": {"main": offset - 0.25}, "video_delays": {"main": {"video_delay_ms": 250}}})
     )
-    frames = highlight_frames(ctx, 2.0)
-    assert frames is not None
-    assert (frames.mean(axis=(1, 2, 3)) > 128).tolist() == [i * highlights.STEP + offset >= 1 for i in range(8)]
+    look = highlight_look(ctx, 2.0)
+    assert look is not None
+    assert (look["view"].mean(axis=1) > 0.5).tolist() == [i * highlights.STEP + offset >= 1 for i in range(8)]
 
 
 def test_grown_shot_avoids_dissolve():
     score = np.zeros(80)
     score[:12] = 1
-    picture = dict(view=np.ones((80, 2)), detail=np.ones(80), fade=np.arange(80) == 14)
+    picture = dict(view=np.ones((80, 3)), detail=np.ones(80), spoiled=np.zeros(80), fade=np.arange(80) == 14)
     shots = highlights.choose(
         20, score, target_s=3, shot_min_s=2, shot_max_s=3, sentences=[dict(id=0, t0=2, t1=4)], picture=picture
     )
@@ -416,3 +416,117 @@ def test_damage_inside_a_good_moment_leaves_no_flash(tmp_path):
     edl = build_edl(_ride_ctx(tmp_path, damaged=[bad], **{"cut.include": [[96.4, 101.0]]}))
     assert not any(p["src0"] < 98.5 - 0.01 and p["src1"] > 97.0 + 0.01 for p in edl["pieces"])
     assert min(p["out1"] - p["out0"] for p in edl["pieces"]) >= 1.0
+
+
+# ---- a long recording (#898): spread over its length, spoiled pictures, one view in another light, reasons
+LONG = 3600.0
+KW = {"target_s": 60.0, "shot_min_s": 4.0, "shot_max_s": 9.0}
+
+
+def _steps(duration, parts, usual):
+    score = np.full(round(duration / highlights.STEP), usual) + np.random.default_rng(4).uniform(0, 0.02)
+    for a, b, v in parts:
+        score[round(a / highlights.STEP) : round(b / highlights.STEP)] = v
+    return score
+
+
+def _thirds(shots, duration):
+    return {int(3 * s["src0"] / duration) for s in shots}
+
+
+def test_a_long_recording_is_shown_across_its_length():
+    """The last five minutes score a little higher than all the rest: they no longer fill the whole edit."""
+    shots = highlights.choose(LONG, _steps(LONG, [(3300, 3600, 0.65)], 0.5), **KW)
+    assert _thirds(shots, LONG) == {0, 1, 2}
+    assert sum(s["src0"] >= 3300 for s in shots) <= len(shots) / 2
+    assert any(s["src0"] >= 3300 for s in shots)
+
+
+def test_a_part_that_is_clearly_better_still_fills_the_edit():
+    shots = highlights.choose(LONG, _steps(LONG, [(3300, 3600, 0.9)], 0.3), **KW)
+    assert all(s["src0"] >= 3300 for s in shots)
+
+
+def test_the_pull_grows_with_the_length_and_leaves_short_takes_alone(monkeypatch):
+    pulls = [highlights.pull(60.0 * k, 60.0) for k in (2, 5, 10, 20, 60)]
+    assert pulls[:2] == [0.0, 0.0] and 0 < pulls[2] < 1 and pulls[3:] == [1.0, 1.0]
+    score = np.random.default_rng(6).random(round(180 / highlights.STEP))
+    kw = {"target_s": 40.0, "shot_min_s": 2.0, "shot_max_s": 4.5}
+    with_pull = highlights.choose(180.0, score, **kw)
+    monkeypatch.setattr(highlights, "PULL_COST", 0.0)
+    assert highlights.choose(180.0, score, **kw) == with_pull
+
+
+def _spoil(img, how):
+    w, h = highlights.LOOK_SIZE
+    if how == "blown":
+        img = img.copy()
+        img[:, : round(w * 0.6)] = 255
+    elif how == "black":
+        img = img * 0.02
+    elif how == "blurred":
+        import cv2
+
+        img = cv2.GaussianBlur(img, (0, 0), 12)
+    elif how == "covered":  # a glove over half the picture for a few seconds
+        img = img.copy()
+        img[:, : w // 2] = 90
+    return img
+
+
+@pytest.mark.parametrize("how", ["blown", "black", "blurred", "covered"])
+def test_a_spoiled_picture_loses_however_much_it_moves(how):
+    good = _camera(1)
+    look = highlights.look(_film([(good, 40.0), (_spoil(good, how), 4.0), (good, 44.0)]))
+    assert look["spoiled"][160:176].min() > 0.9 and look["spoiled"][:150].max() < 0.1 and look["spoiled"][186:].max() < 0.1
+    activity = [{"t": t, "value": 0.3 if 40 <= t < 44 else 0.01 + 0.0001 * (t % 7)} for t in range(88)]
+    score, _ = highlights.scores(highlights.signals(88.0, activity=activity, look=look))
+    shots = highlights.choose(88.0, score, target_s=12.0, shot_min_s=2.0, shot_max_s=4.0, picture=look)
+    assert shots and not any(s["src0"] < 44.0 and s["src1"] > 40.0 for s in shots)
+
+
+def test_a_calm_clear_view_beats_a_dull_one_as_calm():
+    grey = np.repeat(_camera(2).mean(axis=2, keepdims=True), 3, axis=2) * 0.2 + 90
+    look = highlights.look(_film([(grey, 60.0), (_camera(3), 20.0), (grey, 60.0)]))
+    sig = highlights.signals(140.0, activity=_activity(140.0, [(100.0, 104.0)]), look=look)
+    score, used = highlights.scores(sig)
+    assert set(used) == {"picture", "view"}
+    shots = highlights.choose(140.0, score, target_s=8.0, shot_min_s=2.0, shot_max_s=4.0, picture=look)
+    assert any(60.0 <= s["src0"] and s["src1"] <= 80.0 for s in shots)
+
+
+def test_the_same_view_in_another_light_is_not_used_twice_while_others_are_left():
+    a, b = _camera(1), _camera(2)
+    dim = a * 0.55 + 10  # the exposure drifted: every colour differs, the layout does not
+    frames = _film([(a, 30.0), (dim, 30.0), (b, 30.0)])
+    look = highlights.look(frames)
+    assert np.sqrt(((look["view"][20] - look["view"][140]) ** 2).mean()) > highlights.SAME_VIEW[1]
+    score = np.repeat([0.8, 0.75, 0.5], 120)
+    kw = {"target_s": 8.0, "shot_min_s": 3.0, "shot_max_s": 4.0, "scenes": [30.0, 60.0]}
+    shots = highlights.choose(90.0, score, picture=look, **kw)
+    assert [_camera_of(s, 30.0) for s in shots] == [0, 2]
+
+
+def test_reasons_are_plain_words_about_the_piece_as_played():
+    cams = _film([(_camera(1), 60.0), (_camera(2), 60.0), (_camera(1), 60.0)])
+    look = highlights.look(cams)
+    sig = highlights.signals(180.0, activity=_activity(180.0, [(70.0, 80.0)]), look=look)
+    kw = {"duration": 180.0, "target_s": 10.0, "shot_s": (2.0, 4.0), "picture": look}
+    pieces = [{"src0": 10.0, "src1": 13.0}, {"src0": 71.0, "src1": 75.0}, {"src0": 150.0, "src1": 153.0}]
+    first, second, third = highlights.reasons(pieces, sig, include=[[9.0, 12.0]], **kw)
+    assert first.startswith("asked for by name") and "a lot of movement" in second
+    assert "much the same view as shot 1" in third and "same view" not in first + second
+    assert highlights.reasons(pieces[:1], sig, **(kw | {"target_s": 179.0})) == [
+        "the recording is not longer than the edit, so all of it is kept"
+    ]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_every_shot_of_the_edit_says_why_it_is_there(tmp_path):
+    ctx = _ride_ctx(tmp_path, **{"cut.include": [[20.0, 24.0]]})
+    edl = build_edl(ctx)
+    assert all(p["reason"] for p in edl["pieces"])
+    assert [p["reason"] for p in edl["pieces"] if p["src0"] < 22.0 < p["src1"]][0].startswith("asked for by name")
+    made = [d for d in json.loads(ctx.w("decisions.json").read_text())["decisions"] if d["kind"] == "shots"]
+    assert [s["reason"] for s in made[0]["shots"]] == [p["reason"] for p in edl["pieces"]]
+    assert all(s["reason"] for s in json.loads(ctx.w("highlights.json").read_text())["shots"])

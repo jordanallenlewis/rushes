@@ -30,7 +30,7 @@ from ..audio import soundrun
 from ..audio import soundscape as ss
 from ..audio.chain import room_tone
 from ..audio.dsp import TAIL_FADE_S
-from ..audiolab import dynamics_gates, measure
+from ..audiolab import SILENT_FLOOR, dynamics_gates, measure
 from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
@@ -440,11 +440,27 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     if start := soundrun.music_start(ctx):
         A = {**A, "music_start_s": start}
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
+    lim = dict(
+        min_crest=float(ctx.p("qa.min_crest", 9.0)),
+        max_limiter=float(ctx.p("qa.max_limiter_share", 0.05)),
+        max_floor=max_floor,
+    )
+    tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
+    chain_cfg = {
+        **A,
+        "sfx": [],
+        "max_pause_floor": max_floor,
+        "max_boom": max_boom,
+        "tail_s": held_tail_s(edl),
+        "bed_music": soundrun.has_music({"sound": sound}),
+        "loudness_tolerance": tol,
+        "max_limiter_share": lim["max_limiter"],
+    }
     try:
         rep = voice_chain.finish(
             edit,
             words,
-            {**A, "sfx": [], "max_pause_floor": max_floor, "max_boom": max_boom, "tail_s": held_tail_s(edl)},
+            chain_cfg,
             ctx.work,
             beds_fn=beds_fn,
             no_speech=no_speech,
@@ -469,20 +485,18 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         music = bool(A.get("music")) or bool(last.get("chosen"))
         rep["tail"] = tail | {"music": music}
     fin, target = rep["out"], float(A["target_lufs"])
-    tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
-    lim = dict(
-        min_crest=float(ctx.p("qa.min_crest", 9.0)),
-        max_limiter=float(ctx.p("qa.max_limiter_share", 0.05)),
-        max_floor=max_floor,
-    )
     floor_src = fin if rep.get("voice_floor_in_master") is None else {**fin, "floor_pause": rep["voice_floor_in_master"]}
     rep["gates"] = {"integrated": abs(fin["I"] - target) <= tol, "true_peak": fin["TP"] <= tpmax}
     if A.get("chain", "simple") == "voice":
         dv = dynamics_gates(rep["voice"], rep["limiter_share"], **lim)
         dm = dynamics_gates(floor_src, None, **lim)
-        rep["gates"].update(crest=dv["crest"], limiter=dv["limiter"], pause_floor=dm["pause_floor"])
+        rep["gates"]["limiter"] = dv["limiter"]
+        if not no_speech:  # both judge a voice; without one there is nothing for them to measure
+            rep["gates"].update(crest=dv["crest"], pause_floor=dm["pause_floor"])
     rep["gates"]["no_clipping"] = fin["clipped"] == 0
-    if fin.get("floor_pause") is None:
+    if no_speech:
+        rep["pause_floor"] = "not checked (no speech in this edit)"
+    elif fin.get("floor_pause") is None:
         rep["pause_floor"] = "not measured (no words in pauses: transcribe the take, or a take without pauses)"
     rep["notes"] = {k: rep[k] for k in ("pause_floor",) if k in rep}
     warn_only = set(ctx.p("qa.warn_only") or [])
@@ -560,7 +574,7 @@ def _record_versions(rep: dict) -> None:
 def _key_values(values: dict) -> dict:
     """The generated-bed keys (audio.music_generate*, generate.*) enter the key only when a bed is generated, so a
     profile that does not ask for one keeps its audio key (rushes#259)."""
-    values = values.copy()
+    values = soundrun.mood_key(values).copy()
     if values.get("audio.denoise") in ("auto", "deepfilternet") and find_deep_filter():
         values["deep-filter"] = _program_version("deep-filter")
     if values.get("audio.chain") == "simple" and which("ffmpeg-normalize"):
@@ -588,7 +602,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
 
 @stage(
     "audio",
-    version=5,
+    version=6,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -677,7 +691,9 @@ def audio(ctx: Ctx) -> None:
     if A["highpass"] > 0:
         filters.append(f"highpass=f={A['highpass']}:poles=2")
     den = A["denoise"]
-    floor = before.get("floor_pause") if before.get("floor_pause") is not None else before.get("floor", -90)
+    floor = before.get("floor_pause")
+    if floor is None or floor <= SILENT_FLOOR:
+        floor = before.get("floor", -90)
     rel_floor = (floor or -90) - (before["I"] if before["I"] > -70 else -23)  # room tone relative to speech loudness
     need = rel_floor > -45
     if den == "auto":
