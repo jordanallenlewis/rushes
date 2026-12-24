@@ -1173,7 +1173,8 @@ def _process_voice(
         x, S["deplosive"] = deplosive(x, sr, where=where)
         x = _finite(x, "de-plosive", S)
         steps.append("de-plosive < 150 Hz")
-    floor = floor0 = pause_floor(x, sr, words)
+    talk = words and [*words, *(C.get("loud") or [])]  # a loud moment without words is no room tone either
+    floor = floor0 = pause_floor(x, sr, talk)
     S["floor_at_work"] = round(floor, 1)
     # gate-aware: how far the room tone must come down so that, after the gain to the target, it ends under the gate
     max_floor = float(C.get("max_pause_floor", -55.0))
@@ -1189,7 +1190,7 @@ def _process_voice(
         x = _finite(x, "denoise", S)
         S["denoise"] = desc
         steps.append(desc)
-        floor = pause_floor(x, sr, words)
+        floor = pause_floor(x, sr, talk)
         plan["denoise_db"] = round(floor0 - floor, 1)
     else:
         S["denoise"] = f"skipped (room tone {floor:.1f} dBFS at the working level)"
@@ -1334,7 +1335,13 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     warn: list[str] = []
     x = _finite(x, "input", S)
     x_in = x
-    rep: dict = {"chain": "voice", "in": measure(voice, words or None), "stages": S, "steps": steps, "warnings": warn}
+    rep: dict = {
+        "chain": "voice",
+        "in": measure(voice, words or None, C.get("loud")),
+        "stages": S,
+        "steps": steps,
+        "warnings": warn,
+    }
     target, tp = float(C["target_lufs"]), float(C["true_peak"])
 
     # Float input over full scale (a hot OBS track keeps its overs in float): scaled to peak 1.0 before anything else.
@@ -1471,8 +1478,8 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         S["master"]["capped_at_db"] = capped
     steps.append(f"master gain {gm:+.2f} dB, true-peak limiter at {tp - 0.1:g} dBTP")
     rep["limiter_share"] = round(share, 4)
-    rep["voice"] = measure(work / "voice_bus.wav", words or None)
-    rep["out"] = measure(work / "mix.wav", words or None)
+    rep["voice"] = measure(work / "voice_bus.wav", words or None, C.get("loud"))
+    rep["out"] = measure(work / "mix.wav", words or None, C.get("loud"))
     rep["beds"] = len(beds)
     fo = rep["out"].get("floor_pause")
     if beds and rep["voice"].get("floor_pause") is not None:  # the beds fill the pauses by design: gate the voice

@@ -141,6 +141,8 @@ Alternatives:
 | `cut.on_beat` | `"auto"` | `highlights` engine: `auto`, `always` or `off`; every cut on a beat of the music (see above). |
 | `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
+| `cut.loud_moments` | `true` | `words` engine: a wait in which something much louder than the voice happens stays in ([below](#loud-moments-without-words)). `false` closes it like any other wait. |
+| `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), counted from where the sound rises. |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
 | `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. `0` starts on the first breath. |
@@ -180,6 +182,14 @@ Pacing rules (findings 52 and 53): the video never starts the instant the speake
 
 Every number is a profile key; `short-vertical` keeps its tighter values.
 
+### Loud moments without words
+
+An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. A stretch longer than `cut.loud_max_s` ends at the quietest instant of the last second before the limit, and its sound fades out over 0.4 s.
+
+The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
+
+It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). An approved storyboard decides by itself; the storyboard maker names the loud moments its parts do not play.
+
 ### Pauses the edit keeps on purpose
 
 `work/edl.json` `pauses` lists every pause of 0.3 s or more between two heard words that is in the edit for a reason, with its place in the edit, its length and the reason. The last check (`pauses` in [qa](qa.md)) measures the finished edit against this list. A pause with none of these reasons is not listed, and fails there when it is longer than `qa.max_pause`.
@@ -188,6 +198,7 @@ Every number is a profile key; `short-vertical` keeps its tighter values.
 |---|---|
 | `pace` | Within `cut.max_pause`. |
 | `point` | After a key point, within `cut.key_pause`. Never inside a sentence. |
+| `loud` | Something much louder than the voice happens in it (`cut.loud_moments`). |
 | `sound` | `cut.engine` `silence` or `auto-editor`: the sound of the place goes on, a tool or a game. A quiet stretch in it may not be longer than the cut allows. Quiet means under `cut.silence_db`, or no more than the even noise of the room (15 dB or more under the voice). |
 | `picture` | `cut.engine = "highlights"`: the shots were chosen for their picture. |
 | `whole` | `cut.engine = "none"`: nothing is cut out. |
@@ -399,9 +410,11 @@ Override single decisions in `edits.json` in the take folder, using sentence ids
 {"cut": [12, 13], "keep": [4]}
 ```
 
-An edit without words (`highlights`, `silence`, `auto-editor`) goes by stretches of the recording instead, in
-milliseconds: `cut_spans` leaves one out, `keep_spans` puts one in. The engine chooses as it would without them, so
-every other piece stays where it is. An edit laid on the beat of its music is then no longer promised to be on it, and a
+A stretch without words goes by its place in the recording instead, in milliseconds: `cut_spans` leaves one out,
+`keep_spans` puts one in. In an edit by words that is a loud moment, or a wait you want back: it plays between the
+sentences around it, the last check accepts the pause as planned, and a spoken word is never added or removed this way.
+In an edit without words (`highlights`, `silence`, `auto-editor`) it is any piece. The engine chooses as it would
+without them, so every other piece stays where it is. An edit laid on the beat of its music is then no longer promised to be on it, and a
 notice says so.
 
 With an approved storyboard these two lists come after it and before it in rank: a part without words that a person left

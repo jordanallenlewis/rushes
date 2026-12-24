@@ -172,6 +172,18 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     return play, hear
 
 
+def loud_parts(row: dict) -> list[list[float]]:
+    """Where something much louder than the voice happens between the words of a file (``rushes.loud_moments``)."""
+    import soundfile as sf  # noqa: PLC0415
+
+    from .. import loud_moments  # noqa: PLC0415
+
+    if len(row["words"]) < 2:
+        return []
+    y, rate = sf.read(str(voice_files(row)[1]), dtype="float32")
+    return [[round(a, 2), round(b, 2)] for (a, b), _ in loud_moments.find(y, rate, row["words"])]
+
+
 def _voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
     """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
     if spans is None:
@@ -593,6 +605,8 @@ class Reader:
                 with share(n):
                     got = hear_words(r, self.ctx, n, self.threads)
                 r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "timing": got["timing"]}
+                if self.ctx.p("cut.loud_moments", True):
+                    r["loud"] = loud_parts(r)
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)

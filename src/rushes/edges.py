@@ -782,7 +782,8 @@ def edges_gate(
     after the scene start, the first 0.15 s of the voice are quiet, no black frames in the first 0.2 s. End: the last kept
     word is a sentence end at least ``MIN_SOURCE_END`` before the source end, the level drops under floor + 6 dB within the
     tail, the master runs at least ``min_tail_s`` past the word, the last 0.1 s of the voice are quiet. A fragment the user
-    kept (``edits.json`` ``keep``; ``edges.override``) is reported, not failed. ``lead_pad_s``: the render holds the first
+    kept (``edits.json`` ``keep``; ``edges.override``) is reported, not failed; nor is a side where the edit starts or ends
+    on a stretch without words (``edges.start_free``, ``end_free``: a loud moment, or one put in in Review). ``lead_pad_s``: the render holds the first
     picture, silent, that long in front of the edit: it counts to the lead and to the quiet head before the voice bus.
     ``tail_pad_s``: the same at the end, after the last word (the speech runs straight on in the source, so the tail
     beat is a held last picture over silence; ``master_s`` already includes it)."""
@@ -838,6 +839,10 @@ def edges_gate(
     start["ok"] = all(v for k, v in start.items() if k.endswith("_ok"))
     t1 = float(e.get("last_word_t1", src1))
     a, b = _i(t1, len(env), hop), _i(src1, len(env), hop) + 1
+    if e.get("start_free"):  # it opens on a stretch without words that belongs there: no first word can be cut into
+        start |= {k: True for k in start if k in ("whole_ok", "lead_ok", "scene_ok", "bus_ok", "ok")}
+        start["ok"] = start.get("hold_ok", True) and start.get("black_ok", True)
+    override = override or bool(e.get("end_free"))  # the same at the end: its sound is no voice after the last word
     end = {
         "tail_s": round(master_s - last_word_out_s, 3),
         "tail_ok": master_s - last_word_out_s >= min_tail_s - 1e-6 or override,

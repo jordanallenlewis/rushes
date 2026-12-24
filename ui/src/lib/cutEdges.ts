@@ -7,7 +7,8 @@
 // The rule: a removed sentence or a cut filler outside the piece whose middle the new edges take in comes back; a
 // sentence of the piece whose part inside the piece has its middle outside the new edges goes (a sentence split over
 // two pieces is judged on this piece's part only); a filler kept by a veto inside the piece that the new edges leave
-// out loses its veto. An edge that did not move changes nothing. A piece without words has no sentences to go by: its
+// out loses its veto. An edge dragged out into a wait, past no removed sentence or filler, brings that wait in
+// (`longer`), up to the sentence or filler it reaches. An edge that did not move changes nothing. A piece without words has no sentences to go by: its
 // edges go where they are dragged, and `longer` / `shorter` are the stretches of the recording that come in and go out.
 import type { CutEntry, EdlPiece, RemovedEntry, ReviewPack } from './types';
 
@@ -49,6 +50,7 @@ export interface EdgeDrag {
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const mid = (a: number, b: number) => (a + b) / 2;
 const EPS = 1e-6;
+const SHORTEST_S = 0.12; // a shorter piece plays as a stutter (rushes.cut_spans)
 
 /** How far the piece's edges can go: the end of the piece before it and the start of the piece after it on the same rush. */
 export function pieceRoom(pack: ReviewPack, piece: CutEntry): { lo: number; hi: number; before?: CutEntry; after?: CutEntry } {
@@ -91,9 +93,23 @@ export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: nu
     if (x.action === 'cut' && x.cut0 != null && x.cut1 != null && comesBack(mid(x.cut0, x.cut1))) trims.push(x.ref);
     else if (x.action === 'keep' && x.why === 'veto' && leftOut(mid(x.src0, x.src1))) dropTrims.push(x.ref);
   }
+  const cutTrims = (pack.trims ?? []).flatMap((x) => (x.cut0 != null && x.cut1 != null ? [{ ref: x.ref, src0: x.cut0, src1: x.cut1 }] : []));
+  const said = [...back, ...cutTrims.filter((x) => x.ref && trims.includes(x.ref))].map((r) => mid(r.src0, r.src1));
+  const shut = [...pack.removed.filter((r) => r.sid != null), ...cutTrims];
+  const longer: [number, number][] = [];
+  for (const [start, end] of [[n0, a0], [a1, n1]]) { // the wait an edge is dragged out into
+    let [x, y] = [start, end];
+    if (y <= x || said.some((m) => x <= m && m <= y)) continue;
+    for (const s of shut) {
+      if (s.src1 <= x || s.src0 >= y) continue;
+      if (start < a0) x = Math.min(y, Math.max(x, s.src1));
+      else y = Math.max(x, Math.min(y, s.src0));
+    }
+    if (y - x >= SHORTEST_S - EPS) longer.push([x, y]);
+  }
   const all = new Set(parts.map(([sid]) => sid));
-  const refuse = parts.length && gone.length === all.size ? 'every' : !back.length && !gone.length && !trims.length && !dropTrims.length ? 'nothing' : null;
-  return { back, gone, trims: [...new Set(trims)].sort(), dropTrims: [...new Set(dropTrims)].sort(), longer: [], shorter: [], refuse };
+  const refuse = parts.length && gone.length === all.size ? 'every' : !back.length && !gone.length && !trims.length && !dropTrims.length && !longer.length ? 'nothing' : null;
+  return { back, gone, trims: [...new Set(trims)].sort(), dropTrims: [...new Set(dropTrims)].sort(), longer: refuse === 'every' ? [] : longer, shorter: [], refuse };
 }
 
 /** One dragged edge that waits to be applied: piece `i`'s start or end, from where it is to where it was dragged (edit

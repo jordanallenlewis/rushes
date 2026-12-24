@@ -78,7 +78,9 @@ Where the entries come from:
   to has no `anchor` and is snapped (below).
 - **Pieces without words** (`cut.engine` `highlights`, `silence` or `auto-editor`): the `reason` comes from
   `edl.json` (what the cut wrote on the piece), and stays away when no record says it. A
-  stretch `edits.json` `cut_spans` leaves out is listed under `removed` with `rush` and without a `sid`.
+  stretch `edits.json` `cut_spans` leaves out is listed under `removed` with `rush` and without a `sid`. In an edit by
+  words the loud moments and the waits put back in Review are such pieces, and what the cut left out of a loud moment
+  (`edl.json` `left_out`) is listed the same way.
 - **Overlays** of a stage that the profile switches off are left out, as the render leaves them out. An overlay
   without a box has no `box`.
 - **Removed** lists every sentence that is not in the EDL's kept list, with `reasons`: its retake flags (`retake`,

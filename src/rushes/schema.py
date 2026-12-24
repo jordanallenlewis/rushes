@@ -513,6 +513,19 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": -12, "maximum": 12},
         ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
+        "loud_moments": (
+            B,
+            "Words engine: keep a stretch without words in which something much louder than the voice happens (at least 8 dB "
+            "louder for 1 s or longer), from where the sound rises to where it falls. Quiet waits are still closed. "
+            "false = close these too.",
+            {},
+        ),
+        "loud_max_s": (
+            F,
+            "With cut.loud_moments: the most kept of one such stretch (s), counted from where the sound rises. A longer one "
+            "ends there with a short fade of its sound, and Review lists the rest.",
+            {"minimum": 1, "maximum": 600},
+        ),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
         "post_roll": (F, "Seconds kept after speech ends (beat).", {"minimum": 0}),
         "lead_in": (

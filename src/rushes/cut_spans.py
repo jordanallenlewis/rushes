@@ -1,12 +1,14 @@
 """Stretches of the recording a person takes out of the edit or puts into it: ``edits.json`` ``cut_spans`` and
 ``keep_spans``.
 
-A piece with words is cut and kept by its sentences (``cut``, ``keep``). A piece without any (the ``highlights``,
-``silence`` and ``auto-editor`` engines) has only its place in the recording, so a rejected piece, or the part a dragged
-edge leaves behind, is written down as that stretch: ``main:5000-8000`` (the rush, start and end in whole milliseconds).
+A piece with words is cut and kept by its sentences (``cut``, ``keep``). A piece without any (from the ``highlights``,
+``silence`` and ``auto-editor`` engines, or a wait or a loud moment between the words) has only its place in the
+recording, so a rejected piece, the part a dragged edge leaves behind, or the wait it brings back is written down as that
+stretch: ``main:5000-8000`` (the rush, start and end in whole milliseconds).
 The engine chooses as it would without them; the cut then takes the stretches out of its pieces, or puts them in, so
-nothing else in the edit moves. An approved storyboard chooses instead of an engine; these changes come after it and
-before it in rank (``storyboard.follow_cut.Board.by_hand``).
+nothing else in the edit moves. Where the edit goes by words, a stretch never adds or removes a word (``beside_words``).
+An approved storyboard chooses instead of an engine; these changes come after it and before it in rank
+(``storyboard.follow_cut.Board.by_hand``).
 
 Invariants:
 - A stretch is in one of the two lists, never in both, so a drag and its drag back leave the file as it was.
@@ -20,10 +22,12 @@ Pure functions.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 FIELDS = ("cut_spans", "keep_spans")
 PATTERN = re.compile(r"^([A-Za-z0-9_-]+):(\d+)-(\d+)$")
+
+SHORTEST_S = 0.12  # a shorter piece plays as a stutter (the cut's validator refuses it)
 
 Span = tuple[int, int]  # whole milliseconds of the recording
 
@@ -111,3 +115,66 @@ def apply(pieces: Sequence[dict], edits: dict, fps: float, duration: float, rush
             continue
         out += [{**p, "src0": round(a / fps, 4), "src1": min(duration, round(b / fps, 4))} for a, b in parts]
     return out
+
+
+def beside_words(
+    pieces: Sequence[dict],
+    words: Sequence[dict],
+    edits: dict,
+    fps: float,
+    avoid: Iterable[tuple[float, float]],
+    why: str,
+    silent: Callable[[dict], bool] = lambda p: not p.get("sids"),
+) -> tuple[list[dict], list[str], list[tuple[float, float, dict]]]:
+    """``pieces`` of an edit by words (in playing order) with the kept stretches in and the cut ones out, a notice for what
+    speech or ``avoid`` (seconds that never play) kept from changing, and what was put in: start, end, the piece it plays in
+    or after. A stretch is a piece of its own or makes a piece without words (``silent``) longer; a changed one carries
+    ``why``."""
+    f = lambda t: round(float(t) * fps)  # noqa: E731
+    at = lambda p: (f(p["src0"]), f(p["src1"]))  # noqa: E731
+    out, notes, added = [dict(p) for p in pieces], [], []
+    shut = [(int(a * fps), -int(-b * fps // 1)) for a, b in avoid]
+    speech = [(int(w["t0"] * fps), -int(-w["t1"] * fps // 1)) for w in words]
+    for want in frames(edits, "keep_spans", fps):
+        free = minus([want], [*shut, *map(at, out)])
+        room = minus(free, speech)
+        if room != free:
+            notes.append("a part you put in has speech in it: put that back by its sentence")
+        for a, b in room:
+            grow = next((i for i, p in enumerate(out) if silent(p) and abs(at(p)[1] - a) <= 1), None)
+            lead = next((i for i, p in enumerate(out) if silent(p) and abs(at(p)[0] - b) <= 1), None)
+            new: dict = {}
+            if grow is not None:
+                i, new = grow, {"src1": round(b / fps, 4)}
+            elif lead is not None:
+                i, new = lead, {"src0": round(a / fps, 4)}
+            elif (b - a) / fps < SHORTEST_S - 1e-6:
+                continue
+            else:
+                i = insert(out, {"src0": round(a / fps, 4), "src1": round(b / fps, 4), "sids": []}, fps)
+            out[i] |= new | {"reason": why}
+            added.append((a / fps, b / fps, out[i] if new else out[i - 1 if i else min(1, len(out) - 1)]))
+    left: list[dict] = []
+    cut = frames(edits, "cut_spans", fps)
+    for p in out:
+        parts = minus([at(p)], cut)
+        if parts == [at(p)] or not silent(p):
+            if parts != [at(p)]:
+                notes.append("a part you left out has speech in it: leave that out by its sentence")
+            left.append(p)
+            continue
+        left += [
+            p | {"src0": round(a / fps, 4), "src1": round(b / fps, 4), "reason": why}
+            for a, b in parts
+            if (b - a) / fps >= SHORTEST_S - 1e-6
+        ]
+    return left, list(dict.fromkeys(notes)), added
+
+
+def insert(pieces: list[dict], piece: dict, fps: float) -> int:
+    """Put ``piece`` after the one that ends last before it in the recording (in place). Returns its index."""
+    f = lambda t: round(float(t) * fps)  # noqa: E731
+    before = [(f(p["src1"]), i) for i, p in enumerate(pieces) if f(p["src1"]) <= f(piece["src0"])]
+    i = max(before)[1] + 1 if before else 0
+    pieces.insert(i, piece)
+    return i

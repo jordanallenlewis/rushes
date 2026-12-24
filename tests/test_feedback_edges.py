@@ -84,10 +84,10 @@ def test_dragging_an_end_inwards_drops_the_sentences_it_passes():
     assert r["edits"] == {"cut": [3]}  # a list the drag leaves empty leaves the file
 
 
-def test_a_drag_that_passes_no_sentence_middle_changes_nothing_and_says_why():
+def test_a_drag_that_passes_no_sentence_middle_and_enters_no_wait_changes_nothing_and_says_why():
     p = _pack()
     second = p["cuts"][1]
-    r = fb.apply(p, _doc({"id": second["id"], "action": "change", "edges": {"src0": 3.5}}), {})
+    r = fb.apply(p, _doc({"id": second["id"], "action": "change", "edges": {"src0": 4.35}}), {})
     assert r["edits"] == {} and r["applied"] == []
     (u,) = r["for_agent"]["unmapped"]
     assert u["id"] == second["id"] and "middle" in u["reason"]
