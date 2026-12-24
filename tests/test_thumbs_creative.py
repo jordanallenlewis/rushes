@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 
 from rushes.llm import reset_probes
 from rushes.thumbs.creative import CreativeRequest, build_prompt, select_creative, validate_creative, write_creative
+
+from .programs import STUBBORN, fake_program, gone
 
 
 def _option(**changes):
@@ -188,20 +190,19 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleare
     creative_request.send_frames = True
     creative_request.frames = [frame]
     monkeypatch.delenv("RUSHES_AGENT_DETECT", raising=False)
-    executable = tmp_path / "codex"
     capture = tmp_path / "captured.txt"
     reply = json.dumps(_response())
-    executable.write_text(
-        "#!/usr/bin/env python3\n"
+    fake_program(
+        tmp_path,
+        "codex",
         "import pathlib, sys\n"
         "if sys.argv[1] == '--version': print('1.2.3'); sys.exit()\n"
         "if sys.argv[1] == 'login': sys.exit()\n"
-        f"pathlib.Path({str(capture)!r}).write_text(sys.stdin.read())\n"
+        f"pathlib.Path({str(capture)!r}).write_bytes(sys.stdin.buffer.read())\n"
         "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
-        f"out.write_text({reply!r})\n"
+        f"out.write_text({reply!r})\n",
     )
-    executable.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{Path('/usr/bin')}:{Path('/bin')}")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path), "/usr/bin", "/bin"]))
     cfg = {
         "thumbnails": {
             "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 60},
@@ -211,7 +212,7 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleare
     assert result.source == "cli:codex"
     from rushes import skill_guides
 
-    prompt = capture.read_text()
+    prompt = capture.read_bytes().decode("utf-8").replace("\r\n", "\n")
     for name in ("thumbnail-design", "title-craft"):
         assert skill_guides.full_form(name)[0] in prompt
     assert base64.b64encode(frame).decode() not in prompt
@@ -400,35 +401,23 @@ def test_emphasis_prefers_numbers_or_rare_content_not_generic_lines(creative_req
 
 def test_codex_tier_closes_stdin_and_kills_its_group(tmp_path, monkeypatch):
     """A fake codex that reads stdin to EOF must not hang, and a grandchild left behind by a timeout must be gone."""
-    import os
     import subprocess
-    import time
 
     from rushes.procs import run_group
 
     pidfile = tmp_path / "grandchild.pid"
-    script = tmp_path / "fake.sh"
-    script.write_text(
-        f"#!/bin/sh\ncat >/dev/null\n(sleep 60 >/dev/null 2>&1 & echo $! > {pidfile}; wait) >/dev/null 2>&1 &\necho done\n"
+    script = fake_program(
+        tmp_path, "fake", f"import sys\nsys.stdin.read()\n{STUBBORN}stubborn({str(pidfile)!r})\nprint('done')\n"
     )
-    script.chmod(0o755)
     done = run_group([str(script)], timeout=10)  # stdin is /dev/null: cat returns at once
     assert done.returncode == 0 and "done" in done.stdout
 
-    hang = tmp_path / "hang.sh"
-    hang.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > {pidfile}\nwait\n")
-    hang.chmod(0o755)
+    pidfile.unlink()
+    hang = fake_program(tmp_path, "hang", f"{STUBBORN}import time\nstubborn({str(pidfile)!r})\ntime.sleep(60)\n")
     with pytest.raises(subprocess.TimeoutExpired):
-        run_group([str(hang)], timeout=1)
+        run_group([str(hang)], timeout=3)
     pid = int(pidfile.read_text())
-    for _ in range(20):
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("the grandchild survived the timeout")
+    assert gone(pid), "the grandchild survived the timeout"
 
 
 def test_a_number_never_sits_alone_on_a_small_line(creative_request):

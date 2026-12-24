@@ -124,6 +124,46 @@ def test_a_step_far_off_its_estimate_plans_the_rest_again():
     assert written[-1] == json.loads(json.dumps(plan.doc))
 
 
+@pytest.mark.parametrize(
+    "took,chain",
+    [
+        ({"matte": 200}, ["cut", "matte", "skin", "render", "qa"]),  # planned again twice, and the plan was right
+        ({"shorts": 600}, ["cut", "shorts"]),  # planned as the shortest branch, and it ended last
+        ({"matte": 200, "shorts": 600}, ["cut", "shorts"]),
+    ],
+)
+def test_the_chain_of_a_finished_run_is_what_happened(took, chain):
+    clock = [0.0]
+    plan = _plan(clock, [])
+    took = {"cut": 2, "matte": 100, "skin": 50, "render": 40, "shorts": 30, "qa": 20} | took
+    began: dict[str, float] = {}
+    ended: set[str] = set()
+    while len(ended) < len(took):
+        for n in took:
+            if n not in began and set(DEPS.get(n, ())) <= ended:
+                began[n] = clock[0]
+                plan.on_state(n, "running")
+        n = min(set(began) - ended, key=lambda m: began[m] + took[m])
+        clock[0] = began[n] + took[n]
+        ended.add(n)
+        plan.on_state(n, "done")
+    assert plan.doc["replans"]
+    plan.finish(list(took), ok=True)
+    assert plan.doc["longest_chain"] == chain
+
+
+def test_a_step_that_waited_for_a_place_has_the_step_that_held_it_before_it():
+    clock = [0.0]
+    steps = {n: rp.Step(n, 10, "budget", lane="gpu:x") for n in ("first", "second", "other")}
+    plan = rp.RunPlan(steps, {"second": ["first"]}, FILM, [], clock=lambda: clock[0])
+    for n in ("first", "other", "second"):
+        plan.on_state(n, "running")
+        clock[0] += 10
+        plan.on_state(n, "done")
+    plan.finish(list(steps), ok=True)
+    assert plan.doc["longest_chain"] == ["first", "other", "second"]
+
+
 def test_a_computer_that_leaves_or_comes_back_plans_the_rest_again():
     clock, answers = [0.0], [{"id": "w1", "name": "Attic", "state": "unavailable"}]
     plan = _plan(clock, [], ask=lambda: [dict(a) for a in answers])
@@ -225,7 +265,18 @@ def test_a_real_run_leaves_its_plan_with_planned_and_real_times(sample_run):
     assert set(plan["steps"]) == set(doc["stages"])
     assert plan["steps"]["matte"]["basis"] == "off" and plan["steps"]["render"]["actual_s"] > 0
     assert plan["steps"]["render"]["waits_for"]
-    assert plan["mesh"] == [] and "render" in plan["longest_chain"]
+    assert plan["mesh"] == []
+    # Which steps decided the end depends on how fast this computer was; that they did does not. (Times are rounded to 0.1 s.)
+    chain, steps = plan["longest_chain"], plan["steps"]
+    ends = {n: s["end_s"] for n, s in steps.items() if "actual_s" in s}
+    assert ends[chain[-1]] == max(ends.values()) and len(chain) == len(set(chain)) > 5
+    for before, n in zip([None, *chain], chain):
+        done = [e for e in ends.values() if e < steps[n]["start_s"] - 0.1]  # what had ended when it began
+        if before is None:
+            assert not done
+        else:  # the last of them, or one it needs that ended within the same second
+            assert ends[before] <= steps[n]["start_s"] + 0.1
+            assert ends[before] >= max(done, default=0) - (1.2 if before in steps[n]["waits_for"] else 0.2)
 
 
 @pytest.mark.parametrize(

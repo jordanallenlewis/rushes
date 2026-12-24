@@ -15,7 +15,7 @@ from rushes.pipeline import Ctx
 from rushes.profiles import Profile
 from rushes.schema import json_schema
 
-from .conftest import pid_alive
+from .programs import gone
 
 PORT = FAKE_PORT
 ECHO = Path(__file__).resolve().parent / "fixtures" / "rushes-engine-echo"
@@ -241,12 +241,7 @@ def test_subprocess_run_inactivity_timeout_kills_group(tmp_path):
     assert e.value.kind == "failed" and "no output for 1 s" in e.value.message
     assert time.monotonic() - t < 15
     pid = int((tmp_path / "scratch" / "child.pid").read_text())
-    for _ in range(50):  # the grandchild went with the process group
-        if not pid_alive(pid):
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("plugin's child process survived")
+    assert gone(pid), "plugin's child process survived"  # it went with the process group
 
 
 def test_encoder_only_accel_does_not_restrict_engines(ctx_factory):

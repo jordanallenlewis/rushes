@@ -23,6 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .util import put_in_place
+
 STEP_S = 0.25  # candidate clean frames lie this far apart
 REACH_S = 10.0  # and at most this far from the span
 MOVE_STEP = 24  # a pixel whose luma changes by more than this has moved
@@ -122,4 +124,4 @@ def extract(path: str, file_t: float, box: dict, size: tuple[int, int], dst: Pat
             str(tmp),
         ]
     )
-    tmp.replace(dst)
+    put_in_place(tmp, dst)

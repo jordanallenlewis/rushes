@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode
 import anyio
 from starlette.applications import Starlette
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import FileResponse, HTMLResponse, Response
+from starlette.responses import HTMLResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -39,7 +39,7 @@ from .. import projects
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
-from ..util import jload, log
+from ..util import jload, log, open_shared
 from . import asked as asked_mod
 from . import guard, home, spec
 from . import history as history_mod
@@ -1186,7 +1186,11 @@ def build_app(cfg: Config) -> Starlette:
         if not p.is_file():
             raise _NotFound(what, fix)
         headers = {"Cache-Control": "no-store"} if no_store else None
-        return FileResponse(p, headers=headers)
+        try:
+            fd = open_shared(p)
+        except OSError:
+            raise _NotFound(what, fix) from None
+        return FdResponse(fd, mimetypes.guess_type(p.name)[0] or "application/octet-stream", headers)
 
     @handle("serve media")
     async def master_ep(request: Request) -> Response:
@@ -2746,10 +2750,12 @@ def _read_at(fd: int, n: int, pos: int) -> bytes:
 class FdResponse(Response):
     """A file sent from an open descriptor, which it always closes (every path: a full send, a range, HEAD, a bad or
     unsatisfiable Range, a client gone). One ``bytes=a-b`` / ``a-`` / ``-n`` range answers 206; an unsatisfiable
-    one 416; several ranges or an If-Range are answered with the whole file (RFC 9110 allows ignoring Range). ETag
-    and Last-Modified as Starlette's FileResponse makes them."""
+    one 416; several answer 206 in parts (``multipart/byteranges``). The whole file is sent for an If-Range that no
+    longer matches, and for more than ``most_ranges`` or overlapping ranges (RFC 9110 allows ignoring Range). ETag and
+    Last-Modified as Starlette's FileResponse makes them."""
 
     chunk = 64 * 1024
+    most_ranges = 16
 
     def __init__(self, fd: int, media_type: str, headers: dict | None = None):
         import hashlib  # noqa: PLC0415
@@ -2781,10 +2787,57 @@ class FdResponse(Response):
             return False
         return start, min(end, self.size - 1)
 
+    def _several(self, header: str) -> list[tuple[int, int]]:
+        """The ranges of ``bytes=a-b,c-d``, in order; [] when one is bad, too many are asked for or two overlap."""
+        parts = header.removeprefix("bytes=").split(",")
+        if not header.startswith("bytes=") or len(parts) > self.most_ranges:
+            return []
+        found = [self._range(f"bytes={part.strip()}") for part in parts]
+        ranges = sorted(r for r in found if isinstance(r, tuple))
+        if len(ranges) != len(parts) or any(b[0] <= a[1] for a, b in itertools.pairwise(ranges)):
+            return []
+        return ranges
+
+    async def _send_bytes(self, send, start: int, end: int) -> bool:  # noqa: ANN001
+        """Send ``start``..``end``; False when the file has become shorter."""
+        while start <= end:
+            data = await anyio.to_thread.run_sync(_read_at, self.fd, min(self.chunk, end - start + 1), start)
+            if not data:
+                return False
+            start += len(data)
+            await send({"type": "http.response.body", "body": data, "more_body": True})
+        return True
+
+    async def _send_parts(self, send, ranges: list[tuple[int, int]], head: bool) -> None:  # noqa: ANN001
+        """Answer several ranges as one ``multipart/byteranges`` body."""
+
+        mark, kind = secrets.token_hex(13), self.headers["content-type"]
+        tops = [
+            f"--{mark}\r\nContent-Type: {kind}\r\nContent-Range: bytes {a}-{b}/{self.size}\r\n\r\n".encode("latin-1")
+            for a, b in ranges
+        ]
+        last = f"--{mark}--".encode("latin-1")
+        length = sum(len(top) + b - a + 1 + 2 for top, (a, b) in zip(tops, ranges, strict=True)) + len(last)
+        self.headers["content-type"] = f"multipart/byteranges; boundary={mark}"
+        self.headers["content-length"] = str(length)
+        await send({"type": "http.response.start", "status": 206, "headers": self.raw_headers})
+        if not head:
+            for top, (a, b) in zip(tops, ranges, strict=True):
+                await send({"type": "http.response.body", "body": top, "more_body": True})
+                if not await self._send_bytes(send, a, b):
+                    break
+                await send({"type": "http.response.body", "body": b"\r\n", "more_body": True})
+        await send({"type": "http.response.body", "body": b"" if head else last, "more_body": False})
+
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
         try:
             hdrs = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
-            rng = None if "if-range" in hdrs else self._range(hdrs.get("range"))
+            same = hdrs.get("if-range") in (None, self.headers["etag"], self.headers["last-modified"])
+            asked = hdrs.get("range") if same else None
+            if asked and "," in asked and (ranges := self._several(asked)):
+                await self._send_parts(send, ranges, scope.get("method") == "HEAD")
+                return
+            rng = self._range(asked)
             if rng is False:
                 self.status_code = 416
                 self.headers["content-range"] = f"bytes */{self.size}"

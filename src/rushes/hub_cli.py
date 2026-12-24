@@ -53,13 +53,17 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
             a.help = argparse.SUPPRESS
 
 
+def as_help() -> str:
+    """What ``--as`` means here, added to its help: ``profile learn`` has the same option."""
+    return "; publish: the style's name on the hub (default: the profile's)" if hub.offered() else ""
+
+
 def _add_arguments(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("shared styles on the internet (docs/reference/shared-styles.md)")
     g.add_argument("--kind", choices=hub.KINDS, help="search: only this kind of video")
     g.add_argument("--pace", choices=hub.PACES, help="search: only this pace")
     g.add_argument("--sort", choices=hub.SORTS, default="best", help="search: the order (default best)")
     g.add_argument("--page", type=int, default=1, help="search: the page of the list (default 1)")
-    g.add_argument("--as", dest="as_", metavar="NAME", help="publish: the style's name on the hub (default: the profile's)")
     g.add_argument("--changes", help="publish: one line on what changed")
     g.add_argument("--good-for", help="publish: what the style is good for")
     g.add_argument("--not-for", help="publish: what it is not for")
@@ -275,7 +279,7 @@ def _publish(args: argparse.Namespace, out: Any, name: str) -> int:
     conflicts = 0
     while True:
         plan = hub_styles.publish(
-            name, args.as_, changes=args.changes, good_for=args.good_for, not_for=args.not_for, paths=args.profile_path
+            name, args.as_name, changes=args.changes, good_for=args.good_for, not_for=args.not_for, paths=args.profile_path
         )
         ref = plan.data["style"]
         if not _asks(args):

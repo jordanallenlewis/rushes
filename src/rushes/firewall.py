@@ -70,7 +70,9 @@ def program() -> str:
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_S, creationflags=HIDDEN, check=False)
+    return subprocess.run(
+        argv, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, creationflags=HIDDEN, check=False
+    )
 
 
 def check(host: str, port: int) -> Answer:

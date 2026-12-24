@@ -246,7 +246,7 @@ def _source_sha(path: Path) -> str:
     """The verified model-fetch stamp when present; otherwise a full hash (used by synthetic tests and user models)."""
     stamp = path.with_name(path.name + ".sha256")
     try:
-        value = stamp.read_text().strip().lower()
+        value = stamp.read_text(encoding="utf-8").strip().lower()
     except OSError:
         value = ""
     return value if re.fullmatch(r"[0-9a-f]{64}", value) else _sha256(path)
@@ -365,7 +365,7 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
 
     def intact() -> str:
         try:
-            digest = stamp.read_text().strip().lower()
+            digest = stamp.read_text(encoding="utf-8").strip().lower()
         except OSError:
             return ""
         return digest if dest.is_file() and re.fullmatch(r"[0-9a-f]{64}", digest) and _sha256(dest) == digest else ""
@@ -390,7 +390,7 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
             _build_valid_fp16(model, dest, onnx, float16, native=version.endswith("+native"))
             digest = _sha256(dest)
             with atomic_write(stamp) as tmp:
-                tmp.write_text(digest + "\n")
+                tmp.write_text(digest + "\n", encoding="utf-8")
             return dest, digest
 
 

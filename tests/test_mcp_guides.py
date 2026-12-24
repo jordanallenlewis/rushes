@@ -9,6 +9,8 @@ from rushes import skill_guides, skills_install
 from rushes.agent import AgentSession
 from rushes.agent.fake import FakeAgent
 
+from .programs import set_home
+
 EDIT = ("rushes", "talking-head", *dict.fromkeys(n for names in skill_guides.JOBS.values() for n in names))
 
 
@@ -17,7 +19,7 @@ def edit_reads():
 
 
 def test_offer_and_check(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
     plan = skills_install.install([], dry_run=True)
     assert "title-craft" in plan["offered"] and "auto-editor" not in plan["offered"]
     skills_install.install(["rushes", "title-craft"])
@@ -115,7 +117,7 @@ def test_resources(tmp_path, transport):
 def test_cli_offers_and_reports(tmp_path, monkeypatch, capsys):
     from rushes.cli import main
 
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
     assert main(["skills", "install", "--agent", "cursor"]) == 0
     offer = capsys.readouterr().out
     assert "title-craft" in offer and "--agent cursor" in offer

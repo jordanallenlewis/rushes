@@ -6,6 +6,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from rushes.render.compose import ass_filter
 from rushes.stages.captions import Reading, build_subs, chunk_words, cue_frames, cue_times, flash_frames
 
 from .conftest import has_ffmpeg
@@ -310,7 +311,7 @@ def test_chained_cues_render_exactly_the_minimum_gap(tmp_path, fps):
     n = int(14.5 * f)
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:s=320x180:r={fps}", "-frames:v", str(n)]
-        + ["-vf", f"ass={ass}", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        + ["-vf", ass_filter(ass, None), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
         capture_output=True,
         check=True,
     ).stdout

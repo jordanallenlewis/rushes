@@ -13,7 +13,7 @@ from .contract import RushesError
 from .fonts import INTER_DIR
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
-from .util import fhash, jload, jsave
+from .util import fhash, jload, jsave, put_in_place, restore_replaced
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -156,7 +156,7 @@ def _ass_seconds(value: str) -> float:
 def _ass_events(path: Path) -> list[float]:
     out: list[float] = []
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        lines = path.read_text(errors="replace", encoding="utf-8").splitlines()
     except OSError:
         return out
     for line in lines:
@@ -348,7 +348,7 @@ def _copy_file(src: Path, dst: Path) -> None:
         os.link(src, tmp)
     except OSError:
         shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
 
 
 def _copy_run(src: Path, dst: Path) -> None:
@@ -506,7 +506,8 @@ def _ass_label(path: Path, label: str, width: int, height: int, duration: float)
         "Format: Name,Fontname,Fontsize,PrimaryColour,BackColour,Bold,Alignment,MarginL,MarginR,MarginV,BorderStyle,Outline,Shadow\n"
         f"Style: Label,Inter,{max(20, height // 28)},&H00FFFFFF,&H80000000,-1,7,28,28,28,3,1,0\n"
         "[Events]\nFormat: Layer, Start, End, Style, Text\n"
-        f"Dialogue: 0,0:00:00.00,{stamp},Label,{safe}\n"
+        f"Dialogue: 0,0:00:00.00,{stamp},Label,{safe}\n",
+        encoding="utf-8",
     )
 
 
@@ -521,6 +522,7 @@ def assemble(clips: list[Path], labels: list[str], out: Path) -> Path:
 
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    restore_replaced(out.parent, below=False)
     durations: list[float] = []
     filters: list[str] = []
     cmd = ["ffmpeg", "-v", "error", "-y"]
@@ -563,7 +565,7 @@ def assemble(clips: list[Path], labels: list[str], out: Path) -> Path:
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise RushesError("stage_failed", f"showcase assembly failed: {result.stderr[-1000:]}", stage="render")
-    os.replace(tmp, out)
+    put_in_place(tmp, out)
     return out
 
 

@@ -18,7 +18,7 @@ def _gate_names_in_source() -> set[str]:
     the keys of flat gate dict literals (``rep["gates"] = {...}``, ``g = {...}``, ``gates = {...}``, ``gates |= {...}``)."""
     names: set[str] = set()
     for f in SRC.rglob("*.py"):
-        t = f.read_text()
+        t = f.read_text(encoding="utf-8")
         names |= set(re.findall(r'_gate_fail\(\s*ctx,\s*"([\w.]+)"', t))
         if f.name in {"qa.py", "graphics.py"}:
             names |= set(re.findall(r'return \{"(\w+)": (?:not |bool\()', t))

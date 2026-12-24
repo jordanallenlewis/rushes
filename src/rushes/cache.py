@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import locale
 import os
 import sys
 import tempfile
@@ -72,7 +73,10 @@ def _origin(module: str) -> Path | None:
         if package is None or package.name != "__init__.py":
             return None  # `name` is a function or constant of a plain module, not a module
         found = (package.parent / name / "__init__.py", package.parent / f"{name}.py")
-        return next((p for p in found if p.is_file()), None)
+        path = next((p for p in found if p.is_file()), None)
+        if path is not None and name != name.lower() and not {name, f"{name}.py"} & set(os.listdir(package.parent)):
+            return None  # the constant ``PORTS``, where Windows and macOS find ``ports.py`` under that name too
+        return path
     try:
         spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):
@@ -158,7 +162,7 @@ def _rush_hashes(paths: list[Path], memo: Path) -> list[str]:
     table: dict[str, Any] = {}
     if memo.exists():
         try:
-            table = json.loads(memo.read_text())
+            table = json.loads(memo.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             table = {}
     out, dirty = [], False
@@ -176,7 +180,7 @@ def _rush_hashes(paths: list[Path], memo: Path) -> list[str]:
         dirty = True
     if dirty:
         with atomic_write(memo) as tmp:
-            tmp.write_text(json.dumps(table, indent=1))
+            tmp.write_text(json.dumps(table, indent=1), encoding="utf-8")
     return out
 
 
@@ -265,15 +269,50 @@ def _replace(tmp: Path, path: Path, *, attempts: int = SHARING_ATTEMPTS) -> None
     _sharing_retry(lambda: os.replace(tmp, path), path, "cannot replace", attempts)
 
 
+def replace_shared(tmp: Path, path: Path) -> None:
+    """``os.replace`` of a file or folder just written. On Windows a virus scanner opens new files at once, and a file
+    another thread reads cannot be replaced: both are waited for (about 2 seconds in all)."""
+    _replace(tmp, path)
+
+
+def rename_shared(src: Path, dst: Path) -> None:
+    """``os.rename`` with the same wait. On Windows it refuses a taken name (FileExistsError)."""
+    _sharing_retry(lambda: os.rename(src, dst), src, "cannot move")
+
+
+def decode_text(raw: bytes) -> str:
+    """Text a Rushes file or a user's text file holds: UTF-8 (a byte order mark is dropped), line ends as ``\\n``.
+
+    On Windows, earlier versions of Rushes and some editors wrote the computer's own code page: a file that is not UTF-8 is read
+    as that there, so an older project still opens."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        if not _on_windows():
+            raise
+        text = raw.decode(locale.getencoding(), errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_text_shared(path: str | Path, *, encoding: str | None = None, attempts: int = SHARING_ATTEMPTS) -> str:
-    """``Path.read_text`` for a file another thread or process may be replacing atomically right now.
+    """``Path.read_text`` for a file another thread or process may be replacing atomically right now. Without
+    ``encoding`` it is read as ``decode_text`` says.
 
     On Windows opening ``path`` while ``os.replace`` swaps it in fails with a sharing violation for a moment; retry
     it like the writer does (``_sharing_retry``). Use it (or ``util.jload``) for state.json and any artifact that is
     read while a run writes it.
     """
     path = Path(path)
-    return _sharing_retry(lambda: path.read_text(encoding=encoding), path, "cannot read", attempts)
+
+    def read() -> str:
+        try:
+            return path.read_text(encoding=encoding or "utf-8-sig")
+        except UnicodeDecodeError:
+            if encoding:
+                raise
+            return decode_text(path.read_bytes())
+
+    return _sharing_retry(read, path, "cannot read", attempts)
 
 
 @contextmanager

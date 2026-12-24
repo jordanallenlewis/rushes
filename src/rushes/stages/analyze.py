@@ -43,7 +43,7 @@ import numpy as np
 
 from .. import damage, ffprogress
 from ..artifacts import read_artifact, write_artifact
-from ..cache import code_fingerprint, hashes_memo, rush_hash
+from ..cache import code_fingerprint, hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_size, unavailable_reason
 from ..events import relay
@@ -80,7 +80,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     f = ctx.w("ingest.json")
     paths = [f]
     try:
-        ing = json.loads(f.read_text())
+        ing = json.loads(read_text_shared(f))
     except (OSError, ValueError):
         return paths
     return paths + [Path(ing[r]) for r in ROLES if ing.get(r) and Path(ing[r]).is_file()]
@@ -176,7 +176,7 @@ def face_stats(rows: list[dict], track: list[dict]) -> dict:
 def read_rows(path: Path) -> list[dict]:
     """Stream the engine's JSONL, keeping only what the track needs (the largest face, its pose, the face count)."""
     rows = []
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         for line in fh:
             if line.strip():
                 r = json.loads(line)
@@ -416,6 +416,8 @@ def validate_proxy(path: Path, *, expected_samples: int | range, fps: float) -> 
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         pts = [float(line.strip().strip(",")) for line in r.stdout.splitlines() if line.strip().strip(",")]
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
@@ -574,7 +576,7 @@ def _checkpoint(ctx: Ctx, role: str) -> Path:
 
 def _load_checkpoint(ctx: Ctx, role: str, key: str) -> dict | None:
     try:
-        doc = json.loads(_checkpoint(ctx, role).read_text())
+        doc = json.loads(read_text_shared(_checkpoint(ctx, role)))
     except (OSError, ValueError):
         return None
     result = doc.get("result")

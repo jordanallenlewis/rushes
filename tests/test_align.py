@@ -119,7 +119,7 @@ def test_whisper_cpp_gets_the_prompt(ctx_factory, monkeypatch, tmp_path):
 
     def fake_run(cmd, **kw):
         seen["cmd"] = [str(c) for c in cmd]
-        ctx.w("whisper.json").write_text(json.dumps({"result": {"language": "en"}, "transcription": []}))
+        ctx.w("whisper.json").write_text(json.dumps({"result": {"language": "en"}, "transcription": []}), encoding="utf-8")
 
     monkeypatch.setattr(tr, "run", fake_run)
     language = {}
@@ -208,7 +208,7 @@ def test_transcribe_marks_srt_sidecar_timing_asr(ctx_factory, monkeypatch):
     from rushes.stages import transcribe as tr
 
     ctx = ctx_factory(**{"transcribe.engine": "auto", "transcribe.language": "en"})
-    (ctx.take / "transcript.srt").write_text("1\n00:00:00,500 --> 00:00:02,000\nSo uh we go.\n")
+    (ctx.take / "transcript.srt").write_text("1\n00:00:00,500 --> 00:00:02,000\nSo uh we go.\n", encoding="utf-8")
     ctx.w("voice.wav").write_bytes(b"")
     tr.transcribe(ctx)
     assert read_artifact(ctx.w("transcribe.json"), "transcribe")["timing"] == "asr"

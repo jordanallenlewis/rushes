@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import ipaddress
+import itertools
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
+from contextlib import contextmanager
 from functools import lru_cache
 from http.client import IncompleteRead
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 QUIET = os.environ.get("RUSHES_QUIET") == "1"
 
@@ -92,17 +97,65 @@ def log(*a: Any) -> None:
         print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)
 
 
+def utf8_output() -> None:
+    """Windows gives a program whose output goes to a file or another program the computer's old code page: a name or a
+    caption outside it would end the command with an error. Write UTF-8 there, as everywhere else."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if (getattr(stream, "encoding", None) or "utf-8").lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
+COMMAND_LIMIT = 30_000  # characters; Windows refuses a command line of 32,768, Linux one argument of 128 KiB
+_FILTER_FILES = {  # option: how FFmpeg 6 reads it from a file (FFmpeg 7 and later: "-/<option> <file>")
+    "-filter_complex": "-filter_complex_script",
+    "-vf": "-filter_script:v",
+    "-af": "-filter_script:a",
+}
+
+
+@contextmanager
+def fitting_command(cmd: Iterable[Any]) -> Iterator[list[str]]:
+    """``cmd`` as strings, short enough to start: when the whole line is over ``COMMAND_LIMIT``, ffmpeg's filter
+    arguments (which grow with the number of cuts) go through files, removed when the block ends. ffmpeg reads the same
+    text either way. Every helper that starts ffmpeg uses this; so must a new one."""
+    args = [str(c) for c in cmd]
+    if not args or Path(args[0]).stem.lower() != "ffmpeg" or len(subprocess.list2cmdline(args)) <= COMMAND_LIMIT:
+        yield args
+        return
+    by_script = filter_script_flag() == "-filter_complex_script"
+    with tempfile.TemporaryDirectory(prefix="rushes-filters-", ignore_cleanup_errors=True) as d:
+        for i in range(1, len(args) - 1):
+            option = args[i]
+            if option in _FILTER_FILES and len(args[i + 1]) > 500:
+                file = Path(d) / f"{i}.filter"
+                file.write_text(args[i + 1], encoding="utf-8", newline="\n")
+                args[i : i + 2] = [_FILTER_FILES[option] if by_script else f"-/{option[1:]}", str(file)]
+        yield args
+
+
+def any_of(conditions: list[str]) -> str:
+    """An ffmpeg expression that is true where one of ``conditions`` is: their sum, in halves once it is long, because
+    ffmpeg refuses a sum of more than 100 terms (a long video has more camera moves than that)."""
+    if len(conditions) <= 64:
+        return "+".join(conditions)
+    mid = len(conditions) // 2
+    return f"({any_of(conditions[:mid])})+({any_of(conditions[mid:])})"
+
+
 def run(cmd: Iterable[Any], **k: Any) -> subprocess.CompletedProcess:
     k.setdefault("check", True)
-    return subprocess.run([str(c) for c in cmd], **k)
+    with fitting_command(cmd) as args:
+        return subprocess.run(args, **k)
 
 
 def out(cmd: Iterable[Any], **k: Any) -> str:
-    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True, check=True, **k).stdout
+    return run(cmd, capture_output=True, encoding="utf-8", errors="replace", **k).stdout
 
 
 def stderr_of(cmd: Iterable[Any]) -> str:
-    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True).stderr
+    return run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False).stderr
 
 
 def ffmpeg_major(version_line: str) -> int | None:
@@ -119,7 +172,9 @@ def filter_script_flag() -> str:
     only has the old one. Git snapshots and unparsable versions are new builds, so they get the new form.
     """
     try:
-        first = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=30).stdout
+        first = subprocess.run(
+            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return "-/filter_complex"
     major = ffmpeg_major(first.splitlines()[0] if first else "")
@@ -162,7 +217,7 @@ def jsave(p: str | Path, d: Any) -> None:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(p) as tmp:
-        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=_json_default))
+        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=_json_default), encoding="utf-8")
 
 
 def now() -> str:
@@ -231,6 +286,128 @@ def mmss(t: float) -> str:
     return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
+def open_shared(path: Path) -> int:
+    """A descriptor for reading ``path`` that does not stop anyone from replacing or removing the file meanwhile.
+
+    That is how every open file works outside Windows. There, Python opens a file so that it cannot be removed while
+    it is read: a video standing still in a browser tab then made the next render of that video fail."""
+    if sys.platform != "win32":
+        return os.open(path, os.O_RDONLY)
+    import ctypes  # noqa: PLC0415
+    import msvcrt  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
+    ]  # fmt: skip
+    generic_read, share_all, open_existing, normal = 0x80000000, 0x7, 3, 0x80
+    handle = create(str(path), generic_read, share_all, None, open_existing, normal, None)
+    if handle == wintypes.HANDLE(-1).value:
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code).strip(), str(path), code)
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+
+
+_OLD_FILE = re.compile(r"^\.(.+)\.(\d+)-\d+\.old$")  # the file a new one is taking the place of, while that happens
+_SWAPS = itertools.count(1)
+_swapping = threading.Lock()  # one swap at a time in this program: `restore_replaced` never meets one half done
+SWAP_S = 5.0  # longer than any swap takes, with all its waiting
+
+
+def _swap_held(tmp: Path, dst: Path) -> None:
+    """``dst`` moves to a second name beside it, ``tmp`` takes its place, and only then the old file is removed. If the
+    second step fails, the old file goes back; if the program dies in between, `restore_replaced` puts it back."""
+    old = dst.with_name(f".{dst.name}.{os.getpid()}-{next(_SWAPS)}.old")
+    with _swapping:
+        os.rename(dst, old)
+        try:
+            os.rename(tmp, dst)
+        except BaseException:
+            _put_back(old, dst)
+            raise
+        _remove(old)
+
+
+def _put_back(old: Path, dst: Path, tries: int = 12) -> bool:
+    """The old file under its own name again; a virus scanner that just opened it is waited for."""
+    for i in range(tries):
+        if os.path.lexists(dst):  # a newer file stands there
+            return _remove(old)
+        try:
+            os.rename(old, dst)
+            return True
+        except OSError:
+            if i < tries - 1:
+                time.sleep(min(0.005 * 2**i, 0.4))
+    log(f"WARNING: {dst.name} could not get its name back; it is kept as {old} and put back when the next run starts")
+    return False
+
+
+def _remove(p: Path) -> bool:
+    """Whether ``p`` is gone. A program that still has it open can refuse that: the next run removes it."""
+    try:
+        os.chmod(p, 0o600)  # Windows does not remove a read-only file
+        os.unlink(p)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def restore_replaced(folder: Path, *, below: bool = True) -> int:
+    """What a program that ended in the middle of `put_in_place` left in ``folder`` (and ``below`` it): a file whose
+    place is empty goes back there, one whose successor stands is removed. How many. Only Windows leaves any."""
+    if sys.platform != "win32":
+        return 0
+    found = []
+    for at, inside, names in os.walk(folder):
+        found += [(Path(at) / n, Path(at) / m[1], int(m[2])) for n in names if (m := _OLD_FILE.match(n))]
+        if not below:
+            inside.clear()
+    if any(pid != os.getpid() and _pid_alive(pid) for _, _, pid in found):
+        time.sleep(SWAP_S)  # that program is in the middle of it, or only has the number of one that is gone
+    settled = 0
+    for old, dst, _ in sorted((f for f in found if f[0].exists()), key=lambda f: -f[0].stat().st_mtime_ns):
+        with _swapping:
+            empty = not os.path.lexists(dst)
+            if _put_back(old, dst):
+                settled += 1
+                if empty:
+                    log(f"{dst.name}: a run ended while it was being replaced; the earlier file is back")
+    return settled
+
+
+def put_in_place(tmp: Path, dst: Path, *, attempts: int = 12) -> None:
+    """``os.replace`` for a finished file somebody may be watching: ``dst`` is ``tmp`` afterwards, or what it was.
+
+    Windows refuses to replace a file that any program has open, but lets it be renamed when that program shares it
+    (``open_shared``, the studio): see `_swap_held`. A reader that does not share it is waited for, about 2 seconds in
+    all; then the error names the file. The old file is never removed before the new one stands."""
+    delay = 0.005
+    for i in range(attempts):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError as e:
+            if sys.platform != "win32" or not os.path.isfile(tmp):
+                raise
+            refused = e
+        if os.path.isfile(dst):
+            try:
+                _swap_held(tmp, dst)
+                return
+            except OSError:  # held by a reader that does not share it, or something still looks at the new file
+                pass
+        if i < attempts - 1:
+            time.sleep(delay)
+            delay = min(delay * 2, 0.4)
+    said = "this file or its new version is open in another program; close it and try again (the file stays as it was)"
+    raise PermissionError(errno.EACCES, said, str(dst)) from refused
+
+
 def link_into_place(src: Path, dst: Path) -> None:
     """Hard-link (or copy) ``src`` to ``dst`` through a temporary name, leaving no temporary file on any path.
 
@@ -249,15 +426,37 @@ def link_into_place(src: Path, dst: Path) -> None:
             os.link(src, tmp)
         except OSError:
             shutil.copy2(src, tmp)
-        os.replace(tmp, dst)
+        put_in_place(tmp, dst)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.WaitForSingleObject.restype = wintypes.DWORD
+    k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    synchronize, access_denied, still_running = 0x00100000, 5, 0x102
+    handle = k.OpenProcess(synchronize, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == access_denied  # type: ignore[attr-defined] # exists, owned by someone else
+    try:
+        return k.WaitForSingleObject(handle, 0) == still_running
+    finally:
+        k.CloseHandle(handle)
 
 
 _TEMP_PID = re.compile(r"^\..+\.(\d+)(?:\.tmp|\.repair\.mkv)$")
 
 
 def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":  # os.kill(pid, 0) is no question there: signal 0 is Ctrl-C, and it ends the process
+        return _windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

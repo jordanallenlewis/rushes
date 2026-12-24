@@ -394,7 +394,7 @@ def _row(label: str, r: dict) -> str:
 
 
 def bench(result: Path, out: Path, models: list[str], threads: int, model_dir: str | None) -> dict:
-    state = json.loads((result / "state.json").read_text())
+    state = json.loads((result / "state.json").read_text(encoding="utf-8"))
     work = result / "work"
     ing = read_artifact(work / "ingest.json", "ingest")
     record = read_artifact(work / "transcribe.json", "transcribe")
@@ -437,9 +437,9 @@ def bench(result: Path, out: Path, models: list[str], threads: int, model_dir: s
                 "same_profile": compare(full, light, fps),
                 "no_word_trims": compare(full_u, light_u, fps),
             }
-            (out / f"{out.name}-{model}-words.json").write_text(json.dumps(words))
-            (out / f"storyboard-{model}.txt").write_text(storyboard(light, f"Storyboard: {out.name} ({model})"))
-    (out / "report.json").write_text(json.dumps(report, indent=1))
+            (out / f"{out.name}-{model}-words.json").write_text(json.dumps(words), encoding="utf-8")
+            (out / f"storyboard-{model}.txt").write_text(storyboard(light, f"Storyboard: {out.name} ({model})"), encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report
 
 

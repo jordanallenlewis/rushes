@@ -47,7 +47,7 @@ SKIP_PROFILE_KEYS = frozenset({"sound.sfx_mute"})  # ids of one take's sounds: n
 
 def _read(p: Path) -> dict:
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -259,7 +259,7 @@ def remember_rejected(profile_name: str, rows: list[dict]) -> None:
             doc["rejected"][r["key"]].append(d)
     p.parent.mkdir(parents=True, exist_ok=True)
     with atomic_write(p) as tmp:
-        Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
+        Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def changes_for(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> tuple[list[dict], list[dict]]:

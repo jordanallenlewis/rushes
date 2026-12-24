@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 from collections.abc import Sequence
 
+from .util import fitting_command
+
 
 class Pipe:
     """``Pipe(cmd, stdin=True)`` (feed frames to ``.stdin``) or ``Pipe(cmd, stdout=True)`` (read frames from
@@ -20,15 +22,17 @@ class Pipe:
 
     def __init__(self, cmd: Sequence[str], *, stdin: bool = False, stdout: bool = False):
         self._err = tempfile.TemporaryFile()
+        self._command = fitting_command(cmd)  # its filter files live until the process has ended
         try:
             self.proc = subprocess.Popen(  # noqa: S603 - the callers build the command
-                list(map(str, cmd)),
+                self._command.__enter__(),
                 stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                 stdout=subprocess.PIPE if stdout else subprocess.DEVNULL,
                 stderr=self._err,
             )
         except BaseException:
             self._err.close()
+            self._command.__exit__(None, None, None)
             raise
         self.stdin, self.stdout = self.proc.stdin, self.proc.stdout
 
@@ -54,6 +58,7 @@ class Pipe:
         code = self.proc.wait()
         text = self.stderr_text()
         self._err.close()
+        self._command.__exit__(None, None, None)
         return code, text
 
     def stop(self) -> tuple[int, str]:
@@ -72,3 +77,4 @@ class Pipe:
         self._close_pipes()
         self.proc.wait()
         self._err.close()
+        self._command.__exit__(None, None, None)

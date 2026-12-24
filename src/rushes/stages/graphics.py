@@ -86,6 +86,7 @@ from .. import voice_lead as VL
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
 from ..broll_text import card_blocks, clear_window, text_overlap
+from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..captions_place import font_file
@@ -111,7 +112,7 @@ from ..storyboard.follow import Clock, answers
 from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve, text_px
 from ..templates.lint import MIN_CONTRAST, accent_is_text, lint_template, surface_contrast
 from ..timeline import Piece, from_dicts, master_runtime, output_fps, to_output, to_take, words_in_pieces
-from ..util import log, run
+from ..util import log, put_in_place, run
 from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
@@ -244,7 +245,7 @@ def _salience(ctx: Ctx) -> dict[int, float]:
     if not p.exists():
         return {}
     try:
-        raw = json.loads(p.read_text())
+        raw = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return {}
     rows = raw.get("sentences", raw.get("scores", raw)) if isinstance(raw, dict) else raw
@@ -978,7 +979,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
             tmp,
         ]
     )
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
     return end - head
 
 
@@ -1155,7 +1156,7 @@ def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: i
         ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
         + ["-filter_complex", graph, "-frames:v", str(frames), "-an", *LOSSLESS, tmp]
     )
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
 
 
 def _record(ctx: Ctx, doc: dict) -> None:
@@ -1351,7 +1352,7 @@ def _cards(ctx: Ctx) -> dict:
         extra |= {"font_family": brand["font"], "font_dir": str(brand["font_dir"])}
     gdir.mkdir(parents=True, exist_ok=True)
     segs = load_segments(ctx)  # cards keep clear of the face where the camera moves put it
-    heal = json.loads(ctx.w("qa-heal.json").read_text()).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
+    heal = json.loads(read_text_shared(ctx.w("qa-heal.json"))).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
     band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
     backdrops: dict = {}

@@ -47,6 +47,7 @@ from .contract import RushesError
 from .media import fps_rational, probe
 from .source_tags import carries_source_tags, clean_copy
 from .timeline import from_dicts, master_offset_s, output_fps
+from .util import put_in_place
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -734,7 +735,7 @@ def write_layered(ctx: Ctx) -> Path | None:
         dst.unlink(missing_ok=True)
         return None
     tl = build(ctx, bake_moves=True)
-    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}))
+    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}), encoding="utf-8")
     return dst
 
 
@@ -795,7 +796,7 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
                     withheld.append(m)
             finally:
                 clean.unlink(missing_ok=True)
-    part.replace(dst)
+    put_in_place(part, dst)
     return {
         "file": str(dst),
         "format": fmt,

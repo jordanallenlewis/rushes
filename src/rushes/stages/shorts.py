@@ -694,7 +694,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     cw, ch = path.crop
     cy = crop_y(samples, sh, ch)  # a source taller than 9:16: the crop's top on the face (static)
     cmds = ctx.w(f"short{k}.crop")
-    cmds.write_text(sendcmd_lines(path.x, f, "crop@rf"))
+    cmds.write_text(sendcmd_lines(path.x, f, "crop@rf"), encoding="utf-8")
     post = [
         "format=yuv444p",
         f"sendcmd=f='{_esc(cmds)}'",
@@ -846,7 +846,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "groups": groups,
         "moves": path.moves,
         "faces": len(samples),
-        "path": str(cmds.relative_to(ctx.outdir)),
+        "path": cmds.relative_to(ctx.outdir).as_posix(),
     }
     return {
         "file": str(dst),

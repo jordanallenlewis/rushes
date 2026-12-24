@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -233,7 +234,7 @@ def test_style_match_cli_json(tmp_path, capsys):
     rows = {r["metric"]: r for r in d["targets"]}
     assert rows["cuts_per_min"]["measured"] == pytest.approx(1.5) and rows["cuts_per_min"]["score"] == 1.0
     assert d["unmeasured"] == ["graphics_per_min"] and d["score"] == 100.0
-    assert d["pack"].endswith("work/draft/review.json") and d["profile"] == "talking-head"
+    assert Path(d["pack"]).as_posix().endswith("work/draft/review.json") and d["profile"] == "talking-head"
 
 
 def test_style_match_cli_text_without_targets(tmp_path, capsys):

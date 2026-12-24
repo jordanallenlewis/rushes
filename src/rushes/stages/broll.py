@@ -32,6 +32,7 @@ from .. import broll_focus as F
 from .. import join_style as J
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..hardware import mezzanine_encoder
@@ -42,7 +43,7 @@ from ..render import ff
 from ..render.camera import Seg, move_filter, sample, zoom_box
 from ..storyboard import follow, pins
 from ..timeline import from_dicts, output_fps
-from ..util import filter_script_flag, log, run
+from ..util import filter_script_flag, log, put_in_place, run
 from .picture import fit_chain
 
 DIR = "broll"
@@ -62,7 +63,7 @@ def broll_edits(ctx: Ctx) -> list[Path]:
         return []
     want = {"schema": schema_id("edits_broll"), "broll": vetoes}
     try:
-        same = json.loads(p.read_text()) == want
+        same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
         same = False
     if not same:
@@ -93,7 +94,7 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json")]
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         ing = {}
     try:
@@ -312,7 +313,7 @@ def render_clip(
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     gf = dst.with_suffix(".filter")
-    gf.write_text(graph)
+    gf.write_text(graph, encoding="utf-8")
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin"]
     for i in inputs:
         cmd += i
@@ -334,7 +335,7 @@ def render_clip(
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
     gf.unlink(missing_ok=True)
 
 
@@ -393,7 +394,9 @@ def bake_seams(clip: Path, n: int, fps: float, rate: str, colour, head: Iterable
             counts[name] += 1
             bgra = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGRA)
             bgra[..., 3] = alpha
-            cv2.imwrite(str(work / f"{name}-{k:03d}.png"), bgra, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            # never cv2.imwrite: on Windows it writes nothing, and says nothing, under a folder such as "José"
+            png = cv2.imencode(".png", bgra, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1]
+            (work / f"{name}-{k:03d}.png").write_bytes(png.tobytes())
     k_in = 1
     if counts["head"]:
         inputs += ["-framerate", rate, "-start_number", "0", "-i", str(work / "head-%03d.png")]
@@ -430,7 +433,7 @@ def bake_seams(clip: Path, n: int, fps: float, rate: str, colour, head: Iterable
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
 
 
 def _focus_box(entries: list[dict], clip_s: float, src, crop, how: str, size, state) -> tuple | None:  # noqa: ANN001

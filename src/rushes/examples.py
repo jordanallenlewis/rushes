@@ -16,6 +16,7 @@ from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 
+from .cache import replace_shared
 from .contract import RushesError
 from .util import retry_download, user_cache_dir
 
@@ -112,7 +113,7 @@ def load_manifest(slug: str) -> Manifest:
         raise RushesError("usage", f"invalid example slug {slug!r}", fix="use a lowercase name from `rushes examples list`")
     path = EXAMPLES_DIR / slug / "media.toml"
     try:
-        raw = tomllib.loads(path.read_text())
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise RushesError("usage", f"unknown example {slug!r}", fix="rushes examples list") from None
     except (OSError, tomllib.TOMLDecodeError) as exc:
@@ -224,7 +225,7 @@ def _download(url: str, file: File, dest: Path, progress: Progress | None) -> No
                 f"{file.name} sha256 {got} does not match media.toml {file.sha256}; nothing stored",
                 fix="check the source; never update a hash without reviewing the file and its licence",
             )
-        os.replace(part, dest)
+        replace_shared(part, dest)
     except RushesError:
         raise
     except urllib.error.HTTPError as exc:

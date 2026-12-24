@@ -24,8 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log
-from ..cache import atomic_write, rush_hashes
+from .. import edit_log, procs
+from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..storyboard import approve, edits, read, strategy
@@ -89,7 +89,7 @@ class Boards:
         if not old:
             return
         try:
-            used = (take / edit_log.LOG).read_text(encoding="utf-8")
+            used = read_text_shared(take / edit_log.LOG)
         except OSError:
             used = ""
         for p in old:
@@ -421,8 +421,9 @@ class Makers:
             argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
             proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                 argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                start_new_session=os.name == "posix",
+                start_new_session=os.name == "posix", creationflags=procs.start_flags(),
             )  # fmt: skip
+            procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
             made = self._all[(take, prof)] = Making(proc)
         threading.Thread(target=self._follow, args=(made,), daemon=True).start()
         return made.view()
@@ -440,6 +441,7 @@ class Makers:
             except (ValueError, KeyError, AttributeError):
                 continue
         code = made.proc.wait()
+        procs.close_job(made.proc)
         if code and not made.stopped:
             error = envelope.get("error") or {}
             made.error = str(error.get("message") or "Rushes stopped before the storyboard was finished.")
@@ -458,6 +460,8 @@ class Makers:
         try:
             if os.name == "posix" and made.proc.poll() is None:
                 os.killpg(made.proc.pid, sig)
+            elif (job := getattr(made.proc, "_rushes_job", None)) is not None:
+                procs.terminate_job(job)
             elif made.proc.poll() is None:
                 made.proc.terminate()
         except ProcessLookupError:

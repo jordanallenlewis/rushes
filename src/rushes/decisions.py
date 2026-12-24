@@ -20,7 +20,7 @@ def record(work: Path, decision: dict[str, Any]) -> None:
     with _LOCK:
         current: dict[str, Any] = {"schema": "rushes.decisions/1", "decisions": []}
         try:
-            loaded = json.loads(path.read_text())
+            loaded = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict) and isinstance(loaded.get("decisions"), list):
                 current = loaded
         except (OSError, ValueError):
@@ -29,4 +29,4 @@ def record(work: Path, decision: dict[str, Any]) -> None:
             item for item in current["decisions"] if not isinstance(item, dict) or item.get("id") != decision["id"]
         ] + [decision]
         with atomic_write(path) as temp:
-            temp.write_text(json.dumps(current, indent=2) + "\n")
+            temp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")

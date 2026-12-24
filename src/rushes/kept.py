@@ -112,7 +112,7 @@ def _entries(ctx: Ctx, name: str | None = None) -> list[tuple[Path, dict]]:
     out = []
     for f in folder(ctx).glob(f"{name or '*'}/*/{stage_store.MANIFEST}"):
         with contextlib.suppress(OSError, ValueError):
-            man = json.loads(f.read_text())
+            man = json.loads(f.read_text(encoding="utf-8"))
             if isinstance(man, dict) and man.get("schema") == stage_store.SCHEMA:
                 out.append((f, man))
     return out
@@ -272,9 +272,9 @@ def remember(ctx: Ctx, names: list[str]) -> None:
         states[mine] = made
         folder(ctx).mkdir(exist_ok=True)
         with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / STATES) as tmp:
-            tmp.write_text(json.dumps(dict(list(states.items())[-MOST_STATES:])))
+            tmp.write_text(json.dumps(dict(list(states.items())[-MOST_STATES:])), encoding="utf-8")
         with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / LAST) as tmp:
-            tmp.write_text(json.dumps({"edits": ctx.edits(), "asks": approve.asked(ctx)}))
+            tmp.write_text(json.dumps({"edits": ctx.edits(), "asks": approve.asked(ctx)}), encoding="utf-8")
     except (OSError, RushesError) as e:
         log(f"edits: which results belong to these decisions was not noted ({e})")
 
@@ -283,7 +283,7 @@ def last(ctx: Ctx) -> tuple[dict, dict] | None:
     """The edits the last finished run was made with, and what the storyboard asked of its steps; None when that is not
     known (a project from before)."""
     try:
-        got = json.loads((folder(ctx) / LAST).read_text())
+        got = json.loads((folder(ctx) / LAST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return (got["edits"], got["asks"]) if isinstance(got, dict) and got.keys() == {"edits", "asks"} else None
@@ -291,7 +291,7 @@ def last(ctx: Ctx) -> tuple[dict, dict] | None:
 
 def _states(ctx: Ctx) -> dict[str, dict[str, str]]:
     try:
-        got = json.loads((folder(ctx) / STATES).read_text())
+        got = json.loads((folder(ctx) / STATES).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return got if isinstance(got, dict) else {}

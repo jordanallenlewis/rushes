@@ -318,7 +318,8 @@ def test_open_beneath_refuses_links_and_non_files(tmp_path):
     (tmp_path / "d" / "f").write_text("x")
     os.symlink("f", tmp_path / "d" / "l")
     os.symlink("d", tmp_path / "dl")
-    os.mkfifo(tmp_path / "d" / "fifo")
+    if hasattr(os, "mkfifo"):  # none on Windows, where the name is then missing
+        os.mkfifo(tmp_path / "d" / "fifo")
     fd = open_beneath(tmp_path, "d/f")
     assert os.read(fd, 5) == b"x"
     os.close(fd)
@@ -460,6 +461,14 @@ def test_file_ranges(root):
     assert r.status_code == 206 and r.content == b"789"
     r = c.get(u, headers={**AUTH, "Range": "bytes=10-12"})
     assert r.status_code == 416 and r.headers["content-range"] == "bytes */10"
+    r = c.get(u, headers={**AUTH, "Range": "bytes=-2, 1-3"})
+    mark = r.headers["content-type"].removeprefix("multipart/byteranges; boundary=")
+    part = f"--{mark}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Range: bytes "
+    body = f"{part}1-3/10\r\n\r\n123\r\n{part}8-9/10\r\n\r\n89\r\n--{mark}--"
+    assert r.status_code == 206 and r.content == body.encode() and int(r.headers["content-length"]) == len(body)
+    for whole in ("bytes=0-4,3-6", "bytes=0-1,x", "bytes=" + ",".join(f"{i}-{i}" for i in range(17))):
+        r = c.get(u, headers={**AUTH, "Range": whole})
+        assert r.status_code == 200 and r.content == b"0123456789"
     r = c.get(u, headers=AUTH)
     assert r.status_code == 200 and r.content == b"0123456789" and r.headers["accept-ranges"] == "bytes" and r.headers["etag"]
     assert c.head(u, headers=AUTH).headers["content-length"] == "10"
@@ -552,14 +561,14 @@ def test_open_beneath_without_openat_checks_after_opening(tmp_path, monkeypatch)
     os.close(fd)
     with pytest.raises(G.Refused):
         G.open_beneath(tmp_path, "d/l")
-    real_open = os.open
+    real_open = G.open_shared
 
-    def swap_open(path, flags, *a, **k):  # the file becomes a link to the secret just before the open
-        if str(path).endswith("/d/f"):
-            os.unlink(path)
-            os.symlink(secret, path)
-        return real_open(path, flags, *a, **k)
+    def swap_open(path):  # the file becomes a link to the secret just before the open
+        assert path == tmp_path / "d" / "f"
+        os.unlink(path)
+        os.symlink(secret, path)
+        return real_open(path)
 
-    monkeypatch.setattr(G.os, "open", swap_open)
+    monkeypatch.setattr(G, "open_shared", swap_open)
     with pytest.raises(G.Refused):
         G.open_beneath(tmp_path, "d/f")

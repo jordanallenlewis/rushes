@@ -26,13 +26,14 @@ import itertools
 import json
 import math
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import soundfile as sf
+
+from .util import run
 
 SR = 48000
 TAKE_VIDEO = "screen.mkv"  # the take's only video: ingest picks it as main, and its one audio stream is the narration
@@ -213,13 +214,13 @@ def build(
             {k: v for k, v in c.items() if k != "y"} | line | {"speech": [round(line["t0"] + s0, 3), round(line["t0"] + s1, 3)]}
         )
     sf.write(str(out / "narration.wav"), np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
-    (out / "transcript.srt").write_text("\n".join(srt))
+    (out / "transcript.srt").write_text("\n".join(srt), encoding="utf-8")
 
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]
     cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
     cmd += [*DROP, "-metadata:s:a:0", "title=voice", str(out / TAKE_VIDEO)]
-    done = subprocess.run(cmd, capture_output=True, text=True)
+    done = run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode:
         raise RuntimeError(f"could not write {TAKE_VIDEO}: {done.stderr.strip()[-400:]}")
 
@@ -236,5 +237,5 @@ def build(
         "lines": records,
         "holds": plan["holds"],
     }
-    (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n")
+    (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc

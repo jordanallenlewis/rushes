@@ -346,7 +346,7 @@ def package(ctx: Ctx) -> None:
     if (screen := end_screen_meta(ctx, edl)) is not None:
         meta["end_screen"] = screen
     write_artifact(ctx.o("meta.json"), "meta", meta)
-    ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n")
+    ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n", encoding="utf-8")
     log(f"package: '{title}' ({len(desc)} chars, {len(tags)} tags, privacy {privacy})")
     if errs or hard:
         raise StageFailed(

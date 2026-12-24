@@ -5,6 +5,8 @@ import os
 import stat
 import time
 
+import pytest
+
 from rushes.cli import build_parser
 from rushes.serve import main as serve_main
 
@@ -45,6 +47,7 @@ def test_new_token_rotates_the_root_token(tmp_path, monkeypatch):
     assert build_parser().parse_args(["serve", "--new-token"]).new_token is True
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no file modes; the folder of the user protects the token")
 def test_token_file_mode_is_private(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "user-data"))
     root = tmp_path / "takes"

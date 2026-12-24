@@ -21,8 +21,12 @@ WS = {**AUTH, "Host": f"127.0.0.1:{PORT}"}  # the test client sends Host: testse
 FAKE = r"""
 import json, os, sys, time
 argv = sys.argv[1:]
-fd = int(argv[argv.index("--events") + 1][3:]) if "--events" in argv else None
+kind, _, fd = argv[argv.index("--events") + 1].partition(":") if "--events" in argv else ("", "", None)
 if fd is not None:
+    if kind == "handle":
+        import msvcrt
+        fd = msvcrt.open_osfhandle(int(fd), 0)
+    fd = int(fd)
     os.write(fd, (json.dumps({"schema": "rushes.event/1", "type": "run_start", "seq": 0, "t": 0, "run": "fake-1", "stage": None}) + "\n").encode())
 open(os.environ["FAKE_ARGV"], "w").write(json.dumps(argv))
 time.sleep(float(os.environ.get("FAKE_SLEEP", "30")))
@@ -251,7 +255,7 @@ def test_ws_forwards_unknown_event_types_verbatim(root):
     work = root / "take1" / "_rushes" / "talking-head" / "work"
     work.mkdir(parents=True)
     line = '{"schema":"rushes.event/1","type":"considering","seq":0,"run":"r","candidates":[1,2],"x":{"y":null}}'
-    (work / "events.ndjson").write_text(line + "\n")
+    (work / "events.ndjson").write_text(line + "\n", encoding="utf-8", newline="\n")
     with make_client(root).websocket_connect("/api/events/take1", headers=WS) as ws:
         assert ws.receive_text() == line
 
@@ -285,13 +289,15 @@ def test_control_after_exit_never_signals(root, fake, monkeypatch):
     _wait(c, rid, lambda v: v["state"] == "done")
     run = c.app.state.runs.get(rid)
     sent = []
-    monkeypatch.setattr("os.killpg", lambda pgid, sig: sent.append(sig))
-    for action in ("pause", "resume", "cancel"):
+    monkeypatch.setattr("os.killpg", lambda pgid, sig: sent.append(sig), raising=False)  # none on Windows
+    monkeypatch.setattr("rushes.procs.terminate_job", sent.append)
+    actions = ("pause", "resume", "cancel") if os.name == "posix" else ("cancel",)  # Windows cannot pause a run
+    for action in actions:
         r = c.post(f"/api/runs/{rid}/{action}", json={}, headers=AUTH)
         assert r.status_code == 409 and r.json()["error"]["kind"] == "locked", action
     run.state = "running"  # the window the review found: exited, not yet marked done
     assert run.exited
-    assert c.post(f"/api/runs/{rid}/pause", json={}, headers=AUTH).status_code == 409
+    assert c.post(f"/api/runs/{rid}/{actions[0]}", json={}, headers=AUTH).status_code == 409
     assert sent == [] and run.state == "running"
 
 

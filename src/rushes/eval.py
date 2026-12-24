@@ -68,7 +68,7 @@ def _bad(path: Path, msg: str) -> RushesError:
 
 def load_corpus(path: Path) -> Corpus:
     try:
-        doc = tomllib.loads(path.read_text())
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError as e:
         raise RushesError("usage", f"corpus file not found: {path}", fix="pass a rushes.corpus/1 TOML file") from e
     except tomllib.TOMLDecodeError as e:
@@ -194,7 +194,7 @@ def evaluate(corpus: Corpus, out: Path, replay: str = "record", force: bool = Fa
         clips[clip.id] = {"take": clip.take, "profile": clip.profile, **v, "replay": res["replay"]}
     doc = {"schema": SCHEMA, "corpus": corpus.name, "replay": replay, "clips": clips, "summary": summary(clips)}
     out.mkdir(parents=True, exist_ok=True)
-    (out / "eval.json").write_text(json.dumps(doc, indent=1, sort_keys=False) + "\n")
+    (out / "eval.json").write_text(json.dumps(doc, indent=1, sort_keys=False) + "\n", encoding="utf-8")
     return doc
 
 

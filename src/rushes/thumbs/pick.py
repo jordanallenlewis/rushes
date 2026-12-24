@@ -61,8 +61,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ..mediapipe_runtime import mediapipe_available
-from ..util import log
+from ..mediapipe_runtime import mediapipe_available, model_option
+from ..util import fitting_command, log
 from . import pictures
 
 MIN_GAP_S = 2.0
@@ -440,7 +440,11 @@ def _grab_run(
     done = 0
     import tempfile  # noqa: PLC0415
 
-    with tempfile.TemporaryFile() as err, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err) as proc:
+    with (
+        fitting_command(cmd) as fitting,
+        tempfile.TemporaryFile() as err,
+        subprocess.Popen(fitting, stdout=subprocess.PIPE, stderr=err) as proc,
+    ):
         assert proc.stdout is not None
         try:
             for rgb in _read_ahead(_ppm_frames(proc.stdout), READ_AHEAD):
@@ -840,9 +844,7 @@ def _landmarker_measure() -> Measure | None:
     import mediapipe as mp  # noqa: PLC0415
     from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
 
-    opts = vision.FaceLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=str(path)), num_faces=1, output_face_blendshapes=True
-    )
+    opts = vision.FaceLandmarkerOptions(base_options=BaseOptions(**model_option(path)), num_faces=1, output_face_blendshapes=True)
     lm = vision.FaceLandmarker.create_from_options(opts)
 
     def measure(t: float, rgb: np.ndarray) -> dict | None:

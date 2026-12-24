@@ -42,7 +42,7 @@ from typing import Any
 from .. import closed
 from ..contract import RushesError
 from ..folders import replace_folder
-from ..util import log, user_cache_dir
+from ..util import log, put_in_place, user_cache_dir
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request
 
 UPSTREAM = "https://github.com/Leonxlnx/lumenshaders"
@@ -278,14 +278,14 @@ def loop(
     meta_path = clip.with_suffix(".mkv.json")
     if clip.is_file() and meta_path.is_file():
         try:
-            return clip, json.loads(meta_path.read_text())
+            return clip, json.loads(meta_path.read_text(encoding="utf-8"))
         except ValueError:
             pass
     cache_dir.mkdir(parents=True, exist_ok=True)
     part = cache_dir / f".{key}.{uuid.uuid4().hex}.mkv"
     try:
         got = _run(job | {"out": str(part)}, float(settings.get("timeout_s") or DEFAULT_TIMEOUT_S))
-        part.replace(clip)
+        put_in_place(part, clip)
     finally:
         part.unlink(missing_ok=True)
     meta = {
@@ -308,7 +308,7 @@ def loop(
         "asset": clip.name,
         **{k: got[k] for k in ("network", "network_why") if k in got},
     }
-    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return clip, meta
 
 

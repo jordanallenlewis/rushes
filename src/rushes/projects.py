@@ -24,12 +24,12 @@ import re
 import shutil
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from .cache import RunLock
 from .contract import RushesError
-from .folders import SHORT_WAIT_S, move_folder
+from .folders import SHORT_WAIT_S, FolderInUse, move_folder
 
 PROJECT_FILE = "project.json"
 PROJECT_SCHEMA = "rushes.project/1"
@@ -138,7 +138,7 @@ def disk_bytes(folder: Path) -> int:
             with os.scandir(stack.pop()) as it:
                 for e in it:
                     try:
-                        st = e.stat(follow_symlinks=False)
+                        st = os.lstat(e.path)  # not e.stat(): on Windows it gives every file the same id and no links
                     except OSError:
                         continue
                     if stat.S_ISDIR(st.st_mode):
@@ -206,6 +206,14 @@ def _held(take: Path, folders: list[Path]) -> Iterator[None]:
         yield
 
 
+def _move(src: Path, dst: Path, again: Callable[[], None] | None = None) -> None:
+    """Move a project's folder; one that stays in use is said in plain words, in the studio as in the terminal."""
+    try:
+        move_folder(src, dst, seconds=SHORT_WAIT_S, again=again)
+    except FolderInUse as e:
+        raise RushesError("locked", e.said, fix=e.fix) from e
+
+
 def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run: bool = False, now: float | None = None) -> dict:
     """Move each project to the take's trash (``permanent``: delete it now, no undo). All or nothing: a missing project
     or one that is running refuses the whole call, and every project is moved out under its held run lock, the moves
@@ -238,7 +246,7 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
                         if os.name != "posix" and _live(od):
                             raise _running(take, od)
 
-                    move_folder(od, trash / tid, seconds=SHORT_WAIT_S, again=idle)
+                    _move(od, trash / tid, again=idle)
                     moved.append((od, trash / tid, {**row, "trash_id": None if permanent else tid}))
                     if not permanent:
                         with contextlib.suppress(FileNotFoundError):  # the record's name is ours: never followed
@@ -355,7 +363,7 @@ def restore(take: Path, trash_id: str) -> dict:
             fix=f"delete or rename {dst} first, then restore {trash_id}",
         )
     src = take / "_rushes" / TRASH_DIR / trash_id
-    move_folder(src, dst, seconds=SHORT_WAIT_S)
+    _move(src, dst)
     (dst / TRASH_FILE).unlink(missing_ok=True)
     return {"take": take.name, "profile": profile, "trash_id": trash_id, **display_name(take.name, dst)}
 

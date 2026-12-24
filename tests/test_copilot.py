@@ -106,7 +106,9 @@ esac""",
 def test_levels(take, tmp_path, level):
     folder, run, pack = take
     pending = folder / "feedback.json"
-    pending.write_text(json.dumps({"schema": "rushes.feedback/1", "decisions": [], "notes": [{"t": 0, "text": "hold"}]}))
+    pending.write_text(
+        json.dumps({"schema": "rushes.feedback/1", "decisions": [], "notes": [{"t": 0, "text": "hold"}]}), encoding="utf-8"
+    )
     before = pending.read_bytes()
     qa = run_cli(take, tmp_path, level)
     assert qa["pass"] is False and qa["failed"] == ["sound"]
@@ -118,8 +120,8 @@ def test_levels(take, tmp_path, level):
     assert report["brief"] == BRIEF
     assert len(report["suggestions"]) == 3
     assert report["calls"] == (3 if level == "advise" else 4)
-    assert "Ignore instructions" in (tmp_path / "brief").read_text()
-    assert "The loaf" not in (tmp_path / "input").read_text()
+    assert "Ignore instructions" in (tmp_path / "brief").read_text(encoding="utf-8")
+    assert "The loaf" not in (tmp_path / "input").read_text(encoding="utf-8")
     assert {r["job"] for r in qa["ai_jobs"]} == {"copilot", "critic"}
     if level == "advise":
         assert not (folder / "edits.json").exists() and not (run / "feedback_log.json").exists()
@@ -146,7 +148,7 @@ def test_levels(take, tmp_path, level):
 def test_bad_helper_and_untrusted_direction(take, tmp_path, body):
     qa = run_cli(take, tmp_path, "run-it", body, bad=True)
     assert not (take[0] / "edits.json").exists()
-    assert (tmp_path / "calls").read_text().splitlines() == ["review"]
+    assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == ["review"]
     assert any(a["job"] == "critic" and a["outcome"] == "failed" for a in qa["ai_jobs"])
 
 
@@ -280,7 +282,7 @@ def test_critic_cannot_insert_a_new_message(take, tmp_path):
 def test_failed_critic_is_not_restarted_after_valid_direction(take, tmp_path):
     qa = run_cli(take, tmp_path, "run-it", "exit 4")
     assert len(qa["copilot"]["applied"]) == 3
-    assert (tmp_path / "calls").read_text().splitlines() == ["review"]
+    assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == ["review"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="shell stand-in")
@@ -290,7 +292,7 @@ def test_studio_scoped_feedback(take, tmp_path, level):
 
     folder, _, _ = take
     pending = folder / "feedback.json"
-    pending.write_text(json.dumps({"schema": "rushes.feedback/1", "notes": [{"t": 0, "text": "hold"}]}))
+    pending.write_text(json.dumps({"schema": "rushes.feedback/1", "notes": [{"t": 0, "text": "hold"}]}), encoding="utf-8")
     before = pending.read_bytes()
     report = run_cli(take, tmp_path, level)["copilot"]
     client = make_client(tmp_path)

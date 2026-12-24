@@ -65,7 +65,7 @@ import numpy as np
 
 from .. import hardware, mezzanine
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, rush_hash
+from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..damage import frame_ranges, piece_offsets
 from ..engines.depth import DepthReq, read_depth, release_models
@@ -114,7 +114,7 @@ from ..picture.yuv import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import log
+from ..util import log, put_in_place
 from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
@@ -139,7 +139,7 @@ FLICKER_EPS = 0.05 / 255
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "layout.json", "matte.json", "skin.json")]
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     paths += broll_input(ctx)  # B-roll spans (only when one is placed): pieces hidden under one are skipped
@@ -219,7 +219,7 @@ def _link(src: Path, dst: Path) -> None:
         os.link(src, tmp)
     except OSError:
         shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
 
 
 # ------------------------------------------------------------------------------------------------- io
@@ -767,7 +767,7 @@ def _bokeh_piece(
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
     changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone)
     return {
         "plate": "median" if plate is not None else "fill",

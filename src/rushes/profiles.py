@@ -26,6 +26,7 @@ from typing import Any
 
 import jsonschema
 
+from .cache import read_text_shared
 from .schema import BRAND, SPEC, TOP, json_schema
 from .util import is_loopback, log, user_data_dir
 
@@ -246,7 +247,7 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
             if q.stem in seen or q.stem == "brand" or q.name.startswith("brand"):
                 continue
             try:
-                desc = (_read(q) if shared_file(q) else tomllib.loads(q.read_text())).get("description", "")
+                desc = (_read(q) if shared_file(q) else tomllib.loads(read_text_shared(q))).get("description", "")
             except tomllib.TOMLDecodeError as e:
                 desc = f"(invalid TOML: {e})"
             except ProfileError:
@@ -261,7 +262,7 @@ def _read(p: Path) -> dict[str, Any]:
     if shared_file(p):
         return _share().unpacked(p)
     try:
-        return tomllib.loads(p.read_text())
+        return tomllib.loads(read_text_shared(p))
     except tomllib.TOMLDecodeError as e:
         raise ProfileError(f"{p}: invalid TOML: {e}") from e
 
@@ -739,7 +740,8 @@ def new(name: str, extends: str, dest_dir: Path, description: str = "") -> Path:
     if p.exists():
         raise ProfileError(f"{p} already exists")
     find(extends)  # must exist
-    p.write_text(f'''# {name}: your profile. Only write what differs from "{extends}"; `rushes profile explain {name}` shows every
+    p.write_text(
+        f'''# {name}: your profile. Only write what differs from "{extends}"; `rushes profile explain {name}` shows every
 # effective value and where it came from. Keys: docs/profile-reference.md.
 description = "{description or f"My {extends} videos"}"
 extends = "{extends}"
@@ -751,7 +753,9 @@ changelog = ["created from {extends}"]
 
 # [captions]
 # max_chars = 28
-''')
+''',
+        encoding="utf-8",
+    )
     return p
 
 

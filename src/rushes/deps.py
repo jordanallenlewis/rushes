@@ -41,13 +41,13 @@ def registry_path(*, pkg_dir: Path | None = None) -> Path:
 
 
 def load(path: Path | None = None) -> list[dict]:
-    d = yaml.safe_load((path or registry_path()).read_text())
+    d = yaml.safe_load((path or registry_path()).read_text(encoding="utf-8"))
     return d["components"]
 
 
 def load_models(path: Path | None = None) -> list[dict]:
     """The registry's ``models:`` list (hashed weight files, see rushes.models)."""
-    return list(yaml.safe_load((path or registry_path()).read_text()).get("models") or [])
+    return list(yaml.safe_load((path or registry_path()).read_text(encoding="utf-8")).get("models") or [])
 
 
 def vkey(v: str) -> tuple:
@@ -86,7 +86,7 @@ def _get(url: str, timeout: int = 20) -> Any:
 
 
 def _git(args: list[str]) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60).stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace").stdout
 
 
 def _remote_size(url: str, timeout: int = 20) -> str:
@@ -240,7 +240,7 @@ def check(ids: list[str] | None = None, tiers: list[str] | None = None, workers:
 def bump(cid: str, version: str, path: Path | None = None) -> tuple[str, str]:
     """Rewrite one component's pinned_version line in place; returns (old, new)."""
     p = path or registry_path()
-    lines = p.read_text().splitlines(keepends=True)
+    lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
     start = next((k for k, ln in enumerate(lines) if re.match(rf"^- id: ['\"]?{re.escape(cid)}['\"]?\s*$", ln)), None)
     if start is None:
         raise KeyError(f"no component with id {cid}")
@@ -251,7 +251,7 @@ def bump(cid: str, version: str, path: Path | None = None) -> tuple[str, str]:
         if m:
             old = m.group(2).strip().strip('"')
             lines[k] = f'{m.group(1)}"{version}"\n'
-            p.write_text("".join(lines))
+            p.write_text("".join(lines), encoding="utf-8")
             return old, version
     raise KeyError(f"{cid} has no pinned_version line")
 

@@ -31,7 +31,7 @@ import numpy as np
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, fps_rational, probe_media, video_stream
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
 
@@ -166,7 +166,7 @@ def _write_rows(req: FaceReq, ctx: EngineCtx, detect, *, workers: int = 1) -> Fa
     """Decode ``req`` and write one row per frame; ``detect(rgb)`` returns pixel faces for `row`."""
     out = ctx.scratch / "faces.jsonl"
     n = 0
-    with open(out, "w") as fh:
+    with open(out, "w", encoding="utf-8") as fh:
         from ..frame_pool import ordered_frame_pool  # noqa: PLC0415
 
         def one(item):  # noqa: ANN001, ANN202
@@ -364,7 +364,7 @@ def mediapipe(req: FaceReq, ctx: EngineCtx) -> FaceRes:
     from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
 
     opts = vision.FaceDetectorOptions(
-        base_options=BaseOptions(model_asset_path=str(_model(MEDIAPIPE_MODEL))),
+        base_options=BaseOptions(**model_option(_model(MEDIAPIPE_MODEL))),
         min_detection_confidence=float(ctx.params["min_score"]),
         min_suppression_threshold=float(ctx.params["nms"]),
     )

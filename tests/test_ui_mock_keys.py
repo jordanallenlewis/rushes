@@ -16,12 +16,12 @@ MOCK_KEYS = Path(__file__).resolve().parents[1] / "ui" / "mock" / "safe-set-keys
 
 
 def test_mock_set_keys_match_serve():
-    assert json.loads(MOCK_KEYS.read_text()) == sorted(SAFE_SET_KEYS)
+    assert json.loads(MOCK_KEYS.read_text(encoding="utf-8")) == sorted(SAFE_SET_KEYS)
 
 
 def test_mock_has_profile_builder_api_parity():
-    server = (MOCK_KEYS.parent / "server.mjs").read_text()
-    assert json.loads((MOCK_KEYS.parent / "profile-questions.json").read_text()) == questions()
+    server = (MOCK_KEYS.parent / "server.mjs").read_text(encoding="utf-8")
+    assert json.loads((MOCK_KEYS.parent / "profile-questions.json").read_text(encoding="utf-8")) == questions()
     for method, path in (
         ("GET", "/api/profile/questions"),
         ("POST", "/api/profile/draft"),

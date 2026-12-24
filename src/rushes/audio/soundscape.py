@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from scipy import signal
 
+from ..cache import read_text_shared
 from .dsp import STEP_S, ballistics, close_out, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
 
 SPEECH_PAD = 0.1  # s: chain.SPEECH_PAD, how far speech activity widens each word (chain imports this module's users)
@@ -208,7 +209,7 @@ def read_asset(
     problem = None
     if lf.exists():
         try:
-            meta = json.loads(lf.read_text())
+            meta = json.loads(read_text_shared(lf))
             if not isinstance(meta, dict):
                 meta, problem = None, f"{lf.name} is not a JSON object"
         except ValueError as e:

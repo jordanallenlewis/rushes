@@ -275,7 +275,7 @@ def store() -> Path:
 
 def _all() -> dict[str, dict[str, float]]:
     try:
-        doc = json.loads(store().read_text())
+        doc = json.loads(store().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return {str(k): v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
@@ -301,7 +301,7 @@ def learn(computer: str, what: str, value: float) -> None:
         try:
             store().parent.mkdir(parents=True, exist_ok=True)
             with atomic_write(store()) as tmp:
-                tmp.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
+                tmp.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         except OSError:
             pass
 

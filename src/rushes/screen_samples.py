@@ -61,7 +61,7 @@ def decode_frames(
         select = _first_at_or_after(sorted(set(at.values())))
         graph.append(f"[{source}]select='{select}',{groups[name][1]},showinfo@{name}[{name}]")
         cmd += ["-map", f"[{name}]", "-an", "-fps_mode", "passthrough", "-start_number", "0", str(d / f"{name}%06d.png")]
-    gf.write_text(";".join(graph))
+    gf.write_text(";".join(graph), encoding="utf-8")
     with err.open("wb") as log_f:
         code = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=log_f).returncode
     text = err.read_text("utf-8", "replace")

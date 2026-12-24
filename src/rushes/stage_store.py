@@ -116,7 +116,7 @@ def save(
                     files.append({"path": rel, "size": size, "sha256": sha})
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
-                (tmp / MANIFEST).write_text(json.dumps(man))
+                (tmp / MANIFEST).write_text(json.dumps(man), encoding="utf-8")
                 move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
@@ -305,7 +305,7 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
     out = Path(ctx.outdir)
     try:
         with _locked(d.parent):
-            man = json.loads((d / MANIFEST).read_text())
+            man = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
             if man.get("schema") != SCHEMA or man.get("key") != key or man.get("stage") != name:
                 return None
             plan = []

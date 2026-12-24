@@ -4,7 +4,6 @@ credentials."""
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +17,8 @@ from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
+from .programs import STUBBORN, fake_program, set_home
+from .programs import gone as _gone
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
 # hand-written from the event names in the Codex CLI program, not recorded (fixtures/agent/README.md)
@@ -266,7 +267,7 @@ def test_profile_search_restriction(tmp_path, monkeypatch):
     user.mkdir(parents=True)
     cwd = tmp_path / "cwd"
     (cwd / "profiles").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.chdir(cwd)
     monkeypatch.setenv("RUSHES_PROFILE_PATH", str(tmp_path / "envdir"))
     (tmp_path / "envdir").mkdir()
@@ -288,7 +289,7 @@ def test_agent_guard_refuses_egress_keys_in_non_builtin_layers(tmp_path, monkeyp
     user.mkdir(parents=True)
     (user / "sneaky.toml").write_text('extends = "talking-head"\n' + EVIL_LLM)
     (user / "branded.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.5\n[ingest]\nmain = "*.mp4"\n')
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
     assert profiles.load("sneaky").get("llm.provider") == "openai-compatible"  # outside an agent session: the user's call
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
@@ -350,31 +351,15 @@ def test_schema_maximums(kv, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["kind"] == "profile_invalid"
 
 
-def _gone(pid: int, seconds: float = 5.0) -> bool:
-    import time
-
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.05)
-    return False
-
-
 def test_stop_group_kills_orphans_when_the_leader_exits_on_term(tmp_path):
     """The re-review's scenario: the leader exits at once on SIGTERM while a grandchild ignores SIGTERM."""
     from rushes.agent import procs
 
     gc = tmp_path / "gc.pid"
-    p = procs.popen(
-        [
-            "sh",
-            "-c",
-            f"(trap '' TERM; while true; do sleep 1; done) & echo $! > {gc}; trap 'exit 0' TERM; while true; do sleep 1; done",
-        ]
+    leader = (
+        f"{STUBBORN}import time\nsignal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\nstubborn({str(gc)!r})\ntime.sleep(300)"
     )
+    p = procs.popen([sys.executable, "-c", leader])
     for _ in range(100):
         if gc.exists() and gc.read_text().strip():
             break
@@ -390,7 +375,7 @@ def test_stop_group_signals_the_group_after_the_leader_already_exited(tmp_path):
     from rushes.agent import procs
 
     gc = tmp_path / "gc.pid"
-    p = procs.popen(["sh", "-c", f"(trap '' TERM; while true; do sleep 1; done) & echo $! > {gc}"])
+    p = procs.popen([sys.executable, "-c", f"{STUBBORN}stubborn({str(gc)!r})"])
     p.wait()  # the leader is gone, its child lives on in the group
     gpid = int(gc.read_text())
     procs.stop_group(p, grace=1.0)
@@ -451,14 +436,7 @@ def test_tool_timeout_stops_the_whole_process_group(tmp_path, monkeypatch):
     assert time.monotonic() - t0 < 15
     assert env["ok"] is False and "did not finish within 1.5 s" in env["error"]["message"]
     gpid = int(pidfile.read_text())
-    for _ in range(50):
-        try:
-            os.kill(gpid, 0)
-        except ProcessLookupError:
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("the grandchild survived the group stop")
+    assert _gone(gpid), "the grandchild survived the group stop"
     assert procs.live() == []
 
 
@@ -725,17 +703,26 @@ def test_claude_argv_flags(tmp_path):
     assert "env" not in srv  # nothing is injected into the server's environment
 
 
+def _answers(folder: Path, sample: Path, listing: Path | None = None) -> str:
+    """A stand-in agent that keeps its prompt and arguments in ``folder`` and answers with ``sample``; with
+    ``listing`` it first writes its working folder and what is in it there."""
+    look = f"open({str(listing)!r}, 'w').write('\\n'.join([os.getcwd(), *sorted(os.listdir())]))\n" if listing else ""
+    return (
+        f"import os, sys\n{look}open({str(folder / 'stdin.txt')!r}, 'w').write(sys.stdin.read())\n"
+        f"open({str(folder / 'argv.txt')!r}, 'w').write(' '.join(sys.argv[1:]))\n"
+        f"sys.stdout.buffer.write(open({str(sample)!r}, 'rb').read())\n"
+    )
+
+
 def _fake_claude(bin_dir: Path, body: str, exe_name: str = "claude") -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
-    exe = bin_dir / exe_name
-    exe.write_text("#!/bin/sh\n" + body)
-    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    fake_program(bin_dir, exe_name, body)
 
 
 def test_claude_adapter_runs_a_fake_cli(tmp_path, monkeypatch):
     from rushes.agent import AgentSession, get_adapter
 
-    _fake_claude(tmp_path / "bin", f'cat > "{tmp_path}/stdin.txt"\necho "$@" > "{tmp_path}/argv.txt"\ncat "{FIXTURE}"\n')
+    _fake_claude(tmp_path / "bin", _answers(tmp_path, FIXTURE))
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     seen = []
     ad = get_adapter("claude-code")
@@ -750,9 +737,8 @@ def test_claude_adapter_runs_a_fake_cli(tmp_path, monkeypatch):
 def test_claude_adapter_failure_and_missing_cli(tmp_path, monkeypatch):
     from rushes.agent import AgentSession, get_adapter
 
-    _fake_claude(
-        tmp_path / "bin", 'echo \'{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2}\'\nexit 1\n'
-    )
+    line = '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2}'
+    _fake_claude(tmp_path / "bin", f"import sys\nprint({line!r})\nsys.exit(1)\n")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     res = get_adapter("claude-code").run(AgentSession(prompt="x" * 2_000_000, cwd=tmp_path))  # never read: broken pipe
     assert not res.ok and "error_max_turns" in res.error
@@ -831,8 +817,7 @@ def test_codex_argv_flags(tmp_path):
 def test_codex_adapter_runs_a_fake_cli(tmp_path, monkeypatch):
     from rushes.agent import AgentSession, get_adapter
 
-    body = f'cat > "{tmp_path}/stdin.txt"\necho "$@" > "{tmp_path}/argv.txt"\ncat "{CODEX_FIXTURE}"\n'
-    _fake_claude(tmp_path / "bin", body, "codex")
+    _fake_claude(tmp_path / "bin", _answers(tmp_path, CODEX_FIXTURE), "codex")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     seen = []
     ad = get_adapter("codex")
@@ -859,7 +844,8 @@ def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, a
     # the stand-in ignores SIGTERM and keeps a grandchild: SIGKILL to the group after the grace must end both
     _fake_claude(
         tmp_path / "bin",
-        f"trap '' TERM\nsleep 60 &\necho $! > \"{tmp_path}/gc.pid\"\nhead -c 1 >/dev/null\nwhile true; do sleep 1; done\n",
+        f"{STUBBORN}import time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nstubborn({str(tmp_path / 'gc.pid')!r})\n"
+        "sys.stdin.read(1)\ntime.sleep(300)\n",
         exe,
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
@@ -868,14 +854,7 @@ def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, a
     assert time.monotonic() - t0 < 15
     assert not res.ok and "did not finish within 1.5 s" in res.error
     gpid = int((tmp_path / "gc.pid").read_text())
-    for _ in range(50):
-        try:
-            os.kill(gpid, 0)
-        except ProcessLookupError:
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("the agent's grandchild survived")
+    assert _gone(gpid), "the agent's grandchild survived"
     assert procs.live() == []
 
 
@@ -905,7 +884,7 @@ def test_headless_adapter_runs_in_a_fresh_empty_folder(tmp_path, monkeypatch, ad
     (take / "CLAUDE.md").write_text("canary")
     (take / "AGENTS.md").write_text("canary")
     rec = tmp_path / "rec"
-    _fake_claude(tmp_path / "bin", f'pwd > "{rec}"\nls -A >> "{rec}"\ncat > /dev/null\ncat "{sample}"\n', exe)
+    _fake_claude(tmp_path / "bin", _answers(tmp_path, sample, rec), exe)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=take))
     assert res.ok, res.error
@@ -953,7 +932,10 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
     if p.suffix in (".json", ".txt", ".srt", ".vtt", ".filter", ".md", ".ndjson", ".fp", ".html"):
         t = b.decode()
         for a, z in subs.items():
-            t = t.replace(a, z)
+            slashes = a.replace("\\", "/")  # below: a Windows path as nested JSON, JSON and an ffmpeg filter write it
+            forms = (json.dumps(json.dumps(a)[1:-1])[1:-1], json.dumps(a)[1:-1], slashes.replace(":", "\\:"), slashes, a)
+            for form in forms:
+                t = t.replace(form, z)
         if p.name == "events.ndjson":
             # the progress event stream (D1): same events in the same order; clocks, the run id and time-throttled
             # progress events left out, as are waits (what a stage waited on depends on which sibling finished first)
@@ -1215,7 +1197,8 @@ def test_no_credential_read(tmp_path):
     bin_dir.mkdir()
     (bin_dir / "stand_in.py").write_text(STAND_IN)
     for exe in ("claude", "codex"):
-        _fake_claude(bin_dir, f'exec "{sys.executable}" -I "{bin_dir / "stand_in.py"}" "$@"\n', exe)
+        run = [sys.executable, "-I", str(bin_dir / "stand_in.py")]
+        _fake_claude(bin_dir, f"import subprocess, sys\nsys.exit(subprocess.run([*{run!r}, *sys.argv[1:]]).returncode)\n", exe)
     env = {
         **os.environ,
         **CRED_ENV,
@@ -1325,7 +1308,7 @@ def test_plugin_engines_die_with_a_cancelled_tool_call(tmp_path, monkeypatch, sa
     exe = bindir / "rushes-engine-sleepy"
     exe.write_text(SLEEPY_PLUGIN.format(py=sys.executable, pidfile=str(pidfile)))
     exe.chmod(0o755)
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     started: list = []
     out: list = []
@@ -1357,10 +1340,8 @@ def test_call_tool_kills_the_group_after_a_normal_exit(tmp_path, monkeypatch):
     from rushes.agent import tools
 
     gc = tmp_path / "gc.pid"
-    stand_in = tmp_path / "child.sh"
     env = json.dumps({"rushes_json": 1, "command": "stages", "ok": True, "data": {}, "error": None, "warnings": []})
-    stand_in.write_text(f"#!/bin/sh\n(trap '' TERM; exec sleep 300) >/dev/null 2>&1 </dev/null &\necho $! > {gc}\necho '{env}'\n")
-    stand_in.chmod(0o755)
+    stand_in = fake_program(tmp_path, "child", f"{STUBBORN}stubborn({str(gc)!r})\nprint({env!r})\n")
     monkeypatch.setattr(tools.sys, "executable", str(stand_in))
     got = tools.call_tool("rushes_stages", {}, root=tmp_path)
     assert got["ok"] is True
@@ -1384,7 +1365,7 @@ def test_agent_extends_resolves_against_the_profile_folder(tmp_path, monkeypatch
     (user / "parts").mkdir()
     (user / "parts" / "look.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n')
     (user / "ok.toml").write_text('extends = "parts/look.toml"\n')
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.chdir(cwd)
     assert profiles.load("mine").get("cut.max_pause") == 9.0  # outside an agent session: unchanged (cwd-relative)
     monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
@@ -1403,7 +1384,7 @@ def test_agent_guard_allows_remote_off_and_publish(tmp_path, monkeypatch):
     (user / "local.toml").write_text('extends = "talking-head"\n[hardware]\nremote = "off"\n')
     (user / "remote.toml").write_text('extends = "talking-head"\n[hardware]\nremote = "auto"\n')
     (user / "uploader.toml").write_text('extends = "talking-head"\n[publish]\nprivacy = "public"\n')
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert profiles.load("local").get("hardware.remote") == "off"
@@ -1430,7 +1411,7 @@ def test_agent_ingest_refuses_media_outside_the_take(tmp_path, monkeypatch, caps
 def test_closing_stdout_does_not_cancel_the_agent_timeout(tmp_path, monkeypatch):
     from rushes.agent import AgentSession, get_adapter
 
-    _fake_claude(tmp_path / "bin", "exec 1>&-\nexec sleep 2\n")
+    _fake_claude(tmp_path / "bin", "import os, time\nos.close(1)\ntime.sleep(2)\n")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     res = get_adapter("claude-code").run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=0.3))
     assert not res.ok and "did not finish within" in res.error

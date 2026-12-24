@@ -3,6 +3,7 @@ states, and every path that burns them hands FFmpeg's ass filter (libass) the fi
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -70,14 +71,14 @@ def ass_options(graph: str) -> dict[str, str]:
     """The options of the one ``ass`` filter in ``graph``, as quoted there."""
     found = re.findall(r"(?<![a-z_])ass='([^']*)'(?::fontsdir='([^']*)')?", graph)
     assert len(found) == 1, f"one ass filter expected: {graph}"
-    ass, fonts = found[0]
+    ass, fonts = (option.replace("\\:", ":") for option in found[0])  # the colon of a Windows drive
     return {"ass": ass} | ({"fontsdir": fonts} if fonts else {})
 
 
 def assert_burn(graph: str, ass: Path, brand_face: str, folder: Path) -> None:
     """``graph`` burns ``ass`` with a font folder that holds the brand's face and the bundled Inter."""
     got = ass_options(graph)
-    want = contracts.filled(LIBASS["options"], ass=ass, fonts=got.get("fontsdir", ""))
+    want = contracts.filled(LIBASS["options"], ass=ass.as_posix(), fonts=got.get("fontsdir", ""))
     assert contracts.kwarg_mismatches(got, want) == []
     for option in want:
         assert contracts.kwarg_mismatches({k: v for k, v in got.items() if k != option}, want), f"dropping {option} passed"
@@ -113,7 +114,7 @@ def test_the_master_graph_burns_as_the_contract_states(tmp_path):
     plan = read_artifact(ctx.w("picture.json"), "picture")
     graph = fastpath.video_graph(pieces, 30.0, plan, ass, str(fonts), False, 0.0, None, {}, {})
     assert ass_filter(ass, str(fonts)) in graph
-    assert ass_options(graph) == contracts.filled(LIBASS["options"], ass=ass, fonts=fonts)
+    assert ass_options(graph) == contracts.filled(LIBASS["options"], ass=ass.as_posix(), fonts=fonts.as_posix())
 
 
 @ffmpeg_only
@@ -156,7 +157,7 @@ def test_a_draft_burns_with_the_brand_face_and_inter(tmp_path, brand, monkeypatc
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("name", ["plain", "it's a take", "a: b, [c]; d"])
+@pytest.mark.parametrize("name", ["plain", "it's a take", "a, [c]; d" if os.name == "nt" else "a: b, [c]; d"])
 def test_ffmpeg_opens_the_ass_file_and_fonts_at_any_folder_name(tmp_path, name):
     folder = tmp_path / name
     fonts = folder / "fonts"

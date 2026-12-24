@@ -107,7 +107,8 @@ def test_what_is_left_out_is_named_with_its_reason(tmp_path):
 def test_the_colours_and_the_font_of_a_brand_file_travel_and_nothing_else_of_it(tmp_path):
     (tmp_path / "brand.toml").write_text(
         '[brand]\nname = "A channel"\nfont = "Inter Tight"\naccent_color = "#ffcc11"\nlogo = "logo.png"\n'
-        'credits = "Someone"\nlinks = { site = "https://example.com" }\n'
+        'credits = "Someone"\nlinks = { site = "https://example.com" }\n',
+        encoding="utf-8",
     )
     out = _export(tmp_path, 'brand = "brand.toml"\n' + MINE)
     doc = tomllib.loads(out.shared.text())
@@ -211,7 +212,7 @@ def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, 
     prof = P.load(name, [str(dest)], hardware="cpu", overrides=SAMPLE_SET)
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
     run(ctx)
-    qa = json.loads((ctx.outdir / "out" / "qa.json").read_text())
+    qa = json.loads((ctx.outdir / "out" / "qa.json").read_text(encoding="utf-8"))
     assert qa["failed"] == [], qa["info"]["long_pauses"]
 
 
@@ -233,7 +234,7 @@ def test_the_pauses_check_follows_the_pauses(settings_, want):
 
 def test_a_calm_style_brings_its_check_with_it(tmp_path, capsys):
     f = tmp_path / "calm.rushes-profile.toml"
-    f.write_text(setting("cut.max_pause", "1.7"))
+    f.write_text(setting("cut.max_pause", "1.7"), encoding="utf-8")
     assert main(["profile", "import", str(f), "--dir", str(tmp_path / "p")]) == 0
     prof = P.load("calm", [str(tmp_path / "p")])
     assert prof.get("cut.max_pause") == 1.7 and prof.get("qa.max_pause") == 1.8
@@ -275,18 +276,18 @@ def _changed_rushes(tmp_path, monkeypatch, **changes):
     """A later Rushes whose talking-head has other values."""
     later = tmp_path / "later" / "profiles"
     shutil.copytree(P.BUILTIN, later)
-    text = (later / "talking-head.toml").read_text()
+    text = (later / "talking-head.toml").read_text(encoding="utf-8")
     for old, new in changes.values():
         assert old in text, old
         text = text.replace(old, new)
-    (later / "talking-head.toml").write_text(text)
+    (later / "talking-head.toml").write_text(text, encoding="utf-8")
     monkeypatch.setattr(P, "BUILTIN", later)
 
 
 @pytest.fixture
 def exported(tmp_path, capsys):
     (tmp_path / "own").mkdir()
-    (tmp_path / "own" / "mine.toml").write_text(MINE)
+    (tmp_path / "own" / "mine.toml").write_text(MINE, encoding="utf-8")
     f = tmp_path / "mine.rushes-profile.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(tmp_path / "own"), "-o", str(f)]) == 0
     capsys.readouterr()
@@ -323,7 +324,7 @@ def test_an_installed_style_and_a_later_rushes(tmp_path, monkeypatch, capsys, ex
 def test_the_report_has_the_check_that_is_installed(tmp_path, monkeypatch, capsys):
     """The check follows the pauses as they were made, not the ones of a later Rushes the report first compared with."""
     (tmp_path / "own").mkdir()
-    (tmp_path / "own" / "mine.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
+    (tmp_path / "own" / "mine.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n', encoding="utf-8")
     f = tmp_path / "mine.rushes-profile.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(tmp_path / "own"), "-o", str(f)]) == 0
     key_pause = P.load("builtin:talking-head").get("cut.key_pause")
@@ -347,7 +348,7 @@ def test_the_files_are_the_bytes_that_were_hashed_on_every_system(tmp_path, monk
 
     d = tmp_path / "own"
     d.mkdir()
-    (d / "mine.toml").write_text(MINE)
+    (d / "mine.toml").write_text(MINE, encoding="utf-8")
     monkeypatch.setattr(Path, "write_text", windows)
     f = tmp_path / "mine.rushes-profile.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(f)]) == 0
@@ -391,13 +392,13 @@ def test_a_setting_of_another_rushes_is_reported_not_written(tmp_path, capsys):
     out.shared.share["values_sha256"] = lock.sha256
     f = tmp_path / "old.rushes-profile.toml"
     f.write_bytes(out.shared.text().encode())
-    (tmp_path / "old@1.lock.json").write_text(json.dumps(doc))
+    (tmp_path / "old@1.lock.json").write_text(json.dumps(doc), encoding="utf-8")
     argv = ["profile", "import", str(f), "--dir", str(tmp_path / "p")]
     assert main(argv) == 0
     said = capsys.readouterr().out  # the words a person reads name both, not only the JSON
     assert "no longer has these settings" in said and "  cut.setting_of_old\n" in said
     assert "newer than the style" in said and "  moves.flow" in said
-    assert "setting_of_old" not in (tmp_path / "p" / "old.toml").read_text()
+    assert "setting_of_old" not in (tmp_path / "p" / "old.toml").read_text(encoding="utf-8")
     assert main([*argv, "--yes", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]["lock"]
     assert data["gone"] == ["cut.setting_of_old"] and data["added"] == ["moves.flow"]
@@ -433,7 +434,7 @@ def test_a_bad_lock_is_refused(tmp_path, change, why):
 
 def test_a_lock_of_another_version_is_refused(tmp_path, capsys, exported):
     lock = tmp_path / "mine@1.lock.json"
-    lock.write_text(lock.read_text().replace('"captions.size": 0.05', '"captions.size": 0.06'))
+    lock.write_text(lock.read_text(encoding="utf-8").replace('"captions.size": 0.05', '"captions.size": 0.06'), encoding="utf-8")
     assert main(["profile", "import", str(exported), "--dir", str(tmp_path / "p"), "--json"]) == 2
     assert "belongs to another version" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not (tmp_path / "p").exists()

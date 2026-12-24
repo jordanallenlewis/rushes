@@ -35,6 +35,8 @@ def gpu_used() -> int:
         capture_output=True,
         text=True,
         timeout=10,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.splitlines()[0]
     return int(float(out))
 
@@ -54,6 +56,8 @@ def video_size(path: Path) -> tuple[int, int]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     stream = json.loads(raw)["streams"][0]
     return int(stream["width"]), int(stream["height"])

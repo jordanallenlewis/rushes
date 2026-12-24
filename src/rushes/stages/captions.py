@@ -41,6 +41,7 @@ from .. import edges
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
@@ -2203,7 +2204,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     paths += layout_input(ctx)  # inside a face beat the camera face is the face to keep clear of
     paths.append(_caption_edits(ctx))  # caption overrides only: other edits reach captions through the EDL
     try:
-        main = json.loads(ctx.w("ingest.json").read_text()).get("main")
+        main = json.loads(read_text_shared(ctx.w("ingest.json"))).get("main")
     except (OSError, ValueError):
         main = None
     if ctx.p("captions.mode", "running") == "emphasis":
@@ -2218,7 +2219,7 @@ def _caption_edits(ctx: Ctx) -> Path:
     p = ctx.w("edits_captions.json")
     want = {"schema": schema_id("edits_captions"), "captions": ctx.edits().get("captions") or []}
     try:
-        same = json.loads(p.read_text()) == want
+        same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
         same = False
     if not same:
@@ -2467,7 +2468,7 @@ def _salience_reasons(ctx: Ctx) -> list[dict | str]:
     if not p.exists():
         return []
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return []
     if isinstance(doc, list):

@@ -37,7 +37,7 @@ from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
 from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_state, run_lock, state_path
 from .profiles import Profile
-from .util import jsave, log, now
+from .util import jsave, log, now, put_in_place
 
 HEIGHTS = (480, 720)
 DEFAULT_HEIGHT = 480
@@ -146,7 +146,7 @@ def seed(ctx: Ctx, dctx: Ctx) -> list[str]:
                 os.link(src, tmp)
             except OSError:
                 shutil.copy2(src, tmp)  # keeps the mtime: the file id below still matches
-            tmp.replace(dst)
+            put_in_place(tmp, dst)
         files[rel] = {"stage": rec["stage"], "key": rec.get("key"), "id": _file_id(dst)}
         done.append(rel)
     write_artifact(state_path(dctx), "state", dst_state)
@@ -179,7 +179,7 @@ def placeholder_png(dst: Path, w: int, h: int, kind: str, lines: list[str]) -> N
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part.png")
     im.save(tmp)
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
 
 
 def _text_lines(params: dict) -> list[str]:

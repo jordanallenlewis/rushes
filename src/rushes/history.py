@@ -23,6 +23,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .cache import read_text_shared
 from .folders import move_folder, remove_folder
 
 FILE = "history.json"
@@ -37,7 +38,7 @@ def _aspect(w: int | None, h: int | None) -> str | None:
 
 def _jload(p: Path) -> Any:
     try:
-        return json.loads(p.read_text())
+        return json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return None
 
@@ -115,7 +116,7 @@ def _events(run: Path) -> tuple[str | None, list[str]]:
     """The run id of ``work/events.ndjson`` and the stages that ran in it (done, not a cache hit), in pipeline order."""
     run_id, ran = None, []
     try:
-        lines = (Path(run) / "work" / "events.ndjson").read_text().splitlines()
+        lines = read_text_shared(Path(run) / "work" / "events.ndjson").splitlines()
     except OSError:
         return None, []
     for line in lines:
@@ -312,7 +313,7 @@ def compare(run: Path, a: int, b: int) -> dict:
 
     def edits(t: dict) -> dict:
         p = Path(run) / t["version"] / "edits.json"
-        return json.loads(p.read_text()) if p.is_file() else {}
+        return json.loads(read_text_shared(p)) if p.is_file() else {}
 
     ea, eb = edits(ta), edits(tb)
     changed = sorted(k for k in set(ea) | set(eb) if k != "schema" and ea.get(k) != eb.get(k))

@@ -307,7 +307,7 @@ def detect_faces(img: Image.Image) -> list[list[float]] | None:
                 res = eng.run(FaceReq(rush=clip, fps=STILL_FPS, width=min(960, img.size[0])), ectx)
             except EngineError:
                 continue
-            for line in Path(res.path).read_text().splitlines():
+            for line in Path(res.path).read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     return [list(map(float, b)) for b in json.loads(line).get("boxes") or []]
             return []
@@ -357,7 +357,7 @@ def _run_matte(
         if b == tried and last is not None and last.kind != "oom":
             continue  # the worker did not answer: a smaller model does not help
         tried = b
-        d = scratch / f"matte-{b}"
+        d = scratch / f"matte-{b.replace(':', '-')}"  # Windows: no folder is called ``remote:cuda``
         d.mkdir(parents=True, exist_ok=True)
         if "temporal" in params:
             params["temporal"] = 0.0
@@ -619,7 +619,7 @@ def cached_cutouts(
             continue
         png, meta = cache_dir / f"{key}.png", cache_dir / f"{key}.json"
         if png.is_file() and meta.is_file():
-            results[key] = png, {**json.loads(meta.read_text()), "cache": "hit", "file": str(png)}
+            results[key] = png, {**json.loads(meta.read_text(encoding="utf-8")), "cache": "hit", "file": str(png)}
             continue
         # A supplied still may differ from the video. Never stretch it or downscale
         # its neighbours to the smallest still to make a single clip.
@@ -633,7 +633,7 @@ def cached_cutouts(
             png = cache_dir / f"{key}.png"
             shutil.copyfile(made, png)
             stored = {**info, "cache": "miss", "cache_key": key, "file": str(png)}
-            png.with_suffix(".json").write_text(json.dumps(stored, sort_keys=True))
+            png.with_suffix(".json").write_text(json.dumps(stored, sort_keys=True), encoding="utf-8")
             results[key] = png, stored
     ordered = []
     for key in keys:

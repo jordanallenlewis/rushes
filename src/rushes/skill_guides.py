@@ -67,7 +67,7 @@ def source(name: str) -> Path:
 
 def read(path: Path, name: str) -> bytes:
     try:
-        raw = path.read_bytes()
+        raw = path.read_bytes().replace(b"\r\n", b"\n")  # git on Windows writes CRLF; the hashes are of the LF text
         if raw.decode().strip():
             return raw
     except (OSError, UnicodeError):

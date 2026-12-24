@@ -2,6 +2,7 @@
 
 # ruff: noqa: F811  (pytest fixtures imported from test_serve_api and taken by name)
 import json
+import os
 
 import pytest
 
@@ -257,7 +258,9 @@ def test_start_and_api_delete_racing_at_a_barrier_never_both_win(root, tmp_path,
             for k in ("start_err", "delete_err"):
                 assert k not in got or got[k].kind == "locked", got
             if run:
-                assert _lock_held(od), f"iteration {i}: the accepted run's folder was moved away"
+                assert _lock_held(od) if os.name == "posix" else od.is_dir(), (
+                    f"iteration {i}: the accepted run's folder was moved away"
+                )
                 if "deleted" in got:  # the delete finished first: the run has a fresh folder, not the deleted one
                     assert not (od / "marker").exists()
                     wins["both"] += 1

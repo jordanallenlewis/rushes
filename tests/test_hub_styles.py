@@ -383,9 +383,9 @@ def test_nothing_is_offered_before_the_site_is_open(monkeypatch, capsys):
         assert not re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text), word
     assert "shared" not in _help(capsys)
     doc = contract(build_parser())["commands"]["profile"]
-    assert not {"--stars", "--sort", "--as", "--note"} & set(doc["flags"])
+    assert not {"--stars", "--sort", "--note"} & set(doc["flags"])
     assert not set(hub_cli.ACTIONS) & set(doc["inputSchema"]["properties"]["action"]["enum"])
-    assert not {"stars", "sort", "as", "note"} & doc["inputSchema"]["properties"].keys()
+    assert not {"stars", "sort", "note"} & doc["inputSchema"]["properties"].keys()
     with pytest.raises(SystemExit):
         main(["profile", "nonsense"])
     assert "sign-in" not in capsys.readouterr().err

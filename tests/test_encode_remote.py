@@ -35,6 +35,7 @@ def worker(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "usercache"))
     monkeypatch.setattr(encode.delivery, "_probe", lambda b: b in ("cuda", "cpu"))
     monkeypatch.setattr(encode, "encoder_choice", lambda backend, codec, q: EncoderChoice.delivery("cpu", "libx264", q))
+    monkeypatch.setattr(Worker, "machine", lambda self: "")  # not the name of this computer's own GPU
     w = Running(Worker(token=TOKEN, root=tmp_path / "worker", engines=["encode/ffmpeg"]))
     monkeypatch.setenv("RUSHES_REMOTE_URL", w.url)
     monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)

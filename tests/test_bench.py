@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -16,6 +17,11 @@ from .conftest import has_ffmpeg
 
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 FIELDS = ("engine", "backend", "status", "frames", "fps", "peak_rss_gb", "stability", "halo", "wall_s")
+
+
+def _measured(peak_gb) -> bool:  # noqa: ANN001
+    """The memory figure of a finished row: None on Windows, which has no ``ru_maxrss`` (the table shows "-")."""
+    return peak_gb is None if sys.platform == "win32" else 0 < peak_gb < 4
 
 
 @pytest.fixture
@@ -66,7 +72,7 @@ def test_bench_with_fake_engines_reports_all_fields(clip, fakes, tmp_path):
         r = rows[key]
         assert all(f in r for f in FIELDS), r
         assert r["status"] == "ok" and r["frames"] == 30
-        assert r["fps"] > 0 and r["wall_s"] > 0 and r["peak_rss_gb"] > 0
+        assert r["fps"] > 0 and r["wall_s"] > 0 and _measured(r["peak_rss_gb"])
         assert r["rtf"] == pytest.approx(r["wall_s"] / res["clip"]["seconds"], rel=1e-3)
         assert 0.0 <= r["halo"] <= 1.0
     assert rows[("matte/fake-steady", "cpu")]["stability"] == 0.0
@@ -131,7 +137,7 @@ def test_bench_never_forks_a_multi_threaded_parent(clip, fakes, tmp_path):
         stop.set()
     assert not [w for w in caught if "fork" in str(w.message)], [str(w.message) for w in caught]
     (row,) = res["rows"]
-    assert row["status"] == "ok" and 0 < row["peak_rss_gb"] < 4
+    assert row["status"] == "ok" and _measured(row["peak_rss_gb"])
 
 
 @ffmpeg_only
@@ -241,7 +247,7 @@ def test_bench_adds_a_row_per_remote_backend_through_remote_engine(clip, fakes, 
     assert set(rows) == {"remote:cuda", "remote:rocm", "cpu"}  # one per remote backend; no "gpu not run" row
     assert c.runs_log.read_text().split() == ["cuda", "rocm"]  # the request really went through RemoteEngine -> client
     r = rows["remote:cuda"]
-    assert r["status"] == "ok" and r["frames"] == 30 and r["fps"] > 0 and r["peak_rss_gb"] > 0
+    assert r["status"] == "ok" and r["frames"] == 30 and r["fps"] > 0 and _measured(r["peak_rss_gb"])
     assert r["rtf"] == pytest.approx(r["wall_s"] / res["clip"]["seconds"], rel=1e-3)
     assert r["stability"] == 0.0 and 0.0 <= r["halo"] <= 1.0 and r["machine"] == "Test GPU 9000"
     assert "Test GPU 9000" in table(res)

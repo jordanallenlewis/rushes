@@ -287,7 +287,9 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
         cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
         try:
             with atomic_write(clip) as temp:
-                subprocess.run([*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True)
+                subprocess.run(
+                    [*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True, encoding="utf-8", errors="replace"
+                )
         except (OSError, subprocess.CalledProcessError) as e:  # a generator never fails a run: the insert is left out
             log(
                 f"ingest: broll {name}: could not encode the generated still: {str(getattr(e, 'stderr', '') or e).strip()[-300:]}"
@@ -469,6 +471,17 @@ def _layout(a: dict) -> str:
     return str(a.get("channel_layout") or {1: "mono", 2: "stereo"}.get(n, f"{n}c"))
 
 
+def short_names(clips: list[Path]) -> tuple[str, list[str]]:
+    """The folder to run ffmpeg in and the clips' names from there: hundreds of full paths do not fit in one Windows
+    command line. ``./`` keeps ffmpeg from reading a name such as ``take:2.mp4`` as an address."""
+    full = [os.path.abspath(c) for c in clips]
+    try:
+        where = os.path.commonpath([os.path.dirname(c) for c in full])
+    except ValueError:  # on different drives
+        return os.getcwd(), full
+    return where, [f"./{Path(os.path.relpath(c, where)).as_posix()}" for c in full]
+
+
 def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[float]:
     """Encode ``clips`` one after the other into ``dst`` (lossless FFV1 and float PCM in Matroska) on the first clip's
     picture: its shown size (others scaled to fit and padded black), its frame rate (constant), pixel format and
@@ -525,9 +538,10 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     outs = "".join(f"[a{j}]" for j in range(tracks))
     graph.append(f"{''.join(legs)}concat=n={len(clips)}:v=1:a={tracks}[v]{outs}")
     titles = [x for j, a in enumerate(voice) if (t := track_label(a)) for x in (f"-metadata:s:a:{j}", f"title={t}")]
-    cmd = ["ffmpeg", "-v", "error", "-y", *[x for c in clips for x in ("-i", c)], "-filter_complex", ";".join(graph)]
+    where, names = short_names(clips)
+    cmd = ["ffmpeg", "-v", "error", "-y", *[x for n in names for x in ("-i", n)], "-filter_complex", ";".join(graph)]
     cmd += ["-map", "[v]", *[x for j in range(tracks) for x in ("-map", f"[a{j}]")], *enc.cargs, *colour.args()]
-    run([*cmd, *(["-c:a", "pcm_f32le", *titles] if tracks else []), dst])
+    run([*cmd, *(["-c:a", "pcm_f32le", *titles] if tracks else []), dst.absolute()], cwd=where)
     return lengths
 
 

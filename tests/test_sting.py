@@ -65,7 +65,7 @@ def test_style_sting_writes_a_clip_for_render_intro(tmp_path, capsys):
     from rushes.cli import main
 
     brand = _brand(tmp_path)
-    lines = [f'{k} = "{v}"' for k, v in brand.items()]
+    lines = [f"{k} = {json.dumps(v)}" for k, v in brand.items()]
     (tmp_path / "brand.toml").write_text("[brand]\n" + "\n".join(lines) + "\n")
     (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "brand.toml"\n')
     out = tmp_path / "outro.mp4"

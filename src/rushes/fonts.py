@@ -31,6 +31,20 @@ def supports(path: Path, char: str) -> bool:
     return bytes(font.getmask(char)) != bytes(font.getmask("\U0010ffff"))
 
 
+# The fonts libass turns to on Windows for a character Inter lacks, plain and bold (it names them with ``-v verbose``):
+# a caption is drawn with these, so it is measured with them too. Their file names do not say "bold".
+WINDOWS_FALLBACK = (
+    ("arial.ttf", "arialbd.ttf"),  # Armenian, Arabic, Hebrew
+    ("seguisb.ttf", "seguisb.ttf"),  # Georgian
+    ("YuGothB.ttc", "YuGothB.ttc"),  # Japanese, and the Chinese characters it has
+    ("msyh.ttc", "msyhbd.ttc"),  # Chinese
+    ("malgun.ttf", "malgunbd.ttf"),  # Korean
+    ("Nirmala.ttc", "Nirmala.ttc"),  # Hindi and other Indic scripts
+    ("Nirmala.ttf", "NirmalaB.ttf"),
+    ("LeelawUI.ttf", "LeelaUIb.ttf"),  # Thai
+)
+
+
 @lru_cache(maxsize=128)
 def _candidates(char: str, bold: bool) -> tuple[Path, ...]:
     # Reuse the provider's ordered list across words. Check coverage of the entire run below.
@@ -39,7 +53,13 @@ def _candidates(char: str, bold: bool) -> tuple[Path, ...]:
         pattern = f"Inter:{'bold' if bold else 'regular'}:charset={ord(char):x}"
         try:
             result = subprocess.run(
-                ["fc-match", "-s", "-f", "%{file}\\n", pattern], capture_output=True, text=True, timeout=10, check=False
+                ["fc-match", "-s", "-f", "%{file}\\n", pattern],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+                encoding="utf-8",
+                errors="replace",
             )
         except (OSError, subprocess.SubprocessError):
             pass
@@ -48,6 +68,7 @@ def _candidates(char: str, bold: bool) -> tuple[Path, ...]:
     # DirectWrite and CoreText do not require fontconfig.
     if sys.platform == "win32":
         roots = [Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"]
+        files.extend(roots[0] / pair[bold] for pair in WINDOWS_FALLBACK if (roots[0] / pair[bold]).is_file())
     elif sys.platform == "darwin":
         roots = [Path("/System/Library/Fonts"), Path("/Library/Fonts")]
     else:

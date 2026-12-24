@@ -137,7 +137,7 @@ def test_every_cache_input_is_a_declared_need(sample_run, stages):
 def test_recorded_access_matches_declarations(sample_run, stages):
     """The session's sample-take run ran under the access recorder (tests/access_recorder.py): every run-folder file
     a stage read is declared or its own, every file it wrote is in its footprint."""
-    rec = json.loads((sample_run.base / "access.json").read_text())
+    rec = json.loads((sample_run.base / "access.json").read_text(encoding="utf-8"))
     prof = _profile("render.width=640", "render.height=360")
     assert set(rec) >= {"ingest", "transcribe", "cut", "render", "qa"}, sorted(rec)
     problems = []
@@ -154,7 +154,7 @@ def test_recorded_access_matches_declarations(sample_run, stages):
 def test_no_stage_but_render_and_qa_opens_the_master(sample_run):
     """The recorded file access of the sample-take run, independent of the declarations: only render (which writes it)
     and qa (the gate) touch out/master.mp4."""
-    rec = json.loads((sample_run.base / "access.json").read_text())
+    rec = json.loads((sample_run.base / "access.json").read_text(encoding="utf-8"))
     assert "render" in rec and "qa" in rec, sorted(rec)
     readers = sorted(n for n, acc in rec.items() if n not in ("render", "qa") and set(acc["read"]) & set(COMPOSITE))
     assert not readers, f"{readers} read the final composite"
@@ -164,7 +164,7 @@ def test_no_stage_but_render_and_qa_opens_the_master(sample_run):
 def test_qa_provenance_lists_only_what_the_master_came_from(sample_run):
     """Review: out/qa.json is the same in a serial and a DAG run, whichever stages happened to finish before qa: its
     engines, programs and notices cover qa and the stages qa depends on, never a derivative that ran beside it."""
-    qa = json.loads((sample_run.out / "out" / "qa.json").read_text())
+    qa = json.loads((sample_run.out / "out" / "qa.json").read_text(encoding="utf-8"))
     stages = load_stages()
     prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360"])
     allowed = ancestors(stage_graph(prof, stages), "qa") | {"qa"}

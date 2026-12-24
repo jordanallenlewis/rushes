@@ -1,5 +1,6 @@
 import json
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -34,7 +35,8 @@ def test_table_valued_graphics_keys_reach_the_stage_whole(tmp_path):
     p = tmp_path / "show.toml"
     p.write_text(
         'extends = "talking-head"\n[graphics]\ntype = { entrance = "line", accent = "none" }\n'
-        '[graphics.quotes]\n"keep looking" = { title = "We keep looking.", subtitle = "Mission team" }\n'
+        '[graphics.quotes]\n"keep looking" = { title = "We keep looking.", subtitle = "Mission team" }\n',
+        encoding="utf-8",
     )
     prof = P.load(str(p))
     assert prof.get("graphics.type") == {"entrance": "line", "accent": "none"}
@@ -92,7 +94,7 @@ def test_default_soundscape_keeps_beds_well_below_voice():
 
 
 def test_legacy_profile_with_only_subtle_sfx_uses_safe_defaults(tmp_path):
-    (tmp_path / "legacy.toml").write_text('[sound]\nsfx = "subtle"\n')
+    (tmp_path / "legacy.toml").write_text('[sound]\nsfx = "subtle"\n', encoding="utf-8")
     prof = P.load("legacy", [str(tmp_path)])
     assert not P.validate(prof)
     assert prof.get("sound.sfx") == "subtle"
@@ -114,14 +116,14 @@ def test_intro_defaults_after_the_hook_but_remains_disabled_without_a_clip():
 
 
 def test_base_has_every_schema_key():
-    base = tomllib.loads((P.BUILTIN / "base.toml").read_text())
+    base = tomllib.loads((P.BUILTIN / "base.toml").read_text(encoding="utf-8"))
     for sec, keys in SPEC.items():
         for k in keys:
             assert k in base.get(sec, {}), f"base.toml is missing [{sec}] {k}"
 
 
 def test_schema_file_in_sync():
-    committed = json.loads((P.DATA / "schema" / "profile.schema.json").read_text())
+    committed = json.loads((P.DATA / "schema" / "profile.schema.json").read_text(encoding="utf-8"))
     assert committed == json_schema(), "run: rushes profile schema > src/rushes/data/schema/profile.schema.json"
 
 
@@ -131,7 +133,7 @@ def test_camoverlay_corner_schema_accepts_auto_corners_and_side_aliases():
 
 
 def test_reference_doc_in_sync():
-    assert (ROOT / "docs" / "profile-reference.md").read_text() == reference_markdown(), (
+    assert (ROOT / "docs" / "profile-reference.md").read_text(encoding="utf-8") == reference_markdown(), (
         "run: rushes profile schema --markdown > docs/profile-reference.md"
     )
 
@@ -177,7 +179,7 @@ def test_profile_explain_filters_valid_keys(key, capsys):
 
 
 def test_unknown_key_did_you_mean(tmp_path):
-    (tmp_path / "typo.toml").write_text('extends = "talking-head"\n[cut]\nmax_paus = 0.5\n')
+    (tmp_path / "typo.toml").write_text('extends = "talking-head"\n[cut]\nmax_paus = 0.5\n', encoding="utf-8")
     with pytest.raises(P.ProfileError) as e:
         P.load("typo", [str(tmp_path)])
     assert "cut.max_paus" in str(e.value) and "max_pause" in str(e.value)
@@ -189,7 +191,8 @@ def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, cap
     monkeypatch.setattr(util, "QUIET", False)
     monkeypatch.setattr(P, "_WARNED_DEPRECATED", set())
     (tmp_path / "legacy-thumbs.toml").write_text(
-        '[thumbnails]\ntext = "auto"\nmax_words = 4\ntemplates = ["thumbnail/split"]\nface_range = [0.5, 0.65]\n'
+        '[thumbnails]\ntext = "auto"\nmax_words = 4\ntemplates = ["thumbnail/split"]\nface_range = [0.5, 0.65]\n',
+        encoding="utf-8",
     )
     profile = P.load("legacy-thumbs", [str(tmp_path)])
     warnings = capsys.readouterr().err
@@ -202,13 +205,13 @@ def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, cap
 
 
 def test_removed_thumbnail_shim_does_not_allow_other_unknown_keys(tmp_path):
-    (tmp_path / "bad-legacy-thumbs.toml").write_text('[thumbnails]\ntext = "auto"\nunknown_legacy_key = true\n')
+    (tmp_path / "bad-legacy-thumbs.toml").write_text('[thumbnails]\ntext = "auto"\nunknown_legacy_key = true\n', encoding="utf-8")
     with pytest.raises(P.ProfileError, match="thumbnails.unknown_legacy_key: unknown key"):
         P.load("bad-legacy-thumbs", [str(tmp_path)])
 
 
 def test_bad_enum_and_type(tmp_path):
-    (tmp_path / "bad.toml").write_text('[publish]\nprivacy = "everyone"\n[cut]\nmax_pause = "long"\n')
+    (tmp_path / "bad.toml").write_text('[publish]\nprivacy = "everyone"\n[cut]\nmax_pause = "long"\n', encoding="utf-8")
     errs = P.validate(P.load("bad", [str(tmp_path)], validate_it=False))
     assert any("publish.privacy" in e for e in errs) and any("cut.max_pause" in e for e in errs)
 
@@ -218,7 +221,8 @@ def test_generate_provider_tables_validate_and_remain_separate(tmp_path):
         '[generate]\nenabled = true\nprovider = "api:openai-compatible"\n'
         '[generate.providers."api:openai-compatible"]\nmodel = "api-model"\nbase_url_env = "IMAGE_URL"\n'
         'api_key_env = "IMAGE_KEY"\nsizes = ["1024x1024"]\nfields = ["model", "prompt", "n", "size"]\n'
-        '[generate.providers."local:diffusers"]\nmodel = "local-model"\ntimeout_s = 90.0\n'
+        '[generate.providers."local:diffusers"]\nmodel = "local-model"\ntimeout_s = 90.0\n',
+        encoding="utf-8",
     )
     profile = P.load("generators", [str(tmp_path)])
     assert profile.get("generate.providers.api:openai-compatible.model") == "api-model"
@@ -235,25 +239,26 @@ def test_set_override_and_hardware():
 
 
 def test_user_profile_shadows_and_extends_builtin(tmp_path):
-    (tmp_path / "talking-head.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.6\n')
+    (tmp_path / "talking-head.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.6\n', encoding="utf-8")
     prof = P.load("talking-head", [str(tmp_path)])
     assert prof.get("cut.max_pause") == 0.6
     assert prof.get("picture.fit") == "crop"  # still inherits the built-in talking-head
 
 
 def test_builtin_qualified_profile_ignores_search_path_shadow(tmp_path):
-    (tmp_path / "talking-head.toml").write_text("[cut]\nmax_pause = 9.0\n")
+    (tmp_path / "talking-head.toml").write_text("[cut]\nmax_pause = 9.0\n", encoding="utf-8")
     prof = P.load("builtin:talking-head", [str(tmp_path)])
     assert prof.path == (P.BUILTIN / "talking-head.toml").resolve()
-    builtin = tomllib.loads((P.BUILTIN / "talking-head.toml").read_text())
+    builtin = tomllib.loads((P.BUILTIN / "talking-head.toml").read_text(encoding="utf-8"))
     assert prof.get("cut.max_pause") == builtin["cut"]["max_pause"] != 9.0
 
 
 def test_brand_file(tmp_path):
     (tmp_path / "brand.toml").write_text(
-        '[brand]\nname = "Example Show"\naccent_color = "#ff8800"\n[brand.links]\nSite = "https://example.org"\n'
+        '[brand]\nname = "Example Show"\naccent_color = "#ff8800"\n[brand.links]\nSite = "https://example.org"\n',
+        encoding="utf-8",
     )
-    (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "brand.toml"\n')
+    (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "brand.toml"\n', encoding="utf-8")
     prof = P.load("show", [str(tmp_path)])
     assert prof.get("brand_values.accent_color") == "#ff8800"
     assert prof.get("brand_values.links") == {"Site": "https://example.org"}
@@ -261,15 +266,17 @@ def test_brand_file(tmp_path):
 
 def test_a_brand_templates_dir_is_relative_to_the_brand_file(tmp_path):
     (tmp_path / "kit").mkdir()
-    (tmp_path / "kit" / "brand.toml").write_text('[brand]\ntemplates_dir = "templates"\ncard_color = "#1B2230CC"\n')
-    (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "kit/brand.toml"\n')
+    (tmp_path / "kit" / "brand.toml").write_text(
+        '[brand]\ntemplates_dir = "templates"\ncard_color = "#1B2230CC"\n', encoding="utf-8"
+    )
+    (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "kit/brand.toml"\n', encoding="utf-8")
     prof = P.load("show", [str(tmp_path)])
     assert prof.get("brand_values.templates_dir") == str((tmp_path / "kit" / "templates").resolve())
     assert not P.validate(prof)
 
 
 def test_loading_a_brand_file_as_a_profile_explains_instead_of_crashing(tmp_path):
-    (tmp_path / "brand.toml").write_text('[brand]\nname = "Example Show"\n')
+    (tmp_path / "brand.toml").write_text('[brand]\nname = "Example Show"\n', encoding="utf-8")
     with pytest.raises(P.ProfileError, match="brand file, not a profile"):
         P.load("brand", [str(tmp_path)])
 
@@ -283,8 +290,8 @@ def test_diff_and_new(tmp_path):
 
 
 def test_extends_loop(tmp_path):
-    (tmp_path / "a.toml").write_text('extends = "b"\n')
-    (tmp_path / "b.toml").write_text('extends = "a"\n')
+    (tmp_path / "a.toml").write_text('extends = "b"\n', encoding="utf-8")
+    (tmp_path / "b.toml").write_text('extends = "a"\n', encoding="utf-8")
     with pytest.raises(P.ProfileError, match="loop"):
         P.load("a", [str(tmp_path)])
 
@@ -381,17 +388,19 @@ def test_loudness_target_from_the_platform_file():
         prof = P.load(name)
         assert prof.get("audio.target_lufs") == -14.0, name
         assert prof.get("qa.max_true_peak") == -1.0, name
-        assert prof.source["audio.target_lufs"].endswith("platforms/youtube.toml"), prof.source["audio.target_lufs"]
-    yt = tomllib.loads((P.BUILTIN / "platforms" / "youtube.toml").read_text())
+        assert Path(prof.source["audio.target_lufs"]).as_posix().endswith("platforms/youtube.toml"), prof.source[
+            "audio.target_lufs"
+        ]
+    yt = tomllib.loads((P.BUILTIN / "platforms" / "youtube.toml").read_text(encoding="utf-8"))
     assert yt["loudness_reference_lufs"] == -14.0 and yt["true_peak_dbtp"] == -1.0
-    assert tomllib.loads((P.BUILTIN / "base.toml").read_text())["audio"]["target_lufs"] == "platform"
+    assert tomllib.loads((P.BUILTIN / "base.toml").read_text(encoding="utf-8"))["audio"]["target_lufs"] == "platform"
 
 
 def test_linkedin_platform_preset_loads_and_validates(tmp_path):
     """platforms = ["linkedin"] loads the built-in preset: LinkedIn's own help page caps a feed video at
     15 minutes and 4096x2304, 10 fps floor. Nothing LinkedIn does not publish (title/description caps,
     loudness) is guessed into the file."""
-    (tmp_path / "li.toml").write_text('platforms = ["linkedin"]\n')
+    (tmp_path / "li.toml").write_text('platforms = ["linkedin"]\n', encoding="utf-8")
     prof = P.load("li", [str(tmp_path)])
     assert not P.validate(prof)
     li = prof.platforms["linkedin"]
@@ -400,7 +409,7 @@ def test_linkedin_platform_preset_loads_and_validates(tmp_path):
     assert li["min_fps"] == 10 and li["container"] == "mp4"
     assert "title_max" not in li and "description_max" not in li
     assert "loudness_reference_lufs" not in li
-    raw = (P.BUILTIN / "platforms" / "linkedin.toml").read_text()
+    raw = (P.BUILTIN / "platforms" / "linkedin.toml").read_text(encoding="utf-8")
     assert "linkedin.com/help/linkedin/answer/a548372" in raw
     assert 'verified = "2026-12-11"' in raw
 
@@ -418,7 +427,7 @@ def test_platform_loudness_without_a_platform_falls_back_with_a_warning(tmp_path
     import rushes.util
 
     monkeypatch.setattr(rushes.util, "QUIET", False)
-    (tmp_path / "noplat.toml").write_text('platforms = ["vimeo"]\n')
+    (tmp_path / "noplat.toml").write_text('platforms = ["vimeo"]\n', encoding="utf-8")
     prof = P.load("noplat", [str(tmp_path)], validate_it=strict)
     assert prof.get("audio.target_lufs") == -16.0 and prof.get("qa.max_true_peak") == -1.0
     assert prof.source["audio.target_lufs"].startswith("default")
@@ -430,15 +439,15 @@ def test_loudness_and_true_peak_come_from_the_same_platform(tmp_path):
     """The platform that sets the LUFS also sets the TP gate; a later platform's TP is never mixed in."""
     plats = tmp_path / "platforms"
     plats.mkdir()
-    (plats / "loudonly.toml").write_text('name = "loudonly"\nloudness_reference_lufs = -15.0\n')
-    (tmp_path / "mix.toml").write_text('platforms = ["loudonly", "youtube"]\n')
+    (plats / "loudonly.toml").write_text('name = "loudonly"\nloudness_reference_lufs = -15.0\n', encoding="utf-8")
+    (tmp_path / "mix.toml").write_text('platforms = ["loudonly", "youtube"]\n', encoding="utf-8")
     prof = P.load("mix", [str(tmp_path)])
     assert prof.get("audio.target_lufs") == -15.0
     assert prof.get("qa.max_true_peak") == -1.0 and prof.source["qa.max_true_peak"].startswith("default")
 
 
 def test_platform_word_is_the_only_string_allowed(tmp_path):
-    (tmp_path / "bad.toml").write_text('[audio]\ntarget_lufs = "loud"\n')
+    (tmp_path / "bad.toml").write_text('[audio]\ntarget_lufs = "loud"\n', encoding="utf-8")
     errs = P.validate(P.load("bad", [str(tmp_path)], validate_it=False))
     assert any("audio.target_lufs" in e for e in errs)
 
@@ -456,10 +465,11 @@ def test_documented_lumen_and_earshot_provider_keys_validate(tmp_path):
     (tmp_path / "prov.toml").write_text(
         '[generate.providers."local:lumen"]\nstyle = "bloom"\nseed = 7\nrender_height = 540\npath = "/opt/lumen"\n'
         '[generate.providers."local:earshot"]\ncharacter = "calm"\ntheme = "ui"\n'
-        "axes = { bright = 0.5, hard = -0.2, ring = 0, size = 0, space = 0.1, width = 1, energy = -1, motion = 0 }\n"
+        "axes = { bright = 0.5, hard = -0.2, ring = 0, size = 0, space = 0.1, width = 1, energy = -1, motion = 0 }\n",
+        encoding="utf-8",
     )
     assert not P.validate(P.load("prov", [str(tmp_path)], validate_it=False))
-    (tmp_path / "bad.toml").write_text('[generate.providers."local:lumen"]\nstyle = "nope"\n')
+    (tmp_path / "bad.toml").write_text('[generate.providers."local:lumen"]\nstyle = "nope"\n', encoding="utf-8")
     assert P.validate(P.load("bad", [str(tmp_path)], validate_it=False))
 
 
@@ -478,9 +488,9 @@ def test_llm_credential_layer(tmp_path, monkeypatch, override):
     assert P.load("talking-head").get("llm.api_key_env") == "MODEL_KEY"
     assert P.load("talking-head", overrides=[override]).get("llm.api_key_env") == ""
     path = tmp_path / "other.toml"
-    path.write_text('[llm]\nbase_url = "https://other.invalid/v1"\n')
+    path.write_text('[llm]\nbase_url = "https://other.invalid/v1"\n', encoding="utf-8")
     assert P.load(str(path)).get("llm.api_key_env") == ""
-    path.write_text(path.read_text() + 'api_key_env = "OTHER_KEY"\n')
+    path.write_text(path.read_text(encoding="utf-8") + 'api_key_env = "OTHER_KEY"\n', encoding="utf-8")
     assert P.load(str(path)).get("llm.api_key_env") == "OTHER_KEY"
 
 
@@ -503,8 +513,8 @@ KEYED = {
 @pytest.mark.parametrize("key", sorted(KEYED))
 def test_extends_merges_keyed_tables_by_entry_name(tmp_path, key):
     parent, child, a = KEYED[key]
-    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n' + parent)
-    (tmp_path / "child.toml").write_text('extends = "parent"\n' + child)
+    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n' + parent, encoding="utf-8")
+    (tmp_path / "child.toml").write_text('extends = "parent"\n' + child, encoding="utf-8")
     prof = P.load("child", [str(tmp_path)])
     assert sorted(prof.get(key)) == ["a", "b"] and prof.get(key)["a"] == a
     rows = {k: s for k, _v, s in P.explain(prof)}
@@ -513,15 +523,18 @@ def test_extends_merges_keyed_tables_by_entry_name(tmp_path, key):
 
 def test_a_child_entry_replaces_the_parents_entry_and_an_empty_one_removes_it(tmp_path):
     (tmp_path / "parent.toml").write_text(
-        'extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\nsubtitle = "old"\n[graphics.callouts.b]\ntitle = "B"\n'
+        'extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\nsubtitle = "old"\n[graphics.callouts.b]\ntitle = "B"\n',
+        encoding="utf-8",
     )
-    (tmp_path / "child.toml").write_text('extends = "parent"\n[graphics.callouts]\na = { title = "A2" }\nb = {}\n')
+    (tmp_path / "child.toml").write_text(
+        'extends = "parent"\n[graphics.callouts]\na = { title = "A2" }\nb = {}\n', encoding="utf-8"
+    )
     prof = P.load("child", [str(tmp_path)])
     assert prof.get("graphics.callouts") == {"a": {"title": "A2"}}  # the whole entry replaced, not deep-merged
 
 
 def test_set_still_replaces_a_keyed_table(tmp_path):
-    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\n')
+    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\n', encoding="utf-8")
     prof = P.load("parent", [str(tmp_path)], overrides=['graphics.callouts={b = {title = "B"}}'])
     assert prof.get("graphics.callouts") == {"b": {"title": "B"}}
 

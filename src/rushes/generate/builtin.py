@@ -24,7 +24,7 @@ from PIL import Image
 
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
-from ..procs import run_group
+from ..procs import WINDOWS, program_for_text, run_group
 from .cli_voice import install_configured as install_cli_voices
 from .earshot_sfx import EarshotProvider
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
@@ -47,8 +47,13 @@ def _image_ok(path: Path) -> tuple[int, int]:
         raise RuntimeError(f"output is not a decodable image: {e}") from e
 
 
+# Without the first of these no program can open a connection or draw a random number on Windows; the rest say there
+# what HOME, TMPDIR and the X bits say elsewhere. Only a program started on Windows gets them.
+WINDOWS_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA")
+
+
 def _minimal_env(extra: list[str]) -> dict[str, str]:
-    exact = {"PATH", "HOME", "USER", "LANG", "TMPDIR", "CODEX_HOME", *map(str, extra)}
+    exact = {"PATH", "HOME", "USER", "LANG", "TMPDIR", "CODEX_HOME", *(WINDOWS_ENV if WINDOWS else ()), *map(str, extra)}
     return {key: value for key, value in os.environ.items() if key in exact or key.startswith("LC_") or key.startswith("XDG_")}
 
 
@@ -99,7 +104,7 @@ class NoneProvider(Provider):
 def _manifests() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for path in sorted(DATA.glob("*.toml")):
-        doc = tomllib.loads(path.read_text())
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
         for item in doc.get("provider", []):
             out.append(dict(item))
     return out
@@ -117,7 +122,7 @@ class ManifestCliProvider(Provider):
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         command = list(self.manifest.get("command") or [])
-        return bool(command and shutil.which(str(command[0])))
+        return bool(command and program_for_text(str(command[0])))
 
     def generate(self, request: Request) -> Generated:
         request.output.parent.mkdir(parents=True, exist_ok=True)

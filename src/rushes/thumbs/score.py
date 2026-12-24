@@ -364,8 +364,8 @@ def score_targets(root: Path | str, limits: Mapping[str, Any] | None = None) -> 
     ``targets.json``."""
     base = Path(root)
     out: dict[str, dict[str, Any]] = {}
-    for name, target in sorted(json.loads((base / "targets.json").read_text())["targets"].items()):
-        brief = json.loads((base / name / "brief.json").read_text())
+    for name, target in sorted(json.loads((base / "targets.json").read_text(encoding="utf-8"))["targets"].items()):
+        brief = json.loads((base / name / "brief.json").read_text(encoding="utf-8"))
         result = render_brief(brief, base_dir=base / name)
         out[name] = score(result.image, layout_from_render(brief, result, face_present=bool(target["face"])), limits)
     return out

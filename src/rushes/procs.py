@@ -13,6 +13,7 @@ bound: every other caller (``rushes serve``, tests, an embedding application) se
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -215,6 +216,16 @@ def _api() -> _Win:
 
 
 _DRAIN_S = 5.0  # after a timeout kill: how long to wait for the pipes to close before giving up on the output
+
+
+def program_for_text(name: str) -> str | None:
+    """The full path of the program ``name`` when it can safely be handed a text as an argument, else None (also when
+    there is none). Windows runs a batch file (``.cmd``, ``.bat``) through its command interpreter, which reads ``&``
+    and ``>`` in the text as commands of their own."""
+    path = shutil.which(name)
+    if path and WINDOWS and path.lower().endswith((".cmd", ".bat")):
+        return None
+    return path
 
 
 def run_group(command: list[str], *, timeout: float, input_text: str | None = None, **kwargs: Any) -> subprocess.CompletedProcess:

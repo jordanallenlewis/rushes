@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator
 
 import jsonschema
 
+from .cache import read_text_shared, replace_shared
 from .contract import RushesError
 from .util import log
 
@@ -76,7 +77,7 @@ class ReplyStore:
 
     def get(self, key: str) -> dict | None:
         try:
-            entry = json.loads(self.path(key).read_text())
+            entry = json.loads(read_text_shared(self.path(key), encoding="utf-8"))
         except (OSError, ValueError):
             return None
         if not isinstance(entry, dict) or entry.get("schema") != SCHEMA or entry.get("key") != key:
@@ -115,7 +116,7 @@ class ReplyStore:
         with self._lock:
             if self._memo is None:
                 try:
-                    self._memo = json.loads((self.root / "memo.json").read_text())
+                    self._memo = json.loads((self.root / "memo.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     self._memo = {}
             return self._memo.get(name, default)
@@ -136,7 +137,7 @@ def _write_atomic(dst: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.replace(tmp, dst)
+        replace_shared(Path(tmp), dst)
     finally:
         Path(tmp).unlink(missing_ok=True)
 

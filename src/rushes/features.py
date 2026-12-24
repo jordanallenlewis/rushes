@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import write_artifact
+from .cache import read_text_shared
 
 SCHEMA = "rushes.features/1"
 KEY = "qa.expect_features"
@@ -35,7 +36,7 @@ def _load(outdir: Path, rel: str, name: str) -> Any:
     feature counts as unused). Not schema-validated: the summary reads a few fields and must never fail a run."""
     p = Path(outdir) / rel
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return None
     sid = doc.get("schema") if isinstance(doc, dict) else None

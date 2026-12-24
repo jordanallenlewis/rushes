@@ -18,6 +18,7 @@ from pathlib import Path
 from .. import cards as C
 from .. import closed, overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq
@@ -50,7 +51,7 @@ def cards_edits(ctx: Ctx) -> list[Path]:
         return []
     wanted = {"schema": schema_id("edits_cards"), "cards": items}
     try:
-        same = json.loads(path.read_text()) == wanted
+        same = json.loads(read_text_shared(path)) == wanted
     except (OSError, ValueError):
         same = False
     if not same:
@@ -80,13 +81,13 @@ def _inputs(ctx: Ctx) -> list[Path]:
         return []
     daily = ctx.w("cards_date.txt")
     today = date.today().isoformat() + "\n"
-    if not daily.exists() or daily.read_text() != today:
+    if not daily.exists() or read_text_shared(daily) != today:
         daily.parent.mkdir(parents=True, exist_ok=True)
-        daily.write_text(today)
+        daily.write_text(today, encoding="utf-8")
     dependency = ctx.w("cards_playwright.txt")
     stamp = json.dumps(browser_info(), sort_keys=True) + "\n"
-    if not dependency.exists() or dependency.read_text() != stamp:
-        dependency.write_text(stamp)
+    if not dependency.exists() or read_text_shared(dependency) != stamp:
+        dependency.write_text(stamp, encoding="utf-8")
     local_files: list[Path] = []
     for source in _sources(ctx):
         for key in ("html", "screenshot"):

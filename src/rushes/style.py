@@ -98,7 +98,7 @@ def _licence_file(font: Path, family: str) -> tuple[str | None, str]:
     found = {}
     for f in sorted(font.parent.iterdir()):
         if f.is_file() and LICENCE_FILE.search(f.name) and f.suffix.lower() not in FONT_EXT:
-            lic = licence_of(f.read_text(errors="replace"))
+            lic = licence_of(f.read_text(errors="replace", encoding="utf-8"))
             if lic:
                 found[f.name] = lic
     keys = {k for k in (font.stem.split("-")[0], family) if k}
@@ -148,12 +148,12 @@ def scan(folder: Path) -> dict:
     logo = next((p for p in files if p.stem.lower() == "logo" and p.suffix.lower() in IMAGE_EXT), None)
     luts = [p for p in files if p.suffix.lower() == ".cube"]
     for lut in luts:
-        head = lut.read_text(errors="replace")[:4096]
+        head = lut.read_text(errors="replace", encoding="utf-8")[:4096]
         if not re.search(r"^\s*LUT_3D_SIZE\s+\d+", head, re.M):
             raise RushesError("usage", f"{lut}: not a 3D .cube LUT (no LUT_3D_SIZE line)", fix="export the LUT as a 3D .cube")
     return {
         "fonts": fonts,
-        "palette": {"file": str(pal), "roles": colour_roles(pal.read_text(errors="replace"))} if pal else None,
+        "palette": {"file": str(pal), "roles": colour_roles(pal.read_text(errors="replace", encoding="utf-8"))} if pal else None,
         "logo": str(logo) if logo else None,
         "lut": str(luts[0]) if luts else None,
         "skipped_luts": [str(p) for p in luts[1:]],
@@ -183,7 +183,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     warnings: list[str] = []
     brand: dict[str, str] = {}
     prov: dict[str, str] = {}
-    rel = lambda p: str(Path(p).relative_to(folder))  # noqa: E731
+    rel = lambda p: Path(p).relative_to(folder).as_posix()  # noqa: E731
     if kit["fonts"]:
         by_family = Counter(f["family"] for f in kit["fonts"])
         family = min(by_family, key=lambda k: (-by_family[k], k))  # the family with the most files (styles)
@@ -213,7 +213,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     lines += [f"{k} = {_toml(v)}" for k, v in brand.items()]
     lines += ["", "[provenance]"] + [f"{k} = {_toml(v)}" for k, v in prov.items()]
     brand_file = out / f"brand-{name}.toml"  # list_profiles skips brand* files
-    brand_file.write_text("\n".join(lines) + "\n")
+    brand_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     prof = [
         f"# written by rushes style import from {folder}",
         f"description = {_toml(f'{extends} with the {folder.name} brand kit')}",
@@ -222,7 +222,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     ]
     if kit["lut"]:
         prof += ["", "[picture]", f"lut = {_toml(kit['lut'])}", "", "[provenance]", f'"picture.lut" = {_toml(rel(kit["lut"]))}']
-    (out / f"{name}.toml").write_text("\n".join(prof) + "\n")
+    (out / f"{name}.toml").write_text("\n".join(prof) + "\n", encoding="utf-8")
     tokens = {
         "source": str(folder),
         "palette": kit["palette"]["roles"] if kit["palette"] else {},
@@ -236,7 +236,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
             **({"picture.lut": rel(kit["lut"])} if kit["lut"] else {}),
         },
     }
-    (out / f"{name}.tokens.json").write_text(json.dumps(tokens, indent=1) + "\n")
+    (out / f"{name}.tokens.json").write_text(json.dumps(tokens, indent=1) + "\n", encoding="utf-8")
     return {
         "tokens": tokens,
         "warnings": warnings,

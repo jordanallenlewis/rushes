@@ -298,9 +298,11 @@ def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(cap
     captions(ctx)
     expected = "And then look."
     assert {e.plaintext for e in pysubs2.load(str(ctx.w("captions.ass"))) if e.layer == 1} == {expected}
-    assert expected in ctx.o("captions.srt").read_text() and expected in ctx.o("captions.vtt").read_text()
+    assert expected in ctx.o("captions.srt").read_text(encoding="utf-8") and expected in ctx.o("captions.vtt").read_text(
+        encoding="utf-8"
+    )
     assert [w[2] for w in read_artifact(ctx.w("words_out.json"), "words_out")] == ["And", "then", "look."]
-    [cue] = json.loads(ctx.w("captions.json").read_text())["cues"]
+    [cue] = json.loads(ctx.w("captions.json").read_text(encoding="utf-8"))["cues"]
     assert cue["text"] == expected and cue["t0"] == 0.3 and cue["word_t0"] == 0.3
 
 
@@ -513,13 +515,13 @@ def test_filler_trim_in_caption_tracks_and_shorts(caption_take, language, reason
     write_artifact(ctx.w("trims.json"), "trims", trims)
     captions(ctx)
     assert {e.plaintext for e in pysubs2.load(str(ctx.w("captions.ass"))) if e.layer == 1} == {expected}
-    assert expected in ctx.o("captions.srt").read_text()
-    assert expected in ctx.o("captions.vtt").read_text()
+    assert expected in ctx.o("captions.srt").read_text(encoding="utf-8")
+    assert expected in ctx.o("captions.vtt").read_text(encoding="utf-8")
     assert " ".join(w[2] for w in _caption_words(ctx, 0, 2)) == expected
     edit = "ages, were SHORT"
     write_artifact(ctx.take / "edits.json", "edits", {"captions": [{"t": 0.0, "text": edit}]})
     captions(ctx)
-    assert edit in ctx.o("captions.srt").read_text()
+    assert edit in ctx.o("captions.srt").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("ending", ["...", "…", "...”"])
@@ -558,7 +560,7 @@ def test_veto_survives_the_second_caption_cleanup(caption_take):
     trims["items"][0]["why"] = "veto"
     write_artifact(ctx.w("trims.json"), "trims", trims)
     captions(ctx)
-    assert "And And then look." in ctx.o("captions.srt").read_text()
+    assert "And And then look." in ctx.o("captions.srt").read_text(encoding="utf-8")
 
 
 def test_restart_uses_first_attempt_even_after_a_short_cue():
@@ -587,7 +589,7 @@ def test_sidecar_joins_reach_all_caption_tracks_and_description(caption_take):
     ctx = caption_take
     ctx.profile.values.update({"package.llm": False, "transcribe.language": "fr"})
     raw = [dict(w=w, t0=i * 0.25, t1=i * 0.25 + 0.2) for i, w in enumerate("L’ été dure 2 ,000 jours.".split())]
-    (ctx.take / "transcript.json").write_text(json.dumps(raw))
+    (ctx.take / "transcript.json").write_text(json.dumps(raw), encoding="utf-8")
     transcribe(ctx)
     captions(ctx)
     package(ctx)
@@ -598,7 +600,7 @@ def test_sidecar_joins_reach_all_caption_tracks_and_description(caption_take):
         ctx.o("captions.vtt"),
         ctx.o("description.txt"),
     ]:
-        assert "L’été dure 2,000 jours." in path.read_text()
+        assert "L’été dure 2,000 jours." in path.read_text(encoding="utf-8")
 
 
 def test_names_capitals_and_pauses_are_settled_in_every_caption_track(caption_take):

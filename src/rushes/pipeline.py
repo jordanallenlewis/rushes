@@ -44,11 +44,11 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
-from .cache import RunLock, hashes_memo, rush_hashes, stage_key
+from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
-from .util import fhash, jload, jsave, log, now, stderr_of
+from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
 if TYPE_CHECKING:
     from .engines import Engines
@@ -754,7 +754,7 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
     list whose order means nothing are the same. A file that does not parse is keyed whole, so the stage that reads it
     reports the error."""
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
@@ -1335,6 +1335,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         with _edits_lock(ctx):
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
+            restore_replaced(ctx.outdir)
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
@@ -1899,7 +1900,7 @@ class Schedule:
 
         try:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
-                tmp.write_text(json.dumps(self.doc, indent=1))
+                tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
             log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
 
@@ -1907,7 +1908,7 @@ class Schedule:
 def load_schedule(outdir: Path) -> dict:
     """The last run's work/schedule.json, or {}."""
     try:
-        return json.loads((Path(outdir) / "work" / SCHEDULE_FILE).read_text())
+        return json.loads(read_text_shared(Path(outdir) / "work" / SCHEDULE_FILE))
     except (OSError, ValueError):
         return {}
 

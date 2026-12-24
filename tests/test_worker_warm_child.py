@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import threading
 import time
 from pathlib import Path
@@ -12,6 +11,8 @@ from rushes.engines.ports import EngineError
 from rushes.engines.remote import PROTOCOL, PROTOCOL_MINOR, decode_value, encode_value
 from rushes.engines.testing import WorkerIsolationReq, WorkerIsolationRes
 from rushes.worker import VramPolicy, Worker
+
+from .programs import gone as _gone
 
 TOKEN = "test-token-0123456789"
 ENGINE = "workertest/isolation"
@@ -46,17 +47,6 @@ def _run(
     decoded = decode_value(result["res"], lambda *_: None, ("rushes.",))
     assert isinstance(decoded, WorkerIsolationRes)
     return result, decoded
-
-
-def _gone(pid: int, timeout: float = 4.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.02)
-    return False
 
 
 def test_many_jobs_reuse_one_loaded_child(tmp_path):

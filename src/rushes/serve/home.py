@@ -15,6 +15,7 @@ import stat
 import threading
 from pathlib import Path
 
+from ..cache import rename_shared
 from ..contract import RushesError
 from . import guard
 from .guard import Refused, safe_name
@@ -31,6 +32,8 @@ _UNSUPPORTED = {errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP}
 
 def _renameat2() -> object | None:
     """libc's ``renameat2`` (Linux), or None."""
+    if os.name == "nt":
+        return None
     try:
         fn = ctypes.CDLL(None, use_errno=True).renameat2
     except (OSError, AttributeError):
@@ -182,11 +185,16 @@ class Folder:
         ``Mismatch`` with what has arrived when that is not ``offset``: a chunk must follow the last one."""
         temp = self.resume_name(name)
         flags = os.O_CREAT | os.O_WRONLY | guard._NOFOLLOW | _BINARY  # noqa: SLF001
+        if self.fd is None and os.path.islink(self.path / temp):  # Windows has no O_NOFOLLOW
+            raise Refused(temp)
         try:
             fd = os.open(temp, flags, 0o644, dir_fd=self.fd) if self.fd is not None else os.open(self.path / temp, flags, 0o644)
         except OSError:
             raise Refused(temp) from None
         st = os.fstat(fd)
+        if self.fd is None and not os.path.samestat(st, os.lstat(self.path / temp)):  # swapped for a link meanwhile
+            os.close(fd)
+            raise Refused(temp)
         if not stat.S_ISREG(st.st_mode) or st.st_size != offset:
             os.close(fd)
             raise Mismatch(st.st_size if stat.S_ISREG(st.st_mode) else 0)
@@ -241,7 +249,7 @@ class Folder:
             if self.lexists(name):
                 raise Exists(name)
             try:
-                os.rename(self.path / temp, self.path / name)  # Windows refuses to replace an existing file
+                rename_shared(self.path / temp, self.path / name)  # Windows refuses to replace an existing file
             except FileExistsError:
                 raise Exists(name) from None
         finally:

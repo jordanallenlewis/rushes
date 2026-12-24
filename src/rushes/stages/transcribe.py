@@ -26,7 +26,7 @@ from typing import Any
 
 from .. import signs
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, rush_hash
+from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import video_offset_s
@@ -392,7 +392,7 @@ def read_sidecar(p: Path) -> list[dict]:
             if str(w["w"]).strip()
         ]
     words = []
-    blocks = re.split(r"\n\s*\n", p.read_text().replace("\r", ""))
+    blocks = re.split(r"\n\s*\n", read_text_shared(p).replace("\r", ""))
     for b in blocks:
         m = re.search(r"([\d:.,]+)\s*-->\s*([\d:.,]+)", b)
         if not m:
@@ -477,7 +477,7 @@ def whisper_cpp(
     )
     if ran_out is not None:  # what ran: the flags, the model file and whether a prompt went in (never its text)
         ran_out |= {"component": "whisper-cpp", "model": Path(model).name, "flags": flags, "prompt": bool(text)}
-    d = json.loads(ctx.w(f"{stem}.json").read_text())
+    d = json.loads(read_text_shared(ctx.w(f"{stem}.json")))
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
         language_out["language"] = detected
@@ -880,7 +880,9 @@ def transcribe(ctx: Ctx) -> None:
     )
     write_artifact(ctx.w("words.json"), "words", words)
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
-    ctx.w("transcript.txt").write_text("\n".join(f"[{s['id']}] {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" for s in sents))
+    ctx.w("transcript.txt").write_text(
+        "\n".join(f"[{s['id']}] {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" for s in sents), encoding="utf-8"
+    )
     write_artifact(
         ctx.w("transcribe.json"),
         "transcribe",

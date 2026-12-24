@@ -21,7 +21,7 @@ from rushes.thumbs.judge import STUDY_BAR, study_bar
 
 
 def best_items(run: Path) -> list[dict]:
-    items = json.loads(run.read_text())["items"]
+    items = json.loads(run.read_text(encoding="utf-8"))["items"]
     chosen = [item for item in items if item.get("judged_best")]
     if not chosen:
         chosen = [item for item in items if (item.get("score") or {}).get("rank") == 1][:1]
@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bar", type=float, default=STUDY_BAR)
     parser.add_argument("--record", type=Path, help="write the measurement here as JSON")
     args = parser.parse_args(argv)
-    study = json.loads(args.study.read_text())
+    study = json.loads(args.study.read_text(encoding="utf-8"))
     ours = [item for run in args.runs for item in best_items(run)]
     result = study_bar(ours, list(study.get("items") or study), bar=args.bar)
     for meeting in result["meetings"]:
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     rate = "n/a" if result["rate"] is None else f"{result['rate']:.0%}"
     print(f"win rate {rate} over {len(result['meetings'])} meetings (bar {args.bar:.0%})")
     if args.record:
-        args.record.write_text(json.dumps(result, indent=2) + "\n")
+        args.record.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return 0 if result["passes"] else 1
 
 

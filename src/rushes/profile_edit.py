@@ -16,6 +16,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from .cache import read_text_shared
 from .contract import RushesError
 
 _HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$")
@@ -99,12 +100,12 @@ def set_keys(
         )
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
-    text = path.read_text()
+    text = read_text_shared(path)
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
     snapshot(path, reason)
     with atomic_write(path) as tmp:
-        Path(tmp).write_text(text)
+        Path(tmp).write_text(text, encoding="utf-8")
 
 
 def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
@@ -114,7 +115,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     from .profile_history import snapshot  # noqa: PLC0415
 
     path = Path(path)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     before, lines, table = tomllib.loads(text), [], ""
     gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
     for line in text.splitlines():
@@ -135,7 +136,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
         )
     snapshot(path, f"{reason}: {', '.join(keys)}")
     with atomic_write(path) as tmp:
-        Path(tmp).write_text(new)
+        Path(tmp).write_text(new, encoding="utf-8")
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:

@@ -110,6 +110,7 @@ def test_a_long_sampled_move_renders(tmp_path, hold):
     seconds that never hold. ffmpeg's parser gives up near 100 nested calls and a command has a length limit. Every
     frame shows its own part of a horizontal ramp."""
     from rushes.render.camera import move_segments
+    from rushes.util import fitting_command
 
     W, H, n, e = 320, 180, 1200 if hold else 300, 24
     path = []
@@ -119,11 +120,10 @@ def test_a_long_sampled_move_renders(tmp_path, hold):
     segs = move_segments([{"path": path}])
     out = tmp_path / "o.raw"
     vf = f"geq=lum=X*200/W:cb=128:cr=128,format=yuv444p,{move_filter(segs, 0, n)}"
-    r = subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r=60:d={n / 60}", "-vf", vf,
-         "-frames:v", str(n), "-f", "rawvideo", "-pix_fmt", "yuv444p", str(out)],
-        capture_output=True, text=True,
-    )  # fmt: skip
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r=60:d={n / 60}", "-vf", vf,
+           "-frames:v", str(n), "-f", "rawvideo", "-pix_fmt", "yuv444p", str(out)]  # fmt: skip
+    with fitting_command(cmd) as fitting:  # as the render starts it: one Windows command line holds less than this
+        r = subprocess.run(fitting, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr[-500:]
     luma = np.fromfile(out, np.uint8).reshape(n, 3, H, W)[:, 0, H // 2, 2:12].mean(axis=1)
     sc, cx, cy = sample(segs, n)
@@ -180,3 +180,26 @@ def test_move_ending_at_scale_one_renders_its_last_frame(tmp_path):
     )  # fmt: skip
     assert r.returncode == 0, r.stderr
     assert sum(1 for line in r.stdout.splitlines() if line and not line.startswith("#")) == n
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_more_moves_than_ffmpeg_adds_up_at_once(tmp_path):
+    """ffmpeg refuses a sum of more than 100 terms: 150 separate moves, then 150 stretches of a matched exposure.
+    Each touches the first two frames of every four, and the others stay as they are."""
+    from rushes import exposure_match
+
+    n = 600
+    src = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=gray:s=64x36:r=30:d={n / 30},drawgrid=w=9:h=7:c=white"]
+
+    def frames(vf: str) -> np.ndarray:
+        r = subprocess.run(
+            [*src, "-vf", f"{vf},format=gray", "-frames:v", str(n), "-f", "rawvideo", "-"], capture_output=True, check=True
+        )
+        return np.frombuffer(r.stdout, np.uint8).reshape(n, 36, 64)
+
+    plain = frames("format=yuv420p")
+    moves = move_filter([Seg(f, f + 2, 1.5, 1.5) for f in range(0, n, 4)], 0, n)
+    match = exposure_match.filters([(f, f + 2, (1.2, 1.0, 0, 0)) for f in range(0, n, 4)], 0, n).lstrip(",")
+    for vf in (moves, match):
+        changed = (frames(f"format=yuv420p,{vf}") != plain).any(axis=(1, 2))
+        assert changed.tolist() == [f % 4 < 2 for f in range(n)], vf[:80]
