@@ -7,7 +7,7 @@
                       and engine.json, which says what they are (desktop/core/src/managed.rs reads it); get_ffmpeg.py
                       with ffmpeg.json and folders.py, which fetch FFmpeg on a computer without it
   binaries/           uv itself, the copy on this machine's PATH, as rushes-uv-<triple>
-  icons/              the brand's app icon in every size (tauri icon)
+  icons/              the brand's app icon in every size (tauri icon); on a Mac icon.icns is the rounded one
   setup/              on Windows: rushes_setup.dll, the installer's own windows (desktop/setup), built here because the
                       MSI carries it as a file (windows/setup.wxs), and engine.wxs, the engine's files for the MSI
 
@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
@@ -34,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "desktop" / "src-tauri"
 FFMPEG = tuple(ROOT / name for name in ("desktop/engine/get_ffmpeg.py", "desktop/engine/ffmpeg.json", "src/rushes/folders.py"))
 ICON = ROOT / "docs" / "assets" / "brand" / "icon-512-dark.png"
+MAC_ICON = ICON.with_name("icon-mac.svg")  # a rounded tile with room around it: macOS draws the file as it is
 PYTHON = "3.13"  # the version docs/how-to/install.md recommends: every extra has packages for it
 EXTRAS = ("all", "serve", "lan", "discovery")
 # Tools the engine works without, and that have no package for every system below: the app goes on when they fail.
@@ -202,11 +204,19 @@ def stage_setup(out: Path) -> Path:
     return Path(shutil.copy2(target / "release" / "rushes_setup.dll", out))
 
 
-def stage_icons(out: Path) -> None:
+def stage_icons(out: Path, triple: str) -> None:
     cli = ROOT / "desktop" / "node_modules" / "@tauri-apps" / "cli" / "tauri.js"
     if not cli.is_file():
         raise Refused("the Tauri CLI is not installed: npm ci --prefix desktop")
-    subprocess.run(["node", str(cli), "icon", str(ICON), "--output", str(fresh(out))], cwd=ROOT / "desktop", check=True)
+
+    def draw(source: Path, to: Path) -> None:
+        subprocess.run(["node", str(cli), "icon", str(source), "--output", str(to)], cwd=ROOT / "desktop", check=True)
+
+    draw(ICON, fresh(out))
+    if "apple" in triple:
+        with tempfile.TemporaryDirectory() as tmp:
+            draw(MAC_ICON, Path(tmp))
+            shutil.copy2(Path(tmp) / "icon.icns", out / "icon.icns")
     for phone in ("android", "ios"):
         shutil.rmtree(out / phone, ignore_errors=True)
 
@@ -225,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         uv = stage_uv(APP / "binaries", triple)
         if "windows" in triple:
             stage_setup(APP / "setup")
-        stage_icons(APP / "icons")
+        stage_icons(APP / "icons", triple)
     except (Refused, subprocess.CalledProcessError, OSError) as e:
         print(f"desktop_stage: {e}", file=sys.stderr)
         return 1
