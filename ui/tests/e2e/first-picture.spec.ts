@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { detailX, seekOverview } from './util';
 
 let clip: Buffer;
 test.beforeAll(async ({}, info) => {
@@ -23,6 +24,15 @@ async function playable(page: Page) {
       status: range ? 206 : 200, body: clip.subarray(from, to + 1),
       headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes ${from}-${to}/${clip.length}` } : {}) },
     });
+  });
+}
+/** The recording's place and length, which the server reads from the file: the mock lists its name only. */
+async function measured(page: Page) {
+  await page.route(/\/api\/takes(\?|$)/, async (route) => {
+    const res = await route.fetch();
+    const json = await res.json();
+    for (const t of json.data) if (t.take === 'sample-take') t.sources = [{ file: 'take.mp4', role: 'main', duration: 51.03, width: 1920, height: 1080 }];
+    await route.fulfill({ response: res, json });
   });
 }
 /** The mean light of what the player area shows. */
@@ -57,3 +67,49 @@ for (const view of ['review', 'outputs']) {
     await expect(first).toHaveCount(0); // from here on it is the video itself
   });
 }
+
+test('a pulled edge shows the recording at its new place, until the playhead moves', async ({ page }) => {
+  await measured(page);
+  await page.goto('#/take/sample-take/talking-head/review');
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  await seekOverview(page, 16.4);
+  const h = (await page.getByRole('button', { name: 'Drag the start of piece 5' }).boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(await detailX(page, 16.4), h.y + h.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const rec = page.getByTestId('source-picture');
+  await expect(rec).toBeVisible();
+  await expect(rec).toContainText(/Recording 0:3\d\.\d+, the new start/);
+  await expect(rec.locator('img')).toHaveAttribute('src', /source\/take\.mp4\/poster\.jpg\?.*at=3\d/);
+  await page.keyboard.press('Control+z'); // the edge is back: so is the video
+  await expect(rec).toHaveCount(0);
+});
+
+test('a left-out part in source time says why it is out and can be brought back', async ({ page }) => {
+  await measured(page);
+  await page.goto('#/take/sample-take/talking-head/review');
+  await page.getByRole('button', { name: 'Source time' }).click();
+  const over = page.getByTestId('overview');
+  await expect(over).toHaveAttribute('data-view', 'source');
+  const press = async (reason: string, n = 0) => {
+    const part = over.locator(`.blk.gone[data-reason="${reason}"]`).nth(n);
+    await expect.poll(async () => (await part.boundingBox())!.width).toBeGreaterThan(4);
+    await page.waitForTimeout(400); // the blocks have slid to their places
+    const b = (await part.boundingBox())!;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const note = page.getByRole('dialog', { name: 'Left out of the video' });
+  await press('retake');
+  await expect(note).toContainText('Left out because you said it again in another take.');
+  await expect(note).toContainText('“The first thing you need to kn');
+  await expect(page.getByTestId('source-picture')).toContainText('not in the video');
+  await page.keyboard.press('Escape');
+  await expect(note).toHaveCount(0);
+  await expect(page.getByTestId('source-picture')).toHaveCount(0);
+  await press('retake');
+  await note.getByRole('button', { name: 'Bring it back' }).click();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece \d ends \d+\.\d\d s later: brings back/);
+  await expect(page.getByTestId('source-picture')).toContainText('the new end');
+});

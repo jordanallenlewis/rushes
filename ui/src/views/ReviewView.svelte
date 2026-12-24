@@ -33,12 +33,13 @@
     bandCrossing,
     gripX,
   } from '../lib/arrange';
-  import type { MoveEntry } from '../lib/types';
+  import type { CutEntry, MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge, pieceRoom, proposedEdges } from '../lib/cutEdges';
-  import { sourceLayout } from '../lib/sourceTime';
+  import { sourceLayout, whyOut, type SourceBlock } from '../lib/sourceTime';
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import FirstPicture from '../components/FirstPicture.svelte';
+  import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
 
   let { s }: { s: Session } = $props();
@@ -259,8 +260,21 @@
   let untouched = $state(true);
   $effect(() => { void src; untouched = true; loaded = false; });
   $effect(() => { if (playing || t > 0) untouched = false; });
+  // The recording at the edge just pulled, or inside the part just clicked, until somebody plays or moves.
+  let moment = $state.raw<{ take: number; t: number; label: string; id?: string } | null>(null);
+  $effect(() => {
+    const m = moment;
+    if (m && (playing || Math.abs(t - m.t) > 0.1 || (m.id && !s.changes.some((c) => c.id === m.id)))) moment = null; // or takes the change back
+  });
+  function showMoment(take: number, label: string, id?: string) {
+    if (!recording || !app.caps.source_media) return;
+    video?.pause();
+    playing = false;
+    moment = { take, t, label, id };
+  }
   function seek(x: number) {
     unskim();
+    moment = null;
     t = Math.min(Math.max(0, x), duration || 0);
     if (!s.point?.id) s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
@@ -269,6 +283,7 @@
   let skimT: number | null = null;
   function onskim(x: number | null) {
     if (!video || playing || source === 'ba') return;
+    moment = null;
     skimT = x;
     video.currentTime = (x ?? t) + off;
   }
@@ -429,10 +444,11 @@
   // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
   // sentences it keeps or leaves out. A drag that would change nothing is refused here, with the reason.
   function oncutdrag(i: number, edge: 'in' | 'out', tt: number) {
-    if (!pack || !cuts) return;
-    const piece = cuts[i];
-    if (!piece) return;
-    const take = edge === 'in' ? piece.src0 + (tt - piece.out0) : piece.src1 + (tt - piece.out1);
+    const piece = cuts?.[i];
+    if (piece) pull(piece, edge, edge === 'in' ? piece.src0 + (tt - piece.out0) : piece.src1 + (tt - piece.out1));
+  }
+  function pull(piece: CutEntry, edge: 'in' | 'out', take: number) {
+    if (!pack) return;
     const prev = s.changes.find((c) => c.id === piece.id);
     // judged with an earlier drag of the other edge, as apply judges the one change they make together
     const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
@@ -447,6 +463,28 @@
       const label = [said.in, said.out].filter(Boolean).join('; ');
       return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges: d.edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
     });
+    const now = edge === 'in' ? d.edges.src0! : d.edges.src1! - 1 / fps; // the last picture that is in, at an end
+    showMoment(now, `Recording ${fmtTime(now, true)}, the new ${edge === 'in' ? 'start' : 'end'}`, piece.id);
+  }
+  // A left-out part in source time: why it is out, its picture, and the edge that brings it back.
+  const partOf = (b: SourceBlock) => {
+    const inside = (pack?.removed ?? []).filter((r) => (r.src0 + r.src1) / 2 >= b.src0 && (r.src0 + r.src1) / 2 <= b.src1);
+    const told = inside.flatMap((r) => r.reasons).find((r) => r.includes(' ')); // a part without words says it in words
+    return { why: told ? `Left out: ${told}.` : whyOut(b.reason), said: inside.map((r) => r.text.trim()).filter(Boolean).join(' ') };
+  };
+  function ongone(b: SourceBlock | null) {
+    if (!b) return void (moment = moment?.id ? moment : null);
+    const at = Math.min(b.src0 + 0.5, (b.src0 + b.src1) / 2); // where the video stops and the recording goes on
+    showMoment(at, `Recording ${fmtTime(at, true)}, not in the video`);
+  }
+  function bringBack(b: SourceBlock) {
+    const near = (x: number, y: number) => Math.abs(x - y) < 0.05;
+    const edges = (c: CutEntry) => s.changes.find((x) => x.id === c.id)?.fb?.edges;
+    const before = cuts?.find((c) => !c.cold_open && near(c.src1, b.src0));
+    const after = cuts?.find((c) => !c.cold_open && near(c.src0, b.src1));
+    // up to where an earlier drag of the other side already reaches
+    if (before) pull(before, 'out', Math.min(b.src1, (after && edges(after)?.src0) ?? Infinity));
+    else if (after) pull(after, 'in', b.src0);
   }
 
 
@@ -895,6 +933,9 @@
                   {/if}
                 </div>
               {/each}
+              {#if moment && recording && !arrange && !marking}
+                <SourcePicture src={app.client.source(s.take, recording.file)} still={app.client.poster(s.take, recording.file, moment.take)} at={moment.take} label={moment.label} />
+              {/if}
             </div>
             {/if}
             {#if marking && source !== 'ba'}
@@ -937,6 +978,9 @@
     recording={recWave}
     {skimming}
     {oncutdrag}
+    {ongone}
+    {partOf}
+    onback={cuts ? bringBack : undefined}
     {onskim}
     {markers}
     onmarker={(id) => {

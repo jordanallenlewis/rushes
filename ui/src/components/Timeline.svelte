@@ -30,7 +30,7 @@
   import type { ProposedEdge } from '../lib/cutEdges';
   import { bars, between, edgeAt, loudest, movesOf, openings, sourceTop, toEdit, toView, type Move, type Opening } from '../lib/openCuts';
   import { cubicBezier, reducedMotion } from '../lib/motion';
-  import { editToSource, sourceToEdit, type SourceLayout } from '../lib/sourceTime';
+  import { editToSource, sourceToEdit, type SourceBlock, type SourceLayout } from '../lib/sourceTime';
 
   let {
     duration,
@@ -50,6 +50,9 @@
     sourceView = $bindable(false),
     skimming = false,
     oncutdrag,
+    ongone,
+    partOf,
+    onback,
     onmarker,
     onskim,
   }: {
@@ -77,6 +80,12 @@
     /** Pointing at the detail tracks previews that moment in the viewer; the playhead stays. */
     skimming?: boolean;
     oncutdrag?: (pieceIndex: number, edge: 'in' | 'out', t: number) => void;
+    /** A press on a left-out part in source time; null when its note closes. */
+    ongone?: (part: SourceBlock | null) => void;
+    /** Why a left-out part is out, and what was said in it. */
+    partOf?: (part: SourceBlock) => { why: string; said: string };
+    /** Brings a left-out part back; without it the note only explains. */
+    onback?: (part: SourceBlock) => void;
     onmarker?: (id: string) => void;
     onskim?: (t: number | null) => void;
   } = $props();
@@ -294,13 +303,41 @@
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     time = inSrc && source ? Math.min(dur, sourceToEdit(source, f * source.duration)) : clampT(toEdit(open, f * viewDur));
   }
+  // A left-out part in source time answers a press: why it is out, and a way back. The playhead goes to its join.
+  let asked = $state.raw<{ part: SourceBlock; x: number; y: number } | null>(null);
+  let noteW = $state(0);
+  let innerW = $state(0);
+  function closeNote() {
+    if (!asked) return;
+    asked = null;
+    ongone?.(null);
+  }
+  function askAt(e: PointerEvent) {
+    if (!inSrc || !source || !over || !partOf) return;
+    const r = over.getBoundingClientRect();
+    const at = ((e.clientX - r.left) / r.width) * source.duration;
+    const part = source.blocks.find((b) => b.kind === 'gone' && at >= b.src0 && at <= b.src1);
+    if (!part) return;
+    asked = { part, x: r.left + (((part.src0 + part.src1) / 2) * r.width) / source.duration, y: window.innerHeight - r.top + 6 };
+    ongone?.(part);
+  }
+  function back() {
+    const part = asked?.part;
+    closeNote();
+    if (part) onback?.(part);
+  }
+  $effect(() => { if (!inSrc) untrack(closeNote); });
   function overDown(e: PointerEvent) {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragging = { kind: 'over' };
+    closeNote();
     overAt(e);
+    askAt(e);
   }
   function overMove(e: PointerEvent) {
-    if (dragging?.kind === 'over') overAt(e);
+    if (dragging?.kind !== 'over') return;
+    if (asked && over && sourceToEdit(source!, ((e.clientX - over.getBoundingClientRect().left) / over.clientWidth) * source!.duration) !== asked.part.out0) closeNote();
+    if (!asked) overAt(e);
   }
   function wheel(e: WheelEvent) {
     if (!e.ctrlKey && !e.metaKey) return; // a trackpad pinch arrives as Ctrl + wheel
@@ -358,6 +395,22 @@
     onclick={() => onmarker?.(m.id)}
   >{#if (m.t1 - m.t0) * pxPerS >= 48}{m.short ?? m.label}{/if}</button>
 {/snippet}
+
+<svelte:window
+  bind:innerWidth={innerW}
+  onpointerdown={(e) => { if (asked && !(e.target as Element).closest('.why, .overview')) closeNote(); }}
+  onkeydowncapture={(e) => { if (asked && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNote(); } }}
+  onresize={closeNote}
+/>
+
+{#if asked && partOf}
+  {@const say = partOf(asked.part)}
+  <div class="why" bind:clientWidth={noteW} role="dialog" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
+    <p>{say.why} <span class="num">{(asked.part.src1 - asked.part.src0).toFixed(1)} s</span></p>
+    {#if say.said}<p class="said">“{say.said}”</p>{/if}
+    {#if onback}<button class="btn sm" onclick={back}>Bring it back</button>{/if}
+  </div>
+{/if}
 
 <section class="tl" class:sizing={!!sizing} aria-label="Timeline" style:--tl-h="{height}px">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -542,6 +595,10 @@
   .src .blocks { pointer-events: auto; }
   .blk span { position: absolute; left: 3px; bottom: 1px; color: var(--c-muted); font-size: var(--fs-micro); line-height: var(--lh-micro); white-space: nowrap; opacity: 0; transition: opacity var(--m-panel) var(--ease); }
   .src .blk span { opacity: 1; }
+  .why { position: fixed; z-index: 60; display: grid; gap: var(--s-3); justify-items: start; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: var(--s-4) var(--s-5); transform: translateX(-50%); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-surface); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .why p { margin: 0; }
+  .why .num, .why .said { color: var(--c-muted); }
+  .why .said { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .srchead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); opacity: 0; }
   .src .srchead { opacity: 1; }
   .src svg, .src .tick, .src .viewport { opacity: 0; }
