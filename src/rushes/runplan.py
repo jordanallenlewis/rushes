@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import importlib
 import json
+import math
 import os
 import platform
 import tempfile
@@ -418,7 +419,7 @@ class RunPlan:
         """The order in which steps that are ready at the same time may start."""
         return list(self.table.order)
 
-    def _fill(self) -> None:
+    def _fill(self, finished: bool = False) -> None:
         shift = self.at - self.t0
         rows = {}
         for n, s in self.steps.items():
@@ -438,7 +439,6 @@ class RunPlan:
                 rows[n]["actual_s"] = round(self.ended[n] - self.began[n], 1)
             if self.left_out.get(n):
                 rows[n]["left_out"] = self.left_out[n]
-        long = longest(self.steps, self.deps, self.table)
         together = [
             [a, b]
             for i, a in enumerate(rows)
@@ -447,14 +447,36 @@ class RunPlan:
         ]
         self.doc |= {
             "steps": rows,
-            "longest_chain": long if not self.doc["replans"] else self.doc.get("longest_chain", long),
+            "longest_chain": self._chain([] if finished else longest(self.steps, self.deps, self.table)),
             "together": together,
             "end_s": round(max((r["end_s"] for r in rows.values()), default=0.0), 1),
         }
-        if self.doc["replans"] and long:
-            self.doc["longest_chain"] = [n for n in self.names if n in self.ended and n in self.doc["longest_chain"]] + [
-                n for n in long if n not in self.ended
-            ]
+
+    def _chain(self, planned: list[str]) -> list[str]:
+        """The steps that decide when the run ends: what is still ``planned``, and before it what really happened. A
+        forecast is no part of a finished run: which of its steps last would depend on when it was last planned again."""
+        if not self.ended:
+            return planned
+        ahead = [n for n in planned if n not in self.ended]
+        past: list[str] = []
+        n = self._before(ahead[0], past) if ahead else self._latest(self.ended)
+        while n is not None:
+            past.append(n)
+            n = self._before(n, past)
+        return past[::-1] + ahead
+
+    def _latest(self, names: Iterable[str]) -> str | None:
+        return max(names, key=lambda m: (self.ended[m], self.names.index(m)), default=None)
+
+    def _before(self, n: str, seen: list[str]) -> str | None:
+        """What ``n`` waited for: the step that ended last before it began. That is one it needs, or else (a second or
+        more after all of those) one that held its place or the memory."""
+        at = self.began.get(n, math.inf)
+        last = self._latest(m for m, t in self.ended.items() if t <= at and m != n and m not in seen)
+        if last is None:
+            return None
+        needed = self._latest(m for m in self.deps.get(n, ()) if m not in seen and self.ended.get(m, math.inf) <= at)
+        return needed if needed is not None and self.ended[last] - self.ended[needed] < 1.0 else last
 
     # ---- while the run goes
     def on_state(self, name: str, state: str) -> None:
@@ -564,7 +586,7 @@ class RunPlan:
                     who = "+".join(sorted(self.steps[n].computers))
                     before = lanes.known(who, self.steps[n].what)
                     lanes.learn(who, self.steps[n].what, per if before is None else 0.5 * before + 0.5 * per)
-            self._fill()
+            self._fill(finished=ok)
             self.doc |= {"actual_s": round(now - self.t0, 1), "finished": ok}
             self.write(self.doc)
 
