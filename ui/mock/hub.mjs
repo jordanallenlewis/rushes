@@ -55,6 +55,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   /** What stops a request before it is answered; true when it was. */
   const stopped = (res, command, copy = false) => {
     if (s.deny && !copy) return !say(res, 503, command, s.deny[0], 'the hub can take no more', { retry_after: s.deny[1] }) || true;
+    if (s.refuse && res.req.method !== 'GET' && /comment|rate|report/.test(command)) return !say(res, 503, command, s.refuse[0], 'the hub takes in no more today', { retry_after: s.refuse[1] }) || true;
     if (s.state === 'off') return !say(res, 409, command, 'off', 'shared styles from the internet are switched off here') || true;
     if (s.state === 'closed') return !say(res, 503, command, 'closed', 'shared styles are not open yet') || true;
     if (s.state === 'nothing' || (down() && !copy)) return !say(res, 503, command, 'unreachable', 'the hub cannot be reached right now') || true;
@@ -83,9 +84,10 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
-    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.untold = false; s.state = 'open'; fresh(); }
+    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.untold = false; s.state = 'open'; fresh(); }
     if (b.state) s.state = b.state;
     if ('handle' in b) s.handle = b.handle;
+    if ('refuse' in b) s.refuse = b.refuse; // [code, seconds]: what somebody writes, while reading goes on
     if ('deny' in b) s.deny = b.deny; // [code, seconds]: every request that is not the list or a page
     if ('untold' in b) s.untold = b.untold;
     if ('slow' in b) s.slow = b.slow;
@@ -192,6 +194,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
       settings: [['captions.size', 0.1], ['captions.style', 'highlight'], ['cut.max_pause', 0.35]].map(([key, value]) => ({ key, label: LABEL[key], about: '', value, usual: USUAL[key] })),
       left_out: [{ key: 'scan.words', class: 'private', why: 'words you look for can be private' }, { key: 'sound.music_file', class: 'path', why: 'a file on your computer' }, { key: 'llm.model', class: 'machine', why: 'the AI service you use' }] };
     if (!b.confirm) return send(res, 200, env('profile publish', { ...plan, done: false }));
+    if (s.refuse) return say(res, 503, 'profile publish', s.refuse[0], 'the hub takes in no more today', { retry_after: s.refuse[1] });
     if (b.confirm !== id) return say(res, 403, 'profile publish', 'confirm', 'the name was not typed');
     if (b.seen !== seen) return say(res, 409, 'profile publish', 'changed', 'it is not what you were shown any more');
     s.own = [{ ...STYLES[0], id, profile: p.profile, handle: s.handle, name, version: next, description: 'My own style', facts: { ...USUAL, 'captions.size': 0.1, 'captions.style': 'highlight', 'cut.max_pause': 0.35 }, rating: { count: 0, average: null }, good_for: b.good_for ?? '', not_for: b.not_for ?? '', clip: false, videos: [], age: 0, changes: b.changes ?? '' }, ...s.own.filter((x) => x.id !== id)];

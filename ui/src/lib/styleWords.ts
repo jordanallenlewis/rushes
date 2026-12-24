@@ -102,6 +102,8 @@ export function trouble(e: unknown): Trouble {
   const said = e instanceof ApiError && e.envelope?.error ? sentence(e.message) : '';
   if (e instanceof ApiError && e.status === 0) return { kind: 'other', title: 'Rushes is not running', text: 'Start it again, then reload this page.' };
   const again = `Try again ${inTime(dataOf(e))}.`;
+  const wait = num((dataOf(e) as { retry_after?: unknown } | null)?.retry_after) ?? 0;
+  if ((code === 'busy' || code === 'daily_limit') && wait >= 3600) return { kind: 'busy', title: 'The site takes in no more today', text: 'Nothing was stored there. Finding and getting styles still works. Try again tomorrow.' };
   switch (code) {
     case 'closed': return { kind: 'closed', title: 'Shared styles are not open yet', text: 'The site where people share styles is still being built. Until then you can send a style as a file: export it from one Rushes and import it in another.' };
     case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
@@ -117,7 +119,7 @@ export function trouble(e: unknown): Trouble {
     case 'publishing_rests': return { kind: 'rests', title: 'New styles have to wait a little', text: `Nothing was published, and everything else works. Publish again ${inTime(dataOf(e))}.` };
     case 'read_only': return { kind: 'rests', title: 'The site is open for reading only right now', text: `You can still find and get styles. Publish or write again ${inTime(dataOf(e))}.` };
     case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
-    case 'busy': return { kind: 'busy', title: 'Too many people are signing in', text: again };
+    case 'busy': return { kind: 'busy', title: 'Too many people are signing in or writing right now', text: again };
     case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }

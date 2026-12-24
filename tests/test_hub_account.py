@@ -359,3 +359,21 @@ def test_a_new_account_on_the_day_the_old_one_was_deleted(fake_hub):
         with pytest.raises(hub.HubError) as e:
             ask()
         assert e.value.code == "account_again" and "deleted" in e.value.message and "in 5 hours" in e.value.fix
+
+
+def test_when_the_day_is_used_up_writing_waits_until_tomorrow_and_reading_goes_on(fake_hub):
+    signed_in(fake_hub)
+    path = "/hub/v1/profiles/example/quick-cuts/comments"
+    for status, word, wait, when in (
+        (503, "busy", "30000", "tomorrow"),
+        (429, "daily_limit", "30000", "tomorrow"),
+        (503, "busy", "60", "in 1 minute"),
+        (429, "daily_limit", "600", "in 10 minutes"),
+    ):
+        fake_hub.answers[path] = (status, {"error": word, "message": "The check rests"}, {"Retry-After": wait})
+        with pytest.raises(hub.HubError) as e:
+            hub_styles.comment("example/quick-cuts", "Thank you")
+        assert e.value.code == word and when in e.value.fix, (word, wait, e.value.fix)
+        if when == "tomorrow":
+            assert "still work" in e.value.fix and "signing in" not in e.value.message
+        assert hub.search()["styles"]

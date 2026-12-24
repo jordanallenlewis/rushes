@@ -323,7 +323,7 @@ def _call(method: str, path: str, *, body: dict | None = None, token: str = "") 
 # The hub as a whole can take no more (hub-api.yaml, "How much"): what that means for a person, and what to do.
 FULL = {
     "hub_full": ("the hub is full, so nothing was stored there", "try again {again}; your files here are as they were"),
-    "busy": ("too many people are signing in to the hub right now", "try again {again}"),
+    "busy": ("too many people are signing in or writing at the hub right now, so nothing was stored", "try again {again}"),
     "resting": (
         "the hub has answered enough for today",
         "try again {again}; a version you can name still comes: rushes profile get handle/name@4",
@@ -345,6 +345,12 @@ WAIT = {
     ),
 }
 PLAIN = {**FULL, **WAIT}
+# ``busy`` or ``daily_limit`` with an hour or more to wait: what can be added or checked in a day is used up.
+ENOUGH = ("busy", "daily_limit")
+TODAY = (
+    "the hub takes in no more today, so nothing was stored",
+    "try again tomorrow; finding and getting styles still work, and your files here are as they were",
+)
 # A hub in one of these states may be read from the copy on this computer.
 DOWN = ("unreachable", "bad_answer", "rate_limited", "daily_limit", *FULL)
 
@@ -383,6 +389,8 @@ def refusal(a: Answer) -> HubError:
         return _bad(f"status {a.status}")
     said = words(doc.get("message"), 300) or f"the hub said no ({word})"
     again = _when(a.retry_after)
+    if word in ENOUGH and a.status in (429, 503) and a.retry_after >= 3600:
+        return HubError(word, *TODAY, retry_after=a.retry_after, status=a.status)
     if word in PLAIN and a.status in (429, 503):
         what, todo = PLAIN[word]
         return HubError(word, what, todo.format(again=again or "later"), retry_after=a.retry_after, status=a.status)

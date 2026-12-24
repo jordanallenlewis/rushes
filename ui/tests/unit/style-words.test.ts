@@ -60,6 +60,11 @@ describe('what went wrong, for a person', () => {
     expect(trouble(error('hub_full', 503)).text).toContain('Try again later.');
     expect(trouble(error('publishing_rests', 503, 'x', { retry_after: 3600 })).text).toBe('Nothing was published, and everything else works. Publish again in 60 minutes.');
     expect(trouble(error('publishing_rests', 503)).text).toContain('Publish again later.');
+    for (const [code, status] of [['busy', 503], ['daily_limit', 429]] as const) {
+      const t = trouble(error(code, status, 'x', { retry_after: 30000 }));
+      expect(`${t.title}. ${t.text}`).toBe('The site takes in no more today. Nothing was stored there. Finding and getting styles still works. Try again tomorrow.');
+      expect(trouble(error(code, status, 'x', { retry_after: 600 })).text).toContain('Try again in 10 minutes.');
+    }
     expect(trouble(error('account_again', 429, 'x', { retry_after: 18000 })).text).toContain('Sign in again in 5 hours.');
     expect(sayCopy('2026-12-19T10:00:00Z', 'the hub has answered enough for today')).toBe('The site has answered enough for today. This is the copy of 19 December 2026');
   });

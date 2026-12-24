@@ -331,3 +331,29 @@ test('while new styles have to wait, sharing says so before a name is typed, and
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByTestId('publish-confirm')).toBeVisible();
 });
+
+test('when the site takes in no more today, what was written stays, and reading goes on', async ({ page }) => {
+  await set(page, { handle: 'morning-light', own: 'my-show', refuse: ['busy', 30000] });
+  const said = 'The site takes in no more today. Nothing was stored there. Finding and getting styles still works. Try again tomorrow.';
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Write a comment' }).click();
+  await page.getByLabel('Your comment').fill('Thank you for this');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText(said);
+  await expect(page.getByLabel('Your comment')).toHaveValue('Thank you for this');
+  await page.getByRole('button', { name: 'Rate it' }).click();
+  await page.getByRole('radio', { name: '4 of 5' }).check();
+  await page.getByLabel('What do you like? (optional)').fill('Easy to follow');
+  await page.getByRole('button', { name: 'Publish my rating' }).click();
+  await expect(page.getByRole('form', { name: 'Your rating' })).toContainText(said);
+  await expect(page.getByLabel('What do you like? (optional)')).toHaveValue('Easy to follow');
+  await page.goto('#/profiles/my-show/share');
+  await page.getByLabel('Good for (optional)').fill('Cooking at home');
+  await page.getByTestId('publish-confirm').fill('morning-light/my-show');
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByTestId('publish-refused')).toContainText(said);
+  await expect(page.getByLabel('Good for (optional)')).toHaveValue('Cooking at home');
+  await expect(page.getByTestId('publish-confirm')).toHaveValue('morning-light/my-show');
+  await page.goto('#/styles');
+  await expect(tile(page, Q)).toBeVisible();
+});
