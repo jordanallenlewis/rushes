@@ -15,6 +15,8 @@
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import type { DoctorRow } from '../lib/doctor';
   import Icon from '../components/Icon.svelte';
+  import { hub } from '../lib/hub.svelte';
+  import SignIn from '../components/styles/SignIn.svelte';
   import UsageReports from '../components/UsageReports.svelte';
 
   const only = app.route.section === 'reports';
@@ -248,6 +250,10 @@
           <p class="note">New projects cannot be made here. Put a folder with your footage into the projects folder; it then shows up in the list.</p>
         {/if}
         {#if app.caps.example}<p class="or"><button class="btn ghost" disabled={busy} onclick={tryExample}>or try the example project</button></p>{/if}
+        {#if app.caps.hub && hub.state?.enabled && !hub.elsewhere}
+          {#if hub.handle}<p class="note" role="status">Signed in as {hub.handle}.</p>
+          {:else}<details class="fold account"><summary>Rushes account<small>Optional</small></summary><SignIn plain aside why="Rushes does everything without an account. One is only for sharing your own styles, rating and commenting. You can sign in later in Settings." /></details>{/if}
+        {/if}
         <p class="note">You can change your choices any time in <a href="#/settings" onclick={(e) => { e.preventDefault(); void leave(() => app.go({ view: 'settings', take: null })); }}>Settings</a>.</p>
       {/if}
     </div>
@@ -309,6 +315,8 @@
   .fold ul { margin: var(--s-2) 0 var(--s-4); padding-left: var(--s-6); }
   .fold .note { margin-top: 0; }
   .fold [role='status']:not(:has(p:empty)) { margin-block: var(--s-4); }
+  .account { margin-top: var(--s-5); border-bottom: 1px solid var(--c-line); }
+  .account[open] :global(.signin) { padding-top: var(--s-3); }
   .blocking { display: grid; justify-items: start; gap: var(--s-4); margin-bottom: var(--s-4); padding: var(--s-5); border-radius: var(--r-md); background: var(--c-danger-tint); }
   .blocking h3 { display: flex; align-items: center; gap: var(--s-3); color: var(--c-danger); font-size: var(--fs-md); }
   .blocking ul { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }

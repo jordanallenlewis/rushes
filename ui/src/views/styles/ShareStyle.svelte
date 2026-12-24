@@ -11,11 +11,12 @@
   import Toolbar from '../../components/Toolbar.svelte';
   import HubTrouble from '../../components/styles/HubTrouble.svelte';
   import SignIn from '../../components/styles/SignIn.svelte';
+  import ToAccount from '../../components/styles/ToAccount.svelte';
   let { profile }: { profile: string } = $props();
   // svelte-ignore state_referenced_locally
   let name = $state(profile.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60));
   let good_for = $state(''); let not_for = $state(''); let changes = $state(''); let typed = $state('');
-  let plan = $state.raw<StylePlan | null>(null); let wrong = $state.raw<Trouble | null>(null); let details = $state<string[]>([]); let checking = $state(false); let busy = $state(false); let done = $state.raw<StylePlan | null>(null); let refused = $state<string[]>([]); let ready = $state(false);
+  let plan = $state.raw<StylePlan | null>(null); let wrong = $state.raw<Trouble | null>(null); let details = $state<string[]>([]); let checking = $state(false); let busy = $state(false); let you = $state(false); let done = $state.raw<StylePlan | null>(null); let refused = $state<string[]>([]); let ready = $state(false);
   const me = $derived(hub.handle); // only a change of the person counts, not every fresh look at the state
   const id = $derived(`${me}/${name}`);
   const matches = $derived(!!plan && typed.trim() === plan.style);
@@ -42,31 +43,31 @@
   });
   async function publish(e: SubmitEvent) {
     e.preventDefault(); if (!plan || !matches || busy || checking) return;
-    busy = true; refused = [];
+    busy = true; refused = []; you = false;
     try {
       const body = Object.fromEntries(Object.entries(said).filter(([, v]) => v));
       done = await app.client.stylePublish(profile, { ...body, base: plan.base, seen: plan.seen, confirm: typed.trim() });
       hub.styles = null; void hub.load();
     } catch (err) {
       // what the site said stays beside the button; what is shown above is looked at again, since it may have changed
-      const t = trouble(err); const found = problemsOf(err); refused = found.length ? found : [t.kind === 'other' ? t.text : `${t.title}. ${t.text}`];
+      const t = trouble(err); you = t.kind === 'you'; const found = problemsOf(err); refused = found.length ? found : [t.kind === 'other' ? t.text : `${t.title}. ${t.text}`];
       await hub.load(); await again();
     } finally { busy = false; }
   }
   async function again() { try { plan = await app.client.stylePublish(profile, Object.fromEntries(Object.entries(said).filter(([, v]) => v))); wrong = null; } catch (e) { wrong = trouble(e); } }
-  const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old', 'rests'].includes(wrong.kind));
+  const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old', 'rests', 'you'].includes(wrong.kind));
 </script>
 
 <Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
 <main class="page">
   <div class="wrap">
     {#if done}
-      <EmptyState icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Profiles</a></div></EmptyState>
+      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Profiles</a></div></EmptyState>
     {:else}
       <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Your profile stays yours and does not change.</p></header>
       {#if ready && hub.state && !hub.state.enabled}<HubTrouble trouble={{ kind: 'off', title: 'Shared styles are switched off', text: 'Switch them on to share a style.' }} onagain={() => void again()} />
       {:else if whole && wrong}<HubTrouble trouble={wrong} onagain={() => void again()} />
-      {:else if ready && !hub.handle}<SignIn why="Sign in first: your style is shared under your name on the site." />
+      {:else if ready && !hub.handle}<SignIn plain why="Sign in first: your style is shared under your handle, the name others see." />
       {:else if ready}
         <form onsubmit={publish} novalidate>
           <section>
@@ -97,7 +98,7 @@
               {#if plan.status === 'withdrawn'}<p><b>You had withdrawn this style.</b> Publishing makes it public again.</p>{/if}
               <p>Anyone may use and change it for good ({plan.licence}). You can withdraw it, but copies people have stay.</p>
               <label><span>Type <b class="mono">{plan.style}</b> to confirm</span><input class="input" bind:value={typed} autocomplete="off" autocapitalize="off" spellcheck="false" data-testid="publish-confirm" /></label>
-              {#if refused.length}<div class="bad" role="alert" data-testid="publish-refused"><p><b>Not published.</b></p>{#each refused as r (r)}<p>{r}</p>{/each}</div>{/if}
+              {#if refused.length}<div class="bad" role="alert" data-testid="publish-refused"><p><b>Not published.</b></p>{#each refused as r (r)}<p>{r}</p>{/each}{#if you}<ToAccount />{/if}</div>{/if}
               <div class="acts"><a class="btn ghost" href="#/profiles/{encodeURIComponent(profile)}">Cancel</a><button class="btn primary" disabled={!matches || busy || checking}>{busy ? 'Publishing…' : plan.base ? `Publish version ${plan.version}` : 'Publish'}</button></div>
             </section>
           {:else if checking && !wrong}<div class="skeleton" aria-busy="true"></div>{/if}

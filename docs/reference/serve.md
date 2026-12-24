@@ -21,6 +21,7 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 | `--open` | off | open the default browser on the URL with the token |
 | `--ui DIR` | packaged UI | the built web UI (`index.html` and its assets). Without one, `/` is a placeholder page |
 | `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched |
+| `--no-account` | off | nobody signs in to shared styles, rates or publishes in this studio (see [Behind a proxy](#behind-a-proxy)) |
 | `--supervised API` | off | for a program that runs the server, such as the [desktop app](#under-the-desktop-app) |
 | `--json` | off | errors as a v1 envelope |
 
@@ -32,6 +33,21 @@ When it is ready, it prints one JSON line on stdout and nothing else:
 
 The desktop app or a script reads this line. Logs and the human URL line go to stderr. Stopping the server (Ctrl-C)
 cancels the runs it started.
+
+### Behind a proxy
+
+The account of [shared styles](shared-styles.md#your-account) belongs to the person at the computer Rushes runs on. A
+proxy on that computer connects from it for everybody, so a request with one of the headers `Forwarded`,
+`X-Forwarded-*`, `X-Real-IP`, `Via`, `X-Client-IP`, `True-Client-IP` or `CF-Connecting-IP` counts as another device: the
+studio works, and says that signing in works only on the computer itself. What else is only for the person there, such as
+allowing downloads, opening folders and updating, is refused in the same way.
+
+- **nginx and HAProxy send none of these by themselves**, so whoever comes through one looks like the person at the
+  computer: set `X-Forwarded-For`, or start with `--no-account`. The same is so for a proxy that removes these headers.
+- **An SSH tunnel looks local too** (`ssh -L`): whoever has the tunnel and the studio's link can use the account. Use
+  `--no-account` when that is not only you.
+
+`--no-account` switches off only the account. For the rest, only the header says that somebody is not at the computer.
 
 ### Under the desktop app
 
@@ -87,14 +103,16 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
 | `GET /api/takes` | the takes under the root, their run folders and states |
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
-| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody |
+| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device or through a proxy `here` is `false`, and nothing about the account is in the answer; `account` is `false` with `--no-account`. `ending`: signed out, and the site has not heard of it yet |
+| `GET /api/hub/account` | asks the site whether it still knows the sign-in: `{handle, may_write, why_not, since}`; `why_not` is null or `{code, message}`: `read_only` (paused for everyone), `muted` (this person, the reason is on their account page) or `no_handle`. 409 `signed_out` when it does not; the sign-in is then gone here too |
+| Every route below that signs in or out, publishes, withdraws, rates, comments or reports, `GET /api/hub/account` and `POST /api/hub` | only from the computer `rushes serve` runs on: 403 `not_here` for any other device, also one with the token, and for whatever a [proxy](#behind-a-proxy) passed on |
 | Every `POST` below for shared styles | only from the studio's own page (`Origin`), and no `GET` from a page elsewhere (`Sec-Fetch-Site`): 403 `confirm`. While the site is not open: 503 `closed`, without a request |
 | `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `.../clip.mp4`, `GET /api/hub/updates` | `rushes profile search`, `look`, the preview picture made again here, the preview clip passed on, `update`. The page never talks to the hub itself |
 | `POST /api/hub/styles/{handle}/{name}/compare {with}` | what the style does differently from one of your profiles, in words. It fetches the style and writes no profile |
 | `GET`, `POST /api/hub/styles/{handle}/{name}/comments`, `POST /api/hub/comments/{id}/remove`, `POST .../rating/remove`, `GET /api/hub/people/{handle}` | read and write comments, take back a comment or rating of yours, the styles of one person |
 | `POST /api/profiles/{profile}/back {}` | undo an update of a shared style, keeping your own changes. Asks no hub |
 | `POST /api/hub/styles/{handle}/{name}/get`, `/fork`, `/withdraw`, `POST /api/profiles/{profile}/update`, `/remove` | the commands of the same names: first the answer says what would happen, `"yes": true` does it |
-| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signout` | `rushes profile try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`), `sign-out` |
+| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signin/answer {yes, handle}`, `/signout` | `rushes profile try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`: `signin.state` is `waiting`, `confirm`, `done` or `failed`. At `confirm`, `signin.handle` is the account the site named and nothing is saved: send `yes` with that handle, or `"yes": false`, which also ends a sign-in that still waits; `signin.why` the reason in a word, `signin.offline` that the site does not answer now), `sign-out` |
 | `POST /api/profiles/{profile}/publish` | `rushes profile publish`: the first answer is exactly what becomes public and its hash. It is sent only with that hash (`seen`), the style's name typed by the person (`confirm`) and from the studio's own page |
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |

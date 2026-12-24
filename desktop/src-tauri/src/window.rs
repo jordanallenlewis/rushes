@@ -48,6 +48,13 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
                 crate::update::asked(&goes, url);
                 return false;
             }
+            // an answer given in the browser arrived, such as a sign-in: the window comes back by itself
+            if is_studio(&goes, url) && url.path() == updates::COME_FORWARD {
+                if crate::update::from_page(&goes, url) {
+                    bring_forward(&goes);
+                }
+                return false;
+            }
             if crate::update::is_own(&goes, url) {
                 return false;
             }
