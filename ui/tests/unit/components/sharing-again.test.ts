@@ -8,7 +8,7 @@ const OFF: Sharing = { on: false, address: null, code: null, code_s: null, about
 const show = async (sharing: Sharing) => {
   vi.spyOn(app.client, 'workers').mockResolvedValue({ workers: [], sharing });
   render(Hardware);
-  return screen.findByRole('switch', { name: 'Share this computer' });
+  return screen.findByRole('switch', { name: 'Others may use this device' });
 };
 
 beforeEach(() => {
@@ -33,6 +33,6 @@ it('shows sharing that cannot start yet as on, says why, and switches it off', a
   expect(screen.getByText(/cannot start yet\. Rushes keeps trying/)).toBeVisible();
   expect(screen.getByText(/no address on a private network/)).toBeVisible();
   await fireEvent.click(toggle);
-  expect(set).toHaveBeenCalledWith(false);
+  expect(set).toHaveBeenCalledWith(false, false);
   expect(toggle).toHaveAttribute('aria-checked', 'false');
 });

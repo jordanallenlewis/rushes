@@ -118,4 +118,5 @@ export const DOCS_URL = REPO_URL ? `${REPO_URL}/tree/main/docs#readme` : PACKAGE
 export const SIGNOFF_DOCS_URL = doc('how-to/sign-off.md');
 export const FIRST_VIDEO_URL = doc('tutorials/first-video.md');
 export const WORKERS_DOCS_URL = doc('remote-workers.md');
+export const PAIRING_DOCS_URL = doc('how-to/two-computers.md');
 export const AGENTS_DOCS_URL = doc('agents.md');

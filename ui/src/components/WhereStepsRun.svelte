@@ -39,7 +39,7 @@
 
 <div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
   <div class="where-panel panel" bind:this={dialog} role="dialog" aria-modal="true" aria-labelledby="where-title" tabindex="-1" onkeydown={keys}>
-    <header><div><h2 id="where-title">Where steps run</h2><p>Heavy work can use this computer or an available worker.</p></div><button class="btn icon ghost" bind:this={closeButton} aria-label="Close where steps run" onclick={onclose}><Icon name="x" /></button></header>
+    <header><div><h2 id="where-title">Where steps run</h2><p>Heavy work can run on this device or on another one of your device mesh.</p></div><button class="btn icon ghost" bind:this={closeButton} aria-label="Close where steps run" onclick={onclose}><Icon name="x" /></button></header>
     <ul>
       {#each rows as row (row.stage)}
         <li>

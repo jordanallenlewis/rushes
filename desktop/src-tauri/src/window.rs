@@ -43,6 +43,10 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
                 boot::retry_graphics(&goes);
                 return false;
             }
+            if is_studio(&goes, url) && url.path() == "/desktop/check-updates" {
+                crate::update::by_hand(&goes);
+                return false;
+            }
             let stays = is_start_page(url) || is_studio(&goes, url);
             if !stays {
                 open_outside(&goes, url);

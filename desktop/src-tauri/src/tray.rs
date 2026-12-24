@@ -35,7 +35,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let share = CheckMenuItem::with_id(
         app,
         "tray-share",
-        "Share This Computer",
+        "Others May Use This Device",
         false,
         false,
         None::<&str>,
@@ -176,7 +176,7 @@ pub fn follow(app: &AppHandle) {
     });
 }
 
-/// "Share This Computer": the switch of the studio's Hardware page.
+/// "Others May Use This Device": the switch of the studio's Hardware page.
 pub fn switch_sharing(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
@@ -200,7 +200,7 @@ fn switch(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         && !window::ask(
             app,
             "Stop sharing?",
-            "Another computer is using this one for its edit. Its work here stops.",
+            "Another device is using this one for its edit. Its work here stops.",
             "Stop sharing",
             "Keep sharing",
         )
@@ -213,6 +213,11 @@ fn switch(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let after = runs::sharing(&answer.body)
         .ok_or_else(|| format!("The engine answered {}.", answer.status))?;
+    if !now.wanted() && after.firewall_asks() {
+        lock(&shared.going).sharing = after;
+        window::go(app, "/hardware"); // the page says what the system will ask, and goes on from there
+        return Ok(());
+    }
     let failed = (after.wanted() == now.wanted()).then(|| {
         after
             .error
