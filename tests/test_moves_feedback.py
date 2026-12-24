@@ -171,7 +171,8 @@ def test_a_move_veto_rekeys_no_stage_that_reads_edits_json(tmp_path, stage):
     a = _input_fps(ctx, paths, stage)
     ed.write_text(json.dumps({"schema": "rushes.edits/2", "cut": [1], "moves": [{"kind": "push-in", "t": 1.0, "hide": True}]}))
     assert _input_fps(ctx, paths, stage) == a
-    ed.write_text(json.dumps({"schema": "rushes.edits/2", "cut": [1], st.edits[0]: [{"another": "one"}]}))
+    section = st.edits[0].rstrip("?")  # "redact?": the stage reads only whether there is any
+    ed.write_text(json.dumps({"schema": "rushes.edits/2", "cut": [1], section: [{"another": "one"}]}))
     assert _input_fps(ctx, paths, stage) != a
 
 
