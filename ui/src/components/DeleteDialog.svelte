@@ -52,7 +52,7 @@
       {#if go.length > 1 || busy.length}
         <ul class="list">
           {#each go as i (`${i.take}/${i.profile}`)}<li><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size num">{sizes[`${i.take}/${i.profile}`] != null ? fmtBytes(sizes[`${i.take}/${i.profile}`]) : ''}</span></li>{/each}
-          {#each busy as i (`${i.take}/${i.profile}`)}<li class="busy"><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size">{i.running ? 'Running: stop it first' : 'Kept: a run of this take is running'}</span></li>{/each}
+          {#each busy as i (`${i.take}/${i.profile}`)}<li class="busy"><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size">{i.running ? 'Running: stop it first' : 'Kept: a run of this project is going'}</span></li>{/each}
         </ul>
       {/if}
       {#if go.length}

@@ -1,9 +1,9 @@
 import { expect, type Page } from '@playwright/test';
 
-// The Mode control is the first row of the toolbar's "more" menu: open the menu, then the row. Escape closes both.
+// How often to ask is the first row of the toolbar's "more" menu: open the menu, then the row. Escape closes both.
 export async function openMode(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
-  await page.locator('summary', { hasText: 'Mode' }).click();
+  await page.locator('summary', { hasText: 'How often to ask' }).click();
 }
 
 // D opens the conversation and preserves the selected item.
@@ -42,7 +42,7 @@ export async function detailX(page: Page, t: number): Promise<number> {
 // #236: the phone's bottom bar (the three view tabs and the one primary slot) never shows two items with one name.
 // Returns the slot's label ('' when the state has none) for the caller to check.
 export async function phoneBarDistinct(page: Page): Promise<string> {
-  const bar = page.getByRole('navigation', { name: 'Take controls' });
+  const bar = page.getByRole('navigation', { name: 'Project controls' });
   await expect(bar).toBeVisible();
   const label = async (el: import('@playwright/test').Locator) => (await el.innerText()).trim();
   const tabs = await Promise.all((await bar.getByRole('tab').all()).map(label));

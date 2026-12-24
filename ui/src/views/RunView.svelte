@@ -126,11 +126,11 @@
 </script>
 
 <div class="run-view">
-  <div class="top">
+  <div class="top" class:open={!!summary.failure && failureOpen}>
     {#if neverRan}
-      <h1>This take has not run yet</h1>
+      <h1>This project has not run yet</h1>
       {#if !readOnly}<p class="next">The picture, the progress and your choices appear here while it runs.</p>{/if}
-      {#if s.sources.length}<div class="sources" aria-label="Sources of this take"><SourceList sources={s.sources} /></div>{/if}
+      {#if s.sources.length}<div class="sources" aria-label="Footage of this project"><SourceList sources={s.sources} /></div>{/if}
     {:else}
       <StatusStrip {oncontrol}
         {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
@@ -150,7 +150,7 @@
   </div>
   {#if !neverRan}
   {#key r.run}<div class="preview" bind:this={preview}><LiveFrame {s} {master} pinned={following ? null : pinned} /></div>{/key}
-  {#if !playing}<LiveScrub frames={kept} stage="video" duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions.filter(d => videoChoice(d, r.unneeded))} bind:following bind:pinned={() => pinned, scrub} />{/if}
+  {#if !playing}<LiveScrub live={!!s.active} frames={kept} stage="video" duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions.filter(d => videoChoice(d, r.unneeded))} bind:following bind:pinned={() => pinned, scrub} />{/if}
   {/if}
 </div>
 
@@ -161,5 +161,7 @@
   summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
   .run-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-5); min-height: 0; flex: 1; container-type: size; }
   .top { min-width: 0; max-height: min(38dvh, 48cqh); overflow: auto; }
+  /* what went wrong comes before the picture: it gets the room it needs */
+  .top.open { max-height: 72cqh; }
   .preview { min-height: 0; }
 </style>

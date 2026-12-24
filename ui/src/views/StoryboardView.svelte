@@ -381,7 +381,7 @@
   .read ul { display: flex; flex-direction: column; width: 100%; margin: var(--s-4) 0; padding: 0; list-style: none; }
   .read li { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-touch); border-top: 1px solid var(--c-line); }
   .read .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ghosts { display: flex; gap: var(--s-2); width: 100%; }
+  .ghosts { display: flex; gap: var(--s-2); width: 100%; margin-top: var(--s-6); }
   .ghosts span { height: 92px; border-radius: var(--r-md); }
 
   .board { flex: 1; display: flex; flex-direction: column; gap: var(--s-6); min-height: 0; padding: var(--s-7) var(--s-8) var(--s-5); }

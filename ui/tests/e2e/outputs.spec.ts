@@ -55,13 +55,13 @@ test('run switcher: every run of the take with its profile, status and time, new
   // The fixture runs are dated 2026-12-08/09; past 7 days the label turns into a date. Pin the clock so it reads "ago".
   await page.clock.install({ time: new Date('2026-12-10T12:00:00Z') });
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: /^Run: talking-head/ }).click();
-  const list = page.getByRole('listbox', { name: 'Runs of this take' });
+  await page.getByRole('button', { name: /^Run: Talking head/i }).click();
+  const list = page.getByRole('listbox', { name: 'Runs of this project' });
   const opts = list.getByRole('option');
   await expect(opts).toHaveCount(2);
-  await expect(opts.nth(0)).toContainText('talking-head');
+  await expect(opts.nth(0)).toContainText('Talking head');
   await expect(opts.nth(0)).toHaveAttribute('aria-selected', 'true');
-  await expect(opts.nth(1)).toContainText('screen-tutorial');
+  await expect(opts.nth(1)).toContainText('Screen tutorial');
   await expect(opts.nth(1)).toContainText(/Stopped · .*ago/);
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();

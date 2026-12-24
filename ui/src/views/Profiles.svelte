@@ -226,7 +226,7 @@
     { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
     { id: 'profiles.revert', title: 'Revert the profile’s changes', group: 'Profiles', icon: 'undo', aliases: ['undo', 'reset'], when: () => dirty, run: revert },
     { id: 'profiles.questions', title: 'Profile: answer the builder’s questions', group: 'Profiles', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
-    { id: 'profiles.style', title: 'Profile: how close a take is to the style', group: 'Profiles', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn'], when: () => styled, run: () => (tab = 'style') },
+    { id: 'profiles.style', title: 'Profile: how close a project is to the style', group: 'Profiles', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn'], when: () => styled, run: () => (tab = 'style') },
     { id: 'profiles.keys', get title() { return `${store.showKeys ? 'Hide' : 'Show'} the profile keys of each slider`; }, group: 'Profiles', icon: 'sliders', aliases: ['toml', 'exact values', 'advanced'], run: () => { shell.setInspector(true, 'profiles'); store.setShowKeys(!store.showKeys); } },
   ]));
 </script>

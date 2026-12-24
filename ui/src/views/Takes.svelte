@@ -1,6 +1,7 @@
 <script lang="ts">
   // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
+  import { ApiError } from '../lib/api';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
@@ -27,13 +28,13 @@
   // `behind`: the list is the backdrop of the first-run sheet, which then owns the page title and the keys.
   let { behind = false }: { behind?: boolean } = $props();
 
-  let takes = $state<Take[] | null>(null); let failed = $state(false); let starting = $state<string | null>(null); let trying = $state(false);
+  let takes = $state<Take[] | null>(null); let failed = $state<false | 'away' | 'error'>(false); let starting = $state<string | null>(null); let trying = $state(false);
   let live = $state<Record<string, Status>>({}); let times = $state<Record<string, Record<string, number | null>>>({});
   async function load() {
     try {
       takes = await app.client.takes(); failed = false;
       for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
-    } catch (e) { failed = true; app.error(e, 'Could not list the projects'); }
+    } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes) app.error(e, 'Could not list the projects'); }
   }
   const recall = readPref;
   const keep = writePref;
@@ -197,7 +198,7 @@
   {#if takes === null && !failed}
     <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
-    <EmptyState icon="warn" title="Rushes is not reachable"><p>Start <span class="mono">rushes serve --open</span>, or check this page's address.</p><button class="btn retry" onclick={load}>Try again</button></EmptyState>
+    <EmptyState icon="warn" title={failed === 'away' ? 'Rushes is not reachable' : 'Your projects could not be loaded'}><p>{failed === 'away' ? 'Start Rushes again, then press Try again. Your projects are safe.' : 'Rushes is running but had a problem. Press Try again; if it stays, restart Rushes. Your projects are safe.'}</p><button class="btn" onclick={load}>Try again</button></EmptyState>
   {:else if takes?.length === 0 && behind}
     <!-- the first-run sheet lies over an empty shell -->
   {:else if takes?.length === 0}
@@ -212,7 +213,7 @@
         </p>
       {:else}
         <h1 id="first-title">No projects yet</h1>
-        <p class="lede">This server can list projects, but creating one in Studio is not available. Add a take folder under the served root.</p>
+        <p class="lede">New projects cannot be made here. Put a folder with your footage into the projects folder; it then shows up in this list.</p>
       {/if}
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
     </section>
@@ -332,7 +333,7 @@
   .row .pick { position: static; flex: none; background: transparent; }
   .pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--c-text); }
   .select-bar { position: fixed; z-index: 50; left: 50%; bottom: calc(var(--w-statusbar) + var(--s-6)); translate: -50% 0; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6); }
-  .select-bar .num { margin-right: var(--s-6); color: var(--c-muted); }
+  .select-bar .num { margin-right: var(--s-6); color: var(--c-muted); white-space: nowrap; }
 
   .trash { margin-top: var(--s-9); color: var(--c-muted); }
   .trash summary { display: inline-flex; align-items: center; gap: var(--s-4); }
@@ -351,8 +352,8 @@
   .more .btn { color: var(--c-muted); }
   .more .btn:hover { color: var(--c-text); }
   .docs { margin-top: var(--s-10); color: var(--c-faint); font-size: var(--fs-sm); }
-  .docs a { color: var(--c-muted); }
-  .retry { margin-top: var(--s-6); }
+  .docs a { display: inline-block; color: var(--c-muted); }
+  @media (pointer: coarse) { .docs a { padding-block: calc((var(--h-touch) - 1lh) / 2); } }
   .dropping { position: absolute; z-index: 20; inset: var(--s-4); display: grid; place-items: center; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: var(--c-smoke); pointer-events: none; }
   .dropping p { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-text); }
 

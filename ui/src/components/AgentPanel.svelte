@@ -39,6 +39,8 @@
   let unavailable = $state(false);
   let open = $state<string[]>([]);
   let thread = $state<ReturnType<typeof ThreadPanel>>();
+  /** questions whose answers wait in line (also after a reload) */
+  let waiting = $state<string[]>([]);
 
   const a = $derived({
     ...s.agent,
@@ -64,10 +66,10 @@
   const canWrite = $derived(!readOnly && (!!app.caps.thread || (!!app.caps.feedback && s.fbAvailable !== false)));
   const asking = $derived(!summary.needsYou && canWrite && autonomy.level !== 'hands-off');
   const plans = $derived(s.board ? boardQuestions(s.board) : []);
-  const boardAsks = $derived(plans.filter(q => asking && shouldAsk(autonomy.level, q.important) && !s.board?.replies[q.id] && !closed[q.id] && !given(q.id)));
-  const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !given(q.id)));
+  const boardAsks = $derived(plans.filter(q => asking && shouldAsk(autonomy.level, q.important) && !s.board?.replies[q.id] && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
+  const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
   const decisions = $derived(a.decisions.filter(d => !s.board && unsure(d) && asking).reverse());
-  const doubts = $derived(decisions.filter(d => !closed[key(d)] && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
+  const doubts = $derived(decisions.filter(d => !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
   const remaining = $derived(boardAsks.length + questions.length + doubts.length);
   $effect(() => { count = remaining + Number(blocking); });
   const plan = $derived(boardAsks[0]);
@@ -145,7 +147,7 @@
       delete closed[id];
       if (question) s.answers.count--;
     }
-    if (app.caps.thread) thread?.request(text, words, point, cancel);
+    if (app.caps.thread) thread?.request(text, words, point, id, cancel);
     else {
       s.edit((fb, changes) => ({ fb, changes: [...changes, { id, answer: true, label: text }] }));
       void s.saveFeedback().then(ok => {
@@ -478,7 +480,7 @@
 
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking />
+    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />

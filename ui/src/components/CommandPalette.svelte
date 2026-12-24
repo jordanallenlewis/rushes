@@ -118,5 +118,5 @@
   .foot { display: flex; align-items: center; gap: var(--s-6); height: var(--h-sm); padding: 0 var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .foot span { display: inline-flex; align-items: center; gap: var(--s-2); white-space: nowrap; }
   .modes { margin-left: auto; }
-  @media (max-width: 600px) { .palette { top: var(--s-4); } .modes { display: none; } }
+  @media (max-width: 600px) { .palette { top: var(--s-4); } .foot .modes { display: none; } }
 </style>
