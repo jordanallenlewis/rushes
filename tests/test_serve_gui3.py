@@ -39,7 +39,7 @@ def test_feedback_show_save_apply(reviewed):
     c = make_client(root)
     r = c.get("/api/takes/take1/feedback", headers=AUTH)
     assert r.status_code == 200 and r.json()["command"] == "feedback show"
-    assert r.json()["data"] == {"schema": "rushes.feedback/1", "decisions": [], "notes": []}
+    assert r.json()["data"] == {"schema": "rushes.feedback/1", "decisions": [], "notes": [], "rev": "none"}
     cap = p["captions"][0]
     doc = {
         "schema": "rushes.feedback/1",
@@ -51,7 +51,8 @@ def test_feedback_show_save_apply(reviewed):
     assert r.status_code == 200, r.text
     assert r.json()["command"] == "feedback save" and r.json()["data"]["path"] == str((root / "take1" / "feedback.json"))
     assert read_artifact(root / "take1" / "feedback.json", "feedback") == doc
-    assert c.get("/api/takes/take1/feedback", headers=AUTH).json()["data"] == doc
+    shown = c.get("/api/takes/take1/feedback", headers=AUTH).json()["data"]
+    assert shown.pop("rev") not in ("", "none") and shown == doc
     r = c.post("/api/takes/take1/feedback/apply?profile=talking-head", json={}, headers=AUTH)
     assert r.status_code == 200, r.text
     d = r.json()["data"]
