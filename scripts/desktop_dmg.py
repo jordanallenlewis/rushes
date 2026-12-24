@@ -177,7 +177,12 @@ def check(dmg: Path) -> None:
 
 
 def script(text: str, *, check: bool = True, language: str = "AppleScript") -> str:
-    return run("osascript", "-l", language, "-e", text, check=check, timeout=90).stdout.strip()
+    try:
+        return run("osascript", "-l", language, "-e", text, check=check, timeout=90).stdout.strip()
+    except subprocess.TimeoutExpired:
+        if check:
+            raise
+        return "no answer"
 
 
 def dark(on: bool) -> None:
@@ -241,8 +246,9 @@ def refused(dmg: Path, out: Path) -> None:
         run("ditto", at / APP, app)
     mark = f"0083;{int(time.time()):x};Safari;{uuid.uuid4()}".upper()
     run("xattr", "-r", "-w", "com.apple.quarantine", mark, app)
-    said = [f"open: {run('open', app, check=False).stderr.strip()}"]
+    subprocess.Popen(["open", str(app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # returns only after the dialog
     time.sleep(12)
+    said = [f"running: {run('pgrep', '-lf', APP, check=False).stdout.strip()}"]
     screen(out / f"macos{system}-refused.png")
     said.append(script(WORDS % "CoreServicesUIAgent", check=False, language="JavaScript"))
     script(

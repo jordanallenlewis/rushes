@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -108,3 +109,13 @@ def test_every_tool_of_the_disk_image_has_its_hash():
 def test_the_app_and_the_window_name_the_same_page():
     boot = (ROOT / "desktop" / "src-tauri" / "src" / "boot.rs").read_text(encoding="utf-8")
     assert "https://rushes.cloud/install/mac" in boot and "rushes.cloud/install/mac" in SVG
+
+
+def test_a_dialog_that_blocks_does_not_stop_the_recording(monkeypatch):
+    def blocked(*cmd, **options):
+        raise subprocess.TimeoutExpired(cmd, 90)
+
+    monkeypatch.setattr(dmg, "run", blocked)
+    assert dmg.script("click", check=False) == "no answer"
+    with pytest.raises(subprocess.TimeoutExpired):
+        dmg.script("click")
