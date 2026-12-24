@@ -174,10 +174,40 @@ samples), or when nobody speaks and faces look at the camera in under 5 % of the
   or a blurred, black or washed-out picture.
 - **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
 - **A drawn background** only when no frame is usable; `notices` says why.
-- **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, and the stage gives
-  a warning with the reason.
+- **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, `summary` says it in
+  one line ("2 thumbnails: the other picture was too weak"), which the studio shows under the pictures, and the stage
+  gives a warning with the reason.
 
 When `band.series_text` or `poster.text` fixes the words, no language model is asked for a headline.
+
+## Fewer rather than a weak one
+
+A thumbnail far weaker than the best one is left out (`rushes.thumbs.offer`). At least one is always made, and the frame or
+still that a person chose is never left out, never exchanged for another frame and comes first. It takes two things at
+once to be left out:
+
+| Thumbnail | Measured by | Not good in itself | Far behind the best |
+| --- | --- | --- | --- |
+| `band`, `poster` | `strength`: the picture's score before what the edit prefers | under 0.2, where good pictures start | by 0.2 or more |
+| face-led, staged | `score.total` | under 2/3, the total of a design that just meets every limit | by 1/3 or more, that design's distance from full marks |
+
+- **Around the limit:** it moves smoothly with the best picture and never rises above "good". Grain, compression or 3 % of
+  light change a good picture's strength by about a tenth, so one that close to the limit can fall on either side. When even
+  the best picture is weak nothing is left out, because the scores of weak pictures change too much to choose between them.
+  A black, blank or blurred frame is never used in any case.
+- **A face** makes its own picture stronger and does not count against pictures without one.
+- **What takes the place** (`band` and `poster`): the next good frame. If there is none, one other view of the best picture: closer on
+  its subject, with every face whole, or with the words elsewhere. It must be a good picture, pass every gate, and change
+  more than half of what a viewer sees at 168 px (a colour difference over 20, the limit that `min_subject_contrast` uses).
+  New grain changes 0 %, a slightly closer crop under 30 %, another scene 40 to 85 %. Such a view never comes first, and a
+  fixed `position` holds for it too.
+
+**Recorded screens** (`band` and `poster`, the pieces that the moves stage found to be a screen): the thumbnail shows one part of the
+screen, up to 2.5 times closer (as `screen.max_zoom`), instead of a desktop whose text is one or two pixels tall in a
+feed. A face on the screen, such as a camera picture in a corner, is shown whole or not at all, and a picture that a person
+fills is treated as a picture of them. The part has the largest words readable and whole beside the headline, and something that stands out. White pages do
+not count as overexposed. This needs the `ocr` extra: a part that shows an email, phone number, address or password is
+never enlarged, and without a reader the whole screen is shown and `notices` says so.
 
 ## Headline-band style
 
@@ -324,7 +354,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 
 | Key | Default | Meaning |
 | --- | ---: | --- |
-| `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames. |
+| `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames or the others are far weaker. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |

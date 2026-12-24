@@ -150,6 +150,10 @@ _wall = time.time  # the kept health answer's ``saved_at`` and its age (tests re
 BUSY_MARK_DEFAULT_S = 300.0  # how long a refused job marks the worker busy when the refusal gave no retry_after
 BUSY_MARK_MAX_S = 3600.0  # the longest a refusal marks it busy, whatever retry_after said
 KNOWN_MAX_AGE_S = 30 * 86400.0  # a kept health answer older than this is ignored (the worker's GPU may have changed)
+# Set while a worker does a job for another device, in its thread and in its child processes: work that came from one
+# device never goes on to a third, or back to the first.
+SERVING: contextvars.ContextVar[bool] = contextvars.ContextVar("rushes_serving", default=False)
+SERVING_ENV = "RUSHES_SERVING"
 _USERINFO = re.compile(r"(?i)\b(https?://)[^/@\s]*@")
 _BEARER = re.compile(r"(?i)(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+/-]+=*(?![A-Za-z0-9._~+/=-])")
 _TOKEN_QUERY = re.compile(
@@ -177,7 +181,7 @@ class WorkerBusy(EngineError):
     """The worker is there but busy (its owner is using the GPU): ``unavailable``, with the worker's ``reason`` and
     ``retry_after`` (seconds, None when it did not say). `BusyPolicy` decides what a run does about it."""
 
-    def __init__(self, reason: str, retry_after: float | None = None):
+    def __init__(self, reason: str, retry_after: float | None = None, *, own_work: bool = False):
         reason = redact_url(reason)
         super().__init__(
             "unavailable",
@@ -186,6 +190,9 @@ class WorkerBusy(EngineError):
         )
         self.reason = reason
         self.retry_after = retry_after
+        # That device's own edit comes first there. Nobody waits for it: two devices that use each other would each wait
+        # for the other's edit to end.
+        self.own_work = own_work
 
 
 @dataclass(frozen=True)
@@ -256,6 +263,8 @@ def busy_notice(engine_id: str, req: Any, from_b: str, to_b: str, e: WorkerBusy,
     frames, secs = _span(req)
     est = cpu_estimate_s(engine_id, to_b, secs)
     how = f"waited {waited:.0f} s (hardware.remote_wait_max)" if policy.mode == "wait" else "hardware.remote_busy = fallback"
+    if e.own_work:
+        how = "a device's own edit comes first there, so nobody waits for it"
     msg = f"remote worker busy ({e.reason}); {how}; running {engine_id} on {to_b} instead"
     if frames is not None:
         msg += f", {frames} frames"
@@ -307,10 +316,11 @@ class RemoteConfig:
     worker_id: str = ""  # its entry in `rushes.workers`
 
 
-def configs_from_env(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
+def configs_from_env(env: Mapping[str, str] = os.environ, *, quiet: bool = False) -> list[RemoteConfig]:
     """Every worker this computer may use: the one ``RUSHES_REMOTE_URL`` names first (skipped when its URL is not
     http(s); `doctor_probe` says why), then each paired one (`rushes.workers`). ``RUSHES_REMOTE_FAMILIES`` and the
-    probe timeout apply to all of them."""
+    probe timeout apply to all of them. ``quiet``: also the paired devices whose owner does not share them now, which no
+    run asks (for a list)."""
     out: list[RemoteConfig] = []
     try:
         first = config_from_env(env)
@@ -318,15 +328,15 @@ def configs_from_env(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
         first = None
     if first is not None:
         out.append(first)
-    return out + [c for c in paired_configs(env) if first is None or c.url != first.url]
+    return out + [c for c in paired_configs(env, quiet=quiet) if first is None or c.url != first.url]
 
 
-def paired_configs(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
+def paired_configs(env: Mapping[str, str] = os.environ, *, quiet: bool = False) -> list[RemoteConfig]:
     """The paired workers only (`rushes.workers`), with the families and probe timeout of ``env``; never raises for the
     ``RUSHES_REMOTE_URL`` worker's own settings (its URL, its token file)."""
     from .. import workers  # noqa: PLC0415
 
-    rows = workers.entries()
+    rows = [w for w in workers.entries() if quiet or w.get("sharing") is not False]
     if not rows:
         return []
     out: list[RemoteConfig] = []
@@ -750,7 +760,7 @@ class Client:
                 return fn(int(left))
             except WorkerBusy as e:
                 left = self.left(policy)  # the try itself may have waited in a gate's queue
-                if left <= 0:
+                if left <= 0 or e.own_work:
                     raise
                 pause = min(max(1.0, e.retry_after) if e.retry_after is not None else POLL_S, left)
                 on_wait(e, pause, left)
@@ -1114,7 +1124,8 @@ class Client:
                     text = str(e.get("message") or "")
                     if kind == "unavailable" and (e.get("busy") or text.startswith("worker busy: ")):
                         ra = e.get("retry_after")
-                        raise WorkerBusy(text.removeprefix("worker busy: "), float(ra) if _number(ra, zero=True) else None)
+                        pause = float(ra) if _number(ra, zero=True) else None
+                        raise WorkerBusy(text.removeprefix("worker busy: "), pause, own_work=e.get("own_work") is True)
                     if cancelled is not None and cancelled.is_set():  # this side asked: not the worker's failure
                         raise self._cancelled_here(cancelled, f"the worker stopped: {text}")
                     if e.get("lease_expired") is True:
@@ -1321,6 +1332,8 @@ def _gate(
         return None
     if not any(b != "cpu" for b in m.backends):
         return None  # a CPU-only engine gains nothing remotely
+    if SERVING.get() or os.environ.get(SERVING_ENV):
+        return None  # this is another device's work: it is done here and never sent on
     cfgs = [c for c in configs_from_env(env) if c.families is None or m.family in c.families]
     if not cfgs:
         return None
@@ -1395,7 +1408,9 @@ def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
     if side is None and theirs:
         return None
     shown = printable(redact_url(theirs or "unknown"), 80)
-    return f"worker {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
+    return (
+        f"the device {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
+    )
 
 
 def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:

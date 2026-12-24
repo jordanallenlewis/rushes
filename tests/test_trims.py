@@ -817,6 +817,8 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.fonts",  # the faces the end screen measures its text with
         "rushes.highlights",  # cut.engine = highlights: a change to the shot picker must refingerprint cut
         "rushes.on_beat",  # cut.on_beat: how the shots are laid on the beats
+        # highlights: how much there is to look at in a shot, by the same measure as the thumbnails (a leaf: no other module)
+        *("rushes.thumbs", "rushes.thumbs.context"),
         # cut.on_beat chooses the track by the audio stage's own rule and follows its beats: both sides share the code,
         # so that the music the cut counted on is the music that plays
         *(f"rushes.audio{m}" for m in ("", ".beats", ".chain", ".dsp", ".library", ".soundpack", ".soundrun", ".soundscape")),

@@ -36,7 +36,7 @@ warning instead of failing with an empty edit.
 
 `cut.engine = "highlights"` makes an edit of `cut.target_s` seconds (default 60) from the best moments of the take, in
 shots of `cut.shot_min_s` to `cut.shot_max_s` seconds (default 2 to 6) played in source order. It needs no transcript
-(`src/rushes/highlights.py`). Every quarter second of the take gets a score from four signals, each ranked within the
+(`src/rushes/highlights.py`). Every quarter second of the take gets a score from five signals, each ranked within the
 take so a loud or busy take is judged against itself:
 
 | Signal | From | Weight |
@@ -45,8 +45,9 @@ take so a loud or busy take is judged against itself:
 | loudness | the level of `work/voice.wav`: the sound of the action | 0.25 |
 | onsets | how far the level rises over the second before: a hit, a spark, a start | 0.15 |
 | speech | a sentence of the transcript covers it | 0.15 |
+| view | how much there is to look at: clear colour, sharp detail, enough light (the measure thumbnails use) | 0.2 |
 
-A signal that does not vary over the take (no picture analysis, digital silence, no transcript) drops out and the
+The weights are shares of their sum. A signal that does not vary over the take (no picture analysis, digital silence, no transcript) drops out and the
 others share its weight. Shots are taken best first: the window with the highest mean score that stays inside one
 picture scene (across a hard cut only to finish a sentence) and never starts or ends inside a spoken sentence (the shot grows to hold the
 whole sentence, up to three times `cut.shot_max_s`, or leaves it out; longer sentences are used, whole, only when the
@@ -54,6 +55,22 @@ edit would otherwise stay under half the target). Each new shot keeps at least `
 away from the shots already taken, so the edit covers the whole take, unless the best window next to one scores
 clearly higher (0.1 on the 0-1 scale). Moments named in `cut.include` (the ignition, the finish line) are taken first
 and count towards the target. A take no longer than the target plus one shortest shot is kept whole.
+
+Four more rules look at the picture itself, on one small frame per quarter second:
+
+- **A long recording is shown across its length.** A moment near a chosen shot loses up to 0.25 of score, less the
+  further away it is, so an hour is not represented by its busiest five minutes. A part that is clearly better still gets
+  several shots. The pull starts when the recording is 5 times as long as the edit and is full at 20 times; under 5
+  times it does nothing.
+- **A spoiled picture scores low however much it moves**: largely burnt out, black, out of focus or smeared against the
+  rest of the take, or covered for a few seconds by something close to the lens (a hand, a cloth). So does a picture
+  with almost nothing in it.
+- **The same view is not used twice while others are left**, also when it comes back in another light.
+- No shot runs across a dissolve of the recording.
+
+Every shot says why it is in the edit, in plain words ("a lot of movement; a clear, colourful view"), as `reason` on its
+piece in `work/edl.json` and in `work/decisions.json`. The reason is read from the shot as it is played, after its edges
+moved to a beat or off a damaged picture.
 
 When the take is several recordings joined by `ingest.clips`, the places where they meet are known from `ingest` and are
 always hard cuts, whether or not the picture shows a change there: no shot runs from one recording into the next, not to

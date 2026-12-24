@@ -11,10 +11,10 @@ test('take list and contract load from the real server', async ({ page }) => {
   await expect(page.locator('article[data-take]').first()).toBeVisible();
 });
 
-test('workers: share this computer, refuse its own address and stop sharing', async ({ page }) => {
+test('devices: let others use this one, refuse its own address and stop sharing', async ({ page }) => {
   await page.goto('#/hardware');
   const share = page.getByTestId('sharing');
-  const sw = share.getByRole('switch', { name: 'Share this computer' });
+  const sw = share.getByRole('switch', { name: 'Others may use this device' });
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await sw.click();
   await expect(sw).toBeEnabled();
@@ -24,11 +24,11 @@ test('workers: share this computer, refuse its own address and stop sharing', as
   try {
     await share.getByRole('button', { name: 'Show a code' }).click(); // a code opens on the shared computer only
     const code = (await share.getByTestId('sharing-code').locator('b').innerText()).trim();
-    await page.getByRole('button', { name: 'Add worker' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Add worker' });
+    await page.getByRole('button', { name: 'Add device' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add device' });
     await dialog.getByLabel('Address').fill(address);
-    await dialog.getByLabel('Code shown on that computer').fill(code);
-    await expect(dialog.locator('#aw-result')).toContainText('this computer');
+    await dialog.getByLabel('Code shown on that device').fill(code);
+    await expect(dialog.locator('#aw-result')).toContainText('this device');
     await expect(dialog.getByRole('button', { name: 'Pair', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(share.getByTestId('sharing-code').locator('b')).toHaveText(code);

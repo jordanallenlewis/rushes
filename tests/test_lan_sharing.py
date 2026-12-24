@@ -16,7 +16,7 @@ pytest.importorskip("cryptography")
 pytest.importorskip("spake2")
 
 import rushes.worker as worker_mod  # noqa: E402
-from rushes import lan, workers  # noqa: E402
+from rushes import lan, mesh, workers  # noqa: E402
 from rushes.engines import remote as rm  # noqa: E402
 from rushes.engines.ports import EngineError  # noqa: E402
 from rushes.worker import Sharing, Worker, share_pairs  # noqa: E402
@@ -164,7 +164,7 @@ def test_closing_a_connection_never_drops_its_encryption(share, monkeypatch):
     with s.server._conns_lock:
         (conn,) = [k for k, v in s.server._conns.items() if v.pair]
     s.server.close_connections(entry["pair"])
-    assert conn._sslobj is not None
+    assert conn._sslobj is not None or conn.fileno() == -1  # or its own thread has seen the end and closed it whole
     assert c.recv(1) == b""  # the other side sees the end at once
     c.close()
     assert _soon(lambda: not s.server._conns)
@@ -287,12 +287,12 @@ def _run_in_thread(client: rm.Client) -> tuple[threading.Thread, list]:
     return t, out
 
 
-def test_removing_a_pair_or_switching_sharing_off_ends_its_work(share, monkeypatch):
+def test_removing_a_pair_or_switching_sharing_off_ends_its_work(share, tmp_path, monkeypatch):
     began, ended = _blocking_run(monkeypatch)
     monkeypatch.setattr(Sharing, "WATCH_S", 0.2)
     s = share()
     a = workers.pair(s.url, s.show_code(), name="a")
-    b = workers.pair(s.url.replace("127.0.0.1", "localhost"), s.show_code(), name="b")
+    b = workers.pair(s.url, s.show_code(), name="b", files=mesh.Files.at(tmp_path / "another-device"))
     ta, out_a = _run_in_thread(_client(s, a))
     tb, out_b = _run_in_thread(_client(s, b))
     assert began.acquire(timeout=10) and began.acquire(timeout=10)

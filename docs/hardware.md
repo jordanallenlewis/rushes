@@ -168,6 +168,12 @@ Skin and bokeh keep their processor paths. The app leaves out the separate PyTor
 depends on the card and the footage. On Windows the locked DirectML build would downgrade ONNX Runtime from
 1.32 to 1.24 and add a dependency on SymPy, so AMD and Intel cards keep processor inference.
 
+## Check what each computer can do
+
+Open **Hardware** and expand **Details** under a computer to check its tools and models.
+[Prepare a paired computer](how-to/two-computers.md#check-for-missing-parts) explains download choices,
+owner approval and the terminal commands.
+
 ## Another machine's GPU
 
 A box without a good GPU can send heavy engines (matting, depth, speech recognition) to a desktop's GPU on the same network: run
