@@ -38,6 +38,9 @@ export interface DeviceRow {
 }
 
 const trim = (n: number): string => n.toFixed(1).replace(/\.0$/, '');
+/** Bytes of footage copies, in the units `rushes worker copies` prints: "18.2 GB", "3.0 MB". */
+export const copySize = (n: number): string => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(1)} MB`);
+
 /** MiB as GB with one decimal: 4300 is "4.2". */
 export const gb = (mib: number): string => (mib / 1024).toFixed(1);
 

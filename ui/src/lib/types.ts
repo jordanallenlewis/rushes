@@ -177,7 +177,11 @@ export interface Sharing {
   /** The owner switched sharing off, so the pairing dialog does not suggest it. */
   declined?: boolean;
   firewall?: SharingFirewall;
+  /** The copies of footage paired devices sent here: bytes on this disk, and the most they may take now. */
+  copies?: { bytes: number; files: number; limit: number | null; about: string };
 }
+/** POST /api/sharing/copies/clear: `said` is what was freed and what was kept because it is in use, in words. */
+export interface SharingCleared extends Sharing { cleared: { freed: number; kept: number; locked: number; said: string }; }
 /** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
  * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
  * `permission`: Rushes' Windows rule exists. */
