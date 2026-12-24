@@ -2229,16 +2229,23 @@ SPEC: dict[str, dict[str, tuple]] = {
             "a camera move that is not the slow flow); a creator edit keeps it near 20. 0 = off.",
             {"minimum": 0},
         ),
+        "listen": (
+            B,
+            "master_speech, sound_in_place and master_speech_timing gates: hear the finished video again. The sound is "
+            "measured everywhere; the speech engine reads only the places that do not fit the plan (a cut through a "
+            "word, a voice without a word, a word that is gone, a caption with other words). A cut that can be moved is "
+            "moved. Without a speech engine or its model on this computer only the sound is measured.",
+            {},
+        ),
         "retranscribe": (
             B,
-            "master_speech gates: transcribe the finished master again and compare it with the plan (clipped or doubled "
-            "words at joins, kept false starts, captions, word times). Needs a speech engine; skipped with a note "
-            "without one.",
+            "With qa.listen's checks, read the whole finished master, not only the places that sound wrong, and check "
+            "that music and effects hide no word (words_audible). Needs a speech engine; skipped with a note without one.",
             {},
         ),
         "max_word_shift_frames": (
             F,
-            "master_speech_timing gate: the most frames a word may be heard from its planned time.",
+            "sound_in_place gate: the most frames the sound may run late or early against the picture.",
             {"minimum": 0},
         ),
         "reocr_step": (

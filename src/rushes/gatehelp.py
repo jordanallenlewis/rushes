@@ -328,20 +328,29 @@ GATE_HELP: dict[str, GateHelp] = {
         rerun_from="broll",
     ),
     "master_speech": GateHelp(
-        "A word is clipped, doubled or left in at a cut.",
+        "A word is cut off, gone, said twice or still heard although it was taken out.",
         "cut.min_gap",
-        "Transcribed again, the master misses or repeats a word at a join, or still has words the plan removed (a false start).",
-        "Read out/qa.json info.master_speech (one line per join) and the pictures in out/qa_joins/; widen the cut "
-        "there (edits.json, or a larger cut.min_gap), cut the false start, then re-run from cut.",
+        "Rushes listened to the finished video again: {speech_problem}",
+        "Open that moment in Review and move the edge of the cut, or leave the sentence out, then run again from cut. If "
+        "it happens at many cuts, raise cut.min_gap. Every place is in out/qa.json info.master_speech, with pictures of "
+        "both sides in out/qa_joins/.",
         rerun_from="cut",
     ),
     "master_speech_timing": GateHelp(
-        "Some words are heard away from where the plan put them.",
+        "A caption says something else than the voice.",
+        None,
+        "Rushes listened to the finished video again and heard other words than the caption shows (qa.json "
+        "info.master_speech.caption_mismatch lists each one).",
+        "Correct the caption in Review (edits.json captions).",
+        rerun_from="captions",
+    ),
+    "sound_in_place": GateHelp(
+        "The sound slips against the picture.",
         "qa.max_word_shift_frames",
-        "Transcribed again, the master has caption words the speech no longer matches, or words more than "
-        "qa.max_word_shift_frames from their planned time.",
-        "Read out/qa.json info.master_speech (caption_mismatch, shifted); re-run transcribe if the words were "
-        "misheard, or raise qa.max_word_shift_frames.",
+        "From one cut on, the sound no longer runs with the picture: {slip_problem}",
+        "Run again from audio. If it comes back, please report it with out/qa.json; qa.max_word_shift_frames is how far "
+        "the sound may be off.",
+        rerun_from="audio",
     ),
     "starts_soon": GateHelp(
         "Nothing happens at the start of the video.",

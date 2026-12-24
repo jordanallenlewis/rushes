@@ -656,7 +656,7 @@ _local(
     "card_reading_margin_s end_card_must_read end_card_over_speech max_subject_step tail_max_jump min_lead_s "
     "caption_min_contrast caption_legible_contrast contact_sheet warn_only expect_features min_crest max_limiter_share "
     "max_harshness max_lowmid max_boom max_pause_floor matte_stability matte_min_area overlay_margin overlay_min_variance "
-    "max_static_s retranscribe max_word_shift_frames reocr_step min_text_px overlay_min_edge_density min_vmaf "
+    "max_static_s listen retranscribe max_word_shift_frames reocr_step min_text_px overlay_min_edge_density min_vmaf "
     "min_align_coverage max_align_spread",
 )
 for _family, _keys in {

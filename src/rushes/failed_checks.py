@@ -33,6 +33,7 @@ _EDIT_TIMES = {
     "graphics_on_word": "graphics_on_word.early.0.t",
     "end_screen_captions": "end_screen_captions.hits.0.t",
     "words_audible": "words_audible.hidden.0.t",
+    "sound_in_place": "master_speech.slipped.0.t",
 }
 _MASTER_TIMES = {
     "no_os_chrome": "screen.chrome_time",
@@ -180,7 +181,7 @@ def failed_checks(
             value = min((x for x in (number("loudness.crest"), number("loudness.crest_med")) if x is not None), default=None)
             limit = number("qa.min_crest")
         elif gate in ("master_speech", "master_speech_timing"):
-            fields = ("joins", "kept_removed") if gate == "master_speech" else ("shifted", "caption_mismatch")
+            fields = ("found", "joins", "kept_removed") if gate == "master_speech" else ("shifted", "caption_mismatch")
             times = (number(f"master_speech.{field}.0.t") for field in fields)
             edit = min((t for t in times if t is not None), default=None)
         elif gate == "word_endings":
@@ -251,14 +252,16 @@ def failed_checks(
             sentence = f"{sentence.rstrip('.')} at {minutes}:{seconds:02d}."
         else:
             at = None
-        facts = {}
+        if said := heard_again(gate, info):
+            sentence = said[0]
+        facts = speech_facts(info)
         if gate == "first_choice":
-            facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+            facts |= {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
         elif gate == "pauses":
             limit = limit if (planned := number("pauses.over.0.limit_s")) is None else planned
-            facts = {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}
+            facts |= {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}
         elif gate in ("edit_no_repeats", "edit_no_doubles"):
-            facts = {"repeat_fix": _get(info, "disfluency.fix")}
+            facts |= {"repeat_fix": _get(info, "disfluency.fix")}
             off = _get(info, "disfluency.settings_off")  # never offer a setting that is on already
             key = key if off is None else next((k for k in off if k == key), next(iter(off), None))
         checks.append(
@@ -277,6 +280,28 @@ def failed_checks(
             }
         )
     return checks
+
+
+_HEARD_AGAIN = {"master_speech": "found", "master_speech_timing": "caption_mismatch", "sound_in_place": "slipped"}
+
+
+def heard_again(gate: str, info: dict) -> list[str]:
+    """What the check that listens to the finished video found, one plain sentence with its time per place."""
+    rows = _get(info, f"master_speech.{_HEARD_AGAIN[gate]}") if gate in _HEARD_AGAIN else None
+    return [r["line"] for r in rows or [] if r.get("line")]
+
+
+def speech_facts(info: dict) -> dict:
+    """The places for the texts of ``gatehelp``: the first three, then how many more."""
+
+    def text(gate: str, else_: str) -> str:
+        lines = heard_again(gate, info)
+        return " ".join(lines[:3]) + (f" And {len(lines) - 3} more." if len(lines) > 3 else "") or else_
+
+    return {
+        "speech_problem": text("master_speech", "a word at a cut is missing, said twice or was taken out and is still heard."),
+        "slip_problem": text("sound_in_place", "it was not measured."),
+    }
 
 
 def check_summary(checks: list[dict]) -> str:

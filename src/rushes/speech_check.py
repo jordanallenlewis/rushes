@@ -1,9 +1,11 @@
-"""What a viewer hears, against the plan (#561): the finished master transcribed again and lined up with the words the
-plan keeps, so a clipped or doubled word at a join, a false start the plan removed that is still heard, caption words
-that no longer match the speech and words that moved are found from the speech itself, not from the plan.
+"""What a viewer hears, against the plan (#561): the finished master heard again and compared with the words the plan
+keeps, so a clipped or doubled word at a join, a false start the plan removed that is still heard, caption words that no
+longer match the speech and sound that slipped are found from the sound itself, not from the plan.
 
-The comparison is pure: words in edit (output) time on both sides, lined up token by token (``difflib``). The qa
-family ``master_speech_family`` (``rushes.stages.qa``) runs the recogniser and writes the result.
+``listen_again`` does it with two witnesses (``rushes.listen``): the sound is measured everywhere and the recogniser
+reads the suspicious places only. ``compare`` is the recogniser alone, for a run without the recording's own sound; it
+is pure: words in edit (output) time on both sides, lined up token by token (``difflib``). The qa family
+``master_speech_family`` (``rushes.stages.qa``) turns both into gates.
 
 Invariants:
 - Both edges of one join share a line. Test: tests/test_master_speech.py::test_both_clipped_edges_share_one_line
@@ -16,10 +18,15 @@ from __future__ import annotations
 import difflib
 import itertools
 import math
+import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
+from . import listen
 from .timeline import from_dicts, words_in_pieces
 
 JOIN_WINDOW_S = 0.6  # a planned word this close to a join is "at" it (a clipped word sits right on the cut)
@@ -173,3 +180,160 @@ def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | N
     finally:
         wav.unlink(missing_ok=True)
     return [[float(w["t0"]) + start, float(w["t1"]) + start, str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]
+
+
+GAP_S = 1.0  # quiet between two stretches read together
+
+
+def pack(parts: list[tuple[np.ndarray, list[tuple[float, float]]]], rate: int = 16000) -> tuple[np.ndarray, list[list[tuple]]]:
+    """The stretches of each sound one after the other with ``GAP_S`` of quiet between them, and per sound its rows
+    ``(start in the pack, (a, b))``: a recogniser takes as long for two seconds as for thirty, so they are read at once."""
+    out, rows, at = [], [], 0
+    for x, spans in parts:
+        rows.append([])
+        for a, b in spans:
+            cut = x[int(a * rate) : int(b * rate)]
+            rows[-1].append((at / rate, (a, b)))
+            out += [cut, np.zeros(int(GAP_S * rate), np.float32)]
+            at += len(cut) + int(GAP_S * rate)
+    return (np.concatenate(out) if out else np.zeros(0, np.float32)), rows
+
+
+def unpack(rows: list[tuple], words: list[list]) -> list[tuple[tuple[float, float], list[list]]]:
+    """Each stretch with the words read in it, in the time of its own sound."""
+    return [
+        ((a, b), [[t0 - at + a, t1 - at + a, w] for t0, t1, w in words if at - 0.2 <= (t0 + t1) / 2 <= at + b - a + 0.5])
+        for at, (a, b) in rows
+    ]
+
+
+def reader(ctx, fetch: bool) -> tuple[str | None, str]:  # noqa: ANN001
+    """The recogniser that can read the master now, else None and why. ``fetch`` False: one that would have to download
+    its model first does not count, since the last check of a run is no time for that."""
+    eng = speech_engine(ctx)
+    if eng is None:
+        return None, 'no speech engine is installed (pip install "rushes[asr]" or whisper.cpp)'
+    if eng == "faster-whisper" and not fetch and not _model_here(ctx):
+        return None, "the speech model is not on this computer yet"
+    return eng, ""
+
+
+def _model_here(ctx) -> bool:  # noqa: ANN001
+    from .engines.asr import MODEL_REVISIONS  # noqa: PLC0415
+    from .stages.transcribe import _a_worker, faster_whisper_model  # noqa: PLC0415
+
+    model = faster_whisper_model(ctx)
+    if _a_worker() or Path(model).is_dir():
+        return True
+    try:
+        from faster_whisper.utils import _MODELS  # noqa: PLC0415
+        from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415
+    except ImportError:
+        return False
+    at = {"cache_dir": os.environ.get("RUSHES_MODELS"), "revision": MODEL_REVISIONS.get(model)}
+    return isinstance(try_to_load_from_cache(_MODELS.get(model, model), "model.bin", **at), str)
+
+
+def _read(ctx, eng: str, wav: Path, spans: list[tuple[float, float]]) -> list[tuple[tuple[float, float], list[list]]]:  # noqa: ANN001
+    """The words of each stretch of ``wav`` (seconds of it), in one quick reading."""
+    import soundfile as sf  # noqa: PLC0415
+    from scipy.signal import resample_poly  # noqa: PLC0415
+
+    from .stages import transcribe as T  # noqa: PLC0415
+
+    if not spans:
+        return []
+    rate = sf.info(str(wav)).samplerate
+    parts = []
+    for a, b in spans:
+        x, _ = sf.read(str(wav), start=max(0, round(a * rate)), frames=round((b - a) * rate), dtype="float32", always_2d=True)
+        parts.append((resample_poly(x.mean(axis=1), 16000, rate).astype(np.float32), [(0.0, b - a)]))
+    pcm, rows = pack(parts)
+    out = ctx.w("qa_speech16.wav")
+    sf.write(str(out), pcm, 16000, subtype="PCM_16")
+    try:
+        context = T.verbatim_prompt(ctx) or T.style_prompt(ctx)  # as the take was read
+        if eng == "whisper.cpp":
+            words = T.whisper_cpp(ctx, out, None, context=context, dtw=True, stem="qa_whisper")
+        else:
+            words = T.join_words(T.faster_whisper(ctx, out, None, context=context, quick=True))
+    finally:
+        out.unlink(missing_ok=True)
+    at = [(row[0][0], span) for row, span in zip(rows, spans, strict=True)]
+    return unpack(at, [[float(w["t0"]), float(w["t1"]), str(w["w"])] for w in words])
+
+
+def listen_again(
+    ctx,  # noqa: ANN001
+    master: Path,
+    edl: dict,
+    words: list[dict],
+    cues: list[dict],
+    *,
+    offset: float,
+    limit_s: float,
+    effects: list[tuple[float, float]] = (),
+    everything: bool = False,
+) -> dict[str, Any] | None:
+    """Hear the finished video again: ``{findings, repairs, slipped, places, read_s, seconds, state, heard?}``, times in
+    edit time. None without the recording's own sound (``work/voice.wav``). ``everything``: read the whole master
+    (``heard``), also where the sound gives no reason to."""
+    from .trims import envelope_file  # noqa: PLC0415
+    from .util import run  # noqa: PLC0415
+
+    voice = ctx.w("voice.wav")
+    if not voice.exists() or not master.exists() or not words:
+        return None
+    began = time.monotonic()
+    wav = ctx.w("qa_listen.wav")
+    head = ["-ss", f"{offset:.6f}"] if offset else []
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            master,
+            *head,
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-c:a",
+            "pcm_s16le",
+            wav,
+        ]
+    )
+    try:
+        by = {int(w.get("i", k)): w for k, w in enumerate(words)}
+        left_out = {int(i) for key in ("trimmed_words", "stray_words") for i in edl.get(key) or []}
+        planned = [
+            p | {"src0": float(by[p["i"]]["t0"]), "src1": float(by[p["i"]]["t1"]), "aligned": bool(by[p["i"]].get("aligned"))}
+            for p in planned_words(words, edl["pieces"], left_out)
+        ]
+        removed = removed_words(words, planned)
+        end = round(float(edl["pieces"][-1]["out1"]) / listen.HOP)
+        sound = listen.Sound(envelope_file(voice), envelope_file(wav)[:end], edl["pieces"])
+        found = listen.screen(sound, planned, cues, removed, effects)
+        out: dict[str, Any] = {"state": "clear", "findings": [], "repairs": [], "places": len(found), "read_s": 0.0}
+        out["slipped"] = listen.slipped(sound, limit_s)
+        eng, why = reader(ctx, fetch=everything) if found or everything else (None, "")
+        if eng:
+            spans = [(0.0, end * listen.HOP)] if everything else listen.windows(found, sound)
+            video = _read(ctx, eng, wav, spans)
+            again = listen.doubts(found, sound, planned, video)
+            # one reading each: heard together, a recogniser fills a gap in one with the words of the other
+            second = [_read(ctx, eng, path, part) for path, part in zip((voice, wav, voice), again, strict=True)]
+            out["findings"] = listen.judge(found, sound, planned, removed, video, *second)
+            out["repairs"] = listen.repairs(out["findings"], sound, planned, removed)
+            out |= {"state": "read", "engine": eng, "read_s": round(sum(b - a for part in (spans, *again) for a, b in part), 1)}
+            if everything:
+                out["heard"] = video[0][1]
+        elif why:
+            out |= {"state": "skipped", "why": why}
+        return out | {"seconds": round(time.monotonic() - began, 2), "planned": planned}
+    finally:
+        wav.unlink(missing_ok=True)

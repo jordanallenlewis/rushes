@@ -125,8 +125,9 @@ Every gate is a measurement against a number, so the same master always gets the
 | `edit_no_repeats` | Only when a word-level trim key is `remove`: no phrase of three or more words said twice in a row ("we need to, we need to"), and, with `cut.false_starts` / `cut.repeats` on, no false start or repeated phrase the cut's own rules find (`rushes.trims.leftovers`), with the transcript's sentences read as the cut read them. Judged on the words that are heard, not on the captions, so `captions.clean_repeats` never hides a repeat. One the cut found and refused (`work/trims.json` `action: keep` with `why` `tight`, `min_trim`, `min_piece`, or `unaligned` where the aligner ran) is a notice with the reason (`info.disfluency.kept`), not a failure: no setting or second run changes it. One the cut never listed, or lists as cut, fails. |
 | `edit_no_doubles` | Only when a word-level trim key is `remove`: no doubled word ("so so these are"). Judged on the words that are heard. A warning while `cut.repeats` keeps them, a notice when the cut had no clean place for them (as above), else a failure. |
 | `align_coverage` | Only when transcribe aligned the words (`work/transcribe.json` `timing: aligned`): at most `qa.max_align_spread` seconds of words placed in equal parts with no timing (`work/words.json` `placed: spread`; in a words.json from before `placed`, a run of three or more unaligned words of one length, end to end). A warning only when under `qa.min_align_coverage` of the words aligned (the rest keep the recogniser's times; word-level trims there stay in, `why: unaligned`). `info.alignment` holds `coverage`, `unaligned_s` and `spread_s`. |
-| `master_speech` | Only with `qa.retranscribe` on: the finished master is transcribed again (whisper.cpp or faster-whisper, never a sidecar) and lined up word by word with the words the plan keeps. Fails on a planned word right at a join that is not heard or is heard twice (a clipped first or last word) and on heard words the plan removed (a kept false start or retake). `info.master_speech.lines` has one short line per failing join; `out/qa_joins/` a picture of either side of each flagged join. Skipped with a note when no speech engine is installed. |
-| `master_speech_timing` | With `master_speech`, a warning: caption words the speech no longer matches (`caption_mismatch`) and words heard more than `qa.max_word_shift_frames` from their planned time (`shifted`). |
+| `master_speech` | The finished video is heard again ([how](#heard-again)). Fails on a word cut off at a cut, a word whose sound is gone, words said twice that the transcript has once, and words that were taken out but still sound. Each place is one plain line with its time (`info.master_speech.lines`, `found`) and gets a picture of both sides (`out/qa_joins/`). A cut that can be moved is moved and the video is checked once more; the notice then says what was done. With `qa.listen` on and a speech engine; without the recording's own voice track the recogniser is the only witness and the older comparison word by word applies (`qa.retranscribe`). |
+| `sound_in_place` | Measured from the sound alone, piece by piece: it runs at most `qa.max_word_shift_frames` late or early against the picture (`info.master_speech.slipped`). `audio_offset` compares only the start. |
+| `master_speech_timing` | With `master_speech`, a warning: a caption that says something else than the voice, or a voice whose words the transcript and so the captions do not have (`info.master_speech.caption_mismatch`). A name spelled differently is not reported. |
 | `words_audible` | A warning. Only with `qa.retranscribe` on, and music or effects in the mix: each word they hide is named, with its time and the sound over it (`info.words_audible.hidden`). A word missing from the master's transcript is read again on its own (1.5 s of sound on each side), in the master and in the finished voice without music and effects (`work/voice_bus.wav`); it counts as hidden only when the master still lacks it and the voice alone says it. At most 12 such places are read again; a notice says from when on the rest was not checked. |
 | `starts_soon` | A warning when nobody speaks and nothing moves within one second of the first frame (2 % of the picture changing within 0.2 s counts as moving). |
 | `graphics_on_word` | A warning when a rendered stat, quote, link or phrase card enters more than 0.5 s before its word: the number its title shows when that number is said within 5 s, else the phrase or sentence it is tied to. Titles, chapters, name labels and end cards belong to no word. A time set in `edits.json` is not judged. |
@@ -177,6 +178,52 @@ Every gate is a measurement against a number, so the same master always gets the
 | `subject_step` | Checks cuts within one known camera setup after correction. The limit is `qa.max_subject_step` (18 luma levels by default). With exposure off, violations warn. Under `auto`, a residual step at the correction cap also warns. An uncapped violation can still fail. `info.subject_step` gives the worst failing cut or, if none fails, the largest measured step. |
 | `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
 
+### Heard again
+
+A speech recogniser alone cries wolf: it skips words, invents words in a pause, guesses a missing word from its sentence
+and gives times that are off by half a second. So a fault needs two witnesses (`rushes.listen`).
+
+1. **The sound** (always, about half a second for a 30 s video). The levels of the recording along the cut list say how
+   the finished video must sound. Marked is a cut with a sounding voice on both sides, a voice without a planned word, a
+   word whose sound is gone, a caption with other words than the plan, and a piece whose sound runs late or early.
+2. **The recogniser** reads only the marked places, about 2 s to each side, all in one go. What it misses there it is
+   asked about again: the same word in the uncut recording (it must understand it there), and a lost word or a voice
+   without a word on its own, without the neighbours it could guess from.
+
+Only what both agree on is reported. A clean edit has no marked place, so no speech model is loaded at all. The model is the
+one of `transcribe.engine` and `transcribe.model`; when it is not on this computer yet, it is not downloaded for this
+check and only the sound is measured (`info.master_speech.state`: `clear`, `read` or `skipped`).
+
+**Repair.** A cut through a word moves to the end (or start) of the voice, at most 0.6 s and never over a word that was taken
+out; there it goes to the quietest moment between the two. Words said twice or left in are taken out. The cut's own rules
+must accept the change, nothing that must not play comes back, and the video is made and checked once more
+(`work/edl.json` `moved_cuts`). With `review.signoff` nothing is changed; the check names the place. A lost word, sound
+out of place and captions are only reported.
+
+Measured on the public sample and three public-domain NASA interviews (52 to 100 s each, small.en on a CPU), each cut by
+Rushes and then broken on purpose, 16 times per kind. "Repair" counts the found ones for which a new cut was worked out:
+
+| Broken on purpose | Made | Found | Missed | Repair |
+|---|---|---|---|---|
+| 35 to 65 % of a word cut off at its end | 16 | 13 | 3 | 13 |
+| 35 to 65 % of a word cut off at its start | 16 | 12 | 4 | 12 |
+| A sentence in the recording twice, in the transcript once | 16 | 16 | 0 | 16 |
+| One to four removed words left in | 16 | 16 | 0 | 15 |
+| A word made silent | 16 | 13 | 3 | reported only |
+| Two words of a caption replaced | 16 | 15 | 1 | reported only |
+| Sound 150 or 300 ms late or early from a cut on | 16 | 16 | 0 | reported only |
+
+False alarms: none in 25 unbroken edits (105 pieces, 18 minutes), and none away from the fault in the broken ones. Two
+places reported in unbroken edits were real: a cut 27 ms inside "that's" (then repaired), and "look back at our planet"
+transcribed as "It's a planet". Missed words are mostly ones the recogniser still understands, so it does not agree.
+
+With a transcript whose words are not aligned on the sound (`transcribe.align`, or a subtitle file), a sentence said twice
+is not found (0 of 4) and 20 of 28 faults were. A word of up to three letters is never called cut off: recognisers drop
+"and" and "the" at random.
+
+Time added: 0.2 to 0.5 s when nothing is marked (0.7 s of measuring for an hour of video), 3 to 5 s when places are read,
+up to 18 s when words have to be read again on their own. No GPU needed.
+
 How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
 fail a run (they never do today):
 
@@ -224,8 +271,9 @@ Alternatives:
 | `qa.min_align_coverage` | `0.9` | Share of words that must align on the audio, else `align_coverage` warns. |
 | `qa.max_align_spread` | `1.0` | Seconds of words spread evenly (no timing) above which `align_coverage` fails. |
 | `qa.max_static_s` | `0.0` | Longest stretch (s) with no picture event before `static_stretch` fails; 0 = off. A creator edit keeps it near 20. |
-| `qa.retranscribe` | `false` | Transcribe the finished master again and compare it with the plan (`master_speech`, `master_speech_timing`, `words_audible`). Costs one recogniser pass over the master. |
-| `qa.max_word_shift_frames` | `6.0` | Most frames a word may be heard from its planned time before `master_speech_timing` warns. |
+| `qa.listen` | `true` | Hear the finished video again where the sound does not fit the plan (`master_speech`, `master_speech_timing`, `sound_in_place`). |
+| `qa.retranscribe` | `false` | Read the whole finished video, not only those places, and check that music and effects hide no word (`words_audible`). Costs one recogniser pass over the master. |
+| `qa.max_word_shift_frames` | `3.0` | Most frames the sound may run late or early against the picture before `sound_in_place` fails. |
 | `lint.banned` | `[]` | Regexes that must never appear in public text. |
 | `lint.soft` | marketing-words regex | Regexes reported but not failed. |
 

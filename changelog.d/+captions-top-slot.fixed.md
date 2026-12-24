@@ -1,0 +1,1 @@
+Captions raised over a clip with its own text no longer land on other text in that clip: when there is no clear room low in the picture they go to the top, and stay at the bottom only when nothing is clear.
