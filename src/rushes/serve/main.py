@@ -10,6 +10,8 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
+import shutil
 import socket
 import sys
 import threading
@@ -124,6 +126,19 @@ def stop_at_eof(fd: int, stop: Callable[[], None]) -> threading.Thread:
     return t
 
 
+def runner(command: str | None) -> list[str] | None:
+    """``--runner`` as an argument list (never a shell), its program found now rather than at the first edit."""
+    if command is None:
+        return None
+    try:
+        words = shlex.split(command)
+    except ValueError as e:
+        raise RushesError("usage", f"--runner {command!r}: {e}", fix="quote it as on a command line") from None
+    if not words or shutil.which(words[0]) is None:
+        raise RushesError("usage", f"--runner: there is no program {words[0] if words else ''!r}", fix="give its full path")
+    return words
+
+
 def serve(args) -> int:  # noqa: ANN001
     host = check_bind(args.host)  # standard library only: a refused address is refused even without the extra
     supervised = args.supervised is not None
@@ -133,7 +148,9 @@ def serve(args) -> int:  # noqa: ANN001
     import uvicorn  # noqa: PLC0415
 
     from .app import Config, build_app  # noqa: PLC0415
+    from .runs import Runs  # noqa: PLC0415
 
+    run_with = runner(args.runner)
     root = Path(args.root).resolve()
     if not root.is_dir():
         raise RushesError("usage", f"--root {root} is not a folder", fix="pass the folder that holds your take folders")
@@ -164,6 +181,9 @@ def serve(args) -> int:  # noqa: ANN001
         profile_paths=tuple(str(Path(p).resolve()) for p in args.profile_path),
         share_again=True,
     )
+    if run_with:
+        cfg.runs = Runs(Path(os.path.realpath(root)))
+        cfg.runs.prefix = run_with
     app = build_app(cfg)
     if supervised:
         from . import warm  # noqa: PLC0415

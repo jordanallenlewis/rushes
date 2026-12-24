@@ -21,6 +21,7 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 | `--open` | off | open the default browser on the URL with the token |
 | `--ui DIR` | packaged UI | the built web UI (`index.html` and its assets). Without one, `/` is a placeholder page |
 | `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched |
+| `--runner COMMAND` | - | what an edit starts instead of `rushes`, with the same arguments (`run <take> --profile ... --json --events fd:N`), for example to queue it on another computer. It writes the events to that descriptor and the answer to standard output, as `rushes run` does. An argument list, never a shell; only this command line sets it, no request can |
 | `--supervised API` | off | for a program that runs the server, such as the [desktop app](#under-the-desktop-app) |
 | `--json` | off | errors as a v1 envelope |
 
