@@ -1,6 +1,7 @@
 <script lang="ts">
   import { noticeLine } from '../lib/conversation';
   import { fmtTime, type RunView } from '../lib/runModel';
+  import { stepName } from '../lib/stepNames';
   import Icon from './Icon.svelte';
   let { notice, show }: { notice: RunView['notices'][number]; show: (at: number) => void } = $props();
 </script>
@@ -15,7 +16,7 @@
     {/if}
     <details class="more">
       <summary>Details <Icon name="chevron-down" size={12} /></summary>
-      <p>{notice.stage} · {notice.message}</p>
+      <p>{stepName(notice.stage)} · {notice.message}</p>
       {#if notice.fix}<code class="mono">{notice.fix}</code>{/if}
     </details>
   </div>

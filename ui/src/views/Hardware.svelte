@@ -10,6 +10,7 @@
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, NewSharingPair, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import Readiness from '../components/Readiness.svelte';
+  import { stepName } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
@@ -406,7 +407,7 @@
           {#if jobs.length}
             <ol class="jobs">
               {#each jobs as j, i (i)}
-                <li><span class="what">{j.what}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
+                <li><span class="what">{stepName(j.what)}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
               {/each}
             </ol>
           {:else}<p class="note">No recent jobs recorded for this device.</p>{/if}

@@ -48,7 +48,7 @@ describe('SCHED lanes in the run model', () => {
     expect(rows[0].done).toBe(1);
     expect(rows[2].running.map((s) => s.name)).toEqual(['matte']);
     expect(rows[2].queued.map((s) => s.name)).toEqual(['bokeh']);
-    expect(waitText('bokeh', r)).toBe('for bokeh');
+    expect(waitText('bokeh', r)).toBe('for the blur');
     expect(waitText('worker-5080 busy', r)).toBe('worker-5080 busy');
     expect(lanes(reduceAll([runStart(['matte'])]))).toEqual([]);
   });

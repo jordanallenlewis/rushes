@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
@@ -59,3 +59,14 @@ describe('profile presentation', () => {
   });
 });
 describe('new-project routes', () => { it('round trips', () => { expect(parseHash('#/new/my%20video')).toMatchObject({ view: 'new', take: 'my video' }); expect(hashFor({ view: 'new', take: 'my video' })).toBe('#/new/my%20video'); }); });
+describe('profiles in groups', () => {
+  it('lists every profile once: your own first, then what most people film', () => {
+    const rows = ['vlog', 'zebra', 'screen-lesson', 'talk-to-camera', 'talking-head', 'my-show'].map((name) => ({ name }));
+    expect(groupProfiles(rows).map((g) => [g.name, g.items.map((r) => r.name)])).toEqual([
+      ['Yours', ['my-show', 'zebra']],
+      ['Someone talking', ['talking-head', 'talk-to-camera']],
+      ['A screen or a product', ['screen-lesson']],
+      ['Out and about, at work or in a game', ['vlog']],
+    ]);
+  });
+});
