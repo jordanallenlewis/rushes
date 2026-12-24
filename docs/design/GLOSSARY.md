@@ -175,6 +175,22 @@ _Avoid_: AI decision, suggestion, completion
 **Validator**:
 Code that accepts or rejects a **Proposal** and says why.
 
+### Step names on screen
+
+What the studio calls the heavy **Stages** where it lists what runs on which **Device** ("Where steps run"). Commands,
+profiles and logs keep the **Stage** name.
+
+| On screen | Stage | What it does |
+|---|---|---|
+| Transcript | `transcribe` | writes down every spoken word with its time |
+| Person cut-out | `matte` | separates the person from the background |
+| Skin | `skin` | evens the skin |
+| Blur | `bokeh` | blurs the background |
+| Render | `render` | makes the finished video |
+| Thumbnails | `thumbnails` | makes the still images |
+
+_Avoid_ on screen: speech-to-text, matting, bokeh
+
 ## Words and the edit
 
 **Transcript**:

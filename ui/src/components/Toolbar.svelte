@@ -58,7 +58,13 @@
   }
   @media (max-width: 600px) {
     .toolbar { padding: max(var(--s-2), env(safe-area-inset-top)) max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
-    .side-toggle, .centre, .crumb a.c, .crumb > :global(svg) { display: none; }
+    /* where you are takes the lines it needs, and larger text sends the buttons under it */
+    .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-4); }
+    .lead { flex: 1 1 0; min-width: min(100%, min-content); }
+    .crumb { min-width: min-content; }
+    .c.here { min-width: min-content; white-space: normal; }
+    .trail { margin-left: auto; }
+    .side-toggle, .centre, .crumb .c:not(.here), .crumb > :global(svg) { display: none; }
     .nav-open { display: inline-flex; }
     :global(html[data-titlebar='overlay'][data-os='mac']:not([data-fullscreen])) .toolbar { padding-left: 84px; }
   }

@@ -1,27 +1,36 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { doctorLine, doctorRows, type DoctorRow } from '../lib/doctor';
   import Icon from './Icon.svelte';
 
   // The first run's look at this computer (#44): `rushes doctor`, one row per thing it checks, and for each failure
   // the fix it gives. Before the check, while it runs and when it cannot run, the panel says so and offers the button.
+  // `auto`: it looks by itself once this turns true (the first run), and `blocking` and `line` tell the page around it
+  // what stops a run and the result in one line, so that this list can be folded away without hiding either.
+  let { auto = false, blocking = $bindable([]), line = $bindable(''), again = 'Check again' }: { auto?: boolean; again?: string; blocking?: DoctorRow[]; line?: string } = $props();
   let phase = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
   let rows = $state<DoctorRow[]>([]);
   let notes = $state<string[]>([]);
   let problem = $state('');
 
-  async function check() {
+  export async function check() {
     phase = 'loading';
+    line = 'Checking…';
     try {
       const a = await app.client.doctor();
       rows = doctorRows(a);
       notes = a.warnings;
       phase = 'ready';
+      blocking = rows.filter((r) => r.needed && !r.ok);
+      line = doctorLine(rows);
     } catch (e) {
       problem = e instanceof Error ? e.message : String(e);
       phase = 'error';
+      line = 'The check did not run';
     }
   }
+  $effect(() => { if (auto && untrack(() => phase) === 'idle') void check(); });
 </script>
 
 <section class="doctor" aria-label="This computer">
@@ -44,7 +53,7 @@
       {/each}
     </ul>
     {#if notes.length}<details><summary>Notes from the check ({notes.length})</summary><ul class="notes">{#each notes as n, i (i)}<li>{n}</li>{/each}</ul></details>{/if}
-    <button class="btn sm" onclick={check}>Check again</button>
+    <button class="btn sm" onclick={check}>{again}</button>
   {/if}
 </section>
 

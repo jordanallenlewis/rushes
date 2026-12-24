@@ -20,11 +20,13 @@
 </ul>
 
 <style>
-  .src { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .src { container-type: inline-size; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
   .compact li { font-size: var(--fs-sm); gap: 6px; }
   .role { flex: none; font-size: var(--fs-sm); font-weight: 600; padding: 1px 7px; border-radius: var(--r-xs); color: var(--c-muted); background: var(--c-raised); }
   .role.cam, .role.screen, .role.program, .role.audio { color: var(--c-muted); background: var(--c-raised); }
   .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text); }
+  /* large text: the name goes on as many lines as it needs */
+  @container (max-width: 16em) { li { flex-wrap: wrap; } .file { flex: 1 0 100%; overflow-wrap: anywhere; white-space: normal; } }
   .meta { flex: none; color: var(--c-faint); }
 </style>

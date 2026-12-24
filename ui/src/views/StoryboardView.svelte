@@ -429,7 +429,7 @@
     .point { font-size: var(--fs-md); line-height: var(--lh-md); }
     .facts .btn { margin: calc(-1 * var(--s-4)) 0; }
     .side-top:empty { display: none; }
-    .title { min-height: 0 !important; margin: 0; padding: 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
+    .title { min-height: var(--h-touch); margin: 0; padding: var(--s-3) 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
     .fit { gap: var(--s-6); }
     /* the picture stays in view while a part below it is changed */
     .watch { position: sticky; z-index: 5; top: 0; gap: var(--s-2); margin: 0 calc(-1 * var(--s-6)); padding: 0 0 var(--s-3); background: var(--c-bg); }
