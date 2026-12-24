@@ -2,6 +2,7 @@
 //! what it looks like.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::time::Duration;
 
 use crate::runs::Run;
@@ -56,11 +57,43 @@ pub struct Work {
     pub runs: usize,
     /// Jobs that other computers sent here.
     pub jobs: usize,
+    pub storyboards: usize,
+    /// Footage on its way into a project.
+    pub uploads: usize,
+    /// Feedback being applied, or an answer to it.
+    pub feedback: usize,
+    pub downloads: usize,
+    /// Anything else the engine is busy with, also what a newer one has a name for.
+    pub other: usize,
 }
 
 impl Work {
     pub fn is_none(self) -> bool {
         self == Work::default()
+    }
+
+    /// The engine's own answer (`/api/going`), which covers everything it does. `None` when it is not one.
+    pub fn parse(body: &str) -> Option<Work> {
+        let answer: Value = serde_json::from_str(body).ok()?;
+        let data = answer.get("data")?;
+        let busy = data.get("busy")?.as_bool()?;
+        let mut work = Work::default();
+        for one in data.get("work")?.as_array()? {
+            let count = usize::try_from(one.get("count")?.as_u64()?).ok()?;
+            *match one.get("kind")?.as_str()? {
+                "edit" => &mut work.runs,
+                "device" => &mut work.jobs,
+                "storyboard" => &mut work.storyboards,
+                "upload" => &mut work.uploads,
+                "feedback" => &mut work.feedback,
+                "download" => &mut work.downloads,
+                _ => &mut work.other,
+            } += count;
+        }
+        if busy && work.is_none() {
+            work.other = 1;
+        }
+        Some(work)
     }
 
     /// What is going on, as the start of a question. `None` when nothing is.
@@ -72,10 +105,22 @@ impl Work {
         };
         let jobs =
             (self.jobs > 0).then(|| "Another computer is using this one for its edit.".to_string());
-        match (runs, jobs) {
-            (Some(runs), Some(jobs)) => Some(format!("{runs} {jobs}")),
-            (runs, jobs) => runs.or(jobs),
+        let is = |count: usize, says: &str| (count > 0).then(|| says.to_string());
+        let mut all: Vec<String> = [
+            runs,
+            is(self.storyboards, "A storyboard is being made."),
+            is(self.uploads, "Footage is being added to a project."),
+            is(self.feedback, "Your feedback is being applied."),
+            is(self.downloads, "A download is going."),
+            jobs,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if all.is_empty() {
+            all.extend(is(self.other, "Rushes is working on something."));
         }
+        (!all.is_empty()).then(|| all.join(" "))
     }
 }
 
@@ -199,9 +244,17 @@ pub fn tile(mark: &[u8], size: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const EDIT: Work = Work { runs: 1, jobs: 0 };
-    const HELP: Work = Work { runs: 0, jobs: 1 };
-    const NONE: Work = Work { runs: 0, jobs: 0 };
+    const NONE: Work = Work {
+        runs: 0,
+        jobs: 0,
+        storyboards: 0,
+        uploads: 0,
+        feedback: 0,
+        downloads: 0,
+        other: 0,
+    };
+    const EDIT: Work = Work { runs: 1, ..NONE };
+    const HELP: Work = Work { jobs: 1, ..NONE };
 
     fn now(setting: OnClose, work: Work) -> Now {
         Now {
@@ -304,9 +357,51 @@ mod tests {
         assert_eq!(NONE.going(), None);
         assert_eq!(EDIT.going().unwrap(), "An edit is still going.");
         assert_eq!(
-            Work { runs: 2, jobs: 3 }.going().unwrap(),
+            Work {
+                runs: 2,
+                jobs: 3,
+                ..NONE
+            }
+            .going()
+            .unwrap(),
             "2 edits are still going. Another computer is using this one for its edit."
         );
+    }
+
+    #[test]
+    fn every_kind_of_work_the_engine_names_is_busy() {
+        let of = |data: &str| Work::parse(&format!(r#"{{"ok": true, "data": {data}}}"#));
+        let one = |kind: &str| {
+            of(&format!(
+                r#"{{"busy": true, "closed": false, "work": [{{"kind": "{kind}", "count": 1}}]}}"#
+            ))
+            .unwrap()
+        };
+        let kinds = [
+            ("edit", "An edit"),
+            ("storyboard", "storyboard"),
+            ("upload", "Footage"),
+            ("feedback", "feedback"),
+            ("download", "download"),
+            ("device", "Another computer"),
+            ("other", "working"),
+            ("something newer", "working"),
+        ];
+        for (kind, says) in kinds {
+            assert!(!one(kind).is_none(), "{kind}");
+            assert!(one(kind).going().unwrap().contains(says), "{kind}");
+        }
+        assert_eq!(of(r#"{"busy": false, "work": []}"#), Some(NONE));
+        assert!(!of(r#"{"busy": true, "work": []}"#).unwrap().is_none());
+        for bad in [
+            "{}",
+            r#"{"busy": false}"#,
+            r#"{"busy": 0, "work": []}"#,
+            "[]",
+        ] {
+            assert_eq!(of(bad), None, "{bad}"); // not an answer, so not idle
+        }
+        assert_eq!(Work::parse("Not Found"), None);
     }
 
     #[test]

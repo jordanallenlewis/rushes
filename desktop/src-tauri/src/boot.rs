@@ -916,7 +916,12 @@ fn watch(app: &AppHandle, this_launch: u64) {
             continue;
         };
         let notices = watcher.update(&all);
-        lock(&shared.going).runs = all;
+        let work = shared.asked_work(&ready, Duration::from_secs(5));
+        {
+            let mut going = lock(&shared.going);
+            going.runs = all;
+            going.work = work.unwrap_or_default();
+        }
         if window::is_hidden(app) {
             for notice in notices {
                 notify(app, &notice.title, &notice.body);

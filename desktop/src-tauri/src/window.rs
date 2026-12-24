@@ -44,12 +44,11 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
                 boot::retry_graphics(&goes);
                 return false;
             }
-            if is_studio(&goes, url) && url.path() == "/desktop/check-updates" {
-                crate::update::by_hand(&goes);
-                return false;
-            }
             if is_studio(&goes, url) && url.path().starts_with(updates::ASKS) {
                 crate::update::asked(&goes, url);
+                return false;
+            }
+            if crate::update::is_own(&goes, url) {
                 return false;
             }
             let stays = is_start_page(url) || is_studio(&goes, url);
@@ -146,6 +145,12 @@ pub fn follow_studio_theme(app: &AppHandle, ready: &Ready) {
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
+    // the page's questions to the app carry a key, and the engine may have just stopped or changed its port
+    if crate::update::is_own(app, url) {
+        return app
+            .state::<Shared>()
+            .log("an address meant for the app itself was not opened in the browser");
+    }
     if matches!(url.scheme(), "https" | "http" | "mailto") {
         let _ = app.opener().open_url(url.as_str(), None::<&str>);
     }
@@ -454,7 +459,7 @@ pub fn close(app: &AppHandle) {
         let now = Now {
             setting: lock(&shared.state).on_close,
             // as the engine said a moment ago: a busy one must not hold up a click. `quit_now` asks it again
-            work: lock(&shared.going).work(),
+            work: lock(&shared.going).work,
             icon: tray::is_shown(&app),
             mac: cfg!(target_os = "macos"),
             engine: boot::phase(&shared) != Phase::NeedsYou,

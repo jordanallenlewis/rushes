@@ -29,18 +29,11 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Debug, Default)]
 pub struct Going {
     pub runs: Vec<runs::Run>,
+    /// Everything that stopping it would end.
+    pub work: Work,
     pub sharing: runs::Shared,
     /// The engine knows sharing.
     pub can_share: bool,
-}
-
-impl Going {
-    pub fn work(&self) -> Work {
-        Work {
-            runs: self.runs.iter().filter(|r| r.is_live()).count(),
-            jobs: self.sharing.jobs,
-        }
-    }
 }
 
 pub struct Shared {
@@ -212,37 +205,70 @@ impl Shared {
             .and_then(|answer| runs::sharing(&answer.body))
     }
 
+    /// What the engine says that stopping it would end: one answer for everything it does (`rushes.serve.going`). `None`
+    /// when it does not say, so it may be busy.
+    pub fn asked_work(&self, ready: &Ready, timeout: Duration) -> Option<Work> {
+        let answer = http::get(ready, "/api/going", timeout).ok()?;
+        if answer.status != 404 {
+            return (answer.status == 200)
+                .then(|| Work::parse(&answer.body))
+                .flatten();
+        }
+        // an engine from before it, which the app may have gone back to
+        let runs = http::get(ready, "/api/runs", timeout)
+            .ok()
+            .and_then(|a| runs::parse(&a.body))?;
+        let sharing = http::get(ready, "/api/sharing", timeout).ok()?;
+        let jobs = if sharing.status == 404 {
+            0
+        } else {
+            runs::sharing(&sharing.body)?.jobs
+        };
+        Some(Work {
+            runs: runs.iter().filter(|r| r.is_live()).count(),
+            jobs,
+            ..Work::default()
+        })
+    }
+
     /// What stopping the engine would end now. Nothing without an engine, or when it does not answer.
     pub fn work(&self) -> Work {
-        let Some(ready) = self.ready() else {
-            return Work::default();
-        };
-        let runs = http::get(&ready, "/api/runs", Duration::from_secs(2))
-            .ok()
-            .and_then(|answer| runs::parse(&answer.body))
-            .unwrap_or_default();
-        Going {
-            runs,
-            sharing: self.sharing(&ready).unwrap_or_default(),
-            can_share: true,
-        }
-        .work()
+        self.ready()
+            .and_then(|ready| self.asked_work(&ready, Duration::from_secs(2)))
+            .unwrap_or_default()
     }
 
     /// Nothing would be lost by stopping the engine now, for sure: an engine that does not answer may be busy.
     pub fn is_idle(&self) -> bool {
+        self.ready().is_none_or(|ready| {
+            self.asked_work(&ready, Duration::from_secs(5))
+                .is_some_and(Work::is_none)
+        })
+    }
+
+    /// Let the engine take no new work, and then look whether it does anything: true means that nothing goes on and
+    /// nothing can begin, so it may be stopped. Otherwise it takes work again. It also does by itself after a minute.
+    pub fn close_to_work(&self) -> bool {
         let Some(ready) = self.ready() else {
             return true;
         };
-        let answered = |path: &str| http::get(&ready, path, Duration::from_secs(5)).ok();
-        let runs = answered("/api/runs").and_then(|a| runs::parse(&a.body));
-        let sharing = answered("/api/sharing");
-        let jobs = match &sharing {
-            Some(a) if a.status == 404 => Some(0), // an engine from before sharing
-            Some(a) => runs::sharing(&a.body).map(|s| s.jobs),
-            None => None,
+        let idle = match self.set_closed(&ready, true) {
+            Ok(answer) if answer.status == 200 => {
+                Work::parse(&answer.body).is_some_and(Work::is_none)
+            }
+            // an engine from before it cannot be closed
+            Ok(answer) if matches!(answer.status, 404 | 405) => return self.is_idle(),
+            _ => false,
         };
-        runs.is_some_and(|all| !all.iter().any(runs::Run::is_live)) && jobs == Some(0)
+        if !idle {
+            let _ = self.set_closed(&ready, false);
+        }
+        idle
+    }
+
+    fn set_closed(&self, ready: &Ready, closed: bool) -> io::Result<http::Answer> {
+        let body = format!("{{\"closed\": {closed}}}");
+        http::post(ready, "/api/going", &body, Duration::from_secs(5))
     }
 
     /// Stop the engine, which cancels its runs.

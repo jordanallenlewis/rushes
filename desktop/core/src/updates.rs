@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::net::IpAddr;
+
+use crate::links::decode;
 
 /// Where releases are. `releases/latest` never names a pre-release.
 pub const RELEASES: &str = "https://github.com/jordanallenlewis/rushes/releases";
@@ -146,6 +149,43 @@ pub fn ask(path: &str, query: Option<&str>, key: &str) -> Option<Ask> {
         "auto-off" => Ask::Automatic(false),
         _ => return None,
     })
+}
+
+/// Whether an address is one of the app's own (`/desktop/...` on this computer, whatever the port) or holds the page's key.
+/// The window answers these; they are never loaded and never opened in a browser.
+pub fn is_own(host: Option<&str>, path: &str, whole: &str, key: &str) -> bool {
+    if !key.is_empty() && whole.contains(key) {
+        return true;
+    }
+    let host = host.unwrap_or("").trim_matches(['[', ']']);
+    let here = host.eq_ignore_ascii_case("localhost")
+        || host.ends_with(".localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
+    let path = decode(path).unwrap_or_default();
+    let first = path.split(['/', '\\']).find(|part| !part.is_empty());
+    here && first.is_some_and(|part| part.eq_ignore_ascii_case("desktop"))
+}
+
+/// What the release list says right before an update that was found earlier is installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Still {
+    /// The same version with the same signature.
+    There,
+    /// There is another one by now.
+    Other,
+    /// It was called back.
+    Gone,
+}
+
+/// `now` is what is offered now: the version and its signature.
+pub fn still(found: (&str, &str), now: Option<(&str, &str)>) -> Still {
+    match now {
+        None => Still::Gone,
+        Some(now) if now == found => Still::There,
+        Some(_) => Still::Other,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -367,6 +407,50 @@ mod tests {
         }
         assert_eq!(ask("/desktop/updates/install", Some("key="), ""), None);
         assert!(new_key().len() == 32 && new_key() != new_key());
+    }
+
+    #[test]
+    fn an_address_of_the_app_never_goes_to_a_browser() {
+        let own = |host: &str, path: &str| is_own(Some(host), path, "", "k3y");
+        for host in [
+            "127.0.0.1",
+            "127.8.8.8",
+            "localhost",
+            "LocalHost",
+            "[::1]",
+            "0.0.0.0",
+            "a.localhost",
+        ] {
+            assert!(own(host, "/desktop/updates/install"), "{host}");
+        }
+        for path in [
+            "/desktop/",
+            "//desktop/updates/hello",
+            "/%64esktop/updates/hello",
+            "/Desktop/x",
+        ] {
+            assert!(own("127.0.0.1", path), "{path}");
+        }
+        assert!(!own("example.org", "/desktop/updates/install"));
+        assert!(!own("127.0.0.1", "/media/desktop/a"));
+        assert!(!own("127.0.0.1", "/desktops"));
+        assert!(!is_own(None, "/desktop/", "mailto:a", ""));
+        // and the key goes nowhere, whatever the address is
+        assert!(is_own(
+            Some("example.org"),
+            "/x",
+            "https://example.org/x?key=k3y",
+            "k3y"
+        ));
+    }
+
+    #[test]
+    fn a_release_that_was_called_back_is_not_installed() {
+        let found = ("0.5.0", "sig");
+        assert_eq!(still(found, Some(found)), Still::There);
+        assert_eq!(still(found, None), Still::Gone);
+        assert_eq!(still(found, Some(("0.5.0", "other"))), Still::Other);
+        assert_eq!(still(found, Some(("0.5.1", "sig"))), Still::Other);
     }
 
     #[test]

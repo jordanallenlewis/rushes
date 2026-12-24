@@ -10,7 +10,7 @@
 //! app answers by calling one function of the page with data. Without such a page (the start page, an older engine) the
 //! app asks in a dialog of its own.
 
-use rushes_desktop_core::updates::{self, Ask, Asked, Later, Phase, Told};
+use rushes_desktop_core::updates::{self, Ask, Asked, Later, Phase, Still, Told};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -114,6 +114,12 @@ fn page_shows_updates(app: &AppHandle) -> bool {
         && shared.port.load(Ordering::SeqCst) != 0
 }
 
+/// An address only the window answers, or one that holds the page's key (updates::is_own).
+pub fn is_own(app: &AppHandle, url: &Url) -> bool {
+    let key = &app.state::<Updates>().key;
+    updates::is_own(url.host_str(), url.path(), url.as_str(), key)
+}
+
 /// The page went to an address below updates::ASKS. Called on the main thread.
 pub fn asked(app: &AppHandle, url: &Url) {
     let Some(ask) = updates::ask(url.path(), url.query(), &app.state::<Updates>().key) else {
@@ -208,6 +214,7 @@ fn look(app: &AppHandle, asked: Asked) -> bool {
             t.phase = Phase::Newest;
             t.next = None;
             t.summary = None;
+            t.why = None;
         });
         return false;
     };
@@ -286,10 +293,26 @@ fn install_when_idle(app: &AppHandle) {
     {
         let _one = lock(&updates.working);
         let known = lock(&updates.found).is_some(); // not in the next line: `look` takes the same lock
-        let there = known || look(app, Asked::User);
+        let mut there = known || look(app, Asked::User);
         tell(app, |t| t.asked = true);
-        if there && fetch(app) && wait_until_idle(app) {
-            install_found(app);
+        while there && fetch(app) && wait_until_idle(app) {
+            match still_offered(app) {
+                Still::Gone => break,
+                Still::Other => {
+                    there = look(app, Asked::User);
+                    continue;
+                }
+                Still::There => {}
+            }
+            if updates.stop.load(Ordering::SeqCst) {
+                continue; // `wait_until_idle` says so and ends this
+            }
+            // from here on the engine takes nothing new. Something that began a moment ago is waited for
+            if app.state::<Shared>().close_to_work() {
+                install_found(app);
+                break;
+            }
+            thread::sleep(Duration::from_secs(2));
         }
     }
     updates.installing.store(false, Ordering::SeqCst);
@@ -345,6 +368,55 @@ fn wait_until_idle(app: &AppHandle) -> bool {
     }
 }
 
+/// Look at the release list once more, right before what was found is installed: it may have waited for hours, and a
+/// release can be called back. Without an answer nothing is installed.
+fn still_offered(app: &AppHandle) -> Still {
+    let updates = app.state::<Updates>();
+    let Some((version, signature)) = lock(&updates.found)
+        .as_ref()
+        .map(|f| (f.update.version.clone(), f.update.signature.clone()))
+    else {
+        return Still::Gone;
+    };
+    match recheck(app, &version, &signature) {
+        Err(why) => {
+            failed(app, "install", &why);
+            Still::Gone
+        }
+        Ok(Still::Gone) => {
+            app.state::<Shared>()
+                .log(&format!("version {version} was called back"));
+            *lock(&updates.found) = None;
+            tell(app, |t| {
+                t.phase = Phase::Newest;
+                t.next = None;
+                t.summary = None;
+                t.why = Some(called_back(&version));
+            });
+            Still::Gone
+        }
+        Ok(still) => still,
+    }
+}
+
+fn called_back(version: &str) -> String {
+    format!("Rushes {version} was called back, so it was not installed.")
+}
+
+fn recheck(app: &AppHandle, version: &str, signature: &str) -> Result<Still, String> {
+    let now = look_up(app, Asked::User, None, Some(Duration::from_secs(30)))?;
+    let now = now
+        .as_ref()
+        .map(|u| (u.version.as_str(), u.signature.as_str()));
+    Ok(updates::still((version, signature), now))
+}
+
+/// For the app's own dialogs: nothing goes on and nothing can begin, or the user agreed to stop it.
+fn may_restart(app: &AppHandle) -> bool {
+    app.state::<Shared>().close_to_work()
+        || may_stop_runs(app, "Stop it and update", "Updating stops it.")
+}
+
 fn install_found(app: &AppHandle) {
     let updates = app.state::<Updates>();
     let (update, file) = match lock(&updates.found).as_mut() {
@@ -384,7 +456,20 @@ pub(crate) fn cannot(app: &AppHandle) -> Option<&'static str> {
 
 /// The update to offer. `to` is the version to go back to, else the newest.
 fn find(app: &AppHandle, asked: Asked, to: Option<&str>) -> Result<Option<Update>, String> {
+    look_up(app, asked, to, None)
+}
+
+/// `within`: how long GitHub gets. It would also count for a download of what this finds.
+fn look_up(
+    app: &AppHandle,
+    asked: Asked,
+    to: Option<&str>,
+    within: Option<Duration>,
+) -> Result<Option<Update>, String> {
     let mut builder = app.updater_builder();
+    if let Some(within) = within {
+        builder = builder.timeout(within);
+    }
     if let Some(version) = to {
         let manifest = Url::parse(&updates::manifest_of(version)).map_err(|e| e.to_string())?;
         let wanted = version.to_string();
@@ -472,12 +557,19 @@ pub fn by_hand(app: &AppHandle) {
                         "Rushes {} is available. You have {}.",
                         update.version, update.current_version
                     );
-                    if ask(&app, "Update Rushes", &text, "Update and restart", "Later")
-                        && may_stop_runs(&app, "Stop it and update", "Updating stops it.")
-                    {
-                        if let Err(why) =
-                            download(&update).and_then(|file| install(&app, &update, file))
-                        {
+                    if ask(&app, "Update Rushes", &text, "Update and restart", "Later") {
+                        let result = download(&update).and_then(|file| {
+                            match recheck(&app, &update.version, &update.signature)? {
+                                Still::There if may_restart(&app) => install(&app, &update, file),
+                                Still::There => Ok(()), // the work goes on
+                                Still::Gone => Err(called_back(&update.version)),
+                                Still::Other => {
+                                    Err("There is a newer version by now. Check for updates again."
+                                        .into())
+                                }
+                            }
+                        });
+                        if let Err(why) = result {
                             say(&app, "The update was not installed", &why);
                         }
                     }
@@ -598,11 +690,12 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
     *told = version.clone();
     let text = format!("Rushes {version} is downloaded. Restarting takes a moment.");
     if ask(app, "Update Rushes", &text, "Restart now", "Later") {
-        if !may_stop_runs(app, "Stop it and update", "Updating stops it.") {
-            return;
-        }
         let _one = lock(&updates.working);
-        install_found(app);
+        match still_offered(app) {
+            Still::There if may_restart(app) => install_found(app),
+            Still::There | Still::Other => return, // the work goes on, or the next look finds the newer one
+            Still::Gone => {}
+        }
         // still here, so it failed
         let why = lock(&updates.told).why.clone();
         if let Some(why) = why {
