@@ -46,7 +46,7 @@ DETAIL_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
     "sound_licence": ("sound_licence", ()),
     "no_black": ("black_runs", ()),
     "no_freeze": ("freeze_starts", ()),
-    "pauses": ("long_pauses", ()),
+    "pauses": ("pauses", ("over",)),
     "scan_clean": ("redactions", ()),
     "captions": ("caption_lint", ()),
     "lint": ("lint_hard", ()),

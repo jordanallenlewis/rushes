@@ -983,7 +983,7 @@
     },
     "key_pause": {
      "type": "number",
-     "description": "A pause after a key point (a question, a stressed return; the plan's salience when there is one) up to this long (s) is kept whole, so emphasis lands; keep it at or under qa.max_pause.",
+     "description": "A pause after a key point (a question, a stressed return; the plan's salience when there is one) up to this long (s) is kept whole, so emphasis lands. The last check knows these pauses.",
      "minimum": 0
     },
     "key_post": {
@@ -1004,7 +1004,7 @@
     },
     "min_piece": {
      "type": "number",
-     "description": "No kept piece shorter than this (s); shorter ones merge into a neighbour.",
+     "description": "Shortest kept piece (s). A shorter one grows into the pauses around it. It stays shorter only where removed speech, a picture cut or the words next to it leave no room: no removed word comes back and no pause gets longer than max_pause for it.",
      "minimum": 0
     },
     "fade_ms": {
@@ -3345,7 +3345,7 @@
     },
     "max_pause": {
      "type": "number",
-     "description": "Longest pause left between words in the master (s).",
+     "description": "Longest pause (s) between words in the master that the edit did not plan. A pause the cut kept on purpose may be as long as planned (edl.json pauses).",
      "minimum": 0
     },
     "min_tail_s": {

@@ -213,10 +213,7 @@ def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, 
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
     run(ctx)
     qa = json.loads((ctx.outdir / "out" / "qa.json").read_text(encoding="utf-8"))
-    # The built-in gameplay fails this check on the sample by itself: it cuts by silence, which does not limit the time
-    # between two words (cut.engine). Sharing it neither causes nor hides that.
-    known = ["pauses"] if name == "own-gameplay" else []
-    assert qa["failed"] == known, qa["info"]["long_pauses"]
+    assert qa["failed"] == [], qa["info"]["long_pauses"]
 
 
 # ---------------------------------------------------------------------------------------------- coupled checks

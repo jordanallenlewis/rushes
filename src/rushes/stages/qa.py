@@ -19,7 +19,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   (work/audio.json, work/sfx.json), with a fix text; the asset records in ``info.sound_assets``. With music or
   ambience beds, ``pause_floor`` gates the voice's own floor (the beds fill pauses by design).
 - ``picture_detector_gates``: no black runs, optional frozen-picture check.
-- ``edit_gates``: no long pauses, platform duration limits, EDL valid, scan clean (blurred on-screen hits listed under
+- ``edit_gates``: no pause the edit did not plan (``pauses_gate``), platform duration limits, EDL valid, scan clean (blurred on-screen hits listed under
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
   speed), sentence-bounded cues (``caption_sentences``: no cue runs from one sentence into the next), content lint on
   the captions.
@@ -105,6 +105,7 @@ from PIL import Image
 from .. import cold_open, damage
 from .. import edges as edgelib
 from .. import holds as holdslib
+from .. import pauses as pauselib
 from .. import trims as trimlib
 from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
@@ -118,7 +119,7 @@ from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
-from ..gatehelp import failure, track_hint
+from ..gatehelp import failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
@@ -2118,21 +2119,21 @@ def privacy_reocr_gate(r: QARun) -> None:
     r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": count + 1, "hits": hits[:50]}
 
 
+def pauses_gate(r: QARun) -> None:
+    """``pauses``: every pause between two heard words is within ``qa.max_pause`` or as long as the edit planned it
+    (``edl.json`` ``pauses``, ``rushes.pauses``). ``info.pauses.over``: the others, with the words around them."""
+    limit, sting = float(r.Q["max_pause"]), pauselib.sting_span(r.edl)
+    over = pauselib.over(r.speech_words, r.edl.get("pauses"), limit, sting)
+    long = sum(s > limit for _k, s in pauselib.gaps(r.speech_words, sting))
+    r.info["long_pauses"] = [row["s"] for row in over[:20]]
+    r.info["pauses"] = {"planned": long - len(over), "over": over[:20]}
+    r.gates["pauses"] = not over
+
+
 def edit_gates(r: QARun) -> None:
-    ctx, Q, ow = r.ctx, r.Q, r.words_out
+    ctx, ow = r.ctx, r.words_out
     W, H = r.size
-    intro = r.edl.get("intro") or {}
-    sting = (float(intro["at"]), float(intro["at"]) + float(intro["duration"])) if intro.get("place") == "after_hook" else None
-    pauses = []
-    speech = r.speech_words
-    for a_, b in zip(speech, speech[1:]):
-        gap = float(b[0]) - float(a_[1])
-        if sting:
-            gap -= max(0.0, min(float(b[0]), sting[1]) - max(float(a_[1]), sting[0]))
-        if gap > float(Q["max_pause"]):
-            pauses.append(round(gap, 2))
-    r.info["long_pauses"] = pauses[:20]
-    r.gates["pauses"] = not pauses
+    pauses_gate(r)
     for name, plat in ctx.profile.platforms.items():
         if (plat.get("aspect") == "9:16") == (H > W) and plat.get("max_duration_s"):
             r.gates[f"platform_{name}"] = r.duration <= float(plat["max_duration_s"])
@@ -4522,6 +4523,9 @@ def _facts(r: QARun) -> dict:
         "lip_sync_source_ms": lip.get("source_lag_ms"),
         "lip_sync_expected_ms": lip.get("expected_difference_ms"),
         "sting_gap_ms": sting.get("gap_ms"),
+        "pause_where": pause_where(
+            next(iter((r.info.get("pauses") or {}).get("over") or []), None), master_offset_s(r.edl, r.master_json)
+        ),
         "sting_level_dbfs": sting.get("window_level_dbfs"),
         "sting_floor_dbfs": sting.get("floor_dbfs"),
         "track_hint": track_hint(read_artifact(ing, "ingest") if ing.exists() else None),
@@ -4611,7 +4615,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=13,
+    version=14,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
