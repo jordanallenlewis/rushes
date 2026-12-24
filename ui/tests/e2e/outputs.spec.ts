@@ -1,5 +1,20 @@
 import { expect, test } from '@playwright/test';
 
+test('outputs: a thumbnail that needs a look says so on its picture, and why beside it', async ({ page }) => {
+  await page.route(/\/file\/thumbnails\.json/, (route) => route.fulfill({ json: { items: [
+    { file: '/srv/takes/sample-take/_rushes/talking-head/out/thumbnail_1.jpg', pass: true, needs_a_look: false },
+    { file: '/srv/takes/sample-take/_rushes/talking-head/out/thumbnail_2.jpg', pass: true, needs_a_look: true, needs_a_look_reasons: ['No real frame: a drawn background was used'] },
+    { file: '/srv/takes/sample-take/_rushes/talking-head/out/thumbnail_3.jpg', pass: true, needs_a_look: false },
+  ] } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
+  const second = page.getByRole('button', { name: 'Thumbnail 2, needs a look' });
+  await expect(second.getByText('Needs a look')).toBeVisible();
+  await expect(page.locator('.grid3').getByText('Needs a look')).toHaveCount(1);
+  await second.click();
+  await expect(page.getByText('No real frame: a drawn background was used')).toBeVisible();
+});
+
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
 test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

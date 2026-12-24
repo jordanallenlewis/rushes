@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -132,14 +132,7 @@
   const desc = $derived(texts['out/description.txt'] ?? '');
   const title = $derived(meta?.title ?? desc.split('\n')[0] ?? '');
   const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
-  const thumbInfo = $derived.by(() => {
-    try {
-      const list = (JSON.parse(texts['out/thumbnails.json'] ?? '{}').items ?? []) as { file?: string; pass?: boolean; fails?: string[] }[];
-      return Object.fromEntries(list.map((x, i) => [x.file ?? `out/thumbnail_${i + 1}.jpg`, x]));
-    } catch {
-      return {};
-    }
-  });
+  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
@@ -261,6 +254,7 @@
         {#if current.kind === 'thumbnails'}
           {@const line = gateLine(thumbInfo[file.path])}
           {#if line}<p class="gate" class:bad={line.bad}>{line.text}</p>{/if}
+          {#each thumbInfo[file.path]?.needs_a_look_reasons ?? [] as why (why)}<p class="hint">{why}</p>{/each}
         {/if}
       {:else}
         <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
@@ -375,12 +369,14 @@
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
+              {@const look = thumbInfo[f.path]?.needs_a_look}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
                   {#if i === 0}<span class="chip best">Best</span>{/if}
+                  {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
-                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
               </li>
             {/each}
           </ol>
@@ -508,6 +504,7 @@
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
   .best { position: absolute; top: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
+  .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }
   .gate { color: var(--c-muted); font-size: var(--fs-sm); }
   .gate.bad { color: var(--c-danger); }
   .hint { margin-top: var(--s-8); font-size: var(--fs-sm); }

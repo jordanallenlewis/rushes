@@ -972,6 +972,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
         "re-run the thumbnails stage.",
     ),
+    "clear_of_burned_in_text": GateHelp(
+        "The thumbnail's words lie over text in the footage.",
+        "thumbnails.poster.position",
+        "The footage has text burned in (a counter, a clock, a caption), and the thumbnail's words cover some of it.",
+        "Set thumbnails.poster.position or thumbnails.band.position to the other edge, or choose another frame in Review.",
+    ),
     "clear_of_faces": GateHelp(
         "The thumbnail text covers a face.",
         "thumbnails.poster.position",
