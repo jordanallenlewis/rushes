@@ -30,7 +30,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM ${PYTHON_IMAGE} AS build
 COPY --from=uv-build /uv /usr/local/bin/uv
 ARG EXTRAS="asr,align,cut,audio"
-ENV UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
+ENV UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never UV_HTTP_TIMEOUT=300
 WORKDIR /src
 COPY . .
 COPY --from=ui /src/ui/dist ui/dist
@@ -46,7 +46,7 @@ FROM ${PYTHON_IMAGE} AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig \
  && rm -rf /var/lib/apt/lists/*
-ENV VIRTUAL_ENV=/opt/rushes UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
+ENV VIRTUAL_ENV=/opt/rushes UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never UV_HTTP_TIMEOUT=300
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=from=build,source=/dist,target=/dist \
     uv venv --python /usr/local/bin/python3 /opt/rushes \

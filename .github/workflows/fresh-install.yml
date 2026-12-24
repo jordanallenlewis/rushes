@@ -232,7 +232,7 @@ jobs:
         # ten cells queued behind them and GitHub cancelled the ones still unassigned after ~15 min (#355).
         python: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && '["3.11", "3.12", "3.13", "3.14", "3.15"]' || '["3.11", "3.15"]') }}   # requires-python >= 3.11
     defaults: {run: {shell: bash}}
-    env: {PYTHONUTF8: "1", PIP_DISABLE_PIP_VERSION_CHECK: "1"}
+    env: {PIP_DISABLE_PIP_VERSION_CHECK: "1"}  # no PYTHONUTF8: it hides faults that people on Windows would meet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts"}

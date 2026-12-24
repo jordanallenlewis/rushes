@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -63,3 +66,25 @@ def end(pid: int) -> None:
         subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)
     else:
         os.kill(pid, 9)
+
+
+def without_agent_programs(path: str) -> str:
+    """``path`` without the agent programs a developer has installed (claude, codex, ...), so no test, and nothing a test
+    starts, can run one under their login. A folder that holds one is replaced by a folder of links to everything else
+    in it; on Windows, where a link needs special rights, that folder is left out."""
+    from rushes.agent.detect import KNOWN
+
+    folders = []
+    for folder in path.split(os.pathsep):
+        # a relative or empty entry is the working folder, which is not a place this suite installs programs in
+        if not folder or not any(shutil.which(cli.exe, path=folder) for cli in KNOWN):
+            folders.append(folder)
+        elif os.name != "nt":
+            links = Path(tempfile.mkdtemp(prefix="rushes-test-path-"))
+            atexit.register(shutil.rmtree, links, ignore_errors=True)
+            names = {cli.exe for cli in KNOWN}
+            for program in Path(folder).iterdir():
+                if program.name not in names:
+                    (links / program.name).symlink_to(program.absolute())
+            folders.append(str(links))
+    return os.pathsep.join(folders)
