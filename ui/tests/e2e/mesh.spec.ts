@@ -118,11 +118,11 @@ test('the owner is asked once; the switch starts on only for an own device', asy
   await expect(row.getByRole('switch', { name: 'Edit suite is my own device' })).toHaveAttribute('aria-checked', 'true');
 });
 
-test('a project can be kept on this device only', async ({ page }) => {
+test('a project can be kept off the device mesh', async ({ page }) => {
   await answered(page);
   const mine = card(page, 'sample-take');
   const menu = async (item: string) => { await mine.hover(); await mine.getByRole('button', { name: /^More for/ }).click(); await page.getByRole('menuitem', { name: item }).click(); };
-  await menu('Keep on this device only');
+  await menu('Keep off your device mesh');
   await expect(mine).toContainText('Only here');
   await menu('Show on your device mesh');
   await expect(mine).not.toContainText('Only here');

@@ -174,6 +174,9 @@ def lane(ctx: Ctx) -> tuple[BoundEngine | None, str]:
     remote_api = importlib.import_module("rushes.engines.remote")
     if not worker_configured():
         return None, "no remote worker is configured (or its settings cannot be read)"
+    stays = importlib.import_module("rushes.stays_here")
+    if stays.holds((ctx.take, ctx.outdir)):
+        return None, stays.WHY
     try:
         bound = ctx.engines.select(FAMILY, probe=True)
     except EngineError as e:

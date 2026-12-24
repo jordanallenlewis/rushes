@@ -186,8 +186,12 @@ another computer or through a proxy.
 - **It cannot** delete anything, open your other files, or reach your settings, accounts, keys, tools and styles. It
   cannot publish, and somebody else's device cannot change your styles for all videos. It cannot go on through this device
   to a third one.
-- **To keep one project here**, choose **Keep on this device only** in its menu in the list. Paired devices then do not see
-  it, also after its folder gets another name.
+- **To keep one project to this device**, choose **Keep off your device mesh** in its menu in the list. Paired devices then
+  do not see it, and its edits send them nothing: every step runs here, also when another device is chosen for it, and also
+  in a run that has already begun (a piece that is there already is finished). It stays so when its folder gets another
+  name. Only when you rename the folder and also delete the `_rushes` folder in it before Rushes has seen the new name,
+  choose it again. What was sent to a helper before stays among [the copies that device keeps](#the-copies-this-device-keeps) until
+  it is cleared there. The choice is about your devices only: AI services and publishing work as you set them.
 - **AI services** you signed in to, or set a key for, work on a project opened from another device only when both owners
   said **Yes, it is mine**. For anybody else's device they stay off and the project says so. Local models work.
 

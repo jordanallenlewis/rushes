@@ -275,3 +275,45 @@ def test_structure_only_splits_by_time_without_pack_text(monkeypatch):
     feedback.propose(provider, {"captions": captions}, {"structure_only": True, "notes": [note]})
     ordered = [c["id"] for c in reversed(captions)]
     assert requests == [ordered, ordered[: feedback.NEAR_LEAST]]
+
+
+def _somebody_saves(ctx, text: str) -> None:
+    from rushes import feedback
+
+    doc = feedback.read_doc(ctx.take)
+    doc["notes"] = [*doc.get("notes", []), {"t": 3.0, "text": text, "scope": "video"}]
+    feedback.save(ctx.take, ctx.outdir, doc, ctx.profile)
+
+
+@pytest.mark.parametrize("how", ["thread", "conversation"])
+def test_a_message_never_writes_over_a_save(ctx, monkeypatch, how):
+    """Another device saves its notes while a message is merged into the ones from before: both stay."""
+    from rushes import feedback, thread
+
+    real, left = thread._merge, ["theirs"]
+
+    def merge(doc, parsed, note):  # noqa: ANN001, ANN202
+        if left and "decisions" in doc:  # not the scoped copy of the message alone
+            _somebody_saves(ctx, left.pop())
+        return real(doc, parsed, note)
+
+    monkeypatch.setattr(thread, "_merge", merge)
+    if how == "thread":
+        thread.say(ctx, ctx.profile, "no music")
+    else:
+        conversation.turn(ctx, "change", "no music", None, None, None)
+    doc = feedback.read_doc(ctx.take)
+    assert not left and [n["text"] for n in doc["notes"]] == ["theirs", "no music"]
+    if how == "conversation":  # and undo takes back the message alone
+        with_values = conversation.with_take_values
+
+        def values(*a):  # noqa: ANN002, ANN202
+            if not left:
+                left.append("x")
+                _somebody_saves(ctx, "during the undo")
+            return with_values(*a)
+
+        monkeypatch.setattr(conversation, "with_take_values", values)
+        conversation.turn(ctx, "undo", "Undo", None, None, "m2")
+        doc = feedback.read_doc(ctx.take)
+        assert [n["text"] for n in doc["notes"]] == ["theirs", "during the undo"]

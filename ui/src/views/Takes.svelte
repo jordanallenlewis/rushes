@@ -141,7 +141,7 @@
     if (on) return run && !r.stop ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run, on }) }] : [];
     return [
       ...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run, on }) }] : []),
-      ...(!t.hidden && (app.mesh.opened || t.kept) ? [{ label: t.kept ? 'Show on your device mesh' : 'Keep on this device only', icon: t.kept ? 'link' : 'lock', run: () => void keepHere(t, !t.kept) }] : []),
+      ...(!t.hidden && (app.mesh.opened || app.mesh.devices.length > 0 || t.kept) ? [{ label: t.kept ? 'Show on your device mesh' : 'Keep off your device mesh', icon: t.kept ? 'link' : 'lock', run: () => void keepHere(t, !t.kept) }] : []),
       t.hidden ? { label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) } : { label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) },
       ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : []),
     ];
@@ -149,7 +149,7 @@
   async function keepHere(t: Take, kept: boolean) {
     try {
       await app.here.shareTake(t.take, !kept);
-      app.toast('ok', kept ? 'Paired devices do not see this project any more' : 'Paired devices that may open the projects here see this one again');
+      app.toast('ok', kept ? 'Paired devices do not see this project any more, and its edits run on this device alone' : 'Paired devices that may open the projects here see this one again, and its edits may use them');
       refresh();
     } catch (e) { app.error(e, 'Could not change who sees the project'); }
   }
@@ -197,7 +197,7 @@
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if r.on}<span class="on" title="On {r.on.name}"><Icon name="monitor" size={12} /><span class="sr-only">On </span>{r.on.name}</span>{' · '}{:else if r.t.kept}<span class="on" title="Paired devices do not see this project"><Icon name="lock" size={12} />Only here</span>{' · '}{/if}{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
+  <p class="meta">{#if r.on}<span class="on" title="On {r.on.name}"><Icon name="monitor" size={12} /><span class="sr-only">On </span>{r.on.name}</span>{' · '}{:else if r.t.kept}<span class="on" title="Paired devices do not see this project, and its edits run on this device alone"><Icon name="lock" size={12} />Only here</span>{' · '}{/if}{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}

@@ -23,6 +23,8 @@ def main() -> None:
     lan.is_this_computer = lambda addr: False  # every device of a test is on loopback
     workers.local_name = lambda gpu="": given["name"]
     firewall.check = lambda *a, **k: firewall.Answer("open", "", announce=False)
+    if patience := given.get("patience"):
+        lan.BODY_S = patience
     import uvicorn
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)

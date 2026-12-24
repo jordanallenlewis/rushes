@@ -127,6 +127,29 @@ def _write_private(f: Path, data: bytes) -> None:
         raise
 
 
+BODY_S, BODY_BYTES_S = 20.0, 64 << 10  # a request's body gets this long, and the time it takes at this rate
+
+
+def read_body(h: Any, n: int) -> bytes:
+    """The ``n`` bytes of the body of ``h`` (an http.server handler), fewer when the connection ends. TimeoutError when all
+    of it takes too long: a device that sends a byte now and then would hold back an update of this one."""
+    end, out = time.monotonic() + BODY_S + n / BODY_BYTES_S, bytearray()
+    each = h.connection.gettimeout()
+    try:
+        while len(out) < n:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the body of a request took too long")
+            h.connection.settimeout(left if each is None else min(left, each))
+            if not (part := h.rfile.read1(min(n - len(out), 1 << 20))):
+                break
+            out += part
+    finally:
+        with contextlib.suppress(OSError):
+            h.connection.settimeout(each)
+    return bytes(out)
+
+
 def parse(raw: bytes | str) -> Any:
     """JSON another device sent. ValueError for whatever is none: also for nesting without end, and for the numbers JSON
     does not have (NaN), which a page could not read."""

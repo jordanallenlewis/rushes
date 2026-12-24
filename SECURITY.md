@@ -67,6 +67,9 @@ a bearer header over **plain HTTP** unless you put a TLS proxy in front of it. R
 a trusted local network: bind a LAN address, restrict `--allow-ip`, scope a firewall rule to the client, never forward the port.
 `hardware.remote = "off"` in a profile overrides the variable. See docs/remote-workers.md.
 
+**A project kept off the device mesh** (its menu, or `rushes worker projects --keep FOLDER`) is not shown to paired devices,
+and its runs send nothing to any other device, a worker named by `RUSHES_REMOTE_URL` included.
+
 **Projects of a device mesh.** A paired device may open the projects here only after you allow it for that device; no
 pair gets this by itself. It reaches a fixed list of the studio's addresses (`src/rushes/serve/mesh_table.py`): what
 shows, changes and runs a project. Settings, accounts, keys, sign-ins, tools, updates, folders, deleting and publishing

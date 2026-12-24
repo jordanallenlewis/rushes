@@ -296,7 +296,7 @@ export interface Take {
   runs: TakeRun[];
   /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
   hidden?: boolean;
-  /** Kept on this device: paired devices do not see it. */
+  /** Kept off the device mesh: paired devices do not see it and get nothing of it. */
   kept?: boolean;
 }
 

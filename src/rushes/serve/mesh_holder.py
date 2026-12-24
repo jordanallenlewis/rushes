@@ -44,6 +44,7 @@ from starlette.routing import Route, Router, WebSocketRoute
 
 from .. import hidden, hosted, lan, workers
 from ..contract import RushesError, envelope
+from ..stays_here import Kept
 from ..util import log
 from . import home, mesh_table
 from .going import RESTARTS, Going
@@ -78,39 +79,6 @@ ONLY_HERE = (
 def release(version: str) -> tuple[int, ...]:
     """The release line of a version: changes pass only between two devices of the same one."""
     return workers._version_tuple(version)[:2]  # noqa: SLF001
-
-
-class Kept:
-    """The projects the owner keeps on this device: a file in the project, which goes along when its folder gets another
-    name or place, and their folders in ``projects.json`` beside the pairs, for one whose ``_rushes`` was deleted. Either
-    is enough."""
-
-    MARK = Path("_rushes", ".kept-here")
-
-    def __init__(self, folder: Path):
-        self.file = folder / "projects.json"
-
-    def all(self) -> set[str]:
-        rows = lan.read_doc(self.file).get("kept")
-        return {r for r in rows if isinstance(r, str)} if isinstance(rows, list) else set()
-
-    def has(self, take: Path, folders: set[str] | None = None) -> bool:
-        return os.path.lexists(take / self.MARK) or str(take.resolve()) in (self.all() if folders is None else folders)
-
-    def set(self, take: Path, kept: bool) -> None:
-        key, mark = str(take.resolve()), take / self.MARK
-        if kept and take.is_dir():
-            with contextlib.suppress(OSError):  # a disk that is only for reading: the list holds it
-                mark.parent.mkdir(exist_ok=True)
-                mark.touch()
-        elif not kept:
-            mark.unlink(missing_ok=True)
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        with lan.locked(self.file):
-            now = self.all()
-            new = now | {key} if kept else now - {key}
-            if new != now:
-                lan._write_private(self.file, json.dumps({"kept": sorted(new)}, indent=2).encode())  # noqa: SLF001
 
 
 class _Refused(Exception):
@@ -160,7 +128,7 @@ class Holder:
         d = self.root / take
         if home.is_link(self.root, take) or not d.is_dir() or str(d.resolve()) in not_these or d.resolve() != d:
             return False
-        if os.path.lexists(d / Kept.MARK):
+        if self.kept.has(d, not_these):
             return False
         names = os.listdir(d)
         return (
@@ -269,7 +237,7 @@ class Holder:
                 self._send(h, status, headers, data)
         except _Refused as e:
             status = e.status
-            if not read or e.status == 413:
+            if (not read or e.status == 413) and e.status != 408:
                 _drain(h)
             error = RushesError("usage", e.message, fix=e.fix)
             self._send(h, status, {}, _bytes(envelope("mesh projects", False, {"code": e.code}, error)))
@@ -307,7 +275,10 @@ class Holder:
             raise _Refused(411, "bad", "That request does not say how long it is.")
         if int(n) > (UPLOAD_MAX if rule.kind == "upload" else BODY_MAX):
             raise _Refused(413, "too_large", "That is too much for one request.")
-        body = h.rfile.read(int(n))
+        try:
+            body = lan.read_body(h, int(n))
+        except TimeoutError:
+            raise _Refused(408, "slow", "That took too long to arrive.") from None
         if len(body) != int(n):
             raise _Refused(400, "bad", "The connection broke before all of it arrived.")
         return body

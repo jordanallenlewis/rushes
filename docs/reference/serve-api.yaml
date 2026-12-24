@@ -880,7 +880,7 @@ paths:
   /api/takes/{take}/mesh:
     post:
       tags: [serve]
-      summary: "Keep a project on this device (shown false): it does not exist for paired devices. Or show it to them again"
+      summary: "Keep a project off the device mesh (shown false): it does not exist for paired devices and its runs send them nothing. Or show it again"
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true

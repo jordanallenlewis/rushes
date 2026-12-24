@@ -151,3 +151,39 @@ def test_a_device_switched_off_is_not_used(ctx_factory, tmp_path, two):
     main = ts._face_clip(tmp_path / "take.mkv", 48)
     _skin(ctx_factory, main)
     assert ran(b.worker) == 0 and ran(a.worker) == len(SPANS)
+
+
+@pytest.mark.parametrize(
+    "chosen",
+    [{}, {"hardware.remote": "on", "hardware.missing": "stop"}, {"hardware.where.skin": "remote"}],
+    ids=["auto", "on", "this step there"],
+)
+def test_a_run_of_a_kept_project_sends_nothing(ctx_factory, tmp_path, monkeypatch, two, chosen):
+    """A project its owner keeps off the device mesh: neither the paired device nor the one RUSHES_REMOTE_URL names is
+    asked, gets a piece of footage or a job, whatever the profile says. The step is made here."""
+    from rushes import stays_here
+
+    got = {"health": 0, "put_chunk": 0, "run": 0}
+    lock = threading.Lock()
+
+    def count(name, real):  # noqa: ANN001, ANN202
+        def counted(self, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+            with lock:
+                got[name] += 1
+            return real(self, *a, **k)
+
+        return counted
+
+    for name in got:
+        monkeypatch.setattr(Worker, name, count(name, getattr(Worker, name)))
+    main = ts._face_clip(tmp_path / "take.mkv", 48)
+    kept = stays_here.Kept(stays_here.folder())
+    kept.set(ctx_factory().take, True)
+    ctx, _, files = _skin(ctx_factory, main, **chosen)
+    assert got == {"health": 0, "put_chunk": 0, "run": 0} and len(files) == len(SPANS)
+
+    shutil.rmtree(ctx.outdir)  # without the mark the same run uses them
+    kept.set(ctx.take, False)
+    rm.reset_clients()
+    _skin(ctx_factory, main, **chosen)
+    assert got["put_chunk"] >= 1 and got["run"] == len(SPANS)

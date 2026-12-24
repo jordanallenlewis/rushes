@@ -807,6 +807,13 @@ def test_a_kept_project_stays_kept_under_another_name(two):
 
     shutil.rmtree(pc.root / "after" / "_rushes")
     assert "after" not in names()
+    # renamed by hand, seen by nobody but the paired device that asks, and then cleaned
+    project(pc, "one")
+    pc.post("/api/takes/one/mesh", {"shown": False})
+    (pc.root / "one").rename(pc.root / "two")
+    assert "two" not in names()
+    shutil.rmtree(pc.root / "two" / "_rushes")
+    assert "two" not in names() and book.http.get(f"{at}/api/takes/two/files").status_code == 404
 
 
 # ------------------------------------------------------------------------------------------------ an update that waits
@@ -1094,3 +1101,58 @@ def test_a_deep_message_to_the_holder_is_refused(two):
             status, _, body = straight(book, "POST", path, deep)
             assert status in (400, 413, 500) and b"Traceback" not in body
     assert book.sees("Studio PC", lambda d: d["state"] == "ready")
+
+
+def test_an_upload_to_another_device_counts_between_its_pieces(two):
+    """The studio that sends footage on is not idle between two pieces: an update there would cut the upload."""
+    pc, book, at = two
+    end = time.monotonic() + 15
+    while book.get("/api/going")["busy"] or pc.get("/api/going")["busy"]:
+        assert time.monotonic() < end
+        time.sleep(0.1)
+    r = book.http.put(f"{at}/api/takes/demo/upload/long.mp4", content=b"x" * 100, headers={"Content-Range": "bytes 0-99/200"})
+    assert r.status_code < 300, r.text
+    for studio in (book, pc):
+        assert [w["kind"] for w in studio.get("/api/going")["work"]] == ["upload"], studio.name
+
+
+def test_a_slow_body_does_not_hold_an_update_back(fresh):
+    """A paired device that sends a byte now and then is let go, and what it held counts no more."""
+    pc, book = fresh("Studio PC", patience=1.5), fresh("Notebook")
+    pc.share()
+    book.pair(pc)
+    pc.says("Notebook", own=True, allow=True)
+    project(pc, "demo")
+    w = json.loads((book.files.parent / "workers.json").read_text())["workers"][0]
+    host, port = w["url"].removeprefix("https://").rsplit(":", 1)
+    sha = hashlib.sha256(b"x" * 1000).hexdigest()
+    for method, path in (
+        ("PUT", mesh_holder.PREFIX + "/api/takes/demo/upload/a.mp4"),
+        ("POST", mesh_holder.PREFIX + "/api/takes/demo/feedback"),
+        ("PUT", f"/v1/blobs/{sha}?offset=0&final=1"),
+    ):
+        c = http.client.HTTPSConnection(host, int(port), context=ssl._create_unverified_context(), timeout=20)
+        c.putrequest(method, path)
+        for k, v in (
+            ("Authorization", f"Bearer {w['token']}"),
+            (mesh_holder.VERSION_HEADER, mesh_holder._version()),
+            ("Content-Length", "1000"),
+        ):
+            c.putheader(k, v)
+        c.endheaders()
+        t0, busy = time.monotonic(), False
+        with contextlib.suppress(OSError):
+            while time.monotonic() - t0 < 6:
+                c.send(b"x")
+                time.sleep(0.2)
+                now = pc.http.get("/api/going").json()["data"]["work"]
+                busy = busy or bool(now)
+                if busy and not [x for x in now if x["count"]]:
+                    break
+        took = time.monotonic() - t0
+        c.close()
+        assert busy and took < 6, (path, took)
+        end = time.monotonic() + 7  # the grace after a piece
+        while pc.get("/api/going")["busy"]:
+            assert time.monotonic() < end, path
+            time.sleep(0.1)

@@ -718,8 +718,7 @@ def build_app(cfg: Config) -> Starlette:
         seen = request.query_params.get("rev")
 
         def save() -> dict:
-            done = feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
-            return done | {"rev": feedback.rev(t)}
+            return feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
 
         try:
             return _ok("feedback save", await anyio.to_thread.run_sync(save))

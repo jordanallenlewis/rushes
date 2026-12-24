@@ -26,10 +26,12 @@ FREE = frozenset({"/api/going", "/api/updates", "/api/updates/check", "/api/stud
 RESTARTS = "Rushes restarts in a moment to update."
 KINDS = ("edit", "storyboard", "upload", "feedback", "download", "device", "other")
 _UPLOAD = re.compile(r"/api/takes/[^/]+/upload/")
+_THERE = re.compile(r"/mesh/[^/]+(?=/api/)")  # the same address on a paired device: this studio passes it on
 _FEEDBACK = re.compile(r"/api/takes/[^/]+/(feedback|thread)(/|$)")
 
 
 def kind_of(path: str) -> str:
+    path = _THERE.sub("", path, count=1) if path.startswith("/mesh/") else path
     return "upload" if _UPLOAD.match(path) else "feedback" if _FEEDBACK.match(path) else "other"
 
 

@@ -1289,7 +1289,7 @@ def _worker_both(args: argparse.Namespace) -> int:
 def _worker_projects(args: argparse.Namespace) -> int:
     """`rushes worker projects`: which paired devices may open the projects here, and what is kept from them."""
     from . import mesh  # noqa: PLC0415
-    from .serve.mesh_holder import Kept  # noqa: PLC0415
+    from .stays_here import Kept  # noqa: PLC0415
     from .worker import share_folder, share_pairs  # noqa: PLC0415
 
     kept = Kept(share_folder())
@@ -1314,7 +1314,7 @@ def _worker_projects(args: argparse.Namespace) -> int:
         None: "cannot open the projects here (not asked yet)",
     }
     lines = [f"{r['id']}  {r['name'] or '-'}  {words[r['projects']]}{'  your own device' if r['own'] else ''}" for r in rows]
-    lines += [f"kept on this device: {p}" for p in sorted(kept.all())]
+    lines += [f"kept off your device mesh: {p}" for p in sorted(kept.all())]
     _out(args, {"pairs": rows, "kept": sorted(kept.all())}, "\n".join(lines) or "no device is paired with this one")
     return 0
 
@@ -3112,8 +3112,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--mine", dest="own", action="store_true", default=None, help="it is your own device: your AI services work for it"
     )
     g.add_argument("--not-mine", dest="own", action="store_false", default=None, help="it is somebody else's")
-    w.add_argument("--keep", metavar="FOLDER", help="keep this project on this device: paired devices do not see it")
-    w.add_argument("--show", metavar="FOLDER", help="show it to them again")
+    w.add_argument(
+        "--keep",
+        metavar="FOLDER",
+        help="keep this project off the device mesh: paired devices do not see it and do none of its work",
+    )
+    w.add_argument("--show", metavar="FOLDER", help="undo --keep")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("copies", help="how much disk space the copies of footage from paired devices take; remove them")
     w.add_argument("--clear", action="store_true", help="remove every copy that is not in use (never an original)")

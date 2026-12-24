@@ -64,7 +64,8 @@ import os
 import re
 import threading
 import time
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1648,6 +1649,7 @@ def rev(take: Path) -> str:
         return "none"
 
 
+CHANGE_TRIES = 20
 _SAVING = threading.Lock()  # two pages of one studio, or a paired device: look and write are one step
 
 
@@ -1678,7 +1680,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     unknown id, a change the decision does not take, an overlay or move value that is not allowed; an entry the
     applied-log already holds is skipped, as apply skips it: a re-run gives the pieces it touched new ids), and ``profile``
     keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here. ``since`` is the
-    `rev` the page read: when another one was saved since, `Changed` and nothing is written."""
+    `rev` the page read: when another one was saved since, `Changed` and nothing is written. The answer's ``rev`` names what
+    this call wrote."""
     import json  # noqa: PLC0415
 
     from .artifacts import _check, write_artifact  # noqa: PLC0415
@@ -1732,4 +1735,31 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
             raise Changed(where)
         write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
         write_artifact(path(take), "feedback", doc)
-    return {"path": where, **doc}
+        saved = rev(take)  # this one: once the lock is free it can be somebody else's
+    return {"path": where, **doc, "rev": saved}
+
+
+@contextmanager
+def saving(take: Path) -> Iterator[dict]:
+    """``feedback.json`` to change in place, written back at the end while nobody else can save."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+
+    with _SAVING:
+        doc = read_doc(take)
+        yield doc
+        write_artifact(path(take), "feedback", doc)
+
+
+def change(take: Path, run: Path, merge: Any, base_profile: Any) -> dict:
+    """Save ``merge(the feedback as it is now)`` and return what it was merged into. What somebody else saves in between
+    is read and merged again, never written over."""
+    for left in range(CHANGE_TRIES, -1, -1):
+        seen = rev(take)  # first: a save after this line is refused below
+        before = read_doc(take)
+        try:
+            save(take, run, merge(before), base_profile, seen)
+            return before
+        except Changed:
+            if not left:
+                raise
+    raise AssertionError

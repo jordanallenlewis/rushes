@@ -381,7 +381,7 @@ export class Client {
   sayPair(id: string, said: { own?: boolean; allow?: boolean }): Promise<Sharing> {
     return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/projects`, said);
   }
-  /** Keep a project on this device only, or show it to the paired devices that may open the projects here. */
+  /** Keep a project off the device mesh (no paired device sees it or helps with its edits), or show it there again. */
   shareTake(take: string, shown: boolean): Promise<{ take: string; kept: boolean }> {
     return this.post(`api/takes/${enc(take)}/mesh`, { shown });
   }

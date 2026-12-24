@@ -1909,7 +1909,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 self.close_connection = True
                 return self._json(413, {"ok": False, "error": {"kind": "bad_input", "message": "request too large"}})
             try:
-                body = lan.parse(self.rfile.read(n) or b"{}")
+                body = lan.parse(lan.read_body(self, n) or b"{}")
             except ValueError:
                 body = None
             if not isinstance(body, dict):
@@ -2040,13 +2040,13 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                     with worker.taking_piece():  # the network is the longest part of it
                         why = worker.closing()  # again, now that whoever stops this process can see the piece
                         if not why:
-                            data = self.rfile.read(n)
+                            data = lan.read_body(self, n)
                             size = worker.put_chunk(m.group(1), int((q.get("offset") or ["0"])[0]), data, bool(q.get("final")))
                 except (EngineError, ValueError) as e:
                     err = e if isinstance(e, EngineError) else EngineError("bad_input", str(e))
                     return self._err(400, err)
             if why:  # its job would be refused, too: the other device takes the work elsewhere
-                self.rfile.read(n)
+                lan.read_body(self, n)
                 busy = {"kind": "unavailable", "message": f"worker busy: {why}"}
                 return self._json(503, {"ok": False, "busy": True, "reason": why, "error": busy})
             self._json(200, {"ok": True, "size": size})
@@ -2088,7 +2088,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 self.close_connection = True  # the body is never read
                 return self._json(413, {"ok": False, "error": {"kind": "bad_input", "message": "run request too large"}})
             try:
-                msg = lan.parse(self.rfile.read(n) or b"{}")
+                msg = lan.parse(lan.read_body(self, n) or b"{}")
             except ValueError:
                 msg = None
             if not isinstance(msg, dict):

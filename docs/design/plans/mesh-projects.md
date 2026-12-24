@@ -109,7 +109,8 @@ each `true`, `false` or missing. Missing means: not asked, which is no.
   that just paired, on Home and in Hardware, and the answer can be changed in Hardware.
 - The question comes from the holder itself, from its own list of pairs. The pairing exchange carries nothing about it, so
   no device can ask for it, claim it or repeat the question.
-- **One project** can be kept back: **Keep on this device only** in its menu. It then does not exist for members. The list is
+- **One project** can be kept back: **Keep off your device mesh** in its menu. It then does not exist for members, and its
+  edits use no other device (`rushes.stays_here`). The list is
   kept beside the pairs by folder, so renaming the project in the studio does not open it.
 - **On a device without a screen**: `rushes worker projects` lists and sets both.
 - A project hidden from the holder's own list is not shown to members either.

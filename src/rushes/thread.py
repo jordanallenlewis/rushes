@@ -113,7 +113,7 @@ def say(
         note = None if parsed.get("understood") else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         # what a language model read into the message is the model's choice, not the person's
         with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+            fb.change(take, run, lambda doc: _merge(doc, parsed, note), base_profile)
         res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])
