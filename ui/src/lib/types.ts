@@ -551,6 +551,8 @@ export interface ModelEvent extends EventBase {
 export interface NoticeEvent extends EventBase {
   type: 'notice';
   video_t?: number;
+  /** The models that were missing, when that is what it is about. */
+  models?: string[];
   stage: string;
   kind: string;
   message: string;

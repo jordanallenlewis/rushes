@@ -78,6 +78,8 @@ export class Session {
   private fbText = '';
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
   private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
+  /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
+  private savedRev: string | undefined = 'none';
   fbAvailable = $state<boolean | null>(null);
   private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
   private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
@@ -350,6 +352,7 @@ export class Session {
     try {
       const f = await app.client.feedback(this.take, this.profile);
       if (this.fb.dirty && !changedId) return;
+      this.savedRev = f.rev;
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
@@ -384,14 +387,31 @@ export class Session {
   async saveFeedback(): Promise<boolean> {
     try {
       const file = this.feedbackFile();
-      await app.client.saveFeedback(this.take, this.profile, file);
+      const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
+      this.savedRev = done?.rev;
       this.savedKey = JSON.stringify(file);
       this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.notYet) this.fbAvailable = false;
-      app.error(e, 'Could not save the feedback');
+      if (e instanceof ApiError && e.changedElsewhere) {
+        app.toast('error', 'Not saved: somebody else changed these choices since you opened them. Yours are still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
+      } else app.error(e, 'Could not save the feedback');
       return false;
+    }
+  }
+
+  /** What somebody else saved takes the place of the choices here. One step: Undo brings yours back, and Save then
+   * writes them over theirs, knowingly. */
+  private async loadTheirs(): Promise<void> {
+    try {
+      const f = await app.client.feedback(this.take, this.profile);
+      this.savedRev = f.rev;
+      this.fbText = plainText(f);
+      this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
+      this.edit(() => ({ fb: fromFeedback(f), changes: changesFrom(f) }));
+    } catch (e) {
+      app.error(e, 'Could not load the choices');
     }
   }
 

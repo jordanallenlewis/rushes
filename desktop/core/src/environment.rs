@@ -74,6 +74,29 @@ pub fn extended_path(path: &OsStr, extra: &[PathBuf]) -> OsString {
     env::join_paths(all).unwrap_or_else(|_| path.to_os_string())
 }
 
+/// Whether a Mac runs the app from where it was downloaded to and not from where it was installed, given its program:
+/// from the disk image, or from the hidden read-only copy macOS makes of an app nobody has moved yet ("translocation").
+/// Neither can be updated, and both are gone when the disk image is. `is_link` says whether a path is a symlink: only
+/// a disk image has the one to Applications beside the app, a drive with programs of its own does not.
+pub fn not_installed(os: Os, program: &Path, is_link: impl Fn(&Path) -> bool) -> bool {
+    if os != Os::Mac {
+        return false;
+    }
+    if program
+        .components()
+        .any(|c| c.as_os_str() == "AppTranslocation")
+    {
+        return true;
+    }
+    let bundle = program
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"));
+    let Some(folder) = bundle.and_then(Path::parent) else {
+        return false;
+    };
+    folder.parent() == Some(Path::new("/Volumes")) && is_link(&folder.join("Applications"))
+}
+
 /// What to change in the variables an AppImage's start script set, given its mount folder: entries inside the image go,
 /// and a variable with nothing else left is removed (`None`).
 pub fn without_appimage<I>(vars: I, appdir: &str) -> Vec<(String, Option<String>)>
@@ -156,6 +179,32 @@ mod tests {
             1
         );
         assert_eq!(found.last().unwrap(), &PathBuf::from("/mac/me/.local/bin"));
+    }
+
+    #[test]
+    fn a_mac_app_that_was_never_moved_is_noticed() {
+        let program = "Rushes.app/Contents/MacOS/rushes-desktop";
+        let image = |p: &Path| p == Path::new("/Volumes/Rushes 1/Applications");
+        let at = |folder: &str| not_installed(Os::Mac, &Path::new(folder).join(program), image);
+        assert!(at("/Volumes/Rushes 1"));
+        assert!(at("/private/var/folders/x1/T/AppTranslocation/0F-1/d"));
+        for fine in [
+            "/Applications",
+            "/Users/1/Applications",
+            "/Users/1/Downloads",
+            "/Volumes/Drive",         // a drive with programs on it
+            "/Volumes/Rushes 1/more", // not beside the link
+            "/Users/1/target/release",
+        ] {
+            assert!(!at(fine), "{fine}");
+        }
+        let there = Path::new("/Volumes/Rushes 1").join(program);
+        assert!(!not_installed(Os::Linux, &there, image));
+        assert!(!not_installed(
+            Os::Mac,
+            Path::new("/Volumes/Rushes 1/rushes-desktop"),
+            image
+        ));
     }
 
     #[test]

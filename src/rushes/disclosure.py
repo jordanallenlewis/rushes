@@ -54,6 +54,7 @@ OUTBOUND = {
     "rushes.generate.lumen:install": "no take data: downloads a tool archive",
     "rushes.deps:_get": "no take data: version check",
     "rushes.deps:_remote_size": "no take data: version check",
+    "rushes.newest:_ask": "no take data: asks GitHub for the newest release, when the person asks or switched that on",
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",

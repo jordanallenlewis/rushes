@@ -1,0 +1,50 @@
+import { expect, it } from 'vitest';
+import { devicesSince, endedSince, needsAnswer, runNotice } from '../../src/lib/happenings';
+import { BEFORE_AN_EDIT, hush, HUSH_S, suggestion } from '../../src/lib/suggest';
+import type { Readiness, Run } from '../../src/lib/types';
+
+const part = (id: string, download = true) => ({ id, name: id, licence: 'MIT', size: 100e6, download });
+const report = (missing: string[], no: string[] = []): Readiness => ({ tasks: [{ id: 't', name: 't', state: 'missing', missing }], parts: missing.map((m) => part(m, !no.includes(m))) });
+const WORDS = BEFORE_AN_EDIT[0];
+
+it('suggests what was missed, with everything its task needs', () => {
+  const s = suggestion(report(['mediapipe-face-landmarker', 'mediapipe-selfie-multiclass']), ['mediapipe-face-landmarker'], {}, 0)!;
+  expect(s.ids).toHaveLength(2);
+  expect(s.detail).toBe('200 MB, free, licence MIT. It stays on this device.');
+});
+it('suggests nothing that would not work here', () => {
+  expect(suggestion(report([WORDS, 'onnxruntime'], ['onnxruntime']), [WORDS], {}, 0)).toBeNull(); // a part this edition has not
+  expect(suggestion(report([WORDS], [WORDS]), [WORDS], {}, 0)).toBeNull();
+  expect(suggestion({ tasks: [{ id: 't', name: 't', state: 'unavailable', missing: [] }], parts: [] }, [WORDS], {}, 0)).toBeNull(); // this device cannot
+  expect(suggestion(report(['somebody-elses']), ['somebody-elses'], {}, 0)).toBeNull(); // nothing to say about it
+  expect(suggestion({ ...report([WORDS]), job: { state: 'downloading', done: 1, total: 2 } }, [WORDS], {}, 0)).toBeNull();
+});
+it('"Not now" holds for a month, for that one only', () => {
+  const h = hush({ old: 5 }, [WORDS], 1000);
+  expect(h).toEqual({ [WORDS]: 1000 + HUSH_S });
+  expect(suggestion(report([WORDS]), [WORDS], h, 2000)).toBeNull();
+  expect(suggestion(report([WORDS]), [WORDS], h, 1001 + HUSH_S)).not.toBeNull();
+  expect(suggestion(report(['ced-base-onnx']), [WORDS, 'ced-base-onnx'], h, 2000)?.ids).toEqual(['ced-base-onnx']);
+});
+
+const run = (id: string, state: Run['state'], more: Partial<Run> = {}): Run => ({ run_id: id, state, take: 'a', profile: 'p', ...more });
+it('only a run that was going and ended is news, not a cancelled or a draft one', () => {
+  const before = [run('1', 'running'), run('2', 'running'), run('3', 'paused'), run('4', 'running', { argv: ['draft'] }), run('5', 'done')];
+  const now = [run('1', 'done'), run('2', 'cancelled'), run('3', 'failed'), run('4', 'done', { argv: ['draft'] }), run('5', 'done'), run('6', 'failed')];
+  expect(endedSince(before, now).map((n) => [n.run.run_id, n.kind])).toEqual([['1', 'done'], ['3', 'failed']]);
+  expect(endedSince([], now)).toEqual([]);
+});
+it('a run that waits for a sign-off asks, it did not fail', () => {
+  const held = run('1', 'failed', { envelope: { error: { kind: 'signoff', message: 'x', fix: '' } } as unknown as Run['envelope'] });
+  expect(needsAnswer(held)).toBe('signoff');
+  expect(runNotice({ run: held, kind: 'answer' }, 'Film', () => undefined)).toMatchObject({ weight: 'card', title: 'Film waits for you' });
+});
+it('a device is gone after two looks without it, and back after one with it', () => {
+  const at = (state: 'ok' | 'missing' | 'off') => [{ id: 'd', name: 'Desk', state }];
+  let d = devicesSince({}, at('ok'));
+  d = devicesSince(d.seen, at('missing')); expect(d.went).toEqual([]);
+  d = devicesSince(d.seen, at('missing')); expect(d.went).toEqual(['Desk']);
+  d = devicesSince(d.seen, at('missing')); expect(d.went).toEqual([]);
+  d = devicesSince(d.seen, at('ok')); expect(d.came).toEqual(['Desk']);
+  d = devicesSince(d.seen, at('off')); expect(d.went).toEqual([]); // somebody switched it off
+});

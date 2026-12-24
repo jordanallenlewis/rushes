@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { Going, VersionState } from './updateModel';
 import type {
   Capabilities,
   Readiness,
@@ -93,6 +94,10 @@ export class ApiError extends Error {
   }
   get fix(): string {
     return this.envelope?.error?.fix ?? '';
+  }
+  /** Somebody else saved the same file since this page read it; nothing was written. */
+  get changedElsewhere(): boolean {
+    return (this.envelope?.data as { code?: string } | null | undefined)?.code === 'changed';
   }
   /** 501: the feature is not in this server's build (an older serve); the UI shows "coming soon". */
   get notYet(): boolean {
@@ -231,6 +236,14 @@ export class Client {
   rerun(take: string, profile: string, stage: string): Promise<Run> {
     return this.post<Run>(`api/takes/${enc(take)}/rerun`, { profile, stage });
   }
+  /** Which version runs and what was last heard about newer ones. Asks nobody. */
+  going(): Promise<Going> { return this.get<Going>('api/going'); }
+  engine(): Promise<VersionState> { return this.get<VersionState>('api/updates'); }
+  /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
+  checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }
+  autoUpdates(auto: boolean): Promise<VersionState> { return this.post<VersionState>('api/updates', { auto }); }
+  /** The space left where a project is kept. */
+  room(take: string): Promise<{ free: number; low: boolean }> { return this.get(`api/takes/${enc(take)}/room`); }
   runs(): Promise<Run[]> {
     return this.get<Run[]>('api/runs');
   }
@@ -243,11 +256,13 @@ export class Client {
   reviewPack(take: string, profile: string): Promise<ReviewPack> {
     return this.get<ReviewPack>(`api/takes/${enc(take)}/review-pack`, { profile });
   }
-  feedback(take: string, profile: string): Promise<Feedback> {
-    return this.get<Feedback>(`api/takes/${enc(take)}/feedback`, { profile });
+  /** `rev`: which version of the file this is (an older serve sends none). */
+  feedback(take: string, profile: string): Promise<Feedback & { rev?: string }> {
+    return this.get<Feedback & { rev?: string }>(`api/takes/${enc(take)}/feedback`, { profile });
   }
-  saveFeedback(take: string, profile: string, fb: Feedback): Promise<unknown> {
-    return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile });
+  /** With `rev`, nothing is written when somebody else saved since that version (`changedElsewhere`). */
+  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string): Promise<{ rev?: string }> {
+    return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile, rev });
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
@@ -345,6 +360,8 @@ export class Client {
     return this.get<HardwareLive>('api/hardware/live');
   }
   /** Every worker this computer may use, asked now, and whether this computer is shared. */
+  /** The paired devices only, without the worker of RUSHES_REMOTE_URL. */
+  pairedWorkers(): Promise<Workers> { return this.get<Workers>('api/workers', { only: 'paired' }); }
   workers(): Promise<Workers> {
     return this.get<Workers>('api/workers');
   }

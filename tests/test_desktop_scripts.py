@@ -180,6 +180,14 @@ def test_the_manifest_is_what_the_updater_reads(files):
         assert p["signature"] == _minisign(KEY, True)
 
 
+def test_the_manifest_says_in_one_line_what_is_new(files):
+    log = "# Changelog\n\n## [1.2.3b1] - x\n\nIt cuts\nfaster.\n\n### Added\n\n- y\n\n## [1.2.2] - x\n\n### Fixed\n\n- z\n"
+    assert dm.summary("v1.2.3-beta.1", log) == dm.summary("v1.2.3b1", log) == "It cuts faster."
+    assert dm.summary("v1.2.2", log) == dm.summary("v9.9.9", log) == ""
+    assert dm.make(files, "v1.2.3", 10, _minisign(KEY, False), news="It cuts faster.")["summary"] == "It cuts faster."
+    assert "summary" not in dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
+
+
 def test_a_manifest_no_app_could_use_is_not_written(files):
     with pytest.raises(dm.Refused, match="no updater public key"):
         dm.make(files, "v1.2.3", 10, "")

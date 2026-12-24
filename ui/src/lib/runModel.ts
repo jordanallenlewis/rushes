@@ -73,7 +73,7 @@ export interface RunView {
   /** The local model, once its server said something about it: `since` is when the run asked it (event time). */
   model?: { state: 'loading' | 'ready' | 'down'; since: number } | null;
   /** Stages that went on degraded (notice events), newest last; one per stage and message. */
-  notices: { stage: string; kind: string; message: string; fix: string | null; t: number; video_t?: number }[];
+  notices: { stage: string; kind: string; message: string; fix: string | null; t: number; video_t?: number; models?: string[] }[];
 }
 
 /** The default layer of each stage, used before its `start` event says so. */
@@ -228,7 +228,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       const kind = ev.kind === 'warning' ? 'warning' : 'notice';
       const fix = typeof ev.fix === 'string' && ev.fix ? ev.fix : null;
       const keep = s.notices.filter((n) => !(n.stage === name && n.message === ev.message));
-      next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t, video_t: typeof ev.video_t === 'number' && Number.isFinite(ev.video_t) && ev.video_t >= 0 ? ev.video_t : undefined }].slice(-20);
+      next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t, video_t: typeof ev.video_t === 'number' && Number.isFinite(ev.video_t) && ev.video_t >= 0 ? ev.video_t : undefined, ...(Array.isArray(ev.models) ? { models: ev.models.filter((m): m is string => typeof m === 'string') } : {}) }].slice(-20);
       next.log = log(s, ev, `${kind}: ${ev.message}`);
       break;
     }

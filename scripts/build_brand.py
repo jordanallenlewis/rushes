@@ -149,6 +149,36 @@ def png(shape: list[Segment], size: int, share: float, ink: str, ground: str | N
     return buf.getvalue()
 
 
+def mac_icon(shape: list[Segment]) -> str:
+    """The app icon for a Mac, which draws an icon as it is: a tile of 824 on 1024 with Apple's corner, not a full
+    square. A hairline keeps the dark tile's edge on a dark desktop."""
+
+    def tile(inset: float) -> str:
+        a, b = 100 + inset, 924 - inset
+        r = 185.4 - inset
+        corners = []
+        # one corner, measured from it: along the edge that comes in, then along the one that goes out
+        for x, y, ix, iy, ox, oy in ((b, a, -1, 0, 0, 1), (b, b, 0, -1, -1, 0), (a, b, 1, 0, 0, -1), (a, a, 0, 1, 1, 0)):
+
+            def p(i: float, o: float) -> str:
+                return f"{x + (ix * i + ox * o) * r:.1f} {y + (iy * i + oy * o) * r:.1f}"  # noqa: B023 (used at once)
+
+            corners.append(
+                f"{p(1.52866, 0)}C{p(1.08849, 0)} {p(0.86841, 0)} {p(0.63149, 0.07491)}"
+                f"C{p(0.37282, 0.16906)} {p(0.16906, 0.37282)} {p(0.07491, 0.63149)}"
+                f"C{p(0, 0.86841)} {p(0, 1.08849)} {p(0, 1.52866)}"
+            )
+        return "M" + "L".join(corners) + "Z"
+
+    mark = d(fit(shape, 824 * 0.58, 512, 512, "optical"))
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" '
+        f'aria-label="Rushes">\n  <path fill="#0b0b0c" d="{tile(0)}"/>\n'
+        f'  <path fill="none" stroke="#ffffff" stroke-opacity=".16" stroke-width="6" d="{tile(3)}"/>\n'
+        f'  <path fill="#ffffff" d="{mark}"/>\n</svg>\n'
+    )
+
+
 def ico(shape: list[Segment]) -> bytes:
     from PIL import Image
 
@@ -208,6 +238,7 @@ def texts() -> dict[Path, str]:
     out[BRAND / "rushes-cloud-mark.svg"] = cloud_mark("#000000", "mark", "Rushes Cloud mark")
     out[BRAND / "rushes-cloud-mark-white.svg"] = cloud_mark("#ffffff", "mark", "Rushes Cloud mark in white")
     out[BRAND / "rushes-cloud-mark-16.svg"] = cloud_mark("#000000", "16", "Rushes Cloud mark for 16 pixels")
+    out[BRAND / "icon-mac.svg"] = mac_icon(r)
     # Lockups: only the first path, the mark, is replaced; the lettering stays as drawn.
     for p in (
         BRAND / "rushes-lockup-horizontal.svg",

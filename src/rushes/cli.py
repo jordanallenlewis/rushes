@@ -3488,9 +3488,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import engine_use  # noqa: PLC0415
     from .util import utf8_output  # noqa: PLC0415
 
     utf8_output()
+    engine_use.hold()
     raw = list(sys.argv[1:] if argv is None else argv)
     _Parser.json_mode = "--json" in raw or _events_on_stdout(raw)  # --events -: stdout is JSON lines only
     args = None
