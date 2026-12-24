@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -370,8 +371,8 @@ class Windows:
         fake = SimpleNamespace(**{k: getattr(os, k) for k in dir(os) if not k.startswith("__")})
         fake.replace, fake.rename, fake.unlink = self._replace, self._rename, self._unlink
         monkeypatch.setattr(util, "os", fake)
-        monkeypatch.setattr(util, "sys", SimpleNamespace(platform="win32"))
-        monkeypatch.setattr(util, "time", SimpleNamespace(sleep=self._sleep))
+        monkeypatch.setattr(util, "sys", SimpleNamespace(platform="win32", stderr=sys.stderr))
+        monkeypatch.setattr(util, "time", SimpleNamespace(sleep=self._sleep, strftime=time.strftime))
         monkeypatch.setattr(util, "_pid_alive", lambda pid: pid == 1)
 
     def _sleep(self, s):
