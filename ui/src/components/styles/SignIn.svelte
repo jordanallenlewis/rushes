@@ -4,7 +4,7 @@
   import { app } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
   import Icon from '../Icon.svelte';
-  let { why, plain = false, first = false }: { why: string; plain?: boolean; /** The person asked for it just now: the keyboard starts here. */ first?: boolean } = $props();
+  let { why, plain = false, aside = false, first = false }: { why: string; plain?: boolean; /** Beside something that matters more: no main button. */ aside?: boolean; /** The person asked for it just now: the keyboard starts here. */ first?: boolean } = $props();
   const s = $derived(hub.state?.signin); const waiting = $derived(hub.signing && s?.state === 'waiting');
   let copied = $state(false); let box = $state<HTMLElement>();
   async function copy() { try { await navigator.clipboard.writeText(s?.code ?? ''); copied = true; setTimeout(() => (copied = false), 1600); } catch { app.toast('info', 'Select the code to copy it.'); } }
@@ -28,14 +28,14 @@
       <button class="btn icon ghost" aria-label={copied ? 'Copied' : 'Copy the code'} onclick={copy}><Icon name={copied ? 'check' : 'copy'} /></button>
     </div>
     <div class="row">
-      <a class="btn primary go" href={s.link} target="_blank" rel="noopener noreferrer" aria-describedby="si-how">Open {hub.site}<Icon name="external" size={14} /></a>
+      <a class="btn go" class:primary={!aside} href={s.link} target="_blank" rel="noopener noreferrer" aria-describedby="si-how">Open {hub.site}<Icon name="external" size={14} /></a>
       <button class="btn ghost" onclick={cancel}>Cancel</button>
     </div>
     <p class="quiet wait" role="status"><i class="dot" class:still={s.offline} aria-hidden="true"></i>{s.offline ? `${hub.site} does not answer right now. Rushes keeps asking until the code runs out.` : 'Waiting for your answer there. Rushes goes on by itself.'}</p>
   {:else}
     <p>{why}</p>
     {#if hub.signProblem}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{hub.signProblem}</span></p>{/if}
-    <div class="row"><button class="btn go" class:lg={!plain} class:primary={plain} aria-disabled={hub.signing} onclick={start}>{hub.signing ? 'Getting a code…' : hub.signProblem ? 'Get a new code' : 'Sign in'}</button></div>
+    <div class="row"><button class="btn go" class:lg={!plain} class:primary={plain && !aside} aria-disabled={hub.signing} onclick={start}>{hub.signing ? 'Getting a code…' : hub.signProblem ? 'Get a new code' : 'Sign in'}</button></div>
     <p class="quiet">You sign in or make an account on {hub.site}, in your browser. Rushes never sees your password.{#if !plain}{' '}Looking and getting styles need no account.{/if}</p>
   {/if}
 </section>

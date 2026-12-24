@@ -114,6 +114,27 @@ test('the page asks the site only when the account is opened', async ({ page }) 
   expect(asked).toEqual(['/api/hub/account']);
 });
 
+test('the first start offers it once, folded, and goes on without it', async ({ page }) => {
+  await page.goto('#/setup');
+  const next = page.getByRole('button', { name: 'Continue' });
+  for (let i = 0; i < 2; i++) await next.click();
+  await expect(page.getByRole('heading', { name: 'Add your footage' })).toBeVisible();
+  const line = page.locator('details', { hasText: 'Rushes account' });
+  await expect(line).toContainText('Optional');
+  await expect(line.getByRole('button', { name: 'Sign in' })).toBeHidden();
+  await line.locator('summary').click();
+  await expect(line).toContainText('Rushes does everything without an account');
+  await line.getByRole('button', { name: 'Sign in' }).click();
+  await expect(line.getByTestId('signin-code')).toHaveText('BCDF-GHJK');
+  await expect(next).toBeEnabled(); // waiting holds nothing up
+  await set(page, { confirm: 'morning-light' });
+  await expect(page.getByText('Signed in as morning-light.')).toBeVisible();
+  await set(page, { reset: true, away: true }); await page.reload();
+  for (let i = 0; i < 2; i++) await next.click();
+  await expect(page.getByRole('heading', { name: 'Add your footage' })).toBeVisible();
+  await expect(line).toHaveCount(0); // on another device there is nothing to sign in to
+});
+
 test('phone and desk, dark and light: targets, width and names', async ({ browser, baseURL }) => {
   for (const colorScheme of ['dark', 'light'] as const) for (const phone of [true, false]) {
     const c = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, hasTouch: phone, isMobile: phone, colorScheme, baseURL });

@@ -258,6 +258,8 @@ desktop app comes back to the front. You type no password in Rushes. Once you ar
 Opening this page asks the site once whether it still knows the sign-in. The account belongs to the computer Rushes runs
 on: a studio opened from [another device](serve.md) does not see who is signed in and cannot act in that name.
 
+The first start offers the sign-in once, as one folded line under your footage. Leave it folded and nothing asks again.
+
 ### Styles
 
 | You want to | Do this |
@@ -271,5 +273,5 @@ on: a studio opened from [another device](serve.md) does not see who is signed i
 | Share yours | **Share this style** on a profile of yours shows what becomes public and what stays with you. Type the style's full name to publish it |
 | Share a new version, or withdraw it | On the style's page; Profiles marks it **Public** and leads there. People who have it keep it |
 
-When the site cannot be reached, the studio shows its last copy with the date. Styles you have keep working. The menu
+While nobody has shared a style, the list says how to share the first one. When the site cannot be reached, the studio shows its last copy with the date. Styles you have keep working. The menu
 of the list switches shared styles off: Rushes then never contacts the site for them.
