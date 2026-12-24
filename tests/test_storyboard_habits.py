@@ -167,15 +167,13 @@ def test_a_locked_setting_is_not_offered(home):
 
 # --------------------------------------------------------------------------------------------- the level of a profile
 def test_a_profile_starts_with_a_level_and_a_shared_style_never_brings_one(home):
-    from rushes.serve import storyboard
+    from rushes.serve import asked
 
     f = home / "data/profiles/mine.toml"
     f.write_text(f.read_text() + '\n[review]\nlevel = "hands-on"\n')
     p = prof(home)
     assert not P.validate(p) and p.get("review.level") == "hands-on" and P.load("talking-head").get("review.level") == ""
-    assert storyboard.levels({"mine": f, "talking-head": P.BUILTIN / "talking-head.toml"}, [str(f.parent)]) == {
-        "mine": "hands-on"
-    }
+    assert asked.levels({"mine": f, "talking-head": P.BUILTIN / "talking-head.toml"}, [str(f.parent)]) == {"mine": "hands-on"}
     for key in ("review.level", "review.storyboard", "review.signoff"):
         assert share.rule_of(key).cls == "never"
     f.write_text(f.read_text().replace("hands-on", "never"))
