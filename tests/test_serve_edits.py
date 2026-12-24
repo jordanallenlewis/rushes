@@ -211,3 +211,30 @@ def test_the_effect_of_decisions_not_saved_yet(tmp_path):
     assert effect["stages"][0] == "captions" and effect["say"].startswith("Makes ")
     assert not (root / "harbour/edits.json").exists() and not (root / "harbour/feedback.json").exists()
     assert c.post(url, json={"feedback": pending}).status_code == 400  # only ever to look
+
+
+def test_two_pages_never_replace_each_others_review_choices(tmp_path):
+    """The second save of the same version is refused with nothing written; after a look at the new one it goes through."""
+    from .test_serve_api import AUTH, make_client
+
+    (tmp_path / "root" / "take1").mkdir(parents=True)
+    c = make_client(tmp_path / "root")
+    url = "/api/takes/take1/feedback"
+    file = tmp_path / "root" / "take1" / "feedback.json"
+
+    def note(text: str, rev: str | None):  # noqa: ANN202
+        body = {"schema": "rushes.feedback/1", "decisions": [], "notes": [{"t": 1, "text": text}]}
+        return c.post(url, params={"rev": rev} if rev else {}, json=body, headers=AUTH)
+
+    first = c.get(url, headers=AUTH).json()["data"]["rev"]
+    assert first == "none"
+    mine = note("mine", first)
+    assert mine.status_code == 200, mine.text
+    before = file.read_bytes()
+    theirs = note("theirs", first)
+    assert theirs.status_code == 409 and theirs.json()["data"]["code"] == "changed" and theirs.json()["error"]["fix"]
+    assert file.read_bytes() == before
+    now = c.get(url, headers=AUTH).json()["data"]
+    assert now["rev"] == mine.json()["data"]["rev"] and now["notes"][0]["text"] == "mine"
+    assert note("theirs", now["rev"]).status_code == 200
+    assert note("a page of an older studio", None).status_code == 200  # it sends no rev: as before
