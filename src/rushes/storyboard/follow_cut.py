@@ -113,43 +113,12 @@ class Board:
         """``pieces`` with the stretches a person left out or put in in Review (``edits.json`` ``cut_spans`` and
         ``keep_spans``), and a notice for what they could not change: speech goes by its sentences. A piece keeps its place
         in the approved order; ``why`` is the reason a changed piece carries."""
-        f = lambda t: round(float(t) * fps)  # noqa: E731
-        at = lambda p: (f(p["src0"]), f(p["src1"]))  # noqa: E731
         silent = lambda p: not self.kept_words or not p.get("sids")  # noqa: E731
-        out, notes = [dict(p) for p in pieces], []
-        shut = [(int(a * fps), -int(-b * fps // 1)) for a, b in avoid]
-        speech = [(int(w["t0"] * fps), -int(-w["t1"] * fps // 1)) for w in words] if self.kept_words else []
         self.taken = cut_spans.seconds(edits, "cut_spans")
-        for want in cut_spans.frames(edits, "keep_spans", fps):
-            free = cut_spans.minus([want], [*shut, *map(at, out)])
-            room = cut_spans.minus(free, speech)
-            if room != free:
-                notes.append("a part you put in has speech in it: put that back by its sentence")
-            for a, b in room:
-                grow = next((i for i, p in enumerate(out) if silent(p) and abs(at(p)[1] - a) <= 1), None)
-                lead = next((i for i, p in enumerate(out) if silent(p) and abs(at(p)[0] - b) <= 1), None)
-                if grow is not None:
-                    i, new = grow, {"src1": round(b / fps, 4)}
-                elif lead is not None:
-                    i, new = lead, {"src0": round(a / fps, 4)}
-                else:
-                    before = [(at(p)[1], i) for i, p in enumerate(out) if at(p)[1] <= a]
-                    i = max(before)[1] + 1 if before else 0
-                    out.insert(i, {"src0": round(a / fps, 4), "src1": round(b / fps, 4), "sids": []})
-                    new = {}
-                out[i] |= new | {"reason": why}
-                near = out[i] if new else out[i - 1 if i else min(1, len(out) - 1)]
-                self.added.append((a / fps, b / fps, self._part_of(near, words)))
-        left: list[dict] = []
-        for p in out:
-            parts = cut_spans.minus([at(p)], cut := cut_spans.frames(edits, "cut_spans", fps))
-            if parts == [at(p)] or not silent(p):
-                if parts != [at(p)] and cut:
-                    notes.append("a part you left out has speech in it: leave that out by its sentence")
-                left.append(p)
-                continue
-            left += [p | {"src0": round(a / fps, 4), "src1": round(b / fps, 4), "reason": why} for a, b in parts if b - a > 1]
-        return left, "; ".join(dict.fromkeys(notes))
+        speech = words if self.kept_words else []
+        out, notes, added = cut_spans.beside_words(pieces, speech, edits, fps, avoid, why, silent)
+        self.added += [(a, b, self._part_of(near, words)) for a, b, near in added]
+        return out, "; ".join(notes)
 
     def _part_of(self, piece: dict, words: list[dict]) -> int:
         """The part a piece plays, by the stretch it shows most of or its first word."""

@@ -127,7 +127,7 @@ from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
-from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms, video_offset_s
+from ..timeline import from_dicts, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
 from ..util import fhash, log, out, run, stderr_of
 from ..voice_activity import voice_envelope
 
@@ -489,7 +489,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     r.info["end_silence_s"] = silence
     words = r.speech_words
     end_card_music_gate(r, env, offset, words)
-    joins = [p["out1"] for p in r.edl["pieces"][:-1]]
+    joins = [p["out1"] for p in r.edl["pieces"][:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
     drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
     if drops:
         r.info["word_end_drops"] = drops
@@ -530,7 +530,7 @@ def sound_gates(r: QARun) -> None:
     wav = ctx.w("qa_audio.wav")
     run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-map", "0:a:0", "-c:a", "pcm_f32le", wav])
     ow = r.speech_words
-    m = measure(wav, [(w[0], w[1]) for w in ow] or None)
+    m = measure(wav, [(w[0], w[1]) for w in ow] or None, loud_spans(r.edl))
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
@@ -4680,7 +4680,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics"),
-    version=14,
+    version=15,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

@@ -60,6 +60,11 @@ def frame_pieces(spans: list[tuple[float, float]], fps: float, rush: str = "main
     return pieces
 
 
+def loud_spans(edl: dict) -> list[tuple[float, float]]:
+    """Where the edit plays a loud moment without words (output time): sound that is no room tone between the words."""
+    return [(float(p["out0"]), float(p["out1"])) for p in edl.get("pieces") or [] if p.get("loud")]
+
+
 def runs(pieces: list[Piece]) -> list[list[Piece]]:
     """Source-ordered runs in playback order. Start fresh after a cold open or a jump back in the script."""
     out: list[list[Piece]] = [[]]

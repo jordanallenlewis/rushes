@@ -18,6 +18,8 @@
 [labels]
 "cut.max_pause" = "Longest pause kept (s)"
 "cut.key_pause" = "Longest pause kept after a key point (s)"
+"cut.loud_moments" = "Keep loud moments without words"
+"cut.loud_max_s" = "Longest loud moment kept (s)"
 "cut.min_piece" = "Shortest piece (s)"
 "cut.fillers" = "Filler words"
 "cut.repeats" = "Repeated words"

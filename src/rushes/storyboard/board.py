@@ -446,7 +446,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
-        "problems": [r["problem"] for r in look["files"] if r["problem"]],
+        "problems": [r["problem"] for r in look["files"] if r["problem"]] + _loud(look["files"], beats),
         "questions": [],
         "review": [],
         "made": {"by": plan.by},
@@ -578,6 +578,20 @@ FLAG_WHY = {
     "empty": "a black or empty picture",
     "short": "over before anyone can see what it is",
 }
+
+
+def _loud(files: list[dict], beats: list[dict]) -> list[str]:
+    """A line per loud moment without words that no beat plays: a storyboard of a talk is made of its words alone."""
+    out = []
+    for r in files:
+        for a, b in r.get("loud") or []:
+            at = [x["at"] for x in beats if x["at"]["file"] == r["name"] and not x["heard"]["text"]]
+            if not any(x["t0"] < b and a < x["t1"] for x in at):
+                out.append(
+                    f"{r['name']} at {clock_text(a)}: something much louder than the voice happens for {b - a:.0f} s and nobody "
+                    "speaks. No part of this storyboard plays it."
+                )
+    return out
 
 
 def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict]:

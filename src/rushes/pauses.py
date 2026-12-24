@@ -10,6 +10,7 @@ A pause gets on the list only for a reason, never because it is there:
 - ``sound``: an edit cut by sound (``cut.engine`` silence or auto-editor) keeps what can be heard, a tool or a game. The
   pause must hold such sound: a quiet stretch in it that is longer than the cut allows takes it off the list.
 - ``picture``: the shots were chosen by the picture (``highlights``). ``whole``: the edit cuts nothing (``none``).
+- ``loud``: something much louder than the voice happens in it (``rushes.loud_moments``).
 - ``asked``: a person decided that this stretch plays whole. ``opening``: between the line copied to the head and the start.
 
 Invariants:
@@ -42,6 +43,7 @@ WHY = {
     "sound": "the sound of the place fills it, with no silence longer than this style allows",
     "picture": "the shot was chosen for its picture",
     "whole": "this edit cuts nothing out",
+    "loud": "something much louder than the voice happens in it",
     "asked": "you chose to keep this part whole",
     "opening": "a beat between the opening line and the start",
 }
@@ -119,17 +121,19 @@ def planned(
     engine: str,
     *,
     asked: Iterable[tuple[float, float]] = (),
+    loud: Iterable[tuple[float, float]] = (),
     sting: tuple[float, float] | None = None,
 ) -> list[dict]:
     """The pauses of the edit that are there on purpose: ``[{t0, t1, s, kind, why}]`` in output time.
 
     ``left_out``: words a trim removed. ``E``: the cut's settings (``key_sids`` among them). ``asked``: stretches of the
-    recording a person decided to play whole (kept sentences, an approved storyboard)."""
+    recording a person decided to play whole (kept sentences, a wait put back in Review, an approved storyboard).
+    ``loud``: the stretches kept for their sound. Around either, the pause may be as long as anywhere else."""
     by_i = {int(w["i"]): w for w in words if not w.get("unheard") and int(w["i"]) not in left_out}
     out = words_in_pieces([{"w": i, "t0": w["t0"], "t1": w["t1"]} for i, w in by_i.items()], from_dicts(pieces))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     opening = max((p["out1"] for p in pieces if p.get("cold_open")), default=None)
-    spans, keys = list(asked), E.get("key_sids") or set()
+    spans, moments, keys = list(asked), list(loud), E.get("key_sids") or set()
     most = float(E["max_pause"])
     after_point = max(most, float(E.get("key_pause", most)))
     rolls = float(E["pre_roll"]) + float(E["post_roll"])
@@ -146,9 +150,11 @@ def planned(
         elif engine == "words" and point and s <= after_point + LONGER_S:
             kind = "point"
         elif any(a - 0.01 <= by_i[i]["t0"] and by_i[j]["t1"] <= b + 0.01 for a, b in spans) or (
-            spans and s - _shown(pieces, t0, t1, spans) <= most + LONGER_S
+            spans and s - _shown(pieces, t0, t1, spans) <= (after_point if point else most) + LONGER_S
         ):
             kind = "asked"
+        elif moments and s - _shown(pieces, t0, t1, [*spans, *moments]) <= (after_point if point else most) + LONGER_S:
+            kind = "loud"
         elif opening is not None and t0 <= opening <= t1 and s <= E["post_roll"] + E.get("lead_in", 0.0) + LONGER_S:
             kind = "opening"
         elif engine in ("highlights", "none"):

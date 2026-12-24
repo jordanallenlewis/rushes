@@ -84,6 +84,8 @@
  "cut.key_post",
  "cut.lead_in",
  "cut.lead_pad",
+ "cut.loud_max_s",
+ "cut.loud_moments",
  "cut.max_cuts_per_min",
  "cut.max_pause",
  "cut.min_piece",

@@ -122,7 +122,7 @@ def stage(ctx_factory, monkeypatch):
 
         measured = iter([-20.0, -16.0 - miss])  # the take, then the first mix
 
-        def fake_measure(path, words=None):
+        def fake_measure(path, words=None, loud=None):
             level = next(measured, -16.0)
             return {"I": level, "TP": -3.0, "floor": -40.0, "floor_pause": -40.0, "clipped": 0, "crest": 15.0}
 

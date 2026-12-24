@@ -27,7 +27,8 @@
           "f1": {"type": "integer", "minimum": 0, "description": "end output frame (exclusive), round(out1 * out_fps) with Python round-half-even; authoritative: the piece has exactly f1 - f0 frames (always > 0)"},
           "sids": {"type": "array", "items": {"type": "integer"}},
           "cold_open": {"const": true, "description": "a copy of a line that also plays in the body, at the head of the edit (cut.cold_open)"},
-          "reason": {"type": "string", "description": "why this shot is in the edit, in plain words (cut.engine = highlights, or a part of the approved storyboard without words)"},
+          "reason": {"type": "string", "description": "why this shot is in the edit, in plain words (cut.engine = highlights, or a part without words: of the approved storyboard, a loud moment, or put in in Review)"},
+          "loud": {"const": true, "description": "kept in an edit by words because something much louder than the voice happens in it (cut.loud_moments)"},
           "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"}
         }
       }
@@ -94,14 +95,24 @@
           "t0": {"type": "number", "minimum": 0, "description": "end of the word before"},
           "t1": {"type": "number", "minimum": 0, "description": "start of the word after"},
           "s": {"type": "number", "minimum": 0, "description": "length (s) without an intro that plays inside it"},
-          "kind": {"enum": ["pace", "point", "sound", "picture", "whole", "asked", "opening"]},
+          "kind": {"enum": ["pace", "point", "sound", "picture", "whole", "asked", "opening", "loud"]},
           "why": {"type": "string", "minLength": 1}
         },
         "additionalProperties": false
       }
     },
+    "left_out": {
+      "type": "array",
+      "description": "stretches without words the cut left out although something much louder than the voice happens there (cut.loud_moments, cut.loud_max_s), in take seconds, with why; edits.json keep_spans brings one back",
+      "items": {
+        "type": "object",
+        "required": ["src0", "src1", "why"],
+        "properties": {"src0": {"type": "number", "minimum": 0}, "src1": {"type": "number", "minimum": 0}, "why": {"type": "string", "minLength": 1}},
+        "additionalProperties": false
+      }
+    },
     "cut_reasons": {"type": "object", "propertyNames": {"pattern": "^[0-9]+$"}, "additionalProperties": {"type": "string"}, "description": "sentence id to why the cut itself left it out, in plain words (a single word left over from a removed sentence, rushes.single_words); edits.json keep brings it back"},
-    "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, scene_end (the next scene start after the last word: the tail stops before it), scene_follows, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, and override (an edge fragment kept by edits.json keep)"},
+    "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, scene_end (the next scene start after the last word: the tail stops before it), scene_follows, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, override (an edge fragment kept by edits.json keep), and start_free / end_free (the edit starts or ends on a stretch without words that belongs there)"},
     "lead_s": {"type": "number", "minimum": 0, "description": "quiet before the first word in the edit (s)"},
     "tail_s": {"type": "number", "description": "from the last word to the end of the last piece (s)"},
     "tail_pad_s": {"type": "number", "minimum": 0, "description": "seconds the render holds the last picture (silent) after the edit, where the speech runs straight on in the source and leaves no room for cut.tail, or for a configured end card's hold.min after the tail beat"},

@@ -315,7 +315,10 @@ def dynamics_gates(
     }
 
 
-def measure(path: str | Path, words: list[tuple[float, float]] | None = None) -> dict:
+def measure(
+    path: str | Path, words: list[tuple[float, float]] | None = None, loud: list[tuple[float, float]] | None = None
+) -> dict:
+    """``loud``: stretches without words kept for their sound; they are no pauses, so no room tone is read in them."""
     x2, sr = sf.read(str(path), dtype="float32", always_2d=True)
     x = x2.mean(1)  # levels on the mid channel (a centred voice reads as one channel of it); peaks on every channel
     fr, n = frames(x, sr)
@@ -359,7 +362,7 @@ def measure(path: str | Path, words: list[tuple[float, float]] | None = None) ->
     res["lowmid_ratio"] = band_ratio(sp, sr, *LOWMID)
     res["sub150_ratio"] = band_ratio(sp, sr, None, BOOM_CUT)
     if words:
-        pauses = pause_mask(len(frms), n, sr, words)
+        pauses = pause_mask(len(frms), n, sr, [*words, *(loud or [])])
         pm = pauses & (frms > 1e-5)
         if pm.sum() >= 4:
             res["floor_pause"] = round(float(np.percentile(fdb[pm], 10)), 1)

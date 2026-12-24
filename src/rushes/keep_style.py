@@ -142,6 +142,7 @@ SECONDS = (
     "strip_duration",
     "max_pause",
     "key_pause",
+    "loud_max_s",
     "min_piece",
     "hold",
     "lead_in",
