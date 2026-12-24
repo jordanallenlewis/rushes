@@ -34,7 +34,7 @@ test('new project validates, uploads, chooses profile and starts', async ({ page
   await expect(disclosure.locator('summary').first()).toContainText('Guided, all steps on');
   await disclosure.locator('summary').first().click();
   await expect(disclosure.locator('summary').first()).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByLabel('Pipeline preview')).toContainText('render');
+  await expect(page.getByLabel('Pipeline preview')).toContainText('Render');
   await expect(page.getByRole('radio').first()).toHaveAccessibleName(/Talking head/);
   await expect(page.getByText(/v0\.1|stub|on the roadmap/i)).toHaveCount(0);
   await page.getByRole('radio', { name: /Screen tutorial/ }).check();

@@ -1,3 +1,4 @@
+import { STEPS, stepInSentence, stepName } from './stepNames';
 import type { Autonomy } from './autonomy.svelte';
 import { fmtTime, type RunView } from './runModel';
 import type { ThreadMessage } from './types';
@@ -28,13 +29,14 @@ export function wording(q: Uncertain) {
   const text = plain(q.question).trim().replace(/[.!]+$/, '');
   if (/[?？]$/.test(text)) return text;
   if (/^(what|how|which|should|do|would|where|when|is|can)\b/i.test(text)) return text + '?';
+  if (!text && q.stage && Object.hasOwn(STEPS, q.stage)) return `What should I use for ${stepInSentence(q.stage)}?`;
   return text ? `What should I use for ${text}?` : `What should I use for ${questionLabel(q)}?`;
 }
 
 export function questionLabel(q: Uncertain) {
   if (q.stage === 'captions' || /caption/i.test(q.question + q.id)) return 'Captions';
   if (/opening/i.test(q.question)) return 'Opening';
-  return q.stage ? sentence(q.stage.replaceAll('_', ' ')).replace(/\.$/, '') : plain(q.question).replace(/[?？]$/, '') || 'This edit';
+  return q.stage ? stepName(q.stage) : plain(q.question).replace(/[?？]$/, '') || 'This edit';
 }
 
 export function used(q: Uncertain) {

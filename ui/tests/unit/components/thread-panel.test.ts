@@ -25,7 +25,7 @@ describe('ThreadPanel', () => {
     const onrun = vi.fn();
     render(ThreadPanel, { take: 't', profile: 'p', onrun });
     expect(await screen.findByText('no music')).toBeInTheDocument();
-    expect(screen.getByText('Applied · re-runs from audio')).toBeInTheDocument();
+    expect(screen.getByText('Applied · re-runs from the sound mix')).toBeInTheDocument();
     await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value: 'make it warmer' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Not applied · kept as a note')).toBeInTheDocument();

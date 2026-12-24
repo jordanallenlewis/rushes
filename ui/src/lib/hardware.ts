@@ -1,6 +1,7 @@
 // The Hardware screen as rows: every device (the GPU Rushes uses, a worker, the CPU, a GPU it cannot use) becomes the
 // same shape, with its meters, one state and what it does (the server's words, as `rushes doctor` says them). Pure, so
 // each state is unit tested.
+import { stepName } from './stepNames';
 import type { DeviceJob, DeviceLive, Hardware, HardwareChoice, HardwareLive, PairedWorker } from './types';
 
 export type Tone = 'ready' | 'busy' | 'muted' | 'danger';
@@ -72,7 +73,7 @@ function meters(l: DeviceLive | undefined): Pick<DeviceRow, 'memory' | 'util' | 
   return { memory, util, temp: l.temp_c !== null ? `${Math.round(l.temp_c)} °C` : null };
 }
 
-const busy = (l: DeviceLive | undefined): DeviceRow['state'] | null => (l?.state === 'busy' ? { text: l.doing ? `Busy · ${l.doing}` : 'Busy', tone: 'busy' } : null);
+const busy = (l: DeviceLive | undefined): DeviceRow['state'] | null => (l?.state === 'busy' ? { text: l.doing ? `Busy · ${stepName(l.doing)}` : 'Busy', tone: 'busy' } : null);
 
 /**
  * `live` is null on a server without the meters, and until the first sample. `offlineSince` is when this page first saw
