@@ -268,7 +268,8 @@ def test_line_ends_and_a_console_without_every_letter(fake_hub, tmp_path):
     env = os.environ | {"PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
     r = subprocess.run([sys.executable, "-m", "rushes", "profile", "look", REF], env=env, capture_output=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    assert b"??" in r.stdout
+    # on Windows Rushes always writes UTF-8, whatever the console's code page (rushes.util)
+    assert ("\u6620\u753b".encode() if os.name == "nt" else b"??") in r.stdout
 
 
 def test_validate_and_run_open_no_connection(fake_hub, monkeypatch):
