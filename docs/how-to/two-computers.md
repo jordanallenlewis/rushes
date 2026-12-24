@@ -179,13 +179,15 @@ Runs happen there too.
 
 **You are asked once**, on each device, after you pair (and once for pairs made before): is the other one your own
 device, and may it open the projects here. Until you answer, it sees nothing. The answer is under **Hardware**, beside
-the device, where you can change it any time.
+the device, where you can change it any time. Only a studio open on this device itself can say it, not one you opened from
+another computer or through a proxy.
 
 - **It can** see, play, change, rename and run every project here, make a new one and add footage.
 - **It cannot** delete anything, open your other files, or reach your settings, accounts, keys, tools and styles. It
-  cannot publish, and it cannot go on through this device to a third one.
+  cannot publish, and somebody else's device cannot change your styles for all videos. It cannot go on through this device
+  to a third one.
 - **To keep one project here**, choose **Keep on this device only** in its menu in the list. Paired devices then do not see
-  it.
+  it, also after its folder gets another name.
 - **AI services** you signed in to, or set a key for, work on a project opened from another device only when both owners
   said **Yes, it is mine**. For anybody else's device they stay off and the project says so. Local models work.
 
@@ -199,7 +201,8 @@ says so at the top, and which device to update.
 replaced: Rushes tells you, and you can load theirs.
 
 **Taking it back** works at once for everything that is asked from then on, and within a few seconds for a page that is
-open. A run the other device started goes on, and you can stop it. In a terminal:
+open. A run says which device started it (**Started by ...**). It stops when you remove that device, and when you say that it is
+not yours while the run uses your AI services. Otherwise it goes on, and you can stop it. In a terminal:
 
 ```bash
 rushes worker projects                      # who may open the projects here, and what is kept

@@ -175,13 +175,13 @@ def _post(  # noqa: PLR0913
     req = urllib.request.Request(url + path_, json.dumps(body).encode(), headers, method=method)
     try:
         with lan.opener(pin, source or "").open(req, timeout=timeout) as r:
-            got = json.loads(r.read(ANSWER_BYTES) or b"{}")
+            got = lan.parse(r.read(ANSWER_BYTES) or b"{}")
             if not isinstance(got, dict):
                 raise ValueError("not a Rushes answer")
             return got
     except urllib.error.HTTPError as e:
         try:
-            said = json.loads(e.read(ANSWER_BYTES) or b"{}")
+            said = lan.parse(e.read(ANSWER_BYTES) or b"{}")
             err = (said.get("error") or {}).get("message")
         except (ValueError, AttributeError, OSError, http.client.HTTPException):
             said, err = {}, None

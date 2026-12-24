@@ -56,6 +56,9 @@ class Run:
     envelope: dict | None = None
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
+    # the paired device it was started from ({"id", "name"}) and whether it may use the owner's AI services
+    by: dict[str, Any] | None = None
+    hosted: bool = True
     done: threading.Event = field(default_factory=threading.Event)
     # Signals and state changes happen under ``lock``. ``exited`` is set (under the lock) once the process has exited
     # but before it is reaped, so its pid and process group cannot have been reused while ``exited`` is false.
@@ -90,6 +93,7 @@ class Run:
             "events_run": self.events_run,
             "last_event": self.last_event,
             "left_s": self.left_s(),
+            "started_by": (self.by or {}).get("name"),
             "envelope": self.envelope,
             "stderr_tail": self.stderr_tail(),
         }
@@ -272,7 +276,7 @@ class Runs:
                     raise err
             r_fd = w_fd = None
             try:
-                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv))
+                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv), by=hosted.FOR.get(), hosted=not hosted.off())
                 run.log = tempfile.TemporaryFile()  # noqa: SIM115 (lives as long as the run record)
                 cmd = [*self.prefix, *argv, "--json"]
                 startup = None

@@ -372,6 +372,8 @@ class Making:
     error: str = ""
     stopped: bool = False
     over: bool = False
+    by: dict | None = None  # as a run's (`rushes.serve.runs.Run`)
+    hosted: bool = True
 
     def view(self) -> dict:
         state = "running" if not self.over else "stopped" if self.stopped else "failed" if self.error else "done"
@@ -424,7 +426,7 @@ class Makers:
                 start_new_session=os.name == "posix", creationflags=procs.start_flags(), env={**os.environ, **hosted.env()},
             )  # fmt: skip
             procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
-            made = self._all[(take, prof)] = Making(proc)
+            made = self._all[(take, prof)] = Making(proc, by=hosted.FOR.get(), hosted=not hosted.off())
         threading.Thread(target=self._follow, args=(made,), daemon=True).start()
         return made.view()
 
@@ -466,6 +468,9 @@ class Makers:
                 made.proc.terminate()
         except ProcessLookupError:
             pass
+
+    def going(self) -> list[tuple[str, str, Making]]:
+        return [(*k, m) for k, m in list(self._all.items()) if not m.over]
 
     def shutdown(self) -> None:
         for take, prof in list(self._all):

@@ -538,7 +538,7 @@ def test_limits(two):
     w = json.loads((book.home / "config" / "workers.json").read_text())["workers"][0]
     host, port = w["url"].removeprefix("https://").rsplit(":", 1)
     open_, codes = [], []
-    time.sleep(2 * mesh_holder.CHECK_S + 1)  # streams of the tests before this one
+    time.sleep(1)  # the streams of the tests before this one were just closed
     (pc.root / "demo" / "_rushes" / "talking-head" / "work" / "events.ndjson").write_text('{"type": "run_start", "seq": 0}\n')
     for _ in range(mesh_holder.STREAMS + 1):
         c = http.client.HTTPSConnection(host, int(port), context=ssl._create_unverified_context(), timeout=20)
@@ -552,10 +552,10 @@ def test_limits(two):
     for c, r in open_:
         r.close()
         c.close()
-    end = time.monotonic() + 20  # and a place is free again once the other side went away
-    while straight_events(book) != 200:
+    end = time.monotonic() + 1  # a place is free at once when the other side went away: a page that
+    while straight_events(book) != 200:  # is loaded again finds one, and is not told that the device is busy
         assert time.monotonic() < end
-        time.sleep(0.5)
+        time.sleep(0.05)
 
 
 def straight_events(book: Studio) -> int:
@@ -693,6 +693,120 @@ def test_three_devices(fresh):
     book.post(f"/api/workers/{book.sees('Tower')['worker']}/remove")
     assert [d["name"] for d in book.get("/api/mesh")["devices"]] == ["Studio PC"]
     assert book.get(f"/mesh/{ids['Studio PC']}/api/takes")
+
+
+# ------------------------------------------------------------------------------------------------ what stays the owner's
+ALWAYS = {"decisions": [], "notes": [{"t": 1.0, "text": "bigger captions", "scope": "always"}]}
+
+
+def test_somebody_else_changes_no_style(two):
+    """A note for all videos writes into the owner's profile: another person can neither save one, nor apply one that waits."""
+    pc, book, at = two
+    project(pc, "styled", profile="mine")
+    (pc.root / "profiles").mkdir(exist_ok=True)
+    style = pc.root / "profiles" / "mine.toml"
+    style.write_text('extends = "talking-head"\n')
+    was, saved = style.read_bytes(), pc.root / "styled" / "feedback.json"
+    save, apply = "/api/takes/styled/feedback?profile=mine", "/api/takes/styled/feedback/apply?profile=mine"
+    pc.says("Notebook", own=False)
+    try:
+        r = book.http.post(at + save, json=ALWAYS)
+        assert not r.json()["ok"] and "Only the owner" in r.json()["error"]["message"] and not saved.exists()
+        assert b"Only the owner" in straight(book, "POST", save, json.dumps(ALWAYS).encode(), {mesh_holder.OWN_HEADER: "1"})[2]
+        assert book.post(at + save, {"decisions": [], "notes": [{"t": 1.0, "text": "bigger captions"}]})  # for this video: yes
+        pc.post(save, ALWAYS)  # one of the owner's own waits
+        assert book.post(at + save, ALWAYS | {"notes": [*ALWAYS["notes"], {"t": 2.0, "text": "more music"}]})
+        r = book.http.post(at + apply, json={})
+        assert not r.json()["ok"] and "Only the owner" in r.json()["error"]["message"]
+        changed = {"notes": [ALWAYS["notes"][0] | {"text": "smaller captions"}]}
+        assert "Only the owner" in book.http.post(at + save, json=ALWAYS | changed).text
+        assert style.read_bytes() == was
+    finally:
+        pc.says("Notebook", own=True)
+    assert book.post(at + save, ALWAYS)  # one person's two devices: their own style
+
+
+def ends(studio: Studio, run: str, within: float) -> str:
+    end = time.monotonic() + within
+    while (state := studio.get(f"/api/runs/{run}")["state"]) in ("running", "paused") and time.monotonic() < end:
+        time.sleep(0.05)
+    return state
+
+
+def test_a_run_ends_with_the_word_of_the_owner(fresh):
+    """A run another device started has the owner's AI services only as long as the owner calls that device their own."""
+    pc, book = fresh("Studio PC"), fresh("Notebook")
+    for name in ("a", "b", "mine"):
+        project(pc, name)
+    pc.share()
+    book.pair(pc)
+    pc.says("Notebook", own=True, allow=True)
+    book.says("Studio PC", own=True)
+    at = f"/mesh/{book.sees('Studio PC', lambda d: d['state'] == 'ready')['device']}"
+
+    def start(take: str) -> str:
+        return book.post(f"{at}/api/takes/{take}/run", {"profile": "talking-head"}, 202)["run_id"]
+
+    own = pc.post("/api/takes/mine/run", {"profile": "talking-head"}, 202)["run_id"]
+    first = start("a")
+    assert pc.get(f"/api/runs/{first}")["started_by"] == "Notebook" and pc.get(f"/api/runs/{own}")["started_by"] is None
+    pc.says("Notebook", own=False)
+    assert ends(pc, first, 3) == "cancelled"
+    second = start("b")  # local models only: it may go on without that word
+    pc.says("Notebook", own=False)
+    assert pc.get(f"/api/runs/{second}")["state"] == "running"
+    env = {**os.environ, "HOME": str(pc.home), "RUSHES_CONFIG_DIR": str(pc.home / "config")}
+    env["RUSHES_SETTINGS"] = str(pc.home / "config" / "settings.toml")
+    gone = ["worker", "pairs", "--remove", pc.grant("Notebook")["id"]]  # removed by another process
+    subprocess.run([sys.executable, "-m", "rushes", *gone], env=env, check=True, capture_output=True)
+    assert ends(pc, second, 8) == "cancelled"
+    assert pc.get(f"/api/runs/{own}")["state"] == "running"
+
+
+@pytest.mark.parametrize("passed_on", ["X-Forwarded-For", "Forwarded", "Via", "X-Real-IP"])
+def test_only_the_person_at_the_device_gives_something(two, passed_on):
+    """A studio opened on another computer, or through a proxy, says nothing about who may do what here."""
+    pc, _, _ = two
+    row = pc.grant("Notebook")
+    head = {passed_on: "192.0.2.7"}
+    assert pc.http.get("/api/mesh", headers=head).json()["data"]["here"] is False
+    for path, body in (
+        (f"/api/sharing/pairs/{row['id']}/projects", {"allow": True, "own": True}),
+        ("/api/takes/private/mesh", {"shown": True}),
+    ):
+        r = pc.http.post(path, json=body, headers=head)
+        assert r.status_code == 403 and "at this device" in r.json()["error"]["message"]
+    assert pc.get("/api/mesh")["here"] is True and pc.grant("Notebook") == row | {"used": pc.grant("Notebook")["used"]}
+
+
+def test_here_is_an_address_of_this_computer():
+    from types import SimpleNamespace as N
+
+    from rushes.serve.guard import here
+
+    def asks(client: str | None, server: str = "10.0.0.5", **headers: str) -> bool:
+        return here(N(client=N(host=client) if client else None, scope={"server": (server, 80)}, headers=headers))
+
+    assert asks("127.0.0.1") and asks("::1") and asks("10.0.0.5")
+    assert not asks("10.0.0.6") and not asks(None) and not asks("mesh") and not asks("127.0.0.1", **{"x-forwarded-host": "a"})
+
+
+def test_a_kept_project_stays_kept_under_another_name(two):
+    pc, book, at = two
+    project(pc, "before")
+    pc.post("/api/takes/before/mesh", {"shown": False})
+    (pc.root / "before").rename(pc.root / "after")
+    names = lambda: [t["take"] for t in book.get(f"{at}/api/takes")]  # noqa: E731
+    assert not {"before", "after"} & set(names())
+    assert book.http.get(f"{at}/api/takes/after/files").status_code == 404
+    assert next(t for t in pc.get("/api/takes") if t["take"] == "after")["kept"] is True
+    pc.post("/api/takes/after/mesh", {"shown": True})
+    assert "after" in names()
+    pc.post("/api/takes/after/mesh", {"shown": False})  # also when the folder of the runs is deleted by hand
+    import shutil
+
+    shutil.rmtree(pc.root / "after" / "_rushes")
+    assert "after" not in names()
 
 
 # ------------------------------------------------------------------------------------------------ hostile answers
@@ -859,3 +973,76 @@ def test_the_command_line_says_the_same(tmp_path, monkeypatch, capsys):
     assert said("--show", str(take))["kept"] == []
     assert main(["worker", "projects", "nobody", "--allow"]) != 0
     assert main(["worker", "projects", "--allow"]) != 0
+
+
+DEEP = b"[" * 200_000
+
+
+@pytest.mark.parametrize(
+    "body", [DEEP, b'{"ok": true, "data": ' + DEEP, b'{"ok": true, "data": {"projects": NaN}}', b"\xff", b""]
+)
+def test_nonsense_does_not_stick(hostile, body):
+    h, c, at = hostile
+
+    def state(want: str) -> dict:
+        end = time.monotonic() + 40
+        while (d := c.get("/api/mesh").json()["data"]["devices"][0])["state"] != want:
+            assert time.monotonic() < end, d["state"]
+            time.sleep(0.05)
+        return d
+
+    h.says(200, {}, body)
+    state("bad_answer")
+    r = c.get(f"{at}/api/takes/x/files")
+    assert r.status_code == 502 and r.json()["data"]["code"] == "bad_answer"
+    _hello(h)
+    state("ready")  # it is asked again
+
+
+def test_only_known_fields_of_a_list_reach_the_page(hostile):
+    h, c, at = hostile
+    run = {
+        "profile": "p",
+        "status": {"a": 1},
+        "master": "yes",
+        "updated": 1e400,
+        "name": "N\u202e" + "x" * 999,
+        "argv": ["/home/x"],
+    }
+    take = {
+        "take": "good", "path": "/etc", "videos": ["a.mp4", 7], "profiles": ["p", {}], "evil": {"x": []}, "hidden": True,
+        "sources": [{"file": "a.mp4", "duration": True, "role": ["main"], "x": 1}, 5], "runs": [run, {"status": "done"}],
+    }  # fmt: skip
+    data = HELLO | {"takes": [take, {"take": "../x"}, None], "capabilities": {"storyboard": True, "__proto__": True, "a": 1}}
+    h.says(200, {}, json.dumps({"ok": True, "data": data}).encode().replace(b"Infinity", b"1e400"))
+    end = time.monotonic() + 20
+    while not (d := c.get("/api/mesh").json()["data"]["devices"][0])["takes"]:
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    assert d["capabilities"] == {"storyboard": True}
+    (got,) = d["takes"]
+    assert got.pop("runs") == [
+        {"profile": "p", "status": None, "running": None, "outdir": "", "master": False, "updated": None, "name": "N" + "x" * 298}
+    ]
+    assert got == {
+        "take": "good", "path": "good", "videos": ["a.mp4"], "profiles": ["p"],
+        "sources": [{"file": "a.mp4", "role": None, "duration": None}],
+    }  # fmt: skip
+
+
+def test_a_refusal_comes_with_its_reason_whatever_was_sent(two):
+    """Not as a broken connection, which would look like a device that is off."""
+    _, book, _ = two
+    for _ in range(5):
+        for path, n in (("/api/takes/demo/run", mesh_holder.BODY_MAX + 1), ("/api/trash/empty", 1 << 20)):
+            status, _, body = straight(book, "POST", path, b"x" * n)
+            assert status in (404, 413) and json.loads(body)["error"]["message"]
+
+
+def test_a_deep_message_to_the_holder_is_refused(two):
+    _, book, _ = two
+    for path in ("/api/takes/demo/run", "/api/takes", "/api/takes/demo/feedback"):
+        for deep in (DEEP, DEEP[:5000]):
+            status, _, body = straight(book, "POST", path, deep)
+            assert status in (400, 413, 500) and b"Traceback" not in body
+    assert book.sees("Studio PC", lambda d: d["state"] == "ready")

@@ -127,6 +127,19 @@ def _write_private(f: Path, data: bytes) -> None:
         raise
 
 
+def parse(raw: bytes | str) -> Any:
+    """JSON another device sent. ValueError for whatever is none: also for nesting without end, and for the numbers JSON
+    does not have (NaN), which a page could not read."""
+
+    def none(what: str) -> Any:
+        raise ValueError(f"{what} is not JSON")
+
+    try:
+        return json.loads(raw, parse_constant=none)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+
+
 def _read_json(f: Path) -> Any:
     from .cache import read_text_shared  # noqa: PLC0415
 

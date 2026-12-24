@@ -749,10 +749,10 @@ paths:
       summary: "The projects of the devices this one is paired with, as last known (they are asked beside this answer), and the pairs this owner has not said anything about yet"
       description: |
         `devices`: `device` (the start of its certificate's sha256), `name`, `state` (checking, ready, offline,
-        not_shared, not_allowed, closed, update), `level` (full; look: another release line, nothing can be changed;
+        not_shared, not_allowed, closed, update, bad_answer), `level` (full; look: another release line, nothing can be changed;
         none), `version`, `update` (which side), `own` and `hosted_ai` (its AI services may be used), `seen` (Unix
         seconds), `capabilities` and `takes` (rows of GET /api/takes). `ask`: `id` and `name` of pairs. `opened`: a paired device may open
-        the projects here. 403 for a request a
+        the projects here. `here`: the request comes from this device itself; only then `ask` has rows and permissions can be given. 403 for a request a
         page of another origin started.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -2462,6 +2462,7 @@ components:
         exit_code: {type: [integer, "null"]}
         events_run: {type: [string, "null"], description: "the `run` id of its rushes.event/1 events"}
         last_event: {type: [object, "null"]}
+        started_by: {type: [string, "null"], description: "the paired device it was started from; null: this device"}
         left_s: {type: [number, "null"], description: "seconds until it ends, from its events and the stage times of the run before; null while unknown or not running"}
         envelope: {oneOf: [{type: "null"}, {$ref: "#/components/schemas/Envelope"}]}
         stderr_tail: {type: string, description: last lines of its log}

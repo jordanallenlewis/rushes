@@ -1063,8 +1063,9 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve takes")
     async def takes_ep(request: Request) -> Response:
         def look() -> list[dict]:
-            kept = mesh_holder.Kept(mesh_member.folder()).all()
-            return [{**t, "kept": str(Path(t["path"]).resolve()) in kept} for t in _takes(root, runs)]
+            kept = mesh_holder.Kept(mesh_member.folder())
+            folders = kept.all()
+            return [{**t, "kept": kept.has(Path(t["path"]), folders)} for t in _takes(root, runs)]
 
         return _ok("serve takes", await anyio.to_thread.run_sync(look))
 
@@ -1089,16 +1090,23 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(e.status, "usage", e.message, e.fix) from None
 
         def look() -> dict:
-            pairs = share_pairs().pairs()
-            ask = [{"id": p["id"], "name": p["name"]} for p in pairs if p["projects"] is None]
-            return {"devices": mesh_pool().view(), "ask": ask, "opened": any(p["projects"] for p in pairs)}
+            pairs, here = share_pairs().pairs(), guard.here(request)
+            ask = [{"id": p["id"], "name": p["name"]} for p in pairs if here and p["projects"] is None]
+            return {"devices": mesh_pool().view(), "here": here, "ask": ask, "opened": any(p["projects"] for p in pairs)}
 
         return _ok("serve mesh", await anyio.to_thread.run_sync(look))
+
+    def only_here(request: Request) -> None:
+        """What gives another device something is said at this one: not in a studio opened over the network, by its link
+        or through a proxy."""
+        if not guard.here(request):
+            raise _Answer(403, "usage", "Only the person at this device can decide this.", "Open Hardware there.")
 
     @handle("worker projects")
     async def pair_projects_ep(request: Request) -> Response:
         """What this owner says about a paired device: ``own`` (it is theirs too) and ``allow`` (it may open the projects
-        here)."""
+        here). Only the person at this device says it."""
+        only_here(request)
         from .. import mesh  # noqa: PLC0415
 
         pid, body = request.path_params["pair"], await _small_body(request)
@@ -1109,6 +1117,7 @@ def build_app(cfg: Config) -> Starlette:
         )
         if said is None:
             raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
+        await anyio.to_thread.run_sync(holder.stop_ended)
         mesh_pool().look_again()
         return _ok("worker projects", sharing_state())
 
@@ -1118,6 +1127,8 @@ def build_app(cfg: Config) -> Starlette:
         body, t = await _small_body(request), take_dir(request.path_params["take"])
         if set(body) != {"shown"} or not isinstance(body["shown"], bool):
             raise RushesError("usage", "send shown: true or false", fix='{"shown": false}')
+        if body["shown"]:
+            only_here(request)
         await anyio.to_thread.run_sync(mesh_holder.Kept(mesh_member.folder()).set, t, not body["shown"])
         return _ok("serve take mesh", {"take": t.name, "kept": not body["shown"]})
 
@@ -2511,6 +2522,7 @@ def build_app(cfg: Config) -> Starlette:
 
         if not (pid.isalnum() and len(pid) <= 40) or not await anyio.to_thread.run_sync(remove):
             raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
+        await anyio.to_thread.run_sync(holder.stop_ended)
         return _ok("serve sharing pair remove", sharing_state())
 
     @handle("serve sharing pair answer")
@@ -2693,7 +2705,7 @@ def build_app(cfg: Config) -> Starlette:
 
         return spec.capabilities(build_parser())
 
-    holder = mesh_holder.Holder(cfg.root, runs, list(routes), can_do, mesh_member.folder())
+    holder = mesh_holder.Holder(cfg.root, runs, list(routes), can_do, mesh_member.folder(), makers)
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():
@@ -2732,6 +2744,7 @@ def build_app(cfg: Config) -> Starlette:
         # old copies go while sharing is off, too; while it is on its worker sees to them
         tidier = copies.Tidier(lambda: None if "on" in shared else share_store(), log).start()
         threading.Thread(target=tidier.once, daemon=True, name="rushes-copies-start").start()
+        threading.Thread(target=holder.watch, args=(closing,), daemon=True, name="rushes-mesh-runs").start()
         async with BlockingPortal() as portal, anyio.create_task_group() as tg:
             holder.portal = portal  # paired devices are answered from now until the studio closes
             tg.start_soon(periodic_cleanup)

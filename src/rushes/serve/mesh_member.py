@@ -16,6 +16,7 @@ Invariants:
 - Only paired devices are asked, at the address and certificate of their pair, and a redirect is no answer. Test: tests/test_mesh_projects.py::test_the_studio_asks_nobody_else
 - The page's token, cookies and addresses are not sent on, and a holder's headers are not believed. Test: tests/test_mesh_projects.py::test_a_hostile_holder
 - A page from elsewhere cannot use a paired device. Test: tests/test_mesh_projects.py::test_a_web_page_cannot_use_it
+- Nonsense from a device never keeps it from being asked again, and only known fields of its list reach the page. Test: tests/test_mesh_projects.py::test_nonsense_does_not_stick
 - Nothing is changed on a device with another release of Rushes. Test: tests/test_mesh_projects.py::test_another_release_can_only_be_looked_at
 """
 
@@ -41,7 +42,7 @@ from .. import lan, mesh, workers
 from ..contract import RushesError, envelope
 from . import mesh_table
 from .guard import safe_name
-from .mesh_holder import ANSWER_MAX, AT_ONCE, OWN_HEADER, PIECE, PREFIX, UPLOAD_MAX, VERSION_HEADER, _version, release
+from .mesh_holder import ANSWER_MAX, AT_ONCE, BODY_MAX, OWN_HEADER, PIECE, PREFIX, UPLOAD_MAX, VERSION_HEADER, _version, release
 from .mesh_table import PROJECTS_V, Pass
 
 ONLINE_S, OFFLINE_S = 4.0, 15.0  # a device is asked again after this long, while a page looks
@@ -71,7 +72,7 @@ def device_id(pin: str) -> str:
 @dataclass
 class _Device:
     said: dict[str, Any] = field(default_factory=dict)  # its last hello, checked
-    state: str = "checking"  # checking | ready | offline | not_shared | not_allowed | closed | update
+    state: str = "checking"  # checking | ready | offline | not_shared | not_allowed | closed | update | bad_answer
     seen: float | None = None
     asked: float = 0.0
     asking: bool = False
@@ -165,7 +166,7 @@ class Pool:
                 state = "not_shared"
             else:
                 status, _, raw = self._call(w, "GET", PREFIX, limit=ANSWER_MAX, wait=READ_S)
-                doc = json.loads(raw)
+                doc = lan.parse(raw)
                 if status == 200 and isinstance(doc, dict):
                     said = _hello(doc.get("data"))
                     state = "update" if said is None else "ready" if said["allowed"] else "not_allowed"
@@ -173,13 +174,16 @@ class Pool:
                     state = "update"  # a Rushes from before projects were shared
                 elif status == 503:
                     state = "closed"
-        except (Away, OSError, ValueError):
+        except (Away, OSError):
             pass
-        with d.changed:
-            d.asking, d.asked, d.state = False, time.monotonic(), state
-            if said is not None:
-                d.said, d.seen = said, time.time()
-            d.changed.notify_all()
+        except (Refused, ValueError):
+            state = "bad_answer"  # it is there, but says nothing this studio takes
+        finally:  # whatever happened: it is asked again the next time
+            with d.changed:
+                d.asking, d.asked, d.state = False, time.monotonic(), state
+                if said is not None:
+                    d.said, d.seen = said, time.time()
+                d.changed.notify_all()
 
     def _keep(self) -> None:
         now = time.monotonic()
@@ -275,7 +279,7 @@ class Pool:
             target = PREFIX + path + (f"?{query}" if query else "")
             if rule.kind == "media":
                 return await self._media(request, w, d, target)
-            body = await _bounded(request)
+            body = await _bounded(request, UPLOAD_MAX if rule.kind == "upload" else BODY_MAX)
             headers = {"Content-Type": "application/octet-stream" if rule.kind == "upload" else "application/json"}
             if rule.kind == "upload" and (part := request.headers.get("content-range")):
                 headers["Content-Range"] = part[:100]
@@ -290,7 +294,7 @@ class Pool:
             if status == 401:
                 raise Refused(403, "not_paired", "That device no longer knows this one.", "Pair again in Hardware.")
             try:
-                json.loads(data)
+                lan.parse(data)
             except ValueError:
                 raise Refused(502, "bad_answer", "That device sent something this one does not take.") from None
             return Response(data, status, {"cache-control": "no-store", "content-security-policy": SANDBOX}, "application/json")
@@ -441,7 +445,7 @@ def _lines(r: Any) -> Iterator[dict]:
             if len(line) > LINE_MAX:
                 return
             if line.strip():
-                doc = json.loads(line)
+                doc = lan.parse(line)
                 if isinstance(doc, dict):
                     yield doc
             else:
@@ -457,14 +461,14 @@ def only_this_page(site: str | None) -> None:
         raise Refused(403, "elsewhere", "Another web page cannot use your devices.")
 
 
-async def _bounded(request: Request) -> bytes:
+async def _bounded(request: Request, most: int) -> bytes:
     n = request.headers.get("content-length")
-    if n is not None and (not n.isdigit() or int(n) > UPLOAD_MAX):
+    if n is not None and (not n.isdigit() or int(n) > most):
         raise Refused(413, "too_large", "That is too much for one request.")
     out = bytearray()
     async for part in request.stream():
         out += part
-        if len(out) > UPLOAD_MAX:
+        if len(out) > most:
             raise Refused(413, "too_large", "That is too much for one request.")
     return bytes(out)
 
@@ -477,7 +481,7 @@ def _refusal(e: Refused) -> Response:
 def _said(status: int, data: bytes) -> Refused:
     """What the device answered instead of a file, with its words but none of its headers."""
     try:
-        doc = json.loads(data)
+        doc = lan.parse(data)
         message, code = str(doc["error"]["message"])[:300], str((doc.get("data") or {}).get("code") or "failed")[:40]
     except (ValueError, KeyError, TypeError, AttributeError):
         message, code = "That device has no such file.", "failed"
@@ -489,22 +493,57 @@ def _hello(doc: Any) -> dict[str, Any] | None:
     if not isinstance(doc, dict) or doc.get("projects") != PROJECTS_V or not isinstance(doc.get("version"), str):
         return None
     caps, takes = doc.get("capabilities"), doc.get("takes")
-    good = []
-    for t in takes[:5000] if isinstance(takes, list) else []:
-        if isinstance(t, dict) and isinstance(t.get("take"), str) and safe_name(t["take"], spaces=True):
-            if all(isinstance(t.get(k), list) for k in ("videos", "sources", "profiles", "runs")):
-                good.append(t)
+    good = [t for t in map(_take, takes[:5000]) if t is not None] if isinstance(takes, list) else []
     return {
         "projects": PROJECTS_V,
         "version": doc["version"][:40],
         "name": mesh.said_name(doc.get("name")),
         "allowed": doc.get("allowed") is True,
         "hosted_ai": doc.get("hosted_ai") is True,
-        "capabilities": {k: v for k, v in caps.items() if isinstance(k, str) and isinstance(v, bool)}
+        "capabilities": {k: v for k, v in caps.items() if _CAPABILITY.fullmatch(k) and isinstance(v, bool)}
         if isinstance(caps, dict)
         else {},
         "takes": good if doc.get("allowed") is True else [],
     }
+
+
+def _text(v: Any) -> str | None:
+    return "".join(ch for ch in v[:300] if ch.isprintable()) if isinstance(v, str) else None
+
+
+def _number(v: Any) -> float | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e15 else None
+
+
+def _flag(v: Any) -> bool:
+    return v is True
+
+
+# What the list of projects shows, and what each is (ui/src/lib/types.ts). Anything else a device says is not passed on.
+_SOURCE = {"file": _text, "role": _text, "from": _text} | dict.fromkeys(
+    ("duration", "width", "height", "fps", "size", "audio", "offset"), _number
+)
+_RUN = {
+    "profile": _text, "status": _text, "master": _flag, "draft": _flag, "running": _text, "storyboard": _flag,
+    "updated": _number, "name": _text, "name_source": _text, "title": _text,
+}  # fmt: skip
+_CAPABILITY = re.compile(r"[a-z][a-z0-9_]{0,59}")
+
+
+def _rows(rows: Any, form: dict[str, Any], needs: str) -> list[dict[str, Any]]:
+    good = [{k: take(r[k]) for k, take in form.items() if k in r} for r in rows[:500] if isinstance(r, dict)]
+    return [r for r in good if r.get(needs)]
+
+
+def _take(t: Any) -> dict[str, Any] | None:
+    """A project of a device's list: the known fields, each of its kind."""
+    if not isinstance(t, dict) or not isinstance(t.get("take"), str) or not safe_name(t["take"], spaces=True):
+        return None
+    if not all(isinstance(t.get(k), list) for k in ("videos", "sources", "profiles", "runs")):
+        return None
+    names = {k: [s for s in map(_text, t[k][:500]) if s] for k in ("videos", "profiles")}
+    runs = [{"status": "none", "running": None, "outdir": ""} | r for r in _rows(t["runs"], _RUN, "profile")]
+    return {"take": t["take"], "path": t["take"], **names, "sources": _rows(t["sources"], _SOURCE, "file"), "runs": runs}
 
 
 def _range(header: str | None) -> tuple[int | None, int | None] | None:

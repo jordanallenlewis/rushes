@@ -9,6 +9,7 @@ import os
 import re
 import stat
 from pathlib import Path
+from typing import Any
 
 from ..contract import RushesError
 from ..util import open_shared
@@ -80,6 +81,21 @@ def check_origin(origin: str | None, hosts: frozenset[str]) -> bool:
 
 def token_ok(given: str | None, token: str) -> bool:
     return bool(given) and hmac.compare_digest(given.encode(), token.encode())
+
+
+PASSED_ON = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
+
+
+def here(request: Any) -> bool:
+    """Whether the request comes from this computer: from loopback, or from the very address it was sent to. A proxy on this
+    computer connects from here for everybody, so what one has passed on is not from here."""
+    if request.client is None or any(k in PASSED_ON or k.startswith("x-forwarded") for k in request.headers):
+        return False
+    try:
+        ip = ipaddress.ip_address(request.client.host)
+        return ip.is_loopback or ip == ipaddress.ip_address((request.scope.get("server") or ("", 0))[0])
+    except ValueError:
+        return False
 
 
 def safe_name(s: str, *, spaces: bool = False) -> bool:

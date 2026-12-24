@@ -20,6 +20,8 @@ Invariants:
 - A project kept here, a hidden one, a link and another spelling do not exist. Test: tests/test_mesh_projects.py::test_a_project_kept_here_does_not_exist
 - No answer holds a folder outside a project, a command line or a log. Test: tests/test_mesh_projects.py::test_answers_hold_no_folder_of_the_holder
 - Hosted AI is used only between two devices of one person. Test: tests/test_mesh_projects.py::test_hosted_ai_needs_both_owners_to_say_it_is_theirs
+- What a device started stops when its pair ends, or when it is no longer the owner's own and uses their AI services. Test: tests/test_mesh_projects.py::test_a_run_ends_with_the_word_of_the_owner
+- Somebody else changes a project, never the owner's styles. Test: tests/test_mesh_projects.py::test_somebody_else_changes_no_style
 - Bodies, answers and requests at once are bounded. Test: tests/test_mesh_projects.py::test_limits
 """
 
@@ -29,6 +31,7 @@ import contextlib
 import json
 import os
 import queue
+import select
 import threading
 import time
 import urllib.parse
@@ -45,6 +48,7 @@ from ..util import log
 from . import home, mesh_table
 from .guard import safe_name
 from .mesh_table import PROJECTS_V, Pass
+from .runs import LIVE
 
 PREFIX = "/v1/projects"
 OWN_HEADER, VERSION_HEADER = "Rushes-Own", "Rushes-Version"
@@ -54,6 +58,8 @@ ANSWER_MAX = 32 << 20
 PIECE = 4 << 20  # of a file
 AT_ONCE = 6  # requests of one pair
 STREAMS = 4  # event streams of one pair
+DRAIN_S = 5.0
+LOOK_S = 0.25  # and this often whether anybody still reads it
 CHECK_S = 2.0  # an event stream looks this often whether it may go on
 SEND_HEADERS = {
     "content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified", "cache-control",
@@ -74,7 +80,11 @@ def release(version: str) -> tuple[int, ...]:
 
 
 class Kept:
-    """The projects the owner keeps on this device: their folders, in ``projects.json`` beside the pairs."""
+    """The projects the owner keeps on this device: a file in the project, which goes along when its folder gets another
+    name or place, and their folders in ``projects.json`` beside the pairs, for one whose ``_rushes`` was deleted. Either
+    is enough."""
+
+    MARK = Path("_rushes", ".kept-here")
 
     def __init__(self, folder: Path):
         self.file = folder / "projects.json"
@@ -83,8 +93,17 @@ class Kept:
         rows = lan.read_doc(self.file).get("kept")
         return {r for r in rows if isinstance(r, str)} if isinstance(rows, list) else set()
 
+    def has(self, take: Path, folders: set[str] | None = None) -> bool:
+        return os.path.lexists(take / self.MARK) or str(take.resolve()) in (self.all() if folders is None else folders)
+
     def set(self, take: Path, kept: bool) -> None:
-        key = str(take.resolve())
+        key, mark = str(take.resolve()), take / self.MARK
+        if kept and take.is_dir():
+            with contextlib.suppress(OSError):  # a disk that is only for reading: the list holds it
+                mark.parent.mkdir(exist_ok=True)
+                mark.touch()
+        elif not kept:
+            mark.unlink(missing_ok=True)
         self.file.parent.mkdir(parents=True, exist_ok=True)
         with lan.locked(self.file):
             now = self.all()
@@ -102,8 +121,11 @@ GONE = (404, "not_found", "That project is not on that device, or its owner keep
 
 
 class Holder:
-    def __init__(self, root: Path, runs: Any, routes: list[Any], capabilities: Callable[[], dict], folder: Path):
-        self.root, self.runs = Path(os.path.realpath(root)), runs
+    def __init__(
+        self, root: Path, runs: Any, routes: list[Any], capabilities: Callable[[], dict], folder: Path, makers: Any = None
+    ):
+        self.root, self.runs, self.makers = Path(os.path.realpath(root)), runs, makers
+        self.pairs = folder / "pairs.json"
         self.kept = Kept(folder)
         self._capabilities = capabilities
         self.router = Router(routes=[r for r in map(_passing, routes) if r is not None])
@@ -129,6 +151,8 @@ class Holder:
         d = self.root / take
         if home.is_link(self.root, take) or not d.is_dir() or str(d.resolve()) in not_these or d.resolve() != d:
             return False
+        if os.path.lexists(d / Kept.MARK):
+            return False
         names = os.listdir(d)
         return (
             "_rushes" in names
@@ -150,11 +174,43 @@ class Holder:
         """A run of a project (setting up a tool is a run of this device too, and is nobody else's business)."""
         return Path(run.outdir).is_relative_to(self.root) and self.shown(run.take)
 
+    # ---------------------------------------------------------------------------------------- what they started
+    def stop_ended(self) -> None:
+        """Stop what a paired device started here once its pair is gone, or once it uses this owner's AI services and is no
+        longer called their own."""
+        mine = [r for r in self.runs.list() if r.by and r.state in LIVE and not r.exited]
+        making = [m for m in (self.makers.going() if self.makers else []) if m[2].by]
+        if not mine and not making:
+            return
+        try:
+            own = {p["id"]: p.get("own") is True for p in lan.pair_rows(lan.read_doc(self.pairs)) if "pending" not in p}
+        except OSError:
+            return  # it cannot be read now: nothing is known to have changed
+
+        def ends(x: Any) -> bool:
+            return x.by["id"] not in own or (x.hosted and not own[x.by["id"]])
+
+        for run in filter(ends, mine):
+            with contextlib.suppress(RushesError):  # it ended meanwhile
+                self.runs.cancel(run)
+                log(f"projects: run {run.run_id} stopped, the device that started it (pair {run.by['id']}) may no longer")
+        for take, prof, made in making:
+            if ends(made):
+                self.makers.stop(take, prof)
+
+    def watch(self, closing: threading.Event) -> None:
+        """The pairs can change in another process (`rushes worker`), and by the word of the other device."""
+        while not closing.wait(CHECK_S):
+            try:
+                self.stop_ended()
+            except Exception as e:  # noqa: BLE001 - it has to go on looking
+                log(f"projects: could not look after the runs of paired devices ({type(e).__name__})")
+
     # ---------------------------------------------------------------------------------------- a request
     def serve(self, h: Any, pair_id: str, pair: Callable[[], dict | None]) -> None:
         """Answer the request of ``h`` (`rushes.worker` has checked its token). ``pair``: that pair as it is now."""
         h.close_connection = True  # one request a connection: nothing left unread can be taken for the next one
-        route, status = "-", 500
+        route, status, read = "-", 500, False
         try:
             url = urllib.parse.urlsplit(h.path)
             inner = url.path.removeprefix(PREFIX)
@@ -187,18 +243,23 @@ class Holder:
                     status = self._events(h, inner, query, pair)
                 return
             with self._place(pair_id, "json", AT_ONCE):
+                read = True
                 body = self._read(h, rule)
                 if (h.command, route) == ("POST", "/api/takes"):
                     self._new(body)
-                hosted_ai = _both_own(h, pair())
-                status, headers, data = self._ask(h, rule, inner, query, body, hosted_ai)
-                self._allowed(pair())  # taken back while the handler worked
+                row = pair()
+                self._allowed(row)
+                status, headers, data = self._ask(h, rule, inner, query, body, row)
+                self.stop_ended()  # a run this very request started, when the owner took it back meanwhile
+                self._allowed(pair())
                 if rule.kind != "media":
                     data = self._clean(route, data, headers)
                     headers.pop("content-length", None)
                 self._send(h, status, headers, data)
         except _Refused as e:
             status = e.status
+            if not read or e.status == 413:
+                _drain(h)
             error = RushesError("usage", e.message, fix=e.fix)
             self._send(h, status, {}, _bytes(envelope("mesh projects", False, {"code": e.code}, error)))
         finally:
@@ -243,7 +304,7 @@ class Holder:
     def _new(self, body: bytes) -> None:
         """A new project never opens a folder that is there already and is not shown."""
         try:
-            doc = json.loads(body or b"{}")
+            doc = lan.parse(body or b"{}")
         except ValueError:
             return  # the handler says what is wrong with it
         name = doc.get("name") if isinstance(doc, dict) else None
@@ -252,7 +313,7 @@ class Holder:
                 raise _Refused(409, "taken", "Pick another name.")
 
     # ---------------------------------------------------------------------------------------- the studio's handlers
-    def _ask(self, h: Any, rule: Pass, path: str, query: str, body: bytes, hosted_ai: bool) -> tuple[int, dict[str, str], bytes]:
+    def _ask(self, h: Any, rule: Pass, path: str, query: str, body: bytes, row: dict) -> tuple[int, dict[str, str], bytes]:
         given = {}
         if body:
             given["content-type"] = "application/octet-stream" if rule.kind == "upload" else "application/json"
@@ -265,7 +326,7 @@ class Holder:
                 given["if-range"] = tag[:200]
         scope = self._scope("http", h.command, path, query, given)
         try:
-            return self._portal().call(self._answer, scope, body, hosted_ai)
+            return self._portal().call(self._answer, scope, body, _both_own(h, row), row)
         except _Refused:
             raise
         except Exception as e:  # noqa: BLE001 - what went wrong in here is for this device's own log
@@ -296,7 +357,7 @@ class Holder:
             "subprotocols": [],
         }
 
-    async def _answer(self, scope: dict, body: bytes, hosted_ai: bool) -> tuple[int, dict[str, str], bytes]:
+    async def _answer(self, scope: dict, body: bytes, hosted_ai: bool, row: dict) -> tuple[int, dict[str, str], bytes]:
         sent, out, top = False, bytearray(), {}
 
         async def receive() -> dict:
@@ -315,7 +376,11 @@ class Holder:
                 out.extend(msg.get("body") or b"")
 
         with hosted.kept_local(not hosted_ai):
-            await self.router(scope, receive, send)
+            token = hosted.FOR.set({"id": row["id"], "name": row["name"]})
+            try:
+                await self.router(scope, receive, send)
+            finally:
+                hosted.FOR.reset(token)
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in top["headers"]}
         return top["status"], headers, bytes(out)
 
@@ -363,10 +428,14 @@ class Holder:
             checked = time.monotonic()
             while True:
                 try:
-                    item = lines.get(timeout=CHECK_S)
+                    item = lines.get(timeout=min(CHECK_S, LOOK_S))
                 except queue.Empty:
+                    if _gone(h.connection):  # the page was closed: its place is free at once, not after the next line
+                        return 200
                     item = None
-                if time.monotonic() - checked >= CHECK_S or item is None:
+                    if time.monotonic() - checked < CHECK_S:
+                        continue
+                if time.monotonic() - checked >= CHECK_S:
                     checked = time.monotonic()
                     row = pair()
                     if row is None or row["projects"] is not True or not self.shown(take):
@@ -396,7 +465,7 @@ class Holder:
         if row["projects"] is not True:
             return out
         caps = {**self._capabilities(), **dict.fromkeys(ONLY_HERE, False)}
-        _, _, raw = self._portal().call(self._answer, self._scope("http", "GET", "/api/takes", "", {}), b"", False)
+        _, _, raw = self._portal().call(self._answer, self._scope("http", "GET", "/api/takes", "", {}), b"", False, row)
         takes = json.loads(self._clean("/api/takes", raw, {}))["data"]
         return out | {"hosted_ai": _both_own(h, row), "capabilities": caps, "takes": takes}
 
@@ -428,7 +497,7 @@ class Holder:
             return [self._redact(x) for x in v]
         if isinstance(v, dict):
             if "run_id" in v and "argv" in v:
-                v = {**v, "argv": [], "pid": None, "stderr_tail": ""}
+                v = {**v, "argv": [], "pid": None, "stderr_tail": "", "started_by": None}
             return {self._redact(k): self._redact(x) for k, x in v.items()}
         return v
 
@@ -472,6 +541,28 @@ def piece(header: str | None) -> str:
         elif not a and b.isascii() and b.isdigit() and int(b) <= PIECE:
             return f"bytes=-{int(b)}"
     return f"bytes={first}-{last}"
+
+
+def _drain(h: Any) -> None:
+    """Take what is still being sent before a refusal: closed on, the other side sees a broken connection and not the
+    reason."""
+    n = h.headers.get("Content-Length") or ""
+    if h.command in ("GET", "HEAD") or not (n.isascii() and n.isdigit()) or int(n) > UPLOAD_MAX:
+        return
+    left, until = int(n), time.monotonic() + DRAIN_S
+    with contextlib.suppress(OSError):
+        h.connection.settimeout(DRAIN_S)
+        while left > 0 and time.monotonic() < until and (part := h.rfile.read1(min(left, 1 << 16))):
+            left -= len(part)
+
+
+def _gone(conn: Any) -> bool:
+    """The other side closed the connection. It sends nothing after its request, so anything to read is the end of it."""
+    if hasattr(select, "poll"):
+        poll = select.poll()  # select() takes no descriptor over 1023
+        poll.register(conn, select.POLLIN)
+        return bool(poll.poll(0))
+    return bool(select.select([conn], [], [], 0)[0])
 
 
 def _both_own(h: Any, row: dict | None) -> bool:

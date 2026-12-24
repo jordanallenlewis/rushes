@@ -67,7 +67,10 @@ a trusted local network: bind a LAN address, restrict `--allow-ip`, scope a fire
 **Projects of a device mesh.** A paired device may open the projects here only after you allow it for that device; no
 pair gets this by itself. It reaches a fixed list of the studio's addresses (`src/rushes/serve/mesh_table.py`): what
 shows, changes and runs a project. Settings, accounts, keys, sign-ins, tools, updates, folders, deleting and publishing
-are not on it. The permission is read again for every request. Somebody you allow can use this device's processor, and
+are not on it. The permission is read again for every request, and only
+a request from this computer itself can give it. A proxy here that removes its `Forwarded`, `X-Forwarded-*` or `Via` headers
+looks like the person at this device: do not open the studio through one to people you would not let decide. Notes that
+change a style for all videos are the owner's only. Somebody you allow can use this device's processor, and
 can start runs and add files to your projects folder: allow it only for people you trust with the projects.
 [The decision](docs/design/adr/0027-projects-stay-with-their-holder.md) and
 [its threats](docs/design/plans/mesh-projects.md#4-threats-and-answers).

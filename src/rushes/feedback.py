@@ -68,7 +68,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import cut_spans, notes
+from . import cut_spans, hosted, notes
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -1312,6 +1312,9 @@ def apply_to_run(
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
+    outsider = agent or hosted.guest()
+    if hosted.guest() and _always_notes(doc):
+        raise _owners_own()
     edit_log.settle(take)  # an edit made while a run was reading the file comes first
     with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
 
@@ -1436,9 +1439,9 @@ def apply_to_run(
             if n["status"] == "applied"
         ]
         np_ = notes_log_path(base_profile.name)
-        writes_notes = bool(doc.get("notes")) and not dry_run and not agent
+        writes_notes = bool(doc.get("notes")) and not dry_run and not outsider
         with file_lock(np_.with_suffix(".lock")) if writes_notes else nullcontext():
-            nlog = read_artifact(np_, "notes_log") if not agent and np_.exists() else {"videos": {}}
+            nlog = read_artifact(np_, "notes_log") if not outsider and np_.exists() else {"videos": {}}
             nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
             written = res["always"]
             if not dry_run:
@@ -1459,7 +1462,7 @@ def apply_to_run(
                     if log.get("undone"):
                         new_log["undone"] = log["undone"]
                     write_artifact(lp, "feedback_log", new_log)
-                if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
+                if not outsider and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                     np_.parent.mkdir(parents=True, exist_ok=True)
                     write_artifact(np_, "notes_log", nlog_new)
                 # a note drawn on the frame (#601) reaches the agent with a still of that frame, its shape drawn on it
@@ -1590,6 +1593,19 @@ def _bounds(key: str) -> tuple[float | None, float | None]:
     return extra.get("minimum"), extra.get("maximum")
 
 
+def _always_notes(doc: dict) -> list[dict]:
+    return [n for n in doc.get("notes") or [] if n.get("scope") == "always"]
+
+
+def _owners_own() -> RushesError:
+    """A person on somebody else's device changes the video, not the style that person makes all videos with."""
+    return RushesError(
+        "usage",
+        "Only the owner of that device can change a style for all their videos.",
+        fix="say it for this video only, or ask them to apply it there",
+    )
+
+
 def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict]:
     """Write each "always" note's key into the profile file as a locked key with provenance. The value is checked
     against the schema first; a built-in profile is never edited (the creator makes their own: rushes profile new)."""
@@ -1710,6 +1726,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key; a take may set only SAFE_SET_KEYS", where=where)
         with_take_values(base_profile, doc["profile"], where)  # a value the schema refuses is a usage error now
     with _SAVING:
+        if hosted.guest() and any(n not in _always_notes(read_doc(take)) for n in _always_notes(doc)):
+            raise _owners_own()
         if since is not None and since != rev(take):
             raise Changed(where)
         write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})

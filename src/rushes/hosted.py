@@ -7,6 +7,9 @@ says; a local model still is. The refusal sits in the two places every such call
 `rushes.llm.Provider.complete`) and in the choice of a generator (`rushes.generate`); `rushes.roles.order` and
 `rushes.llm.tiers` leave those services out, so the local model is asked instead of an error.
 
+The same mark keeps such a person inside the project: what the owner's profiles hold for all videos is not theirs to change
+(`rushes.feedback`). ``FOR`` names the paired device the work at hand is done for, also when it is the owner's own.
+
 Standard library only: it is imported by every stage that may ask a model.
 
 Invariants:
@@ -19,15 +22,22 @@ import contextlib
 import os
 from collections.abc import Iterator
 from contextvars import ContextVar
+from typing import Any
 
 ENV = "RUSHES_HOSTED_AI"
 WHY = "this is somebody else's device: its owner's AI services and keys are only for that person"
 
+FOR: ContextVar[dict[str, Any] | None] = ContextVar("rushes_for", default=None)  # its row in the pairs; None: this device
 _local = ContextVar("rushes_kept_local", default=False)
 
 
 def off() -> bool:
     return _local.get() or os.environ.get(ENV) == "off"
+
+
+def guest() -> bool:
+    """The work at hand is for somebody else than this device's owner. Only Rushes itself sets the mark."""
+    return off()
 
 
 @contextlib.contextmanager

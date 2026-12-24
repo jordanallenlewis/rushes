@@ -1890,7 +1890,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 self.close_connection = True
                 return self._json(413, {"ok": False, "error": {"kind": "bad_input", "message": "request too large"}})
             try:
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = lan.parse(self.rfile.read(n) or b"{}")
             except ValueError:
                 body = None
             if not isinstance(body, dict):
@@ -2060,7 +2060,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 self.close_connection = True  # the body is never read
                 return self._json(413, {"ok": False, "error": {"kind": "bad_input", "message": "run request too large"}})
             try:
-                msg = json.loads(self.rfile.read(n) or b"{}")
+                msg = lan.parse(self.rfile.read(n) or b"{}")
             except ValueError:
                 msg = None
             if not isinstance(msg, dict):
