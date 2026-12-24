@@ -378,6 +378,19 @@ test.describe('hardware', () => {
     await expect(share.getByTestId('sharing-address')).toHaveCount(0);
   });
 
+  test('Clear copies: the size with sharing off, cleared with the keyboard, and what was kept', async ({ page }) => {
+    await hardware(page);
+    const row = page.getByTestId('sharing-copies');
+    await expect(row).toContainText('18.2 GB of at most 20.0 GB');
+    await expect(row).toContainText('never touches an original');
+    const clear = row.getByRole('button', { name: 'Clear copies' });
+    await clear.focus();
+    await page.keyboard.press('Enter');
+    await expect(row.getByRole('status')).toHaveText('Freed 17.0 GB. Kept 1.2 GB in use: a device works with it now or did in the last 30 minutes.');
+    await expect(row).toContainText('1.2 GB of at most 20.0 GB');
+    await expect(clear).toBeFocused();
+  });
+
   const wall = (page: Page, to: string | null) => page.request.post(new URL('/mock/firewall', page.url()).href, { data: { wall: to } });
 
   test('Others may use this device on a new Windows computer: explained, then No, then Yes', async ({ page }) => {

@@ -11,7 +11,8 @@ The wire protocol mirrors the subprocess protocol (JSON lines, files for bulk da
     GET    /v1/ping                         -> {"ok": true}                          (no token: a liveness check)
     GET    /v1/health                       -> {"rushes_worker": 3, "rushes_worker_minor": 0, "version", "busy", "machine",
                                                 "engines": {id: {version, backends}}, "device_memory_gb": {backend: GB}}
-    HEAD   /v1/blobs/<sha256>               -> 200 if the worker has the file, 404 if not
+    HEAD   /v1/blobs/<sha256>               -> 200 if the worker has the file (it then keeps it for the next request),
+                                                404 if not
     PUT    /v1/blobs/<sha256>?offset=N[&final=1]  body = the next chunk; final checks the sha256
     POST   /v1/run   {"rushes_worker": 3, "rushes_worker_minor": 0, "job", "lease_s", ...}
            -> JSON lines: {"log": "..."}, {"frames": n} (frames done, throttled), {"warning": "..."} (for the
@@ -135,6 +136,8 @@ POLL_S = 60.0  # seconds between tries when a busy answer gives no retry_after
 LEASE_S = 90.0
 HEARTBEAT_S = 5.0
 IN_FLIGHT = 2  # matte pieces at the worker at once: one on its GPU while the other's files travel
+MISSING_INPUT = "request refers to a file that was not uploaded"  # the worker's words when a copy is gone
+RESENDS = 2  # a job whose files the worker no longer has gets them again this many times
 LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it is re-leased this many times
 # A worker whose model did not start (seen on its first jobs after a restart) is asked again for the same piece after
 # each of these pauses (seconds); only then does the run leave it.
@@ -1129,6 +1132,8 @@ class Client:
                         raise WorkerBusy(text.removeprefix("worker busy: "), pause, own_work=e.get("own_work") is True)
                     if cancelled is not None and cancelled.is_set():  # this side asked: not the worker's failure
                         raise self._cancelled_here(cancelled, f"the worker stopped: {text}")
+                    if e.get("missing_input") is True or text == MISSING_INPUT:
+                        raise MissingInput("unavailable", redact_url(f"remote worker: {text}"))
                     if e.get("lease_expired") is True:
                         raise LeaseExpired("failed", redact_url(f"remote worker: {text}"))
                     failure = ProviderCreationError if e.get("provider_creation_failed") is True else EngineError
@@ -1555,6 +1560,11 @@ class _TinyCall:
 class LeaseExpired(EngineError):
     """The worker ended a job because its lease expired (no heartbeat in time) although this client did not cancel it:
     `RemoteEngine` leases the request again instead of failing the stage."""
+
+
+class MissingInput(EngineError):
+    """The worker no longer has a file this client sent it (its owner removed the copies, or the disk needed the room):
+    `RemoteEngine` sends it again. Not the request's fault, so when that does not help the run goes on elsewhere."""
 
 
 class RemoteEngine:
@@ -2236,12 +2246,19 @@ class RemoteEngine:
                 loaded()
             ctx.log(f"remote: {s}")
 
-        for attempt in range(LEASE_RETRIES + 1):
+        attempt = resent = 0
+        while True:
             requested_job = uuid.uuid4().hex
             msg |= {"job": requested_job, "lease_s": client.cfg.lease_s}
             try:
                 r = client.run(msg, on_log, **run_kw)
                 break
+            except MissingInput:
+                if resent == RESENDS or self._cancelled.is_set() or ctx.cancelled():
+                    raise
+                resent += 1
+                ctx.log("the remote worker no longer has the files of this job; sending them again")
+                upload(True)
             except LeaseExpired as e:
                 # Both sides are alive (the worker answered, this client still wants the job), but heartbeats were
                 # late: lease the same request again under a new job id. Never a fallback to local backends.
@@ -2250,6 +2267,7 @@ class RemoteEngine:
                 on_warning(
                     f"{e.message.removeprefix('remote worker: ')}; leasing it again (retry {attempt + 1} of {LEASE_RETRIES})"
                 )
+                attempt += 1
                 upload(True)
         job = str(r.get("job") or "")
         if not re.fullmatch(r"[0-9a-f]{8,64}", job):
