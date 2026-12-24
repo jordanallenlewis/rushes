@@ -8,8 +8,17 @@ export type Mode = 'dark' | 'light';
 export type Contrast = 'normal' | 'more';
 export type ThemeName = Mode;
 
-/** The three inputs. The accent is the text colour: Rushes is monochrome, colour only carries meaning. */
+/** The three inputs. The accent is the text colour: Rushes is black, white and grey, so the main button is an inverse fill. */
 export const INPUTS = { hue: 270, chroma: 0.006, accent: 'text' } as const;
+/**
+ * The one colour: the gold of GitHub's star. It means you: where the keyboard is, the piece you picked on the
+ * timeline, a change of yours that is not applied yet. Everything else is black, white or grey, and red is kept for
+ * what failed or destroys (docs/design/DESIGN.md 8.10). No other file names it (tests/unit/one-accent.test.ts).
+ */
+export const GOLD = '#e3b341';
+/** Gold on a light pane is too pale to see: the same hue darker, as a line or fill (3:1) and as text (4.5:1). */
+const GOLD_HUE = 85.24;
+const GOLD_ON_LIGHT: Record<'you' | 'youText', Lch> = { you: [0.61, 0.13, GOLD_HUE], youText: [0.53, 0.13, GOLD_HUE] };
 
 export interface Palette {
   bg: string;
@@ -24,6 +33,8 @@ export interface Palette {
   accent: string;
   accentText: string;
   accentSoft: string;
+  you: string;
+  youText: string;
   success: string;
   warning: string;
   danger: string;
@@ -39,15 +50,13 @@ const NEUTRAL: Record<Mode, Record<'bg' | 'surface' | 'raised' | 'hover' | 'line
   dark: { bg: [0.155, C], surface: [0.185, C], raised: [0.215, C], hover: [0.25, C], line: [0.275, C], lineStrong: [0.52, C], faint: [0.66, C], muted: [0.76, C], text: [0.945, 0.003] },
   light: { bg: [0.985, 0.002], surface: [1, 0], raised: [0.97, 0.003], hover: [0.935, C], line: [0.905, C], lineStrong: [0.62, C], faint: [0.5, C], muted: [0.44, C], text: [0.2, C] },
 };
-const STATUS: Record<Mode, Record<'success' | 'warning' | 'danger', Lch>> = {
-  dark: { success: [0.76, 0.12, 155], warning: [0.82, 0.13, 80], danger: [0.7, 0.16, 25] },
-  light: { success: [0.5, 0.11, 155], warning: [0.53, 0.115, 70], danger: [0.52, 0.17, 25] },
-};
+/** What failed or destroys is the one state with a hue. Done and "needs a look" are drawn in the text colour: icon, word and shape tell them apart. */
+const DANGER: Record<Mode, Lch> = { dark: [0.7, 0.16, 25], light: [0.52, 0.17, 25] };
 /** The filled destructive button carries white text in both themes. */
 const DANGER_FILL: Lch = [0.52, 0.17, 25];
 /** Higher contrast (one switch): hairlines move 0.08 in lightness towards the text, tertiary text becomes secondary. */
 const CONTRAST_SHIFT = 0.08;
-/** A status tint is the status colour mixed into the pane colour (CSS: color-mix(in oklch, status 14%, surface)). */
+/** The danger tint is danger mixed into the pane colour (CSS: color-mix(in oklch, danger 14%, surface)); the other two tints are the hover grey. */
 const TINT = 0.14;
 
 function toSrgb(l: number, c: number, h: number): [number, number, number] {
@@ -84,15 +93,16 @@ export function palette(mode: Mode, contrast: Contrast = 'normal'): Palette {
     n.line = [n.line[0] + (mode === 'dark' ? CONTRAST_SHIFT : -CONTRAST_SHIFT), n.line[1]];
     n.faint = n.muted;
   }
-  const s = STATUS[mode];
+  const s = { success: n.text, warning: n.text, danger: DANGER[mode] };
   const hex = (x: Lch) => oklch(x[0], x[1], x[2]);
   const tint = (x: Lch) => hex(mix(n.surface, x, TINT));
   return {
     bg: hex(n.bg), surface: hex(n.surface), raised: hex(n.raised), hover: hex(n.hover), line: hex(n.line), lineStrong: hex(n.lineStrong),
     faint: hex(n.faint), muted: hex(n.muted), text: hex(n.text),
     accent: hex(n.text), accentText: hex(mode === 'dark' ? n.bg : n.surface), accentSoft: hex(n.hover),
+    you: mode === 'dark' ? GOLD : hex(GOLD_ON_LIGHT.you), youText: mode === 'dark' ? GOLD : hex(GOLD_ON_LIGHT.youText),
     success: hex(s.success), warning: hex(s.warning), danger: hex(s.danger), dangerFill: hex(DANGER_FILL),
-    successTint: tint(s.success), warningTint: tint(s.warning), dangerTint: tint(s.danger),
+    successTint: hex(n.hover), warningTint: hex(n.hover), dangerTint: tint(s.danger),
   };
 }
 
@@ -136,9 +146,9 @@ const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<string, string> {
   const v: Record<string, string> = {};
   for (const [k, val] of Object.entries(palette(mode, contrast))) v[`--c-${kebab(k)}`] = val;
-  v['--c-playhead'] = 'var(--c-danger)';
-  // what a person changed and has not applied yet, on the timeline; darker on white, where the mint is hard to see
-  v['--c-changed'] = mode === 'dark' ? '#2ee6b6' : '#0b8465';
+  // where the video is: a line with a head, in the text colour
+  v['--c-playhead'] = 'var(--c-text)';
+  v['--c-focus'] = 'var(--c-you)';
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';
@@ -216,6 +226,9 @@ export const CONTRAST_PAIRS: Pair[] = [
   ...tints.map((bg) => ['text', bg, 7] as Pair),
   ['#ffffff', 'dangerFill', 4.5],
   ['lineStrong', 'surface', 3],
+  // gold: a ring, an edge or a fill on every pane and on a hovered or selected row; as words on the three panes
+  ...([...surfaces, 'hover'] as const).map((bg) => ['you', bg, 3] as Pair),
+  ...surfaces.map((bg) => ['youText', bg, 4.5] as Pair),
 ];
 
 function channel(c: number): number {

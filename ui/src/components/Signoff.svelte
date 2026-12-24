@@ -82,7 +82,7 @@
   .copy small { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
   .row[data-state='stale'] small { color: var(--c-warning); }
   .dot.signed { background: var(--c-success); }
-  .dot.stale { background: var(--c-warning); }
+  .dot.stale { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
   .dot.missing { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-faint); }
   .input { height: var(--h-sm); min-width: 0; background: var(--c-hover); }
   @media (pointer: coarse) {

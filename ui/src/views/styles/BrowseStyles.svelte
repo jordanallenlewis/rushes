@@ -106,7 +106,7 @@
   fieldset label { position: relative; display: inline-flex; align-items: center; height: var(--h-md); padding: 0 var(--s-5); border-radius: var(--r-sm); color: var(--c-muted); font-weight: 500; cursor: pointer; }
   fieldset label:hover { color: var(--c-text); }
   fieldset label.on { background: var(--c-hover); color: var(--c-text); }
-  fieldset label:has(:focus-visible) { outline: 2px solid var(--c-text); outline-offset: 2px; }
+  fieldset label:has(:focus-visible) { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   fieldset input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .picks { display: flex; gap: var(--s-4); }
   .copy { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r-md); background: var(--c-raised); }

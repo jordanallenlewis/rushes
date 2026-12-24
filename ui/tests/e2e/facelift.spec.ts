@@ -644,7 +644,7 @@ test.describe('review', () => {
     const head = (await tl.getByTestId('playhead').boundingBox())!;
     const over = (await page.getByTestId('overview').boundingBox())!;
     const notes = (await tl.locator('.lane.pins').boundingBox())!;
-    expect(head.width).toBe(1);
+    expect(head.width).toBe(2); // in the text colour, so it is heavier than a cut line (1 px)
     expect(head.y).toBeLessThanOrEqual(over.y);
     expect(head.y + head.height).toBeGreaterThanOrEqual(notes.y + notes.height - 1);
     // a click on the overview moves the playhead there and the detail window with it
@@ -744,7 +744,7 @@ test.describe('run', () => {
     await expect(steps).toBeHidden();
   });
 
-  test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
+  test('dark mode: nothing on the run screen is blue or purple; colour is only gold and danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
     await page.locator('.phases button').first().click(); // the steps and the lanes too
@@ -769,7 +769,7 @@ test.describe('run', () => {
       };
       // the hues that are allowed to carry colour, read from the tokens themselves
       const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
-      const allowed = ['--c-success', '--c-warning', '--c-danger', '--c-playhead'].map((name) => {
+      const allowed = ['--c-you', '--c-danger'].map((name) => {
         probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         probe.fillRect(0, 0, 1, 1);
         const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;

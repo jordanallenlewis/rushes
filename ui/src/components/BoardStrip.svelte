@@ -177,11 +177,11 @@
   .name { display: -webkit-box; margin-top: var(--s-3); padding: 0 var(--s-1); overflow: hidden; color: var(--c-text); font-weight: 500; line-height: var(--lh-sm); overflow-wrap: anywhere; text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .len { padding: 0 var(--s-1); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .part:hover .pic::after { content: ''; position: absolute; inset: 0; background: color-mix(in oklch, var(--c-text) 7%, transparent); }
-  .on .pic { outline: 2px solid var(--c-text); outline-offset: -2px; }
+  .on .pic { outline: 2px solid var(--c-you); outline-offset: -2px; }
   .on .pic img { outline: 0; opacity: 1; }
   .part:focus-visible { outline: none; }
-  .part:focus-visible .pic { outline: 2px solid var(--c-text); outline-offset: 2px; }
-  .need { position: absolute; top: var(--s-3); right: var(--s-3); display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); background: var(--c-media-scrim); color: var(--c-warning); }
+  .part:focus-visible .pic { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+  .need { position: absolute; top: var(--s-3); right: var(--s-3); display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); background: var(--c-media-scrim); color: var(--c-on-media); }
   .lifted { z-index: 5; opacity: 0.85; cursor: grabbing; }
   .lifted .pic { box-shadow: var(--e-pop); }
   .grip { position: absolute; z-index: 3; top: 0; width: 16px; height: 92px; cursor: ew-resize; touch-action: none; }
