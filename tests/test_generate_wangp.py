@@ -356,6 +356,20 @@ def test_a_stalled_download_ends_at_the_timeout(server, tmp_path):
     assert not list((tmp_path / "g").rglob("*.mp4"))
 
 
+def test_a_wait_that_ends_a_tick_early_is_still_the_timeout(server, tmp_path, monkeypatch):
+    """Windows ends a wait up to a timer tick early. The server is not marked as one that cannot be reached for it."""
+
+    class Early:
+        def open(self, _req, timeout):
+            time.sleep(max(0.0, timeout - 0.015))
+            raise TimeoutError("timed out")
+
+    monkeypatch.setattr(wangp, "_opener", lambda _url: Early())
+    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=0.3), cache_dir=tmp_path / "g")
+    assert res.path is None and any("did not answer within" in n for n in res.notices), res.notices
+    assert wangp.WanGPProvider().available(_ctx(server.url)["generate"]["providers"]["local:wangp"])
+
+
 def test_blocked_likeness_prompt_sends_nothing(server, tmp_path):
     res = generate.video_clip(
         "portrait of Ada Example", (1280, 720), 2, ctx=_ctx(server.url), cache_dir=tmp_path / "g", known_names=["Ada Example"]
