@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .cache import file_lock
+from .folders import SHORT_WAIT_S, move_folder
 from .util import log
 
 if TYPE_CHECKING:
@@ -110,7 +111,7 @@ def save(ctx: Ctx, name: str, key: str, produced: list[str], record: dict[str, A
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec}
                 (tmp / MANIFEST).write_text(json.dumps(man))
-                tmp.replace(d)
+                move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
             _prune(d.parent)

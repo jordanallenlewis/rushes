@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .cache import RunLock
 from .contract import RushesError
+from .folders import SHORT_WAIT_S, move_folder
 
 PROJECT_FILE = "project.json"
 PROJECT_SCHEMA = "rushes.project/1"
@@ -181,6 +182,14 @@ def _stamp(t: float) -> str:
     return time.strftime("%Y%m%dT%H%M%S", time.gmtime(t))
 
 
+def _running(take: Path, od: Path) -> RushesError:
+    return RushesError(
+        "locked",
+        f"{take.name}/{od.name} is running; it cannot be deleted until it stops",
+        fix="stop the run (cancel it), then delete the project",
+    )
+
+
 @contextlib.contextmanager
 def _held(take: Path, folders: list[Path]) -> Iterator[None]:
     """Hold the run lock of every folder for the whole delete (POSIX), so no run can start in one between the check and
@@ -193,11 +202,7 @@ def _held(take: Path, folders: list[Path]) -> Iterator[None]:
                 elif _live(od):
                     raise RushesError("locked", f"{od} is running")
             except RushesError:
-                raise RushesError(
-                    "locked",
-                    f"{take.name}/{od.name} is running; it cannot be deleted until it stops",
-                    fix="stop the run (cancel it), then delete the project",
-                ) from None
+                raise _running(take, od) from None
         yield
 
 
@@ -228,7 +233,12 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
                 for od, row in zip(folders, rows):
                     base = f"{od.name}~{_stamp(t)}"
                     tid = _free_id(trash, f"{_GOING}{base}" if permanent else base)
-                    os.rename(od, trash / tid)
+
+                    def idle(od: Path = od) -> None:  # where the lock is not held (see _held), look again each time
+                        if os.name != "posix" and _live(od):
+                            raise _running(take, od)
+
+                    move_folder(od, trash / tid, seconds=SHORT_WAIT_S, again=idle)
                     moved.append((od, trash / tid, {**row, "trash_id": None if permanent else tid}))
                     if not permanent:
                         with contextlib.suppress(FileNotFoundError):  # the record's name is ours: never followed
@@ -265,7 +275,7 @@ def _put_back(moved: list[tuple[Path, Path, dict]]) -> None:
         try:
             with contextlib.suppress(FileNotFoundError):
                 (dst / TRASH_FILE).unlink()
-            os.rename(dst, od)
+            move_folder(dst, od, seconds=SHORT_WAIT_S)
         except OSError:  # put back the others; this one stays in the trash, its id dating it (see trash_list)
             continue
 
@@ -345,7 +355,7 @@ def restore(take: Path, trash_id: str) -> dict:
             fix=f"delete or rename {dst} first, then restore {trash_id}",
         )
     src = take / "_rushes" / TRASH_DIR / trash_id
-    os.rename(src, dst)
+    move_folder(src, dst, seconds=SHORT_WAIT_S)
     (dst / TRASH_FILE).unlink(missing_ok=True)
     return {"take": take.name, "profile": profile, "trash_id": trash_id, **display_name(take.name, dst)}
 
