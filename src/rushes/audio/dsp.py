@@ -52,10 +52,10 @@ def _block_power(x: np.ndarray, sr: int, win_s: float, hop_s: float) -> np.ndarr
     if x.ndim > 1:
         ps = [_block_power(x[:, c], sr, win_s, hop_s) for c in range(x.shape[1])]
         return np.sum(ps, axis=0) if ps else np.zeros(0)
-    y = signal.sosfilt(k_weight_sos(sr), x.astype(np.float64))
     win, hop = round(win_s * sr), round(hop_s * sr)
-    if len(y) < win:
+    if len(x) < win:  # before the filter, which refuses an empty signal
         return np.zeros(0)
+    y = signal.sosfilt(k_weight_sos(sr), x.astype(np.float64))
     c = np.concatenate([[0.0], np.cumsum(y * y)])
     starts = np.arange(0, len(y) - win + 1, hop)
     return np.maximum((c[starts + win] - c[starts]) / win, 0.0)  # cumsum differences can dip under 0 (see mean_square)

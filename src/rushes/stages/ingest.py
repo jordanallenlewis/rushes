@@ -24,7 +24,7 @@ from scipy.signal import fftconvolve
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
-from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, format_duration, fps_of, probe, video_stream
+from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, format_duration, fps_of, holds_nothing, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log, run
 
@@ -644,6 +644,55 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
     return main, cam, brolls
 
 
+def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict]) -> None:
+    """``work/voice.wav``: the chosen audio stream of ``src_audio`` as mono 48 kHz, recorded in ``info``."""
+    choice = choose_audio_track(src_streams, ctx.p("ingest.audio_track", "auto"))
+    track = choice.index
+    info["audio_track"] = choice.record(Path(src_audio))
+    log(f"ingest: audio track {track} of {src_audio.name} ('{choice.title or 'untitled'}'): {choice.reason}")
+    if len(src_streams) > 1:  # agent mind: the GUI shows the choice; ingest.audio_track overrides it
+        ev = ctx.events
+        crit = [
+            "title words: "
+            + ", ".join(f"{w} {v:+d}" for w, v in TRACK_PREFER)
+            + ", "
+            + ", ".join(f"{w} {AVOID_SCORE}" for w in TRACK_AVOID)
+        ]
+        cands = [{"index": c["index"], "title": c["title"]} for c in choice.candidates]
+        scores = [c["score"] for c in choice.candidates]
+        ev.considering(f"track: which audio stream of {src_audio.name} is the voice", cands, crit, scores)
+        ev.decided(
+            f"track: audio stream {track} ('{choice.title or 'untitled'}') is the voice",
+            choice.reason,
+            chosen={"index": track, "title": choice.title},
+            decision_id=info["audio_track"]["decision_id"],
+            candidates=cands,
+            criteria=crit,
+            scores=scores,
+            rejected=[c for c in cands if c["index"] != track],
+            confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
+        )
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            src_audio,
+            "-map",
+            f"0:a:{track}",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-c:a",
+            "pcm_f32le",
+            ctx.w("voice.wav"),
+        ]
+    )
+
+
 @stage(
     "ingest",
     reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate"],
@@ -739,60 +788,16 @@ def ingest(ctx: Ctx) -> None:
         )
         info["warnings"].append(msg)
         log("ingest: WARNING: " + msg)
-    src_audio = ext_audio or main
-    if not ext_audio and not aud:
-        raise StageFailed(
-            f"{main.name} has no audio stream and no [ingest] audio file was found",
-            detail="The video has no sound. Add a separate audio recording.",
-        )
-    src_streams = audio_streams(probe(ext_audio)) if ext_audio else aud
-    if not src_streams:
-        raise StageFailed(f"{src_audio.name} has no audio stream", detail="Choose a file with an audio track.")
-    choice = choose_audio_track(src_streams, ctx.p("ingest.audio_track", "auto"))
-    track = choice.index
-    info["audio_track"] = choice.record(Path(src_audio))
-    log(f"ingest: audio track {track} of {src_audio.name} ('{choice.title or 'untitled'}'): {choice.reason}")
-    if len(src_streams) > 1:  # agent mind: the GUI shows the choice; ingest.audio_track overrides it
-        ev = ctx.events
-        crit = [
-            "title words: "
-            + ", ".join(f"{w} {v:+d}" for w, v in TRACK_PREFER)
-            + ", "
-            + ", ".join(f"{w} {AVOID_SCORE}" for w in TRACK_AVOID)
-        ]
-        cands = [{"index": c["index"], "title": c["title"]} for c in choice.candidates]
-        scores = [c["score"] for c in choice.candidates]
-        ev.considering(f"track: which audio stream of {src_audio.name} is the voice", cands, crit, scores)
-        ev.decided(
-            f"track: audio stream {track} ('{choice.title or 'untitled'}') is the voice",
-            choice.reason,
-            chosen={"index": track, "title": choice.title},
-            decision_id=info["audio_track"]["decision_id"],
-            candidates=cands,
-            criteria=crit,
-            scores=scores,
-            rejected=[c for c in cands if c["index"] != track],
-            confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
-        )
-    run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            src_audio,
-            "-map",
-            f"0:a:{track}",
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
-            "-c:a",
-            "pcm_f32le",
-            ctx.w("voice.wav"),
-        ]
-    )
+    if ext_audio and not audio_streams(probe(ext_audio)):
+        raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
+    if ext_audio or aud:
+        _voice_track(ctx, info, ext_audio or main, audio_streams(probe(ext_audio)) if ext_audio else aud)
+    else:  # no sound track at all: silence as long as the picture, so the take is edited like a silent one
+        message = f"{main.name} has no sound track: it is edited as a silent video."
+        log(f"ingest: {message} (a separate recording: set [ingest] audio)")
+        ctx.events.notice("notice", message, fix="to use a separate sound recording, set [ingest] audio")
+        silence = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{info['duration']:.6f}"]
+        run(["ffmpeg", "-v", "error", "-y", *silence, "-c:a", "pcm_f32le", ctx.w("voice.wav")])
     log(
         f"ingest: main={main.name} {info['width']}x{info['height']}@{info['fps']:.2f} {info['duration']:.1f}s"
         + (f" cam={cam.name}" if cam else "")
@@ -802,6 +807,7 @@ def ingest(ctx: Ctx) -> None:
     extras = {"cam": cam} | ({"main": main} if ext_audio else {})
     if ctx.p("ingest.sync") == "xcorr":
         ref = _load8k(ctx.w("voice.wav"))
+        silent = holds_nothing(ctx.w("voice.wav"))
         for role, f in extras.items():
             if f is None:
                 continue
@@ -831,6 +837,10 @@ def ingest(ctx: Ctx) -> None:
                     tmp,
                 ]
             )
+            if silent or holds_nothing(tmp):  # nothing to line up: a peak in silence or hiss is a random offset
+                info["offsets"][role] = 0.0
+                log(f"ingest: {role} or the main sound is silent; offset 0 assumed")
+                continue
             off, conf = xcorr_offset(ref, _load8k(tmp), 8000)
             info["offsets"][role] = round(off, 4)
             info["offsets"][role + "_confidence"] = round(conf, 2)

@@ -9,6 +9,8 @@ from hypothesis import strategies as st
 
 from rushes import align
 
+from .conftest import heard_voice
+
 
 def planted(T: int, spikes: dict[int, int]) -> np.ndarray:
     """Log-probs: blank everywhere, the given token at the given frames."""
@@ -209,7 +211,7 @@ def test_transcribe_marks_srt_sidecar_timing_asr(ctx_factory, monkeypatch):
 
     ctx = ctx_factory(**{"transcribe.engine": "auto", "transcribe.language": "en"})
     (ctx.take / "transcript.srt").write_text("1\n00:00:00,500 --> 00:00:02,000\nSo uh we go.\n", encoding="utf-8")
-    ctx.w("voice.wav").write_bytes(b"")
+    heard_voice(ctx.w("voice.wav"))
     tr.transcribe(ctx)
     assert read_artifact(ctx.w("transcribe.json"), "transcribe")["timing"] == "asr"
 
@@ -618,7 +620,7 @@ def test_transcribe_keeps_unheard_candidates_in_the_cut_stream(ctx_factory, monk
     from rushes.stages import transcribe as tr
 
     ctx = ctx_factory(**{"transcribe.engine": "faster-whisper", "transcribe.language": "en"})
-    ctx.w("voice.wav").write_bytes(b"")
+    heard_voice(ctx.w("voice.wav"))
     asr = [("and", 0.2), ("it", 0.4), ("But", 0.6), ("it", 0.7), ("turns", 0.8), ("out.", 1.1)]
     monkeypatch.setattr(tr, "run", lambda *a, **k: None)
     monkeypatch.setattr(tr, "align_mode", lambda *a, **k: ("ctc", "ok"))
@@ -649,7 +651,7 @@ def test_transcribe_records_detected_language_for_auto(ctx_factory, monkeypatch)
     from rushes.stages import transcribe as tr
 
     ctx = ctx_factory(**{"transcribe.engine": "faster-whisper", "transcribe.language": "auto"})
-    ctx.w("voice.wav").write_bytes(b"")
+    heard_voice(ctx.w("voice.wav"))
     monkeypatch.setattr(tr, "run", lambda *a, **k: None)
     monkeypatch.setattr(tr, "align_mode", lambda *a, **k: ("none", "off"))
 

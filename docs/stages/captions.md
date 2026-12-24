@@ -85,6 +85,15 @@ every cue's baseline must be the band's within 2 px at 1080p (scaled with the he
 the band while a caption shows. `work/captions.json` records the band (`placement.band`: `x`, `y`, `w`, `h`,
 `baseline`). Code: `rushes.caption_band`.
 
+**A named place ("put the captions at the top").** The top, middle and bottom are thirds of the picture. Rushes looks
+at every caption of the last edit and the face on screen with it (after cuts, camera moves and layouts) and takes the
+line nearest to the usual height (0.2, 0.55, 0.879) that no caption touches a face on, forehead and hair included,
+for at least 98 % of the time, inside 5 % margins and above the buttons of the upright platforms. It also keeps clear
+of the camera picture; cards are avoided when there is a line for that, else they move aside. When somebody leans in
+for a moment (up to 15 % of the time) the line is still used and the answer says so. Otherwise the place is refused
+with the nearest one that works. In an upright close-up no line may be clear; then the place that covers least is
+used. Code: `rushes.caption_faces`. qa gate `captions_clear_of_faces` measures the result.
+
 **Captions that move (`captions.place = "auto"`, the older rule).** Nothing is reserved; each cue is placed on its own, in output time. Candidates are the default baseline (`captions.position`), then `captions.candidates` in order. The first candidate whose box is clear wins:
 
 1. clear of every face box (the `analyze` face track, mapped to output time) and of every overlay box registered by other stages (`work/overlays/<stage>.json`: camera picture-in-picture, graphics) that is active during the cue;
@@ -212,6 +221,7 @@ Alternatives:
 | `captions.size` | `0.078` | Font size as a share of the frame height. |
 | `captions.position` | `0.879` | Baseline of the last line as a share of the frame height from the top. |
 | `captions.place` | `"band"` | `band`: every cue at `position` and the caption band reserved (other elements move); `auto`: faces, overlays and busy UI steer each cue; `off`: fixed at `position`, nothing reserved. |
+| `captions.over_faces` | `false` | `true`: captions may cover a face at `position`; qa gate `captions_clear_of_faces` only warns. |
 | `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order (`place = "auto"` only). |
 | `captions.busy` | `0.06` | Share of strong-edge pixels behind the caption above which a spot is busy UI. |
 | `captions.halo_above` | `255` | Mean background luma (0-255) above which the halo style is used. |
