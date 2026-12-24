@@ -255,7 +255,7 @@ export class Session {
         this.status = await app.client.status(this.take, this.profile);
       } else if (this.active && ++this.statusTick % 3 === 0) {
         try {
-          const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.client.signoff(this.take, this.profile)]);
+          const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.noSignoff ? null : app.client.signoff(this.take, this.profile)]);
           this.status = status;
           this.signoff = signoff;
         } catch {

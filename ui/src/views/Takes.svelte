@@ -161,7 +161,7 @@
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
+  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
