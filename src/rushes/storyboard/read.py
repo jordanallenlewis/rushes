@@ -258,10 +258,12 @@ def hear_words(row: dict, ctx: Ctx, threads: int, cores: int = 0) -> dict:
         os.utime(kept)
         return old
     _, hear = voice_files(row)
+    from ..media import holds_nothing  # noqa: PLC0415
     from ..voice_activity import speech_spans  # noqa: PLC0415
 
     spans = speech_spans(hear)
-    if spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S:
+    # without the speech detector, sound with nothing on it still never reaches the recogniser (it makes words up)
+    if holds_nothing(hear) or (spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S):
         return _store(kept, {"words": [], "timing": "none", "engine": "none", "language": lang})
     from ..engines.asr import AsrReq  # noqa: PLC0415
 
