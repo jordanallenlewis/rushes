@@ -161,7 +161,7 @@ ACCOUNT = [
 
 def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
     """A studio that is open to the network (``--host``): the person at the computer, and a device with the same link."""
-    at = "192.168.7.20"
+    at = "192.0.2.20"
     page = AUTH | {"Origin": BASE.replace("127.0.0.1", at)}
     (tmp_path / "root").mkdir()
     owner = make_client(tmp_path / "root", at, (at, 50000))  # its own address: only this computer can come from there
@@ -169,7 +169,7 @@ def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
     _until(owner, "confirm")
     _post(owner, ANSWER, {"yes": True, "handle": "example"}, headers=page)
     assert _get(owner, "/api/hub")["here"] is True and _get(owner, "/api/hub/account")["handle"] == "example"
-    other = make_client(tmp_path / "root", at, ("192.168.7.31", 50000))
+    other = make_client(tmp_path / "root", at, ("192.0.2.31", 50000))
     n = len(fake_hub.asked)
     seen = _get(other, "/api/hub")
     assert (seen["here"], seen["handle"], seen["signin"], seen["account_page"], seen["shared"]) == (False, "", None, "", {})
