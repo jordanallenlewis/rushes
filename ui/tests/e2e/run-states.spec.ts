@@ -18,7 +18,7 @@ test.describe('phone, finished run', () => {
   test('a finished run offers the video, with one name per button', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('rushes.autonomy', 'hands-off'));
     await page.goto('#/take/sample-take/talking-head/run');
-    const bar = page.getByRole('navigation', { name: 'Take controls' });
+    const bar = page.getByRole('navigation', { name: 'Project controls' });
     await expect(page.locator('.preview video')).toBeVisible();
     const names = (await bar.getByRole('button').or(bar.getByRole('tab')).allInnerTexts()).map((x) => x.trim());
     expect(new Set(names).size).toBe(names.length);
@@ -31,7 +31,7 @@ test.describe('phone, finished run', () => {
 
   test('a completed run with optional questions offers Watch and never claims to wait for review', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/run');
-    const bar = page.getByRole('navigation', { name: 'Take controls' });
+    const bar = page.getByRole('navigation', { name: 'Project controls' });
     await expect(page.getByRole('button', { name: 'Agent, 2 questions' })).toBeVisible();
     expect(await phoneBarDistinct(page)).toBe('');
     await expect(bar.getByRole('tab', { name: 'Review' })).not.toHaveClass(/attention/);
@@ -46,8 +46,12 @@ test.describe('phone, finished run', () => {
     } }));
     await page.goto('#/take/sample-take/talking-head/run');
     await expect(page.locator('.status-pill')).toContainText('Running');
-    const bar = page.getByRole('navigation', { name: 'Take controls' });
+    const bar = page.getByRole('navigation', { name: 'Project controls' });
     await expect(page.locator('.status-strip').getByRole('button', { name: 'Pause' })).toBeVisible();
+    // The sentence has the whole width, so a longer one does not push the picture down.
+    const line = page.locator('.status-strip h1');
+    const strip = (await page.locator('.status-strip').boundingBox())!;
+    expect((await line.boundingBox())!.width).toBeGreaterThan(strip.width - 2);
     expect(await phoneBarDistinct(page)).toBe('');
     const answer = page.getByRole('button', { name: /^Agent, / });
     await answer.click();
@@ -87,12 +91,12 @@ test.describe('phone, finished run', () => {
     await page.goto('#/take/sample-take/talking-head/run');
     await expect(page.locator('.status-strip h1')).toContainText('Finished');
     expect(await phoneBarDistinct(page)).toBe('');
-    await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: 'Review', exact: true })).not.toHaveClass(/attention/);
+    await expect(page.getByRole('navigation', { name: 'Project controls' }).getByRole('tab', { name: 'Review', exact: true })).not.toHaveClass(/attention/);
   });
 
   test('idle: the slot starts the run', async ({ page }) => {
     await page.goto('#/take/obs-take/talking-head/run');
-    await expect(page.getByText('This take has not run yet')).toBeVisible();
+    await expect(page.getByText('This project has not run yet')).toBeVisible();
     expect(await phoneBarDistinct(page)).toBe('Start'); // the Run tab is beside it
   });
 });

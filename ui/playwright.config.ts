@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|storyboard-player|keep-style|usage-reports)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|storyboard-player|keep-style|usage-reports|first-look)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -36,8 +36,9 @@ export default defineConfig({
         { name: 'no-new-take', testMatch: /new-project\.no-capability\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 7}/?t=e2e` } },
         // deletes and renames change the listing: a mock of their own (its state is in memory; fixtures stay as they are)
         { name: 'projects', testMatch: /projects\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 8}/?t=e2e` } },
-        // Apply is refused while a run holds the take: a run another file starts on the shared mock would refuse it
-        { name: 'review', testMatch: /(?<![\w.-])review\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 10}/?t=e2e` } },
+        // Apply is refused while a run holds the take: a run another file starts on the shared mock would refuse it.
+        // first-look looks at finished and empty pages, which such a run would change too.
+        { name: 'review', testMatch: /(?<![\w.-])(review|first-look)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 10}/?t=e2e` } },
         // the first run changes the hardware and AI choice, which other files read
         { name: 'setup', testMatch: /setup\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 9}/?t=e2e` } },
         // the Hardware screen drops the worker and turns devices off, and the settings turn AI off

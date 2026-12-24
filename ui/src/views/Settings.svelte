@@ -1,6 +1,7 @@
 <script lang="ts">
   // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 640 px wide. Every
   // change applies at once. The devices themselves are on the Hardware screen.
+  import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { serviceGroups } from '../lib/aiServices';
@@ -39,6 +40,9 @@
     set(next);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-id="${next}"]`)?.focus();
   }
+  // on a phone the parts are one row that scrolls sideways: the open one is in view
+  let row = $state<HTMLElement>();
+  $effect(() => { void section; void listed; void tick().then(() => row?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' })); });
   function partKeys(e: KeyboardEvent, i: number) {
     const to = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? listed.length - 1 : -1;
     if (to < 0 || to >= listed.length || to === i) return;
@@ -71,7 +75,7 @@
 
 <Toolbar crumbs={[{ label: 'Settings' }, ...(section === 'general' ? [] : [{ label: here.label }])]} />
 <div class="settings">
-  <nav class="parts" aria-label="Settings">
+  <nav class="parts" aria-label="Settings" bind:this={row}>
     {#each listed as x, i (x.id)}
       <a class="part" href={x.id === 'general' ? '#/settings' : `#/settings/${x.id}`} aria-current={section === x.id ? 'page' : undefined} onkeydown={(e) => partKeys(e, i)}><Icon name={x.icon} /><span>{x.label}</span></a>
     {/each}

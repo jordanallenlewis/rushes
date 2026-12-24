@@ -1,5 +1,6 @@
 <script lang="ts">
   // The run folders of this take (one per profile): which one is shown, which is running, when each last ran (#16).
+  import { profileName } from '../lib/home';
   import { app } from '../lib/app.svelte';
   import { ago, runStatusText } from '../lib/runs';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
@@ -28,23 +29,23 @@
 <svelte:window onpointerdown={outside} onkeydown={key} />
 
 <div class="sw" bind:this={root}>
-  <button class="cur" aria-haspopup="listbox" aria-expanded={open} aria-label="Run: {profile}{cur ? `, ${runStatusText(cur)}` : ''}. Choose another run of this take" onclick={() => (open = !open)}>
-    <i class="dot {cur?.running ? 'live' : (cur?.status ?? 'none')}"></i>
-    <span class="p">{profile}</span>
+  <button class="cur" aria-haspopup="listbox" aria-expanded={open} aria-label="Run: {profileName(profile)}{cur ? `, ${runStatusText(cur)}` : ''}. Choose another run of this project" onclick={() => (open = !open)}>
+    <i class="dot {cur?.running ? 'live' : (cur?.status === 'failed' ? 'warning' : (cur?.status ?? 'none'))}"></i>
+    <span class="p" title={profile}>{profileName(profile)}</span>
     {#if runs.rows.length > 1}<span class="n num">{runs.rows.length} runs</span>{/if}
     <Icon name="down" size={14} />
   </button>
   {#if open}
-    <div class="pop panel" role="listbox" aria-label="Runs of this take">
+    <div class="pop panel" role="listbox" aria-label="Runs of this project">
       {#if !runs.rows.length}
-        <p class="empty">No run folders yet. Press Run to make the first one.</p>
+        <p class="empty">No runs yet. Press Start to make the first one.</p>
       {/if}
       {#each runs.ordered as r (r.profile)}
         <button role="option" aria-selected={r.profile === profile} class:on={r.profile === profile} onclick={() => pick(r.profile)}>
-          <i class="dot {r.running ? 'live' : r.status}"></i>
+          <i class="dot {r.running ? 'live' : r.status === 'failed' ? 'warning' : r.status}"></i>
           <span class="txt">
-            <b>{r.name && r.name_source !== 'take' ? r.name : r.profile}</b>
-            <small>{#if r.name && r.name_source !== 'take'}<span class="id">{r.profile}</span>{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
+            <b>{r.name && r.name_source !== 'take' ? r.name : profileName(r.profile)}</b>
+            <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
           </span>
           {#if r.running}<span class="live-tag">Live</span>{/if}
         </button>
@@ -65,15 +66,13 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); flex: none; }
   .dot.live { background: var(--c-text); box-shadow: 0 0 0 3px var(--c-hover); }
   .dot.done { background: var(--c-success); }
-  .dot.failed { background: var(--c-danger); }
-  .dot.partial { background: var(--c-warning); }
+  .dot.warning, .dot.partial { background: var(--c-warning); }
   .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 320px; padding: 6px; display: grid; gap: 2px; box-shadow: var(--e-pop); }
   .pop button { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; border: none; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .pop button:hover, .pop button.on { background: var(--c-raised); }
   .txt { display: grid; gap: 2px; flex: 1; min-width: 0; }
   .txt small { color: var(--c-muted); font-size: var(--fs-sm); }
   .txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .id { font-family: 'JetBrains Mono Variable', monospace; }
   .live-tag { font-size: var(--fs-sm); font-weight: 600; color: var(--c-text); }
   @media (pointer: coarse) {
     .cur { height: var(--h-touch); }

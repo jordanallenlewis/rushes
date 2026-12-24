@@ -98,8 +98,8 @@ test('outputs view: no clipped or overlapping controls at 1080p, run switcher op
   await list.getByRole('button', { name: /^Thumbnails/ }).click();
   await expect(page.locator('.grid3 img').first()).toBeVisible();
   expect(await problems(page)).toEqual([]);
-  await page.getByRole('button', { name: /^Run: talking-head/ }).click();
-  await expect(page.getByRole('listbox', { name: 'Runs of this take' })).toBeVisible();
+  await page.getByRole('button', { name: /^Run: Talking head/i }).click();
+  await expect(page.getByRole('listbox', { name: 'Runs of this project' })).toBeVisible();
   expect(await problems(page)).toEqual([]);
 });
 
