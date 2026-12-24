@@ -19,6 +19,7 @@
   import DecisionItem from '../components/DecisionItem.svelte';
   import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
+  import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
   import StoryboardMatch from '../components/StoryboardMatch.svelte';
@@ -207,7 +208,7 @@
         { id: 'review.undo', title: 'Undo a decision edit', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndo, run: () => s.undo() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedo, run: () => s.redo() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -356,7 +357,7 @@
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
   const applyTitle = $derived(
     !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
-      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${rerunFrom}`
+      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${stepInSentence(rerunFrom)}`
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
@@ -377,7 +378,7 @@
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
         await app.client.run(s.take, { profile: s.profile });
-        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${r.rerun_from}` : 'Feedback applied: running the project again');
+        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
@@ -989,6 +990,11 @@
     .viewer { overflow: visible; }
     .stagewrap { flex: none; container-type: normal; }
     .stage { width: 100%; }
+  }
+  @media (min-width: 860px) and (max-width: 1099px) {
+    /* a small window: the decisions stay beside the picture, as tall as the picture and its bars; the timelines follow */
+    .top { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+    .top > :global(.dl) { order: 0; height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
   }
   @media (max-width: 600px) {
     .sp { display: none; }

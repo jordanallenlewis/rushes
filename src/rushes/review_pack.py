@@ -181,7 +181,7 @@ WHY_REMOVED = {
     "fragment": "an unfinished sentence",
     "false_start": "a false start",
     "tangent": "off the topic",
-    "scan": "the privacy scan left it out",
+    "scan": "the screen scan left it out",
     "edits.json": "you cut it",
     "length": "left out to keep the video short",
     "not_chosen": "other moments were chosen",

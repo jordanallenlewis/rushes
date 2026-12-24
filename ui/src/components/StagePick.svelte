@@ -3,6 +3,8 @@
   // passes QA) is offered but off, with the reason, and one click re-runs it so its pictures are kept.
   import type { CompareStage, RunRequest } from '../lib/types';
 
+  import { stepName } from '../lib/stepNames';
+
   const ALL = ['skin', 'bokeh', 'render'];
   let {
     stages, stage, onstage, onrerun, busy = false,
@@ -23,14 +25,14 @@
 
 <select value={stage} aria-label="Stage to compare" onchange={(e) => onstage((e.currentTarget as HTMLSelectElement).value)}>
   {#each rows as r (r.stage)}
-    <option value={r.stage} disabled={!r.ok} title={r.ok ? undefined : r.why}>{r.stage}{r.ok ? '' : ': no pictures'}</option>
+    <option value={r.stage} disabled={!r.ok} title={r.ok ? undefined : r.why}>{stepName(r.stage)}{r.ok ? '' : ': no pictures'}</option>
   {/each}
 </select>
 {#if rerun?.run}
   <button
     class="btn sm"
     disabled={busy}
-    title="{off.map((r) => r.stage).join(', ')}: {rerun.why}. Re-runs them and keeps the pictures ({rerun.fix})"
+    title="{off.map((r) => stepName(r.stage)).join(', ')}: {rerun.why}. Re-runs them and keeps the pictures ({rerun.fix})"
     onclick={() => rerun?.run && onrerun(rerun.run)}>Re-run to keep them</button>
 {/if}
 
