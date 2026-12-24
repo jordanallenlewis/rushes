@@ -88,8 +88,9 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes` | the takes under the root, their run folders and states |
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
 | `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody |
+| Every `POST` below for shared styles | only from the studio's own page (`Origin`), and no `GET` from a page elsewhere (`Sec-Fetch-Site`): 403 `confirm`. While the site is not open: 503 `closed`, without a request |
 | `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `.../clip.mp4`, `GET /api/hub/updates` | `rushes profile search`, `look`, the preview picture made again here, the preview clip passed on, `update`. The page never talks to the hub itself |
-| `GET /api/hub/styles/{handle}/{name}/compare?with=` | what the style does differently from one of your profiles, in words. Writes no profile |
+| `POST /api/hub/styles/{handle}/{name}/compare {with}` | what the style does differently from one of your profiles, in words. It fetches the style and writes no profile |
 | `GET`, `POST /api/hub/styles/{handle}/{name}/comments`, `POST /api/hub/comments/{id}/remove`, `POST .../rating/remove`, `GET /api/hub/people/{handle}` | read and write comments, take back a comment or rating of yours, the styles of one person |
 | `POST /api/profiles/{profile}/back {}` | undo an update of a shared style, keeping your own changes. Asks no hub |
 | `POST /api/hub/styles/{handle}/{name}/get`, `/fork`, `/withdraw`, `POST /api/profiles/{profile}/update`, `/remove` | the commands of the same names: first the answer says what would happen, `"yes": true` does it |

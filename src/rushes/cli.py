@@ -2889,7 +2889,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help="export, import: replace an existing file (import keeps it in history)"
-        + (". get, update, fork, remove, withdraw: do not ask" if there else ""),
+        + (". get, update, fork, remove, withdraw, rate, report, sign-out: do not ask" if there else ""),
     )
     p.add_argument("--lock", help="import: the style's lock file (default: <name>@<version>.lock.json beside the file)")
     p.add_argument(

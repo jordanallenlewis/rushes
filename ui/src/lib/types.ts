@@ -915,13 +915,14 @@ export interface StyleCard {
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
   facts: StyleFacts; poster: boolean; clip: boolean;
 }
-/** `copy_of`: the date of the copy on this computer when the site could not be asked. */
-export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string }
+/** `copy_of`: the date of the copy on this computer when the site could not be asked.
+ * `list_old`: the date of the signed list when no newer one came for days. */
+export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
 export interface StyleVersion { version: number; changes: string; changed_settings: string[]; published_at: string }
 export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; rated_at: string }
 export interface SharedStyle extends StyleCard {
   good_for: string; not_for: string; licence: string; versions: StyleVersion[]; videos?: { title: string; url: string; site: string }[];
-  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>; copy_of: string | null; copy_because?: string;
+  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>; copy_of: string | null; copy_because?: string; list_old?: string | null;
 }
 export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }
 export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; works_best_with: string[]; not_carried: string[] }

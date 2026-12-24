@@ -1,7 +1,8 @@
 """The ``rushes profile`` commands for shared styles on the internet: words for the terminal, ``--json`` for programs.
 
 What they do is in ``rushes.hub_styles``. A command that changes something shows it first and asks; ``--yes`` answers in
-advance, except for ``publish``: that one only a person at a terminal can confirm, by typing the style's name.
+advance. What goes out in the person's name (rate, report, withdraw, sign-out) is refused without one or the other; an
+agent session is refused either way. ``--yes`` does not count for ``publish``: that one only a person at a terminal can confirm, by typing the style's name.
 """
 
 from __future__ import annotations
@@ -86,9 +87,12 @@ def _yes(question: str) -> bool:
     return _typed(f"{question} [y/N] ").lower() in ("y", "yes")
 
 
-def _go(args: argparse.Namespace, out: Any, plan: hub_styles.Plan, done: str) -> int:
-    """Show a plan, ask, do it. Without a person or ``--yes`` it is only shown."""
+def _go(args: argparse.Namespace, out: Any, plan: hub_styles.Plan, done: str, *, sends: bool = False) -> int:
+    """Show a plan, ask, do it. Without a person or ``--yes`` it is only shown, and what ``sends`` something in the
+    person's name is refused."""
     if not args.yes:
+        if sends:
+            _somebody(args)
         if not _asks(args):
             out(args, plan.data, "\n".join([*plan.lines, "nothing done: add --yes to do it"]))
             return 0
@@ -104,13 +108,22 @@ def _go(args: argparse.Namespace, out: Any, plan: hub_styles.Plan, done: str) ->
     return 0
 
 
+def _somebody(args: argparse.Namespace) -> None:
+    if not args.yes and not _asks(args):
+        raise hub.HubError(
+            "confirm", "nothing was sent: this goes out in your name, and nobody is here to say yes",
+            "run it at a terminal, or add --yes", "usage",
+        )  # fmt: skip
+
+
 def _stars(card: dict[str, Any]) -> str:
     r = card["rating"]
     return f"{r['average']} of 5 ({r['count']})" if r["average"] else f"new ({r['count']} rated)" if r["count"] else "new"
 
 
 def _copy_line(d: dict[str, Any]) -> list[str]:
-    return [f"This is the copy of {d['copy_of'][:10]}: {d['copy_because']}."] if d["copy_of"] else []
+    lines = [f"This is the copy of {d['copy_of'][:10]}: {d['copy_because']}."] if d["copy_of"] else []
+    return lines + ([f"{hub.say_old(d['list_old'])}."] if d["list_old"] else [])
 
 
 # ------------------------------------------------------------------------------------------------ the commands
@@ -129,6 +142,8 @@ def run(args: argparse.Namespace, out: Any) -> int:
 
 def _run(args: argparse.Namespace, out: Any) -> int:
     a, more = args.action, [x for x in (args.name, args.other, *args.more) if x]
+    if a not in ("sign-out", "hub", "remove"):  # these need no hub
+        hub.must_be_offered()
     if a == "search":
         return _search(args, out, " ".join(more))
     if a in ("sign-in", "sign-out", "hub"):
@@ -155,7 +170,7 @@ def _run(args: argparse.Namespace, out: Any) -> int:
     if a == "remove":
         return _go(args, out, hub_styles.remove(name), "deleted")
     if a == "withdraw":
-        return _go(args, out, hub_styles.withdraw(name), "withdrawn")
+        return _go(args, out, hub_styles.withdraw(name), "withdrawn", sends=True)
     if a == "update":
         plan = hub_styles.update(name)
         if isinstance(plan, dict):
@@ -164,13 +179,11 @@ def _run(args: argparse.Namespace, out: Any) -> int:
         return _go(args, out, plan, "updated. Back again: {back}")
     if a == "rate":
         pairs = [x.partition("=") for x in args.aspect]
-        d = hub_styles.rate(name, args.stars, {k.strip(): v.strip() for k, _, v in pairs}, args.good, args.better)
-        out(args, d, f"rated {d['style']}: {d['stars']} of 5, for version {d['version']}. Everyone can see it with your handle.")
-        return 0
+        plan = hub_styles.rating(name, args.stars, {k.strip(): v.strip() for k, _, v in pairs}, args.good, args.better)
+        return _go(args, out, plan, "rated {style}: {stars} of 5, for version {version}", sends=True)
     if a == "report":
-        d = hub_styles.report(name, args.reason, args.note)
-        out(args, d, f"reported {d['style']}. A person will look at it.")
-        return 0
+        plan = hub_styles.reporting(name, args.reason, args.note)
+        return _go(args, out, plan, "reported {style}. A person will look at it", sends=True)
     return _publish(args, out, name)
 
 
@@ -240,6 +253,7 @@ def _overview(args: argparse.Namespace, out: Any) -> int:
         elif r["blocked"] is not None:
             said += f"; BLOCKED by the people who run the hub: {r['blocked']}"
         lines += [f"{r['profile']:<24} {r['style']}@{r['version']}  {said}"]
+    lines += [f"{hub.say_old(old)}."] if rows and (old := hub.old_list()) else []
     out(args, rows, "\n".join(lines) or "none of your profiles builds on a shared style")
     return 0
 
@@ -303,6 +317,12 @@ def _sign_in(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
 
 
 def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
+    hub.person_only("sign out")
+    if hub.account():
+        _somebody(args)
+        if not args.yes and not _yes(f"sign out @{hub.account()}, here and on the hub?"):
+            out(args, {"signed_out": False, "told": False}, "still signed in")
+            return 0
     d = hub.sign_out()
     if not d["signed_out"]:
         said = "you were not signed in"

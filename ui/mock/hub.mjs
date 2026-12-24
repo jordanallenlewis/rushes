@@ -84,9 +84,10 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
-    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.untold = false; s.state = 'open'; fresh(); }
+    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.state = 'open'; fresh(); }
     if (b.state) s.state = b.state;
     if ('handle' in b) s.handle = b.handle;
+    if ('old' in b) s.old = b.old; // the date of a list that no newer one replaced for days
     if ('refuse' in b) s.refuse = b.refuse; // [code, seconds]: what somebody writes, while reading goes on
     if ('deny' in b) s.deny = b.deny; // [code, seconds]: every request that is not the list or a page
     if ('untold' in b) s.untold = b.untold;
@@ -109,13 +110,13 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const hit = all().filter((x) => words.every((w) => `${x.id} ${x.description} ${x.good_for}`.toLowerCase().includes(w)) && (!q.get('kind') || x.kind === q.get('kind')) && (!q.get('pace') || paceOf(x.facts) === q.get('pace')));
     const by = { best: (a, b) => (b.rating.average ?? 0) - (a.rating.average ?? 0), new: (a, b) => a.age - b.age, name: (a, b) => a.name.localeCompare(b.name) }[q.get('sort') || 'best'];
     hit.sort(by);
-    send(res, 200, env('profile search', { styles: hit.slice((page - 1) * 24, page * 24).map(card), page, more: hit.length > page * 24, copy_of: down() ? COPY : null, copy_because: because() }));
+    send(res, 200, env('profile search', { styles: hit.slice((page - 1) * 24, page * 24).map(card), page, more: hit.length > page * 24, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old }));
   });
   route('GET', '/api/hub/people/{handle}', (req, res, p) => {
     if (stopped(res, 'serve hub person', true)) return;
     const theirs = all().filter((x) => x.handle === p.handle);
     if (!theirs.length) return say(res, 404, 'serve hub person', 'not_found', `nobody called @${p.handle} shares styles`);
-    send(res, 200, env('serve hub person', { handle: p.handle, styles: theirs.map(card), page: 1, more: false, copy_of: down() ? COPY : null, copy_because: because() }));
+    send(res, 200, env('serve hub person', { handle: p.handle, styles: theirs.map(card), page: 1, more: false, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old }));
   });
   route('GET', '/api/hub/updates', (req, res) => {
     if (stopped(res, 'profile update', true)) return;
@@ -126,11 +127,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     for (const r of rows) for (const [k, v] of Object.entries(r.aspects)) (votes[k] ??= { aspect: k, well: 0, 'so-so': 0, badly: 0 })[v]++;
     const n = version(x);
     send(res, 200, env('profile look', { ...card(x), versions: Array.from({ length: down() ? 1 : n }, (_, i) => ({ version: n - i, release: '0.4.0', extends: x.extends, parent: null, changes: i === 0 ? x.changes : i === n - 1 ? '' : 'Smaller fixes.', changed_settings: i === n - 1 ? [] : ['captions.position'], published_at: new Date(Date.parse(published(x)) - i * 12 * 864e5).toISOString() })),
-      videos: x.videos ?? [], measured: {}, copy_of: down() ? COPY : null, copy_because: because(), ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
+      videos: x.videos ?? [], measured: {}, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old, ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
   }, 'profile look', { copy: true }));
   for (const [ending, what] of [['jpg', 'poster.jpg'], ['mp4', 'clip.mp4']])
     route('GET', `${ONE}/${what}`, about((res, x, b, url, req) => { const f = file(x, ending); if (!f) return say(res, 404, 'serve hub picture', 'not_found', 'this style has no preview yet'); sendFile(req, res, f, { 'Cache-Control': 'private, max-age=600' }); }, 'serve hub picture'));
-  route('GET', `${ONE}/compare`, about((res, x, b, url) => { const w = url.searchParams.get('with') ?? ''; send(res, 200, env('profile diff', { style: x.id, version: version(x), with: w, changes: differ(facts(w), x.facts), works_best_with: [], not_carried: x.id === 'paper-boat/story-voice' ? ['sound.music'] : [], gone: [], notes: [] })); }, 'profile diff'));
+  route('POST', `${ONE}/compare`, about((res, x, b) => { const w = b.with ?? ''; send(res, 200, env('profile diff', { style: x.id, version: version(x), with: w, changes: differ(facts(w), x.facts), works_best_with: [], not_carried: x.id === 'paper-boat/story-voice' ? ['sound.music'] : [], gone: [], notes: [] })); }, 'profile diff'));
   route('GET', `${ONE}/comments`, about((res, x) => send(res, 200, env('serve hub comments', { comments: s.said.get(x.id) ?? [] })), 'serve hub comments'));
   route('POST', `${ONE}/comments`, about((res, x, b) => {
     const text = String(b.text ?? '').trim();

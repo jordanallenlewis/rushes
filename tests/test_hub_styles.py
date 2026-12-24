@@ -406,10 +406,14 @@ def test_with_a_site_everything_is_offered(monkeypatch, capsys):
     assert capabilities(build_parser())["hub"] is False
 
 
-def test_a_command_typed_before_the_site_is_open_says_what_works_today(fake_hub, monkeypatch, capsys):
-    """An older Rushes finds the site the day it opens; until then the answer names a way that leads somewhere."""
-    fake_hub.reply = lambda *_a: (404, b"<!doctype html>", None)
-    monkeypatch.setattr(hub, "offered", lambda: False)
-    assert main(["profile", "search"]) != 0
-    said = capsys.readouterr()
-    assert "not open yet" in said.out + said.err and "rushes profile export" in said.out + said.err
+def test_a_command_typed_before_the_site_is_open_says_what_works_today(fake_hub, monkeypatch, tmp_path):
+    """No request: the answer is known here, and it names a way that leads somewhere."""
+    monkeypatch.setattr(hub, "URL", fake_hub.url)
+    monkeypatch.setattr(hub, "OPEN", False)
+    monkeypatch.delenv("RUSHES_HUB_URL")
+    for line in ("search", f"look {REF}", f"get {REF}", f"try {REF} {tmp_path}", f"fork {REF} x", "update", "update my", "publish my",
+                 f"withdraw {REF}", f"rate {REF} --stars 4 --yes", f"report {REF} --reason spam", "sign-in"):  # fmt: skip
+        e = call(["profile", *line.split()])[0]["error"]
+        assert e["message"] == "shared styles are not open yet" and "rushes profile export" in e["fix"], line
+    assert fake_hub.asked == []
+    assert call(["profile", "hub"])[1] == 0

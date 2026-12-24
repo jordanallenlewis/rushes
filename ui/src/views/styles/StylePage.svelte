@@ -6,7 +6,7 @@
   import { ApiError } from '../../lib/api';
   import { profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
-  import { sayChanges, sayCopy, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
+  import { sayChanges, sayCopy, sayOldList, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
   import type { ProfileRow, Run, SharedStyle, StyleCompare, Take } from '../../lib/types';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -154,6 +154,7 @@
       </header>
       {#if asking && !hub.handle}<SignIn why="Sign in to rate, comment and share your own styles." />{/if}
       <SignedOutHere />
+      {#if style.list_old}<p class="note" data-testid="list-old"><Icon name="warn" size={14} />{sayOldList(style.list_old)}</p>{/if}
       {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />{sayCopy(style.copy_of, style.copy_because)}. {have.length ? 'Yours keeps working.' : 'You can get this style when the site answers again.'}</p>{/if}
 
       <div class="cols">

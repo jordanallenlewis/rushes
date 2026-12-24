@@ -357,3 +357,15 @@ test('when the site takes in no more today, what was written stays, and reading 
   await page.goto('#/styles');
   await expect(tile(page, Q)).toBeVisible();
 });
+
+test('an old list of blocked styles is said on the list, on a style and on the page of a person', async ({ page }) => {
+  await page.goto('#/styles');
+  await expect(tile(page, Q)).toBeVisible();
+  await expect(page.getByTestId('list-old')).toHaveCount(0);
+  await set(page, { old: '2026-12-10T08:00:00Z' });
+  for (const [to, ready] of [['#/profiles', 'main'], ['#/styles', '[data-testid=style-list]'], [`#/styles/${Q}`, '#st-comments'], ['#/styles/@paper-boat', '[data-testid=style-list]']]) {
+    await page.goto(to); if (to === '#/styles') await page.reload();
+    await page.waitForSelector(ready);
+    if (to !== '#/profiles') await expect(page.getByTestId('list-old')).toHaveText('The list of blocked styles is from 10 December 2026, and no newer one came. A style that was blocked since then may still be shown here.');
+  }
+});

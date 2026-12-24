@@ -8,7 +8,7 @@ import stat
 import pytest
 
 from rushes import hub, hub_cli, hub_styles, settings
-from rushes.cli import main
+from rushes.cli import call, main
 from rushes.contract import RushesError
 from rushes.profile_builder import user_profiles_dir
 from tests.hub_fake import TOKEN, FakeHub, drip
@@ -61,7 +61,7 @@ def test_sign_out_works_without_the_hub_and_says_so(fake_hub, monkeypatch, capsy
     fake_hub.answers.clear()
     signed_in(fake_hub)
     fake_hub.close()
-    assert main(["profile", "sign-out"]) == 0
+    assert main(["profile", "sign-out", "--yes"]) == 0
     text = capsys.readouterr().out
     assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/hub" in text
     assert TOKEN not in settings.path().with_name("hub.json").read_text() + text
@@ -377,3 +377,50 @@ def test_when_the_day_is_used_up_writing_waits_until_tomorrow_and_reading_goes_o
         if when == "tomorrow":
             assert "still work" in e.value.fix and "signing in" not in e.value.message
         assert hub.search()["styles"]
+
+
+# ---- what goes out in the person's name
+LINES = ("rate sam/loud --stars 4", "report sam/loud --reason spam", "withdraw quick-cuts", "sign-out")
+
+
+def _sent(fake_hub):
+    return [(m, p) for m, p, _, _ in fake_hub.asked if m != "GET"]
+
+
+def test_nothing_is_sent_in_your_name_without_a_yes(fake_hub, monkeypatch, capsys):
+    fake_hub.add("sam/loud@1")
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    for line in LINES:
+        for more in ([], ["--json"]):  # no terminal
+            env, code = call(["profile", *line.split(), *more])
+            assert code != 0 and "--yes" in env["error"]["fix"], line
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "n")
+    for line in LINES:
+        assert main(["profile", *line.split()]) == 0
+    assert len(asked) == len(LINES) and _sent(fake_hub) == [] and hub.account() == "example"
+    assert "with your handle" in capsys.readouterr().out
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    for line in LINES:
+        assert "for the person to do" in call(["profile", *line.split(), "--yes"])[0]["error"]["message"], line
+    assert _sent(fake_hub) == []
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    monkeypatch.setattr("builtins.input", lambda _q: "y")
+    assert main(["profile", *LINES[0].split()]) == 0 and len(_sent(fake_hub)) == 1
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: False)
+    for line in LINES[1:]:
+        assert main(["profile", *line.split(), "--yes"]) == 0
+    assert [m for m, _ in _sent(fake_hub)] == ["PUT", "POST", "DELETE", "DELETE"] and hub.account() == ""
+
+
+def test_the_note_of_a_report_holds_nothing_private(fake_hub):
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    for note in ("see https://evil.example", "write to me@example.org", "it is in D:/Videos/take"):
+        with pytest.raises(RushesError) as e:
+            hub_styles.report("example/quick-cuts", "spam", note)
+        assert "the note" in e.value.message
+    assert _sent(fake_hub) == []
+    assert hub_styles.report("example/quick-cuts", "spam", "It copies mine")["done"]

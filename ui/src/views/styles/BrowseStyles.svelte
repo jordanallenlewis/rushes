@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { app } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
-  import { KINDS, PACES, SORTS, sayCopy, trouble, type Trouble } from '../../lib/styleWords';
+  import { KINDS, PACES, SORTS, sayCopy, sayOldList, trouble, type Trouble } from '../../lib/styleWords';
   import type { StyleCard } from '../../lib/types';
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -15,15 +15,16 @@
   let { person = '' }: { person?: string } = $props();
 
   let pane = $state<HTMLElement>(); let asking = $state(false); let typing: ReturnType<typeof setTimeout> | undefined;
-  let theirs = $state.raw<StyleCard[] | null>(null); let theirPage = $state(1); let theirMore = $state(false); let theirCopy = $state<string | null>(null); let theirWhy = $state(''); let theirTrouble = $state.raw<Trouble | null>(null);
+  let theirs = $state.raw<StyleCard[] | null>(null); let theirPage = $state(1); let theirMore = $state(false); let theirCopy = $state<string | null>(null); let theirWhy = $state(''); let theirOld = $state<string | null>(null); let theirTrouble = $state.raw<Trouble | null>(null);
   const list = $derived(person ? theirs : hub.styles); const wrong = $derived(person ? theirTrouble : hub.trouble);
   const more = $derived(person ? theirMore : hub.more); const copy = $derived(person ? theirCopy : hub.copyOf);
+  const old = $derived(person ? theirOld : hub.listOld);
   const title = $derived(person ? `Styles of ${person}` : 'Find a style');
   $effect(() => { document.title = `${title} · Rushes`; });
 
   async function load(next = false) {
     if (!person) return hub.search(next);
-    try { const d = await app.client.stylesBy(person, next ? theirPage + 1 : 1); theirs = next ? [...(theirs ?? []), ...d.styles] : d.styles; theirPage = d.page; theirMore = d.more; theirCopy = d.copy_of; theirWhy = d.copy_because ?? ''; theirTrouble = null; } catch (e) { theirTrouble = trouble(e); }
+    try { const d = await app.client.stylesBy(person, next ? theirPage + 1 : 1); theirs = next ? [...(theirs ?? []), ...d.styles] : d.styles; theirPage = d.page; theirMore = d.more; theirCopy = d.copy_of; theirWhy = d.copy_because ?? ''; theirOld = d.list_old ?? null; theirTrouble = null; } catch (e) { theirTrouble = trouble(e); }
   }
   onMount(() => {
     if (person) { void load(); return; }
@@ -65,6 +66,7 @@
         </div>
       {/if}
       {#if copy}<p class="copy" data-testid="copy-of" role="status"><Icon name="cloud" size={14} /><span>{sayCopy(copy, person ? theirWhy : hub.copyBecause)}, without samples.</span><button class="btn sm" onclick={() => void load()}>Try again</button></p>{/if}
+      {#if old}<p class="copy" data-testid="list-old" role="status"><Icon name="warn" size={14} /><span>{sayOldList(old)}</span></p>{/if}
       {#if !list}<ul class="grid" aria-busy="true" aria-label="Loading styles">{#each [1, 2, 3, 4, 5, 6] as n (n)}<li class="ghost"><div class="skeleton pic"></div><div class="skeleton l1"></div><div class="skeleton l2"></div></li>{/each}</ul>
       {:else if list.length}
         <ul class="grid" aria-label="Styles" aria-busy={!person && hub.loading} data-testid="style-list">{#each list as s (s.id)}<StyleTile style={s} />{/each}</ul>

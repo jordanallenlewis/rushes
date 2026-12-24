@@ -7,7 +7,7 @@ page describes the file, what may be in it, its lock, and the commands. Why it i
 
 You can send the files any way you like. A **hub** is a site where people publish, find and rate styles. The commands for
 it are [below](#on-the-internet); the hub they ask, `rushes.cloud`, is not open yet. Until it is, `--help` and the studio do not mention
-them, and a command that you type says so. With a hub of your own (`RUSHES_HUB_URL`) they are all there.
+them, and a command that you type says so without asking the site. With a hub of your own (`RUSHES_HUB_URL`) they are all there.
 
 ## Files
 
@@ -206,7 +206,8 @@ rushes profile update quick-cuts                    # shows the difference, asks
 | `hub`, `hub off`, `hub on` | The state, and the one switch for all of this (`[hub] enabled = false` in `settings.toml`) |
 
 `get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
-terminal and without `--yes` they only show. **Nothing but a person at a terminal, or in the studio, can publish**:
+terminal and without `--yes` they only show. `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
+terminal and without `--yes` they are refused. **Nothing but a person at a terminal, or in the studio, can publish**:
 `--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
 people wrote.
 
@@ -214,7 +215,8 @@ people wrote.
 
 - The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
   not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
-  three days old. A list past its date is refused, and nothing new is installed until there is a newer one. **Until the key
+  three days old. A list past its date is refused, and nothing new is installed until there is a newer one. A list older than three days still counts, but Rushes says how
+  old it is: a site without the key could hold back a newer one that blocks a style. **Until the key
   exists, Rushes refuses every list and installs nothing.**
 - A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
 - The list also names blocked versions, with a reason. `get`, `try` and `update` say it and stop. A version whose author

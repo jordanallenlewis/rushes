@@ -2,8 +2,9 @@
 
 The page never talks to the hub and never gets the sign-in: this server asks, checks and cleans (``rushes.hub``). A
 preview picture is painted again here; a preview clip is passed on in memory, so that nobody outside learns who looked. What writes comes in two steps: the same request first answers with what would
-happen, and does it with ``"yes": true``. Publishing asks for more: the hash of exactly what was shown (``seen``), the
-style's name typed by the person (``confirm``), and a request that comes from the studio's own page.
+happen, and does it with ``"yes": true``. Every POST has to come from the studio's own page (``Origin``), and no GET may come
+from a page elsewhere. Publishing asks for more: the hash of exactly what was shown (``seen``) and the style's name typed by
+the person (``confirm``). While the hub is not open, only the routes that need none work.
 
 A refusal of the hub's client is an error envelope whose ``data.code`` is a word that does not change (``off``,
 ``closed``, ``unreachable``, ``signed_out``, ``blocked``, …), so that the page can say it its own way.
@@ -11,6 +12,9 @@ A refusal of the hub's client is an error envelope whose ``data.code`` is a word
 Invariants:
 - The sign-in is in no answer. Test: tests/test_serve_hub.py::test_the_page_never_gets_the_sign_in
 - A slow hub holds up nothing but the pages about it. Test: tests/test_serve_hub.py::test_a_slow_hub_holds_up_nothing_else
+- A program with the token alone does nothing in the person's name. Test: tests/test_serve_hub.py::test_every_post_comes_from_the_studios_own_page
+- No page elsewhere makes this server ask the hub. Test: tests/test_serve_hub.py::test_a_page_elsewhere_cannot_make_the_studio_ask_the_site
+- Nothing is asked before the hub is open. Test: tests/test_serve_hub.py::test_while_the_site_is_closed_the_studio_asks_nothing
 - Nothing is published without the hash of what was shown and the name typed. Test: tests/test_serve_hub.py::test_publishing_from_the_page
 """
 
@@ -41,6 +45,7 @@ STATUS = {
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
+HERE = ("/api/hub", "/api/hub/signout", "/api/profiles/{profile}/back", "/api/profiles/{profile}/remove")  # need no hub
 STYLE = "/api/hub/styles/{handle}/{name}"
 
 
@@ -116,6 +121,13 @@ def part(data: bytes, asked: str | None) -> Response:
 def routes(
     handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any, profile_dirs: Callable
 ) -> list[Route]:
+    def own_page(request: Request) -> None:
+        """The guard in front compared ``Origin`` when there is one; here a POST must have one. A browser sends none with a
+        GET, but says where that comes from."""
+        elsewhere = request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
+        if elsewhere or (request.method == "POST" and not request.headers.get("origin")):
+            raise HubError("confirm", "only the studio's own page can ask for this", "open the studio and do it there", "usage")
+
     limiter = anyio.CapacityLimiter(AT_ONCE)
     signing = SignIn()
     pictures, clips = _LRU(256), _LRU(6)
@@ -129,6 +141,9 @@ def routes(
             async def ep(request: Request) -> Response:
                 body = await small_body(request) if request.method == "POST" else {}
                 try:
+                    own_page(request)
+                    if path not in HERE:
+                        hub.must_be_offered()
                     data = await anyio.to_thread.run_sync(fn, request, body, limiter=limiter)
                 except HubError as e:
                     more = {k: v for k, v in e.more.items() if k in ("problems", "latest", "retry_after") and v}
@@ -197,9 +212,9 @@ def routes(
             raise RushesError("usage", "pages go from 1 to 50", fix="?page=2")
         return hub.person(r.path_params["handle"], int(page))
 
-    @on(STYLE + "/compare", "profile diff")
-    def _compare(r: Request, _b: dict) -> dict:
-        profile = r.query_params.get("with", "")
+    @on(STYLE + "/compare", "profile diff", "POST")  # it stores the style, so it is no GET
+    def _compare(r: Request, b: dict) -> dict:
+        profile = _only(b, **{"with": str}).get("with", "")
         if profile not in names():
             raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
         return hub_styles.compare(style(r), profile, profile_dirs())
@@ -319,7 +334,7 @@ def routes(
         plan = hub_styles.publish(profile, b.get("name"), paths=profile_dirs(), **texts)
         if "seen" not in b:
             return step(plan, {})
-        if not r.headers.get("origin") or b.get("confirm") != plan.data["style"]:  # the guard checked whose page it is
+        if b.get("confirm") != plan.data["style"]:
             raise HubError("confirm", "a person publishes, on the studio's own page, by typing the style's name", "", "usage")
         if b["seen"] != plan.data["seen"]:
             raise HubError("changed", "it is no longer what you were shown", "look at it again", "locked")

@@ -319,3 +319,18 @@ def test_the_copy_on_this_computer_has_facts_too(fake_hub):
     assert d["copy_of"] and d["styles"][0]["facts"]["cut.max_pause"] == 1.5
     assert hub.style("example/quick-cuts")["facts"]["cut.max_pause"] == 1.5
     assert [c["id"] for c in hub.person("example")["styles"]] == ["example/quick-cuts"]
+
+
+def test_before_the_site_is_open_nothing_is_asked(fake_hub, monkeypatch):
+    monkeypatch.setattr(hub, "OPEN", False)
+    assert hub.search()["styles"]  # a hub that somebody names is asked
+    fake_hub.asked.clear()
+    monkeypatch.setattr(hub, "URL", fake_hub.url)
+    monkeypatch.delenv("RUSHES_HUB_URL")
+    for f in (hub.search, hub.index, hub.sign_in, hub.refresh, hub.handle, lambda: hub.style("example/quick-cuts"),
+              lambda: hub.poster("example/quick-cuts"), lambda: hub.person("example")):  # fmt: skip
+        assert _refused("closed", f).message == "shared styles are not open yet"
+    hub.keep_copy()
+    assert fake_hub.asked == []
+    monkeypatch.setattr(hub, "OPEN", True)
+    assert hub.search()["styles"]

@@ -948,7 +948,7 @@ paths:
   /api/hub/styles:
     get:
       tags: [cli]
-      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null"
+      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null"
       parameters: [{name: q, in: query, schema: {type: string, maxLength: 200}}, {name: kind, in: query, schema: {enum: [camera, screen, narrated, vertical]}}, {name: pace, in: query, schema: {enum: [tight, natural, loose]}}, {name: sort, in: query, schema: {enum: [best, new, name], default: best}}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50}}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -997,14 +997,16 @@ paths:
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /api/hub/styles/{handle}/{name}/compare:
-    get:
+    post:
       tags: [cli]
       summary: "What the style does differently from a profile of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried}. It fetches and checks the style, and writes no profile"
-      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}, {name: with, in: query, required: true, schema: {type: string}}]
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [with], properties: {with: {type: string}}}}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}

@@ -137,6 +137,8 @@ export function sayCopy(of: string | null | undefined, because = ''): string {
   const why = /enough for today/.test(because) ? 'The site has answered enough for today.' : /cannot be reached|^$/.test(because) ? 'The site cannot be reached.' : 'The site cannot be asked right now.';
   return `${why} This is the copy of ${when(of)}`;
 }
+/** Rushes checks each style against a signed list; an old one may lack what was blocked since. */
+export const sayOldList = (of: string) => `The list of blocked styles is from ${when(of)}, and no newer one came. A style that was blocked since then may still be shown here.`;
 function sentence(s: string): string {
   const t = s.replaceAll('the hub', 'the site').trim();
   return t && (/^\S+\.\S/.test(t) ? t : t[0].toUpperCase() + t.slice(1)) + (/[.!?]$/.test(t) ? '' : '.');

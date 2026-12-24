@@ -77,7 +77,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/hub/styles/{handle}/{name}", "profile look"),
     ("GET", "/api/hub/styles/{handle}/{name}/poster.jpg", None),
     ("GET", "/api/hub/styles/{handle}/{name}/clip.mp4", None),
-    ("GET", "/api/hub/styles/{handle}/{name}/compare", "profile diff"),
+    ("POST", "/api/hub/styles/{handle}/{name}/compare", "profile diff"),
     ("GET", "/api/hub/styles/{handle}/{name}/comments", None),
     ("POST", "/api/hub/styles/{handle}/{name}/comments", None),
     ("POST", "/api/hub/comments/{id}/remove", None),

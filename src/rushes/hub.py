@@ -54,7 +54,7 @@ from .util import user_cache_dir, user_data_dir
 
 URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
 # Whether that hub is open to people. Until it is, no help text, list of commands or page of the studio mentions what needs
-# it (``offered``). A command that somebody types is still sent, so this Rushes works with it from the day it opens.
+# it (``offered``), and nothing is asked there: a command that somebody types says that shared styles are not open yet.
 OPEN = False
 NAME = "rushes.cloud"  # what that hub's list says it is the list of
 # The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Without a
@@ -96,6 +96,7 @@ SNAPSHOT_BYTES = 16 << 20
 SNAPSHOT_OPEN_BYTES = 128 << 20  # unpacked
 COPY_EVERY_S = 3600.0
 FIRST_DAYS = 3  # the first list a computer takes from a key is at most this old
+OLD_DAYS = 3  # a list older than this is used, and said to be old: a new one is made whenever something changes, and every day
 VERSIONS = 200
 CARDS = 100
 COMMENTS = 500
@@ -162,6 +163,19 @@ def offered() -> bool:
     return own not in ("none", "off") and (OPEN or bool(own))
 
 
+def closed() -> HubError:
+    return HubError(
+        "closed",
+        "shared styles are not open yet",
+        "you can send styles as files today: rushes profile export, rushes profile import",
+    )
+
+
+def must_be_offered() -> None:
+    if address() and not offered():
+        raise closed()
+
+
 def in_agent_session() -> bool:
     return os.environ.get("RUSHES_AGENT_GUARD") == "1"
 
@@ -177,6 +191,7 @@ def person_only(what: str) -> None:
 def _on() -> str:
     if not enabled():
         raise HubError("off", "shared styles on the internet are switched off", "rushes profile hub on", "usage")
+    must_be_offered()
     return address()
 
 
@@ -379,11 +394,7 @@ def refusal(a: Answer) -> HubError:
     word = word if isinstance(word, str) and _WORD.match(word) else ""
     if not word:
         if a.status == 404:  # a hub says "not_found" in JSON; a site without one says it with a page
-            return HubError(
-                "closed",
-                "shared styles are not open yet",
-                "you can send styles as files today: rushes profile export, rushes profile import",
-            )
+            return closed()
         if a.status >= 500 or a.status == 429:
             return HubError("unreachable", "the hub has a problem right now", "try again later; styles you have keep working")
         return _bad(f"status {a.status}")
@@ -581,6 +592,11 @@ class Index:
 
     def expired(self) -> bool:
         return _seconds(self.expires_at) <= time.time()
+
+    def old(self) -> bool:
+        """Whether no newer list has come for days. Its signature is good, but a site that lacks the key could go on saying
+        that nothing is new, and so hide what was blocked since."""
+        return time.time() - _seconds(self.created_at) > OLD_DAYS * 86400
 
     def versions(self, ref: str) -> list[int]:
         """Every version of a style that can still be fetched, withdrawn ones too, the newest first."""
@@ -848,6 +864,21 @@ def index(*, total: float = TOTAL_S) -> Index:
     return got
 
 
+def old_list() -> str | None:
+    """The date of the list on this computer when it is old, for a warning. No request."""
+    with contextlib.suppress(RushesError, OSError):
+        kept = _copy()
+        return kept.created_at if kept and kept.old() else None
+    return None
+
+
+def say_old(made: str) -> str:
+    return (
+        f"The list that says which styles were blocked is from {made[:10]}, and no newer one came. "
+        "One that was blocked since then may still be shown here"
+    )
+
+
 def refresh() -> str:
     """Bring the block list here up to date. Why that was not possible, or ""."""
     try:
@@ -913,7 +944,7 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
         rows = _snapshot(kept, ask=False) if kept else []
     except HubError:
         raise e from None
-    if not kept or not rows:
+    if not kept or not rows or kept.expired():  # past its date, nothing is offered from it
         raise e
     return kept, [r for r in rows if r.get("file_sha256") not in kept.blocked]
 
@@ -946,9 +977,10 @@ def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", p
             "more": len(cards) > at + 24,
             "copy_of": kept.created_at,
             "copy_because": e.message,
+            "list_old": old_list(),
         }
     keep_copy()
-    return out
+    return out | {"list_old": old_list()}
 
 
 def style(ref: str) -> dict[str, Any]:
@@ -989,6 +1021,7 @@ def style(ref: str) -> dict[str, Any]:
         "measured": measured,
         "copy_of": copy_of,
         "copy_because": because,
+        "list_old": old_list(),
     }
 
 
@@ -1010,9 +1043,11 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
             "more": False,
             "copy_of": kept.created_at,
             "copy_because": e.message,
+            "list_old": old_list(),
         }
     cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x)) and c["handle"] == who]
-    return {"handle": who, "styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None, "copy_because": ""}
+    out = {"handle": who, "styles": cards, "page": page, "more": d.get("more") is True}
+    return out | {"copy_of": None, "copy_because": "", "list_old": old_list()}
 
 
 def not_there(ref: str) -> HubError:

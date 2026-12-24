@@ -1,6 +1,7 @@
 """The studio's routes for shared styles (#825): the same steps as the commands, behind the same guard."""
 
 import io
+import re
 import threading
 import time
 from pathlib import Path
@@ -13,7 +14,7 @@ pytest.importorskip("httpx")
 from rushes import hub, hub_styles  # noqa: E402
 from rushes.profile_builder import user_profiles_dir  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
-from tests.hub_fake import TOKEN, drip  # noqa: E402
+from tests.hub_fake import TOKEN, drip, when  # noqa: E402
 from tests.test_serve_api import AUTH, BASE, make_client  # noqa: E402
 
 REF = "example/quick-cuts"
@@ -35,7 +36,7 @@ def _get(api, path, status=200):
     return r.json()["data"]
 
 
-def _post(api, path, body=None, status=200, headers=AUTH):
+def _post(api, path, body=None, status=200, headers=PAGE):
     r = api.post(path, json=body or {}, headers=headers)
     assert r.status_code == status, r.text
     return r.json()["data"]
@@ -101,7 +102,7 @@ def test_wrong_fields_are_refused(api, fake_hub):
         ("/api/profiles/%2e%2e%2fx/publish", {}),
         ("/api/profiles/nothing/publish", {}),
     ):
-        r = api.post(path, json=body, headers=AUTH)
+        r = api.post(path, json=body, headers=PAGE)
         assert r.status_code in (400, 404, 409), (path, r.text)
     for q in ("kind=x", "sort=x", "page=0", "page=99", "page=1e3"):
         _get(api, f"/api/hub/styles?{q}", 400)
@@ -141,7 +142,7 @@ def test_publishing_from_the_page(api, fake_hub):
     look = _post(api, "/api/profiles/my-show/publish", {"good_for": "talks"})
     assert look["file"] and look["left_out"][0]["key"] == "scan.words" and "zanzibar" not in str(look)
     path, good = "/api/profiles/my-show/publish", {"good_for": "talks", "seen": look["seen"], "confirm": "example/my-show"}
-    assert _post(api, path, good, 403)["code"] == "confirm"  # not from the page
+    assert _post(api, path, good, 403, AUTH)["code"] == "confirm"  # not from the page
     assert _post(api, path, good | {"confirm": "yes"}, 403, PAGE)["code"] == "confirm"
     assert _post(api, path, good | {"seen": "0" * 64}, 409, PAGE)["code"] == "changed"
     assert _post(api, path, good | {"good_for": "other"}, 409, PAGE)["code"] == "changed"
@@ -222,13 +223,13 @@ def test_a_clip_is_the_listed_one_or_none(api, fake_hub):
 
 
 def test_compare_with_a_profile_of_yours(api, fake_hub):
-    d = _get(api, f"{ONE}/compare?with=short-vertical")
+    d = _post(api, f"{ONE}/compare", {"with": "short-vertical"})
     rows = {c["key"]: c for c in d["changes"]}
     assert d["with"] == "short-vertical" and rows["cut.max_pause"]["from"] == 0.45 and rows["cut.max_pause"]["to"] == 1.5
     assert rows["cut.max_pause"]["label"] == "Longest pause kept (s)" and "render.width" in rows
     assert not list(user_profiles_dir().iterdir())
     for bad in ("", "nope", "../x", "hub:example/quick-cuts@1"):
-        _get(api, f"{ONE}/compare?with={bad}", 400)
+        _post(api, f"{ONE}/compare", {"with": bad}, 400)
 
 
 def test_back_after_an_update_keeps_your_own_changes(api, fake_hub):
@@ -274,7 +275,7 @@ def test_comments_answers_and_reports(api, fake_hub):
     assert done["comments"][0]["replies"][-1]["author"] is True
     for bad in ({"text": " "}, {"text": "x" * 1001}, {"text": "x\n" * 30}, {}, {"text": "a", "reply_to": "../x"},
                 {"text": "see /" + "home/someone/secret.txt"}):  # fmt: skip
-        r = api.post(talk, json=bad, headers=AUTH)
+        r = api.post(talk, json=bad, headers=PAGE)
         assert r.status_code == 400, (bad, r.text)
     assert _post(api, "/api/hub/comments/c1/remove")["done"]
     assert _post(api, f"{ONE}/rating/remove")["done"]
@@ -316,7 +317,7 @@ def test_try_starts_a_draft_with_the_style(fake_hub, tmp_path, monkeypatch):
     )
     assert out.name == "example--quick-cuts"
     for bad in ("../x", "nope", ""):
-        assert api.post(f"{ONE}/try", json={"take": bad}, headers=AUTH).status_code == 404
+        assert api.post(f"{ONE}/try", json={"take": bad}, headers=PAGE).status_code == 404
 
 
 def test_a_slow_hub_holds_up_nothing_else(api, fake_hub, monkeypatch):
@@ -383,3 +384,63 @@ def test_a_sign_in_that_ends_during_the_answer_is_never_done_without_a_name(api,
         if s["handle"]:
             break
     assert s["handle"] == "example"
+
+
+# ---- who may ask
+def _hub_routes():
+    from rushes.serve.spec import ENDPOINTS
+
+    ours = [
+        (m, p)
+        for m, p, _ in ENDPOINTS
+        if p.startswith("/api/hub") or re.fullmatch(r"/api/profiles/{profile}/(update|publish|back|remove)", p)
+    ]
+    return [(m, p.format(handle="example", name="quick-cuts", profile="mine", id="c1")) for m, p in ours]
+
+
+def test_every_post_comes_from_the_studios_own_page(api, fake_hub):
+    """The token alone is what a program on this computer has: it does not act in the person's name."""
+    _sign_in(api)
+    fake_hub.asked.clear()
+    bodies = {"/rating": {"stars": 4}, "/report": {"reason": "spam"}, "/comments": {"text": "Hello"}, "/withdraw": {"yes": True}}
+    posts = [p for m, p in _hub_routes() if m == "POST"]
+    assert len(posts) == 17
+    for p in posts:
+        body = next((v for k, v in bodies.items() if p.endswith(k)), {})
+        assert _post(api, p, body, 403, AUTH)["code"] == "confirm", p
+    assert fake_hub.asked == [] and _get(api, "/api/hub")["handle"] == "example"
+
+
+def test_a_page_elsewhere_cannot_make_the_studio_ask_the_site(api, fake_hub, tmp_path):
+    gets = [p for m, p in _hub_routes() if m == "GET"]
+    assert len(gets) >= 8 and not any(p.endswith("/compare") for p in gets)
+    for p in gets:
+        for site in ("cross-site", "same-site"):
+            r = api.get(p, headers=AUTH | {"Sec-Fetch-Site": site})
+            assert r.status_code == 403, (p, site)
+    assert api.get(f"{ONE}/compare?with=short-vertical", headers=AUTH).status_code in (404, 405)
+    assert fake_hub.asked == []
+    for site in ("same-origin", "none"):
+        assert api.get("/api/hub/styles", headers=AUTH | {"Sec-Fetch-Site": site}).status_code == 200
+
+
+def test_while_the_site_is_closed_the_studio_asks_nothing(api, fake_hub, monkeypatch):
+    monkeypatch.delenv("RUSHES_HUB_URL")
+    monkeypatch.setattr(hub, "OPEN", False)
+    monkeypatch.setattr(hub.socket, "create_connection", lambda *_a, **_kw: pytest.fail("a connection was opened"))
+    here = ("/api/hub", "/api/hub/signout", "/back", "/remove")  # these need no site
+    for m, p in _hub_routes():
+        if p.endswith(here) and "/comments/" not in p and "/rating/" not in p:
+            continue
+        r = api.get(p, headers=AUTH) if m == "GET" else api.post(p, json={}, headers=PAGE)
+        assert r.status_code == 503 and r.json()["data"]["code"] == "closed", (m, p, r.text)
+
+
+def test_an_old_list_is_said_on_the_page(api, fake_hub):
+    assert _get(api, "/api/hub/styles")["list_old"] is None and _get(api, ONE)["list_old"] is None
+    kept = hub._copies() / "index.json"
+    fake_hub.made = when(-4)
+    fake_hub.sequence += 1
+    kept.write_bytes(fake_hub.signed())  # four days without a new one
+    for path in ("/api/hub/styles", ONE, "/api/hub/people/example"):
+        assert _get(api, path)["list_old"] == fake_hub.made, path

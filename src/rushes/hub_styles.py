@@ -146,6 +146,8 @@ def bring(text: str) -> Here:
             raise blocked(full, why) from None
         return _open(full, [f"This version was here already ({e.message})."])
     notes = [f"This is from the copy of {listed.created_at[:10]}: {listed.copy_because}."] if listed.copy_because else []
+    if listed.old():
+        notes.append(f"{hub.say_old(listed.created_at)}.")
     file_sha = listed.files.get(full, ("", ""))[0]
     if (why := listed.blocked_ids.get(full, listed.blocked.get(file_sha))) is None and there:
         why = _why_blocked(full)  # a version of someone who left: only its hash is listed
@@ -574,13 +576,13 @@ def warnings(prof: P.Profile) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ in your name
-def _my_words(name: str, text: str | None, most: int) -> str:
-    """A text of the person that becomes public: cleaned, short enough and without anything private."""
+def _my_words(name: str, text: str | None, most: int, fix: str = "take it out: this text is public") -> str:
+    """A text of the person that leaves this computer: cleaned, short enough and without anything private."""
     said = share.clean(text or "")
     if len(said) > most:
         raise RushesError("usage", f"{name} is longer than {most} characters", fix="make it shorter")
     if bad := share.text_problem(said, share.local_names()):
-        raise RushesError("usage", f"{name} {bad[1]}", fix="take it out: this text is public")
+        raise RushesError("usage", f"{name} {bad[1]}", fix=fix)
     return said
 
 
@@ -756,11 +758,17 @@ def withdraw(text: str) -> Plan:
     )
 
 
-def rate(
+def rate(*a: Any, **kw: Any) -> dict:
+    """``rating``, sent."""
+    return rating(*a, **kw).do()
+
+
+def rating(
     text: str, stars: Any, aspects: dict[str, Any] | None = None, good: str | None = None, better: str | None = None
-) -> dict:
+) -> Plan:
     """Your rating of a style, or a new one in place of the old. Public, with your handle."""
     hub.person_only("rate a style")
+    hub.handle()  # signed in, or said so before anybody is asked for a yes
     ref, version = split(text)
     if not isinstance(stars, int) or isinstance(stars, bool) or not 1 <= stars <= 5:
         raise RushesError("usage", "give 1 to 5 stars", fix="--stars 4")
@@ -782,8 +790,13 @@ def rate(
         "good": _my_words("--good", good, hub.MAX_RATING),
         "better": _my_words("--better", better, hub.MAX_RATING),
     }
-    hub.as_person("PUT", f"/hub/v1/profiles/{ref}/rating", body)
-    return {"style": ref, **body, "done": True}
+    lines = [
+        f"This becomes public at {hub.address()} with your handle: {stars} of 5 for {ref}, version {version}.",
+        *(f"  {k}: {v}" for k, v in aspects.items()),
+        *(f"  {label}: {body[k]}" for k, label in (("good", "does well"), ("better", "could be better")) if body[k]),
+    ]
+    act = lambda: hub.as_person("PUT", f"/hub/v1/profiles/{ref}/rating", body) and {}  # noqa: E731
+    return Plan({"style": ref, **body, "done": False}, lines, "publish your rating?", act)
 
 
 def unrate(text: str) -> dict:
@@ -829,19 +842,27 @@ def uncomment(which: str) -> dict:
     return {"id": which, "done": True}
 
 
-def report(text: str, reason: str, note: str | None = None, *, kind: str = "style", which: str = "") -> dict:
+def report(*a: Any, **kw: Any) -> dict:
+    """``reporting``, sent."""
+    return reporting(*a, **kw).do()
+
+
+def reporting(text: str, reason: str, note: str | None = None, *, kind: str = "style", which: str = "") -> Plan:
     """Tell the people who run the hub about a style, or a comment or rating on it (``kind`` and its id in ``which``).
     It is not public, and nothing disappears by itself."""
     hub.person_only("report a style")
+    hub.handle()  # signed in, or said so before anybody is asked for a yes
     ref, version = split(text)
     if reason not in hub.REASONS:
         raise RushesError("usage", "say why", fix=f"--reason, one of: {', '.join(hub.REASONS)}")
-    note = share.clean(note or "")
-    if len(note) > hub.MAX_NOTE:
-        raise RushesError("usage", f"the note is longer than {hub.MAX_NOTE} characters", fix="make it shorter")
+    note = _my_words("the note", note, hub.MAX_NOTE, "take it out: the people who run the site read this text")
     if kind not in ("style", "comment", "rating"):
         raise RushesError("usage", "a style, a comment or a rating can be reported", fix="type: style, comment or rating")
     target = ref if kind == "style" else _comment_id(which)
     body = {"type": kind, "target": target, "reason": reason, "note": note} | ({"version": version} if version else {})
-    hub.as_person("POST", "/hub/v1/reports", body)
-    return {"style": ref, "version": version, "reason": reason, "done": True}
+    lines = [
+        f"The people who run {hub.address()} are told, with your handle, about {ref}: {reason}.",
+        *([f"  {note}"] if note else []),
+    ]
+    act = lambda: hub.as_person("POST", "/hub/v1/reports", body) and {}  # noqa: E731
+    return Plan({"style": ref, "version": version, "reason": reason, "done": False}, lines, "send the report?", act)

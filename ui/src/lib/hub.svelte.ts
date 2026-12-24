@@ -24,6 +24,8 @@ class Hub {
   /** What the last check for updates said. Only asked when the person opens shared styles or presses the button. */
   have = $state.raw<StyleHave[]>([]);
   checking = $state(false); checked = $state(false);
+  /** The date of the signed list when no newer one came for days. */
+  listOld = $state<string | null>(null);
   /** Signed out here, but the site could not be told. */
   untold = $state(false);
   signing = $state(false); signProblem = $state('');
@@ -51,7 +53,7 @@ class Hub {
       if (n !== this.asked) return;
       const known = new Set(next ? this.styles?.map((s) => s.id) : []);
       this.styles = next ? [...(this.styles ?? []), ...d.styles.filter((s) => !known.has(s.id))] : d.styles;
-      this.page = page; this.more = d.more && page < 50; this.copyOf = d.copy_of; this.copyBecause = d.copy_because ?? ''; this.trouble = null;
+      this.page = page; this.more = d.more && page < 50; this.copyOf = d.copy_of; this.copyBecause = d.copy_because ?? ''; this.listOld = d.list_old ?? null; this.trouble = null;
     } catch (e) {
       if (n !== this.asked) return;
       if (next) app.toast('error', trouble(e).title, trouble(e).text); else { this.trouble = trouble(e); this.styles = null; }

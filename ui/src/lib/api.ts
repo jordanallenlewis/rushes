@@ -490,7 +490,7 @@ export class Client {
   styleUpdates(): Promise<{ profiles: StyleHave[] }> { return this.get('api/hub/updates'); }
   sharedStyle(id: string): Promise<SharedStyle> { return this.get(stylePath(id)); }
   styleMedia(id: string, what: 'poster.jpg' | 'clip.mp4'): string { return this.url(`${stylePath(id)}/${what}`, {}, true); }
-  styleCompare(id: string, profile: string): Promise<StyleCompare> { return this.get(`${stylePath(id)}/compare`, { with: profile }); }
+  styleCompare(id: string, profile: string): Promise<StyleCompare> { return this.post(`${stylePath(id)}/compare`, { with: profile }); }
   styleGet(id: string, name: string): Promise<{ profile: string; done: boolean }> { return this.post(`${stylePath(id)}/get`, { name, yes: true }); }
   styleTry(id: string, take: string): Promise<Run> { return this.post(`${stylePath(id)}/try`, { take }); }
   styleRate(id: string, body: { stars: number; aspects: Record<string, string>; good: string; better: string }): Promise<unknown> { return this.post(`${stylePath(id)}/rating`, body); }

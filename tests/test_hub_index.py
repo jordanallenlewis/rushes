@@ -3,6 +3,7 @@
 import base64
 import json
 import shutil
+import time
 
 import pytest
 
@@ -297,3 +298,24 @@ def test_the_copy_follows_the_list(fake_hub):
     assert len(fake_hub.asked) == n + 1  # nothing more to fetch
     fake_hub.close()
     assert len(hub.search()["styles"]) == 2
+
+
+def test_a_list_that_stays_the_same_for_days_is_said_to_be_old(fake_hub, monkeypatch):
+    """A site that lacks the key can only answer "nothing new": that would hide what was blocked since."""
+    from rushes import hub_styles
+
+    hub.search()
+    assert hub.old_list() is None
+    real = time.time()
+    for days, old in ((2.9, False), (3.1, True), (13.9, True)):
+        monkeypatch.setattr(hub.time, "time", lambda d=days: real + d * 86400)
+        d = hub.search()
+        assert (d["list_old"] == fake_hub.made) is old and hub.style("example/quick-cuts")["list_old"] == d["list_old"]
+        notes = " ".join(hub_styles.bring("example/quick-cuts").notes)
+        assert (f"is from {fake_hub.made[:10]}" in notes) is old
+    monkeypatch.setattr(hub.time, "time", lambda: real + 14.1 * 86400)
+    fake_hub.add("example/other@1")
+    fake_hub.sequence -= 1  # so its answer to the list stays "nothing new"
+    assert _code(hub_styles.bring, "example/other") == "expired"
+    fake_hub.answers["/hub/v1/profiles"] = (502, b"", None)  # and now the page of styles is down too
+    assert _code(hub.search) in hub.DOWN and hub.old_list() == fake_hub.made
