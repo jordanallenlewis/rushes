@@ -1314,9 +1314,25 @@ def _worker_projects(args: argparse.Namespace) -> int:
         None: "cannot open the projects here (not asked yet)",
     }
     lines = [f"{r['id']}  {r['name'] or '-'}  {words[r['projects']]}{'  your own device' if r['own'] else ''}" for r in rows]
-    lines += [f"kept off your device mesh: {p}" for p in sorted(kept.all())]
-    _out(args, {"pairs": rows, "kept": sorted(kept.all())}, "\n".join(lines) or "no device is paired with this one")
+    here = sorted(str(p) for p in kept.all() if Path(p).is_dir())  # not the old place of a project that was moved
+    lines += [f"kept off your device mesh: {p}" for p in here]
+    _out(args, {"pairs": rows, "kept": here}, "\n".join(lines) or "no device is paired with this one")
     return 0
+
+
+def _brought(*, pair: str = "", worker: str = "") -> list[str]:
+    """The own devices that joined the mesh through this one, by name (`rushes.members.Members.brought`)."""
+    from . import members, mesh  # noqa: PLC0415
+
+    m = members.Members(mesh.Files.at())
+    pid = next((g["id"] for w, g in m.own() if g["id"] == pair or w["id"] == worker), "")
+    return m.brought_names().get(pid, [])
+
+
+def _still(left: list[str]) -> str:
+    if not left:
+        return ""
+    return f"\nstill in your mesh, joined through it: {', '.join(left)}. Remove them too, or next time use --also"
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
@@ -1369,18 +1385,27 @@ def cmd_worker(args: argparse.Namespace) -> int:
             return _worker_both(args)
         elif args.worker_cmd == "projects":
             return _worker_projects(args)
+        elif args.worker_cmd == "leave":
+            from . import members, mesh  # noqa: PLC0415
+
+            n = members.leave(mesh.Files.at())
+            said = f"left the device mesh: {n} pair{'' if n == 1 else 's'} ended, here and there"
+            _out(args, {"left": n}, said if n else "this device is in no mesh: none of its pairs is with your own device")
         elif args.worker_cmd == "remove":
-            if not workers.remove(args.id):
+            left = _brought(worker=args.id) if not args.also else []
+            if not workers.remove(args.id, args.also):
                 raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
-            _out(args, {"removed": args.id}, f"removed {args.id}")
+            _out(args, {"removed": args.id, "brought": left}, f"removed {args.id}" + _still(left))
         elif args.worker_cmd == "pairs":
             from . import mesh  # noqa: PLC0415
             from .worker import share_pairs  # noqa: PLC0415
 
             if args.remove:
-                if not mesh.end(mesh.Files.at(), pair=args.remove):
+                left = _brought(pair=args.remove) if not args.also else []
+                if not mesh.end(mesh.Files.at(), pair=args.remove, also=args.also):
                     raise RushesError("usage", f"no pair {args.remove!r} on this computer", fix="rushes worker pairs lists them")
-                _out(args, {"removed": args.remove}, f"removed {args.remove}: neither device can use the other now")
+                said = f"removed {args.remove}: neither device can use the other now" + _still(left)
+                _out(args, {"removed": args.remove, "brought": left}, said)
                 return 0
             rows = share_pairs().pairs()
             lines = [
@@ -3101,6 +3126,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("pairs", help="the devices paired with this one, which may use it while it is shared")
     w.add_argument("--remove", metavar="ID", help="remove this pair on both devices")
+    w.add_argument("--also", action="store_true", help="and your own devices that joined your mesh through it")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("projects", help="which paired devices may open the projects on this one, and which projects stay here")
     w.add_argument("id", nargs="?", help="a pair (rushes worker pairs); without it: list them")
@@ -3136,6 +3162,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("remove", help="end the pair with a device, here and there")
     w.add_argument("id", help="its id (rushes worker list)")
+    w.add_argument("--also", action="store_true", help="and your own devices that joined your mesh through it")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("leave", help="take this device out of the mesh of your own devices: every pair with one ends")
     w.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_worker)
 

@@ -112,6 +112,7 @@ TABLE: dict[tuple[str, str], Pass | Stays] = {
     ("POST", "/api/sharing/pairs/{pair}/answer"): DEVICE,
     ("POST", "/api/sharing/pairs/{pair}/projects"): DEVICE,
     ("GET", "/api/mesh"): NO_CHAIN,
+    ("POST", "/api/mesh/leave"): DEVICE,
     ("GET", "/mesh/{device}/{path:path}"): NO_CHAIN,
     ("POST", "/mesh/{device}/{path:path}"): NO_CHAIN,
     ("PUT", "/mesh/{device}/{path:path}"): NO_CHAIN,

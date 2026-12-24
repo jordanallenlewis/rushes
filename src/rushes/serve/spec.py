@@ -60,6 +60,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/sharing/pairs/{pair}/answer", None),
     ("POST", "/api/sharing/pairs/{pair}/projects", "worker projects"),
     ("GET", "/api/mesh", None),
+    ("POST", "/api/mesh/leave", "worker leave"),
     ("GET", "/mesh/{device}/{path}", None),
     ("POST", "/mesh/{device}/{path}", None),
     ("PUT", "/mesh/{device}/{path}", None),

@@ -162,13 +162,13 @@ export type PairAnswer = { worker: PairedWorker; workers: PairedWorker[]; pair?:
 export interface SharingAsk { id: string; name: string; address: string; number: string; left_s: number; }
 /** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
 /** `own`: this owner's own device too. `projects`: it may open the projects here. Null: not said yet, which means no. */
-export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; own?: boolean | null; projects?: boolean | null; }
+export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; own?: boolean | null; projects?: boolean | null; /** The own device that introduced it; '' or missing: paired with a code. */ via?: string; /** Your own devices that joined the mesh through it. */ brought?: string[]; }
 export interface MeshPair { id: string; name: string; }
 /** One device of GET /api/mesh. `level` look: another release, so nothing can be changed there. `takes` stay while it is off. */
 export interface MeshDevice {
   device: string; worker: string; name: string;
   state: 'checking' | 'ready' | 'offline' | 'not_shared' | 'not_allowed' | 'closed' | 'update' | 'bad_answer';
-  level: 'full' | 'look' | 'none'; version: string; update: string | null; hosted_ai: boolean; own: boolean; seen: number | null;
+  level: 'full' | 'look' | 'none'; version: string; update: string | null; hosted_ai: boolean; own: boolean; brought?: string[]; seen: number | null;
   capabilities: Partial<Capabilities>; takes: Take[];
 }
 export interface MeshState { devices: MeshDevice[]; ask: MeshPair[]; opened?: boolean; /** False: the studio is open on another computer, where nothing is allowed for this one. */ here?: boolean }

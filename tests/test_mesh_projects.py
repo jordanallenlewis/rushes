@@ -773,6 +773,7 @@ def test_only_the_person_at_the_device_gives_something(two, passed_on):
     for path, body in (
         (f"/api/sharing/pairs/{row['id']}/projects", {"allow": True, "own": True}),
         ("/api/takes/private/mesh", {"shown": True}),
+        ("/api/mesh/leave", {}),
     ):
         r = pc.http.post(path, json=body, headers=head)
         assert r.status_code == 403 and "at this device" in r.json()["error"]["message"]
@@ -814,6 +815,40 @@ def test_a_kept_project_stays_kept_under_another_name(two):
     assert "two" not in names()
     shutil.rmtree(pc.root / "two" / "_rushes")
     assert "two" not in names() and book.http.get(f"{at}/api/takes/two/files").status_code == 404
+
+
+def test_own_devices_open_each_others_projects_without_a_second_code(fresh):
+    """Three real processes: two devices paired with the PC, all called their own, meet by themselves (rushes.members);
+    removed on one device, a device is gone from all of them."""
+    pc, book, tower = (fresh(n, quick=True, share_again=True) for n in ("Studio PC", "Notebook", "Tower"))
+    for s, name in ((pc, "on the pc"), (book, "on the notebook"), (tower, "on the tower")):
+        project(s, name)
+        s.share()
+    book.pair(pc)
+    tower.pair(pc)
+    for name in ("Notebook", "Tower"):
+        pc.says(name, own=True, allow=True)
+    for s in (book, tower):
+        s.says("Studio PC", own=True, allow=True)
+    for s, name, take in ((book, "Tower", "on the tower"), (tower, "Notebook", "on the notebook")):
+        d = s.sees(name, lambda d: d["state"] == "ready", within=60)
+        assert [t["take"] for t in d["takes"]] == [take] and d["own"] and d["hosted_ai"]
+        assert s.http.get(f"/mesh/{d['device']}/media/{take}/talking-head/master").content == CLIP
+        assert s.grant(name)["via"] == "Studio PC"
+    assert book.get("/api/mesh")["ask"] == []  # answered with the word about the PC
+    assert book.sees("Studio PC")["brought"] == ["Tower"] and pc.sees("Notebook")["brought"] == []
+    assert next(p for p in book.get("/api/sharing")["pairs"] if p["name"] == "Studio PC")["brought"] == ["Tower"]
+    for body in ({"also": 1}, {"all": True}):
+        pc.post(f"/api/sharing/pairs/{pc.grant('Tower')['id']}/remove", body, 400)
+    gone = book.sees("Tower")["device"]
+    pc.post(f"/api/sharing/pairs/{pc.grant('Tower')['id']}/remove")
+    end = time.monotonic() + 30
+    while any(d["name"] == "Tower" for d in book.get("/api/mesh")["devices"]) or tower.get("/api/mesh")["devices"]:
+        assert time.monotonic() < end, book.said()
+        time.sleep(0.2)
+    assert book.http.get(f"/mesh/{gone}/api/takes").status_code == 404
+    assert book.sees("Studio PC", lambda d: d["state"] == "ready")
+    assert pc.post("/api/mesh/leave")["left"] == 1 and pc.get("/api/sharing")["pairs"] == []
 
 
 # ------------------------------------------------------------------------------------------------ an update that waits
@@ -1028,6 +1063,8 @@ def test_the_command_line_says_the_same(tmp_path, monkeypatch, capsys):
     assert said("--show", str(take))["kept"] == []
     assert main(["worker", "projects", "nobody", "--allow"]) != 0
     assert main(["worker", "projects", "--allow"]) != 0
+    assert main(["worker", "leave", "--json"]) == 0  # a pair in one direction is in no mesh
+    assert json.loads(capsys.readouterr().out)["data"] == {"left": 0} and said()["pairs"]
 
 
 DEEP = b"[" * 200_000

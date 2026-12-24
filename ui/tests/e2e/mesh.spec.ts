@@ -173,3 +173,28 @@ test('opened on another computer, the studio asks nothing and changes no permiss
   await expect(page.getByRole('switch', { name: 'Edit suite may open the projects here' })).toBeDisabled();
   await expect(page.getByText('Only the person at the device itself can change this.').first()).toBeVisible();
 });
+
+test('a member says how it joined, and leaving the mesh is asked first', async ({ page }) => {
+  await answered(page);
+  await say(page, { via: 'Studio PC' });
+  await page.goto('#/hardware');
+  const row = page.getByTestId('sharing-pairs').getByRole('listitem').filter({ hasText: 'Edit suite' });
+  await expect(row).toContainText('Joined through Studio PC');
+  // neither the switch nor Remove reaches the whole mesh without a question
+  await row.getByRole('switch', { name: 'Edit suite is my own device' }).click();
+  await expect(page.getByRole('alertdialog').or(page.getByRole('dialog'))).toContainText('your other devices forget it');
+  await page.getByRole('button', { name: 'Keep it' }).click();
+  await expect(row.getByRole('switch', { name: 'Edit suite is my own device' })).toHaveAttribute('aria-checked', 'true');
+  await say(page, { brought: ['Laptop', 'Tower'] });
+  await page.reload();
+  await expect(page.getByText('Any of your devices can add and remove devices for all of them.')).toBeVisible();
+  await row.getByRole('button', { name: 'Remove Edit suite' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('Laptop and Tower joined through Edit suite.');
+  await expect(page.getByRole('switch', { name: 'Remove these too' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('alertdialog').or(page.getByRole('dialog'))).toContainText('All your devices forget it');
+  await page.getByRole('button', { name: 'Keep it' }).click();
+  await page.getByTestId('mesh-leave').click();
+  await page.getByRole('button', { name: 'Leave', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId('mesh-leave')).toHaveCount(0);
+});

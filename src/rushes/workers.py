@@ -166,16 +166,19 @@ def _post(  # noqa: PLR0913
     *,
     source: str | None = None,
     timeout: float = TIMEOUT_S,
+    most: int = 0,
+    pem: Path | None = None,
 ) -> dict:
     """``source``: call from the address this device listens on, which is where the other one will look for it; from
-    any address when that one does not lead there."""
+    any address when that one does not lead there. ``most``: read an answer up to this size. ``pem``: prove with this
+    device's certificate who calls."""
     headers = {"Content-Type": "application/json", "User-Agent": "rushes-remote/1"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url + path_, json.dumps(body).encode(), headers, method=method)
     try:
-        with lan.opener(pin, source or "").open(req, timeout=timeout) as r:
-            got = lan.parse(r.read(ANSWER_BYTES) or b"{}")
+        with lan.opener(pin, source or "", pem).open(req, timeout=timeout) as r:
+            got = lan.parse(r.read(most or ANSWER_BYTES) or b"{}")
             if not isinstance(got, dict):
                 raise ValueError("not a Rushes answer")
             return got
@@ -192,7 +195,7 @@ def _post(  # noqa: PLR0913
         if isinstance(e, lan.CertificateChanged) or isinstance(getattr(e, "reason", None), lan.CertificateChanged):
             raise PairError("the other computer's certificate changed: remove it here and pair again") from e
         if source and isinstance(getattr(e, "reason", e), OSError) and _no_way_from(source, getattr(e, "reason", e)):
-            return _post(url, path_, body, pin, token, method, timeout=timeout)
+            return _post(url, path_, body, pin, token, method, timeout=timeout, most=most, pem=pem)
         raise NoAnswer(f"the other computer does not answer at {url} ({getattr(e, 'reason', e)})") from e
 
 
@@ -291,6 +294,36 @@ def pair(
     return entry | ({"reached": answer["reached"] is True} if "reached" in answer else {})
 
 
+def join(url: str, pin: str, said: dict[str, Any], files: mesh.Files) -> dict[str, Any]:
+    """Pair with the device ``pin`` this one was introduced to (`rushes.members`), in both directions: mutual TLS shows each
+    of the two that the other one holds the key of the certificate it was told. ``said``: what this owner allows it."""
+    pem, own = files.folder / "worker.pem", files.pin()
+    listening, name, theirs = files.listening(), mesh.said_name(local_name()), secrets.token_urlsafe(32)
+    source, sharing = (listening[0] if listening else None), listening is not None
+    if own == pin:
+        raise PairError("that is this device")
+    here = {"port": listening[1] if listening else 0, "sharing": sharing, "name": name}
+    got = _post(url, "/v1/pair/join", here | {"token": theirs}, pin, source=source, pem=pem)
+    if not lan.good_token(got.get("token")) or got.get("link") != lan.join_link(theirs, got["token"]):
+        raise PairError("that device did not take the introduction")
+    link, peer = got["link"], mesh.said_name(got.get("name"))
+    entry = _entry(url, pin, got) | {"link": link, "peer": peer, "sharing": True}
+    try:
+        files.reserve(link=link, name=peer, token=theirs, pin=pin, said=said)
+        files.decide(link, entry)
+        body = here | {"link": link, "port": here["port"] or None}
+        answer = _persist(url, "/v1/pair/here", body, pin, entry["token"], source=source)
+    except BaseException as e:
+        files.forget(link=link, tell=True)
+        if isinstance(e, (mesh.PairedBefore, lan.PairingRefused)):
+            raise PairError("the two are paired already") from e
+        raise
+    if answer.get("reached") is False:
+        with contextlib.suppress(OSError):
+            files.edit(entry["id"], reached=False)
+    return entry
+
+
 def _entry(url: str, pin: str, done: dict[str, Any]) -> dict[str, Any]:
     token = done.get("token")
     if not isinstance(token, str) or len(token) < 16:
@@ -308,10 +341,10 @@ def _add(entry: dict[str, Any], files: mesh.Files | None = None) -> None:
         d.access.append(entry)
 
 
-def remove(worker_id: str) -> bool:
+def remove(worker_id: str, also: bool = False) -> bool:
     """End the pair with a device, both directions: here now, there when it answers (it may be asleep: then it is told as
-    soon as it is reachable, `rushes.mesh.Keeper`)."""
-    return find(worker_id) is not None and mesh.end(mesh.Files.at(), worker=worker_id)
+    soon as it is reachable, `rushes.mesh.Keeper`). ``also``: the own devices that joined the mesh through it, too."""
+    return find(worker_id) is not None and mesh.end(mesh.Files.at(), worker=worker_id, also=also)
 
 
 def use_both_ways(worker_id: str) -> dict[str, Any]:

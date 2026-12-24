@@ -17,6 +17,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import MeshAsk from '../components/MeshAsk.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import Inspector from '../components/Inspector.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
@@ -152,9 +153,9 @@
       said = 'Saved. It applies to the next run.';
     } catch (e) { app.error(e, 'Could not switch the device'); }
   }
-  async function removePaired(w: PairedWorker) {
+  async function removePaired(w: PairedWorker, also = false) {
     try {
-      paired = (await app.here.removeWorker(w.id)).workers;
+      paired = (await app.here.removeWorker(w.id, also)).workers;
       said = `${w.name || w.address} was removed. Neither device can use the other now.`;
       selected = rows[0]?.id ?? null;
     } catch (e) { app.error(e, 'Could not remove the device'); }
@@ -188,20 +189,44 @@
     finally { sharingBusy = false; }
   }
   /** Remove a device paired with this one: its runs here stop, and neither can use the other. */
-  async function removePair(p: SharingPair) {
+  async function removePair(p: SharingPair, also = false) {
     try {
-      sharing = await app.here.removeSharingPair(p.id);
+      sharing = await app.here.removeSharingPair(p.id, also);
       said = `${p.name || 'That device'} was removed. Neither device can use the other now.`;
       void loadWorkers();
     } catch (e) { app.error(e, 'Could not remove the pair'); }
   }
   /** What this owner says about a paired device: theirs too, and whether it may open the projects here. */
-  async function sayPair(p: SharingPair, what: { own?: boolean; allow?: boolean }) {
+  async function sayPair(p: SharingPair, what: { own?: boolean; allow?: boolean; also?: boolean }) {
     if (sharingBusy) return;
     sharingBusy = true;
     try { sharing = await app.here.sayPair(p.id, what); void app.mesh.refresh(app.here); }
     catch (e) { app.error(e, 'Could not save that'); }
     finally { sharingBusy = false; }
+  }
+  const mesh = $derived((sharing?.pairs ?? []).filter((p) => p.own && p.both));
+  /** What a click on Remove or Leave ends when it reaches the whole mesh: asked first. */
+  let ending = $state<{ title: string; message: string; label: string; option?: string; go: (also: boolean) => void } | null>(null);
+  /** The devices that joined through the one that goes would stay with everything they may do: named, and taken along. */
+  const through = (name: string, brought: string[] = []) => brought.length
+    ? { more: ` ${names(brought)} joined through ${name}.`, option: `Remove ${brought.length === 1 ? 'that device' : 'these'} too` } : { more: '', option: '' };
+  const names = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]);
+  function endsAll(name: string, brought: string[] | undefined, go: (also: boolean) => void) {
+    const t = through(name, brought);
+    ending = { title: `Remove ${name} from your mesh?`, message: `All your devices forget it, those that are off as soon as they are back. Its projects stay on it. It can join again with a code.${t.more}`, label: 'Remove', option: t.option, go };
+  }
+  function notMine(p: SharingPair) {
+    const name = p.name || 'That device'; const t = through(name, p.brought);
+    ending = { title: `${name} is not yours?`, message: `It leaves your mesh: your other devices forget it. It stays paired with this one, and AI services stop working between the two.${t.more}`, label: 'It is not mine', option: t.option, go: (also) => void sayPair(p, also ? { own: false, also } : { own: false }) };
+  }
+  const member = (w: PairedWorker) => app.mesh.devices.find((d) => d.worker === w.id);
+  const isMember = (w: PairedWorker) => !!member(w)?.own;
+  function askLeave() {
+    ending = { title: 'Leave your mesh?', message: `This device and your ${mesh.length === 1 ? 'other device' : `${mesh.length} other devices`} forget each other. Projects stay where they are. Pairs with other people’s devices stay.`, label: 'Leave', go: () => void leave() };
+  }
+  async function leave() {
+    try { sharing = await app.here.leaveMesh(); said = 'This device left your mesh.'; await loadWorkers(); void app.mesh.refresh(app.here); }
+    catch (e) { app.error(e, 'Could not leave the mesh'); }
   }
   const questions = $derived(adding ? [] : app.mesh.ask.filter((p) => !app.mesh.later.includes(p.id)));
   /** What this device can do with the projects of the selected one. */
@@ -406,8 +431,8 @@
           {/if}
           <button class="btn" disabled={testing} data-command="hardware.test-worker" onclick={testWorker}>{testing ? 'Testing…' : 'Test connection'}</button>
           <p class="result" class:bad={tested && !tested.ok} role="status" aria-live="polite">{#if tested}{tested.message}{/if}</p>
-          <button class="btn ghost danger" data-testid="worker-remove" onclick={() => removePaired(pairedOf!)}>Remove this device</button>
-          <p class="note">Removing ends the pair on both devices: there at once, or as soon as it is reachable.</p>
+          <button class="btn ghost danger" data-testid="worker-remove" onclick={() => { const w = pairedOf!; if (isMember(w)) endsAll(w.name || 'this device', member(w)?.brought, (also) => void removePaired(w, also)); else void removePaired(w); }}>Remove this device</button>
+          <p class="note">{isMember(pairedOf) ? 'Removing takes it out of your mesh: all your devices forget it.' : 'Removing ends the pair on both devices: there at once, or as soon as it is reachable.'}</p>
         </section>
       {:else if current.id === 'cpu'}
         <section aria-labelledby="hw-cpu">
@@ -597,14 +622,14 @@
             <ul class="devices" aria-label="Who may use this device" data-testid="sharing-pairs">
               {#each sharing.pairs as p (p.id)}
                 <li class="srow pair">
-                  <span class="who"><span class="name">{p.name || 'A device'}</span><span class="kind">{p.both === false ? 'It uses this device, one way' : 'You are paired both ways'}</span></span>
+                  <span class="who"><span class="name">{p.name || 'A device'}</span><span class="kind">{p.both === false ? 'It uses this device, one way' : p.via ? `Joined through ${p.via}` : p.own ? 'In your mesh' : 'You are paired both ways'}</span></span>
                   <span class="added"><span class="cap">{'added '}</span>{when(p.added)}</span>
                   <span class="used"><span class="cap">{'last used '}</span>{when(p.used)}</span>
-                  <button class="btn sm danger" aria-label="Remove {p.name || 'this device'}" onclick={() => removePair(p)}>Remove</button>
+                  <button class="btn sm danger" aria-label="Remove {p.name || 'this device'}" onclick={() => (p.own && p.both ? endsAll(p.name || 'this device', p.brought, (also) => void removePair(p, also)) : void removePair(p))}>Remove</button>
                   {#if app.hereCaps.mesh_projects}
                     <div class="rights">
                       <label><span>May open the projects here</span><button class="switch" role="switch" aria-checked={p.projects === true} aria-label="{p.name || 'This device'} may open the projects here" disabled={sharingBusy || !app.mesh.atHome} onclick={() => sayPair(p, { allow: p.projects !== true })}></button></label>
-                      <label title="AI services work on projects only between your own devices"><span>My own device</span><button class="switch" role="switch" aria-checked={p.own === true} aria-label="{p.name || 'This device'} is my own device" disabled={sharingBusy || !app.mesh.atHome} onclick={() => sayPair(p, { own: p.own !== true })}></button></label>
+                      <label title="Your own devices are one mesh: they know each other, and AI services work between them. Any of your devices can add and remove devices for all of them."><span>My own device</span><button class="switch" role="switch" aria-checked={p.own === true} aria-label="{p.name || 'This device'} is my own device" disabled={sharingBusy || !app.mesh.atHome} onclick={() => (p.own && p.both ? notMine(p) : void sayPair(p, { own: p.own !== true }))}></button></label>
                       {#if !app.mesh.atHome}<small class="rights-note">Only the person at the device itself can change this.</small>{/if}
                     </div>
                   {/if}
@@ -612,6 +637,7 @@
               {/each}
             </ul>
           {/if}
+          {#if mesh.length && app.hereCaps.mesh_projects}<button class="btn sm ghost danger" data-testid="mesh-leave" disabled={!app.mesh.atHome} onclick={askLeave}>Leave your mesh</button><p class="note about">Any of your devices can add and remove devices for all of them.</p>{/if}
           {#if sharing.paired}<p class="note ok about" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A device'} paired with this device. {newPair(sharing.paired)}</p>{/if}
         </section>
       {/if}
@@ -627,6 +653,8 @@
 </div>
 
 {#if adding}<AddWorker ownAddress={sharing?.address ?? hw?.address} onclose={() => (adding = false)} onadded={added} />{/if}
+
+{#if ending}<ConfirmDialog title={ending.title} message={ending.message} confirmLabel={ending.label} cancelLabel={ending.label === 'Leave' ? 'Stay' : 'Keep it'} option={ending.option} destructive onconfirm={(also) => { const go = ending!.go; ending = null; go(also); }} oncancel={() => (ending = null)} />{/if}
 
 <style>
   .rights-note { flex-basis: 100%; color: var(--c-muted); }

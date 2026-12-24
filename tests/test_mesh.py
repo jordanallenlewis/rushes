@@ -634,7 +634,7 @@ def test_a_new_certificate_ends_the_pairs_on_both_sides(two):
 def _old_server(m: pytest.MonkeyPatch) -> None:
     """The worker's side as it was: it reads neither the offer nor the version."""
     begin = lan.Pairing.begin
-    m.setattr(lan.Pairing, "begin", lambda self, msg, name, offer=None: begin(self, msg, name))
+    m.setattr(lan.Pairing, "begin", lambda self, msg, name, offer=None, ticket=None: begin(self, msg, name))
 
 
 def _old_pair(desk: Device, tower: Device) -> None:

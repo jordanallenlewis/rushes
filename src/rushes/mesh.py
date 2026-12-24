@@ -24,7 +24,8 @@ Invariants:
 - A pair in one direction gets the other one only with a click on each device. Test: tests/test_mesh.py::test_an_old_pair_gets_the_other_direction_with_a_click_on_each_device
 - Removing a link on one device ends it on the other, also when that one was off. Test: tests/test_mesh.py::test_a_removed_pair_reaches_a_device_that_was_off
 - Only this device's owner opens its projects to a paired one, and says it is their own. Test: tests/test_mesh_projects.py::test_a_pair_never_opens_projects_by_itself
-- Two devices paired with a third are not paired with each other. Test: tests/test_mesh.py::test_three_devices_are_paired_by_people_only
+- Two devices paired with a third are not paired with each other, unless the owners call all of them their own
+  (`rushes.members`). Test: tests/test_mesh.py::test_three_devices_are_paired_by_people_only
 """
 
 from __future__ import annotations
@@ -35,23 +36,26 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import threading
 import time
 import urllib.parse
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import lan
 
+log = logging.getLogger(__name__)
 PENDING_S = 60.0  # an unfinished pair counts for nothing and is dropped after this long
 TICK_S = 10.0  # the keeper looks at the files this often; it calls nobody while nothing changed
 LOOK_S = 60.0  # ... and checks its own listener this often
 HELLO_S = 120.0  # ... and says hello to every device it is linked with this often
+EACH_S = 30.0  # one device's turn in a round
 RETRY_S = (10.0, 30.0, 60.0)  # pauses after a device did not answer
 KEEP_NOTICE_S = 90 * 86400.0  # a removal that never reached the other device
 LINK_RE = re.compile(r"^[0-9a-f]{24}$")
@@ -124,6 +128,10 @@ class Rows:
     def reach(self, link: str) -> dict[str, Any] | None:
         return next((w for w in self.access if link and w.get("link") == link), None)
 
+    def paired(self, pin: str) -> bool:
+        """There is a pair with the device of this certificate that counts, in whichever direction."""
+        return any(r.get("pin") == pin and "pending" not in r for r in (*self.grants, *self.access))
+
     def tell(self, w: dict[str, Any]) -> None:
         self.removed.append({"url": w["url"], "pin": w["pin"], "token": w["token"], "at": int(time.time())})
         self.told.append(w["token"])
@@ -189,12 +197,27 @@ class Files:
 
     # ---- pairing with a code
     def reserve(
-        self, *, link: str, name: str, token: str, pin: str, access: dict[str, Any] | None = None, until: float | None = None
+        self,
+        *,
+        link: str,
+        name: str,
+        token: str,
+        pin: str,
+        access: dict[str, Any] | None = None,
+        until: float | None = None,
+        said: dict[str, Any] | None = None,
     ) -> str:
-        """The rows of a pair that is not decided yet; the id of the new grant. They count for nothing."""
+        """The rows of a pair that is not decided yet; the id of the new grant. They count for nothing. ``said``: what this
+        owner allows a device that was introduced (`rushes.members.Members.expected`); such a pair never takes the place of
+        another one (`PairedBefore`)."""
         pending = time.time() + PENDING_S if until is None else until
         gid = uuid.uuid4().hex[:12]
         with self.change() as d:
+            if said is not None:
+                if d.paired(pin):
+                    raise PairedBefore
+                d.grants = [g for g in d.grants if g.get("pin") != pin]  # a try before this one that broke off
+                d.access = [w for w in d.access if w["pin"] != pin]
             d.grants.append(
                 {
                     "id": gid,
@@ -206,6 +229,7 @@ class Files:
                     "pin": pin,
                     "pending": pending,
                 }
+                | (said or {})
             )
             if access is not None:
                 row = {"id": uuid.uuid4().hex[:12], "name": "", "off": [], "link": link, "pin": pin}
@@ -219,6 +243,8 @@ class Files:
             g = d.grant(link)
             if g is None:
                 raise lan.PairingRefused("this took too long: show a new code on that device")
+            if g.get("via") and d.paired(entry["pin"]):
+                raise lan.PairingRefused("the two are paired already")
             g.pop("pending", None)
             d.replace(pin=entry["pin"], url=entry["url"], keep=link)
             d.access.append(entry)
@@ -235,6 +261,8 @@ class Files:
                 raise lan.NotPaired("this device is not paired with that one")
             if "pending" in g or (w is not None and "pending" in w and not g.get("link") and w.get("for") == g["id"]):
                 assert w is not None
+                if g.get("via") and d.paired(w["pin"]):
+                    raise lan.NotPaired("the two are paired already")
                 g.pop("pending", None)
                 g.update(link=link, pin=w["pin"])
                 w.pop("pending", None)
@@ -247,7 +275,15 @@ class Files:
                 w["sharing"] = body.get("sharing") is True and url_at(address, body.get("port")) is not None
                 if name := said_name(body.get("name")):
                     w["peer"] = g["name"] = name
-            return {"ok": True, "link": g.get("link")}, dict(new) if new else None
+            answer = {"ok": True, "link": g.get("link")}, dict(new) if new else None
+        if new and new.get("own") is True:
+            from .members import Members  # noqa: PLC0415
+
+            if new.get("via"):
+                Members(self).used(new["pin"])
+            else:  # said while the pair had one direction
+                Members(self).joined(new["pin"])
+        return answer
 
     # ---- the other direction for a pair made before
     def offer(self, worker_id: str, own_pin: str) -> dict[str, Any]:
@@ -306,16 +342,29 @@ class Files:
             d.access.append(row | {k: ask[k] for k in ("url", "token", "pin", "link", "peer", "sharing")})
 
     # ---- what this owner said about a paired device
-    def say(self, pair_id: str, *, own: bool | None = None, projects: bool | None = None) -> dict[str, Any] | None:
+    def say(
+        self, pair_id: str, *, own: bool | None = None, projects: bool | None = None, also: bool = False
+    ) -> dict[str, Any] | None:
         """This device's owner says about the device of ``pair_id``: it is their ``own`` too, and it may open the
         ``projects`` here (ADR 0027). Kept in its grant; a field that is missing there was never asked. The new row, or
-        None for no such pair. Never called for a request from the network."""
+        None for no such pair. Never called for a request from the network. An own device joins the mesh, one that is no
+        longer called own leaves it, with ``also`` together with the devices that joined through it (`rushes.members`)."""
+        from .members import Members  # noqa: PLC0415
+
+        row = next((g for g in self.read().grants if g["id"] == pair_id and "pending" not in g), None)
+        if row and own and row.get("own") is not True and row.get("link"):  # first the record: a removed member ends at once
+            Members(self).joined(row["pin"])
         with self.change() as d:
             g = next((g for g in d.grants if g["id"] == pair_id and "pending" not in g), None)
             if g is None:
                 return None
             g |= {k: v for k, v in (("own", own), ("projects", projects)) if v is not None}
-            return dict(g)
+            now = dict(g)
+        if row and own is False and row.get("own") is True and row.get("link"):
+            m = Members(self)
+            m.removed(row["pin"], *(m.brought(row["pin"]) if also else ()))
+            m.enforce(but=row["pin"])
+        return now
 
     # ---- the end of a pair
     def forget(self, *, link: str = "", pair: str = "", worker: str = "", tell: bool) -> tuple[bool, list[str]]:
@@ -452,13 +501,13 @@ def hello(files: Files, w: dict[str, Any], at: tuple[str, int] | None, *, timeou
     return got
 
 
-def send_notices(files: Files, *, only: list[str] | None = None, skip: frozenset[str] = frozenset()) -> list[str]:
+def send_notices(files: Files, *, only: list[str] | None = None) -> list[str]:
     """Tell each device whose pair was removed here; the tokens of those that did not answer (told again later)."""
     from . import workers  # noqa: PLC0415
 
     missed = []
     for n in files.read().removed:
-        if n["token"] in skip or (only is not None and n["token"] not in only):
+        if only is not None and n["token"] not in only:
             continue
         try:
             workers._post(n["url"], "/v1/pair", {}, n["pin"], n["token"], method="DELETE")
@@ -472,12 +521,20 @@ def send_notices(files: Files, *, only: list[str] | None = None, skip: frozenset
     return missed
 
 
-def end(files: Files, *, pair: str = "", worker: str = "") -> bool:
-    """This device's owner removes a pair: here now, there at once or as soon as that device is reachable (`Keeper`)."""
+def end(files: Files, *, pair: str = "", worker: str = "", also: bool = False) -> bool:
+    """This device's owner removes a pair: here now, there at once or as soon as that device is reachable (`Keeper`). A
+    member of the mesh is removed from all of it, with ``also`` the devices that joined through it, too."""
+    from .members import end_record  # noqa: PLC0415
+
+    end_record(files, pair=pair, worker=worker, also=also)
     found, told = files.forget(pair=pair, worker=worker, tell=True)
     if told:
         send_notices(files, only=told)
     return found
+
+
+class PairedBefore(Exception):
+    """An introduction never replaces a pair that is there."""
 
 
 def _quietly(fn: Any, *args: Any) -> None:
@@ -499,6 +556,7 @@ class Keeper:
         self.closing, self.woken = threading.Event(), threading.Event()
         self.said: dict[str, tuple[tuple[Any, ...], float]] = {}  # link -> what it was told, when
         self.after: dict[str, tuple[int, float]] = {}  # link or notice -> (misses, not before)
+        self.turns: dict[str, threading.Thread] = {}  # the turns that did not end yet
         self.at: tuple[tuple[str, int] | None, float] = (None, 0.0)  # where this device listens, and until when that holds
 
     def start(self) -> Keeper:
@@ -542,6 +600,38 @@ class Keeper:
     def _due(self, key: str) -> bool:
         return time.monotonic() >= self.after.get(key, (0, 0.0))[1]
 
+    def _each(self, key: str, url: str, what: Callable[[], Any]) -> bool:
+        """One device's turn in a round: whether it went well. Whatever it answers, and however slowly, the others get their
+        turn: it has `EACH_S`, and none again before that one ended."""
+        from . import workers  # noqa: PLC0415
+
+        if (old := self.turns.get(key)) is not None and old.is_alive():
+            return False
+        end: list[BaseException | None] = []
+
+        def turn() -> None:
+            try:
+                what()
+                end.append(None)
+            except workers.PairError as e:  # off, an older Rushes, or its owner has not said that this one is their own
+                end.append(e)
+            except Exception as e:  # noqa: BLE001
+                log.warning("the device at %s was skipped this time (%s)", url, type(e).__name__)
+                end.append(e)
+
+        self.turns[key] = t = threading.Thread(target=turn, daemon=True, name="rushes-mesh-turn")
+        t.start()
+        t.join(EACH_S)
+        if t.is_alive():
+            log.warning("the device at %s takes too long: skipped this time", url)
+        else:
+            del self.turns[key]
+        if end and end[0] is None:
+            self.after.pop(key, None)
+            return True
+        self._missed(key)
+        return False
+
     def tick(self) -> None:
         from . import workers  # noqa: PLC0415
 
@@ -550,9 +640,9 @@ class Keeper:
             return
         self.files.settle()
         rows = self.files.read()
-        waiting = frozenset(n["token"] for n in rows.removed if not self._due(n["token"]))
-        for key in send_notices(self.files, skip=waiting):
-            self._missed(key)
+        for n in rows.removed:
+            if self._due(n["token"]):
+                self._each(n["token"], n["url"], lambda n=n: self._notice(n))
         links = [w for w in rows.access if w.get("link") and "pending" not in w]
         asked = [w for w in rows.access if w.get("offer")]
         if not links and not asked:
@@ -563,7 +653,7 @@ class Keeper:
             self.at = (at, time.monotonic() + (LOOK_S if at else 0.0))
         for w in asked:
             if not self.closing.is_set():
-                ask_again(self.files, w)
+                self._each(f"offer {w['id']}", w["url"], lambda w=w: ask_again(self.files, w))
         for w in links:
             state = (at, w["url"], workers.local_name())
             told, when = self.said.get(w["link"], ((), 0.0))
@@ -571,17 +661,51 @@ class Keeper:
                 continue
             if told == state and time.monotonic() - when < HELLO_S and w.get("sharing") is not False:
                 continue
-            try:
-                hello(self.files, w, at)
-            except workers.Unpaired:
-                self.files.forget(link=w["link"], tell=False)
-            except workers.PairError:  # off, asleep, or an older Rushes now
-                self._missed(w["link"])
-            else:
+            if self._each(w["link"], w["url"], lambda w=w: self._hello(w, at)):
                 self.said[w["link"]] = (state, time.monotonic())
-                self.after.pop(w["link"], None)
-                if w.get("sharing") is False:  # it answers here, so it is shared
-                    self.files.edit(w["id"], sharing=True)
+        self.meet()
+
+    def _hello(self, w: dict[str, Any], at: tuple[str, int] | None) -> None:
+        from . import workers  # noqa: PLC0415
+
+        try:
+            hello(self.files, w, at)
+        except workers.Unpaired:
+            self.files.forget(link=w["link"], tell=False)
+        else:
+            if w.get("sharing") is False:  # it answers here, so it is shared
+                self.files.edit(w["id"], sharing=True)
+
+    def _notice(self, n: dict[str, Any]) -> None:
+        from . import workers  # noqa: PLC0415
+
+        if send_notices(self.files, only=[n["token"]]):
+            raise workers.NoAnswer("not reached")
+
+    def meet(self) -> None:
+        """Talk with the members of the mesh, introduce those that do not know each other, and call the ones this device was
+        introduced to (`rushes.members`)."""
+        from . import members  # noqa: PLC0415
+
+        m = members.Members(self.files)
+        m.enforce()
+        for again in (False, True):
+            own = m.own()
+            news = f"{members.state(self.files.folder)}|{sorted(w['pin'] for w, _ in own)}"
+            mail = {t["to"] for t in m.read()["mail"]}
+            for w, g in own:
+                key = f"mesh {w['link']}"
+                told, when = self.said.get(key, ((), 0.0))
+                due = w["pin"] in mail or told != (news,) or time.monotonic() - when >= HELLO_S
+                if self.closing.is_set() or not due or not self._due(key):
+                    continue
+                if self._each(key, w["url"], lambda w=w, g=g: members.call(m, w, g)):
+                    self.said[key] = ((news,), time.monotonic())
+            if again or not m.introduce():
+                break
+        for t in m.waiting():
+            if not self.closing.is_set():
+                self._each(f"join {t['pin']}", t["url"], lambda t=t: m.join(t))
 
 
 def ask_again(files: Files, w: dict[str, Any]) -> str:

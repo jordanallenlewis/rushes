@@ -96,8 +96,10 @@ MAX_CHUNK = 256 << 20
 PIECE_AFTER_S = 5.0  # footage comes in pieces, then the job that needs it: with one of them on its way, nothing is in between
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
-PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchange (`rushes.lan`): no token yet
+JOIN_PATH = "/v1/pair/join"  # a device a member introduced, which proved its key in the TLS handshake (`rushes.members`)
+PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm", JOIN_PATH)  # a shared computer's code exchange (`rushes.lan`): no token yet
 HERE_PATH, OFFER_PATH = "/v1/pair/here", "/v1/pair/offer"  # a paired device about its own link (`rushes.mesh`)
+MEMBERS_PATH, MEMBERS_BYTES = "/v1/mesh", 128 * 1024  # an own device about the mesh (`rushes.members`)
 PROJECTS_PATH = "/v1/projects"  # the projects of this device for its paired ones (`rushes.serve.mesh_holder`)
 OWN_EDIT = "its owner's own edit comes first"
 OWN_EDIT_S = 30.0  # a device refused for that asks again after this long
@@ -1811,7 +1813,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             worker.cancel_job(jid, "client disconnected")
 
 
-def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None = None) -> ThreadingHTTPServer:
+def make_server(worker: Worker, host: str, port: int, tls: Callable[[], ssl.SSLContext] | None = None) -> ThreadingHTTPServer:
     """The worker behind HTTP, or HTTPS with ``tls`` (a shared computer: `rushes.lan.server_context`). The TLS
     handshake happens in the request's own thread, so a client that never finishes it holds up no other."""
 
@@ -1905,7 +1907,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             """``/v1/pair``: the client's SPAKE2 message for the worker's answer and proof; ``/v1/pair/confirm``: the
             client's proof for a token (`rushes.lan`). A code is opened only on this computer, never from here."""
             n = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else -1
-            if n < 0 or n > 4096:
+            if n < 0 or n > (MEMBERS_BYTES if path == MEMBERS_PATH and self.pair_id else 4096):
                 self.close_connection = True
                 return self._json(413, {"ok": False, "error": {"kind": "bad_input", "message": "request too large"}})
             try:
@@ -1919,17 +1921,26 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             try:
                 if path == HERE_PATH:
                     return self._json(200, worker.pairing.here(self.bearer, self.client_address[0], body))
-                if path == OFFER_PATH:
+                if path in (OFFER_PATH, MEMBERS_PATH):
                     if not self.pair_id:
                         return self._no_token()
+                    if path == MEMBERS_PATH:
+                        return self._json(200, worker.pairing.meet(self.pair_id, body))
                     return self._json(200, worker.pairing.ask(self.pair_id, self.client_address[0], body))
+                if path == JOIN_PATH:
+                    der = self.connection.getpeercert(binary_form=True) if isinstance(self.connection, ssl.SSLSocket) else None
+                    return self._json(200, worker.pairing.join(der, self.client_address[0], body))
                 if path == "/v1/pair":
                     try:
                         msg = bytes.fromhex(str(body.get("msg") or ""))
                     except ValueError:
                         msg = b""
                     return self._json(
-                        200, {"ok": True, **worker.pairing.begin(msg, str(body.get("name") or ""), body.get("offer"))}
+                        200,
+                        {
+                            "ok": True,
+                            **worker.pairing.begin(msg, str(body.get("name") or ""), body.get("offer")),
+                        },
                     )
                 address = self.client_address[0]
                 made = worker.pairing.confirm(
@@ -2072,7 +2083,9 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if self._projects():
                 return
             path, _ = self._route()
-            if (path in PAIR_PATHS or path in ("/v1/prepare", HERE_PATH, OFFER_PATH)) and worker.pairing is not None:
+            if (
+                path in PAIR_PATHS or path in ("/v1/prepare", HERE_PATH, OFFER_PATH, MEMBERS_PATH)
+            ) and worker.pairing is not None:
                 return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
@@ -2122,7 +2135,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
     srv: ThreadingHTTPServer = (_SharedServer if shared else ThreadingHTTPServer)((host, port), Handler)
     srv.daemon_threads = True
     if tls is not None:
-        srv.socket = tls.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        srv.tls = tls  # type: ignore[attr-defined]
     return srv
 
 
@@ -2148,8 +2161,20 @@ class _SharedServer(ThreadingHTTPServer):
         self._conns: dict[Any, _Conn] = {}
         self._known: dict[str, set[str]] = {}  # address -> the pairs seen there
         self._conns_lock = threading.Lock()
+        self.tls: Callable[[], ssl.SSLContext] | None = None
         self.reached = False  # another computer has connected: the only proof that this one can be reached
         super().__init__(addr, handler)
+
+    def get_request(self) -> tuple[Any, Any]:
+        """Each connection gets the TLS of now: who may prove a certificate changes while this listens."""
+        conn, address = super().get_request()
+        if self.tls is None:
+            return conn, address
+        try:
+            return self.tls().wrap_socket(conn, server_side=True, do_handshake_on_connect=False), address
+        except BaseException as e:
+            conn.close()
+            raise OSError("no TLS for this connection") from e
 
     def server_bind(self) -> None:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -2331,7 +2356,7 @@ class Sharing:
             worker.projects = projects
             worker.closing = closing or worker.closing
             try:
-                srv = make_server(worker, host, port, lan.server_context(pem))
+                srv = make_server(worker, host, port, lan.CallerCerts(pem, pairing.files))
             except OSError as e:
                 worker.close()
                 raise RuntimeError(
@@ -2388,9 +2413,13 @@ class Sharing:
         """Footage of a paired computer arrives, for a job that is not here yet."""
         return self.worker.receiving()
 
-    def remove_pair(self, pair_id: str) -> bool:
+    def remove_pair(self, pair_id: str, also: bool = False) -> bool:
         """Remove a pair: its token is refused from now on, its jobs here are cancelled and its connections close. The
-        other device forgets it too, at once or when it is reachable (`rushes.mesh`)."""
+        other device forgets it too, at once or when it is reachable (`rushes.mesh`). ``also``: the devices that joined the
+        mesh through it, too."""
+        from .members import end_record  # noqa: PLC0415
+
+        end_record(self.pairing.files, pair=pair_id, also=also)
         removed, told = self.pairing.files.forget(pair=pair_id, tell=True)
         self._end(pair_id, "that computer's pair was removed here")
         if told:

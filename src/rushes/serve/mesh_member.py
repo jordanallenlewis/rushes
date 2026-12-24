@@ -99,8 +99,12 @@ class Pool:
     def _rows(self) -> dict[str, dict[str, Any]]:
         """The devices this one may use, by id: ``{**row, "own": what this owner said about it}``."""
         got = self.files.read()
-        own = {g.get("link"): g.get("own") is True for g in got.grants if g.get("link") and "pending" not in g}
-        return {device_id(w["pin"]): w | {"own": own.get(w.get("link"), False)} for w in got.access if "pending" not in w}
+        own = {g.get("link"): (g.get("own") is True, g["id"]) for g in got.grants if g.get("link") and "pending" not in g}
+        return {
+            device_id(w["pin"]): w | dict(zip(("own", "grant"), own.get(w.get("link"), (False, "")), strict=True))
+            for w in got.access
+            if "pending" not in w
+        }
 
     def _device(self, did: str) -> _Device:
         with self._lock:
@@ -135,6 +139,7 @@ class Pool:
                     "update": None if full or not v else workers.update_side(v),
                     "hosted_ai": said.get("hosted_ai", False),
                     "own": w["own"],
+                    "pair": w["grant"],
                     "seen": d.seen,
                     "capabilities": said.get("capabilities", {}),
                     "takes": said.get("takes", []),

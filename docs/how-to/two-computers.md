@@ -204,6 +204,15 @@ says so at the top, and which device to update.
 **Two people in one project** see each other's changes. If somebody saved review choices while you made yours, nothing is
 replaced: Rushes tells you, and you can load theirs.
 
+**Your own devices become one mesh.** Pair a new device with one of them and say on both that it is yours: the others get
+to know it by themselves, without another code, and may open each other's projects as you allowed the device that brought
+them together. **Hardware** says "Joined through ..." beside a device that came this way. Somebody else's device stays a pair
+with the one device you paired it with. **Remove** on any device takes a device out of the whole mesh; one that is off
+learns it from the first of your devices it meets, and it comes back only with a new code. Any of your devices can add and remove devices for all of them, so when you remove one,
+the question names the devices that joined through it and removes them too, unless you switch that off
+(`rushes worker remove ID --also` in a terminal). **Leave your mesh**, in
+**Hardware** on the device itself (or `rushes worker leave`), does the same.
+
 **Taking it back** works at once for everything that is asked from then on, and within a few seconds for a page that is
 open. A run says which device started it (**Started by ...**). It stops when you remove that device, and when you say that it is
 not yours while the run uses your AI services. Otherwise it goes on, and you can stop it. In a terminal:

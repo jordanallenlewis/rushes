@@ -59,7 +59,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -262,11 +262,66 @@ def ensure_cert(folder: Path) -> tuple[Path, str, str | None]:
         return pem, _check_pem(pem), note
 
 
-def server_context(pem: Path) -> ssl.SSLContext:
+def server_context(pem: Path, callers: Iterable[bytes] = ()) -> ssl.SSLContext:
+    """TLS of a shared device. ``callers``: certificates (DER) of devices that may prove who they are with their own
+    certificate (mutual TLS): TLS checks that the caller holds the key and that the certificate is one of these, and who it
+    was is ``getpeercert(binary_form=True)``. A caller without a certificate is let in as before, as nobody."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(pem)
+    for der in callers:
+        with contextlib.suppress(ssl.SSLError, ValueError):
+            ctx.load_verify_locations(cadata=der)
+            ctx.verify_mode = ssl.CERT_OPTIONAL
+    # Each certificate stands for itself. Without this OpenSSL looks for an issuer by name, and all of ours have one name.
+    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     return ctx
+
+
+class CallerCerts:
+    """`server_context` as it has to be now: with the certificates of the devices that were introduced and did not call yet
+    (`rushes.members`), read again when their file changed."""
+
+    def __init__(self, pem: Path, files: Any):
+        self.pem, self.files = pem, files
+        self.lock, self.seen = threading.Lock(), ("never", 0.0)
+        self.ctx = server_context(pem)
+
+    def __call__(self) -> ssl.SSLContext:
+        from .members import Members  # noqa: PLC0415
+
+        m = Members(self.files)
+        with self.lock:
+            try:
+                st = m.path.stat()
+                now = f"{st.st_mtime_ns} {st.st_size} {st.st_ino}"
+            except OSError:
+                now = ""
+            # an introduction ends by the clock, too
+            if now != self.seen[0] or time.monotonic() > self.seen[1]:
+                try:
+                    self.ctx, self.seen = server_context(self.pem, m.callers() if now else ()), (now, time.monotonic() + 60.0)
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass  # as it was; the next connection looks again
+            return self.ctx
+
+
+def certificate(pem: Path) -> bytes:
+    """The certificate in ``pem`` (DER), without its key."""
+    m = _CERT_RE.search(Path(pem).read_text(encoding="ascii"))
+    if m is None:
+        raise ValueError("it holds no certificate")
+    return ssl.PEM_cert_to_DER_cert(m.group(0))
+
+
+def one_certificate(der: bytes) -> bool:
+    """``der`` is one certificate TLS can load, and nothing else."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        ctx.load_verify_locations(cadata=der)
+    except (ssl.SSLError, ValueError):
+        return False
+    return ctx.cert_store_stats()["x509"] == 1 and ssl.PEM_cert_to_DER_cert(ssl.DER_cert_to_PEM_cert(der)) == der
 
 
 def _client_context() -> ssl.SSLContext:
@@ -282,8 +337,10 @@ def _client_context() -> ssl.SSLContext:
 class PinnedConnection(http.client.HTTPSConnection):
     """An HTTPS connection that refuses a peer whose certificate sha256 is not ``pin``."""
 
-    def __init__(self, *args: Any, pin: str, **kw: Any):
+    def __init__(self, *args: Any, pin: str, pem: Path | None = None, **kw: Any):
         kw["context"] = _client_context()
+        if pem is not None:  # it proves who it is, too (mutual TLS)
+            kw["context"].load_cert_chain(pem)
         super().__init__(*args, **kw)
         self.pin = pin
 
@@ -296,12 +353,12 @@ class PinnedConnection(http.client.HTTPSConnection):
 
 
 class PinnedHandler(urllib.request.HTTPSHandler):
-    def __init__(self, pin: str, source: str = ""):
+    def __init__(self, pin: str, source: str = "", pem: Path | None = None):
         super().__init__(context=_client_context())
-        self.pin, self.source = pin, source
+        self.pin, self.source, self.pem = pin, source, pem
 
     def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        kw: dict[str, Any] = {"pin": self.pin} | ({"source_address": (self.source, 0)} if self.source else {})
+        kw: dict[str, Any] = {"pin": self.pin, "pem": self.pem} | ({"source_address": (self.source, 0)} if self.source else {})
         return self.do_open(lambda host, **more: PinnedConnection(host, **kw, **more), req)
 
 
@@ -317,15 +374,17 @@ _OPENERS: dict[tuple[str, str], urllib.request.OpenerDirector] = {}
 _OPENERS_LOCK = threading.Lock()
 
 
-def opener(pin: str, source: str = "") -> urllib.request.OpenerDirector:
+def opener(pin: str, source: str = "", pem: Path | None = None) -> urllib.request.OpenerDirector:
     """A urllib opener that speaks only to the worker with this certificate (no proxy: a LAN worker is direct; no
-    redirect). ``source``: call from this address of this computer, the one it listens on."""
+    redirect). ``source``: call from this address of this computer, the one it listens on. ``pem``: show this
+    device's own certificate, with the proof that it holds the key."""
     with _OPENERS_LOCK:
-        if (pin, source) not in _OPENERS:
-            _OPENERS[pin, source] = urllib.request.build_opener(
-                urllib.request.ProxyHandler({}), NoRedirect(), PinnedHandler(pin, source)
+        key = (pin, source, str(pem or ""))
+        if key not in _OPENERS:
+            _OPENERS[key] = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}), NoRedirect(), PinnedHandler(pin, source, pem)
             )
-        return _OPENERS[pin, source]
+        return _OPENERS[key]
 
 
 def peer_fingerprint(url: str, timeout: float = 10.0) -> str:
@@ -373,6 +432,15 @@ def check_offer(doc: Any) -> dict[str, Any] | None:
     if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port < 65536 or (sharing and not port):
         return None
     return {"cert": cert, "port": port, "sharing": sharing}
+
+
+def good_token(token: Any) -> bool:
+    return isinstance(token, str) and 32 <= len(token) <= 128 and token.isascii()
+
+
+def join_link(caller: str, called: str) -> str:
+    """The id of a link made by an introduction: both tokens are in it, so neither device chooses it."""
+    return hashlib.sha256(f"rushes join|{caller}|{called}".encode()).hexdigest()[:24]
 
 
 def _signed(client_msg: bytes, worker_msg: bytes, offer: dict[str, Any], client_name: str, worker_name: str) -> bytes:
@@ -470,6 +538,7 @@ class Pairing:
         self.on_code: Callable[[str | None], None] = lambda code: None  # a code opened (or closed: None)
         self.on_pair: Callable[[dict[str, Any]], None] = lambda row: None  # a new pair (its `pairs` row)
         self.on_ask: Callable[[dict[str, Any]], None] = lambda row: None  # a paired device asks (`asks` row)
+        self._met: dict[str, list[float]] = {}  # pair id -> when it called about the mesh
         self._written_used: dict[str, float] = {}
         self._asked: dict[str, dict[str, Any]] = {}  # pair id -> what it asks (`ask`)
         self._not_now: dict[str, tuple[str, float]] = {}  # pair id -> (the link refused, when)
@@ -493,6 +562,7 @@ class Pairing:
             # what this owner said about it (`rushes.mesh.Files.say`); None: not asked yet, so no
             "own": p["own"] if isinstance(p.get("own"), bool) else None,
             "projects": p["projects"] if isinstance(p.get("projects"), bool) else None,
+            "via": str(p.get("via") or ""),  # the own device that introduced it (`rushes.members`); "": a typed code
         }
 
     def pairs(self) -> list[dict[str, Any]]:
@@ -565,6 +635,50 @@ class Pairing:
         self.on_pair(self._row(new) | {"reached": answer.get("reached")})
         return answer
 
+    def meet(self, pair_id: str, body: Any) -> dict[str, Any]:
+        """``POST /v1/mesh``: one of this owner's own devices about the mesh (`rushes.members.Members.meet`)."""
+        from . import members  # noqa: PLC0415
+
+        with self.lock:
+            now = self.clock()
+            calls = [t for t in self._met.get(pair_id, []) if now - t < members.CALLS_S]
+            if len(calls) >= members.CALLS:
+                raise PairingRefused("too many calls: try again in a minute")
+            self._met[pair_id] = [*calls, now]
+        try:
+            got = members.Members(self.files).meet(pair_id, body)
+        except members.NotOwn:
+            raise PairingRefused("that device's owner has not said that this one is their own, too") from None
+        if got is None:
+            raise PairingRefused("that is not a message about the mesh")
+        return {"ok": True, "mesh": got}
+
+    def join(self, der: bytes | None, address: str, body: Any) -> dict[str, Any]:
+        """``POST /v1/pair/join``: a device this one was introduced to (`rushes.members`) pairs in both directions, without a
+        code. ``der`` is the certificate it proved to hold in the TLS handshake; nothing it says about itself counts. As with
+        a code, the pair is pending until the caller uses its token (`here`)."""
+        from .members import Members  # noqa: PLC0415
+        from .mesh import PairedBefore, said_name, url_at  # noqa: PLC0415
+        from .workers import local_name  # noqa: PLC0415
+
+        pin = fingerprint(der) if der else ""
+        said = Members(self.files).expected(pin) if pin else None
+        if said is None:
+            raise PairingRefused("no device of this mesh introduced that one")
+        offer = check_offer({"cert": pin} | {k: body.get(k) for k in ("port", "sharing")})
+        token = body.get("token")
+        url = url_at(address, offer["port"] or SHARE_PORT) if offer else None
+        if offer is None or url is None or not good_token(token):
+            raise PairingRefused("that is not a pairing message")
+        mine, name = secrets.token_urlsafe(32), said_name(body.get("name")) or "a device"
+        link = join_link(token, mine)
+        access = {"url": url, "token": token, "peer": name, "sharing": offer["sharing"]}
+        try:
+            pid = self.files.reserve(link=link, name=name, token=mine, pin=pin, access=access, said=said)
+        except PairedBefore:
+            raise PairingRefused("the two are paired already") from None
+        return {"ok": True, "link": link, "token": mine, "id": pid, "name": local_name()}
+
     def ask(self, pair_id: str, address: str, body: dict[str, Any]) -> dict[str, Any]:
         """``POST /v1/pair/offer``: a device that may use this one asks this owner to use it too, or (with only its
         ``link``) what the owner answered. It is shown here and changes nothing until the owner agrees (`answer`)."""
@@ -599,7 +713,7 @@ class Pairing:
                 raise PairingRefused("that device's owner chose Not now: ask again later")
             offer = check_offer({k: body.get(k) for k in ("cert", "port", "sharing")})
             token = body.get("token")
-            if offer is None or not isinstance(token, str) or not 32 <= len(token) <= 128 or not token.isascii():
+            if offer is None or not good_token(token):
                 raise PairingRefused("that is not an offer")
             url = url_at(address, offer["port"])
             if url is None or offer["cert"] == self.cert_fp:
@@ -740,7 +854,7 @@ class Pairing:
                 if both is None:
                     want = _confirm(key, CLIENT_CONFIRM, transcript)
                 else:
-                    if not isinstance(token, str) or not 32 <= len(token) <= 128 or not token.isascii():
+                    if not good_token(token):
                         raise PairingRefused("that is not a pairing message")
                     want = _confirm(key, BOTH_CLIENT_CONFIRM, transcript + hashlib.sha256(token.encode()).digest())
                 if not _same(str(got), want):

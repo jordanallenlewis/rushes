@@ -316,6 +316,13 @@ class Guard:
 # ------------------------------------------------------------------------------------------------ the app
 
 
+def _also(body: dict) -> bool:
+    """Removing a device: ``also`` the ones that joined the mesh through it (`rushes.members.Members.brought`)."""
+    if set(body) - {"also"} or not isinstance(body.get("also", False), bool):
+        raise RushesError("usage", "send also: true or false, or {}", fix='{"also": true}')
+    return body.get("also", False)
+
+
 def build_app(cfg: Config) -> Starlette:
     root = Path(os.path.realpath(cfg.root))
     runs = cfg.runs or Runs(root)
@@ -1084,6 +1091,7 @@ def build_app(cfg: Config) -> Starlette:
     async def mesh_ep(request: Request) -> Response:
         """The devices this one may use with their projects, as last known, and the paired devices this owner has not yet
         said anything about (``ask``: the page asks once; no other device can make it ask)."""
+        from .. import members, mesh  # noqa: PLC0415
         from ..worker import share_pairs  # noqa: PLC0415
 
         try:
@@ -1094,7 +1102,9 @@ def build_app(cfg: Config) -> Starlette:
         def look() -> dict:
             pairs, here = share_pairs().pairs(), guard.here(request)
             ask = [{"id": p["id"], "name": p["name"]} for p in pairs if here and p["projects"] is None]
-            return {"devices": mesh_pool().view(), "here": here, "ask": ask, "opened": any(p["projects"] for p in pairs)}
+            m = members.Members(mesh.Files.at())
+            devices = [d | {"brought": m.brought_names().get(d["pair"], []) if d["own"] else []} for d in mesh_pool().view()]
+            return {"devices": devices, "here": here, "ask": ask, "opened": any(p["projects"] for p in pairs)}
 
         return _ok("serve mesh", await anyio.to_thread.run_sync(look))
 
@@ -1112,16 +1122,37 @@ def build_app(cfg: Config) -> Starlette:
         from .. import mesh  # noqa: PLC0415
 
         pid, body = request.path_params["pair"], await _small_body(request)
-        if not body or set(body) - {"own", "allow"} or not all(isinstance(v, bool) for v in body.values()):
+        if (
+            not {"own", "allow"} & set(body)
+            or set(body) - {"own", "allow", "also"}
+            or not all(isinstance(v, bool) for v in body.values())
+        ):
             raise RushesError("usage", "send allow, own or both, each true or false", fix='{"allow": true, "own": true}')
         said = await anyio.to_thread.run_sync(
-            lambda: mesh.Files.at().say(pid, own=body.get("own"), projects=body.get("allow")) if pid.isalnum() else None
+            lambda: (
+                mesh.Files.at().say(pid, own=body.get("own"), projects=body.get("allow"), also=body.get("also", False))
+                if pid.isalnum()
+                else None
+            )
         )
         if said is None:
             raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
         await anyio.to_thread.run_sync(holder.stop_ended)
         mesh_pool().look_again()
+        keeper.nudge()  # an own device joins the mesh now
         return _ok("worker projects", sharing_state())
+
+    @handle("worker leave")
+    async def mesh_leave_ep(request: Request) -> Response:
+        """This device leaves its mesh: its pairs with this owner's own devices end, here and there."""
+        only_here(request)
+        from .. import members, mesh  # noqa: PLC0415
+
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        gone = await anyio.to_thread.run_sync(members.leave, mesh.Files.at())
+        mesh_pool().look_again()
+        return _ok("worker leave", {"left": gone, "sharing": sharing_state()})
 
     @handle("serve take mesh")
     async def take_mesh_ep(request: Request) -> Response:
@@ -2259,12 +2290,10 @@ def build_app(cfg: Config) -> Starlette:
     async def workers_remove_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
 
-        wid = worker_id(request)
-        if body := await _small_body(request):
-            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        wid, also = worker_id(request), _also(await _small_body(request))
         if wid == workers.ENV_ID:
             raise RushesError("usage", "this device is named by RUSHES_REMOTE_URL", fix="unset it where Rushes starts")
-        if not await anyio.to_thread.run_sync(workers.remove, wid):
+        if not await anyio.to_thread.run_sync(workers.remove, wid, also):
             raise _Answer(404, "not_found", "no such device", "GET /api/workers lists them")
         return _ok("serve workers remove", {"workers": await anyio.to_thread.run_sync(workers.rows)})
 
@@ -2276,7 +2305,7 @@ def build_app(cfg: Config) -> Starlette:
     paired_news: list[dict] = []  # the last pair made with this computer, announced beside the switch
 
     def sharing_state() -> dict:
-        from .. import lan  # noqa: PLC0415
+        from .. import lan, members, mesh  # noqa: PLC0415
         from ..copies import ABOUT  # noqa: PLC0415
         from ..worker import SHARE_ABOUT, share_folder, share_pairs  # noqa: PLC0415
         from . import share_again  # noqa: PLC0415
@@ -2284,6 +2313,8 @@ def build_app(cfg: Config) -> Starlette:
         s = shared.get("on")
         code = s.pairing.current() if s is not None else None
         pairs = s.pairs() if s is not None else share_pairs().pairs()
+        brought = members.Members(mesh.Files.at()).brought_names()
+        pairs = [p | {"brought": brought.get(p["id"], [])} for p in pairs]
         news = paired_news[-1] if paired_news and any(p["id"] == paired_news[-1]["id"] for p in pairs) else None
         return {
             "on": s is not None,
@@ -2528,12 +2559,11 @@ def build_app(cfg: Config) -> Starlette:
         from .. import mesh  # noqa: PLC0415
 
         pid = request.path_params["pair"]
-        if body := await _small_body(request):
-            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        also = _also(await _small_body(request))
         s = shared.get("on")
 
         def remove() -> bool:
-            return s.remove_pair(pid) if s is not None else mesh.end(mesh.Files.at(), pair=pid)
+            return s.remove_pair(pid, also) if s is not None else mesh.end(mesh.Files.at(), pair=pid, also=also)
 
         if not (pid.isalnum() and len(pid) <= 40) or not await anyio.to_thread.run_sync(remove):
             raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
@@ -2638,6 +2668,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/sharing/pairs/{pair}/answer", sharing_pair_answer_ep, methods=["POST"]),
         Route("/api/sharing/pairs/{pair}/projects", pair_projects_ep, methods=["POST"]),
         Route("/api/mesh", mesh_ep),
+        Route("/api/mesh/leave", mesh_leave_ep, methods=["POST"]),
         WebSocketRoute("/mesh/{device}/api/events/{take}", mesh_events_ws),
         Route("/mesh/{device}/{path:path}", mesh_pass_ep, methods=["GET", "POST", "PUT"]),
         Route("/api/takes/{take}/mesh", take_mesh_ep, methods=["POST"]),

@@ -363,8 +363,8 @@ export class Client {
   setWorkerDevice(id: string, backend: string, on: boolean): Promise<{ workers: PairedWorker[] }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/device`, { backend, on });
   }
-  removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
-    return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
+  removeWorker(id: string, also = false): Promise<{ workers: PairedWorker[] }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/remove`, also ? { also } : {});
   }
   readiness(id: string, ids?: string[]): Promise<Readiness> {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;
@@ -378,8 +378,12 @@ export class Client {
     return this.get<MeshState>('api/mesh');
   }
   /** What this owner says about a paired device: it is theirs too, and whether it may open the projects here. */
-  sayPair(id: string, said: { own?: boolean; allow?: boolean }): Promise<Sharing> {
+  sayPair(id: string, said: { own?: boolean; allow?: boolean; also?: boolean }): Promise<Sharing> {
     return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/projects`, said);
+  }
+  /** This device leaves its mesh: its pairs with the owner's own devices end. */
+  async leaveMesh(): Promise<Sharing> {
+    return (await this.post<{ left: number; sharing: Sharing }>('api/mesh/leave', {})).sharing;
   }
   /** Keep a project off the device mesh (no paired device sees it or helps with its edits), or show it there again. */
   shareTake(take: string, shown: boolean): Promise<{ take: string; kept: boolean }> {
@@ -401,8 +405,9 @@ export class Client {
     return this.post<Sharing>('api/sharing/code', {});
   }
   /** Remove a computer paired with this one. */
-  removeSharingPair(id: string): Promise<Sharing> {
-    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/remove`, {});
+  /** `also`: with the own devices that joined the mesh through it. */
+  removeSharingPair(id: string, also = false): Promise<Sharing> {
+    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/remove`, also ? { also } : {});
   }
   /** Give up every GPU reservation on this computer; stops no run. */
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {

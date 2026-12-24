@@ -694,7 +694,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false}
+            schema: {type: object, additionalProperties: false, properties: {also: {type: boolean, description: "remove the own devices that joined the mesh through it, too (`brought`); false when missing"}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -704,7 +704,7 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, permission}, copies: {bytes, files, limit, about}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started. permission: Rushes' own Windows rule exists. copies: what the copies of footage from paired devices take on this disk, sharing on or off, and the most they may take now (limit; null: no folder yet)"
+      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both, brought}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, permission}, copies: {bytes, files, limit, about}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started. permission: Rushes' own Windows rule exists. copies: what the copies of footage from paired devices take on this disk, sharing on or off, and the most they may take now (limit; null: no folder yet)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -768,7 +768,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false}
+            schema: {type: object, additionalProperties: false, properties: {also: {type: boolean, description: "remove the own devices that joined the mesh through it, too (`brought`); false when missing"}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -811,6 +811,7 @@ paths:
               properties:
                 own: {type: boolean, description: "hosted AI of the device that holds a project is used only when both owners said so"}
                 allow: {type: boolean}
+                also: {type: boolean, description: "with own false: remove the own devices that joined the mesh through it, too"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -824,12 +825,27 @@ paths:
       description: |
         `devices`: `device` (the start of its certificate's sha256), `name`, `state` (checking, ready, offline,
         not_shared, not_allowed, closed, update, bad_answer), `level` (full; look: another release line, nothing can be changed;
-        none), `version`, `update` (which side), `own` and `hosted_ai` (its AI services may be used), `seen` (Unix
+        none), `version`, `update` (which side), `pair` (its id in GET /api/sharing), `brought` (the names of the own
+        devices that joined the mesh through it), `own` and `hosted_ai` (its AI services may be used), `seen` (Unix
         seconds), `capabilities` and `takes` (rows of GET /api/takes). `ask`: `id` and `name` of pairs. `opened`: a paired device may open
         the projects here. `here`: the request comes from this device itself; only then `ask` has rows and permissions can be given. 403 for a request a
         page of another origin started.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/mesh/leave:
+    post:
+      tags: [serve]
+      summary: "This device leaves its mesh: its pairs with the owner's own devices end, here and there. Pairs with somebody else's devices stay. `left`: how many ended; `sharing`: the new sharing state"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Error"}
   /mesh/{device}/{path}:

@@ -1,6 +1,6 @@
 # One mesh, one pool of projects
 
-Status: part 1 (projects of a paired device) is built; part 2 (whole-mesh membership) is a design. The
+Status: both parts are built (projects of a paired device; whole-mesh membership, `rushes.members`). The
 decision in short is [ADR 0027](../adr/0027-projects-stay-with-their-holder.md). It extends
 [home-computers.md](home-computers.md) (how two devices pair) and [both-computers.md](both-computers.md) (how a run uses
 them). Related: #903, #910, #866.
@@ -181,26 +181,53 @@ Whole-mesh joining is right for one person with four devices and wrong for a fri
 
 ### 10.2 Introductions
 
-M is the member that made the pair with the new device X. Y is any other member of M's mesh.
+M is a member that is linked with both X and Y, which are not linked with each other.
 
-1. M sends Y and X a **ticket** for each other over the pinned channels: the other's certificate sha256, name, address, and a
-   secret of 32 random bytes used for these two only.
-2. X and Y call each other, over TLS with the certificate from the ticket. The caller proves the ticket (an HMAC over both
-   certificates and the sha256 of the token it hands over) and gets the other's token. From then on it is a normal pair
-   (`link`), with its own two tokens. M never sees them.
-3. A ticket works once and ends when the pair exists. If Y is off, M keeps it and hands it over when Y is back.
+1. M sends Y and X an **introduction** of each other over the pinned channels: the other's certificate and address. It is no
+   secret and gives nothing by itself. A device that is not shared gets it with the answer to its own call.
+2. X or Y calls the other (the lower certificate first) with **mutual TLS**: the called device shows its certificate as
+   always, and the caller shows its own, too. The TLS handshake proves on both sides that the device holds the private key of
+   the certificate in the introduction. This is the check of [RFC 8705, section 2.2](https://www.rfc-editor.org/rfc/rfc8705.html#section-2.2)
+   (a self-signed certificate that was registered before, no authority) and it is done by OpenSSL, not by Rushes.
+3. Over that connection each device makes a new random token for the other one. The id of the link is a hash of both. From
+   here it is the end of a pairing with a code: the called device keeps the pair only once the caller has used its token.
+4. An introduction ends when it was used, after 10 minutes, and with Y's word about M. If Y was off, M sees that the two
+   still have no link and introduces them again.
 
-Y accepts because its own owner said that M is their own device. M could introduce a device that is not theirs; that is
-the meaning of trusting M, and the reason for the question. Y shows "Notebook joined through Studio PC" with **Remove**.
+What the introducer can and cannot do:
+
+- It holds no key but its own, so it can be neither X nor Y, and it never sees their tokens.
+- An introduction **never replaces a pair**, also not one in one direction or one with somebody else's device.
+- It can introduce a device that is not theirs. That is the meaning of trusting M, and the reason for the question. Y shows
+  "Joined through Studio PC" with **Remove**, and when M is removed, the devices that came through it are named and
+  removed too unless the person says otherwise.
+- The address has to be in the network where Y knows M, or have the port of shared devices, and never is this computer itself
+  unless M is on it, too. So an introduction does not make Y call something else.
+
 The projects permission of an introduced device is the one Y gave M.
+
+How the listener does it: it asks a caller for a certificate only while there are introductions, and then knows just those
+certificates (`rushes.lan.CallerCerts`). A caller without one is served as before. All certificates of Rushes carry the same
+name, so each one is its own anchor (`VERIFY_X509_PARTIAL_CHAIN`); the hash of what was shown is compared again.
+
+An earlier version put a secret from the introducer in the place of the typed code. The caller only said which certificate it
+had, so the introducer, who knew the secret, could take the place of a device and stay after its own removal.
 
 ### 10.3 Leaving
 
-- Every member keeps for each device it knows a **record**: certificate, joined or removed, and a counter. Joining and
+- Every member keeps for each device it knows a **record** (`members.json`): certificate, joined or removed, a counter. Joining and
   removing add one to the highest counter seen for that device. The higher counter wins; at the same number, removed wins.
 - Removing a device (on any member) or leaving (on the device itself) writes the record, ends the pair here, and tells every
   member. Members pass records on with their hello, so one that was off learns it from the first one it meets.
-- **No silent return.** A ticket for a device whose record says removed is refused, whoever sends it. Only typing a code
+- **Made-up records stop no removal.** What a message may hold is bounded, removals go first in it, and what a person decided on
+  the device comes first among them. A record about a device this one is linked with is always taken. Of devices it never heard of,
+  it keeps 64 from one member and leaves 64 of the 256 places for the word of a person here. A counter moves 64 steps at most with
+  one message. A record about a device this one is not linked with ends after 180 days.
+- **One odd device silences nobody.** Whatever a device answers (nesting without end, nothing at all, a byte now and then), it
+  loses its own turn after 30 s at most, and the others get theirs.
+- **Who came through whom.** A record says through which members it came, and every member adds the one it got it from. So a
+  device cannot hide that it brought another one in. Removing it offers to remove those, too.
+- **No silent return.** An introduction of a device whose record says removed is refused, whoever sends it. Only typing a code
   again makes a higher record.
 - A removed device that was off is refused by every member that knows, and told so ("not paired"), as today.
 - A member can remove others: it is one of your own devices. A pair with somebody else's device takes no records from it.
@@ -227,5 +254,16 @@ mesh from outside the own network.
 6. Taking the permission away during playback, a run, an upload and an event stream.
 7. The pieces of media: does a changed file ever mix; can ranges be used to read beyond a file.
 8. Redaction: which answer still holds a folder of the holder.
-9. Part 2: a ticket used twice, by a third device, after a removal; records with made-up counters; what a member that was
-   taken over can do to the others.
+9. Part 2: an introduction used twice, by a third device, by the introducer, after a removal, for a pair that is there;
+   what the listener does with a certificate it does not expect; records with made-up counters, times and origins; what a
+   member that was taken over can do to the others.
+10. What part 2 leaves open by design: every own device is trusted alike. One that was taken over can bring in devices of
+    its own (with the permission its owner gave it) and remove others until somebody removes it; its devices are named then,
+    but only a person can tell which ones are wrong. It can say that a device it brought in came through others as well, so
+    more devices are named than it brought, never fewer. Records name certificates (sha256) to all own devices, also of an own
+    device only one of them knows. A device that joins again at a member which has not heard of its removal yet is removed
+    once more.
+11. What was there before: with a **typed code** the caller still only says which certificate it has. Somebody who was given
+    a code can so end the pair with another device whose certificate they know (it has to be paired again). It gets nothing of
+    that device: the new pair is asked about like any other. A caller that shows its certificate would close this, too, once
+    both sides have a Rushes that does.

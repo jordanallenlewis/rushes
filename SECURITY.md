@@ -78,5 +78,10 @@ a request from this computer itself can give it. A proxy here that removes its `
 looks like the person at this device: do not open the studio through one to people you would not let decide. Notes that
 change a style for all videos are the owner's only. Somebody you allow can use this device's processor, and
 can start runs and add files to your projects folder: allow it only for people you trust with the projects.
+Your own devices (you say so on both) introduce each other: a device you add to one of them reaches the others with what
+you allowed the one that introduced it. **Any of your devices can add and remove devices for all of them**, so call only a
+device your own when you trust it with all of them. The two that are introduced prove their keys to each other (mutual TLS);
+the one that introduced them can take the place of neither. When you remove a device, Rushes names those that joined through
+it and removes them too, unless you say otherwise.
 [The decision](docs/design/adr/0027-projects-stay-with-their-holder.md) and
 [its threats](docs/design/plans/mesh-projects.md#4-threats-and-answers).

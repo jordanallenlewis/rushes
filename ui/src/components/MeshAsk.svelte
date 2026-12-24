@@ -33,7 +33,7 @@
       <span id="{uid}-l">{pair.name} may open the projects on this device</span>
       <button type="button" class="switch" role="switch" aria-checked={allow} aria-labelledby="{uid}-l" aria-describedby="{uid}-a" onclick={() => (allow = !allow)}></button>
     </div>
-    <p id="{uid}-a">{allow ? 'It can see, play, change and run every project here, and add footage. It cannot delete anything or reach your settings, your accounts and your other files.' : 'It sees none of your projects.'}{own ? ' Your AI services work on projects opened from your own devices.' : allow ? ' Your AI services stay off for it; local models work.' : ''}</p>
+    <p id="{uid}-a">{allow ? 'It can see, play, change and run every project here, and add footage. It cannot delete anything or reach your settings, your accounts and your other files.' : 'It sees none of your projects.'}{own ? ' It joins your mesh: your own devices get to know each other by themselves, and your AI services work on projects opened from them. Any of your devices can add and remove devices for all of them.' : allow ? ' Your AI services stay off for it; local models work.' : ''}</p>
   {:else}
     <p>Devices of a mesh can open each other’s projects. Nothing is shared until you say so here.</p>
   {/if}

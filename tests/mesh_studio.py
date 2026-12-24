@@ -14,10 +14,12 @@ from pathlib import Path
 def main() -> None:
     given = json.loads(sys.argv[1])
     import rushes
-    from rushes import firewall, lan, workers
+    from rushes import firewall, lan, members, mesh, workers
     from rushes.serve.app import Config, build_app
     from rushes.serve.guard import allowed_hosts
 
+    if given.get("quick"):
+        mesh.TICK_S, mesh.RETRY_S, members.TURN_S = 0.5, (1.0,), 1.0
     if version := given.get("version"):
         rushes.__version__ = version
     lan.is_this_computer = lambda addr: False  # every device of a test is on loopback
