@@ -14,6 +14,7 @@ from rushes.engines.remote import PROTOCOL, PROTOCOL_MINOR, decode_value, encode
 from rushes.engines.testing import WorkerIsolationReq, WorkerIsolationRes
 from rushes.worker import Worker
 
+from .clock import sleep_here
 from .programs import alive
 
 TOKEN = "test-token-0123456789"
@@ -128,7 +129,7 @@ def test_job_tree_removal_retries_transient_permission_errors(tmp_path, monkeypa
             raise PermissionError(32, "file is in use")
 
     monkeypatch.setattr(worker_module.shutil, "rmtree", flaky)
-    monkeypatch.setattr(worker_module.time, "sleep", lambda seconds: None)
+    sleep_here(monkeypatch, lambda seconds: None)
     worker_module._rmtree(tmp_path / "job")
     assert len(calls) == 3
 
