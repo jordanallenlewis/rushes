@@ -153,7 +153,8 @@ def routes(
         return plan.do() if body.get("yes") is True else plan.data | {"lines": plan.lines, "question": plan.question}
 
     def state() -> dict[str, Any]:
-        return hub_cli.state() | {"signin": signing.view}
+        view = signing.view  # first: a sign-in that ends in between is then still waiting, never done without a name
+        return hub_cli.state() | {"signin": view}
 
     @on("/api/hub", "profile hub", "GET", "HEAD")
     def _state(_r: Request, _b: dict) -> dict:

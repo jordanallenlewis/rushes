@@ -361,3 +361,25 @@ def test_waiting_answers_keep_their_word_and_their_time(api, fake_hub, monkeypat
             break
         time.sleep(0.05)
     assert s["state"] == "failed" and "deleted" in s["message"] and "Sign in again in 5 hours" in s["message"]
+
+
+def test_a_sign_in_that_ends_during_the_answer_is_never_done_without_a_name(api, fake_hub, monkeypatch):
+    from rushes import hub_cli
+
+    go, state, ask = threading.Event(), hub_cli.state, hub.SignIn.ask
+
+    def slow_state():
+        d = state()
+        go.set()
+        time.sleep(0.5)  # the sign-in ends here
+        return d
+
+    monkeypatch.setattr(hub.SignIn, "ask", lambda s: go.wait(10) and ask(s))
+    _post(api, "/api/hub/signin")
+    monkeypatch.setattr(hub_cli, "state", slow_state)
+    for _ in range(20):
+        s = _get(api, "/api/hub")
+        assert s["signin"]["state"] == "waiting" or s["handle"] == "example"
+        if s["handle"]:
+            break
+    assert s["handle"] == "example"
