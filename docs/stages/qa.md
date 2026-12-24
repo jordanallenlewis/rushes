@@ -101,7 +101,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `no_blank_frames` | No flat or near-uniform master frame; the report calls out hits within 0.5 s of a sting boundary. |
 | `soft_insert_edges` | Every configured intro/outro edge is a measured gradual transition unless `render.bumper_transition_s = 0` explicitly requests hard cuts. |
 | `no_freeze` | No frozen picture for `qa.max_freeze` seconds (only when above 0). |
-| `pauses` | No gap between words longer than `qa.max_pause`. |
+| `pauses` | Every pause between words is as the edit planned it. The cut lists the pauses it keeps on purpose in `work/edl.json` `pauses`, each with its length and reason ([the reasons](cut.md#pauses-the-edit-keeps-on-purpose)); such a pause may be as long as planned, plus 0.15 s. Every other pause has to stay within `qa.max_pause`. `info.pauses.over` lists the pauses that fail, with the time and the words before and after, and `info.pauses.planned` counts the longer ones that pass by plan. |
 | `edges_clean` | The video neither starts in the first word nor ends on the last (words-engine edits). Start: the first piece begins at least 0.1 s before the voice's onset on the source envelope (faint room sound before the first word, at least 16 dB under it and followed by quiet, does not count when the finished voice starts quiet: `info.edges.start.room_sound`), at or after the scene start, the first 0.15 s of the finished voice (`work/voice_bus.wav`) are quiet (a recording that itself starts on the voice is a notice instead, when the edit starts at its first frame), and the first 0.2 s have no black run of 0.1 s. End: the last kept word is a sentence end and ends at least 0.15 s before the source's end, the level falls under the floor + 6 dB inside the tail, the master runs at least `qa.min_tail_s` (0.3) past the word, and the last 0.1 s of the finished voice are quiet. Also: voice already sounding at the recording's first frame is only a notice and a review warning (`info.edges.start.unconfirmed_open`), never a failure: `keep` says the first word is whole, no voice follows the edit that the transcript and the removed speech do not account for, and the edit ends before the next sentence the recogniser missed (`edges.next_voice`) (`complete_ok`), and the held lead-in frames the render joined (`master.json` `intro_frames`) are the ones the cut planned (`hold_ok`). A cut-off sentence kept on purpose (`edits.json` `keep`) is listed in `info.edges.override`, not failed. Details in `qa.json` `info.edges`. |
 | `platform_<name>` | Duration within the platform's limit, for platforms whose orientation matches the master. |
 | `edl_valid` | The edit list has no validator rejections. |
@@ -208,7 +208,7 @@ Alternatives:
 | `qa.max_black` | `0.5` | Longest allowed black run, seconds. |
 | `qa.max_freeze` | `0.0` | Longest allowed frozen run, seconds; 0 does not check. |
 | `qa.av_sync_ms` | `100.0` | Maximum audio and video duration difference. |
-| `qa.max_pause` | `1.2` | Longest pause left between words in the master. |
+| `qa.max_pause` | `1.2` | Longest pause between words in the master that the edit did not plan. |
 | `qa.tail_max_jump` | `3.0` | tail_continuity: largest unexplained mean-luma step between two frames of the last second (chroma: half). |
 | `broll.max_static_s` | `3.0` | broll_not_static: longest a still B-roll picture without a push-in may stay on screen. |
 | `qa.caption_min_contrast` | `4.5` | Minimum measured emphasis-card text/plate contrast. |
@@ -279,7 +279,7 @@ CPU only. The checks use ffmpeg analysis filters and NumPy.
 ```
 rushes run <take> --profile talking-head --only qa
 rushes run <take> --profile talking-head --set qa.max_freeze=2 --only qa
-rushes run <take> --profile talking-head --set 'qa.warn_only=["pauses"]' --only qa
+rushes run <take> --profile talking-head --set 'qa.warn_only=["crest"]' --only qa
 rushes run <take> --profile talking-head --set 'lint.banned=["\\bsecret project\\b"]' --only qa
 ```
 

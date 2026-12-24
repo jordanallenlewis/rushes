@@ -4,13 +4,14 @@ import random
 
 import pytest
 
-from rushes import review_pack
+from rushes import pauses, review_pack
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import cache_key, load_stages
 from rushes.stages.captions import caption_stream
 from rushes.stages.cut import build_edl
 from rushes.storyboard import approve, bind, check, pins
 from rushes.storyboard.follow_cut import PLANNED
+from rushes.timeline import from_dicts, words_in_pieces
 
 from .test_edges import _cut_ctx
 from .test_storyboard_approve import approve_cli, board, ctx_of, go, started  # noqa: F401 - a fixture
@@ -234,6 +235,21 @@ def test_a_stretch_without_words_plays_in_its_place(tmp_path):
     assert len(silent) == 1 and silent[0]["src1"] - silent[0]["src0"] == pytest.approx(2.5, abs=0.07)
     assert edl["pieces"].index(silent[0]) not in (0, len(edl["pieces"]) - 1)
     assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+@pytest.mark.parametrize("edits", [None, {"keep_spans": ["main:14500-15500"]}])
+def test_an_approved_stretch_without_words_is_a_planned_pause(tmp_path, edits):
+    """The final check of pauses lets an approved stretch, and what a person puts in after it, play; nothing beyond it."""
+    parts = [{"line": 1}, {"span": (12.0, 14.5)}, {"line": 0}]
+    ctx, edl, _ = cut_of(tmp_path, parts, lines=SAID[:3], duration=16.0, edits=edits)
+    words = read_artifact(ctx.w("words.json"), "words")
+    said = [[a, b, w] for a, b, w in words_in_pieces(words, from_dicts(edl["pieces"]))]
+    (row,) = [r for r in edl["pauses"] if r["kind"] == "asked"]
+    assert row["s"] > (3.4 if edits else 2.4) and not pauses.over(said, edl["pauses"], 1.2)
+    late = [[a + 1.0, b + 1.0, w] if a > row["t0"] else [a, b, w] for a, b, w in said]  # a second nobody approved
+    assert pauses.over(late, edl["pauses"], 1.2)
+    one = [(12.0, 13.0)]
+    assert pauses._shown(edl["pieces"], row["t0"], row["t1"], one * 2) == pytest.approx(1.0, abs=0.07), "counted once"
 
 
 def test_a_recording_without_speech_follows_the_storyboard(tmp_path):

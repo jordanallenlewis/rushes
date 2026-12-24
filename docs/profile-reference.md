@@ -188,11 +188,11 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `lead_in` | number | 0..5 | Quiet kept before the first word of the video (s): the lead-in beat. Taken from the source's room before the voice, never before the scene start; 0 starts on the first breath. |
 | `tail` | number | 0..5 | Quiet kept after the last word of the video (s): the tail beat. Taken from the source after the voice, never into speech the cut removes or past the source's end. |
 | `lead_pad` | boolean |  | Where the source has less room before the first word than lead_in, hold the first picture (silent) for the rest of the lead-in, joined in front of the edit like an intro. false = fade the picture up instead (edge_fade). |
-| `key_pause` | number | 0.. | A pause after a key point (a question, a stressed return; the plan's salience when there is one) up to this long (s) is kept whole, so emphasis lands; keep it at or under qa.max_pause. |
+| `key_pause` | number | 0.. | A pause after a key point (a question, a stressed return; the plan's salience when there is one) up to this long (s) is kept whole, so emphasis lands. The last check knows these pauses. |
 | `key_post` | number | 0.. | A longer pause after a key point is tightened to this much quiet after the last word (s), not post_roll. |
 | `end_complete_within_s` | number | 0.. | The edit never ends on a sentence without terminal punctuation (the source stopped mid-sentence) when a complete sentence ended within this many seconds before it: it ends there instead, plus the tail beat, and says so in the review warnings. 0 = off. |
 | `edge_fade` | number | 0..5 | Where the source has less room than lead_in or tail, the picture fades up from / down to black over this long (s) instead; 0 = never fade. |
-| `min_piece` | number | 0.. | No kept piece shorter than this (s); shorter ones merge into a neighbour. |
+| `min_piece` | number | 0.. | Shortest kept piece (s). A shorter one grows into the pauses around it. It stays shorter only where removed speech, a picture cut or the words next to it leave no room: no removed word comes back and no pause gets longer than max_pause for it. |
 | `fade_ms` | integer | 0..500 | Audio fade at every cut, in ms (avoids clicks). |
 | `silence_db` | number | ..0 | silence/auto-editor engines: level (dBFS) below which audio counts as silence. |
 | `max_cuts_per_min` | number | 0..600 | Warn when there are more jump cuts per minute than this. |
@@ -565,7 +565,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_freeze` | number | 0.. | Longest allowed frozen-picture run (s); 0 = do not check. |
 | `max_freeze_speech_s` | number | 0.. | Longest the picture may stand still under spoken words (s) outside B-roll and the end card; 0 = do not check. |
 | `av_sync_ms` | number | 0.. | Maximum audio/video duration difference (ms). |
-| `max_pause` | number | 0.. | Longest pause left between words in the master (s). |
+| `max_pause` | number | 0.. | Longest pause (s) between words in the master that the edit did not plan. A pause the cut kept on purpose may be as long as planned (edl.json pauses). |
 | `min_tail_s` | number | 0.. | edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word. |
 | `card_reading_margin_s` | number | 0..10 | card_reading_time gate: seconds a card stays up on top of its characters at captions.max_cps (the time to notice it). |
 | `end_card_must_read` | boolean |  | card_reading_time gate: an end card too short to read fails the run (other cards only warn). |

@@ -37,7 +37,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import cold_open, damage, decisions, highlights, privacy, selector
+from .. import cold_open, damage, decisions, highlights, pauses, privacy, selector, single_words
 from .. import cut_spans as spanlib
 from .. import edges as edgelib
 from .. import holds as holdslib
@@ -1808,6 +1808,8 @@ def build_edl(
     avoid = damage_to_avoid(ctx, ing, float(ing["fps"]))
     on_damage = {s["id"] for s in sents if speech_on(avoid, words[s["w0"] : s["w1"] + 1], float(ing["fps"]))} if avoid else set()
 
+    left_over: dict[int, str] = {}
+
     def decide(selected: set[int]) -> tuple[set[int], list[str]]:
         """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
         warn_edges: list[str] = []
@@ -1880,6 +1882,12 @@ def build_edl(
                     cut.add(s["id"])
         cut -= keep_ids
         cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
+        left_over.clear()
+        if eng == "words":
+            lang = str(ctx.p("transcribe.language", "en"))
+            left_over.update(single_words.reasons(words, sents, cut, keep_ids, E, lang, script=bool(script)))
+            warn_edges += [single_words.note(s["id"], s["text"], left_over[s["id"]]) for s in sents if s["id"] in left_over]
+            cut |= left_over.keys()
         return cut, warn_edges
 
     board = None
@@ -2014,6 +2022,8 @@ def build_edl(
         over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
         protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over)
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
+        playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
+        single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes)
         for b in short_breaths:
             kind = b.get("kind", "breath")
             if kind == "breath":
@@ -2319,6 +2329,17 @@ def build_edl(
         left_out |= edgelib.silent_words(pieces[-1], edge_info, after, env, floor)
     if board is not None:  # words of a kept sentence the storyboard leaves out
         left_out |= {i for i, sid in board.of_word.items() if sid in kept and i not in board.kept_words}
+    whole_parts = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in keep_ids] if eng != "words" else []
+    if board is not None:  # stretches without words that the approved storyboard plays
+        whole_parts += [(float(a), float(b)) for _, part in board.silent for a, b in part["spans"]]
+    if board is not None or eng != "words":  # and the ones put in in Review (an edit by sentences ignores them)
+        whole_parts += spanlib.seconds(ed, "keep_spans")
+    E["lead_in"] = lead_in
+    plan_rows = pauses.planned(ctx, pieces, words, sents, left_out, E, eng, asked=whole_parts, sting=pauses.sting_span(edl))
+    if plan_rows:
+        edl["pauses"] = plan_rows  # what the last check measures the finished video against
+    if said := {str(sid): why for sid, why in left_over.items() if sid in cut}:
+        edl["cut_reasons"] = said
     if left_out:
         edl["trimmed_words"] = sorted(left_out)  # captions leave these words out
     clean = ctx.p("captions.clean_repeats", False)
@@ -2457,7 +2478,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 @stage(
     "cut",
     edits=("cut", "keep", "keep_trims", "cut_spans", "keep_spans", "cold_open", "redact?"),
-    version=9,
+    version=10,
     reads=[
         "cut",
         "scan.enabled",

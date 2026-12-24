@@ -170,5 +170,133 @@
  "source": "take.mp4",
  "source_duration": 49.5,
  "topic": "",
- "warnings": []
+ "warnings": [],
+ "pauses": [
+  {
+   "t0": 0.8,
+   "t1": 1.12,
+   "s": 0.32,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 2.07,
+   "t1": 2.68,
+   "s": 0.61,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 6.47,
+   "t1": 6.88,
+   "s": 0.41,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 7.29,
+   "t1": 7.887,
+   "s": 0.597,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 9.537,
+   "t1": 10.127,
+   "s": 0.59,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 13.887,
+   "t1": 14.337,
+   "s": 0.45,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 14.697,
+   "t1": 15.313,
+   "s": 0.617,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 15.313,
+   "t1": 15.92,
+   "s": 0.607,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 16.48,
+   "t1": 16.78,
+   "s": 0.3,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 20.48,
+   "t1": 21.067,
+   "s": 0.587,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 22.407,
+   "t1": 23.0,
+   "s": 0.593,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 23.13,
+   "t1": 23.86,
+   "s": 0.73,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 26.28,
+   "t1": 26.867,
+   "s": 0.587,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 31.327,
+   "t1": 31.927,
+   "s": 0.6,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 32.477,
+   "t1": 32.787,
+   "s": 0.31,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 36.047,
+   "t1": 36.647,
+   "s": 0.6,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 37.027,
+   "t1": 37.477,
+   "s": 0.45,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  },
+  {
+   "t0": 37.477,
+   "t1": 38.08,
+   "s": 0.603,
+   "kind": "pace",
+   "why": "within the longest pause of this style"
+  }
+ ]
 }

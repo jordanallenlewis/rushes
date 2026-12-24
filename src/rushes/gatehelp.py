@@ -14,6 +14,15 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any
 
+from .util import mmss
+
+
+def pause_where(row: dict | None, offset: float = 0.0) -> str | None:
+    """A row of ``info.pauses.over`` (``rushes.pauses.over``) in words, for a sentence that ends on "pause"; None without one."""
+    if not row:
+        return None
+    return f' of {row["s"]:g} s at {mmss(float(row["t"]) + offset)}, between "{row["before"]}" and "{row["after"]}"'
+
 
 @dataclass(frozen=True)
 class GateHelp:
@@ -220,10 +229,12 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     # ---- the edit
     "pauses": GateHelp(
-        "There is a long pause between words.",
+        "There is a long pause between words that the edit did not plan.",
         "cut.max_pause",
-        "A pause between words is longer than qa.max_pause.",
-        "Lower cut.max_pause so the cut removes it, or raise qa.max_pause.",
+        "The edit did not plan the pause{pause_where}.",
+        "Listen to the pause{pause_where}. To have it cut, lower cut.max_pause; in an edit cut by sound (cut.engine = "
+        "silence), raise cut.silence_db when only the noise of the room fills it. To allow it, raise qa.max_pause, the "
+        "limit for a pause that was not planned.",
     ),
     "edges_clean": GateHelp(
         "The video starts or ends too abruptly.",
@@ -1226,6 +1237,7 @@ def lookup(gate: str) -> GateHelp | None:
 
 
 _UNKNOWN = {
+    "pause_where": "",
     "track_hint": "the raw microphone track (ingest.audio_track)",
     "repeat_fix": "cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
 }

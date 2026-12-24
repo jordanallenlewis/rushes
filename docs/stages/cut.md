@@ -145,11 +145,11 @@ Alternatives:
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
 | `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. `0` starts on the first breath. |
 | `cut.tail` | `0.7` | Quiet after the last word: the tail beat. Never into cut speech or voice the transcript has no words for, never past the source's end. |
-| `cut.key_pause` | `1.1` | After a key point a pause up to this long stays whole (keep it at or under `qa.max_pause`). |
+| `cut.key_pause` | `1.1` | After a key point a pause up to this long stays whole. |
 | `cut.key_post` | `0.65` | A longer pause after a key point is tightened to this much quiet after the word. |
 | `cut.end_complete_within_s` | `15` | The edit never ends on an unfinished sentence when a finished one ended within this many seconds before it: it ends there, plus the tail beat, with the review warning "ending trimmed to the last complete sentence: the source ends mid-sentence" (`edits.json` `keep` overrides it; with none in reach nothing changes and `edges_clean` judges the end). A sentence is unfinished when its last word is a function word (in, of, the, and, to, that, is ... even with a full stop), when the recording stops within 0.5 s of it, when the pitch over its last word does not fall (statements; `edges.pitch_falls`, no verdict on unvoiced words), or when it has no terminal punctuation and no 0.4 s pause after it. `0` = off. |
 | `cut.edge_fade` | `0.4` | Where the source has less room than `lead_in` or `tail`, the picture fades up from / down to black over this long instead (`edl.json` `fade_in_s`, `fade_out_s`); `0` = never. |
-| `cut.min_piece` | `0.6` | No kept piece shorter than this; shorter ones merge into a neighbour. |
+| `cut.min_piece` | `0.6` | Shortest kept piece (seconds). A shorter one grows into the pauses around it, and its neighbours give up as much, so no pause gets longer. It stays shorter only where removed speech, a picture cut or the words next to it leave no room. |
 | `cut.fade_ms` | `30` | Audio fade at every cut, in ms. Applied by `audio`. |
 | `cut.silence_db` | `-35.0` | `silence` and `auto-editor` engines: level (dBFS) below which audio counts as silence. |
 | `cut.max_cuts_per_min` | `12.0` | Warn when there are more jump cuts per minute than this. Joins a word-level trim made are counted apart (`trims.json` `joins`, and the cut's log line), not here. |
@@ -179,6 +179,24 @@ Pacing rules (findings 52 and 53): the video never starts the instant the speake
 - **One master timeline.** The held lead-in picture is joined in front of the edit like an intro, so the master is `master_offset_s` (`rushes.timeline`) longer in front. Every external track adds that single frame-exact offset: SRT/VTT cues, published chapters and `meta.json` runtime (`package`), the CMX and OTIO exports; a rendered `master.json` (`intro_frames`) wins over the plan. A stage that inserts time before the edit (an intro sting) adds to `edl.json` `master_offset_s` and everything follows. Burned captions and graphics stay in edit time inside the windows.
 
 Every number is a profile key; `short-vertical` keeps its tighter values.
+
+### Pauses the edit keeps on purpose
+
+`work/edl.json` `pauses` lists every pause of 0.3 s or more between two heard words that is in the edit for a reason, with its place in the edit, its length and the reason. The last check (`pauses` in [qa](qa.md)) measures the finished edit against this list. A pause with none of these reasons is not listed, and fails there when it is longer than `qa.max_pause`.
+
+| `kind` | When |
+|---|---|
+| `pace` | Within `cut.max_pause`. |
+| `point` | After a key point, within `cut.key_pause`. Never inside a sentence. |
+| `sound` | `cut.engine` `silence` or `auto-editor`: the sound of the place goes on, a tool or a game. A quiet stretch in it may not be longer than the cut allows. Quiet means under `cut.silence_db`, or no more than the even noise of the room (15 dB or more under the voice). |
+| `picture` | `cut.engine = "highlights"`: the shots were chosen for their picture. |
+| `whole` | `cut.engine = "none"`: nothing is cut out. |
+| `asked` | A sentence `edits.json` `keep` holds, in an edit that is not cut by words. |
+| `opening` | Between the line copied to the head (`cut.cold_open`) and the start of the video. |
+
+### A single word between two cuts
+
+A removed sentence can leave one word behind that then plays alone between two cuts and sounds like a stutter (`src/rushes/single_words.py`). The words decide, not the length. The word goes when it is the end of a removed sentence that broke off, repeats that sentence's end, is a first try of it, or is an article, a preposition or "and". An answer ("Yes.", "Exactly."), a word after a question and a sentence of its own stay, and so does every doubtful case. The reason is in `edl.json` `cut_reasons`, in the warnings and in the review (removed sentences); `edits.json` `keep` brings the word back. With a script (`retakes.script`) the script decides.
 
 ## Inputs and outputs
 

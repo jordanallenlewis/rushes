@@ -14,7 +14,6 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 - A talk with some action in it: take [travel-day](travel-day.md).
 - Slow craft work: take [made-by-hand](made-by-hand.md).
-- **A video in which people speak now and then.** The last check refuses gaps of more than 1.2 seconds between two spoken words, and in an edit like this such gaps are normal. If that happens, add `pauses` to `qa.warn_only` in your own profile.
 
 ## What you need
 

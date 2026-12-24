@@ -371,6 +371,8 @@ def pack(
         why = sorted(set(flags.get(sid, [])) & CUT_FLAGS) if board is None else []
         if sid in (edits_cut or set()):
             why.append("edits.json")
+        if not why and (said := (edl.get("cut_reasons") or {}).get(str(sid))):
+            why = [said]
         if not why:
             if board is not None and sid not in (scanned or set()):
                 why = [board.get(sid, "unknown")]
