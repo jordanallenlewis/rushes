@@ -13,7 +13,7 @@ async function session() {
 }
 
 describe('Save feedback is unsaved only while something differs from the file', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
 
   it('undoing the only pending change clears it, and redo brings it back', async () => {
     const { s } = await session();
@@ -65,6 +65,33 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(s.fb.dirty).toBe(true);
     s.undo();
     expect(s.fb.dirty).toBe(false);
+  });
+
+  it('a reload keeps the unsaved edits, and Undo then goes back to what is saved', async () => {
+    const { app, s } = await session();
+    const { Session } = await import('../../src/lib/session.svelte');
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [] });
+    await s.loadFeedback();
+    const drag = { id: 'cut:67c7441daa', rev: 'r1', fb: { edges: { src0: 9.5 } }, label: 'Piece 3 starts earlier' };
+    s.edit((fb, changes) => ({ fb, changes: [...changes, drag] }));
+    const again = new Session('t', 'p');
+    await again.loadFeedback();
+    expect(again.changes).toEqual([{ ...drag, stage: 'cut' }]);
+    expect(again.fb.dirty).toBe(true);
+    again.undo();
+    expect(again.changes).toEqual([]);
+    const undone = new Session('t', 'p');
+    await undone.loadFeedback();
+    expect(undone.changes).toEqual([]);
+    // another project's edits, or a file changed since, are left alone
+    s.edit((fb, changes) => ({ fb, changes }));
+    const other = new Session('t2', 'p');
+    await other.loadFeedback();
+    expect(other.changes).toEqual([]);
+    read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [{ t: 1, text: 'from elsewhere' }] });
+    const later = new Session('t', 'p');
+    await later.loadFeedback();
+    expect(later.changes).toEqual([]);
   });
 
   it('preserves a delivered removal through local answer edits and syncs its Undo', async () => {

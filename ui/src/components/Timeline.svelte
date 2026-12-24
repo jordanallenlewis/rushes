@@ -25,6 +25,7 @@
   import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
   import { defaultSpan, windowAt, type Flags } from '../lib/timelineFlags';
+  import type { ProposedEdge } from '../lib/cutEdges';
   import { editToSource, sourceToEdit, type SourceLayout } from '../lib/sourceTime';
 
   let {
@@ -38,6 +39,7 @@
     notes = [],
     flags = { pauses: [], jumps: [] },
     editCuts = false,
+    proposed = [],
     source = null,
     sourceView = $bindable(false),
     skimming = false,
@@ -56,6 +58,8 @@
     notes?: { t: number; text: string }[];
     flags?: Flags;
     editCuts?: boolean;
+    /** Dragged edges that wait to be applied: they stay where they were dragged, in the colour of a person's change. */
+    proposed?: ProposedEdge[];
     /** The take in source time (#459): offered as a toggle on the overview when given. */
     source?: SourceLayout | null;
     /** The overview shows the take in source time (the toggle lives in the review tools). */
@@ -122,6 +126,10 @@
   /** A cut handle's width, in seconds of the detail: a handle is drawn while all of it is inside the window. */
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const grip = $derived((coarse ? 48 : 12) / Math.max(1, pxPerS));
+
+  const moved = (i: number, edge: string) => proposed.find((p) => p.i === i && p.edge === edge);
+  /** A dragged edge in words: "Piece 2 starts 1.20 s earlier, not applied yet". */
+  const saysMoved = (p: ProposedEdge) => `Piece ${p.i + 1} ${p.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(p.to - p.from).toFixed(2)} s ${p.to < p.from ? 'earlier' : 'later'}, not applied yet`;
 
   function tAt(clientX: number): number {
     if (!track) return 0;
@@ -238,6 +246,7 @@
         </div>
       {/if}
       {#each markers as m (m.id)}<i class="tick {m.state}" class:unsure={m.unsure && m.state === 'open'} style="left:{pct(m.t0)}"></i>{/each}
+      {#if !inSrc}{#each proposed as p (`${p.i}${p.edge}`)}<i class="changed" style="left:{pct(Math.min(p.from, p.to))};width:{pct(Math.abs(p.to - p.from))}"></i>{/each}{/if}
       <div class="viewport" data-testid="viewport" style="left:{pct(win.t0)};width:{(shown / dur) * 100}%"></div>
       {#if source}
         <button class="srct" aria-pressed={inSrc} data-command="review.source-time" title={inSrc ? 'Back to edit time: the removed spans close at their joins' : 'Show the whole take: what the cut removed, and why'} onpointerdown={(e) => e.stopPropagation()} onclick={() => (sourceView = !sourceView)}>Source time</button>
@@ -281,17 +290,24 @@
           {#each cutPoints as t, i (i)}
             <i class="cut" class:jump={jumpAt(t)} style="left:{pct(t)}" title="{jumpAt(t) ? 'Jump cut' : 'Cut'} at {fmtTime(t, true)}"></i>
           {/each}
+          {#each proposed as p (`${p.i}${p.edge}`)}
+            {#if !(dragging?.kind === 'cut' && dragging.i === p.i && dragging.edge === p.edge)}
+              <i class="changed {p.edge}" class:less={(p.edge === 'in') === p.to > p.from} data-changed="{p.i}-{p.edge}" style="left:{pct(Math.min(p.from, p.to))};width:{pct(Math.abs(p.to - p.from))}" title={saysMoved(p)}></i>
+            {/if}
+          {/each}
           {#if editCuts}
             {#each pieces as p, i (i)}
-              {#each [['in', p.out0], ['out', p.out1]] as [edge, t] (edge)}
+              {#each [['in', moved(i, 'in')?.to ?? p.out0], ['out', moved(i, 'out')?.to ?? p.out1]] as [edge, t] (edge)}
                 {@const live = dragging?.kind === 'cut' && dragging.i === i && dragging.edge === edge}
                 <!-- only the handles the detail shows (a handle sits on its own piece's side of the join) -->
                 {#if live || (edge === 'in' ? (t as number) >= win.t0 - 1e-6 && (t as number) <= win.t1 - grip : (t as number) >= win.t0 + grip && (t as number) <= win.t1 + 1e-6)}
                 <button
                   class="handle {edge}"
+                  class:moved={live || !!moved(i, edge as string)}
                   data-cut
                   style="left:{pct(live && dragging?.kind === 'cut' ? dragging.t : (t as number))}"
                   aria-label="Drag the {edge === 'in' ? 'start' : 'end'} of piece {i + 1}"
+                  title={moved(i, edge as string) ? saysMoved(moved(i, edge as string)!) : undefined}
                   onpointerdown={(e) => cutDown(e, i, edge as 'in' | 'out', t as number)}
                   onpointermove={move}
                   onpointerup={up}
@@ -401,6 +417,14 @@
   .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); cursor: ew-resize; touch-action: none; }
   /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
   .handle.out { margin-left: -10px; }
+  .handle.moved { z-index: 1; background: var(--c-changed); }
+  /* what a drag brings in is filled, what it leaves out is hatched, until it is applied or dropped */
+  .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-changed) 45%, transparent); }
+  .wave .changed.less { background: repeating-linear-gradient(135deg, var(--c-changed) 0 2px, transparent 2px 6px); }
+  .wave .changed.in { border-left: 2px solid var(--c-changed); }
+  .wave .changed.out { border-right: 2px solid var(--c-changed); }
+  .wave .changed.less.in { border-left: 0; border-right: 2px solid var(--c-changed); }
+  .wave .changed.less.out { border-right: 0; border-left: 2px solid var(--c-changed); }
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
   .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
@@ -435,6 +459,8 @@
     .handle::after, .handle.out::after { inset: -8px 0; }
     .handle.out::before { left: auto; right: 2px; }
     .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
+    .handle.moved { background: transparent; }
+    .handle.moved::before { background: var(--c-changed); }
     .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
     .tl:has(.srct) { --over: 44px; }
     .srct { height: 44px; min-width: 44px; right: 0; }

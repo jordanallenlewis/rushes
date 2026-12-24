@@ -32,7 +32,7 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
-  import { alignedCuts, dragEdge } from '../lib/cutEdges';
+  import { alignedCuts, dragEdge, proposedEdges } from '../lib/cutEdges';
   import { sourceLayout } from '../lib/sourceTime';
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
@@ -140,6 +140,8 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
+  // a dragged edge stays where it was dragged, until it is applied, dropped or undone
+  const edgesNow = $derived(proposedEdges(cuts, s.changes));
   const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
@@ -874,6 +876,7 @@
     notes={s.fb.notes}
     flags={flagsNow}
     editCuts={editCuts && !!cuts}
+    proposed={edgesNow}
     {skimming}
     {oncutdrag}
     {onskim}

@@ -238,7 +238,26 @@ export class Session {
    * the only change (or back to what was saved) clears "Save feedback". */
   private settle(fb: FeedbackState, changes: Session['changes']): void {
     this.changes = changes;
-    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };  }
+    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
+    this.keepDraft();
+  }
+  /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
+  private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
+  private keepDraft(): void {
+    try {
+      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile() }));
+      else sessionStorage.removeItem(this.draftKey);
+    } catch { /* private mode, or no room: Save feedback still keeps it */ }
+  }
+  /** The unsaved edits this tab held before the reload, when the file they were made on is still the same. */
+  private draftOf(base: string): Feedback | null {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback } | null;
+      return kept?.base === base ? kept.file : null;
+    } catch {
+      return null;
+    }
+  }
   private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
     const f = toFeedback(fb);
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
@@ -291,7 +310,11 @@ export class Session {
         for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
         if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
         else this.settle(saved, changes);
-      } else this.settle(saved, changes);
+      } else {
+        const draft = this.draftOf(this.savedKey);
+        this.settle(saved, changes);
+        if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
+      }
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;

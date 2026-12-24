@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { dragEdge, alignedCuts } from '../../src/lib/cutEdges';
+import { dragEdge, alignedCuts, proposedEdges } from '../../src/lib/cutEdges';
 import { changesFrom, isDecisionChange, withChanges } from '../../src/lib/changes';
 import type { CutEntry, RemovedEntry, ReviewPack } from '../../src/lib/types';
 
@@ -100,4 +100,14 @@ it('blocks cut drags until the pack matches the refreshed timeline', () => {
   expect(alignedCuts(pack, [second])).toBeNull();
   expect(alignedCuts(pack, [first, { ...second, src0: 5 }])).toBeNull();
   expect(alignedCuts(pack, [first, { ...second, sids: [3] }])).toBeNull();
+});
+
+it('shows a dragged edge where it was dragged for as long as it is proposed', () => {
+  const change = { id: second.id, fb: { edges: { src0: 3.0, src1: 9.0 } } };
+  expect(proposedEdges([first, second], [change])).toEqual([
+    { i: 1, edge: 'in', from: 1.625, to: expect.closeTo(0.225, 6) },
+    { i: 1, edge: 'out', from: 5.25, to: expect.closeTo(6.225, 6) },
+  ]);
+  expect(proposedEdges([first, second], [])).toEqual([]); // applied, dropped or undone
+  expect(proposedEdges(null, [change])).toEqual([]);
 });

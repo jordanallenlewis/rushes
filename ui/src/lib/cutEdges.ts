@@ -96,6 +96,27 @@ export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: nu
   return { back, gone, trims: [...new Set(trims)].sort(), dropTrims: [...new Set(dropTrims)].sort(), longer: [], shorter: [], refuse };
 }
 
+/** One dragged edge that waits to be applied: piece `i`'s start or end, from where it is to where it was dragged (edit
+ * time, as the timeline shows the piece now). */
+export interface ProposedEdge {
+  i: number;
+  edge: 'in' | 'out';
+  from: number;
+  to: number;
+}
+
+/** The dragged edges among the proposed changes, for the timeline. They come from the changes alone, so an undo, an
+ * Apply or a reload shows what is still proposed and nothing else. */
+export function proposedEdges(cuts: CutEntry[] | null, changes: { id: string; fb?: { edges?: Edges } }[]): ProposedEdge[] {
+  return (cuts ?? []).flatMap((c, i) => {
+    const e = changes.find((x) => x.id === c.id)?.fb?.edges;
+    const out: ProposedEdge[] = [];
+    if (e?.src0 != null && Math.abs(e.src0 - c.src0) > EPS) out.push({ i, edge: 'in', from: c.out0, to: c.out0 + e.src0 - c.src0 });
+    if (e?.src1 != null && Math.abs(e.src1 - c.src1) > EPS) out.push({ i, edge: 'out', from: c.out1, to: c.out1 + e.src1 - c.src1 });
+    return out;
+  });
+}
+
 /** Where `edge` of `piece` lands when dragged to take time `t` (on top of an earlier drag's `pending` edges), and what
  * the whole change then does. */
 export function dragEdge(pack: ReviewPack, piece: CutEntry, edge: 'in' | 'out', t: number, pending: Edges = {}): EdgeDrag {
