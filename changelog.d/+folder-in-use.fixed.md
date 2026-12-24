@@ -1,0 +1,1 @@
+On Windows, a run no longer stops with "Access is denied" when a folder it has just made is still in use for a moment: Rushes waits, and if the folder stays in use it says which one and what to close. Two runs that make the same sound pack at once now share one.

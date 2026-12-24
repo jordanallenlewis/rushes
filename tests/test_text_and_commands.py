@@ -568,17 +568,16 @@ def test_no_module_swaps_a_media_file_in_with_a_plain_replace():
     assert found <= {"util.py", "range_cache.py", "reply_cache.py", "events.py"}  # nobody watches these; or the helper
 
 
-def test_a_folder_with_an_open_file_says_why_it_cannot_move(tmp_path, monkeypatch):
-    monkeypatch.setattr(cache, "_on_windows", lambda: True)
-    monkeypatch.setattr(cache, "_sleep", lambda _s: None)
+def test_a_project_with_an_open_file_says_why_it_cannot_move(tmp_path, monkeypatch):
+    from rushes import folders, projects
 
-    def refused(*_a):
-        raise PermissionError(13, "Access is denied")
+    def refused(src, *_a, **_k):
+        raise folders.FolderInUse(src, 5.0)
 
-    monkeypatch.setattr(cache.os, "rename", refused)
+    monkeypatch.setattr(projects, "move_folder", refused)
     with pytest.raises(RushesError) as e:
-        cache.rename_folder(tmp_path / "a", tmp_path / "b")
-    assert e.value.kind == "locked" and "open in another program" in str(e.value)
+        projects._move(tmp_path / "a", tmp_path / "b")
+    assert e.value.kind == "locked" and "still in use" in str(e.value) and "close the programs" in e.value.fix
 
 
 def test_mediapipe_gets_a_model_it_can_open(tmp_path, monkeypatch):

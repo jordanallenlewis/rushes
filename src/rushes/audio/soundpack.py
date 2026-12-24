@@ -14,15 +14,13 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
-import os
-import shutil
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from ..cache import replace_shared
+from ..folders import make_folder
 from ..util import user_cache_dir
 
 PACK_VERSION = "1"
@@ -260,25 +258,17 @@ def pack_dir(root: Path | None = None) -> Path:
 
 
 def materialise(root: Path | None = None) -> Path:
-    """Render the pack into ``pack_dir(root)`` once (atomically: a finished folder is never half-written) and return
-    the folder. Each asset is ``<id>.flac`` (24-bit) with ``<id>.licence.json``."""
-    dest = pack_dir(root)
-    if all((dest / f"{rid}.licence.json").exists() for rid in RECIPES):
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():  # an incomplete folder (an interrupted render): render it again
-        shutil.rmtree(dest, ignore_errors=True)
-    tmp = dest.parent / f".{dest.name}.{os.getpid()}.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir()
-    for rid in RECIPES:
-        f = tmp / f"{rid}.flac"
-        sf.write(str(f), render(rid), SR, subtype="PCM_24")
-        (tmp / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n", encoding="utf-8")
-    try:
-        replace_shared(tmp, dest)
-    except OSError:  # another process finished first: keep theirs
-        shutil.rmtree(tmp, ignore_errors=True)
-        if not all((dest / f"{rid}.licence.json").exists() for rid in RECIPES):
-            raise
-    return dest
+    """Render the pack into ``pack_dir(root)`` once (`rushes.folders.make_folder`: a finished folder is never
+    half-written, and a second process waits for the first one's) and return the folder. Each asset is ``<id>.flac``
+    (24-bit) with ``<id>.licence.json``."""
+
+    def whole(folder: Path) -> bool:
+        return all((folder / f"{rid}.licence.json").exists() for rid in RECIPES)
+
+    def build(folder: Path) -> None:
+        for rid in RECIPES:
+            f = folder / f"{rid}.flac"
+            sf.write(str(f), render(rid), SR, subtype="PCM_24")
+            (folder / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n", encoding="utf-8")
+
+    return make_folder(pack_dir(root), whole, build)

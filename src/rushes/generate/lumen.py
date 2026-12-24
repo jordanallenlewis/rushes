@@ -40,8 +40,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import closed
-from ..cache import replace_shared
 from ..contract import RushesError
+from ..folders import replace_folder
 from ..util import log, put_in_place, user_cache_dir
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request
 
@@ -117,7 +117,7 @@ def settings_from(ctx: Any) -> dict[str, Any]:
 def install(force: bool = False) -> dict[str, Any]:
     """Download the pinned LUMEN tree, check its digest, and move it into `install_dir` (nothing is kept on a failure).
     A network use, like ``rushes tools install hyperframes``; rendering never is."""
-    from ..tools import _extract, _remove, shell_digest  # noqa: PLC0415 - the HyperFrames installer's helpers
+    from ..tools import _extract, shell_digest  # noqa: PLC0415 - the HyperFrames installer's helpers
 
     dest = install_dir()
     if not force and dest.is_dir() and not _missing(dest) and shell_digest(dest) == TREE_DIGEST:
@@ -125,7 +125,7 @@ def install(force: bool = False) -> dict[str, Any]:
         return status({"path": str(dest)})
     dest.parent.mkdir(parents=True, exist_ok=True)
     tag = uuid.uuid4().hex
-    part, tmp, old = (dest.parent / f".{dest.name}-{tag}.{x}" for x in ("part", "tmp", "old"))
+    part, tmp = (dest.parent / f".{dest.name}-{tag}.{x}" for x in ("part", "tmp"))
     try:
         log(f"lumen {PIN[:12]}: downloading {ARCHIVE_URL}")
         req = urllib.request.Request(ARCHIVE_URL, headers={"User-Agent": "rushes-tools"})
@@ -145,15 +145,12 @@ def install(force: bool = False) -> dict[str, Any]:
                 f"lumen {PIN[:12]}: tree digest {got[:16]}... is not the pinned {TREE_DIGEST[:16]}...; nothing stored",
                 fix="retry; if it persists, the download is not the pinned commit",
             )
-        if dest.exists() or dest.is_symlink():
-            replace_shared(dest, old)
-        replace_shared(top, dest)
+        replace_folder(top, dest)  # an install already there comes back if the new one cannot be put in place
     except OSError as e:
         raise RushesError("stage_failed", f"lumen: download or unpack failed: {e}", fix=f"retry ({INSTALL_CMD})") from e
     finally:
         part.unlink(missing_ok=True)
         shutil.rmtree(tmp, ignore_errors=True)
-        _remove(old)
     log(f"lumen {PIN[:12]}: installed in {dest} (MIT, {UPSTREAM})")
     return status({"path": str(dest)})
 

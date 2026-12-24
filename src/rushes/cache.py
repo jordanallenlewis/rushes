@@ -33,7 +33,7 @@ _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mti
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
 # Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
-# busy-GPU fallback keys its result by the engine that ran) re-key no stage.
+# busy-GPU fallback keys its result by the engine that ran) re-key no stage. Neither does when a finished folder is moved.
 # Guidance is fingerprinted by content for each eligible job in pipeline.cache_key. Hashing the whole assignment
 # table here would also invalidate unrelated jobs and stages that use rules alone.
 _CODE_FINGERPRINT_EXCLUDE = frozenset(
@@ -41,6 +41,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.compute",
         "rushes.utilization",
         "rushes.lease",
+        "rushes.folders",
         "rushes.toolreport",
         "rushes.skill_guides",
         "rushes.engines.lanes",
@@ -277,21 +278,6 @@ def replace_shared(tmp: Path, path: Path) -> None:
 def rename_shared(src: Path, dst: Path) -> None:
     """``os.rename`` with the same wait. On Windows it refuses a taken name (FileExistsError)."""
     _sharing_retry(lambda: os.rename(src, dst), src, "cannot move")
-
-
-def rename_folder(src: Path, dst: Path) -> None:
-    """``os.rename`` of a folder. Windows refuses it while any program has a file in it open: that is waited for (a
-    virus scanner lets go in a moment), and a file that stays open is said in plain words."""
-    try:
-        rename_shared(src, dst)
-    except PermissionError as e:
-        if not _on_windows():
-            raise
-        raise RushesError(
-            "locked",
-            f"a file in {src} is open in another program, so Windows does not let the folder be moved",
-            fix="close the program or the browser tab that shows its video, then try again",
-        ) from e
 
 
 def decode_text(raw: bytes) -> str:

@@ -12,6 +12,7 @@ import os
 import re
 import tarfile
 import threading
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -210,6 +211,28 @@ def test_fetch_node_zip_for_windows(server, data_home):
 
 
 @posix_only
+def test_fetch_node_waits_while_windows_holds_the_new_folder(server, data_home, monkeypatch):
+    from rushes import folders
+
+    monkeypatch.setattr(folders, "_on_windows", lambda: True)
+    monkeypatch.setattr(folders, "_sleep", lambda s: None)
+    real, dest, calls = os.rename, tools.private_node_dir(VERSION), []
+
+    def rename(src, dst):
+        if Path(dst) == dest:
+            calls.append(src)
+            if len(calls) < 3:
+                raise PermissionError(13, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("node-top/node.exe", b"MZ")
+    exe = tools.fetch_node(pin=_pin(server, buf.getvalue(), "win-x64", name="node.zip"), plat="win-x64")
+    assert len(calls) == 3 and exe.is_file() and [p.name for p in dest.parent.iterdir()] == [dest.name]
+
+
 def test_fetch_node_replaces_an_incomplete_leftover_folder(server, data_home):
     left = data_home / "node" / VERSION
     (left / "lib").mkdir(parents=True)
