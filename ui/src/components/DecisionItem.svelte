@@ -107,7 +107,7 @@
   h2 { font-size: var(--fs-lg); font-weight: 550; line-height: var(--lh-lg); }
   .when { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-1); color: var(--c-muted); font-size: var(--fs-sm); }
   .state { padding: 0 var(--s-3); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-weight: 600; }
-  .state.rejected { background: var(--c-danger-tint); color: var(--c-danger); }
+  .state.rejected { background: transparent; box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-muted); }
   .text { color: var(--c-text); text-wrap: pretty; }
   .warn { display: flex; align-items: center; gap: var(--s-3); color: var(--c-warning); font-size: var(--fs-sm); }
   .muted { color: var(--c-muted); font-size: var(--fs-sm); }
@@ -127,7 +127,7 @@
   .alt small { color: var(--c-muted); font-size: var(--fs-sm); }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
   .pair .btn { height: var(--h-md); }
-  .pair .btn[aria-pressed='true']:not(.primary) { background: var(--c-danger-tint); color: var(--c-danger); }
+  .pair .btn[aria-pressed='true']:not(.primary) { background: transparent; box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
   .nudge div { display: flex; gap: var(--s-4); }
   details { margin-top: auto; padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   summary { color: var(--c-muted); font-size: var(--fs-sm); }

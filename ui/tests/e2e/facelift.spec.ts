@@ -640,7 +640,7 @@ test.describe('review', () => {
     const head = (await tl.getByTestId('playhead').boundingBox())!;
     const over = (await page.getByTestId('overview').boundingBox())!;
     const notes = (await tl.locator('.lane.pins').boundingBox())!;
-    expect(head.width).toBe(1);
+    expect(head.width).toBe(2); // in the text colour, so it is heavier than a cut line (1 px)
     expect(head.y).toBeLessThanOrEqual(over.y);
     expect(head.y + head.height).toBeGreaterThanOrEqual(notes.y + notes.height - 1);
     // a click on the overview moves the playhead there and the detail window with it

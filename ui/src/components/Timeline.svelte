@@ -536,7 +536,7 @@
   .srct[aria-pressed='true'] { border-color: var(--c-line-strong); color: var(--c-text); }
   .blocks { position: absolute; inset: 0; pointer-events: none; }
   .blk { position: absolute; top: 4px; bottom: 4px; overflow: hidden; border-radius: var(--r-xs); transition: left var(--m-panel) var(--ease), width var(--m-panel) var(--ease), opacity var(--m-panel) var(--ease); }
-  .blk.kept { opacity: 0; background: color-mix(in oklch, var(--c-text) 14%, transparent); }
+  .blk.kept { opacity: 0; background: color-mix(in oklch, var(--c-text) 34%, transparent); }
   .blk.gone { background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 40%, transparent) 0 4px, transparent 4px 8px); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
   .src .blk.kept { opacity: 1; }
   .src .blocks { pointer-events: auto; }
@@ -581,7 +581,7 @@
   .wave .changed.less.in { border-left: 0; border-right: 2px solid var(--c-you); }
   .wave .changed.less.out { border-right: 0; border-left: 2px solid var(--c-you); }
   /* what comes back shows its own sound, held at the side of the piece it belongs to */
-  .wave .changed { overflow: hidden; contain: strict; }
+  .wave .changed { overflow: hidden; contain: strict; outline: 1px dashed var(--c-you); outline-offset: -1px; }
   .wave .changed svg { right: auto; }
   .wave .changed.in svg { right: 0; left: auto; }
   .wave .changed path { stroke: var(--c-text); }
@@ -594,24 +594,25 @@
   .two .mark { top: 1px; height: 12px; line-height: 12px; }
   .two .mark.low { top: 15px; }
   .mark.point { width: 4px; margin-left: -2px; padding: 0; background: var(--c-faint); }
-  .mark.kept { background: color-mix(in srgb, var(--c-text) 38%, var(--c-raised)); }
+  .mark.kept { background: color-mix(in srgb, var(--c-text) 62%, var(--c-raised)); color: var(--c-bg); }
   .mark.kept.point { background: var(--c-text); }
   .mark.unsure { background: var(--c-raised); outline: 1px dashed var(--c-warning); outline-offset: -1px; }
   .mark.unsure.point { background: repeating-linear-gradient(var(--c-warning) 0 3px, transparent 3px 5px); outline: 0; }
   .mark.rejected { background: var(--c-raised); box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-faint); text-decoration: line-through; }
   .mark:hover { background: color-mix(in srgb, var(--c-text) 24%, var(--c-raised)); }
-  .mark.current { box-shadow: inset 0 0 0 2px var(--c-you); }
+  .mark.kept:hover { background: color-mix(in srgb, var(--c-text) 76%, var(--c-raised)); }
+  .mark.current { z-index: 1; box-shadow: 0 0 0 1px var(--c-you), inset 0 0 0 1px var(--c-you), inset 0 0 0 2px var(--c-surface); }
   .pins { background: transparent; }
   .pin { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50% 50% 50% 0; background: var(--c-warning); transform: rotate(-45deg); }
   .headwrap { position: absolute; top: var(--s-2); right: var(--s-5); bottom: var(--s-2); left: var(--lab); pointer-events: none; }
-  .playhead { position: absolute; z-index: 3; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); }
+  .playhead { position: absolute; z-index: 3; top: 0; bottom: 0; width: 2px; background: var(--c-playhead); }
   .ohead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); }
   .playhead.split { top: calc(var(--over) + var(--gap)); }
   .playhead.split i { top: 0; }
   /* in source time the overview has its own playhead: the shared line starts below it */
   .playhead.below { top: calc(var(--over) + var(--gap)); }
   .playhead.below i { display: none; }
-  .playhead i { position: absolute; top: calc(var(--over) + var(--gap)); left: -4px; width: 9px; height: 8px; background: var(--c-playhead); clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%); }
+  .playhead i { position: absolute; top: calc(var(--over) + var(--gap)); left: -3.5px; width: 9px; height: 8px; background: var(--c-playhead); clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%); }
   .skim { position: absolute; z-index: 2; top: calc(var(--over) + var(--gap)); bottom: 0; width: 1px; background: var(--c-muted); }
   /* Touch: the marks stay as thin as they are drawn; their row takes the tap for them (tapMark). Cut handles grow to a
      44 px grip. */

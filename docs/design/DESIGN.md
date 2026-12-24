@@ -543,7 +543,7 @@ or Light; System follows the OS while the page is open.
 |---|---|---|
 | built by Rushes and kept | solid, in the text colour (white on dark) | kept pieces and decisions, a finished step, a filled progress bar |
 | cut out, rejected or off | dim grey, and one of: hatched, struck through, hollow, half as high | removed spans, a rejected decision, a long pause |
-| yours, now | gold | the keyboard focus ring, the one piece you picked on the timeline or the storyboard (a gold ring), an edge you dragged and what it brings back (a gold fill) or takes away (a gold hatch) until it is applied |
+| yours, now | gold | the keyboard focus ring, the one piece you picked on the timeline or the storyboard (a gold ring), an edge you dragged and what it brings back (a gold fill with a dashed edge) or takes away (a gold hatch) until it is applied |
 | needs a look | the text colour with a broken (dashed or open) outline, an icon and a word | an unsure decision, a stale sign-off, a warning |
 | failed, or destroys | red, always with an icon and a word | a failed step or check, an error, the confirm button of a delete |
 
