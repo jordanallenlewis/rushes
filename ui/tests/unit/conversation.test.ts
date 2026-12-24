@@ -48,7 +48,7 @@ describe('Agent conversation', () => {
     ['cut', 'Which length', 'Which length?'],
     ['cut', 'Keep the opening?', 'Keep the opening?'],
     ['audio', 'music', 'What should I use for music?'],
-    ['audio', '', 'What should I use for Audio?'],
+    ['audio', '', 'What should I use for the sound mix?'],
   ])('asks a question for %s / %s', (stage, question, expected) => {
     expect(wording({ stage, question, id: 'q', t: 1, options: [], default: null, assumption: true })).toBe(expected);
   });

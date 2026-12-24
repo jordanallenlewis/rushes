@@ -16,7 +16,7 @@ describe('steering thread', () => {
     expect(sayBody('x', null, null, runRequestFor('p', 'hands-on', false))).toEqual({ profile: 'p', text: 'x' });
   });
   it('says what happened to each message', () => {
-    expect(statusWord(reply)).toBe('Applied · re-runs from graphics');
+    expect(statusWord(reply)).toBe('Applied · re-runs from the graphics');
     expect(statusWord({ ...reply, status: 'noted' })).toBe('Not applied · kept as a note');
     expect(statusWord({ ...reply, status: 'unchanged' })).toBe('Already so');
     expect(statusWord(you)).toBe('');

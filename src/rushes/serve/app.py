@@ -2120,6 +2120,7 @@ def build_app(cfg: Config) -> Starlette:
 
     def sharing_state() -> dict:
         from .. import lan  # noqa: PLC0415
+        from ..copies import ABOUT  # noqa: PLC0415
         from ..worker import SHARE_ABOUT, share_folder, share_pairs  # noqa: PLC0415
         from . import share_again  # noqa: PLC0415
 
@@ -2144,7 +2145,20 @@ def build_app(cfg: Config) -> Starlette:
             "automatic": s.worker.preparation.automatic if s else False,
             "preparation": s.worker.preparation.snapshot() if s else None,
             "firewall": firewall_state(s),
+            "copies": share_store().usage() | {"about": ABOUT},
         }
+
+    store: dict[str, Any] = {}
+
+    def share_store() -> Any:
+        """The copies of footage paired devices sent (`rushes.copies`), with sharing on or off: what is in use the store
+        reads from the disk, not from the worker."""
+        from .. import copies  # noqa: PLC0415
+
+        root = copies.share_root()
+        if store.get("root") != root:  # one for as long as the studio is open: it notices when the clock is set
+            store.update(root=root, store=copies.Store(root))
+        return store["store"]
 
     def busy_here() -> str:
         """This device's own edit comes first: a run of this studio, whatever it uses, or one that holds the GPU."""
@@ -2326,6 +2340,24 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(503, "missing_tool", str(e), "Restart Rushes after installing.") from e
         return _ok("serve sharing code", sharing_state())
 
+    @handle("serve sharing copies clear")
+    async def sharing_copies_ep(request: Request) -> Response:
+        from .. import copies  # noqa: PLC0415
+
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Only the person at this device can clear the copies.", "Open Hardware there.")
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+
+        def clear() -> dict:
+            try:
+                done = share_store().clear()
+            except OSError as e:
+                raise RushesError("bad_input", f"cannot look at the copies ({e.strerror or e})", fix="Try again.") from e
+            return sharing_state() | {"cleared": done | {"said": copies.said(done)}}
+
+        return _ok("serve sharing copies clear", await anyio.to_thread.run_sync(clear))
+
     @handle("serve sharing pair remove")
     async def sharing_pair_remove_ep(request: Request) -> Response:
         from .. import mesh  # noqa: PLC0415
@@ -2435,6 +2467,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/workers/{worker}/remove", workers_remove_ep, methods=["POST"]),
         Route("/api/sharing", sharing_ep, methods=["GET", "POST"]),
         Route("/api/sharing/code", sharing_code_ep, methods=["POST"]),
+        Route("/api/sharing/copies/clear", sharing_copies_ep, methods=["POST"]),
         Route("/api/sharing/pairs/{pair}/remove", sharing_pair_remove_ep, methods=["POST"]),
         Route("/api/sharing/pairs/{pair}/answer", sharing_pair_answer_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
@@ -2526,7 +2559,7 @@ def build_app(cfg: Config) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):  # noqa: ANN202
-        from .. import devices, lease  # noqa: PLC0415
+        from .. import copies, devices, lease  # noqa: PLC0415
 
         try:  # hardware.reserve = "studio": from now until the studio closes
             await anyio.to_thread.run_sync(devices.hold_for_studio)
@@ -2537,11 +2570,15 @@ def build_app(cfg: Config) -> Starlette:
         if cfg.share_again:
             threading.Thread(target=keep_sharing, args=(closing,), daemon=True, name="rushes-share-again").start()
             keeper.start()
+        # old copies go while sharing is off, too; while it is on its worker sees to them
+        tidier = copies.Tidier(lambda: None if "on" in shared else share_store(), log).start()
+        threading.Thread(target=tidier.once, daemon=True, name="rushes-copies-start").start()
         async with anyio.create_task_group() as tg:
             tg.start_soon(periodic_cleanup)
             yield
             tg.cancel_scope.cancel()
         closing.set()
+        tidier.stop()
         keeper.stop()
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()

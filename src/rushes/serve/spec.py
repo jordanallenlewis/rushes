@@ -55,6 +55,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/sharing", None),
     ("POST", "/api/sharing", None),
     ("POST", "/api/sharing/code", None),
+    ("POST", "/api/sharing/copies/clear", "worker copies"),
     ("POST", "/api/sharing/pairs/{pair}/remove", None),
     ("POST", "/api/sharing/pairs/{pair}/answer", None),
     ("GET", "/api/takes", None),

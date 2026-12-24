@@ -41,6 +41,7 @@ import type {
   Workers,
   PairedWorker,
   Sharing,
+  SharingCleared,
   PairAnswer,
   KeyValue,
   ProfilePreview,
@@ -354,6 +355,10 @@ export class Client {
   /** `ask` goes on to the system's own question: allow with `on`, remove the permission without. */
   setSharing(on: boolean, ask = false): Promise<Sharing> {
     return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: true } : { on });
+  }
+  /** Remove the copies of footage paired devices sent here, except those in use. Only for the person at this device. */
+  clearCopies(): Promise<SharingCleared> {
+    return this.post<SharingCleared>('api/sharing/copies/clear', {});
   }
   /** Open a new pairing code on this computer (the one before it closes). */
   showSharingCode(): Promise<Sharing> {

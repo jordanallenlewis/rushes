@@ -175,6 +175,42 @@ _Avoid_: AI decision, suggestion, completion
 **Validator**:
 Code that accepts or rejects a **Proposal** and says why.
 
+### Step names on screen
+
+What the studio calls each **Stage** on every page. Commands, profiles and logs keep the **Stage** name. The studio reads
+the names from one table, `ui/src/lib/step-names.json`; a test fails when a **Stage** is missing there or here.
+
+| On screen | Stage | What it does |
+|---|---|---|
+| Footage import | `ingest` | reads the files of the take and lines them up |
+| Picture analysis | `analyze` | looks at the picture of every shot |
+| Transcript | `transcribe` | writes down every spoken word with its time |
+| Retake check | `retakes` | finds sentences that were said again |
+| Edit plan | `plan` | plans the edit |
+| Cut | `cut` | decides what stays |
+| Screen scan | `scan` | looks for private things on a recorded screen |
+| Picture | `picture` | plans the picture for each piece |
+| B-roll | `broll` | places supporting footage |
+| Cards | `cards` | shows sources and facts |
+| Layout | `layout` | arranges the picture |
+| Sound mix | `audio` | mixes voice, music and room sound |
+| Camera moves | `moves` | moves and zooms the framing |
+| Person cut-out | `matte` | separates the person from the background |
+| Skin | `skin` | evens the skin |
+| Blur | `bokeh` | blurs the background |
+| Camera card | `camoverlay` | places the camera picture over the screen |
+| Graphics | `graphics` | draws titles and lower thirds |
+| Chapter strip | `chapterstrip` | shows the chapter names |
+| Captions | `captions` | places the captions |
+| Sound effects | `sfx` | adds sound effects |
+| Render | `render` | makes the finished video |
+| Final check | `qa` | checks the finished video |
+| Title and description | `package` | writes the title, description and tags |
+| Thumbnails | `thumbnails` | makes the still images |
+| Shorts | `shorts` | cuts the upright short videos |
+
+_Avoid_ on screen: speech-to-text, matting, bokeh
+
 ## Words and the edit
 
 **Transcript**:

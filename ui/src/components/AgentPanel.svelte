@@ -8,7 +8,7 @@
   import type { Session } from '../lib/session.svelte';
   import { headline, fmtTime, leadStage, type RunView } from '../lib/runModel';
   import type { RunSummary } from '../lib/runState';
-  import { plainStage } from '../lib/remedies';
+  import { stepName } from '../lib/stepNames';
   import { videoChoice } from '../lib/agentModel';
   import type { Candidate, Considering, Decided, Uncertain } from '../lib/agentModel';
   import { confidenceWord } from '../lib/decisionGroups';
@@ -253,7 +253,7 @@
   <div class="facts">
     {#if sure.word}<p>How sure: {sure.word.toLowerCase()}, {sure.pct}%</p>{/if}
     {#if d.rejected.length}<p>Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
-    <p>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)} into the run` : ''}{d.video_t != null ? ` · at ${fmtTime(d.video_t)} in the video` : ''}</p>
+    <p>{d.stage ? stepName(d.stage) : ''}{ago(d.t) ? ` · ${ago(d.t)} into the run` : ''}{d.video_t != null ? ` · at ${fmtTime(d.video_t)} in the video` : ''}</p>
     {#if d.why}<p>{plain(d.why)}</p>{/if}
   </div>
 {/snippet}

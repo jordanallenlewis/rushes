@@ -18,9 +18,13 @@ test('thread keeps a note across reloads', async ({ page }) => {
 test('setup opens the doctor checklist', async ({ page }) => {
   await page.goto('#/setup');
   const check = page.getByRole('button', { name: 'Check this computer' });
+  await expect(page.getByRole('dialog', { name: 'Set up Rushes' }).getByRole('switch').first()).toBeVisible();
+  await expect(check).toBeHidden(); // the tools wait behind their plain name
+  await page.locator('summary', { hasText: 'Tools on this computer' }).press('Enter');
   await expect(check).toBeVisible();
   await check.press('Enter');
   await expect(page.getByTestId('doctor-row')).toHaveCount(3);
+  for (const row of await page.getByTestId('doctor-row').all()) await expect(row).toBeVisible();
 });
 
 test('the completed run expands one phase at a time', async ({ page }) => {

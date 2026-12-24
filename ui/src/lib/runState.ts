@@ -1,11 +1,12 @@
 import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
-import { checkRemedy, failureTitle, plainStage, remedyFor } from './remedies';
+import { checkRemedy, failureTitle, remedyFor } from './remedies';
+import { stepName } from './stepNames';
 import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 
 export type { CheckGroup, Remedy, RemedyAction } from './remedies';
-export { costLine, plainStage, remedyFor } from './remedies';
+export { costLine, remedyFor } from './remedies';
 
 export type PhaseId = 'watch' | 'cut' | 'look' | 'package' | 'deliver';
 
@@ -410,9 +411,6 @@ export function failureMeta(f: Failure, tz?: string): string {
 }
 
 const HEAVY = new Set(['transcribe', 'matte', 'skin', 'bokeh', 'render', 'thumbnails']);
-const COMPUTE_NAMES: Record<string, string> = {
-  transcribe: 'Speech-to-text', matte: 'Matting', skin: 'Skin', bokeh: 'Blur', render: 'Render', thumbnails: 'Thumbnails',
-};
 
 export interface ComputeRow {
   stage: string;
@@ -459,7 +457,7 @@ export function computeRows(r: RunView, lastSecs: Record<string, number>, names?
     const state = stage?.status === 'done' ? 'done' : stage?.status === 'running' ? 'running' : stage?.status === 'failed' ? 'failed' : 'not started';
     return [{
       stage: name,
-      name: COMPUTE_NAMES[name] ?? capitalize(plainStage(name).replace(/^the /, '')),
+      name: stepName(name),
       device: computeDevice(stage?.backend ?? stage?.lane ?? null, names, stage?.lane),
       timing: secs == null ? state : `${state} ${fmtSecs(secs)}`,
     }];
@@ -489,5 +487,5 @@ export function computeLine(r: RunView, lastSecs: Record<string, number>, names?
   else if (device.kind === 'cpu') where = `this computer's CPU`;
   else if (device.kind === 'gpu') where = `this computer's GPU`;
   else where = remoteWhere(raw ?? device.name);
-  return `${COMPUTE_NAMES[lead.name] ?? capitalize(plainStage(lead.name).replace(/^the /, ''))} runs on ${where}${pieceText(lead)}.`;
+  return `${stepName(lead.name)} runs on ${where}${pieceText(lead)}.`;
 }

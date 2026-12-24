@@ -269,6 +269,7 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const small = await page.locator('.board button:visible').evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 40 && !b.classList.contains('link')).map((b) => b.textContent));
   expect(small).toEqual([]);
+  expect((await page.getByLabel('Title of the video').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   s.refuse = 'This part is not in the storyboard any more.';
   await page.getByRole('button', { name: 'Remove', exact: true }).tap();
   const line = page.locator('.last').getByText(s.refuse);

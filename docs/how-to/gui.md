@@ -29,7 +29,8 @@ Press **New project** (or `N`):
 2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
    appear as they arrive; a file still being copied shows as *copying*.
 3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
-4. **Start run**, then watch the preview and review the choices that affect your video.
+4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
+   goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
 
 In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.
@@ -107,7 +108,10 @@ the browser on the other machine can scrub without copying the take.
 ## Use it on a phone or tablet
 
 Open the same private LAN or tailnet URL. On **Run**, open **Agent** to talk about the edit below the timeline.
-On **Review**, the timeline accepts finger scrubbing, horizontal swipes and a two-finger pinch. Buttons and editing grips are at least 44 px.
+On **Review**, the video and the first decision are on screen together. **Picture tools** opens arranging, cropping, notes
+on the picture, comparing and zoom; its label says so while one of them is on. The timeline accepts finger scrubbing,
+horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips
+are at least 44 px.
 
 Use the browser's **Add to Home Screen** action for a standalone window. Rushes supplies a web app manifest and safe
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:

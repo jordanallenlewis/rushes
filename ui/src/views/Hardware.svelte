@@ -4,12 +4,13 @@
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
-  import { clock, computerGroups, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
+  import { clock, computerGroups, copySize, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, NewSharingPair, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import Readiness from '../components/Readiness.svelte';
+  import { stepName } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
@@ -176,6 +177,15 @@
     sharingBusy = true;
     try { sharing = await app.client.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
   }
+  /** Remove the copies of footage paired devices sent here; what was freed and what was kept is said in the row. */
+  let cleared = $state('');
+  async function clearCopies() {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { const { cleared: done, ...now } = await app.client.clearCopies(); sharing = now; cleared = done.said; }
+    catch (e) { app.error(e, 'Could not clear the copies'); }
+    finally { sharingBusy = false; }
+  }
   /** Remove a device paired with this one: its runs here stop, and neither can use the other. */
   async function removePair(p: SharingPair) {
     try {
@@ -295,6 +305,17 @@
   </div>
 {/snippet}
 
+{#snippet copiesRow(c: NonNullable<Sharing['copies']>)}
+  <div class="srow" data-testid="sharing-copies">
+    <span class="what">Copies of footage</span>
+    <div class="says">{c.files ? copySize(c.bytes) : 'None now'}{#if c.files && c.limit !== null}{' '}<span class="dim">of at most {copySize(c.limit)}</span>{/if}<small id="hw-copies-about">{c.about}</small>
+      <span role="status" aria-live="polite" class="cleared">{cleared}</span></div>
+    {#if (c.files || cleared) && app.caps.open_folder}
+      <button class="btn" aria-describedby="hw-copies-about" aria-disabled={sharingBusy} onclick={clearCopies}>Clear copies</button>
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet details()}
   <div class="insp" data-testid="device-details">
     {#if current}
@@ -386,7 +407,7 @@
           {#if jobs.length}
             <ol class="jobs">
               {#each jobs as j, i (i)}
-                <li><span class="what">{j.what}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
+                <li><span class="what">{stepName(j.what)}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
               {/each}
             </ol>
           {:else}<p class="note">No recent jobs recorded for this device.</p>{/if}
@@ -538,6 +559,7 @@
                   <div class="srow"><span class="what"></span><div class="says"><progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div></div>
                 {:else if request?.message}<div class="srow"><span class="what"></span><div class="says">{request.message}</div></div>{/if}
               {/if}
+              {#if sharing.copies}{@render copiesRow(sharing.copies)}{/if}
             </div>
           {:else if firewall?.permission && firewall.state === null}
             <div class="srows">
@@ -546,7 +568,10 @@
                 <div class="says">Kept for the next time<small>Nothing here listens while this is off. Windows asks you to confirm the removal.</small></div>
                 <button class="btn" disabled={sharingBusy} onclick={() => share(false, true)}>Remove the permission</button>
               </div>
+              {#if sharing.copies?.files || (sharing.copies && cleared)}{@render copiesRow(sharing.copies)}{/if}
             </div>
+          {:else if sharing.copies?.files || (sharing.copies && cleared)}
+            <div class="srows">{@render copiesRow(sharing.copies)}</div>
           {/if}
           {#if sharing.pairs?.length}
             <div class="cols pcols" aria-hidden="true"><span>May use this device</span><span>Added</span><span>Last used</span></div>
@@ -594,7 +619,7 @@
   .computer form { width: 100%; }
   .computer input { flex: 1 1 12rem; min-width: 0; }
   .said { overflow-wrap: anywhere; }
-  .drow { position: relative; height: 56px; border-radius: var(--r-sm); }
+  .drow { position: relative; min-height: 56px; border-radius: var(--r-sm); }
   .drow + .drow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }
   .drow:hover, .drow.on { background: var(--c-hover); }
   .drow:hover::before, .drow.on::before, .drow:hover + .drow::before, .drow.on + .drow::before { border-color: transparent; }
@@ -603,19 +628,21 @@
   .pick::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-sm); }
   .pick:focus-visible { outline: none; }
   .pick:focus-visible::after { outline: 2px solid var(--c-accent); outline-offset: -2px; }
-  .name { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-  .kind { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .name { font-weight: 550; overflow-wrap: anywhere; }
+  .kind { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .meter { display: grid; gap: var(--s-2); min-width: 0; }
-  .meter .num, .temp { overflow: hidden; height: var(--lh-sm); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
+  .meter .num, .temp { min-height: var(--lh-sm); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .meter .none, .temp { color: var(--c-muted); }
   .bar { height: 2px; border-radius: 0; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-muted); transition: width var(--m-fast) linear; }
   .state { display: grid; min-width: 0; }
-  .state .now, .state .warn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .state .now, .state .warn { overflow-wrap: anywhere; }
   .now { color: var(--c-muted); }
   .now.busy, .facts .busy { color: var(--c-text); }
   .now.danger, .facts .danger { color: var(--c-danger); }
   .state .warn { position: relative; z-index: 1; color: var(--c-warning); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  /* on a lit row the amber alone is under 4.5 : 1 in the light theme */
+  .drow:hover .warn, .drow.on .warn { color: light-dark(color-mix(in srgb, var(--c-warning) 85%, var(--c-text)), var(--c-warning)); }
   .switch { position: relative; z-index: 1; }
   .noswitch { width: 28px; }
   .said { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-top: var(--s-4); padding: 0 var(--s-5); color: var(--c-success); }
@@ -641,6 +668,7 @@
   .srow small { display: block; color: var(--c-muted); }
   .srow > .btn, .srow > .switch, .srow > .acts { grid-column: 5 / -1; grid-row: 1; justify-self: end; }
   .srow:has(> .btn, > .acts) .says { grid-column: 2 / 5; }
+  .srow .cleared:not(:empty) { display: block; margin-top: var(--s-2); }
   .srow .code { font-size: var(--fs-lg); line-height: var(--lh-lg); }
   .srow progress { display: block; width: 100%; }
   .pcols { margin-top: var(--s-5); }
@@ -678,10 +706,11 @@
   .more[open] summary::after { content: '▴'; }
   .more summary:hover { color: var(--c-text); }
   .opt { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); min-height: var(--h-md); }
-  .jobs { list-style: none; margin: 0; padding: 0; }
+  .jobs { container-type: inline-size; list-style: none; margin: 0; padding: 0; }
   .jobs li { display: grid; grid-template-columns: 1fr auto; column-gap: var(--s-4); align-items: baseline; min-height: var(--h-touch); padding: var(--s-2) 0; }
   .jobs li + li { border-top: 1px solid var(--c-line); }
   .jobs .where { grid-area: 2 / 1; overflow: hidden; font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  @container (max-width: 16em) { .jobs .where { overflow-wrap: anywhere; white-space: normal; } }
   .jobs .num { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: var(--fs-sm); }
 
   /* a narrow window: the inspector goes under the rows, and a row keeps its name, its state and its switch */
@@ -715,7 +744,7 @@
     .srow > .btn { min-height: var(--h-touch); }
   }
   @media (pointer: coarse) {
-    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; height: 64px; }
+    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; min-height: 64px; }
     .cols, .meter, .temp { display: none; }
     .noswitch { width: 44px; }
     .opt { min-height: var(--h-touch); }

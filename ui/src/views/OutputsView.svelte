@@ -13,7 +13,7 @@
   import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
-  import { popIn, popOut } from '../lib/motion';
+  import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
@@ -83,6 +83,13 @@
     if (id !== current?.id) sub = 0;
     pick = id;
     if (focus) void tick().then(() => document.querySelector<HTMLElement>('.olist [aria-current="true"]')?.focus());
+  }
+  /** In a narrow window the files are under what they show: a press brings that back into view. */
+  async function show(id: string) {
+    select(id);
+    if (!matchMedia('(max-width: 1099px)').matches) return;
+    await tick();
+    document.querySelector('.outputs > .pane')?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   function listKey(e: KeyboardEvent) {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
@@ -289,7 +296,7 @@
             <ul>
               {#each rows as it (it.id)}
                 <li>
-                  <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => select(it.id)} data-output={it.id}>
+                  <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
                     <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
                     <span class="size num">{itemSize(it)}</span>
@@ -387,7 +394,7 @@
             {#if body}<div class="field"><span class="label">Description</span><p class="pre">{body}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={() => copy(body, 'the description')}><Icon name="copy" size={12} />Copy</button></div>{/if}
             {#if meta?.tags?.length}<div class="field"><span class="label">Tags</span><p class="tags">{#each meta.tags as tag (tag)}<span class="chip">{tag}</span>{/each}</p><button class="btn sm ghost copy" aria-label="Copy the tags" onclick={() => copy(meta.tags.join(', '), 'the tags')}><Icon name="copy" size={12} />Copy</button></div>{/if}
           {:else}
-            <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the package stage.'}</p>
+            <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}
           {@render formats(current)}
         </div>
@@ -436,17 +443,19 @@
   .sp { flex: 1; }
 
   /* the list: 44 px rows with a picture and a size */
-  .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); }
+  .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); container-type: inline-size; }
   .scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--s-4); }
   .olist .label { margin: var(--s-5) var(--s-4) var(--s-2); }
   .olist .label:first-child { margin-top: var(--s-2); }
   ul { list-style: none; margin: 0; padding: 0; }
-  .orow { display: flex; align-items: center; gap: var(--s-4); width: 100%; height: var(--h-touch); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
+  .orow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-touch); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .orow:hover { background: var(--c-hover); }
   .orow[aria-current='true'] { background: var(--c-accent-soft); }
   .pic { flex: none; display: grid; place-items: center; width: 48px; height: 28px; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-faint); }
   .pic img { width: 100%; height: 100%; object-fit: cover; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* large text (the row is less than 16 letters wide): the name wraps and the row grows, nothing is cut */
+  @container (max-width: 16em) { .name { overflow-wrap: anywhere; white-space: normal; } }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
   .live { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); }
   .live i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); animation: pulse 1.2s var(--ease) infinite; }
@@ -536,6 +545,7 @@
   @media (pointer: coarse) {
     .copy { opacity: 1; }
     .orow { margin-bottom: var(--s-4); }
+    .checks summary { min-height: var(--h-touch); }
     .head { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); }
     .head :global(.pm) { margin-right: var(--s-4); }
     .formats .seg { flex-wrap: wrap; }
@@ -544,10 +554,15 @@
   }
   @media (max-width: 1099px) {
     .outputs { display: flex; flex-direction: column; }
-    .olist { flex: none; max-height: 280px; border-right: 0; border-bottom: 1px solid var(--c-line); }
+    /* what is selected comes first, then the files; Tab follows the eye where the browser can */
+    .outputs { reading-flow: flex-visual; }
+    .olist { order: 1; flex: none; border-top: 1px solid var(--c-line); border-right: 0; }
+    .scroll { flex: none; overflow: visible; }
+    .checks { max-height: none; }
     .pane { flex: none; }
     .stage { min-height: 240px; }
-    .stage:has(video) { aspect-ratio: 16 / 9; min-height: 0; }
+    /* never so tall that the first files are below the screen */
+    .stage:has(video) { width: 100%; aspect-ratio: 16 / 9; min-height: 0; max-height: 52dvh; }
     .stage.scrolls { overflow: visible; padding: var(--s-6); }
   }
   @media (max-width: 600px) {

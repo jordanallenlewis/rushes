@@ -62,9 +62,9 @@ test('where-steps-run lists heavy work, lets the heavy steps choose a device and
   await page.getByRole('button', { name: 'Where steps run' }).click();
   const dialog = page.getByRole('dialog', { name: 'Where steps run' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('Speech-to-text')).toBeVisible();
+  await expect(dialog.getByText('Transcript', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Render', { exact: true })).toBeVisible();
-  const speech = dialog.getByRole('combobox', { name: 'Device for Speech-to-text' });
+  const speech = dialog.getByRole('combobox', { name: 'Device for Transcript' });
   await expect(speech).toBeEnabled();
   await speech.selectOption('cpu');
   await expect(speech).toHaveValue('cpu');
