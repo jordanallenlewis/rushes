@@ -181,9 +181,9 @@ def test_post_needs_json_content_type(root):
 
 
 def test_lan_bind_hosts(root):
-    c = make_client(root, host="192.168.1.20", client=("192.168.1.30", 5000))
+    c = make_client(root, host="169.254.1.20", client=("169.254.1.30", 5000))
     assert c.get("/api/takes", headers=AUTH).status_code == 200
-    assert c.get("/api/takes", headers={**AUTH, "Origin": f"http://192.168.1.20:{PORT}"}).status_code == 200
+    assert c.get("/api/takes", headers={**AUTH, "Origin": f"http://169.254.1.20:{PORT}"}).status_code == 200
     assert c.get("/api/takes", headers={**AUTH, "Host": f"127.0.0.1:{PORT}"}).status_code == 421
     assert c.get("/api/takes", headers={**AUTH, "Origin": f"http://127.0.0.1:{PORT}"}).status_code == 403
 
@@ -501,7 +501,7 @@ def test_contract_serve_section(root, capsys):
     assert caps["feedback"] is True and caps["outputs"] is True and caps["frame_history"] is True and "draft" in caps
     paths = {(e["method"], e["path"]) for e in sv["endpoints"]}
     assert ("GET", "/api/takes/{take}/status") in paths and ("WS", "/api/events/{take}") in paths
-    c = make_client(root, client=("192.168.1.30", 5000), host="192.168.1.20")
+    c = make_client(root, client=("169.254.1.30", 5000), host="169.254.1.20")
     assert c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["open_folder"] is False
     c = make_client(root)
     assert c.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["open_folder"] is True
@@ -608,7 +608,7 @@ def test_open_folder(root, monkeypatch):
     assert r.status_code == 200 and opened[-1] == (root / "take1").resolve()
     assert c.post("/api/takes/take1/open", json={"what": "/etc"}, headers=AUTH).status_code == 400
     assert c.post("/api/takes/..%2F..%2Fetc/open", json={"what": "take"}, headers=AUTH).status_code == 404
-    lan = make_client(root, host="192.168.1.20", client=("192.168.1.30", 5000))
+    lan = make_client(root, host="169.254.1.20", client=("169.254.1.30", 5000))
     r = lan.post("/api/takes/take1/open", json={"what": "out"}, headers=AUTH)
     assert r.status_code == 403 and str(run) not in r.text and r.json()["error"]["file"] is None  # nothing disclosed
     r = lan.post("/api/takes/no-such-take/open", json={"what": "out"}, headers=AUTH)

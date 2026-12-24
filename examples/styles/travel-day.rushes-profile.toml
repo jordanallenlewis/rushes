@@ -1,0 +1,52 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "A day somewhere else: warm light, lower-case captions, long looks between sentences, the sound of the place under warm keys"
+extends = "builtin:vlog"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "9edce3ab417649e0d611f20789d66f7d662f0742c3e865c9cd60daf71973c5ac"
+
+[brand_values]
+accent_color = "#FF8F70"
+
+[captions]
+case = "lower"
+max_chars = 24
+position = 0.86
+size = 0.066
+
+[cut]
+key_pause = 1.9
+max_pause = 1.6
+min_piece = 1.5
+post_roll = 0.8
+
+[picture]
+eq = "contrast=1.05:saturation=1.2:gamma_r=1.05:gamma_b=0.94"
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[sound]
+ambience = "roomtone"
+music_gap_db = 10.0
+music_mood = "warm"
+music_under_db = 20.0
+sfx = "off"
+
+[thumbnails]
+poster.look = "outline"
+poster.position = "top"
+style = "poster"
+
+[transitions]
+broll_in = { style = "slide", duration_s = 0.4 }
+broll_out = { style = "dissolve", duration_s = 0.5 }

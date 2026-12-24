@@ -20,7 +20,7 @@ const FIRST_LOOK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Why this copy cannot update itself, or `None` when it can.
-fn cannot(app: &AppHandle) -> Option<&'static str> {
+pub(crate) fn cannot(app: &AppHandle) -> Option<&'static str> {
     let key = app
         .config()
         .plugins

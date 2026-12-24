@@ -1,0 +1,49 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "Upright and quick, for one idea in under a minute: capitals that pop, almost no pauses, energetic camera, a driving track"
+extends = "builtin:short-vertical"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "bc4b347730d0f11f983e4950c44553a791fe45fe53fcadc02b8d4d902d3d6338"
+
+[brand_values]
+accent_color = "#FFE500"
+
+[captions]
+animate = "pop"
+case = "upper"
+max_chars = 13
+outline = 0.09
+position = 0.68
+size = 0.052
+
+[cut]
+key_pause = 0.6
+min_piece = 1.0
+post_roll = 0.3
+pre_roll = 0.15
+
+[picture]
+eq = "contrast=1.1:saturation=1.16"
+
+[screen]
+reframe = "off"
+
+[sound]
+ambience = "none"
+music_mood = "upbeat"
+music_under_db = 20.0
+sfx = "energetic"
+sfx_density = "lively"
+sfx_on = ["moves"]
+
+[thumbnails]
+band.position = "top"
+height = 1920
+style = "band"
+width = 1080

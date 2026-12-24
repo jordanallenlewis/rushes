@@ -111,11 +111,11 @@ test.describe('the hardware step', () => {
       const sheet = await open(page);
       for (const device of await sheet.locator('.device .name').all()) await expect(device).toBeInViewport({ ratio: 1 });
       await expect(sheet.getByRole('button', { name: 'Continue' })).toBeInViewport({ ratio: 1 });
-      await expect(sheet.getByRole('button', { name: 'Add worker' })).toBeHidden();
+      await expect(sheet.getByRole('button', { name: 'Add device' })).toBeHidden();
       await expect(sheet.getByText('Example tool')).toBeHidden();
       await expect(sheet.getByRole('alert')).toHaveCount(0);
       await sheet.getByText('Use another computer too').click();
-      await expect(sheet.getByRole('button', { name: 'Add worker' })).toBeVisible();
+      await expect(sheet.getByRole('button', { name: 'Add device' })).toBeVisible();
       await sheet.getByText('Tools on this computer').click();
       await expect(sheet.getByText('Example tool · 120 MB · MIT')).toBeVisible();
       await expect(sheet.getByRole('button', { name: 'Install first-choice tools' })).toBeVisible();

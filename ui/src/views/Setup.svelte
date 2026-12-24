@@ -31,8 +31,8 @@
     try {
       hw = await app.client.chooseHardware({ worker: true });
       choice.worker = true;
-      paired += ' Runs stop if no chosen worker answers.';
-    } catch (e) { app.error(e, 'Paired, but could not save the worker choice'); }
+      paired += ' Runs stop if no chosen device answers.';
+    } catch (e) { app.error(e, 'Paired, but could not save the choice'); }
     finally { busy = false; }
   }
 
@@ -186,7 +186,7 @@
         {#if app.caps.workers}
           <details class="fold">
             <summary>Use another computer too</summary>
-            <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
+            <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add device</button> Find devices on this network or type an address.</p>
           </details>
         {/if}
         <details class="fold">

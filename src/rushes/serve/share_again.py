@@ -1,4 +1,4 @@
-"""Share this computer, as the owner left it: ``sharing.json`` beside the pairs (`rushes.worker.share_folder`).
+"""Others may use this device, as the owner left it: ``sharing.json`` beside the pairs (`rushes.worker.share_folder`).
 
 The switch is written only when the owner uses it. At the next start of the studio or the desktop app sharing comes back
 through the same `rushes.worker.Sharing.start` as the switch: private addresses only, no pairing code, and every request
@@ -75,6 +75,11 @@ def forget(folder: Path) -> None:
     kept = read(folder)
     if kept.on:
         _write(folder, Kept(False, kept.networks))
+
+
+def declined(folder: Path) -> bool:
+    """The owner switched sharing off: the pairing dialog does not suggest it again."""
+    return _file(folder).exists() and not read(folder).on
 
 
 def why_not(folder: Path, host: str | None) -> tuple[bool, str | None]:

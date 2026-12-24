@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -499,3 +500,52 @@ def test_an_edit_that_opens_and_closes_on_words_still_fades(pack):
     kinds = [f["kind"] for f in info["fades"]]
     assert kinds[0] == "in" and kinds[-1] == "out"
     assert info["fades"][0]["t1"] == 0.2 and abs(bed[0]).max() < 1e-3
+
+
+def _bed(name, bpm, mood):
+    return ss.Asset(name, Path(name), "music", "pack", {"bpm": bpm, "mood": mood, "licence": "CC0-1.0"})
+
+
+@pytest.mark.parametrize("mood", ss.MOODS)
+def test_a_mood_a_person_asks_for_is_the_mood_that_plays(pack, mood):
+    """The main section's slow tempo range belongs to "auto": with it, a warm track beat the upbeat one for "upbeat"."""
+    from rushes.audio import library
+
+    cat = ss.catalogue(pack, None)
+    lo, hi = next((lo, hi) for m, lo, hi in library.MOOD_BANDS if m == mood)
+    beside = [_bed(f"near-{m}", b, m) for m, b in (("warm", 90), ("calm", 70), ("focus", 62), ("upbeat", 103)) if m != mood]
+    for tracks in (cat, [*beside, _bed("wanted", (max(lo, 50) + min(hi, 130)) / 2, mood)]):
+        moods = {a.id: a.mood for a in tracks}
+        for secs in (ss.sections(50.0, _words(50)), ss.sections(120.0, _words(120))):
+            picks = ss.choose(tracks, secs, mood=mood, words=_words(120))
+            assert {moods[p["chosen"]] for p in picks} == {mood}
+            assert not [p["reason"] for p in picks if "999" in p["reason"] or " 0-" in p["reason"]]
+            assert tracks is cat or all("inside" in p["reason"] for p in picks)  # the pack's warm track is 1 bpm under
+
+
+def test_auto_music_is_chosen_as_before(pack):
+    cat = ss.catalogue(pack, None)
+    picks = ss.choose(cat, ss.sections(120.0, _words(120)))
+    assert [(p["chosen"], p["mood"]) for p in picks] == [("upbeat-pulse", "upbeat"), ("calm-pad", "calm"), ("calm-pad", "warm")]
+    assert "inside the 60-95 range" in picks[1]["reason"]
+
+
+def test_only_a_chosen_mood_makes_the_stages_run_again():
+    from rushes.audio import soundrun
+
+    for same in ({"sound.music": "auto", "sound.music_mood": "auto"}, {"sound.music": "warm-keys", "sound.music_mood": "upbeat"}):
+        assert soundrun.mood_key(same) == same
+    one, two = (soundrun.mood_key({"sound.music": "auto", "sound.music_mood": m})["sound.music_mood"] for m in ("calm", "warm"))
+    assert one != "calm" and one != two
+
+
+def test_both_stages_that_choose_music_use_that_key(tmp_path):
+    from rushes.pipeline import REGISTRY, Ctx, load_stages
+    from rushes.profiles import load
+
+    load_stages()
+    prof = load("vlog", overrides=["sound.music=auto", "sound.music_mood=upbeat", "cut.engine=highlights", "cut.on_beat=always"])
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "x", profile=prof)
+    for name in ("cut", "audio"):
+        values = REGISTRY[name].key_values(ctx, prof.subset(REGISTRY[name].reads))
+        assert values["sound.music_mood"] != "upbeat", name

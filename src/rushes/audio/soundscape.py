@@ -342,6 +342,17 @@ def _pace(words: Words | None, t0: float, t1: float) -> int | None:
     return round(n / ((t1 - t0) / 60.0)) if n and t1 > t0 else None
 
 
+def mood_tempo(mood: str) -> tuple[float, float]:
+    """The tempo range of a mood (``library.MOOD_BANDS``)."""
+    from .library import MOOD_BANDS  # noqa: PLC0415 - library imports this module
+
+    return next(((lo, hi) for name, lo, hi in MOOD_BANDS if name == mood), (0.0, 999.0))
+
+
+def _range(lo: float, hi: float) -> str:
+    return f"range from {lo:g} up" if hi >= 999 else f"range up to {hi:g}" if lo <= 0 else f"{lo:g}-{hi:g} range"
+
+
 def _why(a: Asset, want: str, tempo: tuple[float, float], mood: str, pace: int | None) -> list[str]:
     """Why a track fits a section, from what the choice weighed: its mood against the one wanted (and where that came
     from), its tempo against the section's range, and the take's speech pace under it. No word said twice."""
@@ -351,7 +362,7 @@ def _why(a: Asset, want: str, tempo: tuple[float, float], mood: str, pace: int |
         bits = [f"{track}, tempo unknown"]
     else:
         fit = "inside" if lo <= a.bpm <= hi else "outside"
-        bits = [f"{track} at {a.bpm:g} bpm, {fit} the {lo:g}-{hi:g} range"]
+        bits = [f"{track} at {a.bpm:g} bpm, {fit} the {_range(lo, hi)}"]
     if pace:
         bits.append(f"under speech at {pace} words a minute")
     if mood != "auto":
@@ -395,7 +406,9 @@ def choose(
     for i in order:
         s = secs[i]
         want, tempo = SECTION_WANT[s["name"]]
-        m = want if mood == "auto" else mood
+        m = want
+        if mood != "auto":  # what a person asks for: the tempo range is that mood's too, not the section's
+            m, tempo = mood, mood_tempo(mood)
         if mood == "auto" and s["name"] == "body":
             m = "calm"
         cands = []
@@ -571,17 +584,18 @@ def music_bed(
     pad: float = SPEECH_PAD,
     start_s: float = 0.0,
     head_s: float | None = None,
+    ref: float | None = None,
 ) -> tuple[np.ndarray, dict]:
     """The stereo bed ``(n, 2)``: each section's track looped, levelled to ``gap_db`` under the voice's integrated
     loudness, equal-power crossfades inside the word gaps at section changes (consecutive sections with one track
     play on), head fade ending at the first word, tail fade after the last; ducked ``under_db - gap_db`` while the
     voice speaks (``duck_env``; ``hold`` is the real pause between words: ``act`` was widened by ``pad`` each side). With ``beat_align`` the incoming track starts on the phase that puts one of its beats
     on the crossfade centre. ``start_s``: where in its track the first music starts; ``head_s``: the length of the head
-    fade (None: up to the first word)."""
+    fade (None: up to the first word). ``ref``: the loudness to sit under instead of the voice's (an edit without speech)."""
     n = len(voice)
     runtime = n / sr
     bed = np.zeros((n, 2), np.float32)
-    iv = integrated_loudness(voice, sr)
+    iv = integrated_loudness(voice, sr) if ref is None else ref
     want = iv - gap_db
     # runs of sections that share a track
     runs: list[dict] = []

@@ -167,5 +167,7 @@ It also writes `<name>.tokens.json` with the palette roles, every font with its 
 A name that already has any of these files is refused before anything is written. `--force` replaces them, after
 keeping each one as `<file>.bak-<UTC time>`.
 
+Want a finished look first? [Starter styles](styles/README.md) are ten ready files in `examples/styles`.
+
 See [examples/profiles/](../examples/profiles/) for a complete example and [profile-reference.md](profile-reference.md)
 for every key.

@@ -1,0 +1,46 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "Two people in conversation: nobody is cropped out, pauses stay human, modest captions, no music"
+extends = "builtin:podcast-2cam"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "83fe34aa1dbea2f323db9c600a702715bba88d40b75aed19455f9017715233f1"
+
+[brand_values]
+accent_color = "#FF9FB8"
+text_color = "#FFF6E8"
+
+[captions]
+max_chars = 16
+size = 0.07
+
+[cut]
+cold_open = "auto"
+cold_open_max_s = 10.0
+key_pause = 1.7
+max_pause = 1.4
+min_piece = 2.0
+
+[moves]
+style = "off"
+
+[picture]
+eq = "contrast=1.02:saturation=0.94:gamma_r=1.03:gamma_b=0.96"
+
+[screen]
+reframe = "off"
+
+[shorts]
+fit = "blur"
+
+[sound]
+ambience = "roomtone"
+
+[thumbnails]
+band.position = "top"
+style = "band"

@@ -213,7 +213,7 @@ def test_a_chosen_worker_that_is_gone_stops_the_run_before_any_work(ctx_factory,
     ctx = _matte_ctx(ctx_factory, **chosen)
     assert run(ctx, only=["matte"]) is False and ran == []
     rec = load_state(ctx)["stages"]["matte"]
-    assert rec["phase"] == "preflight" and "the worker you chose, http://worker.invalid, does not answer" in rec["error"]
+    assert rec["phase"] == "preflight" and "the device you chose, http://worker.invalid, does not answer" in rec["error"]
     assert "Only the CPU is left" in rec["error"] and "rushes setup" in rec["fix"]
 
 
@@ -245,7 +245,7 @@ def test_fallback_goes_on_with_a_warning(ctx_factory, monkeypatch, matte):
     chosen = {"hardware.remote": "on", "hardware.missing": "fallback", "hardware.remote_cold_start_s": 0}
     plan = preflight_plan(_matte_ctx(ctx_factory, **chosen), {"matte": _matte_stage()}, ["matte"])["matte"]
     assert plan["backend"] == "cpu"
-    assert any(s.startswith("WARNING: the worker you chose") and "far slower" in s for s in said)
+    assert any(s.startswith("WARNING: the device you chose") and "far slower" in s for s in said)
 
 
 def test_a_chosen_worker_is_used_when_this_computers_gpu_is_not(ctx_factory, monkeypatch, matte):
