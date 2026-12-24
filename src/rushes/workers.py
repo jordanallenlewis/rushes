@@ -316,7 +316,7 @@ def join(url: str, pin: str, said: dict[str, Any], files: mesh.Files) -> dict[st
     except BaseException as e:
         files.forget(link=link, tell=True)
         if isinstance(e, (mesh.PairedBefore, lan.PairingRefused)):
-            raise PairError("the two are paired already") from e
+            raise PairError("the two are paired already, or the introduction ended") from e
         raise
     if answer.get("reached") is False:
         with contextlib.suppress(OSError):

@@ -8,6 +8,8 @@ token of their pair, and only when both owners said so. Such a call and its answ
   members the word came (``by``). Joining (a code typed by a person, and the word that it is their own) and removing add
   one to the counter. The higher one wins; at the same number removed wins. A member whose record says removed loses its
   link here, and no introduction brings it back.
+  A word that came through a device that was removed has no standing against that: whatever a hostile device made the
+  others believe before, its own removal and that of the devices it brought in count (`_counts`).
 - **Links**: which members the sender is linked with. A device that sees two of its members without a link introduces
   them.
 - **Introductions**: the certificate and the address of the other device, for both of them. One calls the other with
@@ -26,6 +28,8 @@ Invariants:
 - An introduction pairs only the two devices whose keys it names, and replaces no pair. Test: tests/test_members.py::test_the_one_that_introduces_can_be_neither_of_the_two
 - What a member sends is bounded and checked before it is kept. Test: tests/test_members.py::test_made_up_messages_change_nothing
 - No member keeps a removal from the others. Test: tests/test_members.py::test_made_up_records_do_not_stop_a_removal
+- What a device said about itself and its helpers does not outlast its removal. Test: tests/test_members.py::test_a_pumped_counter_does_not_outlast_a_removal
+- A device cannot hide who brought it in. Test: tests/test_members.py::test_a_device_shown_to_one_member_only_goes_with_the_one_that_brought_it
 """
 
 from __future__ import annotations
@@ -115,6 +119,27 @@ def _record(r: Any) -> dict[str, Any] | None:
     return dict(r)
 
 
+def _counts(new: dict[str, Any], old: dict[str, Any], gone: set[str]) -> tuple[bool, int]:
+    """Whether the word ``new`` about a device takes the place of ``old``, and the counter to go on from. The higher counter
+    wins, at the same one removed. A member can make a counter anything, so it says nothing in a word that came through one
+    of the devices ``gone`` (the start of the hashes of those that were removed):
+
+    - Joined by such a word: a removal always ends it, and it never ends a removal.
+    - Removed by such a word: a person who paired the two again after that is right."""
+    lost_new, lost_old = bool(gone & set(new["by"])), bool(gone & set(old["by"]))
+    if new["removed"] and not old["removed"]:
+        if lost_old:
+            return True, 0
+        if lost_new and old["at"] > new["at"]:
+            return False, 0
+    elif not new["removed"] and lost_new:
+        return False, 0
+    elif not new["removed"] and old["removed"] and lost_old and new["at"] > old["at"]:
+        return True, 0
+    n = min(new["n"], old["n"] + STEP)
+    return (n, new["removed"]) > (old["n"], old["removed"]), old["n"]
+
+
 def check_message(doc: Any, sender: str) -> dict[str, Any] | None:
     """What the member with the certificate ``sender`` said, in its one form, or None. More than the most, or one bad
     entry: None."""
@@ -145,11 +170,12 @@ class Members:
 
     def _clean(self, doc: Any) -> dict[str, Any]:
         d = doc if isinstance(doc, dict) else {}
-        kinds = {"records": dict, "tickets": list, "mail": list, "seen": dict, "tried": dict}
+        kinds = {"records": dict, "tickets": list, "mail": list, "seen": dict, "tried": dict, "along": dict}
         d = {k: d[k] if isinstance(d.get(k), kind) else kind() for k, kind in kinds.items()}
         now = time.time()
         d["tickets"] = [t for t in d["tickets"] if t["until"] > now]
         d["mail"] = [t for t in d["mail"] if t["until"] > now]
+        d["along"] = {p: at for p, at in d["along"].items() if now - at < KEEP_RECORD_S}
         old = {p for p, r in d["records"].items() if now - r["at"] > KEEP_RECORD_S}
         if old and (old := old - self._linked() - {self.files.pin()}):
             d["records"] = {p: r for p, r in d["records"].items() if p not in old}
@@ -181,6 +207,7 @@ class Members:
             order = sorted(d["records"], key=lambda p: (p in linked, not d["records"][p]["by"], d["records"][p]["at"]))
             for p in order[: len(order) - spare]:
                 del d["records"][p]
+        d["along"].pop(pin[:SHORT], None)
         d["records"][pin] = {"n": min(old["n"] + 1, MOST_N), "removed": removed, "at": int(time.time()), "by": []}
         d["tried"] = {k: v for k, v in d["tried"].items() if pin not in k}
         if removed:
@@ -196,10 +223,23 @@ class Members:
             if d["records"].get(me, {}).get("removed"):
                 self._decide(d, me, False)
 
-    def removed(self, *pins: str) -> None:
+    def removed(self, *pins: str, also: bool = False) -> None:
+        """This owner removes the devices ``pins``. ``also``: and what joined through them, also a device this one only hears
+        of later, from a member that did not know of the removal yet (`take`)."""
         with self.change() as d:
             for pin in pins:
                 self._decide(d, pin, True)
+                if also:
+                    d["along"][pin[:SHORT]] = int(time.time())
+            d["along"] = dict(sorted(d["along"].items(), key=lambda a: -a[1])[:MOST_RECORDS])
+
+    def introduced(self, pin: str, via: str) -> None:
+        """The two are linked now: the device ``pin`` joined through the member ``via``. The others hear that from here."""
+        with self.change() as d:
+            d["tickets"] = [t for t in d["tickets"] if t["pin"] != pin]
+            r = d["records"].setdefault(pin, {"n": 1, "removed": False, "at": int(time.time()), "by": [via[:SHORT]]})
+            if not r["removed"] and r["by"]:
+                r["by"] = list(dict.fromkeys([*r["by"], via[:SHORT]]))[:MOST_BY]
 
     # ---- the members now
     def own(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -216,14 +256,18 @@ class Members:
         return bool(self.read()["records"].get(pin, {}).get("removed"))
 
     def brought(self, pin: str) -> list[str]:
-        """The members that joined through the member ``pin``, as far as this device knows: it introduced them here, or the
-        word that they joined came through it. Not those a person here called their own."""
-        records, found = self.read()["records"], []
-        for w, g in self.own():
-            by = records.get(w["pin"], {}).get("by", [])
-            if w["pin"] != pin and g.get("via") and (g.get("via_pin") == pin or pin[:SHORT] in by):
-                found.append(w["pin"])
-        return found
+        """The members that joined through the member ``pin``, as far as this device knows: it introduced them here, the word
+        that they joined came through it, or one that joined through it did so. Not those a person here called their own."""
+        rows = {w["pin"]: g for w, g in self.own()}
+        by = {p: set(r["by"]) for p, r in self.read()["records"].items()}
+        for p, g in rows.items():
+            by.setdefault(p, set()).add(str(g.get("via_pin") or "")[:SHORT])
+        through, more = set[str](), {pin}
+        while more:
+            through |= more
+            starts = {p[:SHORT] for p in more}
+            more = {p for p, b in by.items() if p not in through and b & starts and (p not in rows or rows[p].get("via"))}
+        return [p for p, g in rows.items() if p in through and p != pin and g.get("via")]
 
     def brought_names(self) -> dict[str, list[str]]:
         """For each member through which others joined (its pair's id): the names of those (`brought`)."""
@@ -264,22 +308,44 @@ class Members:
         me, now, rows = self.files.pin(), time.time(), self.files.read()
         linked = self._linked() | {me}
         address = next((where(w) for w in rows.access if w["pin"] == sender), None)
+        came = {t["pin"] for t in said["tickets"]}
         with self.change() as d:
             mine = d["records"]
             new = sum(1 for p, r in mine.items() if p not in linked and r["by"][:1] == [sender[:SHORT]])
-            for pin, r in sorted(said["records"].items(), key=lambda r: not r[1]["removed"]):
+            gone = {p[:SHORT] for p, r in (*mine.items(), *said["records"].items()) if r["removed"]}
+            unsaid = set()  # there was no room for the word about these
+            # removals first, then the devices it introduces
+            for pin, r in sorted(said["records"].items(), key=lambda r: (not r[1]["removed"], r[0] not in came)):
                 old = mine.get(pin)
-                if old is None and pin not in linked:
-                    if new >= MOST_NEW or len(mine) >= MOST_RECORDS - ROOM or now - r["at"] > KEEP_RECORD_S:
-                        continue
-                    new += 1
-                at = old or {"n": 0, "removed": False}
-                n = min(r["n"], at["n"] + STEP)
-                if (n, r["removed"]) > (at["n"], at["removed"]):
-                    by = list(dict.fromkeys([sender[:SHORT], *r["by"]]))[:MOST_BY]
-                    mine[pin] = {"n": n, "removed": r["removed"], "at": min(r["at"], int(now)), "by": by}
+                if pin == sender and not r["removed"]:  # that it is a member, the others say
+                    continue
+                by = list(dict.fromkeys([*(old["by"] if old else ()), sender[:SHORT], *r["by"]]))
+                word = {"removed": r["removed"], "at": min(r["at"], int(now)), "by": by[:MOST_BY]}
+                if old is None:
+                    if pin not in linked:
+                        full = len(mine) >= (MOST_RECORDS if pin in came else MOST_RECORDS - ROOM)
+                        many = new >= MOST_NEW and pin not in came
+                        if (full or many) and not gone & set(by):  # what removed devices left behind makes room
+                            left = (p for p, x in mine.items() if p not in linked and gone & set(x["by"]))
+                            spare = next((p for p in left if full or mine[p]["by"][0] == sender[:SHORT]), None)
+                            if spare is not None:
+                                new -= mine.pop(spare)["by"][0] == sender[:SHORT]
+                                full = many = False
+                        if full or many or now - r["at"] > KEEP_RECORD_S:
+                            unsaid.add(pin)
+                            continue
+                        new += 1
+                        if not r["removed"] and d["along"].keys() & set(by):  # it joined through one that was to go with all
+                            self._decide(d, pin, True)  # it brought in
+                            d["along"][pin[:SHORT]] = int(now)
+                            continue
+                    mine[pin] = {"n": min(r["n"], STEP), **word}
+                    continue
+                wins, n = _counts({**r, "by": [sender[:SHORT], *r["by"]]}, old, gone)
+                if wins and (r["removed"] or len(by) <= MOST_BY):  # nobody drops out of the list of whom it came through
+                    mine[pin] = {"n": min(r["n"], n + STEP), **word}
             for t in said["tickets"]:
-                if t["pin"] in linked or mine.get(t["pin"], {}).get("removed"):
+                if t["pin"] in linked or t["pin"] in unsaid or mine.get(t["pin"], {}).get("removed"):
                     continue
                 if t["url"] is not None and not near(t["url"], address):
                     continue
@@ -356,23 +422,28 @@ class Members:
         """The devices this one was introduced to and may call now."""
         return [t for t in self.read()["tickets"] if t["url"] is not None and t["after"] <= time.time()]
 
-    def join(self, t: dict[str, Any]) -> None:
-        """Call the device of the introduction ``t`` (`waiting`)."""
+    def join(self, *tickets: dict[str, Any]) -> None:
+        """Call the device of these introductions (`waiting`): one device, at each address somebody named, until it answers."""
         from . import workers  # noqa: PLC0415
 
-        said = self.expected(t["pin"])
-        if said is None:
-            self.used(t["pin"])
+        pin, urls = tickets[0]["pin"], dict.fromkeys(t["url"] for t in tickets)
+        for i, url in enumerate(urls):
+            said = self.expected(pin)
+            if said is None:
+                self.used(pin)
+                return
+            try:
+                workers.join(url, pin, said, self.files)
+            except Exception:  # off, not there yet, or it was not introduced yet
+                if i + 1 < len(urls):
+                    continue
+                with self.change() as d:
+                    for x in d["tickets"]:
+                        if x["pin"] == pin:
+                            x["after"] = time.time() + TURN_S
+                raise
+            self.introduced(pin, said["via_pin"])
             return
-        try:
-            workers.join(t["url"], t["pin"], said, self.files)
-        except Exception:  # off, not there yet, or it was not introduced yet
-            with self.change() as d:
-                for x in d["tickets"]:
-                    if x["pin"] == t["pin"]:
-                        x["after"] = time.time() + TURN_S
-            raise
-        self.used(t["pin"])
 
 
 def where(w: dict[str, Any]) -> str | None:
@@ -425,7 +496,7 @@ def end_record(files: mesh.Files, *, pair: str = "", worker: str = "", also: boo
     members = Members(files)
     pins = [w["pin"] for w, g in members.own() if (pair and g["id"] == pair) or (worker and w["id"] == worker)]
     if pins:
-        members.removed(*pins, *(p for pin in pins if also for p in members.brought(pin)))
+        members.removed(*pins, *(p for pin in pins if also for p in members.brought(pin)), also=also)
         for pin in pins:  # that pair itself ends with the caller
             members.enforce(but=pin)
 

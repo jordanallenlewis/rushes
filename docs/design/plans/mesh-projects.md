@@ -191,7 +191,7 @@ M is a member that is linked with both X and Y, which are not linked with each o
    (a self-signed certificate that was registered before, no authority) and it is done by OpenSSL, not by Rushes.
 3. Over that connection each device makes a new random token for the other one. The id of the link is a hash of both. From
    here it is the end of a pairing with a code: the called device keeps the pair only once the caller has used its token.
-4. An introduction ends when it was used, after 10 minutes, and with Y's word about M. If Y was off, M sees that the two
+4. An introduction ends when it was used, after 10 minutes, and with Y's word about M, also in the middle of step 3. If Y was off, M sees that the two
    still have no link and introduces them again.
 
 What the introducer can and cannot do:
@@ -223,10 +223,17 @@ had, so the introducer, who knew the secret, could take the place of a device an
   the device comes first among them. A record about a device this one is linked with is always taken. Of devices it never heard of,
   it keeps 64 from one member and leaves 64 of the 256 places for the word of a person here. A counter moves 64 steps at most with
   one message. A record about a device this one is not linked with ends after 180 days.
+- **A removed device's word does not outlast it.** A counter is only a claim: a hostile device can raise its own at one member
+  before it is removed at another. So a word that came through a removed device has no standing (`members._counts`): "joined" by
+  such a word ends with any removal and never ends one, and "removed" by such a word gives way to a person who paired the two
+  again after that. What a device says about itself is taken only when it leaves. What removed devices said about unknown ones
+  gives up its place when the list is full.
 - **One odd device silences nobody.** Whatever a device answers (nesting without end, nothing at all, a byte now and then), it
-  loses its own turn after 30 s at most, and the others get theirs.
-- **Who came through whom.** A record says through which members it came, and every member adds the one it got it from. So a
-  device cannot hide that it brought another one in. Removing it offers to remove those, too.
+  loses its own turn after 30 s at most. All turns of a round run at the same time, also the calls to introduced devices.
+- **Who came through whom.** A record says through which members it came, and every member adds the one it got it from.
+  Names are added and never dropped, and the member a device was introduced to writes down by whom. So a device cannot hide that
+  it brought another one in, also not behind a third one. Removing it offers to remove those, too, and then also one that only
+  another member knows so far: it is removed as soon as this device hears of it.
 - **No silent return.** An introduction of a device whose record says removed is refused, whoever sends it. Only typing a code
   again makes a higher record.
 - A removed device that was off is refused by every member that knows, and told so ("not paired"), as today.
@@ -260,7 +267,8 @@ mesh from outside the own network.
 10. What part 2 leaves open by design: every own device is trusted alike. One that was taken over can bring in devices of
     its own (with the permission its owner gave it) and remove others until somebody removes it; its devices are named then,
     but only a person can tell which ones are wrong. It can say that a device it brought in came through others as well, so
-    more devices are named than it brought, never fewer. Records name certificates (sha256) to all own devices, also of an own
+    more devices are named than it brought, never fewer. A device that joined again through one that was removed later can be
+    removed once more by a member that was off all that time; a code brings it back. Records name certificates (sha256) to all own devices, also of an own
     device only one of them knows. A device that joins again at a member which has not heard of its removal yet is removed
     once more.
 11. What was there before: with a **typed code** the caller still only says which certificate it has. Somebody who was given

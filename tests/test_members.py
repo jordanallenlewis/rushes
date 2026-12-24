@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import itertools
+import socket
 import ssl
 import threading
 import time
@@ -248,13 +249,14 @@ def test_not_my_device_any_more_leaves_the_mesh_and_keeps_the_pair(three):
 
 def test_an_introduction_works_once_and_for_its_device_only(three, device):  # noqa: F811
     desk, book, tower = three
+    own(desk, book)
     own(desk, tower)
     thief = device("thief").share()
     m = members.Members(tower.files)
 
     def tries(d: Device) -> None:
         with d.at():
-            workers.join(tower.sharing.url, tower.pin, {"own": True, "via": "x"}, d.files)
+            workers.join(tower.sharing.url, tower.pin, {"own": True, "via": "desk", "via_pin": desk.pin}, d.files)
 
     with pytest.raises(workers.PairError):
         tries(book)  # nobody introduced it
@@ -336,12 +338,12 @@ def test_the_wrong_device_at_the_address_gets_nothing(three, device):  # noqa: F
 
 
 def test_an_introduction_names_an_address_near_its_giver_or_the_port_of_shared_devices():
-    at = "https://192.168.7.20:9000"
-    assert members.near("https://192.168.7.9:22", at) and members.near(f"https://10.1.1.1:{lan.SHARE_PORT}", at)
-    assert members.near(f"https://10.1.1.1:{lan.SHARE_PORT}", None)
+    at = "https://192.0.2.20:9000"
+    assert members.near("https://192.0.2.9:22", at) and members.near(f"https://203.0.113.1:{lan.SHARE_PORT}", at)
+    assert members.near(f"https://203.0.113.1:{lan.SHARE_PORT}", None)
     for url in (
-        "https://192.168.8.9:22",
-        "https://10.1.1.1:443",
+        "https://198.51.100.9:22",
+        "https://203.0.113.1:443",
         "https://127.0.0.1:8080",
         f"https://127.0.0.1:{lan.SHARE_PORT}",
     ):
@@ -383,7 +385,7 @@ BAD_CERT = {
         {"tickets": [BAD_CERT]},
         *(
             {"tickets": [("other", url)]}
-            for url in ("https://192.0.2.7:1/x", "https://example.com:8792", "https://8.8.8.8:8792", "http://10.0.0.2:8792")
+            for url in ("https://192.0.2.7:1/x", "https://example.com:8792", "https://8.8.8.8:8792", "http://127.0.0.2:8792")
         ),
         {"tickets": [("wrong", None)]},
     ],
@@ -595,3 +597,275 @@ def test_a_lost_answer_pairs_once(three, monkeypatch):
     monkeypatch.setattr(lan.Pairing, "join", join)
     rounds(desk, book, tower)
     assert lost and linked(book, tower) and len(book.used_by()) == 2
+
+
+# ------------------------------------------------------------------------- an own device that was taken over, and then removed
+def brings(e: Device, new: Device, *to: Device) -> None:
+    """The device ``e`` brings its helper ``new`` to these members, with messages of its own making."""
+    if not grant(e, new):
+        new.pair(e)
+        own(e, new)
+    for d in to:
+        says(e, d, tickets=[ticket(new)])
+        says(e, new, tickets=[ticket(d)])
+        with new.at():
+            m = members.Members(new.files)
+            m.join(*(t for t in m.waiting() if t["pin"] == d.pin))
+        assert linked(new, d)
+
+
+def test_a_pumped_counter_does_not_outlast_a_removal(three, device):  # noqa: F811
+    """The notebook and its helper raise each other's counter at the tower, far beyond what the desk knows. Removed at the
+    desk, both are gone from both, and stay so."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    helper = device("helper").share()
+    brings(book, helper, desk, tower)
+    for i in range(1, 9):
+        for a, b in ((book, helper), (helper, book), (book, book), (helper, helper)):
+            says(a, tower, records={b.pin: rec(members.STEP * i, False)})
+    assert record(tower, book)[0] > 100 > record(desk, book)[0]
+    with desk.at():
+        mesh.end(desk.files, pair=grant(desk, book)["id"], also=True)
+    rounds(tower, desk)  # the tower speaks first
+    for d in (book, helper):
+        assert grant(tower, d) is None and grant(desk, d) is None
+        assert record(tower, d)[1] and record(desk, d)[1]
+    rounds(book, helper, tower, desk)
+    assert not any(grant(a, b) for a in (desk, tower) for b in (book, helper)) and linked(desk, tower)
+
+
+def test_a_device_says_nothing_about_itself_but_that_it_leaves(three):
+    desk, book, _ = three
+    own(desk, book)
+    before = record(desk, book)
+    says(book, desk, records={book.pin: rec(40, False)})
+    assert record(desk, book) == before
+    with pytest.raises(workers.PairError):
+        says(book, desk, records={book.pin: rec(41)})
+    assert record(desk, book)[1] and grant(desk, book) is None
+
+
+@pytest.mark.parametrize("hides", [False, True])
+def test_a_device_shown_to_one_member_only_goes_with_the_one_that_brought_it(three, device, hides):  # noqa: F811
+    """The notebook shows its helpers to the tower only. The desk, where it is removed with all it brought in, has not heard
+    of them. The helpers may say that nobody brought them, or each other."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    one, two = device("one").share(), device("two").share()
+    brings(book, one, tower)
+    brings(one, two, tower)
+    if hides:
+        for n in range(2, 6):
+            for a, b in ((one, one), (one, two), (two, one), (two, two)):
+                says(a, tower, records={b.pin: rec(n, False)})
+        assert sorted(members.Members(tower.files).brought(book.pin)) == sorted((one.pin, two.pin))
+    with desk.at():
+        mesh.end(desk.files, pair=grant(desk, book)["id"], also=True)
+    rounds(tower, desk, one, two, n=4)
+    assert not any(grant(a, b) for a in (desk, tower) for b in (book, one, two)) and linked(desk, tower)
+
+
+def test_a_device_cannot_hide_who_brought_it(three, device):  # noqa: F811
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    helper = device("helper").share()
+    brings(book, helper, tower)
+    says(helper, tower, records={helper.pin: rec(3, False)})
+    rounds(tower, desk, helper)  # the desk meets it through the tower
+    assert linked(desk, helper) and members.Members(desk.files).brought(book.pin) == [helper.pin]
+    # kept on purpose: the person removes the notebook only
+    with desk.at():
+        mesh.end(desk.files, pair=grant(desk, book)["id"])
+    rounds(desk, tower, helper)
+    assert linked(desk, helper) and linked(tower, helper) and grant(tower, book) is None
+
+
+def test_a_device_removed_by_a_hostile_one_can_be_paired_again(three, device):  # noqa: F811
+    """The notebook ends the pair of the new device with a counter nobody reaches. Once it is gone, a code brings that device
+    back, to all."""
+    desk, book, tower = three
+    new = device("new").share()
+    new.pair(desk)
+    for d in (book, tower, new):
+        own(desk, d)
+    rounds(desk, book, tower, new)
+    before = time.time() - 30
+    for i in range(1, 9):
+        says(book, tower, records={new.pin: rec(members.STEP * i, at=before)})
+    rounds(tower, desk)
+    assert grant(desk, new) is None and grant(tower, new) is None and record(tower, new)[0] > 400
+    with desk.at():
+        mesh.end(desk.files, pair=grant(desk, book)["id"])
+    rounds(desk, tower)
+    new.files.forget(link=next((w["link"] for w in new.uses()), ""), tell=False)
+    new.pair(desk)
+    own(desk, new)
+    rounds(tower, desk, new, n=4)
+    assert linked(new, desk) and linked(new, tower) and not record(tower, new)[1]
+
+
+def test_what_removed_devices_left_makes_room(three, device):  # noqa: F811
+    """Three devices of a hostile owner fill the list of the tower. They are removed; a removal of a device the tower never
+    met still gets a place."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    helpers = [device(n).share() for n in ("one", "two")]
+    for h in helpers:
+        brings(book, h, desk, tower)
+    for k, h in enumerate((book, *helpers)):
+        says(h, tower, records=many(k + 1))
+    assert len(members.Members(tower.files).read()["records"]) >= members.MOST_RECORDS - members.ROOM
+    with desk.at():
+        mesh.end(desk.files, pair=grant(desk, book)["id"], also=True)
+    rounds(desk, tower)
+    assert [g["pin"] for g in tower.used_by()] == [desk.pin]
+    other = "e" * 64
+    says(desk, tower, records={other: rec()})
+    assert members.Members(tower.files).read()["records"][other]["removed"]
+
+
+def test_dead_addresses_do_not_hold_up_a_round(three):
+    """The notebook introduces devices at an address that takes a call and says nothing."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    with socket.create_server(("127.0.0.99", 0)) as dead:
+        url = f"https://127.0.0.99:{dead.getsockname()[1]}"
+        made = [Device(desk.home.parent, f"none{i}", "127.0.0.99") for i in range(5)]
+        says(book, tower, tickets=[ticket(d, url) for d in made])
+        begin = time.monotonic()
+        tower.tick()
+        assert time.monotonic() - begin < 2.5 * workers.TIMEOUT_S
+
+
+def test_a_wrong_address_does_not_hide_the_right_one(three):
+    desk, book, tower = three
+    own(desk, tower)
+    book.pair(tower)
+    own(book, tower)
+    new = Device(desk.home.parent, "new", "127.0.0.31").share()
+    try:
+        says(book, tower, tickets=[ticket(new, desk.sharing.url)])
+        says(desk, tower, tickets=[ticket(new)])
+        new.pair(desk)
+        own(new, desk)
+        says(desk, new, tickets=[ticket(tower, None)])
+        with tower.at():
+            m = members.Members(tower.files)
+            m.join(*m.waiting())
+        assert linked(new, tower) and grant(tower, new)["via"] and m.waiting() == []
+    finally:
+        new.stop()
+
+
+def test_a_certificate_signed_by_an_introduced_one_is_nobody(three, tmp_path):
+    """The introduced certificate is an authority with the name all certificates of Rushes have. What it signed is not it."""
+    from cryptography import x509  # noqa: PLC0415
+    from cryptography.hazmat.primitives import hashes, serialization  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import ec  # noqa: PLC0415
+
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    root, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    ours = x509.load_der_x509_certificate(lan.certificate(book.home / "worker" / "worker.pem"))
+
+    def make(public, ca: bool):  # noqa: ANN001, ANN202
+        b = x509.CertificateBuilder(ours.subject, ours.subject, public, x509.random_serial_number())
+        b = b.not_valid_before(ours.not_valid_before_utc).not_valid_after(ours.not_valid_after_utc)
+        return b.add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True).sign(root, hashes.SHA256())
+
+    pem, der = serialization.Encoding.PEM, serialization.Encoding.DER
+    top, leaf = make(root.public_key(), True), make(key.public_key(), False)
+    raw = top.public_bytes(der)
+    says(desk, tower, tickets=[{"pin": lan.fingerprint(raw), "url": None, "cert": base64.b64encode(raw).decode()}])
+    f = tmp_path / "leaf.pem"
+    f.write_bytes(
+        key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        + leaf.public_bytes(pem)
+        + top.public_bytes(pem)
+    )
+    body = {"port": 9, "sharing": True, "name": "x", "token": "t" * 43}
+    with pytest.raises((workers.PairError, OSError)):
+        workers._post(tower.sharing.url, "/v1/pair/join", body, tower.pin, pem=f)
+    assert len(tower.files.read().grants) == 1
+
+
+def test_a_removed_device_can_say_nothing_more(three, device):  # noqa: F811
+    """Its tokens open nothing, and what it introduced before counts no more."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    second = device("second").share()
+    says(book, tower, tickets=[ticket(second, None)])
+    held = [(w["url"], w["pin"], w["token"]) for w in book.uses()]
+    with desk.at():
+        mesh.end(desk.files, pair=grant(desk, book)["id"])
+    rounds(desk, tower)
+    said = message(book, records={book.pin: rec(9999, False)}, tickets=[ticket(book)])
+    for url, pin, token in held:
+        for path in (members.MEMBERS_PATH, "/v1/pair/here", "/v1/pair/offer"):
+            with pytest.raises(workers.PairError):
+                workers._post(url, path, said, pin, token)
+    with pytest.raises(workers.PairError), second.at():
+        workers.join(tower.sharing.url, tower.pin, {"own": True, "via": "x"}, second.files)
+    rounds(desk, tower)
+    assert not any(grant(a, b) for a in (desk, tower) for b in (book, second))
+
+
+@pytest.mark.parametrize("ends", ["removed", "not own"])
+def test_an_introduction_left_open_ends_with_the_one_that_made_it(three, device, ends):  # noqa: F811
+    """The helper begins to join and waits with its last call until the notebook, which introduced it, is gone."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    helper = device("helper").share()
+    says(book, tower, tickets=[ticket(helper, None)])
+    pem = helper.home / "worker" / "worker.pem"
+    here = {"port": helper.port, "sharing": True, "name": "helper"}
+    got = workers._post(tower.sharing.url, "/v1/pair/join", here | {"token": "t" * 43}, tower.pin, pem=pem)
+    with tower.at():
+        if ends == "removed":
+            mesh.end(tower.files, pair=grant(tower, book)["id"], also=True)
+        else:
+            tower.files.say(grant(tower, book)["id"], own=False, also=True)
+    with pytest.raises(workers.PairError):
+        workers._post(tower.sharing.url, "/v1/pair/here", here | {"link": got["link"]}, tower.pin, got["token"])
+    assert grant(tower, helper) is None and not [w for w in tower.uses() if w["pin"] == helper.pin]
+
+
+def test_a_slow_answer_to_a_join_ends_with_the_introducer(three, device, monkeypatch):  # noqa: F811
+    """The same from the other side: the tower calls, and the notebook is removed before the helper answers."""
+    desk, book, tower = three
+    own(desk, book)
+    own(desk, tower)
+    rounds(desk, book, tower)
+    helper = device("helper").share()
+    says(book, tower, tickets=[ticket(helper)])
+    helper.pair(book)
+    own(helper, book)
+    says(book, helper, tickets=[ticket(tower, None)])
+    real = lan.Pairing.join
+
+    def join(self, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+        got = real(self, *a, **kw)
+        tower.files.forget(pair=grant(tower, book)["id"], tell=False)
+        return got
+
+    monkeypatch.setattr(lan.Pairing, "join", join)
+    with tower.at(), pytest.raises(workers.PairError):
+        m = members.Members(tower.files)
+        m.join(*m.waiting())
+    assert grant(tower, helper) is None and not [w for w in tower.uses() if w["pin"] == helper.pin]
