@@ -13,6 +13,8 @@ Nothing is copied when less than ``FREE_GB`` would stay free on the disk.
 
 Invariants:
 - An undone edit runs no stage while its results are kept. Test: tests/test_kept.py::test_undo_runs_nothing
+- The same for the storyboard, its approval and its withdrawal. Test: tests/test_undo_storyboard.py::test_undoing_a_storyboard_edit_makes_nothing_again
+- A result comes back only for its own pins, settings and stage version. Test: tests/test_undo_storyboard.py::test_a_kept_result_belongs_to_its_pins_profile_and_version
 - A copy that is gone or damaged only makes its stage run. Test: tests/test_kept.py::test_a_cleaned_or_damaged_copy_runs_the_stage
 - Files of the newer result that the earlier one did not have are removed. Test: tests/test_kept.py::test_files_only_the_newer_result_had_are_gone
 """
@@ -37,7 +39,7 @@ if TYPE_CHECKING:
 
 LIMIT_GB = 20.0
 FREE_GB = 5.0
-LAST = "last.json"  # the edits the finished video was made with
+LAST = "last.json"  # the edits the finished video was made with, and what the storyboard asked
 STATES = "states.json"  # what each set of decisions made: digest of the decisions -> stage -> key
 MOST_STATES = 200
 
@@ -155,6 +157,29 @@ def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[
     return back
 
 
+def bring_one(ctx: Ctx, st: Stage, key: str) -> bool:
+    """The same for one stage that is about to run: what it is asked was only known once those before it were done."""
+    if not wanted(ctx) or not folder(ctx).is_dir():
+        return False
+    try:
+        with _pipeline().as_runner():
+            back = _restore(ctx, st, key)
+    except (OSError, RushesError) as e:
+        log(f"{st.name}: the earlier result was not brought back ({e})")
+        return False
+    if back:
+        log(f"brought back from before: {st.name}")
+    return back
+
+
+def finished(ctx: Ctx, st: Stage) -> bool:
+    """Whether the result in place is the one the stage would make now."""
+    try:
+        return _finished(ctx, st)[0]
+    except (OSError, RushesError):
+        return False
+
+
 def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
     """Whether the result in place is the one the stage would make now, and the key it has now."""
     p = _pipeline()
@@ -208,18 +233,37 @@ def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
 
 
 # ------------------------------------------------------------------------------------- which decisions made which results
-def decisions(ctx: Ctx, edits: dict | None = None, values: dict | None = None) -> str:
-    """A digest of everything a person decides: the edits, and the settings with this video's own values in them."""
+def _code() -> str:
+    """This Rushes: after an update no result of the one before is promised (their keys decide what really comes back)."""
+    here = Path(__file__).parent
+    files = [(p.relative_to(here).as_posix(), p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(here.rglob("*.py"))]
+    return hashlib.sha256(json.dumps(files).encode()).hexdigest()[:16]
+
+
+def decisions(ctx: Ctx, edits: dict | None = None, values: dict | None = None, asks: dict | None = None) -> str:
+    """A digest of everything a person decides: the edits, the settings with this video's own values in them, and what
+    the approved storyboard asks (``asks``: step -> its pins; None: as the last run had them)."""
+    from .storyboard import approve  # noqa: PLC0415
+
     doc = ctx.edits() if edits is None else edits
     doc = {k: v for k, v in doc.items() if k not in ("schema", "profile") and (v or v == 0)}
-    said = json.dumps([doc, ctx.profile.values if values is None else values], sort_keys=True, default=str)
+    asks = approve.asked(ctx) if asks is None else asks
+    values = ctx.profile.values if values is None else values
+    values = {k: v for k, v in values.items() if k != "review.storyboard"}  # who is asked first changes no result
+    said = json.dumps([doc, values, asks, _code()], sort_keys=True, default=str)
     return hashlib.sha256(said.encode()).hexdigest()[:20]
 
 
-def remember(ctx: Ctx) -> None:
-    """After a run that finished: these decisions made these results."""
+def remember(ctx: Ctx, names: list[str]) -> None:
+    """After a run of the stages ``names`` that finished: these decisions made these results. A run of a part says it
+    only when the stages it left out stand as well: otherwise the video is still the one from before."""
     if not wanted(ctx):
         return
+    p, skip = _pipeline(), ctx.p("stages.skip") or []
+    if not all(n in names or n in skip or finished(ctx, st) for n, st in p.load_stages().items()):
+        return
+    from .storyboard import approve  # noqa: PLC0415
+
     records = _pipeline().load_state(ctx)["stages"]
     made = {n: r["key"] for n, r in records.items() if r.get("status") == "done" and r.get("key")}
     try:
@@ -230,18 +274,19 @@ def remember(ctx: Ctx) -> None:
         with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / STATES) as tmp:
             tmp.write_text(json.dumps(dict(list(states.items())[-MOST_STATES:])))
         with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / LAST) as tmp:
-            tmp.write_text(json.dumps(ctx.edits()))
+            tmp.write_text(json.dumps({"edits": ctx.edits(), "asks": approve.asked(ctx)}))
     except (OSError, RushesError) as e:
         log(f"edits: which results belong to these decisions was not noted ({e})")
 
 
-def last_edits(ctx: Ctx) -> dict | None:
-    """The edits the last finished run was made with; None when that is not known (a project from before)."""
+def last(ctx: Ctx) -> tuple[dict, dict] | None:
+    """The edits the last finished run was made with, and what the storyboard asked of its steps; None when that is not
+    known (a project from before)."""
     try:
         got = json.loads((folder(ctx) / LAST).read_text())
     except (OSError, ValueError):
         return None
-    return got if isinstance(got, dict) else None
+    return (got["edits"], got["asks"]) if isinstance(got, dict) and got.keys() == {"edits", "asks"} else None
 
 
 def _states(ctx: Ctx) -> dict[str, dict[str, str]]:
@@ -252,15 +297,15 @@ def _states(ctx: Ctx) -> dict[str, dict[str, str]]:
     return got if isinstance(got, dict) else {}
 
 
-def still_there(ctx: Ctx, edits: dict, values: dict) -> bool:
+def still_there(ctx: Ctx, edits: dict, values: dict, asks: dict) -> bool:
     """Whether a run with these decisions finished before and every result it made is in place or kept."""
-    made = _states(ctx).get(decisions(ctx, edits, values))
+    made = _states(ctx).get(decisions(ctx, edits, values, asks))
     if not made:
         return False
     p = _pipeline()
     now = p.load_state(ctx)["stages"]
     return all(
-        ((now.get(n) or {}).get("status") == "done" and now[n].get("key") == key)
+        p.finished_record(now.get(n)).get("key") == key
         or (stage_store.entry(ctx, n, key, ctx.outdir) / stage_store.MANIFEST).exists()
         for n, key in made.items()
     )

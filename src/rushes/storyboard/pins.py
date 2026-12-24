@@ -35,6 +35,11 @@ def asks(ctx: Ctx, step: str) -> list[dict]:
     return read_artifact(p, "pins")["asks"] if p.is_file() else []
 
 
+def on_disk(work: Path) -> dict[str, list[dict]]:
+    """Step -> what the approved storyboard asks of it, as the last run wrote it."""
+    return {p.stem: read_artifact(p, "pins")["asks"] for p in sorted((Path(work) / DIR).glob("*.json"))}
+
+
 def record(ctx: Ctx, step: str, rows: list[dict]) -> None:
     """Say what was done with every ask. Without rows an older record goes."""
     p = Path(ctx.work) / DONE / f"{step}.json"

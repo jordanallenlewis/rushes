@@ -1328,7 +1328,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
         t, run = run_dir(request.path_params["take"], prof)
-        return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body))
+        return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body, boards))
 
     @handle("edits compare")
     async def edits_compare_ep(request: Request) -> Response:

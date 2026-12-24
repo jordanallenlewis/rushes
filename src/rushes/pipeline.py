@@ -787,6 +787,9 @@ def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = No
         if p.name == "edl.json":  # it names its recording by path; which recording that is comes in with ingest.json
             data = _SOURCE.sub(b"", data, count=1)
         return f"{p.name}:{hashlib.sha256(data).hexdigest()[:16]}"
+    if rel == "storyboard.json" and p.is_file():  # who approved it and when changes nothing about it
+        approve = importlib.import_module("rushes.storyboard.approve")
+        return f"{p.name}:{approve.said_rev(read_artifact(p, 'storyboard_approved'))}"
     rec = produced.get(rel) if rel else None
     if rec and rec.get("stage") != consumer and rec.get("key") and rec.get("id") == _file_id(p):
         return f"{p.name}:{rec['stage']}:{rec['key']}"
@@ -1118,9 +1121,12 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.share and not force and _from_store(ctx, st, key):
         return True
+    kept = importlib.import_module(".kept", __package__)
+    if not force and kept.bring_one(ctx, st, key):
+        _stage_done(ctx, st, "hit", note="brought back")
+        return True
     if st.name == "render" and not _signoff_gate(ctx):
         return False
-    kept = importlib.import_module(".kept", __package__)
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
@@ -1243,9 +1249,41 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     return True
 
 
+def finished_record(record: dict | None) -> dict:
+    """What ``state.json`` says of a stage that finished, also while it is held for the storyboard; {} of any other."""
+    record = record or {}
+    if record.get("status") == "held":
+        record = record.get("before") or {}
+    return record if record.get("status") == "done" else {}
+
+
+def _unhold(ctx: Ctx, name: str) -> None:
+    """A step that was finished before it was held is finished again when it may start."""
+    with STATE_LOCK:
+        st = load_state(ctx)
+        if (old := st["stages"].get(name, {})).get("status") == "held" and old.get("before"):
+            st["stages"][name] = old["before"]
+            write_artifact(state_path(ctx), "state", st)
+
+
+def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]]) -> None:
+    """Earlier results in place of steps that would make them again (``rushes.kept``). What the storyboard asks of a step
+    is part of its key, so it is settled first, as soon as the light steps stand."""
+    kept, gate = importlib.import_module(".kept", __package__), ctx._shared.get("storyboard")
+    if gate is not None:
+        light = [n for n in names if n in importlib.import_module("rushes.storyboard.approve").LIGHT]
+        kept.bring_back(ctx, stages, light, deps)
+        heavy = [n for n in names if n not in light]
+        if not heavy or not gate.plain() or not all(kept.finished(ctx, stages[n]) for n in light) or gate.hold(ctx, heavy[0]):
+            return  # each step looks for its own once it may start (``_run_stage``)
+        for n in heavy:
+            _unhold(ctx, n)
+    kept.bring_back(ctx, stages, names, deps)
+
+
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     """Whether ``name`` may start: a light step always, every other one once the storyboard is settled
-    (``rushes.storyboard.approve``). A step that was finished before it was held is finished again when it may start."""
+    (``rushes.storyboard.approve``)."""
     gate = ctx._shared.get("storyboard")
     if gate is not None and (err := gate.hold(ctx, name)) is not None:
         old = load_state(ctx)["stages"].get(name, {})
@@ -1254,11 +1292,7 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         log(f"{name}: held: {err.message}")
         ctx.events.error(err.kind, err.message, err.fix, title="The storyboard comes first", detail=err.message)
         return False
-    with STATE_LOCK:
-        st = load_state(ctx)
-        if (old := st["stages"].get(name, {})).get("status") == "held" and old.get("before"):
-            st["stages"][name] = old["before"]
-            write_artifact(state_path(ctx), "state", st)
+    _unhold(ctx, name)
     return True
 
 
@@ -1307,7 +1341,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
             if ok:
-                importlib.import_module(".kept", __package__).remember(ctx)
+                first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
+                importlib.import_module(".kept", __package__).remember(ctx, only or STAGE_NAMES[first : last + 1])
             heal = ctx._shared.pop("qa_heal", None)
             if ok or not heal or ctx.p("review.signoff", False):
                 return ok
@@ -1957,7 +1992,7 @@ def _run(
         # a finished stage needs no device: a missing worker or model never stops the run over it; neither does one whose
         # earlier result is still kept (an undone edit, #850)
         if not force:
-            importlib.import_module(".kept", __package__).bring_back(ctx, stages, names, deps)
+            _bring_back(ctx, stages, names, deps)
         done = set() if force else _standing(ctx, stages, names, deps)
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:

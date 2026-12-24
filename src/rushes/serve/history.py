@@ -5,6 +5,7 @@ at once, edits.json follows when the run has let go of it (``written`` is false 
 
 Invariants:
 - A step is taken while a run holds the take. Test: tests/test_serve_edits.py::test_undo_while_a_run_is_working
+- An undo never leaves a storyboard nobody can play. Test: tests/test_undo_storyboard.py::test_an_undo_never_leaves_a_storyboard_nobody_can_play
 - Two pages at once: a step names its change, so the second page never undoes another one. Test: tests/test_serve_edits.py::test_two_pages_at_once
 """
 
@@ -18,6 +19,7 @@ from .. import edit_effects, edit_history, edit_log, origin
 from ..contract import RushesError
 from ..pipeline import Ctx
 from ..profiles import Profile, load
+from . import storyboard
 
 OP = re.compile(r"[A-Za-z0-9_-]{1,64}")
 AGREED_MOST = 5000
@@ -49,11 +51,11 @@ def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
     written = edit_log.settle(take)
     seen = edit_history.view(edit_log.load(take))
     ready = (run / "state.json").is_file()
-    now = edit_log.document(edit_log.snapshot(take))
+    now = edit_log.snapshot(take)
     return seen | {"written": written, "waiting": edit_effects.waiting(_ctx(take, run, prof, dirs), now) if ready else None}
 
 
-def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict) -> dict:
+def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: storyboard.Boards | None = None) -> dict:
     """The answer of ``POST /edits``: what was done or has to be agreed to first, what it makes again, and the list."""
     agreed, dry = body.get("agreed", []), body.get("dry", False)
     if body.keys() - {"action", "op", "name", "agreed", "dry", "profile"} or not isinstance(dry, bool):
@@ -63,11 +65,19 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict) -> dict:
     name = body.get("name")
     if name is not None and not isinstance(name, str):
         raise RushesError("usage", "A name is text.", fix='"name": "First version"')
+    check = storyboard.playable(boards or storyboard.Boards(), take, run, prof)
     done = edit_history.act(
-        take, str(body.get("action") or ""), by=origin.who(), op=_op(body.get("op")), name=name, agreed=agreed, dry=dry
+        take,
+        str(body.get("action") or ""),
+        by=origin.who(),
+        op=_op(body.get("op")),
+        name=name,
+        agreed=agreed,
+        check=check,
+        dry=dry,
     )
     before, after = done.pop("before"), done.pop("after")
-    effect = edit_effects.effect(_ctx(take, run, prof, dirs), before, after) if (run / "state.json").is_file() else None
+    effect = edit_effects.step(_ctx(take, run, prof, dirs), before, after) if (run / "state.json").is_file() else None
     return done | {"effect": effect, "edits": show(take, run, prof, dirs)}
 
 

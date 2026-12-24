@@ -275,6 +275,17 @@ def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------- an edit
+def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
+    """The check of a step in the history: whatever it takes back, the storyboard can still be played."""
+
+    def check(state: dict, history: dict) -> None:
+        if (got := boards.board(run, prof, state["entries"])) is not None:
+            doc, rev, _ = got
+            edits.check_result(doc, boards.said(take, doc, rev, boards.files(take, prof)), state["entries"])
+
+    return check
+
+
 def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
     """Append the page's operations, all or none. The answer holds every operation the page does not know yet."""
     given, seen = body.get("operations"), body.get("seen", 0)
@@ -292,6 +303,8 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
         by_op = {r["op"]: r for r in history["operations"]}
         for row in rows:
             edits.check(doc, said, row)
+            if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
+                row["needs"] = sorted(needs)
             if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):

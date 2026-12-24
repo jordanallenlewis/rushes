@@ -68,6 +68,27 @@ def test_undo_runs_nothing(project):
 
 
 @pytest.mark.e2e
+def test_an_undone_style_setting_is_known_to_be_kept(project):
+    """The settings with and without this video's own value are told apart the way a run reads them."""
+    from rushes import edit_effects
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+
+    def told(before: dict, now: dict) -> dict:
+        ctx = Ctx(take=project.take, outdir=project.out, profile=load("talking-head", hardware="cpu", overrides=SAMPLE_SET))
+        return edit_effects.effect(ctx, before, now)
+
+    own = {"profile": {"captions.max_chars": 21}}
+    assert not told({}, own)["kept"]
+    project.edits(**own)
+    assert "captions" in project.run()
+    assert told(own, {})["kept"]
+    (project.take / "edits.json").unlink()
+    assert project.run() == set()
+    assert told({}, own)["kept"]
+
+
+@pytest.mark.e2e
 def test_a_cleaned_or_damaged_copy_runs_the_stage(project):
     """Someone empties the folder, or a file in it is not what was kept: the stage runs and the result is right."""
     keys = project.keys()

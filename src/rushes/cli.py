@@ -2699,6 +2699,7 @@ def cmd_version(args: argparse.Namespace) -> int:
 def cmd_edits(args: argparse.Namespace) -> int:
     from . import edit_effects, edit_history, edit_log, origin  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
+    from .serve.storyboard import Boards, playable  # noqa: PLC0415
 
     if args.action == "table":
         text = edit_effects.markdown()
@@ -2734,12 +2735,13 @@ def cmd_edits(args: argparse.Namespace) -> int:
                           fix="list them with rushes edits list <take>")  # fmt: skip
     prof = _load(args)
     said = {"name": what} if args.action == "name" else {"op": full(what) if what else None}
-    step = {"by": origin.who(), **said, "dry": args.dry_run}
+    out = _outdir(take, prof.name, args.out)
+    step = {"by": origin.who(), **said, "dry": args.dry_run, "check": playable(Boards(), take, out, prof.name)}
     got = edit_history.act(take, args.action, **step)
     if got["ask"] and args.together:
         got = edit_history.act(take, args.action, **step, agreed=[a["op"] for a in got["ask"]])
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    got["effect"] = edit_effects.effect(ctx, got.pop("before"), got.pop("after"))
+    ctx = Ctx(take=take, outdir=out, profile=prof)
+    got["effect"] = edit_effects.step(ctx, got.pop("before"), got.pop("after"))
     lines = [got["say"], *(f"  {a['op'][:8]} {a['say']}: {a['why']}" for a in got["ask"])]
     if got["ask"]:
         lines.append("Nothing was changed. Add --together to undo them all as one step.")

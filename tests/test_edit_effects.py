@@ -109,10 +109,11 @@ def test_the_table_is_what_the_keys_do(project, monkeypatch):
             assert every == {*row["direct"], *row["after"]} - {"cards"}, name  # source cards are off in the sample
 
 
-def test_a_storyboard_edit_makes_nothing_again_yet():
-    rows = {r["edit"]: r for r in fx.table(load("talking-head"))}
-    for section in fx.STORYBOARD:
-        assert rows[section]["direct"] == rows[section]["after"] == []
+def test_every_storyboard_edit_is_in_the_table():
+    """What each asks of the steps is compared with the storyboard itself in test_undo_storyboard.py."""
+    from rushes.storyboard.edits import SECTIONS
+
+    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "approval"}
 
 
 def test_no_kind_of_edit_is_left_out(monkeypatch):

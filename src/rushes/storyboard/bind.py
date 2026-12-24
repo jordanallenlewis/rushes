@@ -24,6 +24,7 @@ from ..decision_id import rev_of
 
 NEAR_S = 1.0  # a word may be heard this much earlier or later
 SAME_PLACE_S = 0.35  # another word at the same moment is the same sound, heard differently
+STEPS = ("cut", "broll", "graphics", "moves", "captions", "package", "thumbnails", "audio")  # whom ``pins_of`` can ask
 SUPPORT = 0.5  # share of a part's words the full transcript has to hear too
 
 

@@ -182,7 +182,7 @@ class Sheet:
 
 def _apply(entries: dict, changes: list[dict]) -> dict:
     out = dict(entries)
-    edit_log._apply(out, changes)
+    edit_log._apply(out, {"set": changes})
     return out
 
 

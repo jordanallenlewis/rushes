@@ -145,6 +145,19 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             raise _no("A part can only be shortened inside what Rushes chose.")
 
 
+def leans(entries: dict[str, Any], changes: list[dict]) -> list[str]:
+    """What the changes of one edit need to mean anything: that the parts they move or shorten, which somebody brought
+    back, are still there. Undoing the older edit names this one (``rushes.edit_history``)."""
+    own = {c["entry"] for c in changes}
+    out = set()
+    for c in changes:
+        section, _, rest = c["entry"].partition("/")
+        back = f"beats/{rest.partition('/')[0]}/keep"
+        if "to" in c and section in ("beats", "order") and (entries.get(back) or {}).get("keep"):
+            out.add(back)
+    return sorted(out - own)
+
+
 def check_result(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> None:
     """Refuse a state nobody could play, however it came about (an undo can bring it about as well)."""
     for b in [*doc["beats"], *doc["left_out"]]:

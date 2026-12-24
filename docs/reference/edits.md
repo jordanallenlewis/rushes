@@ -75,14 +75,21 @@ frames, neighbours or settings changed. Every other step makes its whole file ag
 | Change a style setting under `thumbnails` | `profile.thumbnails.*` | `thumbnails` | nothing | nothing |
 | Change a style setting under `transcribe` | `profile.transcribe.*` | `transcribe`, `retakes`, `cut`, `captions`, `qa` | `plan`, `scan`, `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Change a style setting under `transitions` | `profile.transitions.*` | `broll`, `layout`, `audio`, `moves`, `matte`, `camoverlay`, `render` | `skin`, `bokeh`, `graphics`, `chapterstrip`, `captions`, `sfx`, `qa`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
-| Storyboard: a part of the video | in the history only | nothing | nothing | nothing |
-| Storyboard: the place of a part | in the history only | nothing | nothing | nothing |
-| Storyboard: the title | in the history only | nothing | nothing | nothing |
-| Storyboard: what the video is for | in the history only | nothing | nothing | nothing |
-| Storyboard: how two parts join | in the history only | nothing | nothing | nothing |
-| Storyboard: a missing shot | in the history only | nothing | nothing | nothing |
-| Storyboard: what a file is for | in the history only | nothing | nothing | nothing |
-| Storyboard: the storyboard you see | in the history only | nothing | nothing | nothing |
+| Leave a part out, bring one back, or shorten it | the storyboard | `cut`, `scan`, `broll`, `moves`, `graphics`, `qa` | `cards`, `layout`, `audio`, `matte`, `skin`, `bokeh`, `camoverlay`, `chapterstrip`, `captions`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
+| Decide the camera in a part | the storyboard | `moves`, `qa` | `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `captions`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `matte`, `skin`, `bokeh`, `camoverlay` |
+| Move a part | the storyboard | `cut`, `scan`, `broll`, `moves`, `graphics`, `qa` | `cards`, `layout`, `audio`, `matte`, `skin`, `bokeh`, `camoverlay`, `chapterstrip`, `captions`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
+| Change the title | the storyboard | `qa`, `package` | `thumbnails` | nothing |
+| Decide the music or the sound of the place | the storyboard | `cut`, `scan`, `audio`, `qa` | `broll`, `cards`, `layout`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `captions`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
+| Answer a question about the whole video: what its own changes make | the storyboard | nothing | nothing | nothing |
+| Say what the video is for: a new storyboard is made from it | the storyboard | nothing | nothing | nothing |
+| Go to another version of the storyboard | the storyboard | `cut`, `scan`, `broll`, `audio`, `moves`, `graphics`, `captions`, `qa`, `package`, `thumbnails` | `cards`, `layout`, `matte`, `skin`, `bokeh`, `camoverlay`, `chapterstrip`, `sfx`, `render`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
+| Approve the storyboard for the first time, or take the approval back | the storyboard | `cut`, `scan`, `broll`, `audio`, `moves`, `graphics`, `captions`, `qa`, `package`, `thumbnails` | `cards`, `layout`, `matte`, `skin`, `bokeh`, `camoverlay`, `chapterstrip`, `sfx`, `render`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 
 A style setting is read by the steps that declare its key, so one setting often makes fewer steps again than the
 row of its group says. The studio and `rushes edits` name the steps of the change at hand.
+
+An edit of the storyboard, and its undo, reach the steps when the storyboard is approved as it is then; until then a
+run waits. A step is made again only when what is asked of it changed: the cut hears of the music only when it cuts on
+the beat, and moving a part changes the pictures and cards only where there are some. The same storyboard approved
+again, whoever approves it, makes nothing again. A project without an approved storyboard, where nobody is asked for
+one (`review.storyboard = "off"`), makes nothing for these edits.

@@ -11,19 +11,44 @@ Invariants:
 
 from __future__ import annotations
 
-import copy
 import importlib
 from pathlib import Path
 from typing import Any
 
+from . import edit_log
 from .artifacts import _validator
-from .edit_log import _PLAIN, _entries, difference
-from .pipeline import STAGE_NAMES, Ctx, Stage, cpu_slots, load_stages, load_state, schedule_mode, stage_enabled, stage_graph
+from .edit_log import _entries, difference
+from .pipeline import (
+    STAGE_NAMES,
+    Ctx,
+    Stage,
+    cpu_slots,
+    finished_record,
+    load_stages,
+    load_state,
+    schedule_mode,
+    stage_enabled,
+    stage_graph,
+)
 from .profiles import Profile
+from .storyboard.bind import STEPS
 
 NOT_KNOWN = "not known yet"
 TABLE_PROFILE = "talking-head"
-STORYBOARD = ("beats", "order", "title", "brief", "joins", "needs", "files", "storyboard")  # no stage reads these yet
+PARTS = ("cut", "broll", "graphics", "moves", "qa")
+# What an edit of the storyboard asks of the steps (``storyboard.bind.pins_of``), once it is approved: edit -> (what it
+# is, the steps asked). The check of the finished video compares it with the storyboard, so it is always among them.
+STORYBOARD = {
+    "beats": ("Leave a part out, bring one back, or shorten it", PARTS),
+    "camera": ("Decide the camera in a part", ("moves", "qa")),
+    "order": ("Move a part", PARTS),
+    "title": ("Change the title", ("package", "qa")),
+    "sound": ("Decide the music or the sound of the place", ("audio", "cut", "qa")),
+    "strategy": ("Answer a question about the whole video: what its own changes make", ()),
+    "brief": ("Say what the video is for: a new storyboard is made from it", ()),
+    "storyboard": ("Go to another version of the storyboard", (*STEPS, "qa")),
+    "approval": ("Approve the storyboard for the first time, or take the approval back", (*STEPS, "qa")),
+}
 KINDS = {
     "cut": "Take a sentence out", "keep": "Keep a sentence, or bring one back", "keep_trims": "Keep a word or a pause",
     "cold_open": "Choose the opening", "takes": "Choose another take of a script line", "chapters": "Set the chapters",
@@ -55,15 +80,22 @@ def readers(stages: dict[str, Stage], sections: set[str], flips: set[str], value
     return out
 
 
+def pinned(stages: dict[str, Stage], was: dict, asks: dict) -> set[str]:
+    """The stages asked for something else by the storyboard: step -> what it asks, before and now."""
+    changed = {n for n in was.keys() | asks.keys() if was.get(n) != asks.get(n)}
+    return {n for n, st in stages.items() if n in changed or changed & set(st.pins)}
+
+
 def piecewise(st: Stage) -> bool:
     """The stage keeps the result of every piece of the video on its own, and makes only the pieces that changed."""
     return hasattr(importlib.import_module(st.module), "range_cache") or "range_cache" in Path(st.module_file).read_text("utf-8")
 
 
-def effect(ctx: Ctx, before: dict, now: dict) -> dict:
+def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: dict | None = None, waits: bool = False) -> dict:
     """What going from the edits ``before`` to ``now`` makes again: ``stages`` in order, the ``pieces`` ones among them,
     ``seconds`` measured in this project (None: not known yet), ``kept``: every result is still there from before, so
-    nothing is made again; ``say`` in a sentence."""
+    nothing is made again; ``say`` in a sentence. ``was`` and ``asks``: what the storyboard asks of the steps, before and
+    now (``approve.wanted``); ``waits``, in the answer ``approve``: a person has to approve it before a run follows."""
     from . import kept  # noqa: PLC0415
 
     changed = {c["entry"] for c in _changed(before, now)}
@@ -71,27 +103,46 @@ def effect(ctx: Ctx, before: dict, now: dict) -> dict:
     flips = {s for s in ("redact",) if bool(before.get(s)) != bool(now.get(s))}
     values = {k.partition("/")[2] for k in changed if k.startswith("profile/")}
     stages = load_stages()
-    direct = readers(stages, sections, flips, values)
+    was, asks = was or {}, asks or {}
+    direct = readers(stages, sections, flips, values) | pinned(stages, was, asks)
     off = set(ctx.p("stages.skip") or [])
     names = [n for n in STAGE_NAMES if n in after(ctx.profile, stages, direct) and n not in off and stage_enabled(ctx, stages[n])]
     out: dict[str, Any] = {"stages": names, "pieces": [n for n in names if piecewise(stages[n])], "seconds": None, "kept": False}
+    out["approve"] = waits and was != asks
+    then = " Once the storyboard is approved." if out["approve"] else ""
     if not names:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again."}
-    if kept.still_there(ctx, now, _values(ctx, before, now)):
-        return out | {"seconds": 0.0, "kept": True, "say": "Nothing has to be made again: the earlier result is still here."}
+    if kept.still_there(ctx, now, _values(ctx, before, now), asks):
+        return out | {
+            "seconds": 0.0,
+            "kept": True,
+            "say": "Nothing has to be made again: the earlier result is still here." + then,
+        }
     out["seconds"] = seconds(ctx, names)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
-    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}."}
+    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
 
 
-def waiting(ctx: Ctx, now: dict | None = None) -> dict | None:
-    """What the next run makes: the edits now against those the finished video was made with. None: not known, or the
-    video shows them already."""
+def step(ctx: Ctx, before: dict, now: dict) -> dict:
+    """``effect`` of going from one state of the history to another (``edit_log`` entries, the storyboard's among them)."""
+    from .storyboard import approve  # noqa: PLC0415
+
+    own = lambda e: {k: v for k, v in e.items() if k not in edit_log.file_part(e)}  # noqa: E731
+    asks, waits = approve.wanted(ctx, now)
+    was = asks if own(before) == own(now) else approve.wanted(ctx, before)[0]
+    return effect(ctx, edit_log.document(before), edit_log.document(now), was=was, asks=asks, waits=waits)
+
+
+def waiting(ctx: Ctx, now: dict) -> dict | None:
+    """What the next run makes: the entries ``now`` against what the finished video was made with. None: not known, or
+    the video shows them already."""
     from . import kept  # noqa: PLC0415
+    from .storyboard import approve  # noqa: PLC0415
 
-    last = kept.last_edits(ctx)
-    now = ctx.edits() if now is None else now
-    return effect(ctx, last, now) if last is not None and _changed(last, now) else None
+    if (last := kept.last(ctx)) is None:
+        return None
+    (edits, was), doc, (asks, waits) = last, edit_log.document(now), approve.wanted(ctx, now)
+    return effect(ctx, edits, doc, was=was, asks=asks, waits=waits) if was != asks or _changed(edits, doc) else None
 
 
 def _changed(before: dict, now: dict) -> list[dict]:
@@ -100,21 +151,14 @@ def _changed(before: dict, now: dict) -> list[dict]:
 
 
 def _values(ctx: Ctx, before: dict, now: dict) -> dict:
-    """The settings a run with the edits ``now`` would have: those of the last run, with this video's own values."""
-    values = copy.deepcopy(load_state(Ctx(ctx.take, ctx.outdir, ctx.profile, apply_take_profile=False))["profile_values"])
-    was, own = before.get("profile") or {}, now.get("profile") or {}
+    """The settings a run with the edits ``now`` would have: those of this project, with this video's own values."""
+    values, was, own = dict(ctx.profile.values), before.get("profile") or {}, now.get("profile") or {}
     for key in was.keys() | own.keys():
-        if was.get(key) == own.get(key):
-            continue
-        where = values
-        *path, last = key.split(".")
-        for part in path:
-            where = where.setdefault(part, {})
         value = own[key] if key in own else _shared(ctx, key)
         if value is None:
-            where.pop(last, None)
+            values.pop(key, None)
         else:
-            where[last] = value
+            values[key] = value
     return values
 
 
@@ -130,8 +174,8 @@ def seconds(ctx: Ctx, names: list[str]) -> float | None:
     from . import runplan  # noqa: PLC0415
 
     records = load_state(ctx)["stages"]
-    took = {n: r["secs"] for n in names if (r := records.get(n) or {}).get("status") == "done" and r.get("secs") is not None}
-    if len(took) < len(names) or any(records[n].get("note") == "take store" for n in names):
+    took = {n: r["secs"] for n in names if (r := finished_record(records.get(n))).get("secs") is not None}
+    if len(took) < len(names) or any(finished_record(records[n]).get("note") == "take store" for n in names):
         return None
     graph = stage_graph(ctx.profile)
     steps = {n: runplan.Step(n, float(s), "measured") for n, s in took.items()}
@@ -173,9 +217,8 @@ def table(profile: Profile) -> list[dict]:
             add("redact", "Hide one more area, or change one", readers(stages, {section}, set(), set()))
     for group in sorted({r.partition(".")[0] for st in stages.values() for r in st.reads}):
         add(f"profile.{group}.*", f"Change a style setting under `{group}`", readers(stages, set(), set(), {group}))
-    for section in STORYBOARD:
-        what = _PLAIN[section]
-        add(section, f"Storyboard: {what}", set())
+    for edit, (say, asked) in STORYBOARD.items():
+        add(edit, say, {n for n, st in stages.items() if n in asked or set(asked) & set(st.pins)})
     return rows
 
 
@@ -205,12 +248,18 @@ def markdown() -> str:
         "| --- | --- | --- | --- | --- |",
     ]
     for r in rows:
-        place = f"`{r['edit']}`" if r["edit"] not in STORYBOARD else "in the history only"
+        place = f"`{r['edit']}`" if r["edit"] not in STORYBOARD else "the storyboard"
         lines.append(f"| {r['say']} | {place} | {short(r['direct'])} | {short(r['after'])} | {short(r['pieces'])} |")
     lines += [
         "",
         "A style setting is read by the steps that declare its key, so one setting often makes fewer steps again than the",
         "row of its group says. The studio and `rushes edits` name the steps of the change at hand.",
+        "",
+        "An edit of the storyboard, and its undo, reach the steps when the storyboard is approved as it is then; until then a",
+        "run waits. A step is made again only when what is asked of it changed: the cut hears of the music only when it cuts on",
+        "the beat, and moving a part changes the pictures and cards only where there are some. The same storyboard approved",
+        "again, whoever approves it, makes nothing again. A project without an approved storyboard, where nobody is asked for",
+        'one (`review.storyboard = "off"`), makes nothing for these edits.',
         "",
     ]
     return "\n".join(lines)

@@ -29,7 +29,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..util import log, now
+from ..util import jsonable, log, now
 from . import bind, edits, pins, strategy
 from .board import spell
 
@@ -164,14 +164,15 @@ def load(run: Path) -> dict | None:
     return read_artifact(path, "storyboard_approved") if path.is_file() else None
 
 
-def current(take: Path, run: Path, prof: str) -> tuple[dict, str, dict, dict, dict] | None:
+def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tuple[dict, str, dict, dict, dict] | None:
     """(document, its version, edits in force, the words of its parts, the words of its recordings): what the storyboard
-    page shows now."""
+    page shows now. ``entries``: with these edits instead."""
     from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
 
     boards = Boards()
-    there = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
-    entries = edit_log.snapshot(take) if there else {}
+    if entries is None:
+        there = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
+        entries = edit_log.snapshot(take) if there else {}
     got = boards.board(run, prof, entries)
     if got is None:
         return None
@@ -185,6 +186,36 @@ def _person_only() -> None:
         raise RushesError("usage", "an agent cannot approve a storyboard", fix="the person approves it in the studio")
 
 
+def said_rev(approved: dict) -> str:
+    """The version of what was approved, whoever approved it and when: the check of the finished video depends on this
+    much of ``storyboard.json``, so the same storyboard approved again needs no new check."""
+    out = {k: v for k, v in approved.items() if k not in ("schema", "at", "by", "strategy", "unsupported")}
+    return rev_of(jsonable(out | {"parts": [{k: v for k, v in p.items() if k != "approved"} for p in approved["parts"]]}))
+
+
+def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
+    """The approval of what ``current`` gave. A part that stays as it was keeps its approval from ``old``."""
+    doc, rev, entries, said, heard = got
+    parts, at = parts_of(doc, entries, said), now()
+    was = {(p["id"], p["rev"]): p["approved"] for p in (old or {}).get("parts", [])}
+    for p in parts:
+        p["approved"] = was.get((p["id"], p["rev"])) or {"at": at, "by": by}
+    revs = {p["id"]: p["rev"] for p in parts}
+    files = {p["file"] for p in parts if p["words"]}
+    return {
+        "at": at,
+        "by": by,
+        "profile": prof,
+        "proposal": rev,
+        "parts": parts,
+        **whole(doc, entries),
+        "strategy": strategy.record(doc, said, entries),
+        "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
+        # what the full words said against a part was on the screen when it was approved again
+        "unsupported": [{**u, "accepted": True} for u in (old or {}).get("unsupported", []) if revs.get(u["id"]) == u["rev"]],
+    }
+
+
 def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str | None = None) -> dict:
     """Freeze the storyboard as it is now. ``seen``: the version the person looked at; another one is refused, so a
     change made elsewhere meanwhile is never approved unseen."""
@@ -193,32 +224,13 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
     got = current(take, run, prof)
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
-    doc, rev, entries, said, heard = got
-    parts, every = parts_of(doc, entries, said), whole(doc, entries)
-    if seen is not None and seen != seen_rev(parts, every, load(run)):
+    doc, _, entries, said, _ = got
+    if seen is not None and seen != seen_rev(parts_of(doc, entries, said), whole(doc, entries), load(run)):
         raise RushesError(
             "usage", "The storyboard changed since you looked at it.", fix="Look at the newest version, then approve it."
         )
     with _LOCK:
-        old = load(run)
-        at = now()
-        was = {(p["id"], p["rev"]): p["approved"] for p in (old or {}).get("parts", [])}
-        for p in parts:
-            p["approved"] = was.get((p["id"], p["rev"])) or {"at": at, "by": by}
-        revs = {p["id"]: p["rev"] for p in parts}
-        files = {p["file"] for p in parts if p["words"]}
-        out = {
-            "at": at,
-            "by": by,
-            "profile": prof,
-            "proposal": rev,
-            "parts": parts,
-            **every,
-            "strategy": strategy.record(doc, said, entries),
-            "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
-            # what the full words said against a part was on the screen when it was approved again
-            "unsupported": [{**u, "accepted": True} for u in (old or {}).get("unsupported", []) if revs.get(u["id"]) == u["rev"]],
-        }
+        out = _frozen(got, load(run), prof, by)
         write_artifact(Path(run) / FILE, "storyboard_approved", out)
     return out
 
@@ -282,6 +294,30 @@ def run_folder(ctx: Ctx) -> Path:
     return out.parent.parent if (out.name, out.parent.name) == ("draft", "work") else out
 
 
+def asked(ctx: Ctx) -> dict[str, list]:
+    """What the last run was asked by the storyboard: step -> its pins, and for ``qa`` the version it compares with."""
+    out: dict[str, list] = dict(pins.on_disk(ctx.work))
+    return out | {"qa": [said_rev(approved)]} if out and (approved := load(run_folder(ctx))) else out
+
+
+def wanted(ctx: Ctx, entries: dict) -> tuple[dict[str, list], bool]:
+    """What the storyboard with the edits ``entries`` asks of each step (like ``asked``), and whether a person has to
+    approve it before a run follows it. Nothing without an approval where nobody is asked; writes nothing."""
+    mode, approved = mode_of(ctx), load(run_folder(ctx))
+    if approved is None and mode == "off":
+        return {}, False
+    got, waits = current(Path(ctx.take), run_folder(ctx), ctx.profile.name, entries), False
+    if got is not None:
+        doc, _, _, said, _ = got
+        if approved is None or changes(approved, parts_of(doc, entries, said), whole(doc, entries)):
+            approved, waits = _frozen(got, approved, ctx.profile.name, "person"), mode != "auto"
+    if approved is None or not all(ctx.w(f"{n}.json").is_file() for n in ("words", "ingest")):
+        return {}, waits or mode == "ask"
+    words, ing = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("ingest.json"), "ingest")
+    asks = bind.pins_of(approved, bind.fit(approved, words, ing), ing, beat=cuts_on_beat(ctx))
+    return {n: jsonable(rows) for n, rows in asks.items() if rows} | {"qa": [said_rev(approved)]}, waits
+
+
 # ------------------------------------------------------------------------------------------------------- the holding
 class Gate:
     """One run and the approved storyboard. ``ctx._shared["storyboard"]`` while there is something to wait for or to
@@ -310,6 +346,11 @@ class Gate:
         if diff:
             return self._error(ctx, f"The storyboard changed after you approved it: {name_changes(diff)}.")
         return None
+
+    def plain(self) -> bool:
+        """Whether ``hold`` has nothing to say or to approve but what each step is asked, so that it can be answered as
+        soon as the light steps are known to be finished."""
+        return self.mode != "auto" and not self.closed and not (load(self.run) or {}).get("unsupported")
 
     def _error(self, ctx: Ctx, message: str, *, make: bool = False) -> RushesError:
         where = f"{ctx.take} --profile {ctx.profile.name}"

@@ -48,6 +48,11 @@ def said(row: dict) -> str:
     return row.get("say") or f"Changed {edit_log.plain(row['set'][0]['entry'] if row.get('set') else '')}"
 
 
+def quiet(row: dict) -> bool:
+    """The note of which storyboard an edit was made on. It goes with that edit and is no change of its own."""
+    return "set" in row and "say" not in row and bool(k := _keys(row)) and all(x.startswith("storyboard/") for x in k)
+
+
 def _keys(row: dict) -> set[str]:
     return {c["entry"] for c in row.get("set", [])}
 
@@ -55,7 +60,7 @@ def _keys(row: dict) -> set[str]:
 def latest(operations: list[dict]) -> tuple[str | None, str | None]:
     """What Undo and Redo act on: the last change in force, and the last step back that no change followed."""
     off = _undone(operations)
-    sets = {r["op"] for r in operations if "set" in r}
+    sets = {r["op"] for r in operations if "set" in r and not quiet(r)}
     undo = next((r["op"] for r in reversed(operations) if r["op"] in sets - off), None)
     for r in reversed(operations):
         if r["op"] in off:
@@ -152,7 +157,7 @@ def act(
 
     ``{"changed", "say", "ops", "ask", "written", "before", "after"}``: ``ask`` lists later changes that have to go with
     it (``op``, ``say``, ``why``) and nothing was changed; ``written`` is False while a run still reads edits.json (it
-    follows by itself). ``dry``: only what would happen. ``check(state, history)`` may refuse by raising."""
+    follows by itself); ``before`` and ``after`` are the entries. ``dry``: only what would happen. ``check(state, history)`` may refuse by raising."""
     if action not in ACTIONS:
         raise _usage(f"There is no step {action!r}.", f"Use one of {', '.join(ACTIONS)}.")
     take = Path(take)
@@ -161,9 +166,9 @@ def act(
         start, operations = history["start"], history["operations"]
         new, answer = _work_out(start, operations, action, by, op, name, set(agreed))
         answer |= {"ops": [new["op"]] if new else [], "changed": bool(new) and not dry, "written": True}
-        answer["before"] = edit_log.document(edit_log.add_up(start, operations)["entries"])
+        answer["before"] = edit_log.add_up(start, operations)["entries"]
         rows = [new] if new else []
-        answer["after"] = edit_log.document(edit_log.add_up(start, [*operations, *rows])["entries"])
+        answer["after"] = edit_log.add_up(start, [*operations, *rows])["entries"]
         if dry or not new:
             return answer
         known = len(operations)
@@ -260,7 +265,7 @@ def view(history: dict, names: dict[str, str] | None = None) -> dict:
         if "name" in r:
             if r["op"] not in off:
                 versions.append({"op": r["op"], "name": r["name"], "at": r["at"], "by": r["by"], "after": done})
-        elif "set" in r:
+        elif "set" in r and not quiet(r):
             done += 1
             how = "undone" if r["op"] in off else "waiting" if r["op"] in state["waiting"] else "on"
             why = edit_log.reasons(state, r["op"], names, say) if how != "undone" else []

@@ -1465,10 +1465,14 @@ def apply_to_run(
 
 def _effect(ctx: Any, edits: dict, new: dict) -> dict | None:
     """What the run after this apply makes again: against the edits the video was made with, when that is known."""
-    from . import edit_effects, kept  # noqa: PLC0415
+    from . import edit_effects, edit_log, kept  # noqa: PLC0415
+    from .storyboard import approve  # noqa: PLC0415
 
-    last = kept.last_edits(ctx)
-    return edit_effects.effect(ctx, edits if last is None else last, new) if (Path(ctx.outdir) / "state.json").is_file() else None
+    if not (Path(ctx.outdir) / "state.json").is_file():
+        return None
+    asks, waits = approve.wanted(ctx, edit_log.snapshot(ctx.take))
+    before, was = kept.last(ctx) or (edits, asks)
+    return edit_effects.effect(ctx, before, new, was=was, asks=asks, waits=waits)
 
 
 def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]) -> list[dict]:
