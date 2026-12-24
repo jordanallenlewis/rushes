@@ -543,7 +543,7 @@ or Light; System follows the OS while the page is open.
 |---|---|---|
 | built by Rushes and kept | solid, in the text colour (white on dark) | kept pieces and decisions, a finished step, a filled progress bar |
 | cut out, rejected or off | dim grey, and one of: hatched, struck through, hollow, half as high | removed spans, a rejected decision, a long pause |
-| yours, now | gold | the keyboard focus ring, the one piece you picked on the timeline or the storyboard (a gold ring), an edge you dragged and what it brings back (a gold fill with a dashed edge) or takes away (a gold hatch) until it is applied |
+| yours, now | gold | the keyboard focus ring (a clicked text field takes a grey one), the one piece you picked on the timeline or the storyboard (a gold ring), an edge you dragged and what it brings back (a gold fill with a dashed edge) or takes away (a gold hatch) until it is applied |
 | needs a look | the text colour with a broken (dashed or open) outline, an icon and a word | an unsure decision, a stale sign-off, a warning |
 | failed, or destroys | red, always with an icon and a word | a failed step or check, an error, the confirm button of a delete |
 
@@ -584,7 +584,8 @@ control heights (24, 28, 32, and 44 for touch); radii 3, 5, 8 and 12 px; motion 
 and colours are the scale's and that a screen has one primary action.
 
 Hierarchy comes from contrast, weight, size and spacing, never from hue. Panes are separated by hairlines and one
-tonal step, not by cards. Focus is a 2 px gold ring. The video area keeps its colours in both themes, and so do the
+tonal step, not by cards. Focus is a 2 px gold ring; a text field reached with the pointer shows it in the
+strong line grey instead, until Tab is pressed. The video area keeps its colours in both themes, and so do the
 videos people make: caption styles, graphics palettes and brands belong to the profile, not to the program.
 App chrome is not selectable text (no stray caret or selection when clicking around); paths, commands and transcripts
 stay selectable.
