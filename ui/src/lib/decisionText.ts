@@ -1,6 +1,7 @@
-import { stepInSentence } from './stepNames';
 // Plain-words rendering of the agent's decision records. The raw keys and ids stay available for the details
 // disclosure; the card itself speaks in sentences a person can act on.
+
+import { stepInSentence } from './stepNames';
 
 const clock = (secs: number): string => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
 

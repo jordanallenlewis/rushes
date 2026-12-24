@@ -1,1 +1,1 @@
-Review works for videos without speech: every piece is listed with its picture and why it was chosen, and can be dragged, rejected, put back and undone like a piece with words.
+Review works for videos without speech: every piece is listed with its picture and why it was chosen, and can be dragged, rejected, put back and undone like a piece with words. Such a change also wins over the approved storyboard: the final check says that you changed it, and the approved cut comes back when you take the change back.
