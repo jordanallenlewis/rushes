@@ -1,7 +1,8 @@
 import { STEPS, stepInSentence, stepName } from './stepNames';
 import type { Autonomy } from './autonomy.svelte';
 import { fmtTime, type RunView } from './runModel';
-import type { ThreadMessage } from './types';
+import type { DirectionAnswer, ReviewPack, ThreadMessage } from './types';
+import { edgeEffect } from './cutEdges';
 import { isUnsure as unsure } from './reviewFilters';
 import { groupDecisions, type DecisionGroup } from './decisionGroups';
 import type { Decided, Uncertain } from './agentModel';
@@ -61,6 +62,43 @@ export function estimate(run: RunView, previous: Record<string, number>) {
   // A conservative upper estimate. A warm cache can make the actual run shorter.
   const names = new Set([...run.order, ...Object.keys(previous).filter(name => !run.unneeded?.[name])]);
   return Math.ceil([...names].reduce((s, k) => s + (previous[k] || run.stages[k]?.secs || 0), 0));
+}
+
+// Sections whose decisions lie over the cut: whatever happens to them, the video stays as long as it is.
+const OVER_CUT = /^(caption|chapter|graphic|overlay|move|broll|sfx|music|ambience|layout):/;
+const OVER_CUT_KEYS = /^(captions|camoverlay|sound|graphics|moves)\./;
+type Read = DirectionAnswer['changes'][number];
+
+/** How much longer (or shorter, below 0) one change makes the video, in seconds; null when only the run can tell. */
+function longerBy(c: Read, pack: ReviewPack | null): number | null {
+  const d = c.decision;
+  if (!d) return Object.keys(c.profile ?? {}).every((k) => OVER_CUT_KEYS.test(k)) ? 0 : null;
+  if (OVER_CUT.test(d.id)) return 0;
+  const gone = pack?.removed.find((r) => r.id === d.id);
+  if (gone) return d.action === 'reject' ? gone.src1 - gone.src0 : 0;
+  const piece = pack?.cuts.find((x) => x.id === d.id);
+  if (!pack || !piece) return null;
+  if (d.action === 'reject') return piece.out0 - piece.out1;
+  if (!d.edges) return null;
+  const e = edgeEffect(pack, piece, d.edges.src0 ?? piece.src0, d.edges.src1 ?? piece.src1);
+  if (e.refuse) return null;
+  const spans = (list: [number, number][]) => list.reduce((n, [a, b]) => n + b - a, 0);
+  const out = (piece.sentences ?? []).filter((x) => e.gone.includes(x.sid)).map((x): [number, number] => [Math.max(x.src0, piece.src0), Math.min(x.src1, piece.src1)]);
+  return spans(e.back.map((r) => [r.src0, r.src1])) + spans(e.longer) - spans(e.shorter) - spans(out);
+}
+
+/** Before a change that takes minutes: what was understood, where, and what it does to the length. '' when nothing was. */
+export function understoodLine(read: DirectionAnswer | null, pack: ReviewPack | null): string {
+  if (!read?.understood || !read.changes.length) return '';
+  const said = read.changes.map((c) => {
+    const at = c.t ?? pack?.cuts.find((x) => x.id === c.decision?.id)?.out0 ?? null;
+    const text = plain(c.say).trim().replace(/[\s.;]+$/, '');
+    return at === null || /\bat \d+:\d\d/.test(text.split(';')[0]) ? text : `At ${fmtTime(at)}: ${text[0].toLowerCase()}${text.slice(1)}`;
+  });
+  const by = read.changes.map((c) => longerBy(c, pack));
+  const sum = by.some((n) => n === null) ? null : by.reduce<number>((n, x) => n + x!, 0);
+  const length = sum === null ? '' : Math.abs(sum) < 0.05 ? ' The video stays as long as it is.' : ` The video gets about ${Math.abs(sum).toFixed(1)} s ${sum > 0 ? 'longer' : 'shorter'}.`;
+  return sentence(said.join('; ')) + length;
 }
 
 export function nextTurn(queue: Pending[], active: boolean, sending: boolean) {

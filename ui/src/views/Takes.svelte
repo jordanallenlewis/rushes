@@ -121,13 +121,13 @@
   /** What the row offers can be done now: a device that is off shows nothing, one with another release can be looked at. */
   const can = (r: Row) => !needsNew(r) && (!r.stop || (r.stop.look && r.on?.state === 'ready' && ['watch', 'review', 'open', 'storyboard'].includes(r.state.action.id)));
   function act(r: Row) {
-    const { t, state, profile } = r; const device = r.on?.device; const caps = app.capsOf(device);
+    const { t, state, profile } = r; const device = r.on?.device;
     if (!can(r)) return;
     if (state.action.id === 'add' || state.action.id === 'start') return app.go({ view: 'new', take: t.take, device });
     if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile, device });
     if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile, device });
-    if (state.action.id === 'review') return app.go({ view: 'review', take: t.take, profile, device });
-    if (state.action.id === 'open') return app.go({ view: caps.outputs ? 'outputs' : 'review', take: t.take, profile, device });
+    // a finished project opens where its video plays and can be changed; the files are one tab further
+    if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile, device });
     return void start(r);
   }
   async function tryExample() { trying = true; try { const r = await app.here.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
@@ -207,7 +207,7 @@
 {/snippet}
 {#snippet actions(r: Row)}
   <button class="btn sm" disabled={starting === r.key || !can(r)} title={can(r) ? undefined : r.stop?.text} onclick={() => act(r)}>{r.state.action.label}</button>
-  {#if r.state.kind === 'done' && can(r)}<button class="btn sm ghost" onclick={() => app.go({ view: 'review', take: r.t.take, profile: r.profile, device: r.on?.device })}>Review</button>{/if}
+  {#if r.state.kind === 'done' && can(r) && app.capsOf(r.on?.device).outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile, device: r.on?.device })}>Outputs</button>{/if}
   {#if app.capsOf(r.on?.device).projects && !selecting && menuOf(r).length}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
 

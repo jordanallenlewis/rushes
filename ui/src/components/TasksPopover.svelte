@@ -93,7 +93,7 @@
             <span class="meta"><i class="dot {t.state === 'done' ? 'success' : t.state === 'failed' ? 'danger' : ''}" aria-hidden="true"></i>{t.phase} {ago(t.ended, tasks.now)}</span>
           </button>
           <button class="btn sm" onclick={() => go(t, 'review')}>Review</button>
-          {#if t.state === 'done'}<button class="btn sm ghost" onclick={() => go(t, 'outputs')}>Open video</button>{/if}
+          {#if t.state === 'done'}<button class="btn sm ghost" onclick={() => go(t, 'outputs')}>Outputs</button>{/if}
         </li>
       {/each}
     </ul>

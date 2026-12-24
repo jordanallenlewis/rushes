@@ -10,13 +10,14 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, folderName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
+  import FirstPicture from '../components/FirstPicture.svelte';
   import Transport from '../components/Transport.svelte';
 
   const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
@@ -116,7 +117,10 @@
   const videoUrl = $derived(
     current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? client.media(take, profile, 'master') : current.id === 'draft' ? client.media(take, profile, 'draft') : fileUrl(client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; });
+  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
+  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
+  let untouched = $state(true);
+  $effect(() => { if (playing || t > 0) untouched = false; });
   function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
   function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
 
@@ -162,7 +166,7 @@
     if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
     try {
       const r = await client.openFolder(take, profile, 'out');
-      app.toast('ok', `Opened ${r.path}`);
+      app.toast('ok', `Opened the folder “${fileName(r.path.replaceAll('\\', '/').replace(/\/+$/, ''))}”`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
     }
@@ -259,7 +263,7 @@
           {#if current.kind === 'video' && duration}<dt>Length</dt><dd class="num">{fmtTime(duration)}</dd>{/if}
           {#if natural}<dt>Picture</dt><dd class="num">{natural.w} × {natural.h}</dd>{/if}
           {#if file.mtime}<dt>Written</dt><dd class="num">{new Date(file.mtime * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</dd>{/if}
-          <dt>Path</dt><dd class="mono path">{pathOf(file)}</dd>
+          <dt>Folder</dt><dd class="mono path">{folderName(outdir, file.path)}</dd>
         </dl>
         {#if current.kind === 'thumbnails'}
           {@const line = gateLine(thumbInfo[file.path])}
@@ -365,6 +369,7 @@
             <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
               onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
               onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
+            <FirstPicture src={videoUrl} shown={untouched} />
           {/key}
         </div>
         <Transport {playing} time={t} {duration} command="outputs.play" ontoggle={toggle} onseek={seek}>
