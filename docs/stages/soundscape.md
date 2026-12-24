@@ -213,7 +213,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 |---|---|---|
 | `sound.library` | `""` | Your folder of licensed music, ambience and SFX (not settable by agents: a path). |
 | `sound.music` | `"none"` | `auto`, `none` or a track id. |
-| `sound.music_mood` | `"auto"` | auto (upbeat intro, calm main section, warm outro), calm, warm, upbeat, focus. |
+| `sound.music_mood` | `"auto"` | auto (upbeat intro, calm main section, warm outro), calm, warm, upbeat, focus. A mood you name also sets the tempo it looks for: focus up to 64 bpm, calm 64-85, warm 85-100, upbeat from 100. |
 | `sound.music_sections` | `true` | Allow the intro and outro their own track. |
 | `sound.music_where` | `"all"` | `all` = music under the whole video; `bookends` = under the intro and outro only. |
 | `sound.bookend_max_s` | `20.0` | With bookends, the longest the intro and the outro may be (s, 8-60). |

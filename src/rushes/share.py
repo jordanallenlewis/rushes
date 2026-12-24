@@ -18,6 +18,8 @@ Invariants:
   its own. Numbers are finite; the ones between 0 and ``TINY`` are refused, because code divides by them.
 - No shared value starts a program that is not already part of a run, opens a page or names a file.
 - A style read with its lock has every shared value of the lock, today's defaults or not (``resolved``).
+- What the lock filled in is kept apart from what the author wrote (``parted``) and counts as inherited: a stage that asks
+  whether a setting was chosen gets the same answer with and without the lock. Test: tests/test_share_look.py::test_every_stage_reads_the_same_with_and_without_the_lock
 - The description is its author's text: shown as plain text, read by no stage and put into no prompt.
 - A file is never copied through. ``read`` checks it and ``Shared.text`` writes it again from the parsed values.
 - The size is checked before the text is parsed; ``read`` and ``read_lock`` raise ``ShareError`` and nothing else.
@@ -66,6 +68,7 @@ MAX_DOTS = 400  # in one line: the TOML parser's time and memory grow with the s
 MAX_NUMBER, TINY = 1e15, 1e-6
 
 SET = "set"
+MADE = "made"  # [share.made] of a style on this computer: the values its lock filled in
 
 _NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"  # no "--": it separates the two in a run folder's name
 HANDLE = re.compile(rf"(?=.{{3,30}}\Z){_NAME}\Z")
@@ -365,7 +368,8 @@ _shared(
     min_gap=(0, 1),
 )
 _shared("cut", "whether the cuts follow the beat of the music", "on_beat")
-_local("cut", "chosen for the length and the moments of one video", "target_s shot_min_s shot_max_s include")
+_shared("cut", "how long one shot lasts; never three cuts a second, which flickers", shot_min_s=(0.4, 60), shot_max_s=(0.4, 120))
+_local("cut", "chosen for the length and the moments of one video", "target_s include")
 _local("cut", "drops sentences to reach the length of one video", "selector selector_density selector_target_s")
 _local("cut", "words of one speaker; free text can remove speech", "filler_words")
 _shared("retakes", "which attempts are dropped", "enabled cut_fragments script_pick", min_shared_words=(2, 10))
@@ -708,6 +712,7 @@ LOCK_TELLS = frozenset(
 
 # Settings where the first may not be larger than the second (``profiles.validate`` has a few more).
 ORDERED = (
+    ("cut.shot_min_s", "cut.shot_max_s"),
     ("captions.min_duration", "captions.max_duration"),
     ("layout.min_s", "layout.max_s"),
     ("layout.min_screen_s", "layout.max_screen_s"),
@@ -881,10 +886,10 @@ COUPLED = (
 
 
 def derived(values: dict[str, Any]) -> dict[str, Any]:
-    """The checks that follow from a shared file's own settings (``COUPLED``), as flat keys."""
-    out = {}
+    """The checks that follow from the settings of a style that are not the built-in's (``COUPLED``), as flat keys."""
+    out, usual = {}, _over_builtin({"extends": values["extends"]})
     for c in COUPLED:
-        if any(k in values for k in c.settings):
+        if any(k in values and values[k] != usual[k] for k in c.settings):
             flat = _over_builtin(values)
             longest = max(float(flat[k]) for k in c.settings)
             out[c.check] = min(c.cap, max(float(flat[c.check]), round(longest + c.margin, 3)))
@@ -911,11 +916,12 @@ class Shared:
 
     def installed(self, lock: Lock | None = None) -> str:
         """The profile written on this computer: the file's settings and the checks that follow from them. With its
-        ``lock`` every shared setting is written out, so that no later Rushes changes the look; without, whatever the
-        file does not set follows the built-in profile."""
-        values = resolved(self, lock) if lock else self.values
-        notes = ("Every setting is written out, so the look stays as it was made.",) if lock else ()
-        return Shared({**values, **derived(values)}, self.share).text(*notes)
+        ``lock`` every other shared setting is written out too, in a table of its own (``MADE``), so that no later Rushes
+        changes the look; without, whatever the file does not set follows the built-in profile."""
+        made = filled(self, lock) if lock else {}
+        notes = ("[share.made] holds the other settings as they were made. What you write above it wins.",) if lock else ()
+        text = Shared({**self.values, **derived({**made, **self.values})}, self.share).text(*notes)
+        return text + _made_text(made)
 
 
 def _is(kind: type, ok: Callable[[Any], Any]) -> Callable[[Any], bool]:
@@ -1176,6 +1182,60 @@ def resolved(shared: Shared, lock: Lock) -> dict[str, Any]:
     return values
 
 
+def filled(shared: Shared, lock: Lock) -> dict[str, Any]:
+    """What the lock says beyond the author's file, as flat keys: every setting the author left alone, a table whose
+    entries merge as a whole, and the number of a value the file takes from the platform."""
+    resolved(shared, lock)  # refuses a lock that does not belong here
+    left = lambda k: k not in shared.values or k in P.MERGED_KEYS or shared.values[k] == "platform"  # noqa: E731
+    return {k: v for k, v in lock.shared.items() if k in _flat_rules() and left(k)}
+
+
+def _made_text(made: dict[str, Any]) -> str:
+    from .profile_history import _toml_scalar  # noqa: PLC0415
+
+    rows = [f"{json.dumps(k)} = {_toml_scalar(v)}" for k, v in sorted(made.items())]
+    return "\n".join(["", f"[share.{MADE}]", *rows, ""]) if made else ""
+
+
+def _made(table: Any) -> dict[str, Any]:
+    """The ``MADE`` table of an installed style, held to the rules of a shared file: it is no way around them."""
+    try:
+        if not isinstance(table, dict):
+            raise _refuse("syntax", "must be a table")
+        sifted = _sift(P.unflatten(table))
+        if problems := [Problem(x.cls, x.key, _why_not(x)) for x in sifted.left] + sifted.problems:
+            raise ShareError(problems)
+    except ShareError as e:
+        raise P.ProfileError(f"[share.{MADE}] was changed: {e.message} (import the style again)") from None
+    return dict(table)
+
+
+def parted(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A profile file's nested values in two parts: what its author or its owner wrote, and what a lock filled in (flat).
+    A file from before ``MADE`` has both in one: there, a value the built-in has too counts as filled in."""
+    table = data.get("share")
+    if not isinstance(table, dict):
+        return data, {}
+    if MADE in table:
+        return data, _made(table[MADE])
+    base = str(data.get("extends")).removeprefix("builtin:")
+    if "values_sha256" not in table or base not in _builtin_names():
+        return data, {}
+    flat, shareable = P.flatten(data), {k for k, c in _flat_rules().items() if "shared" in c}
+    if 2 * len(shareable & flat.keys()) < len(shareable):  # nobody writes that many by hand
+        return data, {}
+    usual = _builtin_flat(P.BUILTIN, base)
+    same = lambda k: usual.get(k) in ("platform", flat[k]) or _plain(flat[k]) == _plain(usual.get(k))  # noqa: E731
+    made = {k: flat[k] for k in shareable & flat.keys() if k != "description" and same(k)}
+    now, all_of_it = derived({k: v for k, v in flat.items() if k not in made}), _over_builtin(flat)
+    for c in COUPLED:  # the check was written for the built-in's own pauses too
+        longest = round(max(float(all_of_it[k]) for k in c.settings) + c.margin, 3)
+        if c.check not in now and flat.get(c.check) == min(c.cap, max(float(usual[c.check]), longest)):
+            flat.pop(c.check)
+    look = P.flatten(_sift(P.unflatten(made), check=False).tree)  # a card's texts are not part of a style
+    return P.unflatten({k: v for k, v in flat.items() if k not in made}), look
+
+
 @dataclass
 class LockCheck:
     """What differs between the day a style was made and today."""
@@ -1248,13 +1308,18 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         raise RushesError("usage", f"{prof.name} is a built-in profile", fix="export your own profile (rushes profile new)")
     base = next(Path(f) for f in prof.chain if builtin in Path(f).resolve().parents)
     flat: dict[str, Any] = {}
+    made: dict[str, Any] = {}  # what the lock of a style below filled in: it goes into the new lock, not into the file
     parent = ""
     for f in reversed(own):
-        data = P._read(f)
+        data, kept = parted(P._read(f))
+        flat = {k: v for k, v in flat.items() if k not in kept}
+        made = {k: v for k, v in made.items() if k in P.MERGED_KEYS or k not in P.flatten(data)} | kept
         table = data.get("share")
         parent = _made_from(f, table if isinstance(table, dict) else {}) or parent
         P._layer(flat, {}, data, str(f))  # tables keyed by entry merge
-    flat |= {k: v for k, v in prof.values.items() if k.startswith("brand_values.")}  # read from the brand file
+    flat |= {
+        k: v for k, v in prof.values.items() if k.startswith("brand_values.") and k not in prof.made
+    }  # read from the brand file
     flat = {k: v for k, v in flat.items() if k not in P.DEPRECATED_THUMBNAIL_KEYS}
     doc = _cleaned(P.unflatten(flat | {"extends": f"builtin:{base.stem}"}))
     sifted = _sift(doc)
@@ -1268,7 +1333,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         raise ShareError(problems, fix="change those values in your profile, then export again")
     values = P.flatten(sifted.tree)
     shared = Shared(values, {})
-    lock = lock_text(effective(load_text(shared.text())), _told(P.flatten(sifted.own), base.stem))
+    lock = lock_text(effective(load_text(shared.text() + _made_text(made))), _told(P.flatten(sifted.own), base.stem))
     locked = P._locked(dict.fromkeys(k for k, c in _flat_rules().items() if "shared" in c), prof.get("locks") or [])
     needs = sorted(f for f, when in _BEST_WITH.items() if when(_over_builtin(values)))
     shared.share = {
@@ -1380,8 +1445,8 @@ def _read_once(raw: bytes, _builtin: Path) -> Shared:
 
 
 @functools.lru_cache(maxsize=32)
-def _resolved_once(raw: bytes, lock: bytes, builtin: Path) -> dict[str, Any]:
-    return resolved(_read_once(raw, builtin), read_lock(lock))
+def _filled_once(raw: bytes, lock: bytes, builtin: Path) -> dict[str, Any]:
+    return filled(_read_once(raw, builtin), read_lock(lock))
 
 
 def _file_bytes(file: Path) -> bytes:
@@ -1405,7 +1470,7 @@ def unpacked(file: Path) -> dict[str, Any]:
 
 def stored(file: Path) -> dict[str, Any]:
     """The nested values of a style in the ``hub`` folder as it was made (``resolved``), checked by hash and by the rules
-    on every load."""
+    on every load. What the lock filled in is in ``share.made``."""
     ref = P.hub_ref(file)
     try:
         raw = _file_bytes(file)
@@ -1413,9 +1478,9 @@ def stored(file: Path) -> dict[str, Any]:
         if len(raw) <= MAX_BYTES and sha256(raw) != want:
             raise P.ProfileError(f"{ref} was changed on this computer: remove {file} and get the style again")
         shared = _read_once(raw, P.BUILTIN)
-        values = _resolved_once(raw, _file_bytes(file.with_suffix(".lock.json")), P.BUILTIN)
+        made = _filled_once(raw, _file_bytes(file.with_suffix(".lock.json")), P.BUILTIN)
     except OSError as e:
         raise P.ProfileError(f"{ref} cannot be read ({e.strerror}): get the style again") from e
     except ShareError as e:
         raise P.ProfileError(f"{ref} is not a valid shared style: {e.message}") from e
-    return {**P.unflatten(values), "share": dict(shared.share)}
+    return copy.deepcopy({**P.unflatten(shared.values), "share": {**shared.share, MADE: made}})

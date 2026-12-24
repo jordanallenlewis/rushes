@@ -97,6 +97,15 @@ def catalogue(ctx: Ctx) -> list[ss.Asset]:
     return ss.catalogue(soundpack.materialise(), library(ctx), allowed_plugins(ctx))
 
 
+def mood_key(values: dict) -> dict:
+    """``values`` of a stage whose music this module picks, as they enter its key: a mood that a person chose picks by
+    that mood's own tempo range since then, so those runs, and no others, choose again."""
+    mood = values.get("sound.music_mood", "auto")
+    if values.get("sound.music") != "auto" or mood == "auto":
+        return values
+    return {**values, "sound.music_mood": f"{mood}, at its own tempo"}
+
+
 def choose_music(
     S: dict, cat: list[ss.Asset], runtime: float, words: list[tuple[float, float]], chapters: list[float], whole: bool = False
 ) -> list[dict]:
