@@ -170,7 +170,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `engine` | string | `words`, `silence`, `auto-editor`, `highlights`, `none` | words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; highlights = the best cut.target_s seconds by picture activity, sound (level and onsets) and speech, in shots of cut.shot_min_s to cut.shot_max_s played in source order, never crossing a hard cut or splitting a sentence (for action footage, little or no speech, or a long take that must come down to a set length; no transcript needed; work/highlights.json lists the shots); none = keep everything. |
+| `engine` | string | `words`, `silence`, `auto-editor`, `highlights`, `none` | words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; highlights = the best cut.target_s seconds by picture activity, a clear view, sound (level and onsets) and speech, in shots of cut.shot_min_s to cut.shot_max_s played in source order, never crossing a hard cut or splitting a sentence (for action footage, little or no speech, or a long take that must come down to a set length; no transcript needed; work/highlights.json lists the shots); none = keep everything. |
 | `target_s` | number | 1..3600 | highlights engine: the length of the edit (s). A take no longer than this plus one shortest shot is kept whole. |
 | `shot_min_s` | number | 0.25..60 | highlights engine: the shortest shot (s). |
 | `shot_max_s` | number | 0.25..120 | highlights engine: the longest shot (s); a shot grows past it, up to three times, only to hold a whole sentence. |
