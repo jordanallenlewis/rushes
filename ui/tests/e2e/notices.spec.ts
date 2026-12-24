@@ -420,6 +420,21 @@ test('the page about updates says it itself: no card over it, and the card is ba
   await expect(card(page, 'is ready')).toBeVisible();
 });
 
+test('a card stands clear of the switches and buttons of the settings', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await several(page);
+  for (const part of ['general', 'updates', 'notices']) {
+    await page.evaluate((p) => { location.hash = `#/settings/${p}`; }, part);
+    await expect(page.locator('.set-row').first()).toBeVisible();
+    await page.waitForTimeout(450);
+    await expect(page.locator('.notice').first()).toBeVisible();
+    expect(await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.notice')].map((e) => e.getBoundingClientRect());
+      return [...document.querySelectorAll('.set-row > :last-child')].filter((e) => { const r = e.getBoundingClientRect(); return cards.some((c) => c.left < r.right && r.left < c.right && c.top < r.bottom && r.top < c.bottom); }).length;
+    }), part).toBe(0);
+  }
+});
+
 test('whatever goes on, the button says what the update waits for', async ({ page }) => {
   const app = await shellBridge(page);
   await page.goto('');
