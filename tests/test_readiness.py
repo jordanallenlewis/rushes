@@ -82,7 +82,11 @@ def test_two_workers(parts, tmp_path, monkeypatch):
         h = handler.__new__(handler)
         data = json.dumps(body).encode()
         h.path, h.command, h.client_address = "/v1/prepare", "POST", ("192.0.2.2", 0)
-        h.connection, h.rfile, h._json = Mock(**{"gettimeout.return_value": None}), io.BytesIO(data), Mock()  # the body has a time limit
+        h.connection, h.rfile, h._json = (
+            Mock(**{"gettimeout.return_value": None}),
+            io.BytesIO(data),
+            Mock(),
+        )  # the body has a time limit
         h.headers = {"Content-Length": str(len(data)), "Authorization": "Bearer " + (credential or token)}
         if body is None:
             h.command, h.path = "GET", "/v1/readiness"
