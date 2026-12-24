@@ -356,6 +356,7 @@ def test_denoise_keeps_the_voice_on_its_words(tmp_path):
 
 def test_qa_audio_offset_catches_a_delayed_master(tmp_path):
     """Synthetic clicks: a master whose audio runs 25 ms late (after one AAC encode) is caught; an aligned one is not."""
+    from rushes.render import ff
     from rushes.stages.qa import audio_offset_ms
 
     x = np.zeros(4 * SR, np.float32)
@@ -374,13 +375,15 @@ def test_qa_audio_offset_catches_a_delayed_master(tmp_path):
                 "-y",
                 "-i",
                 tmp_path / f"{name}.wav",
-                "-c:a",
-                "aac",
+                *ff.AAC,  # as a master: FFmpeg 9.1 never ends a mono encode of these clicks at 192k
                 "-b:a",
-                "192k",
+                "384k",
+                "-ac",
+                "2",
                 tmp_path / f"{name}.m4a",
             ],
             check=True,
+            timeout=60,
         )
         run_(
             ["ffmpeg", "-v", "error", "-y", "-i", tmp_path / f"{name}.m4a", "-c:a", "pcm_f32le", tmp_path / f"{name}_d.wav"],

@@ -1,5 +1,6 @@
 """The sound of a finished video keeps the mix's peaks (`rushes.render.sound_peaks`, the encoder settings in `render.ff`)."""
 
+import shutil
 import subprocess
 
 import numpy as np
@@ -15,6 +16,8 @@ from .conftest import atomic_ffmpeg, has_ffmpeg
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 RATE, SECONDS = 48000, 6
+TRIES = 20  # sounds to look through for a raised peak: about every fifth has one
+RAISED_DB = sound_peaks.ALLOWED_DB + 0.2  # clearly more than the film may keep
 
 
 def drums(seed):
@@ -28,38 +31,76 @@ def drums(seed):
     return master_limit(np.stack([y, y], 1).astype(np.float32), RATE, -1.5)[0].astype(np.float32)
 
 
-def film(tmp_path, seed, bitrate):
-    """A finished video made from the drums, its sound measured, and the picture's packets."""
+def wide_drums(seed):
+    """`drums` with other noise left and right, which costs the encoder more: at 384k it raises these on every build."""
+    left, right = drums(2 * seed)[:, 0], drums(2 * seed + 1)[:, 0]
+    return np.stack([left, right], 1)
+
+
+def raised_sound(tmp_path, bitrate):
+    """Drums with a peak that this FFmpeg's encoder raises. Which ones do depends on the build, so look for one, with
+    the sound alone."""
     import soundfile as sf
 
-    pic, mix, out = tmp_path / "pic.mkv", tmp_path / f"{seed}.wav", tmp_path / f"{seed}.mp4"
+    mix, enc, back = tmp_path / "try.wav", tmp_path / "try.mp4", tmp_path / "back.wav"
+    rose = []
+    for seed in range(TRIES):
+        sound = wide_drums(seed)
+        sf.write(mix, sound, RATE, subtype="FLOAT")
+        atomic_ffmpeg(enc, "-i", mix, *ff.AAC, "-b:a", bitrate, "-ar", RATE, "-ac", "2")
+        atomic_ffmpeg(back, "-i", enc, "-c:a", "pcm_f32le")
+        rose.append(round(measure(back)["TP"] - measure(mix)["TP"], 2))
+        if rose[-1] > RAISED_DB:
+            return sound
+    pytest.fail(f"no peak of {TRIES} sounds rose over {RAISED_DB:.1f} dB at {bitrate}, so nothing was tested: {rose}")
+
+
+def film(tmp_path, name, bitrate, sound):
+    """A finished video made from the ``sound``, its sound measured, and the picture's packets."""
+    import soundfile as sf
+
+    pic, mix, out = tmp_path / "pic.mkv", tmp_path / f"{name}.wav", tmp_path / f"{name}.mp4"
     if not pic.exists():
         atomic_ffmpeg(pic, "-f", "lavfi", "-i", f"testsrc2=s=160x90:r=30:d={SECONDS}", "-c:v", "ffv1")
-    sf.write(mix, drums(seed), RATE, subtype="FLOAT")
+    sf.write(mix, sound, RATE, subtype="FLOAT")
     enc = EncoderChoice.delivery("cpu", "libx264", 23)
     encode_delivery(pic, mix, enc, out, fps=30.0, frames=30 * SECONDS, audio_bitrate=bitrate)
-    wav = tmp_path / "heard.wav"
-    atomic_ffmpeg(wav, "-i", out, "-vn", "-c:a", "pcm_f32le")
-    cmd = ["ffmpeg", "-v", "error", "-i", str(out), "-map", "0:v", "-c", "copy", "-f", "framemd5", "-"]
-    return measure(wav), measure(mix), subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    heard, picture = judge(out)
+    return heard, measure(mix), picture
+
+
+def judge(video):
+    """Its sound measured, and the picture's packets."""
+    wav = video.with_name("heard.wav")
+    atomic_ffmpeg(wav, "-i", video, "-vn", "-c:a", "pcm_f32le")
+    cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v", "-c", "copy", "-f", "framemd5", "-"]
+    return measure(wav), subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
 
 
 def test_the_encoder_does_not_turn_drums_into_spikes(tmp_path, monkeypatch):
     """With noise substitution on, ffmpeg brings these mixes (peak 0.83) back at 1.10, 1.05 and 1.09: over full scale."""
     monkeypatch.setattr(sound_peaks, "hold", lambda *a: False)
-    heard = {seed: film(tmp_path, seed, "384k")[0] for seed in (2, 5, 27)}
+    heard = {seed: film(tmp_path, seed, "384k", drums(seed))[0] for seed in (2, 5, 27)}
     assert all(m["clipped"] == 0 and m["peak"] < -1.0 for m in heard.values()), heard
 
 
-@pytest.mark.parametrize("seed, bitrate", [(19, "384k"), (25, "320k")])
-def test_a_raised_peak_is_turned_down_and_the_picture_stays(tmp_path, monkeypatch, seed, bitrate):
-    with monkeypatch.context() as m:
-        m.setattr(sound_peaks, "hold", lambda *a: False)
-        raised, _mix, picture = film(tmp_path, seed, bitrate)
-    heard, mix, same = film(tmp_path, seed, bitrate)
-    assert raised["TP"] > mix["TP"] + 1, "the encode no longer raises this peak: take another seed"
+@pytest.mark.parametrize("bitrate", ["384k", "320k"])
+def test_a_raised_peak_is_turned_down_and_the_picture_stays(tmp_path, monkeypatch, bitrate):
+    sound = raised_sound(tmp_path, bitrate)
+    hold, left_alone = sound_peaks.hold, tmp_path / "left-alone.mp4"
+
+    def watched(video, *a):  # the same encode before the peak is turned down: two encodes of a picture may differ
+        shutil.copyfile(video, left_alone)
+        return hold(video, *a)
+
+    monkeypatch.setattr(sound_peaks, "hold", watched)
+    heard, mix, same = film(tmp_path, "film", bitrate, sound)
+    raised, picture = judge(left_alone)
+    assert raised["TP"] > mix["TP"] + RAISED_DB, "the film's encode did not raise the peak that the sound's own did"
+    assert heard["TP"] < raised["TP"]
     assert heard["TP"] <= mix["TP"] + sound_peaks.ALLOWED_DB + 0.1 and heard["clipped"] == 0
-    assert abs(heard["I"] - mix["I"]) <= 0.3 and heard["dur"] == raised["dur"]
+    # against the same encode left alone: FFmpeg 9.1 by itself makes 320k half a dB quieter than the mix
+    assert abs(heard["I"] - raised["I"]) <= 0.2 and heard["dur"] == raised["dur"]
     assert same == picture
     assert not list(tmp_path.glob("*.sound"))
 

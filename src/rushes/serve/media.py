@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import procs
 from ..cache import read_text_shared
 from ..contract import RushesError
 from ..util import jload, which
@@ -199,17 +200,20 @@ def _run(cmd: list[str], *, timeout: float, max_out: int | None = None, sink: Ca
          pass_fds: tuple[int, ...] = (), what: str = "ffmpeg") -> tuple[int, bytes]:  # fmt: skip
     """Run ``cmd`` (at most SOURCE_JOBS at once) and stream its stdout: to ``sink`` chunk by chunk, else into memory
     (``RushesError`` past ``max_out`` bytes). The process is killed when it runs past ``timeout`` seconds, when
-    the output is too long and on any error. stderr is dropped. Returns (exit code, stdout or b"" with a sink)."""
+    the output is too long and on any error; on Windows with every program it started, because ``ffmpeg`` there is
+    often a small starter whose child would hold the output open. stderr is dropped. Returns (exit code, stdout or b""
+    with a sink)."""
     with _JOBS:
         p = subprocess.Popen(  # noqa: S603
-            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, pass_fds=pass_fds
-        )
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, pass_fds=pass_fds,
+            creationflags=procs.start_flags(),
+        )  # fmt: skip
+        procs.put_in_job(p)  # Windows: it runs only once it is in its job; nothing elsewhere
         late = threading.Event()
 
         def kill() -> None:
             late.set()
-            with contextlib.suppress(OSError):
-                p.kill()
+            procs._kill(p)
 
         timer = threading.Timer(timeout, kill)
         timer.daemon = True
@@ -228,11 +232,13 @@ def _run(cmd: list[str], *, timeout: float, max_out: int | None = None, sink: Ca
             p.wait()  # end of output comes just before the exit: let it finish (the timer still stops one that hangs)
         finally:
             timer.cancel()
+            timer.join()  # a stop under way still uses the job
             if p.poll() is None:
-                p.kill()
+                procs._kill(p)
             if p.stdout:
                 p.stdout.close()
             p.wait()
+            procs.close_job(p)
         if late.is_set():
             raise RushesError(
                 "stage_failed", f"{what} took longer than {timeout:g} s and was stopped", fix="check the file plays"

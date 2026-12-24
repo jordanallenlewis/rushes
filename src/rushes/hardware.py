@@ -1041,11 +1041,16 @@ def ort_session(
             asked = ", ".join(gpu) or f"a provider for {', '.join(wanted)}"
             reason = ""
             add_config = getattr(opts, "add_session_config_entry", None)
-            if callable(add_config):
+            if callable(add_config) and gpu:
                 del sess
                 try:
                     add_config("session.disable_cpu_ep_fallback", "1")
-                    diagnostic = ort.InferenceSession(str(model), **kwargs)
+                    # the CPU named in the list contradicts that option: the answer would be about the options, not the GPU
+                    keep = [i for i, n in enumerate(names) if n != "CPUExecutionProvider"]
+                    alone = {**kwargs, "providers": [names[i] for i in keep]}
+                    if "provider_options" in kwargs:
+                        alone["provider_options"] = [kwargs["provider_options"][i] for i in keep]
+                    diagnostic = ort.InferenceSession(str(model), **alone)
                     del diagnostic
                 except Exception as error:  # noqa: BLE001 - this is the provider's own diagnostic
                     reason = _provider_error_reason(error)

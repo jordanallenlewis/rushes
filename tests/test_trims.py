@@ -1483,6 +1483,21 @@ def test_kept_restarts_cover_the_first_attempt(tmp_path, clean):
         assert all(c["t1"] - c["t0"] >= 0.5 for c in cues)
 
 
+@pytest.mark.parametrize("copy", [2, 3])
+def test_a_double_the_cut_had_no_room_for_is_known_by_either_copy(copy):
+    """The cut tries the first "so" of "so, so these are", then the second, and records the last one it tried."""
+    w = seq("other direction. so, so these are really large")
+    trim = {"reason": "repeat", "action": "keep", "why": "min_piece", "w0": copy, "w1": copy, "words": [w[copy]["w"]]}
+    assert trims.leftovers(w)["doubles"], "without a reason on record it stays a finding"
+    assert not trims.leftovers(w, allowed=trims.kept_words([trim], w))["doubles"]
+
+
+def test_a_kept_word_does_not_excuse_its_neighbour():
+    w = seq("we went to to the shop and and home")
+    assert trims.kept_words([{"reason": "repeat", "w0": 3, "w1": 3}], w) == {2, 3}
+    assert trims.kept_words([{"reason": "filler", "w0": 3, "w1": 3}, {"reason": "repeat", "w0": 5, "w1": 5}], w) == {3, 5}
+
+
 def test_parallel_apples_keep_both_colours():
     assert detect(seq("I love red apples. I love green apples."), sent_of={i: i // 4 for i in range(8)}) == []
 
