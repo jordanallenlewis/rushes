@@ -61,6 +61,7 @@
   let pack = $state<ReviewPack | null>(null);
 
   let packError = $state<{ title: string; text: string } | null>(null);
+  let packOf = ''; // which video `pack` belongs to
   let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'draft' | 'master' | 'ba'>('master');
   let draftOk = $state(false);
@@ -177,11 +178,14 @@
     void draftN;
     let current = true;
     dismissed = [];
-    pack = null;
+    // the list stays while it is read again: emptied, it would lose the focus and the keys pressed meanwhile
+    const of = `${s.take}/${s.profile}`;
+    if (of !== packOf) pack = null;
+    packOf = of;
     packError = null;
     app.client.reviewPack(s.take, s.profile).then(
       (value) => { if (current) pack = value; },
-      (error) => { if (current) packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
+      (error) => { if (!current) return; pack = null; packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
   });
