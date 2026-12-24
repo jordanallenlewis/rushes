@@ -20,7 +20,7 @@ from ..pipeline import Ctx, StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE, Piece
 from ..util import filter_script_flag, log
-from . import ff
+from . import ff, sound_peaks
 from .camera import Seg, move_filter
 from .compose import apply_dissolves, ass_filter, run_chain
 
@@ -201,12 +201,14 @@ def encode(
         ]
 
         def build(bitrate: str, cmd: list[str] = cmd) -> list[str]:
-            aud = ["-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2"]
+            aud = [*ff.AAC, "-b:a", bitrate, "-ar", "48000", "-ac", "2"]
             return [*cmd, *aud, "-t", f"{frames / float(r):.6f}", "-movflags", "+faststart", str(tmp)]
 
         log(f"render: encoding with {enc} ({accel})")
-        res = ff.delivery_encode(build, audio_bitrate or ctx.p("render.audio_bitrate", "384k"), f"encoding with {enc}")
+        bitrate = audio_bitrate or ctx.p("render.audio_bitrate", "384k")
+        res = ff.delivery_encode(build, bitrate, f"encoding with {enc}")
         if res.returncode == 0:
+            sound_peaks.hold(tmp, audio, frames / float(r), bitrate)
             tmp.replace(dst)
             return {"accel": accel, "encoder": enc, "args": cargs}  # what ran
         tmp.unlink(missing_ok=True)

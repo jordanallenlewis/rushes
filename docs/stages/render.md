@@ -122,6 +122,11 @@ others fade, and the mark holds 1.25 s with no picture change. No tile covers th
 the mask's ink, so the wall reads as the mark; raise `montage.max_tiles`, often to 1024, when either fails) and
 `montage_hold_still`; the command fails when one does. Off by default (`montage.source = ""`).
 
+**Sound peaks.** A lossy sound encode adds a little to the loudest peaks, and on drums or room noise now and then a
+lot. After the encode, render reads the finished sound back. If a peak came out more than 0.4 dB over the mix's loudest
+one, it turns the mix down for that moment only (about a tenth of a second) and makes the sound again; the picture is
+copied, not encoded again. The log says when it did.
+
 **Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over
 the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the
 fade-up and fade-down, so it fades with the picture and adds no pass. It sits `3.5 %` of the short side in from its

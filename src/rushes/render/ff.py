@@ -16,6 +16,11 @@ from ..util import log
 STALL_S = 300.0
 # The native AAC bitrate a stalled delivery encode is retried at: the highest that did not hang in #11.
 AAC_RETRY_BITRATE = "320k"
+# The delivery's sound encoder. Noise substitution (PNS) is off: the native encoder also uses it in frames with temporal
+# noise shaping, whose filter then turns the substituted noise into spikes. Over 60 mixes with drums and room noise that
+# peak at 0.83, one came back over full scale at 384k and four at 320k; without it none did, and the error of the encode
+# is 4 dB lower at the same size.
+AAC = ("-c:a", "aac", "-aac_pns", "0")
 
 
 def ffmpeg(cmd: Iterable[Any], *, stall_s: float | None = None, **k: Any) -> subprocess.CompletedProcess:

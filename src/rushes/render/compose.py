@@ -35,7 +35,7 @@ from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
 from ..util import filter_script_flag
-from . import ff
+from . import ff, sound_peaks
 from .camera import Seg, move_filter
 from .windows import Window
 
@@ -708,11 +708,12 @@ def encode_delivery(
     cmd += ["-vf", ",".join(vf), *enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
 
     def build(bitrate: str) -> list[str]:
-        aud = ["-af", "apad", "-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
+        aud = ["-af", "apad", *ff.AAC, "-b:a", bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
         return [*cmd, *aud, "-movflags", "+faststart", str(tmp)]
 
     res = ff.delivery_encode(build, audio_bitrate, f"delivery encode with {enc.encoder}")
     if res.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"delivery encode with {enc.encoder} failed:\n{res.stderr[-1500:]}")
+    sound_peaks.hold(tmp, audio, frames / float(r), audio_bitrate)
     tmp.replace(dst)

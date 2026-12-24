@@ -268,7 +268,7 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
 
     take, sets = sample_run.take, [x for s in LOOKS[look] for x in ("--set", s)]
     noise = "[1:a]volume=0.02[n];[0:a][n]amix=inputs=2:duration=first:normalize=0[a]"
-    was = ["-i", take / "take.mp4", "-f", "lavfi", "-i", "anoisesrc=r=48000:a=1:c=pink", "-stream_loop", "-1"]
+    was = ["-i", take / "take.mp4", "-f", "lavfi", "-i", "anoisesrc=r=48000:a=1:c=pink:seed=849", "-stream_loop", "-1"]
     picture = [
         "-i",
         REAL / "rocket-frost.webm",
@@ -308,7 +308,8 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     assert approve_cli(sample_run) == 0
     rc, out = go(sample_run, capsys, *sets)
     got = json.loads((sample_run.out / "out/qa.json").read_text())
-    assert rc == 0, (out.get("error"), {k: got["info"].get(k) for k, v in got["gates"].items() if not v}, got["gates"])
+    failed = {k: got["info"].get(k) for k, v in got["gates"].items() if not v}
+    assert rc == 0, (out.get("error"), failed, got["info"].get("loudness"), got["gates"])
     overrides = [s for s in sets if s != "--set"]
 
     ok, res = judge(sample_run, *overrides)

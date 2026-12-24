@@ -267,7 +267,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 @stage(
     "shorts",
     edits=["shorts"],
-    version=7,
+    version=8,
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
         "llm",
@@ -304,6 +304,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/short*.crop",
         "work/short*/**",
         "work/short_*.filter",
+        "out/short_*.part.sound/**",
         "out/short_*.mp4",
         "out/short_*.part.mp4",
     ],
