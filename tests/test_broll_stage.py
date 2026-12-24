@@ -67,9 +67,10 @@ def test_ingest_keeps_a_short_silent_screen_out_of_main_and_records_it(tmp_path,
 
 
 @ffmpeg_only
-def test_without_broll_the_screen_still_fails_as_main(tmp_path):
-    """Today's behaviour the inserts fix: the larger silent screen becomes main and ingest stops for lack of audio."""
-    from rushes.pipeline import Ctx, StageFailed
+def test_without_broll_the_screen_becomes_main(tmp_path):
+    """Today's behaviour the inserts fix: the larger screen recording becomes main and is edited as a silent video."""
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import Ctx
     from rushes.profiles import load
     from rushes.stages.ingest import ingest
 
@@ -79,8 +80,8 @@ def test_without_broll_the_screen_still_fails_as_main(tmp_path):
     _screen(take / "screen-map.mp4", 2.0, "640x360", busy=True)
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
     ctx.stage = "ingest"
-    with pytest.raises(StageFailed, match="no audio stream"):
-        ingest(ctx)
+    ingest(ctx)
+    assert read_artifact(ctx.w("ingest.json"), "ingest")["main"].endswith("screen-map.mp4")
 
 
 def test_ingest_key_ignores_broll_while_it_is_off():

@@ -226,6 +226,8 @@ you verified yourself, and keep tool-generated trailers and session links out of
    title as the subject (the only merge method on `main`; linear history). There is no merge queue. Every push to `main`
    then runs the **full tier**. If it fails there, the change is fixed or reverted before anything else is merged, so a
    change to the pipeline, the stages or rendering should run with `full-ci` first.
+9. **You are credited in the README** without doing anything: a check names everyone with merged work who is missing
+   from the Contributors table, and a maintainer adds them with `python3 scripts/contributors.py --write`.
 
 ### Required checks
 

@@ -1,0 +1,1 @@
+Escape and Tab keep working in a dialog of the studio after its button was pressed and the answer was a problem, for example when a style could not be checked. The keyboard focus used to fall out of the dialog.

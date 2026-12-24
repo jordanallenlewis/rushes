@@ -2309,6 +2309,16 @@ def layout_faces(
     return faces
 
 
+def visible_faces(ctx: Ctx, pieces: list, bspans: list[dict], fps: float) -> dict | None:
+    """The faces of the finished picture in output time: the face track through the cut, the layout and the camera
+    moves, without what a B-roll span hides. None when nobody looked for faces (no face track)."""
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
+    main = ((analysis or {}).get("rushes") or {}).get("main") or {}
+    if not main or main.get("face_reason"):
+        return None
+    return layout_faces(analysis, pieces, load_layout(ctx), segs=load_segments(ctx), hidden=broll_hidden(bspans, fps))
+
+
 def faces_in_output(
     analysis: dict | None, pieces: list, role: str = "main", segs: list | None = None, hidden: list | None = None
 ) -> dict:

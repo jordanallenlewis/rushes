@@ -3462,6 +3462,11 @@ def build_parser() -> argparse.ArgumentParser:
         "computer; it reports as rushes run --json --events does",
     )
     p.add_argument(
+        "--no-account",
+        action="store_true",
+        help="a server others reach through a proxy: nobody signs in, rates or publishes in the studio",
+    )
+    p.add_argument(
         "--supervised",
         type=int,
         metavar="API",

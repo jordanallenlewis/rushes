@@ -71,6 +71,7 @@
 "captions.emphasis_max_per_min" = "Most emphasized captions a minute"
 "captions.outline" = "Caption outline"
 "captions.place" = "Where captions sit"
+"captions.over_faces" = "Captions may cover a face"
 "captions.scrim" = "Dark band behind the captions"
 "captions.shadow" = "Caption shadow"
 "captions.style" = "Caption style"

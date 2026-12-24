@@ -5,16 +5,17 @@
   import { problemsOf, trouble, when } from '../../lib/styleWords';
   import type { StyleComment, StyleThread } from '../../lib/types';
   import SignIn from './SignIn.svelte';
+  import ToAccount from './ToAccount.svelte';
   let { id, author, onreport }: { id: string; author: string; onreport: (what: { type: 'comment'; id: string; name: string }) => void } = $props();
   let list = $state.raw<StyleThread[] | null>(null); let failed = $state(''); let text = $state(''); let to = $state<StyleThread | null>(null); let answer = $state('');
-  let busy = $state(false); let bad = $state(''); let writing = $state(false);
+  let busy = $state(false); let bad = $state(''); let you = $state(false); let writing = $state(false);
   const total = $derived((list ?? []).reduce((n, c) => n + (c.text ? 1 : 0) + c.replies.length, 0));
   async function load() { try { list = (await app.client.styleComments(id)).comments; failed = ''; } catch (e) { failed = trouble(e).title; } }
   onMount(() => void load());
   async function send(e: SubmitEvent, reply?: string) {
     e.preventDefault(); const said = (reply ? answer : text).trim(); if (!said || busy) return;
-    busy = true; bad = '';
-    try { list = (await app.client.styleComment(id, said, reply)).comments; if (reply) { answer = ''; to = null; } else { text = ''; writing = false; } } catch (err) { const t = trouble(err); bad = [`${t.title}. ${t.text}`, ...problemsOf(err)].join(' '); } finally { busy = false; }
+    busy = true; bad = ''; you = false;
+    try { list = (await app.client.styleComment(id, said, reply)).comments; if (reply) { answer = ''; to = null; } else { text = ''; writing = false; } } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = [`${t.title}. ${t.text}`, ...problemsOf(err)].join(' '); } finally { busy = false; }
   }
   async function remove(c: StyleComment) { try { await app.client.styleUncomment(c.id); await load(); app.toast('ok', 'Your comment is gone.'); } catch (e) { app.toast('error', trouble(e).title, trouble(e).text); } }
   function reply(c: StyleThread) { to = c; answer = ''; bad = ''; writing = false; requestAnimationFrame(() => document.getElementById(`re-${c.id}`)?.focus()); }
@@ -32,12 +33,12 @@
   {:else}<p class="quiet">This comment was deleted.</p>{/if}
 {/snippet}
 {#snippet box(reply?: StyleThread)}
-  {#if !hub.handle}<SignIn why="Sign in to comment. Comments are public, with your name." />
+  {#if !hub.handle}<SignIn why="Sign in to comment. Comments are public, with your handle." /><button class="btn ghost back" onclick={() => { to = null; writing = false; }}>Not now</button>
   {:else}
     <form onsubmit={(e) => send(e, reply?.id)}>
       <label class="sr-only" for={reply ? `re-${reply.id}` : 'st-say'}>{reply ? `Your answer to ${reply.handle ?? 'this comment'}` : 'Your comment'}</label>
       {#if reply}<textarea class="input" id="re-{reply.id}" rows="2" maxlength="1000" bind:value={answer}></textarea>{:else}<textarea class="input" id="st-say" rows="3" maxlength="1000" placeholder={author === hub.handle ? 'Tell people something about your style' : `Ask ${author} something, or say how you use it`} bind:value={text}></textarea>{/if}
-      {#if bad}<p class="bad" role="alert">{bad}</p>{/if}
+      {#if bad}<p class="bad" role="alert">{bad}</p>{#if you}<ToAccount />{/if}{/if}
       <div class="acts"><button class="btn lg" disabled={busy || !(reply ? answer : text).trim()}>{busy ? 'Sending…' : reply ? 'Reply' : 'Comment'}</button><button type="button" class="btn ghost" onclick={() => { to = null; writing = false; }}>Cancel</button><span class="quiet">Public, as {hub.handle}</span></div>
     </form>
   {/if}
@@ -55,6 +56,7 @@
 </section>
 
 <style>
+  .back { justify-self: start; }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
   .head { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-md); }
   .head .btn { margin-left: auto; }

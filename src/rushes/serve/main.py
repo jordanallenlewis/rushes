@@ -180,6 +180,7 @@ def serve(args) -> int:  # noqa: ANN001
         ui_dir=ui_dir(args.ui),
         profile_paths=tuple(str(Path(p).resolve()) for p in args.profile_path),
         share_again=True,
+        account=not args.no_account,
     )
     if run_with:
         cfg.runs = Runs(Path(os.path.realpath(root)))
