@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import platform
 import shutil
@@ -25,7 +26,14 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-PINS = Path(__file__).resolve().with_name("ffmpeg.json")
+HERE = Path(__file__).resolve().parent
+PINS = HERE / "ffmpeg.json"
+# Rushes' own helper for putting a folder in place: a copy lies beside this file in the app (scripts/desktop_stage.py),
+# because Rushes itself is not installed yet when this runs.
+FOLDERS = next(p for p in (HERE / "folders.py", HERE.parents[1] / "src" / "rushes" / "folders.py") if p.is_file())
+_spec = importlib.util.spec_from_file_location("rushes_folders", FOLDERS)
+folders = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(folders)
 TRIES = 3
 CLIENT = {"User-Agent": "rushes-desktop"}  # the Mac builds' server refuses Python's default name with a 403
 # Where Linux systems keep their certificates: uv's Python knows only some of these places.
@@ -116,8 +124,7 @@ def install(builds: list[dict], to: Path) -> None:
                 subprocess.run([str(program), "-version"], check=True, capture_output=True, timeout=60)
             except (OSError, subprocess.SubprocessError) as e:
                 raise Refused(f"{program.name} does not run on this computer: {e}") from e
-        shutil.rmtree(to, ignore_errors=True)
-        ready.replace(to)
+        folders.replace_folder(ready, to)  # Windows may still hold the programs that just ran
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -38,6 +38,7 @@ from typing import Any
 
 from . import closed
 from .contract import RushesError
+from .folders import move_folder
 from .util import deep_filter_path, log, user_cache_dir, user_data_dir
 
 HYPERFRAMES_PIN = "0.10.63"
@@ -338,9 +339,9 @@ def fetch_node(*, pin: dict[str, Any] | None = None, plat: str | None = None) ->
         if not got.is_file():
             raise RushesError("stage_failed", f"node {ver} ({plat}): the archive has no {exe.relative_to(dest)}; nothing stored")
         if (dest.exists() or dest.is_symlink()) and not exe.is_file():  # a leftover without the binary
-            os.replace(dest, old)
+            move_folder(dest, old)
         try:
-            os.replace(top, dest)
+            move_folder(top, dest)
         except OSError:
             if not exe.is_file():  # another process put it there first: keep theirs
                 raise
@@ -604,7 +605,11 @@ def _install_best_item(key: str) -> None:
                 studio = root / "source" / "skills" / "cinetic-studio"
                 if not all((studio / "scripts" / f).is_file() for f in cin.NEEDED):
                     raise RuntimeError("Cinetic Studio scripts missing from release")
-                studio.rename(dest)
+                try:
+                    move_folder(studio, dest)
+                except OSError:
+                    if not cin.cinetic_status()["dir"]:  # another process put it there first: keep theirs
+                        raise
         if not (status := cin.cinetic_status())["ok"]:
             raise RuntimeError(status["reason"])
     elif key == "flux2-klein":

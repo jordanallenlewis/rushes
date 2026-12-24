@@ -5,7 +5,7 @@
 
   resources/engine/   the rushes wheel, requirements.txt (every package it needs, by version and hash, from uv.lock)
                       and engine.json, which says what they are (desktop/core/src/managed.rs reads it); get_ffmpeg.py
-                      and ffmpeg.json, which fetch FFmpeg on a computer without it
+                      with ffmpeg.json and folders.py, which fetch FFmpeg on a computer without it
   binaries/           uv itself, the copy on this machine's PATH, as rushes-uv-<triple>
   icons/              the brand's app icon in every size (tauri icon)
   setup/              on Windows: rushes_setup.dll, the installer's own windows (desktop/setup), built here because the
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "desktop" / "src-tauri"
-FFMPEG = tuple(ROOT / "desktop" / "engine" / name for name in ("get_ffmpeg.py", "ffmpeg.json"))
+FFMPEG = tuple(ROOT / name for name in ("desktop/engine/get_ffmpeg.py", "desktop/engine/ffmpeg.json", "src/rushes/folders.py"))
 ICON = ROOT / "docs" / "assets" / "brand" / "icon-512-dark.png"
 PYTHON = "3.13"  # the version docs/how-to/install.md recommends: every extra has packages for it
 EXTRAS = ("all", "serve", "lan", "discovery")

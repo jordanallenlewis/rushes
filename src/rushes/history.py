@@ -23,6 +23,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .folders import move_folder, remove_folder
+
 FILE = "history.json"
 
 
@@ -240,14 +242,14 @@ def keep(run: Path, take: Path, n: int) -> str:
     if dest.is_dir():
         return f"{VERSIONS}/{n}"
     tmp = dest.with_name(f".{n}.partial")
-    shutil.rmtree(tmp, ignore_errors=True)
+    remove_folder(tmp)
     (tmp / "out").mkdir(parents=True)
     for f in _out_files(Path(run) / "out"):
         shutil.copy2(f, tmp / "out" / f.name)
     edits = Path(take) / "edits.json"
     if edits.is_file():
         shutil.copy2(edits, tmp / "edits.json")
-    tmp.rename(dest)
+    move_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
 

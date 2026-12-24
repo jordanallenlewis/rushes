@@ -27,7 +27,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .cache import _replace, file_lock
+from .cache import file_lock
+from .folders import SHORT_WAIT_S, move_folder
 from .util import log
 
 if TYPE_CHECKING:
@@ -116,7 +117,7 @@ def save(
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
                 (tmp / MANIFEST).write_text(json.dumps(man))
-                _replace(tmp, d)  # retried on Windows: a scanner may still have a new file open
+                move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
             if home is None:
