@@ -262,6 +262,8 @@ def pack(
         why = sorted(set(flags.get(sid, [])) & CUT_FLAGS)
         if sid in (edits_cut or set()):
             why.append("edits.json")
+        if not why and (said := (edl.get("cut_reasons") or {}).get(str(sid))):
+            why = [said]
         if not why:
             why = [f"not wholly inside a kept piece ({edl.get('engine', 'cut')} engine)"]
         removed.append(

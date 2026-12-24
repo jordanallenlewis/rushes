@@ -53,8 +53,8 @@ dial = { file = "insert-dial*", kind = "footage", phrases = ["turn the dial"] }
 - Captions are one line with the spoken word in colour. No box, shade or glow behind them.
 - No opening or closing cards, and no large cards that pop up.
 - Rushes never zooms into a screen recording.
-- Where somebody speaks, `cut.min_piece` is one second or more. A single word between two pauses can still come out
-  shorter: the limit on pauses is applied last.
+- Where somebody speaks, `cut.min_piece` is one second or more. A single word between two pauses takes more of
+  them to get there. It comes out shorter only where there is no room.
 - Only fonts and sounds that come with Rushes.
 - No style needs graphics memory. Background blur and cutting a person out are off everywhere, because they are slow
   without a graphics card.

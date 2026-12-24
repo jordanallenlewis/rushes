@@ -536,7 +536,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "key_pause": (
             F,
             "A pause after a key point (a question, a stressed return; the plan's salience when there is one) up to this "
-            "long (s) is kept whole, so emphasis lands; keep it at or under qa.max_pause.",
+            "long (s) is kept whole, so emphasis lands. The last check knows these pauses.",
             {"minimum": 0},
         ),
         "key_post": (
@@ -557,7 +557,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "long (s) instead; 0 = never fade.",
             {"minimum": 0, "maximum": 5},
         ),
-        "min_piece": (F, "No kept piece shorter than this (s); shorter ones merge into a neighbour.", {"minimum": 0}),
+        "min_piece": (
+            F,
+            "Shortest kept piece (s). A shorter one grows into the pauses around it. It stays shorter only where removed "
+            "speech, a picture cut or the words next to it leave no room: no removed word comes back and no pause gets "
+            "longer than max_pause for it.",
+            {"minimum": 0},
+        ),
         "fade_ms": (I, "Audio fade at every cut, in ms (avoids clicks).", {"minimum": 0, "maximum": 500}),
         "silence_db": (F, "silence/auto-editor engines: level (dBFS) below which audio counts as silence.", {"maximum": 0}),
         "max_cuts_per_min": (F, "Warn when there are more jump cuts per minute than this.", {"minimum": 0, "maximum": 600}),
@@ -2073,7 +2079,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0},
         ),
         "av_sync_ms": (F, "Maximum audio/video duration difference (ms).", {"minimum": 0}),
-        "max_pause": (F, "Longest pause left between words in the master (s).", {"minimum": 0}),
+        "max_pause": (
+            F,
+            "Longest pause (s) between words in the master that the edit did not plan. A pause the cut kept on purpose may be as "
+            "long as planned (edl.json pauses).",
+            {"minimum": 0},
+        ),
         "min_tail_s": (
             F,
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
