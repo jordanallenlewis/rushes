@@ -52,6 +52,24 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down  
   _0.4.5: Shared styles; enhancement; area:profiles_  
   Work package P12.
+- [#895](https://github.com/jordanallenlewis/rushes/issues/895) Pairing: say what a computer is missing, and download it with one approval  
+  _0.4.5: Shared styles; enhancement; area:workers_  
+  After pairing, a computer can look ready while it lacks a model, a library or its graphics card support.
+- [#903](https://github.com/jordanallenlewis/rushes/issues/903) Device mesh: share every heavy step between all paired devices, the hardest work on the strongest  
+  _0.4.5: Shared styles; enhancement_  
+  Paired devices that share their compute are the device mesh.
+- [#904](https://github.com/jordanallenlewis/rushes/issues/904) Make a whole video from an idea: a director agent on top, one maker per piece  
+  _0.4.5: Shared styles; enhancement_  
+  Making a polished video that does not start from one long recording: a product film, an advert, a launch bundle.
+- [#905](https://github.com/jordanallenlewis/rushes/issues/905) Anonymous usage and speed reports, on by default, easy to see and switch off  
+  _0.4.5: Shared styles; enhancement_  
+  Rushes plans an edit from the speed of each device.
+- [#908](https://github.com/jordanallenlewis/rushes/issues/908) Sharing on Windows: say what the firewall question is, and when it blocks the other computer  
+  _0.4.5: Shared styles; bug_  
+  They switch on "Share this computer".
+- [#910](https://github.com/jordanallenlewis/rushes/issues/910) Device mesh: pairing works in both directions  
+  _0.4.5: Shared styles; enhancement_  
+  Pairing two devices joins them.
 - [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
   _0.5: Short-form action reels; enhancement_  
   What happens
@@ -97,6 +115,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
   _0.5: Short-form action reels; enhancement_  
   Rushes makes a finished video with local models alone, and that stays the default.
+- [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect YouTube in the studio, publish and schedule from there  
+  _0.5: Short-form action reels; enhancement; area:ui_  
+  Uploading to YouTube works today (rushes publish), but it needs a Google Cloud project of your own and the command line.
+- [#890](https://github.com/jordanallenlewis/rushes/issues/890) feat(publish): test titles and thumbnails against each other on YouTube  
+  _0.5: Short-form action reels; enhancement; area:ui_  
+  YouTube can show viewers up to three titles and thumbnails of one video and keep the one with the most watch time ([Test & compare](https:/…
 - [#86](https://github.com/jordanallenlewis/rushes/issues/86) feat(generate): vendor-neutral media generation (local models first, any API or subscription CLI opt-in)  
   _0.6: Edit anything; enhancement_  
   Context.
@@ -124,9 +148,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut)  
   _0.8: Publish and accessible outputs; enhancement_  
   The exported timeline (timeline.otio / timeline.edl) carries the cuts.
-- [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect your YouTube channel in the studio and publish from there  
-  _0.8: Publish and accessible outputs; enhancement; area:ui_  
-  Uploading to YouTube works today (rushes publish), but it needs a Google Cloud project of your own and the command line.
 - [#832](https://github.com/jordanallenlewis/rushes/issues/832) feat(publish): publish to Instagram, TikTok and other platforms from the studio  
   _0.8: Publish and accessible outputs; enhancement; area:ui_  
   The same panel as for YouTube, one platform at a time, behind the existing Publisher interface.
@@ -409,9 +430,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run  
   _0.4.5: Shared styles; P1_  
   Every AI step must work with the editing skills meant for it, all the way through a run.
-- [#882](https://github.com/jordanallenlewis/rushes/issues/882) Captions: a word after a pause lights up when its sound starts  
-  _0.4: Steer the edit; P1_  
-  The caption highlight starts at a word's first letter spike from the CTC aligner.
 - [#348](https://github.com/jordanallenlewis/rushes/issues/348) Flaky test: test_cancel_kills_children_that_outlive_the_leader  
   _no milestone; bug; P2_  
   tests/test_serve_runs.py::test_cancel_kills_children_that_outlive_the_leader failed on a docs-only PR (#347, Python 3.11 job, run 501259911…
@@ -424,6 +442,24 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#803](https://github.com/jordanallenlewis/rushes/issues/803) test(ui): style-offer browser test sometimes clicks Apply without effect  
   _no milestone; P3_  
   The browser test ui/tests/e2e/style-offer.spec.ts ("Apply offers the repeated corrections as the style") fails now and then on CI and passe…
+- [#950](https://github.com/jordanallenlewis/rushes/issues/950) Storyboard player: after a jump the picture sometimes does not arrive  
+  _no milestone; bug_  
+  In about 1 of 12 tries, a paused player that jumps to a time where two videos overlap keeps saying that the picture is on its way, and the…
+- [#953](https://github.com/jordanallenlewis/rushes/issues/953) Cut: a sentence removed by hand leaves its quiet twice  
+  _no milestone; bug_  
+  With the silence, auto-editor, highlights and none cut engines, taking out a sentence by hand keeps the quiet before and after it, so the p…
+- [#954](https://github.com/jordanallenlewis/rushes/issues/954) Tests: the shared sample run has no lock on Windows  
+  _no milestone; bug_  
+  Several test processes share one prepared sample run (tests/conftest.py).
+- [#955](https://github.com/jordanallenlewis/rushes/issues/955) Skills: an install that is interrupted can leave half a skill  
+  _no milestone; bug_  
+  Installing a skill copies its files straight to the final folder.
+- [#956](https://github.com/jordanallenlewis/rushes/issues/956) Desktop app: writing its files should wait when Windows has one in use  
+  _no milestone; bug_  
+  The Rust part of the desktop app replaces its own files directly.
+- [#961](https://github.com/jordanallenlewis/rushes/issues/961) Trimming one cut can regroup captions elsewhere by a rounding of 1 ms  
+  _no milestone; bug; P2_  
+  tests/test_review_pack.py::test_trimming_a_cut_regroups_captions_only_at_that_cut can find a take in which trimming one cut by a frame also…
 
 ## Open pull requests
 

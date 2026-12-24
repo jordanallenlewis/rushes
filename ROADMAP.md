@@ -87,14 +87,13 @@ Talking-head, screen tutorial and the review loop work end to end on every suppo
 
 ### 0.4: Steer the edit
 
-163 of 167 done
+165 of 168 done
 
 The web studio lets you steer the edit by conversation or notes, see real progress, open result cards and move between versions.
 
 - [ ] [#810](https://github.com/jordanallenlewis/rushes/issues/810) desktop: use the graphics card without a terminal step (P0)
 - [ ] [#815](https://github.com/jordanallenlewis/rushes/issues/815) The bundled editing skills guide every AI job, loaded by Rushes itself (P0)
 - [ ] [#816](https://github.com/jordanallenlewis/rushes/issues/816) A finished edit proves that the best tools were used, or says why not (P0)
-- [ ] [#882](https://github.com/jordanallenlewis/rushes/issues/882) Captions: a word after a pause lights up when its sound starts
 - [x] [#40](https://github.com/jordanallenlewis/rushes/issues/40) Web studio: steer the edit by conversation or notes
 - [x] [#41](https://github.com/jordanallenlewis/rushes/issues/41) Web studio: live progress checklist with measured figures
 - [x] [#42](https://github.com/jordanallenlewis/rushes/issues/42) Web studio: result cards for each turn
@@ -257,11 +256,13 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#817](https://github.com/jordanallenlewis/rushes/issues/817) A connected agent cannot start an edit before it has read the Rushes skills
 - [x] [#836](https://github.com/jordanallenlewis/rushes/issues/836) remote worker: return to the graphics card after a failed start, and show the real device
 - [x] [#852](https://github.com/jordanallenlewis/rushes/issues/852) cut: one tight word must not stop the whole video
+- [x] [#882](https://github.com/jordanallenlewis/rushes/issues/882) Captions: a word after a pause lights up when its sound starts
 - [x] [#883](https://github.com/jordanallenlewis/rushes/issues/883) Moves: no 4 % framing jump at a chapter start
+- [x] [#894](https://github.com/jordanallenlewis/rushes/issues/894) Captions show "Uh," from a dropped sentence that starts in the kept tail
 
 ### 0.4.5: Shared styles
 
-4 of 15 done
+17 of 34 done
 
 Browse styles other people made and use, look at examples, get one with a click, and rate or comment on it. Free, with no account needed to browse or download. Ships before the announcement.
 
@@ -273,6 +274,12 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [ ] [#849](https://github.com/jordanallenlewis/rushes/issues/849) storyboard: a playable sketch of the whole video before any heavy work (P0)
 - [ ] [#850](https://github.com/jordanallenlewis/rushes/issues/850) edits: undo anything, in any order, and remake only what changed (P0)
 - [ ] [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down (P1)
+- [ ] [#895](https://github.com/jordanallenlewis/rushes/issues/895) Pairing: say what a computer is missing, and download it with one approval (P1)
+- [ ] [#903](https://github.com/jordanallenlewis/rushes/issues/903) Device mesh: share every heavy step between all paired devices, the hardest work on the strongest (P1)
+- [ ] [#904](https://github.com/jordanallenlewis/rushes/issues/904) Make a whole video from an idea: a director agent on top, one maker per piece (P1)
+- [ ] [#905](https://github.com/jordanallenlewis/rushes/issues/905) Anonymous usage and speed reports, on by default, easy to see and switch off (P1)
+- [ ] [#908](https://github.com/jordanallenlewis/rushes/issues/908) Sharing on Windows: say what the firewall question is, and when it blocks the other computer (P1)
+- [ ] [#910](https://github.com/jordanallenlewis/rushes/issues/910) Device mesh: pairing works in both directions (P1)
 - [ ] [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent
 - [ ] [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage
 - [ ] [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run
@@ -280,10 +287,23 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [x] [#868](https://github.com/jordanallenlewis/rushes/issues/868) fix(captions): spell names as the signs in the picture show them
 - [x] [#869](https://github.com/jordanallenlewis/rushes/issues/869) feat(captions): one line, the spoken word highlighted, and no cards by default
 - [x] [#877](https://github.com/jordanallenlewis/rushes/issues/877) Moves: a slow zoom must not hurry back and turn round
+- [x] [#893](https://github.com/jordanallenlewis/rushes/issues/893) studio: the Run page shows the video first and only the steps this edit needs
+- [x] [#896](https://github.com/jordanallenlewis/rushes/issues/896) Desktop: keep running in the background when the window is closed
+- [x] [#898](https://github.com/jordanallenlewis/rushes/issues/898) Highlights: a long recording's shots can all come from one part of it
+- [x] [#900](https://github.com/jordanallenlewis/rushes/issues/900) Covers: footage without a face gets an empty background instead of its best frame
+- [x] [#901](https://github.com/jordanallenlewis/rushes/issues/901) Cut: a pause slightly over the limit stops the whole edit
+- [x] [#902](https://github.com/jordanallenlewis/rushes/issues/902) The start check calls faint room sound speech and refuses a good edit
+- [x] [#906](https://github.com/jordanallenlewis/rushes/issues/906) Keep the choices from a finished video as my style
+- [x] [#907](https://github.com/jordanallenlewis/rushes/issues/907) Screen recordings: no small zooms and shifts at every cut
+- [x] [#909](https://github.com/jordanallenlewis/rushes/issues/909) Windows: one MSI installer that looks like Rushes
+- [x] [#921](https://github.com/jordanallenlewis/rushes/issues/921) A helping device keeps copies of footage until its disk is full
+- [x] [#922](https://github.com/jordanallenlewis/rushes/issues/922) Covers: offer fewer rather than a weak one
+- [x] [#939](https://github.com/jordanallenlewis/rushes/issues/939) cut.min_piece is not kept for a single word between two long pauses
+- [x] [#940](https://github.com/jordanallenlewis/rushes/issues/940) The final pause check refuses pauses the edit kept on purpose
 
 ### 0.5: Short-form action reels
 
-2 of 29 done
+2 of 31 done
 
 Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights from motion, telemetry and sound, cuts on the beat, a 9:16 crop that follows the subject, platform safe zones and export presets, measured by QA gates on a 30 s benchmark clip.
 
@@ -303,6 +323,8 @@ Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights
 - [ ] [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker (P1)
 - [ ] [#411](https://github.com/jordanallenlewis/rushes/issues/411) parity: gameplay profile that edits the whole video around detected moments (P1)
 - [ ] [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers (P1)
+- [ ] [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect YouTube in the studio, publish and schedule from there (P1)
+- [ ] [#890](https://github.com/jordanallenlewis/rushes/issues/890) feat(publish): test titles and thumbnails against each other on YouTube (P1)
 - [ ] [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction (P2)
 - [ ] [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control (P2)
 - [ ] [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants (P2)
@@ -374,12 +396,11 @@ Every default format passes the QA gates on a public benchmark set, with publish
 
 ### 0.8: Publish and accessible outputs
 
-2 of 10 done
+2 of 9 done
 
 Private-by-default publishing with read-back to the main platforms, and captions delivered as accessible files.
 
 - [ ] [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut) (P1)
-- [ ] [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect your YouTube channel in the studio and publish from there (P1)
 - [ ] [#832](https://github.com/jordanallenlewis/rushes/issues/832) feat(publish): publish to Instagram, TikTok and other platforms from the studio (P1)
 - [ ] [#343](https://github.com/jordanallenlewis/rushes/issues/343) feat(language): a word aligner for a second language, so word-level trims work outside English (P2)
 - [ ] [#344](https://github.com/jordanallenlewis/rushes/issues/344) feat(captions): line-break rules per language instead of English-only word lists (P2)
@@ -459,6 +480,12 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#401](https://github.com/jordanallenlewis/rushes/issues/401) serve: a profile whose name contains a dot validates and lists, but runs started from the web API refuse it
 - [ ] [#727](https://github.com/jordanallenlewis/rushes/issues/727) ci: the wheel job's Quickstart model fetch does not wait when the model hub refuses (429)
 - [ ] [#803](https://github.com/jordanallenlewis/rushes/issues/803) test(ui): style-offer browser test sometimes clicks Apply without effect
+- [ ] [#950](https://github.com/jordanallenlewis/rushes/issues/950) Storyboard player: after a jump the picture sometimes does not arrive
+- [ ] [#953](https://github.com/jordanallenlewis/rushes/issues/953) Cut: a sentence removed by hand leaves its quiet twice
+- [ ] [#954](https://github.com/jordanallenlewis/rushes/issues/954) Tests: the shared sample run has no lock on Windows
+- [ ] [#955](https://github.com/jordanallenlewis/rushes/issues/955) Skills: an install that is interrupted can leave half a skill
+- [ ] [#956](https://github.com/jordanallenlewis/rushes/issues/956) Desktop app: writing its files should wait when Windows has one in use
+- [ ] [#961](https://github.com/jordanallenlewis/rushes/issues/961) Trimming one cut can regroup captions elsewhere by a rounding of 1 ms
 
 <!-- roadmap:end -->
 
