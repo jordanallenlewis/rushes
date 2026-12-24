@@ -13,6 +13,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
+  import type { DoctorRow } from '../lib/doctor';
   import Icon from '../components/Icon.svelte';
   import UsageReports from '../components/UsageReports.svelte';
 
@@ -40,6 +41,8 @@
   let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' }); let failed = $state(false);
   let ai = $state<string | null>(null); let busy = $state(false); let check = $state<SetupCheck | null>(null);
   let files = $state<File[]>([]); let over = $state(false); let picker = $state<HTMLInputElement | null>(null);
+  // what stops a run is said on the page; the list it comes from is folded away
+  let doctor = $state<ReturnType<typeof DoctorCheck> | null>(null); let blocking = $state<DoctorRow[]>([]); let toolsLine = $state('');
   const at = $derived(steps.findIndex((s) => s.id === step));
   const cpuOnly = $derived(hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
   const changed = $derived(hw !== null && JSON.stringify(choiceBody(hw, choice)) !== JSON.stringify(choiceBody(hw, currentChoice(hw))));
@@ -164,30 +167,43 @@
       {#if step === 'hardware'}
         <h2 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will run its models on the CPU' : 'Choose the hardware Rushes may use'}</h2>
         <p class="lede" role="status">{!hw && !failed ? LOOKING : cpuOnly ? 'No GPU that can run the models was found. The CPU can run them; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
+        {#if blocking.length}
+          <!-- a part that is missing and stops every run is never folded away -->
+          <div class="blocking" role="alert">
+            <h3><Icon name="warn" size={14} />{blocking.length === 1 ? '1 thing' : `${blocking.length} things`} to fix before a run.</h3>
+            <ul>{#each blocking as part (part.id)}<li><b>{part.title}</b> <span class="dim">{part.detail}</span> {part.fix}</li>{/each}</ul>
+            <button class="btn" onclick={() => doctor?.check()}>Check again</button>
+          </div>
+        {/if}
         {#if hw}
-          <HardwareChoice {hw} bind:choice />
+          <HardwareChoice {hw} bind:choice pairs={!!app.caps.workers} />
         {:else if failed}
           <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={load}>Try again</button></EmptyState>
         {:else}
           <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
         {/if}
+        <p role="status">{paired}</p>
         {#if app.caps.workers}
-          <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
-          <p role="status">{paired}</p>
+          <details class="fold">
+            <summary>Use another computer too</summary>
+            <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
+          </details>
         {/if}
-        {#if !plan && !result}<p class="dim">Looking for optional tools…</p>{/if}
-        {#if plan?.items.length}
-          <h3>Optional downloads</h3>
-          <ul>
-            {#each plan.items as item (item.id)}
-              <li>{item.name} · {item.size} · {item.licence}</li>
-            {/each}
-          </ul>
-          <button class="btn" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install first-choice tools'}</button>
-        {/if}
-        {#each plan?.guides ?? [] as guide}<p class="dim">{guide}</p>{/each}
-        <div role="status"><p>{result}</p>{#if reason}<small class="reason">{reason}</small>{/if}</div>
-        {#if app.caps.doctor}<DoctorCheck />{/if}
+        <details class="fold">
+          <summary>Tools on this computer<small>{installing ? 'Installing…' : !plan && !result ? 'Looking for optional tools…' : toolsLine}</small></summary>
+          {#if plan?.items.length}
+            <h3>Optional downloads</h3>
+            <ul>
+              {#each plan.items as item (item.id)}
+                <li>{item.name} · {item.size} · {item.licence}</li>
+              {/each}
+            </ul>
+            <button class="btn" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install first-choice tools'}</button>
+          {/if}
+          {#each plan?.guides ?? [] as guide}<p class="dim">{guide}</p>{/each}
+          <div role="status"><p>{result}</p>{#if reason}<small class="reason">{reason}</small>{/if}</div>
+          {#if app.caps.doctor}<DoctorCheck bind:this={doctor} again="Check this computer again" auto={!!hw || failed} bind:blocking bind:line={toolsLine} />{/if}
+        </details>
       {:else if step === 'ai' && !testing}
         <h2 tabindex="-1" bind:this={title}>Choose an AI service, or none</h2>
         <p class="lede">Rushes edits without AI. A service can suggest titles, chapters and cuts; Rushes still checks every suggestion.</p>
@@ -256,7 +272,7 @@
   .side { display: flex; flex-direction: column; min-height: 0; padding: var(--s-7) var(--s-5) var(--s-5); border-right: 1px solid var(--c-line); background: var(--c-surface); }
   h1 { padding: 0 var(--s-4); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   ol { list-style: none; margin: var(--s-7) 0 0; padding: 0; display: grid; gap: var(--s-1); }
-  ol button { display: flex; align-items: center; gap: var(--s-4); width: 100%; height: var(--h-md); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); text-align: left; }
+  ol button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-md); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); text-align: left; }
   ol button:hover { color: var(--c-text); }
   li[aria-current] button { background: var(--c-hover); color: var(--c-text); font-weight: 550; }
   ol .mark { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-micro); }
@@ -268,8 +284,8 @@
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .body { flex: 1; min-height: 0; overflow: auto; padding: var(--s-7) var(--s-8) var(--s-6); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); outline: none; }
-  .lede { margin: var(--s-2) 0 var(--s-6); color: var(--c-muted); }
-  footer { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); padding: var(--s-5) var(--s-8); border-top: 1px solid var(--c-line); }
+  .lede { margin: var(--s-2) 0 var(--s-4); color: var(--c-muted); }
+  footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-4); padding: var(--s-5) var(--s-8); border-top: 1px solid var(--c-line); }
   .test { margin-right: auto; margin-left: calc(-1 * var(--s-5)); color: var(--c-muted); }
   .tall { height: 160px; border-radius: var(--r-md); }
   .rows { list-style: none; margin: 0; padding: 0; }
@@ -282,7 +298,22 @@
   .dim, .note { color: var(--c-muted); }
   .note { margin-top: var(--s-5); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .note a { color: var(--c-text); }
-  .tools { display: flex; gap: var(--s-4); margin-top: var(--s-6); }
+  .fold { border-top: 1px solid var(--c-line); }
+  .fold summary { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--s-3); min-height: var(--h-sm); font-weight: 550; list-style: none; cursor: pointer; }
+  .fold summary::-webkit-details-marker { display: none; }
+  .fold summary::after { content: '▾'; color: var(--c-muted); font-size: var(--fs-sm); }
+  .fold[open] summary::after { content: '▴'; }
+  .fold summary small { order: 1; margin-left: auto; color: var(--c-muted); font-weight: var(--fw-md); }
+  .fold[open] { padding-bottom: var(--s-5); }
+  .fold h3 { font-size: var(--fs-md); }
+  .fold ul { margin: var(--s-2) 0 var(--s-4); padding-left: var(--s-6); }
+  .fold .note { margin-top: 0; }
+  .fold [role='status']:not(:has(p:empty)) { margin-block: var(--s-4); }
+  .blocking { display: grid; justify-items: start; gap: var(--s-4); margin-bottom: var(--s-4); padding: var(--s-5); border-radius: var(--r-md); background: var(--c-danger-tint); }
+  .blocking h3 { display: flex; align-items: center; gap: var(--s-3); color: var(--c-danger); font-size: var(--fs-md); }
+  .blocking ul { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .blocking .dim { color: var(--c-text); }
+  .tools { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-6); }
   /* the one drop zone */
   .zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); width: 100%; height: 160px; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: transparent; color: var(--c-muted); transition: background-color var(--m-fast) var(--ease); }
   .zone:hover, .zone.over { background: var(--c-hover); }
@@ -292,6 +323,7 @@
   .or .btn { color: var(--c-muted); }
   .or .btn:hover { color: var(--c-text); }
 
+  @media (pointer: coarse) { ol button, .fold summary { min-height: var(--h-touch); } }
   @media (max-width: 600px) {
     .sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; }
     .side { flex-direction: row; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-right: 0; border-bottom: 1px solid var(--c-line); }

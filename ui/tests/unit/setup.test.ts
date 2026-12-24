@@ -89,7 +89,9 @@ it('shows sizes and licences before starting one install and reports the job fai
     const start = vi.spyOn(app.client, 'installBest').mockResolvedValue({ ...job, state: 'running' });
     vi.spyOn(app.client, 'runInfo').mockResolvedValue({ ...job, state: 'failed', stderr_tail: 'DeepFilterNet failed' });
     render(Setup);
-    expect(await screen.findByText(/DeepFilterNet.*36 MB.*MIT/)).toBeVisible();
+    expect(await screen.findByText(/DeepFilterNet.*36 MB.*MIT/)).not.toBeVisible(); // folded away under a plain name
+    await fireEvent.click(screen.getByText('Tools on this computer'));
+    expect(screen.getByText(/DeepFilterNet.*36 MB.*MIT/)).toBeVisible();
     expect(screen.getByText('WanGP guide')).toBeVisible();
     expect(start).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole('button', {name: 'Install first-choice tools'}));

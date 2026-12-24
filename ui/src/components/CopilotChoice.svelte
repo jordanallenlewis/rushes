@@ -4,7 +4,7 @@
   import type { CopilotLevel } from '../lib/types';
   import Select from './Select.svelte';
 
-  let { take, profile, level = $bindable('off') }: { take: string; profile: string; level?: CopilotLevel } = $props();
+  let { take, profile, level = $bindable('off'), named = true }: { take: string; profile: string; level?: CopilotLevel; /** false: the list around it already shows the name. */ named?: boolean } = $props();
   let available = $state<boolean | null>(null);
   let failed = $state(false);
   $effect(() => {
@@ -27,7 +27,7 @@
 </script>
 
 <div class="choice">
-  <label>Co-pilot
+  <label><span class:sr-only={!named} class="what">Co-pilot</span>
     <Select value={level} disabled={!available} aria-describedby="copilot-help"
       onchange={e => stageDevices.setCopilot(take, e.currentTarget.value as CopilotLevel)}>
       <option value="off">Off</option>
@@ -43,4 +43,5 @@
   .choice { padding-block: var(--s-3); }
   label { font-weight: 600; }
   span { font-size: var(--fs-sm); }
+  .what { font-size: inherit; }
 </style>
