@@ -409,7 +409,7 @@ fn choose(shared: &Shared, own: &Option<PathBuf>) -> Option<Choice> {
     if let Some(bundle) = shared
         .bundle
         .as_ref()
-        .filter(|b| shared.engines.is_installed(&b.version, Some(b)))
+        .filter(|b| shared.engines.may_start(b))
     {
         return Some(managed(shared, &bundle.version));
     }
@@ -920,7 +920,9 @@ fn watch(app: &AppHandle, this_launch: u64) {
         {
             let mut going = lock(&shared.going);
             going.runs = all;
-            going.work = work.unwrap_or_default();
+            if let Some(work) = work {
+                going.work = work;
+            } // no answer: as before
         }
         if window::is_hidden(app) {
             for notice in notices {

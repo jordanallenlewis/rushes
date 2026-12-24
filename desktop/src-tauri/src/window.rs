@@ -435,17 +435,18 @@ pub fn ask(app: &AppHandle, title: &str, text: &str, yes: &str, no: &str) -> boo
         .blocking_show()
 }
 
-/// Whether the engine may be stopped: always when it does nothing, else the user decides.
+/// Whether the engine may be stopped: always when it does nothing, else the user decides. After a yes it takes no new
+/// work, so the caller stops it right away.
 pub fn may_stop_runs(app: &AppHandle, yes: &str, what: &str) -> bool {
-    let work = app.state::<Shared>().work();
-    let Some(going) = work.going() else {
+    let shared = app.state::<Shared>();
+    let Some(text) = background::question(shared.close_to_work(), what) else {
         return true;
     };
-    let mut text = format!("{going} {what}");
-    if work.runs > 0 {
-        text.push_str(" What is finished so far is kept, and the next run continues from there.");
+    let stop = ask(app, "Rushes is working", &text, yes, "Keep it running");
+    if stop {
+        shared.close_for_good();
     }
-    ask(app, "Rushes is working", &text, yes, "Keep it running")
+    stop
 }
 
 /// Closing the window: hide it, ask once what it should do, or quit (background::decide).

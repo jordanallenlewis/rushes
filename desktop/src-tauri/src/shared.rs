@@ -231,13 +231,6 @@ impl Shared {
         })
     }
 
-    /// What stopping the engine would end now. Nothing without an engine, or when it does not answer.
-    pub fn work(&self) -> Work {
-        self.ready()
-            .and_then(|ready| self.asked_work(&ready, Duration::from_secs(2)))
-            .unwrap_or_default()
-    }
-
     /// Nothing would be lost by stopping the engine now, for sure: an engine that does not answer may be busy.
     pub fn is_idle(&self) -> bool {
         self.ready().is_none_or(|ready| {
@@ -246,29 +239,37 @@ impl Shared {
         })
     }
 
-    /// Let the engine take no new work, and then look whether it does anything: true means that nothing goes on and
-    /// nothing can begin, so it may be stopped. Otherwise it takes work again. It also does by itself after a minute.
-    pub fn close_to_work(&self) -> bool {
+    /// Let the engine take no new work, and say in the same answer what goes on: nothing means that nothing can begin
+    /// either, so it may be stopped. Otherwise it takes work again. It also does by itself after a minute. `None`: it did
+    /// not say, so it may be busy.
+    pub fn close_to_work(&self) -> Option<Work> {
         let Some(ready) = self.ready() else {
-            return true;
+            return Some(Work::default());
         };
-        let idle = match self.set_closed(&ready, true) {
-            Ok(answer) if answer.status == 200 => {
-                Work::parse(&answer.body).is_some_and(Work::is_none)
-            }
+        let work = match self.set_closed(&ready, true) {
+            Ok(answer) if answer.status == 200 => Work::parse(&answer.body),
             // an engine from before it cannot be closed
-            Ok(answer) if matches!(answer.status, 404 | 405) => return self.is_idle(),
-            _ => false,
+            Ok(answer) if matches!(answer.status, 404 | 405) => {
+                return self.asked_work(&ready, Duration::from_secs(5))
+            }
+            _ => None,
         };
-        if !idle {
+        if !work.is_some_and(Work::is_none) {
             let _ = self.set_closed(&ready, false);
         }
-        idle
+        work
+    }
+
+    /// The user agreed to stop what goes on: nothing else may begin until the engine is stopped.
+    pub fn close_for_good(&self) {
+        if let Some(ready) = self.ready() {
+            let _ = self.set_closed(&ready, true);
+        }
     }
 
     fn set_closed(&self, ready: &Ready, closed: bool) -> io::Result<http::Answer> {
         let body = format!("{{\"closed\": {closed}}}");
-        http::post(ready, "/api/going", &body, Duration::from_secs(5))
+        http::post(ready, "/api/going", &body, Duration::from_secs(3))
     }
 
     /// Stop the engine, which cancels its runs.

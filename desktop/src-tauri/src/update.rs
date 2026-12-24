@@ -10,6 +10,7 @@
 //! app answers by calling one function of the page with data. Without such a page (the start page, an older engine) the
 //! app asks in a dialog of its own.
 
+use rushes_desktop_core::background::Work;
 use rushes_desktop_core::updates::{self, Ask, Asked, Later, Phase, Still, Told};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -308,7 +309,11 @@ fn install_when_idle(app: &AppHandle) {
                 continue; // `wait_until_idle` says so and ends this
             }
             // from here on the engine takes nothing new. Something that began a moment ago is waited for
-            if app.state::<Shared>().close_to_work() {
+            if app
+                .state::<Shared>()
+                .close_to_work()
+                .is_some_and(Work::is_none)
+            {
                 install_found(app);
                 break;
             }
@@ -413,8 +418,7 @@ fn recheck(app: &AppHandle, version: &str, signature: &str) -> Result<Still, Str
 
 /// For the app's own dialogs: nothing goes on and nothing can begin, or the user agreed to stop it.
 fn may_restart(app: &AppHandle) -> bool {
-    app.state::<Shared>().close_to_work()
-        || may_stop_runs(app, "Stop it and update", "Updating stops it.")
+    may_stop_runs(app, "Stop it and update", "Updating stops it.")
 }
 
 fn install_found(app: &AppHandle) {

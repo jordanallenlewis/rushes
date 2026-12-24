@@ -124,6 +124,21 @@ impl Work {
     }
 }
 
+/// What to ask before the engine is stopped. `work` is what it said, `None` when it did not answer: then it may be busy.
+/// `None` when nothing goes on, so nothing has to be asked.
+pub fn question(work: Option<Work>, what: &str) -> Option<String> {
+    let Some(work) = work else {
+        return Some(format!(
+            "Rushes does not answer at the moment, so an edit may still be going. {what}"
+        ));
+    };
+    let mut text = format!("{} {what}", work.going()?);
+    if work.runs > 0 {
+        text.push_str(" What is finished so far is kept, and the next run continues from there.");
+    }
+    Some(text)
+}
+
 /// What happened to the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -255,6 +270,17 @@ mod tests {
     };
     const EDIT: Work = Work { runs: 1, ..NONE };
     const HELP: Work = Work { jobs: 1, ..NONE };
+
+    #[test]
+    fn an_engine_that_does_not_answer_is_asked_about() {
+        assert_eq!(question(Some(NONE), "Quitting stops it."), None);
+        let silent = question(None, "Quitting stops it.").unwrap();
+        assert!(silent.contains("may still be going") && silent.ends_with("Quitting stops it."));
+        let edit = question(Some(EDIT), "Quitting stops it.").unwrap();
+        assert!(edit.starts_with("An edit is still going. Quitting stops it. What is finished"));
+        let other = Work { other: 1, ..NONE };
+        assert!(question(Some(other), "x").is_some());
+    }
 
     fn now(setting: OnClose, work: Work) -> Now {
         Now {

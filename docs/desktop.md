@@ -157,6 +157,8 @@ Then a card in the studio says **Rushes X is ready**, with a line about what is 
   In the last moment before the restart the studio takes no new work, so nothing you start then is lost halfway.
 - Right before it installs, the app looks at the release once more. A release that was called back is not installed, and
   without an answer from GitHub nothing is.
+- The engine from before is deleted once the new one has shown the studio, but never while something still runs from it, such
+  as a long edit you started in a terminal. It goes at a later start then.
 - **Later** leaves you alone about this version for three days. A newer version is offered at once.
 - If something goes wrong, the card says what, and Rushes goes on as before.
 
