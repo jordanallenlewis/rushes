@@ -25,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zlib
@@ -101,9 +102,20 @@ def following(version: str) -> str:
     return f"{m[1]}{int(m[2]) + 1}b1"
 
 
-def updater_command(msi: Path) -> str:
-    """How an installed app starts an update (tauri-plugin-updater 2.14, src/updater.rs)."""
-    return f'msiexec.exe /i "{msi}" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=""'
+def updater_command(msi: Path, log: Path) -> str:
+    """How an installed app starts an update (tauri-plugin-updater 2.14, src/updater.rs), and a log for us."""
+    return f'msiexec.exe /i "{msi}" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS="" /l*v "{log}"'
+
+
+def end_of_log(log: Path, lines: int = 40) -> str:
+    """What the installer's log says about its end: what went wrong or was held, and its last lines."""
+    if not log.is_file():
+        return f"no log {log}"
+    said = log.read_text(encoding="utf-16", errors="replace").splitlines()
+    said = [s for s in said if s.strip() and not s.startswith("Property(")]
+    wrong = re.compile(r"Return value 3|Error \d{4}\.|Info \d{4}\.|[Rr]eboot|in use|still held|MainEngineThread")
+    before = [s for s in said[:-lines] if wrong.search(s)]
+    return "\n".join(f"     | {s[:300]}" for s in [*before[-lines:], *said[-lines:]])
 
 
 # ------------------------------------------------------------------------------------------------ windows and pictures
@@ -320,12 +332,26 @@ class Check:
 
     def run(self, *args: str, code: int = 0) -> None:
         """msiexec, to its end."""
-        r = self.start(*args).wait(600)
-        expect(f"msiexec {' '.join(a for a in args if '/' in a or '=' in a)} ends with {code}", r == code)
+        what = f"msiexec {' '.join(a for a in args if '/' in a or '=' in a)} ends with {code}"
+        self.ends(what, self.start(*args), 600, code)
 
     def start(self, *args: str) -> subprocess.Popen:
         self.logs += 1
-        return subprocess.Popen(["msiexec.exe", *args, "/l*v", str(self.out / f"msi-{self.logs:02}.log")])
+        return subprocess.Popen(["msiexec.exe", *args, "/l*v", str(self.log)])
+
+    @property
+    def log(self) -> Path:
+        return self.out / f"msi-{self.logs:02}.log"
+
+    def ends(self, what: str, p: subprocess.Popen, seconds: float = 60, code: int = 0) -> None:
+        """It ends with this code. If not, say with which, and what the installer's log says."""
+        try:
+            ended = p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            ended = f"nothing after {seconds:g} s"
+        if ended != code:
+            print(f"     msiexec ended with {ended}, not {code}. The end of {self.log.name}:\n{end_of_log(self.log)}")
+        expect(what, ended == code)
 
     def version(self) -> str:
         return value(OURS, "Version") or ""
@@ -411,7 +437,7 @@ class Check:
         self.screen.press(self.screen.wait("^Options$", "options-again"), MAIN, "Done")
         self.screen.press(self.screen.wait("^Install Rushes$", "install-again"), MAIN, "Install")
         self.screen.press(self.screen.wait("^Rushes is ready$", "installed", 300), OTHER, "Close")
-        expect("the installer ends well", p.wait(60) == 0)
+        self.ends("the installer ends well", p)
         self.installed(self.fresh)
         self.run("/x", str(self.msi), "/qn")
 
@@ -429,9 +455,14 @@ class Check:
         files = ("uninstall.exe", "rushes-desktop.exe", "rushes-uv.exe", "engine/rushes-0.0.0-py3-none-any.whl")
         expect("with all its files", all((self.old / f).is_file() for f in files))
         expect("and Windows Installer has nothing", not installed_for())
-        p = subprocess.Popen(updater_command(self.msi))
+        # as a virus scanner does with a program that has just been written: the installer has to wait for it
+        held = (self.old / "rushes-uv.exe").open("rb")
+        threading.Timer(6, held.close).start()
+        self.logs += 1
+        p = subprocess.Popen(updater_command(self.msi, self.log))
         self.screen.wait("^Updating to ", "updating-by-itself")
-        expect("the update ends well", p.wait(600) == 0)
+        self.ends("the update ends well, though a program held a file at first", p, 600)
+        expect("it waited for that file", held.closed)
         self.installed(self.old)
         expect("nothing in a second folder", not self.fresh.exists())
         expect("the setup program is gone", not (self.old / "uninstall.exe").exists())
@@ -446,7 +477,7 @@ class Check:
         self.screen.press(self.screen.wait("^Update to ", "update"), MAIN, "Update")
         self.screen.press(self.screen.wait("^Rushes is open$", "rushes-is-open"), MAIN, "Close Rushes")
         self.screen.press(self.screen.wait("^Rushes is up to date$", "updated", 300), OTHER, "Close")
-        expect("the update ends well", p.wait(60) == 0)
+        self.ends("the update ends well", p)
         self.installed(self.old)
         newer = self.version()
         expect(f"{newer} replaced {first}", newer not in ("", first) and self.program() != program)
@@ -455,7 +486,7 @@ class Check:
         p = self.start("/i", str(self.msi))
         self.screen.press(self.screen.wait("^Go back to ", "go-back"), MAIN, "Go back")
         self.screen.press(self.screen.wait("^You are back on ", "went-back", 300), OTHER, "Close")
-        expect("going back ends well", p.wait(60) == 0)
+        self.ends("going back ends well", p)
         self.installed(self.old)
         expect(f"{first} is back", self.version() == first and self.program() == program)
 
@@ -484,7 +515,7 @@ class Check:
             self.screen.press(self.screen.wait("^Rushes is installed$", "uninstall-from-settings"), SIDE, "Remove Rushes")
         self.screen.press(self.screen.wait(r"^Remove Rushes\?$", "remove"), MAIN, "Remove")
         self.screen.press(self.screen.wait("^Rushes is removed$", "removed", 300), MAIN, "Close")
-        expect("removing ends well", p.wait(60) == 0)
+        self.ends("removing ends well", p)
         expect("nothing in the list of apps", not entries())
         expect("the app is gone", not (self.old / "rushes-desktop.exe").exists())
         expect("it does not start with Windows any more", value(RUN, "Rushes") is None)
@@ -493,7 +524,7 @@ class Check:
         p = self.start("/x", self.code())
         self.screen.press(self.screen.wait(r"^Remove Rushes\?$", "remove-by-command"), OTHER, "Cancel")
         code = p.wait(60)
-        log = (self.out / f"msi-{self.logs:02}.log").read_text(encoding="utf-16", errors="replace")
+        log = self.log.read_text(encoding="utf-16", errors="replace")
         # Windows Installer makes 1603 of the 1602 ("the person stopped it") that our window gives it
         expect(f"Cancel stops it (msiexec ends with {code})", code in (1602, 1603) and "UI DLL returned: 1602" in log)
         self.installed(self.fresh)

@@ -6,11 +6,12 @@
 use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::System::ApplicationInstallationAndServicing::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::pages::{newer, problem, Facts, Job, Page};
+use crate::pages::{may_be_held, newer, problem, Facts, Job, Page};
 use crate::progress::{doing, Progress};
 use crate::system;
 use crate::window::{Answer, Look, Ui};
@@ -23,6 +24,8 @@ const LEVEL_NONE: u32 = 2;
 const LEVEL_BASIC: u32 = 3;
 const HIDE_CANCEL: u32 = 0x20;
 const PROGRESS_ONLY: u32 = 0x40;
+/// How often an update that nobody watches tries a held file again, 2 seconds apart.
+const TRIES: u32 = 10;
 
 struct Session {
     ui: Ui,
@@ -32,6 +35,8 @@ struct Session {
     asks: bool,
     /// The app started it for an update and is gone: when that fails, somebody has to say so.
     from_app: bool,
+    /// How often it tried again by itself, because another program held a file.
+    tries: u32,
     /// The first thing that went wrong.
     wrong: Option<String>,
 }
@@ -228,6 +233,7 @@ fn start(install: MSIHANDLE, resources: PathBuf, level: &mut u32) -> u32 {
         product,
         asks,
         from_app,
+        tries: 0,
         wrong: None,
     });
     *level = LEVEL_NONE;
@@ -353,6 +359,12 @@ fn message(kind: u32, record: MSIHANDLE) -> i32 {
                     }
                 }
             }
+            // nobody to ask: a virus scanner lets go of a file by itself
+            if retry && may_be_held(code) && s.tries < TRIES && !s.ui.stopped() {
+                s.tries += 1;
+                std::thread::sleep(Duration::from_secs(2));
+                return IDRETRY.0;
+            }
             if code != STOPPED_BY_PERSON as i32 {
                 s.wrong.get_or_insert(text);
             }
@@ -436,14 +448,20 @@ pub extern "system" fn ShutdownEmbeddedUI() -> u32 {
     OK
 }
 
-/// End a Rushes that is open, before its files change. The person was asked when there was one to ask.
+/// End a Rushes that is open, before its files change, and wait until nothing holds them. The person was asked when there
+/// was one to ask.
 #[no_mangle]
 pub extern "system" fn CloseRushes(install: MSIHANDLE) -> u32 {
     let _ = catch_unwind(move || {
+        let by = Instant::now() + Duration::from_secs(20);
         for name in ["INSTALLDIR", "RUSHES_FOLDER", "RUSHES_SETUP_FOLDER"] {
             let folder = get(install, name);
             if !folder.is_empty() {
-                system::close(Path::new(&folder));
+                let folder = Path::new(&folder);
+                system::close(folder);
+                for file in system::wait_for_files(folder, by) {
+                    log(install, &format!("still held: {}", file.display()));
+                }
             }
         }
     });
