@@ -32,8 +32,15 @@ describe('a dragged cut edge', () => {
     expect(d.label).toBe('Piece 2 ends 2.03 s earlier: leaves out 1 sentence');
   });
 
-  it('is refused when the drag passes the middle of no sentence', () => {
-    expect(dragEdge(pack, second, 'in', 3.5).refuse).toBe('nothing');
+  it('is refused when the drag passes the middle of no sentence and enters no wait', () => {
+    expect(dragEdge(pack, second, 'in', 4.3).refuse).toBe('nothing');
+    expect(dragEdge(pack, second, 'out', 7.9).refuse).toBe('nothing');
+  });
+
+  it('brings a wait back up to the removed sentence it reaches, in plain words', () => {
+    const d = dragEdge(pack, second, 'in', 3.5);
+    expect(d.longer).toEqual([[3.925, 4.4]]);
+    expect(d.label).toBe('Piece 2 starts 0.90 s earlier: brings in 0.5 s');
   });
 
   it('measures an in-drag after an out-drag against the dragged end, never past it', () => {

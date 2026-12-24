@@ -928,6 +928,109 @@
     "clamped": false,
     "edits": {}
    }
+  },
+  {
+   "name": "the end of a piece with words dragged into the wait after it brings that part in",
+   "pack": "cut3",
+   "piece": 0,
+   "edge": "out",
+   "t": 2.4,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      2.12,
+      2.4
+     ]
+    ],
+    "shorter": [],
+    "clamped": false,
+    "edits": {
+     "keep_spans": [
+      "main:2120-2400"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a wait comes in only up to the removed sentence the edge reaches",
+   "pack": "cut3",
+   "piece": 0,
+   "edge": "out",
+   "t": 3.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      2.12,
+      2.5
+     ]
+    ],
+    "shorter": [],
+    "clamped": false,
+    "edits": {
+     "keep_spans": [
+      "main:2120-2500"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the start of a piece with words dragged into the wait before it brings that part in",
+   "pack": "cut3",
+   "piece": 1,
+   "edge": "in",
+   "t": 4.1,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      4.1,
+      4.4
+     ]
+    ],
+    "shorter": [],
+    "clamped": false,
+    "edits": {
+     "keep_spans": [
+      "main:4100-4400"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a part of a wait too short to play changes nothing",
+   "pack": "cut3",
+   "piece": 0,
+   "edge": "out",
+   "t": 2.2,
+   "edits": {},
+   "expect": {
+    "refuse": "nothing",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [],
+    "shorter": [],
+    "clamped": false,
+    "edits": {}
+   }
   }
  ]
 }
