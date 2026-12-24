@@ -302,9 +302,15 @@ test('the overview in source time shows the removed spans with their reason, and
   await expect.poll(async () => (await retake.boundingBox())?.width ?? 0).toBeLessThan(1);
 });
 
-test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
-  // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them
+test('an edge dragged out into a wait brings the wait back', async ({ page }) => {
+  // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them, only the wait
   await dragStart(page, 5, 16.4);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 5 starts \d\.\d\d s earlier: brings in \d\.\d s/);
+});
+
+test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
+  // a little later than where piece 5 starts: past the middle of no sentence
+  await dragStart(page, 5, 17.3);
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Shape the video' })).not.toContainText('Piece 5');
 });
