@@ -14,10 +14,10 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
 
   // Another profile's view of the same take points at the live run.
   await page.goto('#/take/sample-take/talking-head/review');
-  const other = page.getByRole('status').filter({ hasText: 'A run is going on this take' });
-  await expect(other).toContainText('screen-tutorial');
-  await page.getByRole('button', { name: /^Run: talking-head/ }).click();
-  await expect(page.getByRole('option').first()).toContainText('screen-tutorial');
+  const other = page.getByRole('status').filter({ hasText: 'A run of this project is going' });
+  await expect(other).toContainText('Screen tutorial');
+  await page.getByRole('button', { name: /^Run: Talking head/i }).click();
+  await expect(page.getByRole('option').first()).toContainText('Screen tutorial');
   await expect(page.getByRole('option').first()).toContainText('Live');
   await page.keyboard.press('Escape');
 

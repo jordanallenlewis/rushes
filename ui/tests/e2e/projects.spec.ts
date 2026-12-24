@@ -21,8 +21,8 @@ test('a project is named after its video and a rename sticks everywhere', async 
   await page.goto('#/take/sample-take/talking-head/run');
   await expect(page.getByTestId('project-name')).toHaveText('Team demo');
   await expect(page).toHaveTitle('Team demo · Rushes');
-  await page.getByRole('button', { name: /^Run: talking-head/ }).click();
-  await expect(page.getByRole('option').filter({ hasText: 'Team demo' })).toContainText('talking-head');
+  await page.getByRole('button', { name: /^Run: Talking head/i }).click();
+  await expect(page.getByRole('option').filter({ hasText: 'Team demo' })).toContainText('Talking head');
   await page.keyboard.press('Escape');
   // back to the video's title
   await page.getByRole('button', { name: /^More/ }).click();

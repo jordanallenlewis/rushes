@@ -27,7 +27,7 @@
 </div>
 
 <style>
-  .ctrl { flex: none; display: flex; align-items: center; gap: var(--s-4); height: 40px; padding: 0 var(--s-4); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+  .ctrl { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); min-height: 40px; padding: var(--s-1) var(--s-4); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .tc { font-size: var(--fs-md); white-space: nowrap; }
   .tc span { color: var(--c-faint); }
   /* the scrubber: a 2 px track that is filled up to the playhead */
@@ -38,10 +38,11 @@
   .scrub::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--c-text); }
   .scrub:disabled { opacity: 0.45; cursor: default; }
   @media (pointer: coarse) {
-    .ctrl { height: auto; padding-top: var(--s-2); padding-bottom: var(--s-2); gap: var(--s-4); }
+    .ctrl { padding-block: var(--s-2); }
+    .tc { font-size: var(--fs-sm); }
     .scrub { height: var(--h-touch); }
   }
-  @media (max-width: 1099px) {
-    .ctrl { flex-wrap: wrap; height: auto; padding-top: var(--s-2); padding-bottom: var(--s-2); }
-  }
+  @media (max-width: 1099px) { .ctrl { padding-block: var(--s-2); } }
+  /* a scrubber takes what is left of the one row, so the buttons after it stay beside it */
+  @media (max-width: 600px) { .ctrl { column-gap: var(--s-2); } .scrub { min-width: 48px; flex-basis: 48px; } }
 </style>

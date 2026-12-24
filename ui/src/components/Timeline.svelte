@@ -440,7 +440,7 @@
     .srct { height: 44px; min-width: 44px; right: 0; }
   }
   @media (max-width: 600px) {
-    .tl { --lab: 64px; padding-right: var(--s-4); }
+    .tl { --lab: 78px; padding-right: var(--s-4); }
     .lab { padding-left: var(--s-4); }
   }
 </style>

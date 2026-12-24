@@ -155,6 +155,8 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
   .seg { height: auto; }
   .seg > button, .seg > a { height: var(--h-touch); min-width: var(--h-touch); }
   button, select, [role='tab'], [role='radio'], [role='slider'] { min-height: var(--h-touch); min-width: var(--h-touch); }
+  /* what opens a part of the page is a target too */
+  summary:where(:not(.btn)) { min-height: var(--h-touch); align-content: center; }
   .switch { width: 44px; height: 44px; background: transparent; }
   .switch::before { content: ''; position: absolute; top: 14px; left: 8px; width: 28px; height: 16px; border-radius: var(--r-md); background: var(--c-line-strong); }
   .switch::after { top: 16px; left: 10px; }

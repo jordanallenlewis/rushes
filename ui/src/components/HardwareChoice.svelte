@@ -96,6 +96,8 @@
   .add { margin-top: var(--s-2); margin-right: 0; }
   .add strong { color: var(--c-text); font-weight: 550; }
   .add a { color: var(--c-text); }
+  /* a narrow screen: the whole name first, then what it has and its state */
+  @media (max-width: 600px) { .row { flex-wrap: wrap; row-gap: 0; } .row > .name { flex-basis: 100%; padding-top: var(--s-4); white-space: normal; } }
   @media (pointer: coarse) {
     .row { min-height: var(--h-touch); }
     .more summary { min-height: var(--h-touch); }

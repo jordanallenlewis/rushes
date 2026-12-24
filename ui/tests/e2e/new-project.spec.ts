@@ -31,7 +31,7 @@ test('new project validates, uploads, chooses profile and starts', async ({ page
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expectNoHorizontalScroll(page);
   const disclosure = page.locator('details.advanced');
-  await expect(disclosure.locator('summary').first()).toContainText('Guided review, all steps on');
+  await expect(disclosure.locator('summary').first()).toContainText('Guided, all steps on');
   await disclosure.locator('summary').first().click();
   await expect(disclosure.locator('summary').first()).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByLabel('Pipeline preview')).toContainText('render');
@@ -45,7 +45,7 @@ test('new project validates, uploads, chooses profile and starts', async ({ page
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expectNoHorizontalScroll(page);
   await expect(page.getByText('Screen tutorial', { exact: true })).toBeVisible();
-  await expect(page.locator('.summary')).toContainText(/Review\s*Guided/);
+  await expect(page.locator('.summary')).toContainText(/How often to ask\s*Guided/);
   await expect(page.locator('.btn.primary')).toHaveCount(1);
   await page.getByRole('button', { name: 'Start run' }).click();
   await expect(page).toHaveURL(/#\/take\/studio-\d+\/screen-tutorial\/run$/);
