@@ -20,26 +20,46 @@ _active: dict | None = None  # {"root": str, "acc": {stage: {"read": set, "write
 _installed = False
 
 
-def _rel(path: object) -> str | None:
+def _rel(path: object, cwd: object = None) -> str | None:
     if _active is None or not isinstance(path, (str, bytes, os.PathLike)):
         return None
     try:
-        p = os.path.abspath(os.fsdecode(path))
+        p = os.path.abspath(os.path.join(os.fsdecode(cwd) if cwd else "", os.fsdecode(path)))
     except (TypeError, ValueError):
         return None
     root = _active["root"]
-    return p[len(root) + 1 :] if p.startswith(root + os.sep) else None
+    return p[len(root) + 1 :].replace(os.sep, "/") if p.startswith(root + os.sep) else None
 
 
-def _note(kind: str, path: object) -> None:
+def _argv(args: object) -> list:
+    """The arguments of a program about to start. Windows reports them as the one command line it passes on."""
+    if isinstance(args, (list, tuple)):
+        return list(args)
+    if sys.platform != "win32" or not isinstance(args, str) or not args:
+        return []
+    import ctypes
+
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    n = ctypes.c_int()
+    found = split(ctypes.c_wchar_p(args), ctypes.byref(n))
+    try:
+        return [found[i] for i in range(n.value)]
+    finally:
+        free = ctypes.windll.kernel32.LocalFree
+        free.argtypes = [ctypes.c_void_p]
+        free(ctypes.cast(found, ctypes.c_void_p))
+
+
+def _note(kind: str, path: object, cwd: object = None) -> None:
     running_stage = getattr(sys.modules.get("rushes.pipeline"), "running_stage", None)  # never import from a hook
-    rel = _rel(path)
+    rel = _rel(path, cwd)
     if (
         rel is None
         or running_stage is None
         or (stage := running_stage()) is None
         or ".tmp" in Path(rel).name
-        or os.path.isdir(path)
+        or os.path.isdir(os.path.join(cwd or "", path))
     ):
         return
     with _lock:
@@ -61,12 +81,13 @@ def _hook(event: str, args: tuple) -> None:
     elif event == "os.rename":
         _note("write", args[1])
     elif event == "subprocess.Popen":
-        argv = list(args[1] or []) if len(args) > 1 and isinstance(args[1], (list, tuple)) else []
+        argv = _argv(args[1]) if len(args) > 1 else []
+        cwd = args[2] if len(args) > 2 else None
         prev = None
         for a in argv:
-            if isinstance(a, (str, os.PathLike)) and _rel(a) is not None:
+            if isinstance(a, (str, os.PathLike)) and _rel(a, cwd) is not None:
                 # ffmpeg: a path after -i (or an existing file) is read; anything else it is given is written
-                _note("read" if prev == "-i" or Path(a).exists() else "write", a)
+                _note("read" if prev == "-i" or Path(cwd or "", a).exists() else "write", a, cwd)
             prev = a
 
 

@@ -8,9 +8,9 @@
   import type { ProfileRow, TakeFile } from '../lib/types';
   import { cleanProfileDescription, compareProfiles, fmtBytes, groupProfiles, profileName, suggestTakeName, takeNameProblem } from '../lib/home';
   import { hub } from '../lib/hub.svelte';
-  import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { autonomy, type Autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { dropped } from '../lib/dropped';
-  import { describeAutonomy } from '../lib/autonomy-text';
+  import { describeAutonomy, startsLower } from '../lib/autonomy-text';
   import { pipelineLayout } from '../lib/pipelineGraph';
   import { stepName } from '../lib/stepNames';
   import Toolbar from '../components/Toolbar.svelte';
@@ -37,13 +37,14 @@
   let advancedOpen = $state(false);
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
   const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && uploads.every((u) => u.state !== 'sending' && u.state !== 'waiting'));
+  $effect(() => { autonomy.profile = profile; });
   // "Change" in the last step's list opens the step that holds the choice; Continue there comes straight back.
   let changing = $state(false);
   function change(to: Step, open = false) { changing = true; if (open) advancedOpen = true; step = to; }
   function onward(to: Step) { step = changing ? 'start' : to; changing = false; }
   const autonomyText = $derived(describeAutonomy(autonomy.level, null).text);
   const autonomyName = $derived(({ 'hands-off': 'Hands-off', guided: 'Guided', 'hands-on': 'Hands-on' } as const)[autonomy.level]);
-  const choiceSummary = $derived(`${autonomyName}, all steps on`);
+  const choiceSummary = $derived(`${autonomyName}${autonomy.lowered ? ', as this profile starts' : ''}, all steps on`);
   const stages = ['ingest', 'transcribe', 'cut', 'picture', 'audio', 'captions', 'render'];
   const graph = pipelineLayout({ order: stages, deps: { ingest: [], transcribe: ['ingest'], cut: ['transcribe'], picture: ['cut'], audio: ['cut'], captions: ['cut'], render: ['picture', 'audio', 'captions'] } });
   async function focusStep(current: Step) { await tick(); window.scrollTo({ top: 0 }); document.querySelector('.new-project')?.scrollTo({ top: 0 }); document.getElementById(`h-${current}`)?.focus({ preventScroll: true }); }
@@ -105,13 +106,17 @@
   async function copyPath() { try { await navigator.clipboard.writeText(folder); copied = true; setTimeout(() => (copied = false), 1600); } catch { const el = document.getElementById('folder-path'); if (el) getSelection()?.selectAllChildren(el); app.toast('info', 'Path selected: press Ctrl+C or Cmd+C to copy it'); } }
   async function loadProfiles() {
     try {
-      profiles = (await app.client.profiles()).filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
+      const rows = await app.client.profiles();
+      autonomy.know(rows);
+      profiles = rows.filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
       if (!profiles.some((p) => p.name === profile)) profile = profiles[0]?.name ?? '';
     } catch { profileError = true; }
   }
   $effect(() => { if (step === 'profile' && profiles === null && !profileError) void loadProfiles(); });
+  // the person approves the storyboard before anything is rendered: a run started here would only wait for it
+  const boardFirst = $derived(!!app.caps.storyboard && !!app.caps.storyboard_approval && autonomy.level !== 'hands-off');
   async function makeBoard() { if (!take) return; startingRun = true; try { await app.client.storyboardMake(take, profile); app.go({ view: 'storyboard', take, profile, section: undefined }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
-  async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
+  async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
   const profileDescriptions: Record<string, string> = {
     'talking-head': 'One person to camera with clean cuts and captions.',
     'screen-tutorial': 'Screen recording, voice and optional camera.',
@@ -128,8 +133,8 @@
   const basic = (id: string) => id === 'gameplay' || id === 'podcast-2cam';
 </script>
 
-{#snippet choice(what: string, value: string, label: string, go: () => void, about = '')}
-  <div><dt>{what}</dt><dd>{value}{#if about}<small>{about}</small>{/if}</dd><button class="btn ghost" aria-label={label} onclick={go}>Change</button></div>
+{#snippet choice(what: string, value: string, label: string, go: () => void, about = '', mine: Autonomy | null = null)}
+  <div><dt>{what}</dt><dd>{value}{#if about}<small>{about}</small>{/if}</dd>{#if mine}<button class="btn mine" onclick={() => autonomy.set(mine)}>Work {mine}</button>{/if}<button class="btn ghost" aria-label={label} onclick={go}>Change</button></div>
 {/snippet}
 
 <Toolbar crumbs={[{ label: 'Projects', href: '#/' }, { label: 'New project' }]} />
@@ -172,9 +177,9 @@
             {@render choice('Project', take ?? '', 'Change the project name', () => { name = take ?? ''; change('name'); })}
             {@render choice('Footage', `${files.length} file${files.length === 1 ? '' : 's'}`, 'Change the footage', () => change('footage'))}
             {@render choice('Profile', profileName(profile), 'Change the profile', () => change('profile'))}
-            {@render choice('How often to ask', autonomyName, 'Change how often to ask', () => change('profile', true), autonomyText)}
+            {@render choice('How often to ask', autonomyName, 'Change how often to ask', () => change('profile', true), autonomy.lowered ? startsLower(autonomy.level, autonomy.lowered) : autonomyText, autonomy.lowered)}
             {#if take && app.caps.copilot}<div class="with-choice"><dt>Co-pilot</dt><dd><CopilotChoice named={false} {take} {profile} bind:level={copilot} /></dd></div>{/if}
-          </dl><p class="help">{app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself; it does not follow the storyboard yet.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button><button class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{#if app.caps.storyboard}<button class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
+          </dl><p class="help">{boardFirst ? 'You see the video as a storyboard first. Nothing is rendered before you approve it.' : app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button>{#if !boardFirst}<button class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{/if}{#if app.caps.storyboard}<button class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
       {/if}
     </div>
   {/if}
@@ -192,12 +197,12 @@
   .more-styles { justify-self: start; align-self: flex-start; margin-left: calc(var(--s-5) * -1); }
   .advanced { border-top: 1px solid var(--c-line); padding-top: var(--s-6); }.advanced summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); color: var(--c-text); font-weight: 600; list-style: none; }.advanced summary::-webkit-details-marker { display: none; }.advanced summary small { color: var(--c-muted); font-weight: 400; text-align: right; }.advanced-title { display: flex; align-items: center; gap: var(--s-4); }.advanced-chevron { display: flex; transition: transform 150ms ease; }.advanced[open] .advanced-chevron { transform: rotate(180deg); }.advanced-body { display: grid; gap: var(--s-8); padding: var(--s-6) 0; }.mode-row { display: flex; justify-content: space-between; gap: var(--s-6); }.pipeline { display: flex; align-items: center; gap: var(--s-4); overflow-x: auto; padding: var(--s-4) 2px; }.level { display: flex; flex-direction: column; gap: var(--s-2); }
   /* the choices made, one line each */
-  .summary { margin: 0; border: 1px solid var(--c-line); border-radius: var(--r-sm); }.summary > div { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-5); min-height: var(--h-touch); padding: var(--s-1) var(--s-4) var(--s-1) var(--s-5); }.summary > div + div { border-top: 1px solid var(--c-line); }.summary dt { color: var(--c-muted); }.summary dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }.summary dd small { display: inline-block; margin-left: var(--s-4); color: var(--c-muted); font-weight: 400; }
+  .summary { margin: 0; border: 1px solid var(--c-line); border-radius: var(--r-sm); }.summary > div { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-5); min-height: var(--h-touch); padding: var(--s-1) var(--s-4) var(--s-1) var(--s-5); }.summary > div + div { border-top: 1px solid var(--c-line); }.summary > :global(div:has(.mine)) { grid-template-columns: 160px minmax(0, 1fr) auto auto; }.summary dt { color: var(--c-muted); }.summary dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }.summary dd small { display: inline-block; margin-left: var(--s-4); color: var(--c-muted); font-weight: 400; }
   .with-choice dd { grid-column: 2 / -1; font-weight: 400; }.with-choice :global(.choice) { justify-content: space-between; padding: 0; }.with-choice :global(label) { order: 1; }.with-choice :global(#copilot-help) { flex: 1 1 200px; }
   /* Start and Continue stay in view, whatever the text's size; the room under the page is the wrap's, so that nothing shows below the bar */
   .new-project:has(.nav) { padding-bottom: 0; }.new-project:has(.nav) .wrap { padding-bottom: var(--s-6); }
   .last { gap: var(--s-5); }:is(.last, .pick) .nav { position: sticky; bottom: 0; z-index: 1; border-radius: 0 0 var(--r-md) var(--r-md); margin-bottom: calc(-1 * var(--s-6)); padding-bottom: var(--s-6); background: var(--c-surface); }.last .nav .btn:first-child { margin-right: auto; }
   .nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); padding-top: var(--s-6); border-top: 1px solid var(--c-line); }
-  @media (max-width: 700px) { .new-project { padding: var(--s-6); }.step { padding: var(--s-6); }.stepper li { flex-direction: column; font-size: var(--fs-sm); }.name-row { grid-template-columns: 1fr; }.name-row .btn { width: 100%; }.profiles { gap: var(--s-3); }.pgroup h3 { margin: 0; }.profile-grid { grid-template-columns: minmax(0,1fr); gap: 0; }.choice { min-height: var(--h-touch); justify-content: center; padding: 1px var(--s-4); border-color: transparent; }.choice .says { -webkit-line-clamp: 1; line-clamp: 1; }.advanced summary { align-items: flex-start; flex-direction: column; gap: var(--s-2); }.advanced summary small { padding-left: var(--s-8); text-align: left; }.mode-row { align-items: flex-start; flex-direction: column; }.pipeline { align-items: stretch; flex-direction: column; overflow: visible; }.level { flex-direction: row; flex-wrap: wrap; }.pipeline > :global(svg) { transform: rotate(90deg); align-self: center; }.file-list li, .file { flex-wrap: wrap; }.nav .btn { min-width: 104px; }.last { padding: var(--s-5); gap: var(--s-4); }.last .nav { margin-bottom: calc(-1 * var(--s-5)); padding-bottom: var(--s-5); }.summary > div { grid-template-columns: minmax(0, 1fr) auto; min-height: 52px; }.summary > div > :global(.btn) { grid-area: 1 / 2 / 3 / 3; }.summary dt { font-size: var(--fs-sm); line-height: var(--lh-sm); }.summary dd small { display: block; margin: 0; }.with-choice dd { grid-column: 1 / -1; } }
+  @media (max-width: 700px) { .new-project { padding: var(--s-6); }.step { padding: var(--s-6); }.stepper li { flex-direction: column; font-size: var(--fs-sm); }.name-row { grid-template-columns: 1fr; }.name-row .btn { width: 100%; }.profiles { gap: var(--s-3); }.pgroup h3 { margin: 0; }.profile-grid { grid-template-columns: minmax(0,1fr); gap: 0; }.choice { min-height: var(--h-touch); justify-content: center; padding: 1px var(--s-4); border-color: transparent; }.choice .says { -webkit-line-clamp: 1; line-clamp: 1; }.advanced summary { align-items: flex-start; flex-direction: column; gap: var(--s-2); }.advanced summary small { padding-left: var(--s-8); text-align: left; }.mode-row { align-items: flex-start; flex-direction: column; }.pipeline { align-items: stretch; flex-direction: column; overflow: visible; }.level { flex-direction: row; flex-wrap: wrap; }.pipeline > :global(svg) { transform: rotate(90deg); align-self: center; }.file-list li, .file { flex-wrap: wrap; }.nav .btn { min-width: 104px; }.last { padding: var(--s-5); gap: var(--s-4); }.last .nav { margin-bottom: calc(-1 * var(--s-5)); padding-bottom: var(--s-5); }.summary > div { grid-template-columns: minmax(0, 1fr) auto; min-height: 52px; }.summary > div > :global(.btn) { grid-area: 1 / 2 / 3 / 3; }.summary > :global(div:has(.mine)) { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: var(--s-4); }.summary > div > :global(.btn.mine) { grid-area: 3 / 1; justify-self: start; }.summary dt { font-size: var(--fs-sm); line-height: var(--lh-sm); }.summary dd small { display: block; margin: 0; }.with-choice dd { grid-column: 1 / -1; } }
   .footage-grid .folder { padding: var(--s-6); margin-top: var(--s-4); }
 </style>

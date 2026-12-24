@@ -51,6 +51,7 @@ def _build(tree: Path, tmp_path: Path, **env: str) -> tuple[subprocess.Completed
 
 @uv_only
 @pytest.mark.slow
+@pytest.mark.skipif(os.name == "nt", reason="a shell-script npm")
 def test_wheel_contains_the_built_ui(tmp_path):
     r, names = _build(_tree(tmp_path), tmp_path)
     assert r.returncode == 0, r.stderr

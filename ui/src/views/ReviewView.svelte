@@ -12,8 +12,8 @@
   import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
-  import { fmtTime } from '../lib/runModel';
-  import type { DraftFinding, Box, ChangeFields, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import { fmtTime, headline } from '../lib/runModel';
+  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
@@ -22,6 +22,7 @@
   import { stepInSentence } from '../lib/stepNames';
   import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
+  import StoryboardMatch from '../components/StoryboardMatch.svelte';
   import StyleOffer from '../components/StyleOffer.svelte';
   import Icon from '../components/Icon.svelte';
   import Transport from '../components/Transport.svelte';
@@ -33,8 +34,9 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
-  import { alignedCuts, dragEdge } from '../lib/cutEdges';
+  import { alignedCuts, dragEdge, proposedEdges } from '../lib/cutEdges';
   import { sourceLayout } from '../lib/sourceTime';
+  import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import MarkLayer from '../components/MarkLayer.svelte';
 
@@ -110,6 +112,9 @@
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
   const worth = $derived(worthIds(joined));
+  // a piece without words is told by its picture
+  const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
+  const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
@@ -142,6 +147,8 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
+  // a dragged edge stays where it was dragged, until it is applied, dropped or undone
+  const edgesNow = $derived(proposedEdges(cuts, s.changes));
   const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
@@ -198,8 +205,8 @@
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
-        { id: 'review.undo', title: 'Undo a decision edit', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndo, run: () => s.undo() },
-        { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedo, run: () => s.redo() },
+        { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
+        { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
         { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
@@ -354,11 +361,27 @@
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
+  // Before Apply: what it makes again and about how long, asked for once the hand rests (#850). Only what can be read
+  // changes here; without an answer (a run is going, an older server) the line is not there.
+  let remakes = $state<EditEffect | null>(null);
+  let asking: Promise<unknown> = Promise.resolve();
+  $effect(() => {
+    void s.changes;
+    void s.fb;
+    void s.edits.view;
+    if (!app.caps.edits || !pending || activeId || saving) return void (remakes = null); // otherwise the line stays until the new answer
+    let dead = false;
+    const timer = setTimeout(() => {
+      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) remakes = r.effect ?? null; }, () => undefined);
+    }, 600);
+    return () => { dead = true; clearTimeout(timer); };
+  });
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
     if (!app.caps.feedback || !pending) return;
     saving = true;
     try {
+      await asking; // it reads the same files
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const r = await app.client.applyFeedback(s.take, s.profile);
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
@@ -375,6 +398,7 @@
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
+      void s.edits.refresh();
     } catch (e) {
       app.error(e, 'Could not apply the feedback');
     } finally {
@@ -394,7 +418,7 @@
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
       if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
-      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
@@ -741,11 +765,13 @@
 
 <div class="review">
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
+  {#if remakes}<p class="effect" role="status" title={remakes.stages.map((n) => headline(n)).join(', ')}>Apply: {remakes.say.charAt(0).toLowerCase()}{remakes.say.slice(1)}</p>{/if}
   {#if !pack && packError}
     <div class="fill">
       <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
     </div>
   {:else}
+    <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
     {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">
@@ -760,7 +786,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} onseek={pick} {onvote} />
+      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">
@@ -883,6 +909,7 @@
     notes={s.fb.notes}
     flags={flagsNow}
     editCuts={editCuts && !!cuts}
+    proposed={edgesNow}
     {skimming}
     {oncutdrag}
     {onskim}
@@ -900,6 +927,7 @@
   .sp { flex: 1; }
   .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
+  .effect { flex: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .fill { flex: 1; display: grid; place-items: center; }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
   .top > :global(.dl) { border-right: 1px solid var(--c-line); }

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .cache import read_text_shared
 from .contract import RushesError
 
 HISTORY = ".history"
@@ -63,7 +64,7 @@ def snapshot(profile_file: Path, reason: str) -> Path | None:
         except FileExistsError:
             continue
         shutil.copystat(src, d / name)
-        (d / name).with_suffix(".reason").write_text(" ".join(str(reason).split())[:200] + "\n")
+        (d / name).with_suffix(".reason").write_text(" ".join(str(reason).split())[:200] + "\n", encoding="utf-8")
         return d / name
     raise RushesError("usage", f"too many saved versions of {src.stem} in one second", fix="try again")
 
@@ -76,7 +77,7 @@ def versions(profile_file: Path) -> list[dict]:
     out = []
     for i, (m, p) in enumerate(snaps):
         r = p.with_suffix(".reason")
-        reason = r.read_text().strip() if r.is_file() else ""
+        reason = read_text_shared(r).strip() if r.is_file() else ""
         out.append({"n": i + 1, "file": p.name, "at": m.group("at"), "reason": reason, "path": str(p)})
     return out
 

@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { extname, join, relative } from 'node:path';
+import { extname, join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // Token discipline: a component's style never carries a raw corner radius, a raw font size or a raw colour. They come
@@ -45,7 +45,7 @@ function sourceFiles(root: string): string[] {
 describe('token discipline', () => {
   const root = join(process.cwd(), 'src');
   const found = sourceFiles(root).flatMap((path) =>
-    disciplineFindings(readFileSync(path, 'utf8'), extname(path)).map((f) => ({ file: relative(root, path), ...f })),
+    disciplineFindings(readFileSync(path, 'utf8'), extname(path)).map((f) => ({ file: relative(root, path).split(sep).join('/'), ...f })),
   );
   const allowed = (f: (typeof found)[number]) => ALLOWED.some((a) => a.file === f.file && a.property === f.property && a.value === f.value);
 

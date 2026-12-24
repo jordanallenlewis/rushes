@@ -8,6 +8,7 @@ import pysubs2
 import pytest
 
 from rushes import profiles
+from rushes.render.compose import ass_filter
 from rushes.stages.captions import _oklab, active_colour, build_subs, chunk_words, cue_records, reading_rules, relative_luminance
 from rushes.stages.qa import QARun, caption_alignment_errors, caption_policy_gate
 from rushes.stages.shorts import vertical_captions
@@ -172,7 +173,7 @@ def test_scaled_phrase_has_identical_alpha_at_every_highlight(tmp_path):
             "-i",
             "color=black@0:s=1080x1920:r=10:d=2,format=yuva420p",
             "-vf",
-            f"ass={path}:fontsdir={BOLD.parent}:alpha=1,alphaextract,crop=1080:180:0:1210",
+            f"{ass_filter(path, str(BOLD.parent))}:alpha=1,alphaextract,crop=1080:180:0:1210",
             "-threads",
             "1",
             "-pix_fmt",

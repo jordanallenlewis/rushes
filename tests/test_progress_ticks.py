@@ -12,6 +12,8 @@ from rushes.events import Events, check_sequence, tick, validate
 
 from .conftest import has_ffmpeg
 
+live = pytest.mark.skipif(not E.LIVE_SAFE, reason="no live frames on Windows: a link in the run folder could lead them out of it")
+
 
 @pytest.fixture
 def clocked(tmp_path, monkeypatch):
@@ -61,6 +63,9 @@ def test_slow_piece_reports_throttled_progress_and_frames(clocked):
     assert fr == sorted(fr) and 100 / 400 < fr[0] and fr[-1] <= 300 / 400
     assert all(100 < e["frames"] <= 300 for e in inner) and all(e["fps"] and e["eta_s"] is not None for e in inner)
     frames = [e for e in evs if e["type"] == "frame"]
+    if not E.LIVE_SAFE:  # Windows: progress, but no live frames
+        assert frames == [] and asked == []
+        return
     assert secs / E.FRAME_EVERY_S - 2 <= len(frames) <= secs / E.FRAME_EVERY_S + 1
     assert len(asked) == len(frames)  # the image is made only for a frame that is written
     assert all(f["piece"] == 1 and 10.0 < f["t_out"] <= 10.0 + 200 / 25.0 for f in frames)
@@ -77,6 +82,7 @@ def test_tick_counts_are_clamped_to_the_piece(clocked):
     assert inner[-1]["frames"] == 10 and inner[-1]["fraction"] == 0.5
 
 
+@live
 def test_matte_alpha_array_is_laid_over_the_live_frame(clocked):
     ev, sink, out, clock = clocked
     a = np.zeros((90, 160), np.float32)
@@ -147,7 +153,7 @@ def test_tick_timing_index_sets_t_out(clocked):
         tick(80, image=np.zeros((90, 160, 3), np.uint8), at=50)
     evs = _events(sink)
     assert [e["frames"] for e in evs if e["type"] == "progress"] == [80]
-    assert [e["t_out"] for e in evs if e["type"] == "frame"] == [7.0]
+    assert [e["t_out"] for e in evs if e["type"] == "frame"] == ([7.0] if E.LIVE_SAFE else [])
 
 
 def test_render_ffmpeg_progress_file_lives_in_the_run(tmp_path, monkeypatch):

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import profiles
+from .cache import read_text_shared, rename_shared, replace_shared
 
 
 class ProfileBuilderError(profiles.ProfileError):
@@ -448,7 +449,7 @@ def _publish_no_replace_by_path(temporary: Path, candidate: Path, slug: str) -> 
         pass
     try:
         if _is_windows():
-            os.rename(temporary, candidate)
+            rename_shared(temporary, candidate)
             return
         if _rename_noreplace(temporary, candidate):
             return
@@ -464,7 +465,7 @@ def _save_profile_by_path(root: Path, filename: str, slug: str, text: str, overw
     try:
         _write_profile_file(temporary, text)
         if overwrite:
-            os.replace(temporary, candidate)
+            replace_shared(temporary, candidate)
             return
         _publish_no_replace_by_path(temporary, candidate, slug)
     except ProfileExistsError:
@@ -591,7 +592,7 @@ def _face_corner(video: Path, analysis_path: Path | None) -> dict[str, Any]:
     if analysis_path is None:
         return _proposal("auto", 0.2, "no analyze artifact was found, so automatic corner avoidance is safest")
     try:
-        doc = json.loads(analysis_path.read_text())
+        doc = json.loads(read_text_shared(analysis_path))
         rushes = doc.get("rushes") or {}
         rush = next((r for r in rushes.values() if Path(str(r.get("rush", ""))).name == video.name), None)
         rush = rush or rushes.get("main") or next(iter(rushes.values()), {})

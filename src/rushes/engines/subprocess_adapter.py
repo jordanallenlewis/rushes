@@ -383,7 +383,7 @@ def announce(m: Manifest, via: str) -> None:
     )
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(m.terms + "\n")
+        marker.write_text(m.terms + "\n", encoding="utf-8")
     except OSError:
         pass  # a read-only cache: the terms show again next time
 

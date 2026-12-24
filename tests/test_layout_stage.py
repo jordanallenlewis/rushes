@@ -81,9 +81,10 @@ def _run_layout(ctx) -> dict:  # noqa: ANN001
 
 
 def test_stage_is_registered_after_broll():
-    from rushes.pipeline import EDITS_KEY_EXCLUDED, LAYERS, STAGE_NAMES, load_stages
+    from rushes.pipeline import LAYERS, STAGE_NAMES, load_stages
 
-    assert LAYERS["layout"] == "picture" and "layout" in EDITS_KEY_EXCLUDED
+    assert LAYERS["layout"] == "picture"
+    assert [n for n, s in load_stages().items() if "layout" in s.edits] == ["layout"]  # a veto re-keys no other stage
     assert STAGE_NAMES.index("broll") < STAGE_NAMES.index("layout") < STAGE_NAMES.index("moves")
     assert STAGE_NAMES.index("layout") < STAGE_NAMES.index("camoverlay") < STAGE_NAMES.index("captions")
     st = load_stages()["layout"]

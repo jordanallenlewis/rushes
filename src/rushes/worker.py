@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, copies, discovery, firewall, lan, mesh
+from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
@@ -204,6 +205,8 @@ def _gpu_memory() -> str:
             text=True,
             timeout=5,
             check=True,
+            encoding="utf-8",
+            errors="replace",
         ).stdout.splitlines()[0]
         used, total = (int(float(v)) for v in out.split(","))
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
@@ -694,7 +697,7 @@ def _child_stderr_to_path(path: Path) -> None:
     with contextlib.suppress(Exception):
         f = open(path, "ab", buffering=0)  # noqa: SIM115, PTH123 - lives as long as the process
         os.dup2(f.fileno(), 2)
-        sys.stderr = open(2, "w", buffering=1, closefd=False)  # noqa: SIM115, PTH123
+        sys.stderr = open(2, "w", buffering=1, closefd=False, encoding="utf-8")  # noqa: SIM115, PTH123
 
 
 def _pending(conn: Any) -> bool:
@@ -725,7 +728,7 @@ def busy_from_cmd(cmd: str) -> Callable[[], str]:
 
     def check() -> str:
         try:
-            p = subprocess.run(argv, capture_output=True, text=True, timeout=30)  # noqa: S603 - the operator's command
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")  # noqa: S603 - the operator's command
         except (OSError, subprocess.TimeoutExpired) as e:
             return f"busy check failed: {e}"
         if p.returncode == 0:
@@ -992,7 +995,12 @@ class Worker:
             name = ""
             try:
                 p = subprocess.run(  # noqa: S603 - fixed command
-                    ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=10
+                    ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    encoding="utf-8",
+                    errors="replace",
                 )
                 name = p.stdout.strip().splitlines()[0].strip() if p.returncode == 0 and p.stdout.strip() else ""
             except (OSError, subprocess.TimeoutExpired):
@@ -1027,7 +1035,7 @@ class Worker:
                 part.unlink(missing_ok=True)
                 raise EngineError("bad_input", "uploaded file does not match its sha256")
             with self.store.held():
-                os.replace(part, done)
+                replace_shared(part, done)
                 self.store.promise(sha)
                 self.store.make_room(self.store.limit())
                 return done.stat().st_size
@@ -2502,7 +2510,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     root = Path(a.root) if a.root else user_cache_dir() / "worker"
     worker = Worker(
-        token=Path(a.token_file).read_text().strip(),
+        token=Path(a.token_file).read_text(encoding="utf-8").strip(),
         root=root,
         engines=[e.strip() for e in a.engines.split(",") if e.strip()] if a.engines else None,
         busy_check=busy_from_cmd(a.busy_cmd) if a.busy_cmd else None,

@@ -218,6 +218,12 @@ def _wants_generation(values: dict) -> bool:
     return bool(values.get("broll.enabled", True)) and any(str((i or {}).get("generate") or "").strip() for i in inserts.values())
 
 
+def _storyboard_waits(ctx: Ctx | None) -> bool:
+    """No clip is generated before the storyboard is approved; the next run after that makes it."""
+    gate = ctx._shared.get("storyboard") if ctx is not None else None  # None: only the profile is looked at
+    return gate is not None and gate.closed
+
+
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """broll keys enter ingest's key only when broll places something: off, or no inserts, keeps the old key. The
     generate keys enter it only when an insert asks for a generated clip (rushes#259)."""
@@ -225,6 +231,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         values = {k: v for k, v in values.items() if k != "ingest.clips"}
     if not _wants_generation(values):
         values = {k: v for k, v in values.items() if not k.startswith("generate.")}
+    elif _storyboard_waits(ctx):
+        values = {**values, "generate.waits": True}
     if not values.get("broll.enabled", True) or not values.get("broll.inserts"):
         return {k: v for k, v in values.items() if not k.startswith("broll.")}
     if not values.get("broll.library"):  # no library: the key a take had before broll.library existed
@@ -279,7 +287,9 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
         cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
         try:
             with atomic_write(clip) as temp:
-                subprocess.run([*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True)
+                subprocess.run(
+                    [*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True, encoding="utf-8", errors="replace"
+                )
         except (OSError, subprocess.CalledProcessError) as e:  # a generator never fails a run: the insert is left out
             log(
                 f"ingest: broll {name}: could not encode the generated still: {str(getattr(e, 'stderr', '') or e).strip()[-300:]}"
@@ -461,6 +471,17 @@ def _layout(a: dict) -> str:
     return str(a.get("channel_layout") or {1: "mono", 2: "stereo"}.get(n, f"{n}c"))
 
 
+def short_names(clips: list[Path]) -> tuple[str, list[str]]:
+    """The folder to run ffmpeg in and the clips' names from there: hundreds of full paths do not fit in one Windows
+    command line. ``./`` keeps ffmpeg from reading a name such as ``take:2.mp4`` as an address."""
+    full = [os.path.abspath(c) for c in clips]
+    try:
+        where = os.path.commonpath([os.path.dirname(c) for c in full])
+    except ValueError:  # on different drives
+        return os.getcwd(), full
+    return where, [f"./{Path(os.path.relpath(c, where)).as_posix()}" for c in full]
+
+
 def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[float]:
     """Encode ``clips`` one after the other into ``dst`` (lossless FFV1 and float PCM in Matroska) on the first clip's
     picture: its shown size (others scaled to fit and padded black), its frame rate (constant), pixel format and
@@ -517,9 +538,10 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     outs = "".join(f"[a{j}]" for j in range(tracks))
     graph.append(f"{''.join(legs)}concat=n={len(clips)}:v=1:a={tracks}[v]{outs}")
     titles = [x for j, a in enumerate(voice) if (t := track_label(a)) for x in (f"-metadata:s:a:{j}", f"title={t}")]
-    cmd = ["ffmpeg", "-v", "error", "-y", *[x for c in clips for x in ("-i", c)], "-filter_complex", ";".join(graph)]
+    where, names = short_names(clips)
+    cmd = ["ffmpeg", "-v", "error", "-y", *[x for n in names for x in ("-i", n)], "-filter_complex", ";".join(graph)]
     cmd += ["-map", "[v]", *[x for j in range(tracks) for x in ("-map", f"[a{j}]")], *enc.cargs, *colour.args()]
-    run([*cmd, *(["-c:a", "pcm_f32le", *titles] if tracks else []), dst])
+    run([*cmd, *(["-c:a", "pcm_f32le", *titles] if tracks else []), dst.absolute()], cwd=where)
     return lengths
 
 
@@ -685,7 +707,7 @@ def ingest(ctx: Ctx) -> None:
         inserts_cfg = ctx.p("broll.inserts") or {}
         for name, f in brolls.items():
             made = None
-            if f is None:
+            if f is None and not _storyboard_waits(ctx):
                 f, made = generate_insert(ctx, name, inserts_cfg.get(name) or {}, (int(info["width"]), int(info["height"])))
             if f is None:
                 wanted = str((inserts_cfg.get(name) or {}).get("generate") or "").strip()

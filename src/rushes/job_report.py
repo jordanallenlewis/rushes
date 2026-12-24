@@ -24,7 +24,7 @@ BENCHMARK = Path(__file__).parent / "data" / "job-order.json"
 
 def measurements() -> dict:
     try:
-        data = json.loads(BENCHMARK.read_text())
+        data = json.loads(BENCHMARK.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}

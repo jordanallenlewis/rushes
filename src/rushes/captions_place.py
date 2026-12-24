@@ -85,6 +85,8 @@ def font_file(family: str, bold: bool, fontsdir: str = "") -> str | None:
                 text=True,
                 timeout=10,
                 check=False,
+                encoding="utf-8",
+                errors="replace",
             ).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return None

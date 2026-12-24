@@ -166,11 +166,11 @@ def main() -> int:
     ap.add_argument("--allow-failed-qa", action="store_true", help="draft assets from a run whose QA failed")
     a = ap.parse_args()
 
-    qa = json.loads((a.run / "out/qa.json").read_text())
+    qa = json.loads((a.run / "out/qa.json").read_text(encoding="utf-8"))
     if not qa.get("pass") and not a.allow_failed_qa:
         sys.exit(f"QA failed for {a.run} ({', '.join(qa.get('failed', []))}); re-render, or --allow-failed-qa for a draft")
-    edl = json.loads((a.run / "work/edl.json").read_text())
-    master = json.loads((a.run / "out/master.json").read_text())
+    edl = json.loads((a.run / "work/edl.json").read_text(encoding="utf-8"))
+    master = json.loads((a.run / "out/master.json").read_text(encoding="utf-8"))
     pieces, fps = edl["pieces"], edl["out_fps"]
     rate = str(Fraction(fps).limit_denominator(1001))  # 30000/1001, not 29.97002997: a float rate drops frames in fps=
     raw_len, cut_len = float(edl["source_duration"]), float(edl["runtime"])

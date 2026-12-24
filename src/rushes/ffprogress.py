@@ -20,6 +20,7 @@ from pathlib import Path
 from threading import Event
 
 from .events import piece_open, piece_scratch, tick
+from .util import fitting_command
 
 POLL_S = 0.25  # how often a running command's -progress file is read
 
@@ -44,9 +45,17 @@ def run(
     piece. Never raises on a non-zero exit (callers decide). ``cancel`` stops a live process so a caller can restart it
     with a changed resource allocation. ``stall_s``: kill the process once its ``-progress`` output has not moved for
     that many seconds and return a `Stalled`."""
+    with fitting_command(args) as fitting:
+        return _run(fitting, text, scratch, cancel, stall_s)
+
+
+def _run(
+    args: list[str], text: bool, scratch: Path | None, cancel: Event | None, stall_s: float | None
+) -> subprocess.CompletedProcess:
     report = piece_open()
     if (not report and cancel is None and stall_s is None) or not args:
-        return subprocess.run(args, capture_output=True, text=text, stdin=subprocess.DEVNULL)  # noqa: S603
+        words = {"encoding": "utf-8", "errors": "replace"} if text else {}
+        return subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, **words)  # noqa: S603
     scratch = scratch or (piece_scratch() if report else None)  # never the system temp folder when the run has one
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True)

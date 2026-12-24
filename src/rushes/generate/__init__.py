@@ -326,7 +326,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
         notices.append(f"could not embed generation metadata in {path.name}: {e}")
     try:
         with atomic_write(_metadata_path(path)) as temp:
-            temp.write_text(json.dumps(data, indent=2) + "\n")
+            temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
         notices.append(f"could not write generation metadata sidecar for {path.name}: {e}")
     return notices
@@ -379,7 +379,7 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     if not path.is_file() or not meta_path.is_file():
         return None
     try:
-        metadata = json.loads(meta_path.read_text())
+        metadata = json.loads(meta_path.read_text(encoding="utf-8"))
         with Image.open(path) as image:
             image.verify()
         with Image.open(path) as image:
@@ -585,7 +585,11 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
         temp = Path(temp_dir) / f"normalised{output.suffix}"
         codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
         done = subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)], capture_output=True, text=True
+            ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if done.returncode or not temp.is_file():
             raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
@@ -597,7 +601,7 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     if not path.is_file() or not meta_path.is_file():
         return None
     try:
-        metadata = json.loads(meta_path.read_text())
+        metadata = json.loads(meta_path.read_text(encoding="utf-8"))
         _media_ok(path, Capability(metadata["capability"]))
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
@@ -697,7 +701,7 @@ def _generate_media(
             metadata_notices: list[str] = []
             try:
                 with atomic_write(_metadata_path(output)) as temp:
-                    temp.write_text(json.dumps(metadata, indent=2) + "\n")
+                    temp.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
                 metadata_notices.append(f"could not write generation metadata sidecar for {output.name}: {e}")
             _record_decision(ctx, metadata)
@@ -883,7 +887,7 @@ def _cached_sound(path: Path, n: int, ctx: Any) -> dict[str, Any] | None:
     if not path.is_file() or not meta_path.is_file():
         return None
     try:
-        metadata = json.loads(meta_path.read_text())
+        metadata = json.loads(meta_path.read_text(encoding="utf-8"))
         if sf.info(str(path)).frames != n:
             return None
     except (OSError, ValueError, RuntimeError):
@@ -963,7 +967,7 @@ def sound(
                 "asset": _relative_asset(output, root.parent),
             }
             with atomic_write(_metadata_path(output)) as temp:
-                temp.write_text(json.dumps(metadata, indent=2) + "\n")
+                temp.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             _record_decision(ctx, metadata)
             return SoundResult(
                 output, chosen.id, generated.model, False, notices + generated.notices, prompt, seed, n / sr, metadata

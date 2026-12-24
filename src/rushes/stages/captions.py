@@ -41,6 +41,7 @@ from .. import edges
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
@@ -51,6 +52,7 @@ from ..phrases import is_function
 from ..pipeline import Ctx, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
+from ..storyboard import follow, pins
 from ..timeline import (
     Piece,
     from_dicts,
@@ -1700,6 +1702,9 @@ def cue_end(chunks: list[list[list]], i: int, rules: Reading = Reading()) -> flo
     return cue_times(chunks, rules)[i][1]
 
 
+UNMEASURED_W = 0.75  # a letter's width as a share of the font size when the font cannot be measured
+
+
 def _color(hexs: str, alpha: int = 0) -> pysubs2.Color:
     h = hexs.lstrip("#")
     return pysubs2.Color(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
@@ -1707,6 +1712,19 @@ def _color(hexs: str, alpha: int = 0) -> pysubs2.Color:
 
 def _caption_family(captions: dict, brand: dict) -> str:
     return str(brand.get("font") or captions.get("font") or "Inter")
+
+
+def row_width(C: dict, B: dict, text: str, fs: float, *, bold: bool | None = None) -> float:
+    """The width in px of ``text`` drawn at ASS font size ``fs`` in the captions' font; when that font cannot be
+    measured, a generous width per letter."""
+    heavy = bool(C.get("bold", False)) if bold is None else bold
+    measure = text_measurer(_caption_family(C, B), heavy, str(B.get("font_dir") or ""))
+    return measure(text, fs) if measure else len(text) * fs * UNMEASURED_W
+
+
+def fitted_size(width: float, room: float, fs: int) -> int:
+    """The font size at which text ``width`` px wide at ``fs`` fits ``room``; ``fs`` when it already does."""
+    return fs if width <= room else max(1, math.floor(fs * room / width))
 
 
 def build_emphasis_subs(
@@ -1927,13 +1945,15 @@ def build_subs(
     runtime: float | None = None,
     cx: int | None = None,
     pictures: Sequence[float] = (),
+    text_w: float | None = None,
 ) -> pysubs2.SSAFile:
     """ASS for the chunks. ``placed`` (one dict per chunk from ``captions_place.place_cues``) gives each cue its own
     baseline and style (``halo`` = wide soft dark glow); without it every cue sits at ``captions.position``. Cue times
     follow ``rules`` (default: the ``[captions]`` keys at 30 fps). Static text fades a cue in only at the start of a
     chained block and out only at its end: back-to-back cues cut, they never dip. Event edges sit on output frames
     (``frame_ms``), so the gap libass shows between cues is exactly the frames ``cue_frames`` planned. ``cx`` centres the
-    block elsewhere than the middle (a Short keeps it clear of the right-hand platform buttons)."""
+    block elsewhere than the middle (a Short keeps it clear of the right-hand platform buttons). ``text_w`` (px) is the
+    most a row's letters may take: a cue that is wider even so (one very long word) is drawn in a smaller size."""
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     chunks = display_case(chunks, C)
     rules = rules or reading_rules(C)
@@ -1983,7 +2003,11 @@ def build_subs(
         glow = bool(p) and p.get("style") == "halo"
         x = round(W * float(p["cx"])) if p and p.get("cx", 0.5) != 0.5 else (W // 2 if cx is None else cx)
         tags = blur if glow else ""
-        if measure and not word_mode:
+        if text_w is not None:
+            rows = [w[2] for w in content] if word_mode else [_txt(r) for r in split_lines(content, C["max_chars"], C["lines"])]
+            size = fitted_size(max(row_width(C, B, r, fs) for r in rows), text_w, fs)
+            tags += f"\\fs{size}" if size < fs else ""
+        elif measure and not word_mode:
             # Fixed for every state, including pauses. Reserve room for vertical platform buttons.
             room = min(W * (0.8 if H > W else 0.68), 2 * min(x, W - x)) - 2 * st.outline
             width = measure(_txt(content), fs)
@@ -2180,7 +2204,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     paths += layout_input(ctx)  # inside a face beat the camera face is the face to keep clear of
     paths.append(_caption_edits(ctx))  # caption overrides only: other edits reach captions through the EDL
     try:
-        main = json.loads(ctx.w("ingest.json").read_text()).get("main")
+        main = json.loads(read_text_shared(ctx.w("ingest.json"))).get("main")
     except (OSError, ValueError):
         main = None
     if ctx.p("captions.mode", "running") == "emphasis":
@@ -2195,7 +2219,7 @@ def _caption_edits(ctx: Ctx) -> Path:
     p = ctx.w("edits_captions.json")
     want = {"schema": schema_id("edits_captions"), "captions": ctx.edits().get("captions") or []}
     try:
-        same = json.loads(p.read_text()) == want
+        same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
         same = False
     if not same:
@@ -2444,7 +2468,7 @@ def _salience_reasons(ctx: Ctx) -> list[dict | str]:
     if not p.exists():
         return []
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return []
     if isinstance(doc, list):
@@ -2632,8 +2656,10 @@ def _emphasis_captions(
 
 @stage(
     "captions",
+    pins=["captions"],
+    edits=("captions", "keep"),
     version=7,
-    key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
+    key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
         *("transcribe.vocabulary", "lint.proper", *NAME_KEYS),
@@ -2646,9 +2672,15 @@ def _emphasis_captions(
         "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
-        *("work/layout.json", "work/overlays/*.json"),
+        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json"),
     ],
-    writes=["work/captions.json", "work/edits_captions.json", "out/captions.srt", "out/captions.vtt"],
+    writes=[
+        "work/followed/captions.json",
+        "work/captions.json",
+        "work/edits_captions.json",
+        "out/captions.srt",
+        "out/captions.vtt",
+    ],
     mem_gb=0.5,
 )
 def captions(ctx: Ctx) -> None:
@@ -2679,6 +2711,10 @@ def captions(ctx: Ctx) -> None:
     broll_text, read_names = _read_broll_text(bspans) if reads_broll else (None, [])
     listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or "")), *read_names]
     joined = correct(ow, src_idx, listed, seen)
+    asked = pins.asks(ctx, "captions")
+    for a in asked:
+        joined |= follow.spelled(ow, src_idx, a["spelling"], correct)
+    pins.record(ctx, "captions", follow.answers(asked, {}, pins.row))
     if lang == "en":
         settle_capitals(ow, sentence_starts(src_idx, sents), [*listed, *seen])
         remove_pause_commas(ow)

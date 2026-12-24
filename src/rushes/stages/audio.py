@@ -35,8 +35,9 @@ from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
+from ..storyboard import follow, pins
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
-from ..util import filter_script_flag, find_deep_filter, log, run, stderr_of, which
+from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
 def splice_graph(pieces: list[dict], fade_ms: int) -> str:
@@ -197,7 +198,7 @@ def splice(
     if joins == "fade" and not words and not tight_head:
         graph = splice_graph(pieces, fade_ms)
         gf = dst.with_suffix(".filter")
-        gf.write_text(graph)
+        gf.write_text(graph, encoding="utf-8")
         run(
             [
                 "ffmpeg",
@@ -301,7 +302,7 @@ def _insert_intro_audio(
             theta = (np.arange(count, dtype=np.float32) + 0.5) / count * np.pi / 2
             y[slot : slot + count] = y[slot : slot + count] * np.sin(theta[:, None]) + tail * np.cos(theta[:, None])
             sf.write(str(tmp), np.clip(y, -1.0, 1.0), sr, subtype="FLOAT")
-    tmp.replace(path)
+    put_in_place(tmp, path)
 
 
 def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> dict:
@@ -602,6 +603,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
 
 @stage(
     "audio",
+    pins=["audio"],
     version=6,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
@@ -632,6 +634,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
         )
     ],
     writes=[
+        "work/followed/audio.json",
         "work/df/**",
         "work/denoise/**",
         "work/mix_trim.wav",
@@ -641,8 +644,18 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     ],
 )
 def audio(ctx: Ctx) -> None:
+    """Cut the master audio to the EDL, clean and level the voice, lay the music under it (``_audio``)."""
+    _audio(ctx)
+    asked = pins.asks(ctx, "audio")
+    rep = read_artifact(ctx.w("audio.json"), "audio") if asked else {}
+    own = Path(str(soundrun.settings(ctx)[0].get("music") or "")).name
+    done = [(a, follow.sound(a, rep) if a["key"] == "sound" else follow.music(a, rep, own)) for a in asked]
+    pins.record(ctx, "audio", [pins.row(a, *got) for a, got in done])
+
+
+def _audio(ctx: Ctx) -> None:
     """Cut the master audio to the EDL (crossfaded joins, ``audio.joins``), clean and level the voice, normalise to the target loudness."""
-    A = ctx.profile.section("audio")
+    A, S = soundrun.settings(ctx)
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
@@ -678,7 +691,6 @@ def audio(ctx: Ctx) -> None:
         return _voice(ctx, A, edit, words, edl, no_speech=no_speech)
     before = measure(edit, words)
     rep: dict = {"in": before, "steps": []}
-    S = soundrun.section(ctx)
     requested = [f"sound.{k}" for k in ("music", "ambience") if S.get(k, "none") != "none"]
     if requested:
         rep["sound"] = {
@@ -686,6 +698,10 @@ def audio(ctx: Ctx) -> None:
             "assets": [],
             "skipped": [f"Skipped {' and '.join(requested)}. Set audio.chain = voice to mix soundscape beds with speech."],
         }
+    if ask := soundrun.asked(ctx):
+        rep.setdefault("sound", {"decisions": [], "assets": [], "skipped": []})["asked"] = ask
+        if "place" in ask:
+            rep["sound"]["place"] = "the simple sound chain lays nothing under a voice (audio.chain)"
     cur = edit
     filters = []
     if A["highpass"] > 0:

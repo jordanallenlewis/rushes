@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import sys
 
 import pytest
 
@@ -257,6 +258,28 @@ def test_draft_range_seeks_etag_and_cookie(obs_root):
     assert head.status_code == 200 and int(head.headers["content-length"]) == len(data) and head.content == b""
 
 
+def _make_sparse(f) -> None:
+    """Windows writes zeros up to the last byte unless the file is marked sparse first; Linux and macOS need nothing."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    control = ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl
+    control.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        *[wintypes.LPVOID, wintypes.DWORD] * 2,
+        wintypes.LPDWORD,
+        wintypes.LPVOID,
+    ]
+    done = wintypes.DWORD()
+    fsctl_set_sparse = 0x900C4
+    if not control(msvcrt.get_osfhandle(f.fileno()), fsctl_set_sparse, None, 0, None, 0, ctypes.byref(done), None):
+        pytest.skip("this disk has no sparse files, and a real 4 GiB file is too much for a test")
+
+
 def test_media_range_on_a_large_sparse_file(tmp_path):
     """A 4 GiB master (sparse: no disk used) is served by Range from disk: the body is streamed in chunks and memory
     stays flat, never the whole file."""
@@ -269,8 +292,8 @@ def test_media_range_on_a_large_sparse_file(tmp_path):
     big = out / "master.mp4"
     size = 4 << 30
     with open(big, "wb") as f:
-        f.truncate(size)
-        f.seek(size - 4)
+        _make_sparse(f)
+        f.seek(size - 4)  # never f.truncate(size): on Windows it writes every zero up to the size
         f.write(b"TAIL")
     c = make_client(root)
     tracemalloc.start()

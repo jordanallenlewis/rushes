@@ -145,7 +145,7 @@ def _transcript_md(outdir: Path, edl: dict) -> str:
 def _words_file(words_out: list, intro_s: float, dst: Path) -> Path:
     """The output-time words in the transcript shape timeline_view reads."""
     words = [{"type": "word", "start": w[0] + intro_s, "end": w[1] + intro_s, "text": w[2]} for w in words_out]
-    dst.write_text(json.dumps({"words": words}))
+    dst.write_text(json.dumps({"words": words}), encoding="utf-8")
     return dst
 
 
@@ -230,9 +230,9 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
 
         contact_sheet(str(master), str(dest / "contact.jpg"), dur)
     table = gate_table(qa, set(warn_only or ()), offset=master_offset_s(edl, mj))
-    (dest / "gates.json").write_text(json.dumps(table, indent=1, default=str) + "\n")
-    (dest / "gates.md").write_text(gates_markdown(table))
-    (dest / "transcript.md").write_text(_transcript_md(outdir, edl))
+    (dest / "gates.json").write_text(json.dumps(table, indent=1, default=str) + "\n", encoding="utf-8")
+    (dest / "gates.md").write_text(gates_markdown(table), encoding="utf-8")
+    (dest / "transcript.md").write_text(_transcript_md(outdir, edl), encoding="utf-8")
     summary = {
         "pieces": sum(1 for p in from_dicts(edl["pieces"], fps) if p.frames > 0),
         "runtime": edl.get("runtime"),
@@ -255,8 +255,8 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
         "engines": (qa or {}).get("engines", []),
         "plugins": (qa or {}).get("plugins", []),
     }
-    (dest / "review.json").write_text(json.dumps(index, indent=1, default=str) + "\n")
-    (dest / "review.md").write_text(_review_md(index, table))
+    (dest / "review.json").write_text(json.dumps(index, indent=1, default=str) + "\n", encoding="utf-8")
+    (dest / "review.md").write_text(_review_md(index, table), encoding="utf-8")
     log(f"review: {len(cuts)} cut strips, {len(table['gates'])} gates -> {dest}")
     return index
 

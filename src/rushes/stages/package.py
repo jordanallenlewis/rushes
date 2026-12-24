@@ -30,6 +30,7 @@ from ..lint import lint_text, youtube_metadata
 from ..llm import TierAnswer, ask_tiers, choice_of, halves, in_parts, local_endpoint
 from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title, sentence_case
 from ..pipeline import Ctx, StageFailed, stage
+from ..storyboard import pins
 from ..timeline import master_chapters, master_offset_s, master_runtime
 from ..util import log, mmss, norm_words
 from .captions import caption_stream
@@ -157,7 +158,7 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
     inputs=["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"],
     outputs=["out/meta.json"],
-    writes=["work/copy.json", "work/titles.json", "out/description.txt"],
+    writes=["work/followed/package.json", "work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
     key_values=_key_values,
 )
@@ -256,8 +257,22 @@ def package(ctx: Ctx) -> None:
         else:
             log(f"package: rules title and copy; the model tier gave nothing usable: {ans.why}")
     det, det_tier, det_why = fallback_title(ctx, plan.get("topic", ""), sents, plan.get("topic_source", "rules"))
-    cands = [] if P["title"] else [{"title": t, "tier": tier["tier"], "source": tier["why"]} for t in copy.get("titles", [])]
-    if not cands or det_tier != "neutral":
+    asked = next(iter(pins.asks(ctx, "package")), None)
+    named = asked["title"].strip() if asked else ""
+    why_not = ""
+    if named and P["title"] and P["title"] != named:
+        why_not = "the profile gives this video its own title (package.title)"
+    elif len(named) > int(P["title_max"]):
+        why_not = f"it is longer than {P['title_max']} characters (package.title_max)"
+    pins.record(ctx, "package", [pins.row(asked, "not_possible" if why_not else "followed", why_not)] if asked else [])
+    if why_not:
+        named = ""
+    cands = (
+        [] if P["title"] or named else [{"title": t, "tier": tier["tier"], "source": tier["why"]} for t in copy.get("titles", [])]
+    )
+    if named:
+        cands = [{"title": named, "tier": "storyboard", "source": "the approved storyboard names the video"}]
+    elif not cands or det_tier != "neutral":
         cands.append({"title": det, "tier": det_tier, "source": det_why})
     scored = sorted(
         ({**c, **dict(zip(("score", "why"), score_title(c["title"], keywords, int(P["title_max"]))))} for c in cands),
@@ -331,7 +346,7 @@ def package(ctx: Ctx) -> None:
     if (screen := end_screen_meta(ctx, edl)) is not None:
         meta["end_screen"] = screen
     write_artifact(ctx.o("meta.json"), "meta", meta)
-    ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n")
+    ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n", encoding="utf-8")
     log(f"package: '{title}' ({len(desc)} chars, {len(tags)} tags, privacy {privacy})")
     if errs or hard:
         raise StageFailed(

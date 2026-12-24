@@ -23,6 +23,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .cache import read_text_shared
 from .folders import move_folder, remove_folder
 
 FILE = "history.json"
@@ -37,7 +38,7 @@ def _aspect(w: int | None, h: int | None) -> str | None:
 
 def _jload(p: Path) -> Any:
     try:
-        return json.loads(p.read_text())
+        return json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return None
 
@@ -115,7 +116,7 @@ def _events(run: Path) -> tuple[str | None, list[str]]:
     """The run id of ``work/events.ndjson`` and the stages that ran in it (done, not a cache hit), in pipeline order."""
     run_id, ran = None, []
     try:
-        lines = (Path(run) / "work" / "events.ndjson").read_text().splitlines()
+        lines = read_text_shared(Path(run) / "work" / "events.ndjson").splitlines()
     except OSError:
         return None, []
     for line in lines:
@@ -312,7 +313,7 @@ def compare(run: Path, a: int, b: int) -> dict:
 
     def edits(t: dict) -> dict:
         p = Path(run) / t["version"] / "edits.json"
-        return json.loads(p.read_text()) if p.is_file() else {}
+        return json.loads(read_text_shared(p)) if p.is_file() else {}
 
     ea, eb = edits(ta), edits(tb)
     changed = sorted(k for k in set(ea) | set(eb) if k != "schema" and ea.get(k) != eb.get(k))
@@ -325,11 +326,13 @@ def revert(run: Path, take: Path, n: int) -> dict:
     at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
     re-keys the stages the restored edits touch and makes the same outputs again."""
 
-    from .artifacts import write_artifact  # noqa: PLC0415
+    from . import edit_history, edit_log, origin  # noqa: PLC0415
+    from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
     run, take = Path(run), Path(take)
+    edit_log.settle(take)
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
         record(run, take, prune=False)  # protect the target until the restore commits
@@ -353,12 +356,11 @@ def revert(run: Path, take: Path, n: int) -> dict:
             tmp = out / f".{f.name}.revert"
             shutil.copy2(f, tmp)
             tmp.replace(out / f.name)
-        if (src / "edits.json").is_file():
-            tmp = take / ".edits.json.revert"
-            shutil.copy2(src / "edits.json", tmp)
-            tmp.replace(ep)
-        elif ep.is_file():
-            ep.unlink()  # the version had no edits; the newer ones are in its folder and in edits-before
+        kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
+        edits = read_artifact(kept, "edits") if kept.is_file() else {}
+        edit_history.become(take, edits, f"Went back to the finished version {n}", origin.who())
+        if not kept.is_file():
+            ep.unlink(missing_ok=True)
         turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
         turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
         turn["summary"] = (

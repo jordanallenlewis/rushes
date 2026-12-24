@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { resetFeedback } from './util';
+import { faint, resetFeedback } from './util';
 
 // Calm pages: what matters first is on the screen without scrolling, the rest is one clearly named press away, and
 // everything a person could do before is still there.
@@ -196,3 +196,35 @@ for (const [what, path, selectors] of LABELS) {
     }
   });
 }
+
+test.describe('New project, a profile that asks less than usual', () => {
+  for (const [width, height] of SIZES) {
+    test(`says so in the list, and one press takes the usual level, at ${width} x ${height}`, async ({ browser }, info) => {
+      const phone = width === 390;
+      const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+      const page = await context.newPage();
+      await page.route('**/api/profiles', async (r) => {
+        const got = await (await r.fetch()).json();
+        got.data = got.data.map((p: { name: string }) => ({ ...p, level: 'hands-off' }));
+        await r.fulfill({ json: got });
+      });
+      await page.goto('#/new/sample-take');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      const row = page.locator('.summary > div').filter({ hasText: 'How often to ask' });
+      await expect(row).toContainText('Hands-off');
+      await expect(row).toContainText('This profile starts hands-off. You usually work guided.');
+      await expect(row.getByRole('button', { name: 'Change how often to ask' })).toBeVisible();
+      for (const each of await page.locator('.summary > div').all()) await onScreen(each);
+      await onScreen(page.getByRole('button', { name: 'Start run' }));
+      if (phone) for (const b of await row.getByRole('button').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await faint(page.locator('main'))).toEqual([]);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-lowered-${width}.png` });
+      await row.getByRole('button', { name: 'Work guided' }).click();
+      await expect(row).toContainText('Guided');
+      await expect(row).not.toContainText('This profile starts');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-${width}.png` });
+      await context.close();
+    });
+  }
+});

@@ -27,7 +27,7 @@
           "f1": {"type": "integer", "minimum": 0, "description": "end output frame (exclusive), round(out1 * out_fps) with Python round-half-even; authoritative: the piece has exactly f1 - f0 frames (always > 0)"},
           "sids": {"type": "array", "items": {"type": "integer"}},
           "cold_open": {"const": true, "description": "a copy of a line that also plays in the body, at the head of the edit (cut.cold_open)"},
-          "reason": {"type": "string", "description": "why this shot is in the edit, in plain words (cut.engine = highlights)"},
+          "reason": {"type": "string", "description": "why this shot is in the edit, in plain words (cut.engine = highlights, or a part of the approved storyboard without words)"},
           "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"}
         }
       }
@@ -69,8 +69,9 @@
       "properties": {
         "id": {"type": "string", "pattern": "^cold_open:[0-9a-f]{10,}$"},
         "key": {"type": "array"},
+        "words": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "first and last word of each stretch that is copied, when it is not whole sentences (an approved storyboard)"},
         "sids": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
-        "source": {"enum": ["auto", "phrase", "edits"]},
+        "source": {"enum": ["auto", "phrase", "edits", "storyboard"]},
         "reason": {"type": "string"},
         "text": {"type": "string"},
         "pieces": {"type": "integer", "minimum": 1, "description": "how many pieces at the head are the copy"},

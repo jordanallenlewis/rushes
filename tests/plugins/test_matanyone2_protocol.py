@@ -297,7 +297,7 @@ def on_path(tmp_path, monkeypatch) -> Path:
     bindir = tmp_path / "bin"
     bindir.mkdir()
     exe = bindir / "rushes-engine-matanyone2"
-    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{MOCKED}" "$@"\n')
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{MOCKED}" "$@"\n', encoding="utf-8")
     exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     return exe
@@ -372,10 +372,10 @@ def test_rushes_run_mattes_with_the_plugin_seeded_by_a_builtin_engine(tmp_path, 
     assert rc == 0, err[-3000:]
     assert "NON-COMMERCIAL" in err and "rushes-engine-matanyone2 --licence" in err  # Rushes printed the terms
     assert "seeded frame" in err and "matte/seed-left" in err
-    doc = json.loads(next((tmp_path / "out").rglob("matte.json")).read_text())
+    doc = json.loads(next((tmp_path / "out").rglob("matte.json")).read_text(encoding="utf-8"))
     done = [r for r in doc["pieces"].values() if not r.get("skipped")]
     assert doc["engine"] == "matte/matanyone2" and done and all(r["engine"] == "matte/matanyone2" for r in done)
-    state = json.loads(next((tmp_path / "out").rglob("state.json")).read_text())
+    state = json.loads(next((tmp_path / "out").rglob("state.json")).read_text(encoding="utf-8"))
     used = state["stages"]["matte"]["engines"]
     assert [e["engine"] for e in used] == ["matte/matanyone2"] and "NON-COMMERCIAL" in used[0]["terms"]
 
@@ -517,5 +517,5 @@ def test_bench_runs_the_plugin_with_a_seed_mask_and_records_its_licence(tmp_path
     assert res["plugins"][0]["engine"] == "matte/matanyone2"
     assert 0.2 < rows["cpu"]["area"] < 0.4  # the seed box (about 31 % of the frame), not the fake SAM 3 ellipse
     assert "licence: matte/matanyone2" in capsys.readouterr().err  # the same one-line banner as core engines
-    on_disk = json.loads((tmp_path / "out" / "bench-matte.json").read_text())
+    on_disk = json.loads((tmp_path / "out" / "bench-matte.json").read_text(encoding="utf-8"))
     assert "NON-COMMERCIAL" in on_disk["plugins"][0]["terms"]

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keyName } from '../../src/lib/commands.svelte';
 import { accelerator, detectChrome, detectOs, dragRegion, markPlatform, nativeMenus } from '../../src/lib/platform';
 import { clampWidth, INSPECTOR, shell } from '../../src/lib/shell.svelte';
@@ -66,7 +66,9 @@ describe('platform', () => {
     expect(detectOs({ platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh)' })).toBe('mac');
     expect(detectOs({ platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0)' })).toBe('windows');
     expect(detectOs({ platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' })).toBe('linux');
-    expect(detectOs(undefined)).toBe('linux');
+    vi.stubGlobal('navigator', undefined); // `detectOs()` asks this computer's own navigator, which Node has too
+    expect(detectOs()).toBe('linux');
+    vi.unstubAllGlobals();
   });
   it('a browser tab has no window chrome of ours; the desktop shell announces itself', () => {
     expect(detectChrome({})).toBe('browser');

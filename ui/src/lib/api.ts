@@ -25,6 +25,10 @@ import type {
   CompareStage,
   FeedbackApplied,
   DirectionAnswer,
+  EditDifference,
+  EditStep,
+  EditStepDone,
+  EditsView,
   NewTake,
   ProfileQuestion,
   ProfileRow,
@@ -50,6 +54,7 @@ import type {
   TelemetryStatus,
   ExplainRow,
   ProfileHistory,
+  Learned,
   StyleLearn,
   StyleMatch,
   NotesBody,
@@ -96,7 +101,7 @@ export class ApiError extends Error {
 }
 
 /** An edit as the page sends it; the server adds who and when. */
-export type EditSent = { op: string; say?: string } & ({ set: { entry: string; to: unknown }[]; needs?: string[] } | { undo: string });
+export type EditSent = { op: string; say?: string } & ({ set: ({ entry: string } & ({ to: unknown } | { drop: true }))[]; needs?: string[] } | { undo: string });
 
 export type Fetch = typeof fetch;
 
@@ -185,6 +190,7 @@ export class Client {
       frame_history: !!caps.frame_history,
       thread: caps.thread === true,
       versions: caps.versions === true,
+      edits: caps.edits === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
@@ -209,6 +215,7 @@ export class Client {
       style: caps.style === true,
       keep: caps.keep === true,
       storyboard: caps.storyboard === true,
+      storyboard_approval: caps.storyboard_approval === true,
       hub: caps.hub === true,
     };
   }
@@ -245,6 +252,21 @@ export class Client {
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, choice ?? {}, { profile });
+  }
+  /** What Apply would make again for these decisions; nothing is written. */
+  previewFeedback(take: string, profile: string, feedback: Feedback): Promise<FeedbackApplied> {
+    return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, { dry_run: true, feedback }, { profile });
+  }
+  /** Every change of the edit, its named versions, and what the video does not show yet. */
+  edits(take: string, profile: string): Promise<EditsView> {
+    return this.get<EditsView>(`api/takes/${enc(take)}/edits`, { profile });
+  }
+  editStep(take: string, profile: string, step: EditStep): Promise<EditStepDone> {
+    return this.post<EditStepDone>(`api/takes/${enc(take)}/edits`, step, { profile });
+  }
+  /** What is different at `b` (now without one) against `a`. */
+  compareEdits(take: string, a: string, b?: string): Promise<{ differences: EditDifference[] }> {
+    return this.get<{ differences: EditDifference[] }>(`api/takes/${enc(take)}/edits/compare`, { a, b });
   }
   /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
   parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
@@ -447,8 +469,8 @@ export class Client {
   profileHistory(profile: string): Promise<ProfileHistory> { return this.get<ProfileHistory>(`api/profiles/${enc(profile)}/history`); }
   profileLearn(profile: string): Promise<StyleLearn> { return this.get<StyleLearn>(`api/profiles/${enc(profile)}/learn`); }
   /** Accept learned rows (written into your own profile) or reject them (not offered again). */
-  profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }> {
-    return this.post<StyleLearn & { written?: string[] }>(`api/profiles/${enc(profile)}/learn`, body);
+  profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[]; ask_again?: string[]; name?: string }): Promise<Learned> {
+    return this.post<Learned>(`api/profiles/${enc(profile)}/learn`, body);
   }
   // keep choices from a finished video (capability keep): rushes keep, and rushes profile restore to take it back
   keep(take: string, profile: string): Promise<KeepQuestion> { return this.get<KeepQuestion>(`api/takes/${enc(take)}/keep`, { profile }); }
@@ -481,10 +503,13 @@ export class Client {
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
   storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
+  storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */
+  music(take: string, profile: string, mood: string): string { return this.url(`media/${enc(take)}/@music/${enc(mood)}`, { profile }, true); }
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
-  poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
+  poster(take: string, name: string, at?: number): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, { at }, true); }
   // ---- shared styles. The server asks the site; the page never does.
   hub(): Promise<HubState> { return this.get('api/hub'); }
   hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }

@@ -18,6 +18,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..util import any_of
+
 EASES = ("linear", "ease-in-out", "ease-in", "ease-out", "hold")
 IDENTITY = (1.0, 0.5, 0.5)
 
@@ -245,5 +247,5 @@ def move_filter(segs: list[Seg], at: int, frames: int) -> str:
             spans[-1][1] = max(spans[-1][1], f1)
         else:
             spans.append([f0, f1])
-    on = "+".join(f"between(n,{f0},{f1 - 1})" for f0, f1 in spans)
+    on = any_of([f"between(n,{f0},{f1 - 1})" for f0, f1 in spans])
     return f"perspective={opts}:interpolation=cubic:sense=source:eval=frame:enable='{on}'"

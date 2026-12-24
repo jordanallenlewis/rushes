@@ -7,7 +7,8 @@
 // The rule: a removed sentence or a cut filler outside the piece whose middle the new edges take in comes back; a
 // sentence of the piece whose part inside the piece has its middle outside the new edges goes (a sentence split over
 // two pieces is judged on this piece's part only); a filler kept by a veto inside the piece that the new edges leave
-// out loses its veto. An edge that did not move changes nothing.
+// out loses its veto. An edge that did not move changes nothing. A piece without words has no sentences to go by: its
+// edges go where they are dragged, and `longer` / `shorter` are the stretches of the recording that come in and go out.
 import type { CutEntry, EdlPiece, RemovedEntry, ReviewPack } from './types';
 
 /** Timeline indices are only meaningful for the same ordered pieces as the review pack. */
@@ -35,6 +36,9 @@ export interface EdgeDrag {
   trims: string[];
   /** Fillers kept by a veto that it lets go (out of keep_trims). */
   dropTrims: string[];
+  /** A piece without words: the stretches (take seconds) that come in and that go out. */
+  longer: [number, number][];
+  shorter: [number, number][];
   /** Why the edge stopped short of where it was dragged, in plain words; null when it did not. */
   clamped: string | null;
   /** Why the drag is refused: it changes nothing, or it would leave out every sentence of the piece. */
@@ -61,12 +65,16 @@ export function pieceRoom(pack: ReviewPack, piece: CutEntry): { lo: number; hi: 
 }
 
 /** What `edges` (already clamped to the room) do to `piece`: the mirror of feedback.edge_effect. */
-export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: number): Pick<EdgeDrag, 'back' | 'gone' | 'trims' | 'dropTrims' | 'refuse'> {
+export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: number): Pick<EdgeDrag, 'back' | 'gone' | 'trims' | 'dropTrims' | 'longer' | 'shorter' | 'refuse'> {
   const { lo, hi } = pieceRoom(pack, piece);
   const [a0, a1] = [piece.src0, piece.src1];
-  const none = { back: [], gone: [], trims: [], dropTrims: [] };
-  if (!piece.sids?.length || piece.cold_open) return { ...none, refuse: 'nothing' };
+  const none = { back: [], gone: [], trims: [], dropTrims: [], longer: [], shorter: [] };
+  if (piece.cold_open) return { ...none, refuse: 'nothing' };
   if (Math.abs(n0 - a0) <= EPS && Math.abs(n1 - a1) <= EPS) return { ...none, refuse: 'nothing' };
+  if (!piece.sids?.length) {
+    const spans = (list: [number, number][]) => list.filter(([x, y]) => y - x > EPS);
+    return { ...none, longer: spans([[n0, a0], [a1, n1]]), shorter: spans([[a0, n0], [n1, a1]]), refuse: null };
+  }
   const comesBack = (m: number) => !(a0 <= m && m <= a1) && lo <= m && m <= hi && n0 <= m && m <= n1;
   const leftOut = (m: number) => a0 <= m && m <= a1 && !(n0 <= m && m <= n1);
   const parts: [number, number][] = [];
@@ -74,7 +82,7 @@ export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: nu
     const [p0, p1] = [Math.max(s.src0, a0), Math.min(s.src1, a1)];
     if (p1 > p0) parts.push([s.sid, mid(p0, p1)]);
   }
-  const back = pack.removed.filter((r) => comesBack(mid(r.src0, r.src1)));
+  const back = pack.removed.filter((r) => r.sid != null && comesBack(mid(r.src0, r.src1)));
   const gone = [...new Set(parts.filter(([, m]) => leftOut(m)).map(([sid]) => sid))].sort((a, b) => a - b);
   const trims: string[] = [];
   const dropTrims: string[] = [];
@@ -85,7 +93,28 @@ export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: nu
   }
   const all = new Set(parts.map(([sid]) => sid));
   const refuse = parts.length && gone.length === all.size ? 'every' : !back.length && !gone.length && !trims.length && !dropTrims.length ? 'nothing' : null;
-  return { back, gone, trims: [...new Set(trims)].sort(), dropTrims: [...new Set(dropTrims)].sort(), refuse };
+  return { back, gone, trims: [...new Set(trims)].sort(), dropTrims: [...new Set(dropTrims)].sort(), longer: [], shorter: [], refuse };
+}
+
+/** One dragged edge that waits to be applied: piece `i`'s start or end, from where it is to where it was dragged (edit
+ * time, as the timeline shows the piece now). */
+export interface ProposedEdge {
+  i: number;
+  edge: 'in' | 'out';
+  from: number;
+  to: number;
+}
+
+/** The dragged edges among the proposed changes, for the timeline. They come from the changes alone, so an undo, an
+ * Apply or a reload shows what is still proposed and nothing else. */
+export function proposedEdges(cuts: CutEntry[] | null, changes: { id: string; fb?: { edges?: Edges } }[]): ProposedEdge[] {
+  return (cuts ?? []).flatMap((c, i) => {
+    const e = changes.find((x) => x.id === c.id)?.fb?.edges;
+    const out: ProposedEdge[] = [];
+    if (e?.src0 != null && Math.abs(e.src0 - c.src0) > EPS) out.push({ i, edge: 'in', from: c.out0, to: c.out0 + e.src0 - c.src0 });
+    if (e?.src1 != null && Math.abs(e.src1 - c.src1) > EPS) out.push({ i, edge: 'out', from: c.out1, to: c.out1 + e.src1 - c.src1 });
+    return out;
+  });
 }
 
 /** Where `edge` of `piece` lands when dragged to take time `t` (on top of an earlier drag's `pending` edges), and what
@@ -113,7 +142,10 @@ export function dragEdge(pack: ReviewPack, piece: CutEntry, edge: 'in' | 'out', 
   const fx = edgeEffect(pack, piece, n0, n1);
   const edges: Edges = { ...pending, ...(edge === 'in' ? { src0: r3(n0) } : { src1: r3(n1) }) };
   const moved = edge === 'in' ? n0 - piece.src0 : n1 - piece.src1;
+  const secs = (list: [number, number][]) => list.reduce((n, [x, y]) => n + y - x, 0).toFixed(1);
   const what = [
+    fx.longer.length ? `brings in ${secs(fx.longer)} s` : '',
+    fx.shorter.length ? `leaves out ${secs(fx.shorter)} s` : '',
     fx.back.length === 1 ? `brings back “${fx.back[0].text}”` : fx.back.length ? `brings back ${fx.back.length} sentences` : '',
     fx.gone.length ? `leaves out ${fx.gone.length} sentence${fx.gone.length > 1 ? 's' : ''}` : '',
     fx.trims.length ? `keeps ${fx.trims.length} filler${fx.trims.length > 1 ? 's' : ''}` : '',

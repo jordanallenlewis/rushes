@@ -64,6 +64,12 @@ eased camera path, the way an editor keeps a talking head alive:
   whole); review framings do not apply to flow moves. They never carry an SFX (`sfx`, `flow: true`).
 - `moves.flow = false` turns it off (only the moments and the cut covers move the camera); `moves.style = "off"` too.
 
+### What the approved storyboard says
+
+Where the approved storyboard moves the camera in, that move is made whatever the budget and the gaps say. Where somebody
+decided to hold the picture still, no push-in, punch-in or flow is planned; only a cut cover may change the framing there.
+A part that says nothing about the camera is left to the profile.
+
 ### Hard punches and soft cuts
 
 A hard punch (a punch-in, a static cut cover, the cut back to wide after either) is kept only where it covers a jump

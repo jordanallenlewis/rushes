@@ -501,7 +501,7 @@ def _resolve_with_deadline(resolver, host: str, port: int, deadline: float | Non
         _remaining_seconds(effective_deadline, clock)
         if worker.returncode or not result_path.is_file():
             raise OSError("host resolution failed")
-        result = json.loads(result_path.read_text())
+        result = json.loads(result_path.read_text(encoding="utf-8"))
         if not isinstance(result, dict) or not result.get("ok"):
             detail = result.get("error", "host resolution failed") if isinstance(result, dict) else "host resolution failed"
             raise OSError(str(detail))
@@ -1341,7 +1341,12 @@ def _descendant_processes(roots: set[int]) -> set[int]:
             parent = pending.pop()
             try:
                 child_files = (Path("/proc") / str(parent) / "task").glob("*/children")
-                children = {int(pid) for child_file in child_files for pid in child_file.read_text().split() if pid.isdigit()}
+                children = {
+                    int(pid)
+                    for child_file in child_files
+                    for pid in child_file.read_text(encoding="utf-8").split()
+                    if pid.isdigit()
+                }
             except OSError:
                 continue
             new = children - roots - found
@@ -1402,6 +1407,8 @@ def _descendant_processes(roots: set[int]) -> set[int]:
             capture_output=True,
             text=True,
             timeout=1,
+            encoding="utf-8",
+            errors="replace",
         )
     except (OSError, subprocess.TimeoutExpired):
         return found
@@ -1569,7 +1576,7 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None)
         root = Path(folder)
         request_path = root / "request.json"
         result_path = root / "result.json"
-        request_path.write_text(json.dumps(request))
+        request_path.write_text(json.dumps(request), encoding="utf-8")
         module = "rushes.cards_supervisor" if sys.platform.startswith("linux") else "rushes.cards_browser"
         process = subprocess.Popen(  # noqa: S603 - fixed interpreter and package-owned worker module
             [sys.executable, "-m", module, str(request_path), str(result_path)],
@@ -1630,7 +1637,7 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None)
                         pass
         if process.returncode or not result_path.is_file():
             raise RuntimeError("source card browser worker failed")
-        result = json.loads(result_path.read_text())
+        result = json.loads(result_path.read_text(encoding="utf-8"))
         if not isinstance(result, dict) or not result.get("ok"):
             if isinstance(result, dict) and result.get("error") == UNSUPPORTED_PLAYWRIGHT_ERROR:
                 raise BrowserUnavailableError(UNSUPPORTED_PLAYWRIGHT_ERROR)
@@ -1749,7 +1756,7 @@ def capture_page(
     image = folder / "page.png"
     record = folder / "capture.json"
     if image.is_file() and record.is_file():
-        got = json.loads(record.read_text())
+        got = json.loads(record.read_text(encoding="utf-8"))
         if got.get("url") == target and got.get("date_key") == today and got.get("phrase") == phrase:
             return {**got, "image": str(image), "cached": True}
     if not sys.platform.startswith("linux"):
@@ -1789,7 +1796,7 @@ def capture_page(
         "metadata": result.get("metadata", {}),
     }
     got = safe_card_data(got)
-    record.write_text(json.dumps(got, indent=1, ensure_ascii=False))
+    record.write_text(json.dumps(got, indent=1, ensure_ascii=False), encoding="utf-8")
     return {**got, "image": str(image), "cached": False}
 
 

@@ -15,6 +15,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import time
@@ -25,7 +26,7 @@ from typing import Any
 
 import numpy as np
 
-from ..cache import atomic_write, rush_hash
+from ..cache import atomic_write, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import (
     AUDIO_EXT,
@@ -81,7 +82,7 @@ def material(take: Path) -> list[Path]:
 
 def _load(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text_shared(path))
     except (OSError, ValueError):
         return None
 
@@ -101,7 +102,9 @@ def length_of(pr: dict, path: Path) -> float:
     except RushesError:
         cmd = ["ffprobe", "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)]
         last = 0.0
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as p:
+        with subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
+        ) as p:
             for line in p.stdout or ():
                 try:
                     last = max(last, float(line.strip().strip(",")))
@@ -231,13 +234,16 @@ def hear_words(row: dict, ctx: Ctx, threads: int, cores: int = 0) -> dict:
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
         words = join_words(sorted(read_sidecar(Path(side)), key=lambda w: w["t0"]))
-        return {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
+        got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
+        # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
+        return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
     folder = Path(row["dir"])
     model = model_name(ctx.profile, cores or threads, row["duration"])
     vocabulary, _ = asr_vocabulary(ctx)
     context = asr_context(verbatim_prompt(ctx, "ctc"), vocabulary)
     kept = folder / f"words-{vhash([model, lang, context, RECIPE])[:12]}.json"
     if (old := _load(kept)) is not None:
+        os.utime(kept)
         return old
     _, hear = voice_files(row)
     from ..voice_activity import speech_spans  # noqa: PLC0415
@@ -343,7 +349,7 @@ def look_at_piece(row: dict, copy: dict, ctx: Ctx, face: Any, threads: int) -> d
         with share(threads):
             res = face.run(FaceReq(Path(copy["file"]), FACE_FPS, FACE_WIDTH), ctx)
         faces = []
-        for line in Path(res.path).read_text().splitlines():
+        for line in Path(res.path).read_text(encoding="utf-8").splitlines():
             boxes = [b for b in json.loads(line)["boxes"] if b[2] * b[3] >= FACE_MIN]
             faces.append([len(boxes), round(boxes[0][2] * boxes[0][3], 4) if boxes else 0.0])
     doc = {

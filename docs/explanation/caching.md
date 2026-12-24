@@ -15,7 +15,9 @@ Every stage declares what it reads: the profile keys (`@stage(reads=...)`), the 
   as recorded in `state.json` when it was written (falling back to a content sample if you edited it by hand);
 - the engine fingerprint (id, version, weights, backend class) and the parameters its resolver chose, such as the
   concrete model behind `matte.params.model = "auto"`;
-- `edits.json` for the stages that read it.
+- the sections of `edits.json` the stage declares (`@stage(edits=...)`), so a changed caption never re-runs the cut. A
+  section that is missing and one that is empty are the same. [What each edit makes again](../reference/edits.md) is
+  printed from these declarations.
 
 Compute sizing (`hardware.threads`, `hardware.reserve_cores`, `hardware.parallel`) and utilization sampling affect
 only how work is scheduled and observed. They are deliberately absent from stage and range keys: changing a thread
@@ -64,6 +66,18 @@ profile to another never re-runs a 13-minute analyze unless a key it reads chang
 folder under a per-stage lock and renames it into place, so two profiles saving one key at once both succeed; the
 manifest records each file's size and SHA-256, and a stored file that no longer matches is a miss. Delete `_rushes/`
 to clear it.
+
+## Earlier results: "did this run make it before?"
+
+`state.json` holds one result per stage. Before a stage writes over its result, that result is copied to
+`<run>/.stages/<stage>/<key>/` in the format of the take store. When you undo an edit, every key is the earlier one
+again. The next run finds the copies, checks each file against its SHA-256 and puts them back before it chooses a device
+or a model. So an undo runs no stage, and neither does a redo. A copy that is gone or damaged only means that its stage
+runs, with the same result.
+
+One run folder keeps up to 20 GB of earlier results, and the ones used longest ago go first. `RUSHES_UNDO_CACHE_GB` sets
+another limit and `0` keeps nothing. Nothing is copied when less than 5 GB would stay free on the disk. Drafts keep
+nothing. You can delete `<run>/.stages/` at any time: it holds no decision, only results.
 
 ## Running at once without confusing the cache
 

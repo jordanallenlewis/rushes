@@ -1,0 +1,1 @@
+Undo anything, in any order: **History** in the studio lists every change of the edit with who made it, you or the agent. Undo one older change and keep the later ones, go back to any point, or use the usual keys, with no limit on the steps. When a later change depends on an older one, Rushes says so and offers to undo both.

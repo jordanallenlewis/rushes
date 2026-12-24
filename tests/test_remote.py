@@ -7,6 +7,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -856,7 +857,7 @@ def test_unreachable_worker_is_probed_and_woken_once(ctx_factory, monkeypatch, t
     marker = tmp_path / "woken"
     monkeypatch.setenv("RUSHES_REMOTE_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("RUSHES_REMOTE_PROBE_TIMEOUT", "0.5")
-    monkeypatch.setenv("RUSHES_REMOTE_WAKE", f"sh -c 'echo x >> {marker}'")
+    monkeypatch.setenv("RUSHES_REMOTE_WAKE", f"\"{sys.executable}\" -c \"open(r'{marker}', 'a').write('x')\"")
     monkeypatch.setenv("RUSHES_REMOTE_WAKE_TIMEOUT", "0.5")
     ctx = ctx_factory(**{"fake.engine": "fake/flaky-gpu"})
     t0 = time.monotonic()
@@ -1866,6 +1867,9 @@ def test_cancel_all_stops_heartbeats_and_retries_a_failed_delete_once(monkeypatc
 
 
 @pytest.mark.skipif(not hasattr(__import__("signal"), "SIGTERM"), reason="SIGTERM is unavailable")
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows has no SIGTERM: a program stopped by force can send nothing, and its lease runs out"
+)
 def test_sigterm_sends_cancel_for_an_inflight_job(tmp_path):
     import os
     import signal

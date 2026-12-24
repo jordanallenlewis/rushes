@@ -26,6 +26,7 @@ from typing import Any
 
 import jsonschema
 
+from .cache import read_text_shared
 from .schema import BRAND, SPEC, TOP, json_schema
 from .util import is_loopback, log, user_data_dir
 
@@ -36,11 +37,23 @@ SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: hel
 
 
 class ProfileError(Exception):
-    pass
+    """A profile that cannot be used; ``fix`` and ``file`` go into the error every command and the studio report."""
+
+    fix = "run `rushes profile validate <name>` or `rushes profile explain <name>`"
+    file: str | None = None
 
 
 class ProfileNotFound(ProfileError):
     """No profile of that name on the search path (a profile that exists but does not load is a plain ProfileError)."""
+
+
+class BrandFileMissing(ProfileError):
+    """A profile that is there but whose ``brand`` line names a file that is not."""
+
+    def __init__(self, brand: Path, profile: Path):
+        super().__init__(f"the brand file {brand.name} is missing from {brand.parent}; the profile {profile.name} uses it")
+        self.fix = f"Put {brand.name} back in {brand.parent}, or change the brand line in {profile}."
+        self.file = str(brand)
 
 
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
@@ -234,7 +247,7 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
             if q.stem in seen or q.stem == "brand" or q.name.startswith("brand"):
                 continue
             try:
-                desc = (_read(q) if shared_file(q) else tomllib.loads(q.read_text())).get("description", "")
+                desc = (_read(q) if shared_file(q) else tomllib.loads(read_text_shared(q))).get("description", "")
             except tomllib.TOMLDecodeError as e:
                 desc = f"(invalid TOML: {e})"
             except ProfileError:
@@ -249,7 +262,7 @@ def _read(p: Path) -> dict[str, Any]:
     if shared_file(p):
         return _share().unpacked(p)
     try:
-        return tomllib.loads(p.read_text())
+        return tomllib.loads(read_text_shared(p))
     except tomllib.TOMLDecodeError as e:
         raise ProfileError(f"{p}: invalid TOML: {e}") from e
 
@@ -438,6 +451,7 @@ def load(
     entries: dict[str, dict[str, str]] = {}
     provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
+    branded = path  # the profile that names the brand file
     made: dict[str, tuple[str, str]] = {}  # key -> (file, the source below it)
     for f in reversed(chain):
         data, kept = _read(f), {}
@@ -453,6 +467,7 @@ def load(
                     f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
+            branded = f
         _layer(flat, source, data, str(f), entries)
         for k in PLATFORM_KEYS.keys() & kept.keys():  # "platform" in the author's file: the lock has that day's number
             if flat[k] == "platform":
@@ -463,7 +478,7 @@ def load(
             _layer(flat, source, *_settings_layer())
     if brand_file is not None:
         if not brand_file.exists():
-            raise ProfileError(f"brand file not found: {brand_file}")
+            raise BrandFileMissing(brand_file, branded)
         bdata = _read(brand_file)
         b = bdata.get("brand", {})
         provenance.update({f"brand_values.{k}": (str(brand_file), str(v)) for k, v in (bdata.get("provenance") or {}).items()})
@@ -725,7 +740,8 @@ def new(name: str, extends: str, dest_dir: Path, description: str = "") -> Path:
     if p.exists():
         raise ProfileError(f"{p} already exists")
     find(extends)  # must exist
-    p.write_text(f'''# {name}: your profile. Only write what differs from "{extends}"; `rushes profile explain {name}` shows every
+    p.write_text(
+        f'''# {name}: your profile. Only write what differs from "{extends}"; `rushes profile explain {name}` shows every
 # effective value and where it came from. Keys: docs/profile-reference.md.
 description = "{description or f"My {extends} videos"}"
 extends = "{extends}"
@@ -737,7 +753,9 @@ changelog = ["created from {extends}"]
 
 # [captions]
 # max_chars = 28
-''')
+''',
+        encoding="utf-8",
+    )
     return p
 
 

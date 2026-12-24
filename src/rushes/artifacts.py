@@ -56,7 +56,7 @@ def _schema(name: str) -> dict:
     p = SCHEMA_DIR / f"{name}.json"
     if not p.exists():
         raise RushesError("internal", f"unknown artifact {name!r}", fix=f"known artifacts: {', '.join(artifact_names())}")
-    return json.loads(p.read_text())
+    return json.loads(read_text_shared(p))
 
 
 @functools.lru_cache(maxsize=None)

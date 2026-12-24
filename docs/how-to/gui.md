@@ -51,7 +51,8 @@ A partial re-run counts only the work in that run.
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
-**Hands-off** is the default and runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
+A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
+**Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
 **Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
 profile; **What's this?** opens the full sign-off guide.
 
@@ -143,14 +144,39 @@ outwards over words the cut left out and they come back; drag it inwards over wo
 
 The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
 say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
-need to know is that."* An edge stops at the piece next to it and at the ends of the recording, and the studio says so.
-A sentence split over two pieces counts by its part inside the piece you drag. A drag that passes no sentence's middle
-would change nothing, so the studio leaves the edge where it is and tells you; a drag that would leave out every
-sentence of the piece is refused too (reject the piece instead). Dragging a grip back to where it was drops the
-change. **Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+need to know is that."* The grip stays where you dropped it and the stretch turns mint until you apply the change, drop
+it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
+and the studio says so. A sentence split over two pieces counts by its part inside the piece you drag. A drag that
+passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
+would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
+are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
+**Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
+
+## Undo anything, in any order
+
+**History** in the right pane (press `H`; on a phone it is in the **More** menu) lists every change of the edit, newest
+first, with who made it: you or the agent. It holds what was applied from Review, from a message or by hand in
+`edits.json`, and every answer and edit of the storyboard. The storyboard page shows its own part of the list beside the
+board. An edit of the storyboard reaches the video once the storyboard is approved as it is then; the list says so.
+
+- **Undo** on a row takes that one change back and keeps the later ones. **Put back** returns it.
+- `Ctrl+Z` and `Ctrl+Shift+Z` (`Cmd` on a Mac) undo and redo step by step, first the decisions you have not applied yet,
+  then the changes of the edit. There is no limit on the number of steps.
+- When a later change needs the older one, or changed the same thing again, the studio names it and asks whether to
+  undo both. Until you agree nothing changes.
+- The clock on a row goes back to that point. **Name this version** keeps a name for the edit as it is now, to compare it
+  or go back to it later. A name holds the decisions, not a copy of the video.
+- An undo changes the edit, not the finished video. **Update the video** runs what is out of date. The line above it says
+  how many steps that is and about how long, from times measured in this project, or "not known yet". Results from before
+  are used again when they are still kept.
+
+You can undo while a run is working. The run finishes with the edit it started with, and your change reaches the edit when it ends.
+
+In a terminal, `rushes edits list <take>` shows the same list, and `undo`, `redo`, `back`, `name`, `compare` and `forget`
+take the steps. `--dry-run` only says what would happen. [What each edit makes again](../reference/edits.md) has the full table.
 
 ## Type a direction
 

@@ -18,6 +18,7 @@
     filter = $bindable('all'),
     agent = new Map(),
     worth = new Set(),
+    picture,
     onseek,
     onvote,
   }: {
@@ -30,6 +31,8 @@
     agent?: Map<string, Decided>;
     /** Ids of the decisions the agent would have you look at. */
     worth?: Set<string>;
+    /** The address of a picture for a decision without words; null when there is none to show. */
+    picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
   } = $props();
@@ -80,7 +83,9 @@
         {@const v = fb.votes[d.id]}
         {@const state = rowState(fb, d)}
         {@const a = agent.get(d.id)}
+        {@const still = d.shot ? picture?.(d) ?? null : null}
         <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
+          {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
           <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
             <span class="top">
@@ -126,6 +131,8 @@
   .dec.current { background: var(--c-hover); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--s-1); padding: 0 var(--s-5) 0 var(--s-6); border: 0; background: none; color: inherit; text-align: left; }
   .body:focus-visible { outline-offset: -2px; }
+  .still { flex: none; align-self: center; width: 64px; height: 36px; margin-left: var(--s-6); border-radius: var(--r-xs); background: var(--c-raised); object-fit: cover; }
+  .still + .body { padding-left: var(--s-4); }
   .top { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
   .kind { overflow: hidden; text-overflow: ellipsis; }
   .tc { color: var(--c-muted); }

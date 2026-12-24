@@ -7,6 +7,7 @@ Every endpoint that mirrors a CLI command builds that command's argv and answers
 from __future__ import annotations
 
 import contextlib
+import functools
 import ipaddress
 import itertools
 import json
@@ -28,7 +29,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode
 import anyio
 from starlette.applications import Starlette
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import FileResponse, HTMLResponse, Response
+from starlette.responses import HTMLResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -38,8 +39,10 @@ from .. import projects
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
-from ..util import jload, log
+from ..util import jload, log, open_shared
+from . import asked as asked_mod
 from . import guard, home, spec
+from . import history as history_mod
 from . import media as media_mod
 from . import storyboard as story_mod
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -384,8 +387,7 @@ def build_app(cfg: Config) -> Starlette:
                 except RushesError as e:
                     return _json(envelope(command, False, {}, e))
                 except ProfileError as e:  # as `rushes` reports it (cli._as_error)
-                    fix = "run `rushes profile validate <name>` or `rushes profile explain <name>`"
-                    return _json(envelope(command, False, {}, RushesError("profile_invalid", str(e), fix=fix)))
+                    return _json(envelope(command, False, {}, RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)))
                 except NotImplementedError as e:
                     return _err(command, "usage", str(e), "not available on this platform", 501)
 
@@ -562,15 +564,19 @@ def build_app(cfg: Config) -> Starlette:
         argv = ["profile", "learn", prof, "--json", "--takes", *[str(t) for t in takes or [root]], *profile_flags()]
         if request.method == "POST":  # accept rows (written into your own profile) or reject them (not offered again)
             body = await _small_body(request)
-            if unknown := sorted(set(body) - {"accept", "reject"}):
+            if unknown := sorted(set(body) - {"accept", "reject", "ask_again", "name"}):
                 raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"accept": [...]} or {"reject": [...]}')
-            keys = {k: body.get(k) or [] for k in ("accept", "reject")}
+            keys = {k: body.get(k) or [] for k in ("accept", "reject", "ask_again")}
             if not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in keys.values()):
-                raise RushesError("usage", "accept and reject are lists of keys", fix='send {"accept": ["captions.position"]}')
-            if not (keys["accept"] or keys["reject"]):
+                raise RushesError(
+                    "usage", "accept, reject and ask_again are lists of names", fix='send {"accept": ["captions.position"]}'
+                )
+            if not any(keys.values()):
                 raise RushesError("usage", "nothing to accept or reject", fix='send {"accept": [...]} or {"reject": [...]}')
             argv += [f"--reject={','.join(keys['reject'])}"] if keys["reject"] else []
             argv += ["--write", f"--accept={','.join(keys['accept'])}"] if keys["accept"] else []
+            argv += [f"--ask-again={','.join(keys['ask_again'])}"] if keys["ask_again"] else []
+            argv += [f"--as={_text(body['name'], 'name')}"] if keys["accept"] and body.get("name") is not None else []
         return await cli(argv)
 
     @handle("profile notes")
@@ -735,6 +741,15 @@ def build_app(cfg: Config) -> Starlette:
                     return feedback.apply_to_run(Ctx(t, run, profile), profile, decisions=[decision], copilot_action=action)
 
                 return _ok("feedback apply", await anyio.to_thread.run_sync(scoped))
+            if "feedback" in body:  # before Apply: what these decisions make again; nothing is saved or written
+                from .. import feedback  # noqa: PLC0415
+
+                pending = body["feedback"]
+                if not isinstance(pending, dict) or body.get("dry_run") is not True:
+                    raise RushesError("usage", "feedback goes with dry_run", fix='{"dry_run": true, "feedback": {...}}')
+                ctx, base = history_mod.context(t, run, prof, profile_dirs())
+                job = functools.partial(feedback.apply_to_run, ctx, base, dry_run=True, direction=pending)
+                return _ok("feedback apply", await anyio.to_thread.run_sync(job))
             return await cli([*argv, *profile_flags()])
 
     @handle("feedback parse")
@@ -953,6 +968,10 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--set=review.signoff=true")  # a fixed value, not through the set allowlist
         if body.get("no_signoff"):
             argv.append("--no-signoff")
+        if "storyboard" in body:  # who approves the storyboard. "off" is no answer here: that is for a person's command line
+            if body["storyboard"] not in ("ask", "auto"):
+                raise RushesError("usage", f"storyboard {body['storyboard']!r}", fix='"storyboard": "ask" or "auto"')
+            argv.append(f"--set=review.storyboard={body['storyboard']}")  # a fixed value, not through the set allowlist
         tier = body.get("tier") or "full"
         if tier not in ("full", "draft"):
             raise RushesError("usage", f"tier {tier!r}", fix='"tier": "full" or "draft"')
@@ -1112,6 +1131,10 @@ def build_app(cfg: Config) -> Starlette:
             applied = {row["entry"] for row in jload(log)["applied"] if "previous" in row} if log.is_file() else set()
             for decision in feedback.copilot_items(report):
                 decision["active"] = feedback.entry_fp(decision["decision"]) in applied
+        if match := (qa.get("info") or {}).get("storyboard_match"):  # the title and the thumbnail are made after the check
+            from ..storyboard import check  # noqa: PLC0415
+
+            check.add_named(match, run)
         return _ok("serve qa", qa)
 
     def ingest_settings(prof: str) -> dict:
@@ -1163,7 +1186,11 @@ def build_app(cfg: Config) -> Starlette:
         if not p.is_file():
             raise _NotFound(what, fix)
         headers = {"Cache-Control": "no-store"} if no_store else None
-        return FileResponse(p, headers=headers)
+        try:
+            fd = open_shared(p)
+        except OSError:
+            raise _NotFound(what, fix) from None
+        return FdResponse(fd, mimetypes.guess_type(p.name)[0] or "application/octet-stream", headers)
 
     @handle("serve media")
     async def master_ep(request: Request) -> Response:
@@ -1281,6 +1308,8 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
         making = makers.view(take, prof)
         got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp)
+        if "strategy" in got:
+            got["strategy"]["offer"] = await anyio.to_thread.run_sync(asked_mod.offer, prof, profile_dirs(), t)
         return _ok("storyboard show", got)
 
     @handle("storyboard edit")
@@ -1289,6 +1318,25 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(take, prof)
         body = await _small_body(request)
         return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+
+    @handle("edits list")
+    async def edits_ep(request: Request) -> Response:
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        return _ok("edits list", await anyio.to_thread.run_sync(history_mod.show, t, run, prof, profile_dirs()))
+
+    @handle("edits step")
+    async def edits_step_ep(request: Request) -> Response:
+        """No ``runs.hold``: an undo is taken while a run is working (``edit_log.write``)."""
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body, boards))
+
+    @handle("edits compare")
+    async def edits_compare_ep(request: Request) -> Response:
+        t, q = take_dir(request.path_params["take"]), request.query_params
+        return _ok("edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b")))
 
     @handle("storyboard make")
     async def storyboard_make_ep(request: Request) -> Response:
@@ -1299,6 +1347,14 @@ def build_app(cfg: Config) -> Starlette:
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
         return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+
+    @handle("storyboard approve")
+    async def storyboard_approve_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, run = run_dir(take, prof)
+        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body))
 
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
@@ -1317,6 +1373,21 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(*missing, plain=True)
         kind = "audio/wav" if part.endswith(".wav") else "video/mp4"
         return _send_beneath(t, f"_rushes/{story_mod.read.LOOK_DIR}/{key}/{part}", missing, LIGHT, kind)
+
+    @handle("serve media")
+    async def music_ep(request: Request) -> Response:
+        """A track to hear before the music is decided: found by the profile, never by a path in the address."""
+        take_dir(request.path_params["take"])
+        prof, mood = profile_of(request.query_params.get("profile")), request.path_params["mood"]
+        missing = ("no music for this", "choose another mood")
+        if not asked_mod.MOOD.fullmatch(mood):
+            raise _NotFound(*missing, plain=True)
+        async with heavy:
+            file = await anyio.to_thread.run_sync(asked_mod.track, prof, profile_dirs(), mood)
+        if file is None:
+            raise _NotFound(*missing, plain=True)
+        kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        return _send_beneath(file.resolve().parent, file.resolve().name, missing, {"Cache-Control": "private, no-store"}, kind)
 
     @handle("serve media")
     async def light_still_ep(request: Request) -> Response:
@@ -1380,7 +1451,9 @@ def build_app(cfg: Config) -> Starlette:
         from ..profiles import list_profiles  # noqa: PLC0415
 
         rows = await anyio.to_thread.run_sync(list_profiles, profile_dirs())  # the dirs a run of this server searches
-        return _ok("profile list", [{"name": n, "description": str(d or "")} for n, _p, d in rows if n != "base"])
+        level = await anyio.to_thread.run_sync(asked_mod.levels, {n: p for n, p, _d in rows}, profile_dirs())
+        rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
+        return _ok("profile list", rows)
 
     def new_take_name(name: object) -> str:
         if not home.new_name_ok(name):
@@ -2501,12 +2574,17 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/open", open_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
+        Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
+        Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
+        Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/source/{name}/poster.jpg", source_poster_ep, methods=["GET", "HEAD"]),
         # "@" starts no profile name, so this never hides one
+        Route("/media/{take}/@music/{mood}", music_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
         Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),
@@ -2672,10 +2750,12 @@ def _read_at(fd: int, n: int, pos: int) -> bytes:
 class FdResponse(Response):
     """A file sent from an open descriptor, which it always closes (every path: a full send, a range, HEAD, a bad or
     unsatisfiable Range, a client gone). One ``bytes=a-b`` / ``a-`` / ``-n`` range answers 206; an unsatisfiable
-    one 416; several ranges or an If-Range are answered with the whole file (RFC 9110 allows ignoring Range). ETag
-    and Last-Modified as Starlette's FileResponse makes them."""
+    one 416; several answer 206 in parts (``multipart/byteranges``). The whole file is sent for an If-Range that no
+    longer matches, and for more than ``most_ranges`` or overlapping ranges (RFC 9110 allows ignoring Range). ETag and
+    Last-Modified as Starlette's FileResponse makes them."""
 
     chunk = 64 * 1024
+    most_ranges = 16
 
     def __init__(self, fd: int, media_type: str, headers: dict | None = None):
         import hashlib  # noqa: PLC0415
@@ -2707,10 +2787,57 @@ class FdResponse(Response):
             return False
         return start, min(end, self.size - 1)
 
+    def _several(self, header: str) -> list[tuple[int, int]]:
+        """The ranges of ``bytes=a-b,c-d``, in order; [] when one is bad, too many are asked for or two overlap."""
+        parts = header.removeprefix("bytes=").split(",")
+        if not header.startswith("bytes=") or len(parts) > self.most_ranges:
+            return []
+        found = [self._range(f"bytes={part.strip()}") for part in parts]
+        ranges = sorted(r for r in found if isinstance(r, tuple))
+        if len(ranges) != len(parts) or any(b[0] <= a[1] for a, b in itertools.pairwise(ranges)):
+            return []
+        return ranges
+
+    async def _send_bytes(self, send, start: int, end: int) -> bool:  # noqa: ANN001
+        """Send ``start``..``end``; False when the file has become shorter."""
+        while start <= end:
+            data = await anyio.to_thread.run_sync(_read_at, self.fd, min(self.chunk, end - start + 1), start)
+            if not data:
+                return False
+            start += len(data)
+            await send({"type": "http.response.body", "body": data, "more_body": True})
+        return True
+
+    async def _send_parts(self, send, ranges: list[tuple[int, int]], head: bool) -> None:  # noqa: ANN001
+        """Answer several ranges as one ``multipart/byteranges`` body."""
+
+        mark, kind = secrets.token_hex(13), self.headers["content-type"]
+        tops = [
+            f"--{mark}\r\nContent-Type: {kind}\r\nContent-Range: bytes {a}-{b}/{self.size}\r\n\r\n".encode("latin-1")
+            for a, b in ranges
+        ]
+        last = f"--{mark}--".encode("latin-1")
+        length = sum(len(top) + b - a + 1 + 2 for top, (a, b) in zip(tops, ranges, strict=True)) + len(last)
+        self.headers["content-type"] = f"multipart/byteranges; boundary={mark}"
+        self.headers["content-length"] = str(length)
+        await send({"type": "http.response.start", "status": 206, "headers": self.raw_headers})
+        if not head:
+            for top, (a, b) in zip(tops, ranges, strict=True):
+                await send({"type": "http.response.body", "body": top, "more_body": True})
+                if not await self._send_bytes(send, a, b):
+                    break
+                await send({"type": "http.response.body", "body": b"\r\n", "more_body": True})
+        await send({"type": "http.response.body", "body": b"" if head else last, "more_body": False})
+
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
         try:
             hdrs = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
-            rng = None if "if-range" in hdrs else self._range(hdrs.get("range"))
+            same = hdrs.get("if-range") in (None, self.headers["etag"], self.headers["last-modified"])
+            asked = hdrs.get("range") if same else None
+            if asked and "," in asked and (ranges := self._several(asked)):
+                await self._send_parts(send, ranges, scope.get("method") == "HEAD")
+                return
+            rng = self._range(asked)
             if rng is False:
                 self.status_code = 416
                 self.headers["content-range"] = f"bytes */{self.size}"

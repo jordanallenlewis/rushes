@@ -137,6 +137,8 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
   const v: Record<string, string> = {};
   for (const [k, val] of Object.entries(palette(mode, contrast))) v[`--c-${kebab(k)}`] = val;
   v['--c-playhead'] = 'var(--c-danger)';
+  // what a person changed and has not applied yet, on the timeline; darker on white, where the mint is hard to see
+  v['--c-changed'] = mode === 'dark' ? '#2ee6b6' : '#0b8465';
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';

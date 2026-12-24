@@ -24,11 +24,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log
-from ..cache import atomic_write, rush_hashes
+from .. import edit_log, procs
+from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import edits, read
+from ..storyboard import approve, edits, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -89,7 +89,7 @@ class Boards:
         if not old:
             return
         try:
-            used = (take / edit_log.LOG).read_text(encoding="utf-8")
+            used = read_text_shared(take / edit_log.LOG)
         except OSError:
             used = ""
         for p in old:
@@ -192,11 +192,11 @@ def _shown(seen: dict) -> list[dict]:
     return [seen, *seen.get("more", []), *(seen[k] for k in ("otherwise", "until_then") if k in seen)]
 
 
-def _log_stamp(take: Path) -> list:
+def _log_stamp(take: Path, run: Path) -> list:
     out = []
-    for name in (edit_log.LOG, "edits.json"):
+    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE):
         try:
-            st = (take / name).stat()
+            st = path.stat()
             out.append([st.st_mtime_ns, st.st_size])
         except OSError:
             out.append(None)
@@ -214,18 +214,19 @@ def view(
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
-    now_ = rev_of([new[1], rev, _log_stamp(take), files])
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
     doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
+    p = _profile(prof, dirs)
     boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
     return {
         "state": "ready",
-        "stamp": rev_of([new[1], rev, _log_stamp(take), files]),  # the first look at edits.json may have made the log
+        "stamp": rev_of([new[1], rev, _log_stamp(take, run), files]),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
         "newest": newest,
@@ -234,6 +235,8 @@ def view(
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if _captions_on(prof, dirs) else {},
         "files": files,
         "log": history,
+        "approval": approve.state(run, doc, entries, said),
+        "strategy": strategy.view(doc, said, history, p),
     }
 
 
@@ -243,17 +246,46 @@ def _tall(doc: dict, files: dict[str, dict]) -> bool:
     return bool(first) and (first.get("height") or 0) > (first.get("width") or 0)
 
 
-def _captions_on(prof: str, dirs: list[str]) -> bool:
+def _profile(prof: str, dirs: list[str]) -> Any:
     from ..profiles import ProfileError, load  # noqa: PLC0415
 
     try:
-        p = load(prof, dirs)
+        return load(prof, dirs)
     except ProfileError:
+        return None
+
+
+def _captions_on(prof: str, dirs: list[str]) -> bool:
+    p = _profile(prof, dirs)
+    if p is None:
         return True
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
 
 
+def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
+    """The person approves exactly what the page shows (``seen``), or takes the approval back."""
+    if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
+        approve.withdraw(run)
+        return {"approved": False}
+    seen = body.get("seen")
+    if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:
+        raise RushesError("usage", "This is not a version of the storyboard.", fix="Reload the page and look at it again.")
+    got = approve.approve(take, run, prof, seen=seen)
+    return {"approved": True, "at": got["at"], "parts": len(got["parts"])}
+
+
 # ------------------------------------------------------------------------------------------------------------- an edit
+def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
+    """The check of a step in the history: whatever it takes back, the storyboard can still be played."""
+
+    def check(state: dict, history: dict) -> None:
+        if (got := boards.board(run, prof, state["entries"])) is not None:
+            doc, rev, _ = got
+            edits.check_result(doc, boards.said(take, doc, rev, boards.files(take, prof)), state["entries"])
+
+    return check
+
+
 def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
     """Append the page's operations, all or none. The answer holds every operation the page does not know yet."""
     given, seen = body.get("operations"), body.get("seen", 0)
@@ -271,7 +303,9 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
         by_op = {r["op"]: r for r in history["operations"]}
         for row in rows:
             edits.check(doc, said, row)
-            if "undo" in row and by_op[row["undo"]]["by"] == "file":
+            if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
+                row["needs"] = sorted(needs)
+            if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
@@ -279,7 +313,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         edits.check_result(doc, said, entries)
 
-    _, history = edit_log.record(take, rows, check)
+    _, history, _ = edit_log.write(take, rows, check)
     return {"operations": history["operations"][seen:], "total": len(history["operations"])}
 
 
@@ -387,8 +421,9 @@ class Makers:
             argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
             proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                 argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                start_new_session=os.name == "posix",
+                start_new_session=os.name == "posix", creationflags=procs.start_flags(),
             )  # fmt: skip
+            procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
             made = self._all[(take, prof)] = Making(proc)
         threading.Thread(target=self._follow, args=(made,), daemon=True).start()
         return made.view()
@@ -406,6 +441,7 @@ class Makers:
             except (ValueError, KeyError, AttributeError):
                 continue
         code = made.proc.wait()
+        procs.close_job(made.proc)
         if code and not made.stopped:
             error = envelope.get("error") or {}
             made.error = str(error.get("message") or "Rushes stopped before the storyboard was finished.")
@@ -424,6 +460,8 @@ class Makers:
         try:
             if os.name == "posix" and made.proc.poll() is None:
                 os.killpg(made.proc.pid, sig)
+            elif (job := getattr(made.proc, "_rushes_job", None)) is not None:
+                procs.terminate_job(job)
             elif made.proc.poll() is None:
                 made.proc.terminate()
         except ProcessLookupError:

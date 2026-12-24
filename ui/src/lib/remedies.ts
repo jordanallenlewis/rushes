@@ -94,6 +94,7 @@ const FAMILIES: { key: string; label: string; test: RegExp }[] = [
   { key: 'broll-text', label: 'Captions over B-roll', test: /^(caption|card)_broll_text$/ },
   { key: 'broll', label: 'B-roll', test: /^broll_/ },
   { key: 'captions', label: 'Captions', test: /^caption/ },
+  { key: 'storyboard', label: 'The storyboard', test: /^storyboard_/ },
 ];
 
 /** A preset only when it changes a setting the server named; else the stage the server says a re-run starts from

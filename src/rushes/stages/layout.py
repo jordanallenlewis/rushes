@@ -30,6 +30,7 @@ from .. import join_style as J
 from .. import layout as LAY
 from .. import overlays, redact
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..engines.face import display_size
 from ..exposure_match import grade, source_filter
 from ..hardware import mezzanine_encoder
@@ -38,7 +39,7 @@ from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
 from ..render import ff
 from ..timeline import TAIL_CLONE, from_dicts, load_pieces, output_fps, video_tail_clone_frames
-from ..util import filter_script_flag, log
+from ..util import filter_script_flag, log, put_in_place
 from .broll import broll_input, load_spans
 from .matte import _coverage, _has_face, rush_frames
 
@@ -58,7 +59,7 @@ def layout_edits(ctx: Ctx) -> list[Path]:
         return []
     want = {"schema": schema_id("edits_layout"), "layout": items}
     try:
-        same = json.loads(p.read_text()) == want
+        same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
         same = False
     if not same:
@@ -75,7 +76,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         paths.append(ctx.w("salience.json"))
     paths += broll_input(ctx) + layout_edits(ctx)
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     return paths + ([Path(ing["cam"])] if ing.get("cam") and Path(ing["cam"]).is_file() else [])
@@ -201,7 +202,7 @@ def render_face(
     graph = ";".join(chains)
     graph += ";" + "".join(f"[s{k}]" for k in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]"
     gf = dst.with_suffix(".filter")
-    gf.write_text(graph)
+    gf.write_text(graph, encoding="utf-8")
     cmd += [filter_script_flag(), str(gf), "-map", "[v]", "-an", *enc.cargs, *colour.args()]
     cmd += ["-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-frames:v", str(n), str(tmp)]
     r = ff.ffmpeg(cmd)
@@ -219,7 +220,7 @@ def render_face(
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
     gf.unlink(missing_ok=True)
 
 
@@ -323,6 +324,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
 
 @stage(
     "layout",
+    edits=("layout",),
     reads=[
         *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"),
         *J.reads("layout"),

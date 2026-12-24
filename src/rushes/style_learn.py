@@ -9,6 +9,8 @@ of correction reads them across the takes that used the profile:
 - ``moves``: one kind of camera move rejected on most takes proposes turning that kind off where a key does
   (``flow`` -> ``moves.flow``, ``cut-cover`` -> ``moves.cover_screen_cuts``), else fewer moves (``moves.max_per_min``
   at half, or half the style's preset).
+- ``answer``: the same answer in the storyboard's conversation in each of the last ``min_takes`` videos it was given in
+  proposes the settings that give it everywhere (``storyboard.strategy.habit``), so it is not asked again.
 - ``graphics.hold``: card holds changed on most takes propose ``graphics.hold`` at the median of the takes' medians.
 
 Invariants:
@@ -19,6 +21,8 @@ Invariants:
 - Every proposed value passes ``profiles.value_errors``; a key in ``locks`` goes to ``blocked_by_lock``.
 - A row the user rejected (``reject``) is remembered with its evidence digest and not offered again for the same
   evidence; new evidence offers it again.
+- A no to an ``answer`` row holds for that same answer for good; taking a yes back is a no too (``ask_again``).
+  Test: tests/test_storyboard_habits.py::test_a_no_is_remembered
 - ``rushes.keep_style`` asks the same rules (``changes_for``) about one finished video, with its own, stricter reading
   of what counts there. ``propose`` never reads who made a correction.
 """
@@ -31,6 +35,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .contract import RushesError
 from .decision_id import digest
 
 MIN_TAKES = 3
@@ -42,7 +47,7 @@ SKIP_PROFILE_KEYS = frozenset({"sound.sfx_mute"})  # ids of one take's sounds: n
 
 def _read(p: Path) -> dict:
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -55,7 +60,33 @@ def take_record(take: Path, profile: str) -> dict | None:
     edits = _read(take / "edits.json")
     if not log and not (take / "_rushes" / profile).is_dir():
         return None
-    return {"take": take.name, "profile": edits.get("profile") or {}, "log": log}
+    return {"take": take.name, "profile": edits.get("profile") or {}, "log": log, "answers": answers_of(take)}
+
+
+def answers_of(take: Path) -> dict[str, tuple[str, str]]:
+    """What a person decided in the storyboard's conversation of this take and still stands: decision -> ``(choice, when)``.
+    What was handed back to Rushes is no answer, nor is anything a program wrote."""
+    from . import edit_log  # noqa: PLC0415
+
+    if not (Path(take) / edit_log.LOG).is_file():
+        return {}
+    try:
+        history = edit_log.load(take)
+        state = edit_log.add_up(**history)
+    except (OSError, RushesError):
+        return {}
+    off = {*state["undone"], *state["waiting"]}
+    out = {}
+    for op in history["operations"]:
+        for c in op.get("set") or [] if op["op"] not in off else []:
+            section, _, what = c["entry"].partition("/")
+            if section != "strategy":
+                continue
+            given = c.get("to") or {}
+            out.pop(what, None)
+            if op["by"] == "person" and given.get("by") == "person" and not given.get("words"):
+                out[what] = (given["choice"], op["at"])
+    return out
 
 
 def find_takes(root: Path, profile: str) -> list[Path]:
@@ -179,10 +210,34 @@ def rule_graphics_hold(prof: Any, recs: list[dict], min_takes: int, min_share: f
     return [_row("graphics.hold", prof.get("graphics.hold"), new, why, "graphics.hold", hits, n)]
 
 
-RULES = (rule_profile, rule_moves, rule_graphics_hold)
+def rule_answers(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> list[dict]:
+    """The same answer in the last ``min_takes`` videos where the question was answered: the settings that give it."""
+    from .storyboard import strategy  # noqa: PLC0415
+
+    rows = []
+    for what in strategy.HABITS:
+        given = [(r["answers"][what][1], r["take"], r["answers"][what][0]) for r in recs if what in (r.get("answers") or {})]
+        last = sorted(given)[-min_takes:]
+        if len(last) < min_takes or len({choice for *_, choice in last}) > 1:
+            continue
+        wanted = strategy.habit(what, last[0][2], prof)
+        if not wanted or all(strategy.own(prof, k) and prof.get(k) == v for k, v in wanted.items()):
+            continue
+        why = f"your answer to “{strategy.ABOUT[what]}” in your last {len(last)} videos"
+        hits = [(take, []) for _, take, _ in last]
+        rows += [
+            _row(k, prof.get(k), v, why, "answer", hits, len(last)) | {"what": what, "choice": last[0][2]}
+            for k, v in wanted.items()
+        ]
+    return rows
+
+
+RULES = (rule_answers, rule_profile, rule_moves, rule_graphics_hold)
 
 
 def evidence_digest(row: dict) -> str:
+    if row["rule"] == "answer":  # a no holds for this answer, however many more videos give it
+        return digest([row["key"], row["proposed"], "answer"])[:16]
     return digest([row["key"], row["proposed"], row["evidence"]["takes"], row["evidence"]["decisions"]])[:16]
 
 
@@ -204,7 +259,7 @@ def remember_rejected(profile_name: str, rows: list[dict]) -> None:
             doc["rejected"][r["key"]].append(d)
     p.parent.mkdir(parents=True, exist_ok=True)
     with atomic_write(p) as tmp:
-        Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
+        Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def changes_for(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> tuple[list[dict], list[dict]]:
@@ -215,13 +270,63 @@ def changes_for(prof: Any, recs: list[dict], min_takes: int, min_share: float) -
     rows, invalid = [], []
     for rule in RULES:
         for row in rule(prof, recs, min_takes, min_share):
-            if row["proposed"] == row["current"]:
+            if row["proposed"] == row["current"] and row["rule"] != "answer":
+                continue  # an answer that is what the profile does already still says: do not ask
+            if any(r["key"] == row["key"] for r in rows):
                 continue
             if errs := value_errors(prof, {row["key"]: row["proposed"]}):
                 invalid.append({**row, "errors": errs})
                 continue
             rows.append(row)
     return rows, invalid
+
+
+ANSWERED = "you answered this the same way in your last videos"  # provenance of a setting that settles a question
+
+
+def settled(prof: Any) -> list[dict]:
+    """The questions the profile answers because the person said so in the conversation: ``{what, about, values}``."""
+    from .storyboard import strategy  # noqa: PLC0415
+
+    own = [k for k, why in prof.provenance.items() if why == ANSWERED and strategy.own(prof, k)]
+    rows = {what: {k: prof.get(k) for k in own if k.startswith(f"{sec}.")} for what, sec in strategy.HABITS.items()}
+    return [{"what": what, "about": strategy.ABOUT[what], "values": values} for what, values in rows.items() if values]
+
+
+def offer(prof: Any, take: Path) -> dict | None:
+    """What to ask once in the conversation of ``take``: the answer it just gave for the third time, with the settings it
+    would become. ``own``: they go into the profile in use; else into a new one called ``name``. None: nothing to ask."""
+    from .keep_style import _free_name, _own  # noqa: PLC0415
+    from .profiles import shared_file  # noqa: PLC0415
+
+    here = answers_of(take)
+    if not here:
+        return None
+    recs = [r for t in find_takes(take.parent, prof.name) if (r := take_record(t, prof.name)) is not None]
+    rows = rule_answers(prof, recs, MIN_TAKES, MIN_SHARE)
+    no = _read(rejected_path(prof.name)).get("rejected") or {}
+    from .profile_proposal import locked  # noqa: PLC0415
+
+    for what in here:
+        mine = [r for r in rows if r["what"] == what and take.name in r["evidence"]["takes"]]
+        if mine and not locked(prof, mine)[1] and not any(evidence_digest(r) in (no.get(r["key"]) or []) for r in mine):
+            own = _own(prof) and not shared_file(Path(prof.path))
+            return {"what": what, "times": MIN_TAKES, "keys": [r["key"] for r in mine], "own": own,
+                    "name": prof.name if own else _free_name(prof)}  # fmt: skip
+    return None
+
+
+def ask_again(prof: Any, whats: list[str]) -> list[str]:
+    """Take the settings that settle these questions out of the profile again; the same answer is not offered anew."""
+    from . import profile_edit, profile_proposal  # noqa: PLC0415
+
+    rows = [r for r in settled(prof) if r["what"] in whats]
+    if missing := sorted(set(whats) - {r["what"] for r in rows}):
+        raise RushesError("usage", f"not settled in {prof.name}: {', '.join(missing)}", fix="see rushes profile learn")
+    keys = {k: v for r in rows for k, v in r["values"].items()}
+    profile_edit.unset_keys(profile_proposal.target(prof), list(keys), reason="ask me again")
+    remember_rejected(prof.name, [{"key": k, "proposed": v, "rule": "answer"} for k, v in keys.items()])
+    return list(keys)
 
 
 def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_share: float = MIN_SHARE) -> dict:
@@ -241,6 +346,7 @@ def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_sha
         "rejected": rejected,
         "invalid": invalid,
         "takes": [r["take"] for r in recs],
+        "settled": settled(prof),
         "min_takes": min_takes,
         "min_share": min_share,
     }
@@ -258,6 +364,9 @@ def text_report(d: dict) -> str:
     lines += [f"blocked_by_lock: {r['key']} -> {j(r['proposed'])} (locked)" for r in d["blocked_by_lock"]]
     lines += [f"rejected before: {r['key']} -> {j(r['proposed'])} (same evidence)" for r in d["rejected"]]
     lines += [f"invalid: {r['key']} -> {j(r['proposed'])}: {'; '.join(r['errors'])}" for r in d["invalid"]]
+    lines += [
+        f"not asked any more: {r['about']} ({', '.join(f'{k} = {j(v)}' for k, v in r['values'].items())})" for r in d["settled"]
+    ]
     if not d["rows"]:
         lines.append("no correction repeats often enough to propose a profile change")
     elif "written" in d:

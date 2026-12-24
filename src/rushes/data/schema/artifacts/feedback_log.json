@@ -82,6 +82,10 @@
             "type": "object",
             "description": "Only for scoped feedback. Prior values at the affected anchors for individual undo."
           },
+          "edit": {
+            "type": "string",
+            "description": "the operation of edit-log.ndjson that holds what it changed; once that is undone the entry can be applied again"
+          },
           "at": {
             "type": "string"
           }

@@ -16,6 +16,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from .cache import read_text_shared
 from .contract import RushesError
 
 _HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$")
@@ -99,12 +100,43 @@ def set_keys(
         )
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
-    text = path.read_text()
+    text = read_text_shared(path)
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
     snapshot(path, reason)
     with atomic_write(path) as tmp:
-        Path(tmp).write_text(text)
+        Path(tmp).write_text(text, encoding="utf-8")
+
+
+def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
+    """Take ``keys`` and their provenance out of the profile file, so that what it builds on holds again. Verified before
+    it is written; the old file goes into the profile's history."""
+    from .cache import atomic_write  # noqa: PLC0415
+    from .profile_history import snapshot  # noqa: PLC0415
+
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    before, lines, table = tomllib.loads(text), [], ""
+    gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
+    for line in text.splitlines():
+        if m := _HEADER.match(line):
+            table = m[1]
+        name = line.partition("=")[0].strip()
+        if (table, name) not in gone:
+            lines.append(line)
+    new = "\n".join(lines) + "\n"
+    try:
+        after = tomllib.loads(new)
+    except tomllib.TOMLDecodeError:
+        after = {}
+    told = {k: v for k, v in (before.get("provenance") or {}).items() if k not in keys}
+    if _flat(after) != {k: v for k, v in _flat(before).items() if k not in keys} or (after.get("provenance") or {}) != told:
+        raise RushesError(
+            "usage", f"{path.name}: cannot take {', '.join(keys)} out by line edits", fix="take them out by hand", file=str(path)
+        )
+    snapshot(path, f"{reason}: {', '.join(keys)}")
+    with atomic_write(path) as tmp:
+        Path(tmp).write_text(new, encoding="utf-8")
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:

@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import directions, disclosure, feedback, job_report, settings, standing, thread
+from . import directions, disclosure, edit_history, edit_log, feedback, job_report, origin, settings, standing, thread
 from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
@@ -181,9 +181,10 @@ def _undo(ctx: Any, reply: dict) -> None:
     receipt = _receipt(ctx.take, reply)
     if not receipt.is_file():
         raise RushesError("usage", "This change is no longer available.", fix="Reload the conversation.")
-    changes = json.loads(receipt.read_text())
+    changes = json.loads(receipt.read_text(encoding="utf-8"))
     if changes["profile"] != ctx.profile.name:
         raise RushesError("usage", "This edit belongs to another profile.", fix="Open the original profile.")
+    edit_log.settle(ctx.take)
     with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False):
         files = _files(ctx)
         docs = {}
@@ -196,7 +197,10 @@ def _undo(ctx: Any, reply: dict) -> None:
             raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
         for kind, doc in docs.items():
-            write_artifact(files[kind], kind, doc)
+            if kind == "edits":
+                edit_history.become(ctx.take, doc, "Took back a change from the chat", origin.who(), undo=changes.get("history"))
+            else:
+                write_artifact(files[kind], kind, doc)
         receipt.unlink()
 
 
@@ -287,7 +291,7 @@ def turn(
                     diff = {k: delta for k, p in files.items() if (delta := _delta(before[k], _read(p, k)))}
                     receipt = _receipt(take, reply)
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    jsave(receipt, {"profile": profile.name, "delta": diff})
+                    jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
         if next_run:
             reply["undoable"] = True

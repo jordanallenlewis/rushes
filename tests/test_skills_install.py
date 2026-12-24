@@ -12,6 +12,8 @@ from rushes import skills_install as si
 from rushes.cli import main
 from rushes.contract import RushesError
 
+from .programs import set_home
+
 BUNDLED = Path(__file__).resolve().parents[1] / "skills"
 
 
@@ -96,7 +98,8 @@ def test_dry_run_copies_nothing(root, tmp_path):
 
 
 def test_each_agent_has_a_default_folder(monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # the home folder on Windows
     assert si.destination("claude") == tmp_path / ".claude" / "skills"
     assert si.destination("codex", str(tmp_path / "x")) == tmp_path / "x"  # --dest wins
     assert set(si.AGENT_DIRS) == {"claude", "codex", "cursor", "gemini"}

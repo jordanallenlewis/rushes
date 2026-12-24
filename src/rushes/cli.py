@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .cache import read_text_shared
 from .contract import EXIT, RushesError, contract, emit, envelope
 from .folders import FolderInUse
 from .profiles import ProfileError
@@ -340,7 +341,7 @@ def cmd_voiceover(args: argparse.Namespace) -> int:
         )
     prof = _load(args)
     try:
-        doc = build(recording, script.read_text(), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
+        doc = build(recording, read_text_shared(script), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
     except ValueError as e:
         raise RushesError("bad_input", str(e), fix="fix the script: one '<m:ss> text' line per section, cues in order") from None
     except RuntimeError as e:
@@ -755,7 +756,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     if args.file:
         given = _read_bounded(args.file, style_notes.MAX_NOTES_CHARS * 4).decode("utf-8", "replace")
     text = given if given is not None else str(prof.get("style.notes") or "")
-    if not text.strip():
+    if not text.strip() and args.rows is None:  # rows are the whole choice: they need no words
         raise RushesError(
             "usage",
             f"no style notes for {prof.name}",
@@ -981,7 +982,16 @@ def _profile_import(args: argparse.Namespace) -> int:
 
 def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile learn``: a profile diff from corrections repeated across takes; written only with --write."""
-    from . import profile_proposal, style_learn  # noqa: PLC0415
+    from . import keep_style, profile_history, profile_proposal, style_learn  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    if args.as_name and not args.write:
+        raise RushesError("usage", "--as names the profile --write writes", fix="add --write")
+    asked_again: list[str] = []
+    if args.ask_again:
+        profile_proposal.not_an_agent()
+        asked_again = style_learn.ask_again(prof, [w.strip() for w in args.ask_again.split(",") if w.strip()])
+        prof = P.load(args.name, args.profile_path, args.hardware, args.set)
 
     if args.accept and not args.write:
         raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
@@ -1001,10 +1011,25 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         d["rows"] = [r for r in d["rows"] if r not in drop]
     if args.write:
         rows = profile_proposal.select(d["rows"], args.accept)
-        path = profile_proposal.write(
-            prof, rows, provenance="learned from corrections: {why}", reason="rushes profile learn --write"
-        )
-        d["written"], d["file"] = [r["key"] for r in rows], str(path)
+        if any(r["rule"] == "answer" for r in rows):
+            profile_proposal.not_an_agent()  # it would lower what the person is asked
+        told = [
+            {**r, "source": style_learn.ANSWERED if r["rule"] == "answer" else f"learned from corrections: {r['why']}"}
+            for r in rows
+        ]
+        to = keep_style.new_profile(prof, args.as_name) if args.as_name and rows else prof
+        try:
+            path = profile_proposal.write(to, told, provenance="{source}", reason="rushes profile learn --write")
+        except BaseException:
+            if to is not prof:
+                Path(to.path).unlink(missing_ok=True)
+            raise
+        if to is not prof:  # answered here, also when the next video uses this profile again
+            style_learn.remember_rejected(prof.name, [r for r in rows if r["rule"] == "answer"])
+        d |= {"written": [r["key"] for r in rows], "file": str(path), "profile": to.name}
+        d["undo"] = len(profile_history.versions(path)) if rows else None
+    if asked_again:
+        d["asked_again"] = asked_again
     _out(args, d, style_learn.text_report(d))
     return 0
 
@@ -1015,7 +1040,7 @@ def _profile_builder_answers(args: argparse.Namespace) -> dict:
     initial: dict = {}
     if args.answers:
         try:
-            initial = json.loads(Path(args.answers).read_text())
+            initial = json.loads(read_text_shared(Path(args.answers)))
         except OSError as e:
             raise ProfileBuilderError(f"Could not read answers file: {e}") from e
         except json.JSONDecodeError as e:
@@ -1105,7 +1130,7 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     ingest_files = sorted(target.glob("_rushes/*/work/ingest.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
     for ingest in ingest_files:
         try:
-            doc = json.loads(ingest.read_text())
+            doc = json.loads(read_text_shared(ingest))
         except (OSError, ValueError):
             continue
         role = requested or ("cam" if doc.get("cam") else "main")
@@ -1633,7 +1658,7 @@ def cmd_deps(args: argparse.Namespace) -> int:
         dest = Path(args.dir or "docs/components")
         dest.mkdir(parents=True, exist_ok=True)
         for name, md in deps.docs_markdown().items():
-            (dest / name).write_text(md)
+            (dest / name).write_text(md, encoding="utf-8")
         _out(args, {"dir": str(dest)}, f"wrote {dest}")
         return 0
     raise RushesError("usage", f"unknown deps action {args.action}")
@@ -2168,6 +2193,18 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
+    if args.action in ("approve", "withdraw"):
+        from .storyboard import approve  # noqa: PLC0415
+
+        if args.action == "withdraw":
+            there = approve.withdraw(outdir)
+            _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
+            return 0
+        doc = approve.approve(take, outdir, prof.name)
+        n = len(doc["parts"])
+        text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
+        _out(args, doc, text)
+        return 0
     if args.action == "show":
         path = outdir / "work" / "storyboard" / "proposal.json"
         if not path.exists():
@@ -2685,6 +2722,61 @@ def cmd_version(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_edits(args: argparse.Namespace) -> int:
+    from . import edit_effects, edit_history, edit_log, origin  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .serve.storyboard import Boards, playable  # noqa: PLC0415
+
+    if args.action == "table":
+        text = edit_effects.markdown()
+        _out(args, {"rows": edit_effects.table(_load(args))}, text.rstrip("\n"))
+        return 0
+    if not args.take:
+        raise RushesError("usage", "name the take folder", fix=f"rushes edits {args.action} <take>")
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    if args.action == "list":
+        shown = edit_history.view(edit_log.load(take))
+        lines = [f"{c['op'][:8]} {c['at']} {c['by']:<6} {c['state']:<7} {c['say']}" for c in shown["changes"]]
+        lines += [f"{v['op'][:8]} {v['at']} {v['by']:<6} named   {v['name']}" for v in shown["versions"]]
+        _out(args, shown, "\n".join(lines) or "no edits yet")
+        return 0
+    known = [r["op"] for r in edit_log.load(take)["operations"]]
+
+    def full(op: str) -> str:
+        found = [k for k in known if k.startswith(op)]
+        return op if op == edit_history.START else found[0] if len(found) == 1 else op
+
+    if args.action == "compare":
+        if not 1 <= len(args.what) <= 2:
+            raise RushesError("usage", "compare needs one or two versions", fix="rushes edits compare <take> <id> [<id>]")
+        ids = [full(x) for x in args.what]
+        rows = edit_history.compare(edit_log.load(take), ids[0], ids[1] if len(ids) == 2 else None)
+        _out(args, {"differences": rows}, "\n".join(r["say"] for r in rows) or "the same edits")
+        return 0
+    what = " ".join(args.what)
+    if args.action in ("back", "name", "forget") and not what:
+        raise RushesError("usage", f"{args.action} needs {'a name' if args.action == 'name' else 'an id'}",
+                          fix="list them with rushes edits list <take>")  # fmt: skip
+    prof = _load(args)
+    said = {"name": what} if args.action == "name" else {"op": full(what) if what else None}
+    out = _outdir(take, prof.name, args.out)
+    step = {"by": origin.who(), **said, "dry": args.dry_run, "check": playable(Boards(), take, out, prof.name)}
+    got = edit_history.act(take, args.action, **step)
+    if got["ask"] and args.together:
+        got = edit_history.act(take, args.action, **step, agreed=[a["op"] for a in got["ask"]])
+    ctx = Ctx(take=take, outdir=out, profile=prof)
+    got["effect"] = edit_effects.step(ctx, got.pop("before"), got.pop("after"))
+    lines = [got["say"], *(f"  {a['op'][:8]} {a['say']}: {a['why']}" for a in got["ask"])]
+    if got["ask"]:
+        lines.append("Nothing was changed. Add --together to undo them all as one step.")
+    elif got["changed"] or args.dry_run:
+        lines.append(got["effect"]["say"])
+    _out(args, got, "\n".join(lines))
+    return 0
+
+
 def cmd_contract(args: argparse.Namespace) -> int:
     if getattr(args, "markdown", False):
         from .contract import contract_markdown  # noqa: PLC0415
@@ -2925,6 +3017,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--rows", help="notes --write: exactly these rows, as shown (JSON list of {key, value, phrase}); asks no model"
     )
     p.add_argument("--reject", help="learn: drop these rows and do not offer them again for the same evidence")
+    p.add_argument(
+        "--as",
+        dest="as_name",
+        metavar="NAME",
+        help="learn --write: into a new profile of this name, built on this one" + hub_cli.as_help(),
+    )
+    p.add_argument("--ask-again", metavar="WHAT", help="learn: ask about this again in the storyboard (look, sound)")
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
     p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")
     p.add_argument("--min-share", type=float, default=0.6, help="learn: ... and at least this share of the takes read")
@@ -3217,6 +3316,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_version)
 
     p = sub.add_parser(
+        "edits",
+        help="the history of every edit of a take: list, undo (the last change, or one by its id), redo, back (to a change, "
+        "a named version or `start`), name a version, compare two, forget a name, or table (what each edit makes again)",
+    )
+    p.add_argument("action", choices=["list", "undo", "redo", "back", "name", "compare", "forget", "table"])
+    p.add_argument("take", nargs="?", help="the take folder (not for table)")
+    p.add_argument("what", nargs="*", help="an id from list (its first characters are enough), `start`, or the new name")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--together", action="store_true", help="undo: also undo the later changes that need it")
+    p.add_argument("--dry-run", action="store_true", help="only say what would change and what would be made again")
+    p.add_argument("--markdown", action="store_true", help="table: as docs/reference/edits.md")
+    p.set_defaults(fn=cmd_edits)
+
+    p = sub.add_parser(
         "project",
         help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card",
     )
@@ -3293,9 +3407,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "storyboard",
         help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
-        "(make: read the recordings and propose one; show: print the last one)",
+        "(make: read the recordings and propose one; show: print the last one; approve: the edit follows it from now on; "
+        "withdraw: take the approval back)",
     )
-    p.add_argument("action", choices=["make", "show"])
+    p.add_argument("action", choices=["make", "show", "approve", "withdraw"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -3358,6 +3473,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .util import utf8_output  # noqa: PLC0415
+
+    utf8_output()
     raw = list(sys.argv[1:] if argv is None else argv)
     _Parser.json_mode = "--json" in raw or _events_on_stdout(raw)  # --events -: stdout is JSON lines only
     args = None
@@ -3395,9 +3513,7 @@ def _read_bounded(name: str, limit: int) -> bytes:
 
 def _as_error(e: BaseException) -> RushesError:
     if isinstance(e, ProfileError):
-        return RushesError(
-            "profile_invalid", str(e), fix="run `rushes profile validate <name>` or `rushes profile explain <name>`"
-        )
+        return RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)
     if isinstance(e, RushesError):
         return e
     if isinstance(e, KeyboardInterrupt):

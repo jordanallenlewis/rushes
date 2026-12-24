@@ -16,6 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .cache import read_text_shared
+
 Cfg = Callable[[str, Any], Any]  # a profile lookup: cfg("graphics.enabled", False)
 Ready = dict[str, tuple[bool, str]]  # tool -> (can run here, how to get it)
 
@@ -74,7 +76,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
 
 def _load(outdir: Path, rel: str) -> dict:
     try:
-        doc = json.loads((Path(outdir) / rel).read_text())
+        doc = json.loads(read_text_shared(Path(outdir) / rel))
     except (OSError, ValueError):
         return {}
     return doc if isinstance(doc, dict) else {}

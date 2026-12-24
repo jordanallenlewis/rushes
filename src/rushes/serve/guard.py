@@ -11,6 +11,7 @@ import stat
 from pathlib import Path
 
 from ..contract import RushesError
+from ..util import open_shared
 
 TOKEN_BYTES = 32  # secrets.token_urlsafe(TOKEN_BYTES)
 COOKIE = "rushes_t"  # the cookie is named per port: cookie_name(port). Browsers ignore ports when they send cookies
@@ -148,7 +149,7 @@ def _open_checked(base: Path, segs: list[str]) -> int:
     """Without openat (Windows): open by path, then check AFTER the open that no part is a link and that the path
     still names the very file opened (same device and file id), so a swap before or after the open is refused."""
     p = _no_links(base, segs)
-    fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    fd = open_shared(p)
     try:
         _no_links(base, segs)
         a, b = os.fstat(fd), os.lstat(p)

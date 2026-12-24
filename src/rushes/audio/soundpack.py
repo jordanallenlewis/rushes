@@ -269,6 +269,6 @@ def materialise(root: Path | None = None) -> Path:
         for rid in RECIPES:
             f = folder / f"{rid}.flac"
             sf.write(str(f), render(rid), SR, subtype="PCM_24")
-            (folder / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n")
+            (folder / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n", encoding="utf-8")
 
     return make_folder(pack_dir(root), whole, build)

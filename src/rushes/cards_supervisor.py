@@ -35,7 +35,8 @@ def _write_namespace_failure(path: Path) -> None:
                 "error": NETWORK_CAPTURE_NAMESPACE_ERROR,
                 "playwright_error": False,
             }
-        )
+        ),
+        encoding="utf-8",
     )
     temporary.replace(path)
 
@@ -48,7 +49,9 @@ def _descendants() -> set[int]:
         parent = pending.pop()
         try:
             child_files = (Path("/proc") / str(parent) / "task").glob("*/children")
-            children = {int(pid) for child_file in child_files for pid in child_file.read_text().split() if pid.isdigit()}
+            children = {
+                int(pid) for child_file in child_files for pid in child_file.read_text(encoding="utf-8").split() if pid.isdigit()
+            }
         except OSError:
             continue
         new = children - found - {root}
@@ -78,7 +81,7 @@ def _kill_and_reap_descendants() -> None:
 def main() -> int:
     _become_child_subreaper()
     try:
-        request = json.loads(Path(sys.argv[1]).read_text())
+        request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         request = {}
     local_operation = request.get("operation") in ("info", "capture_local")

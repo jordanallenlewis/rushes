@@ -141,7 +141,7 @@ def main():
     parser.add_argument("--output", type=Path, default=job_report.BENCHMARK)
     args = parser.parse_args()
     if args.reports:
-        records = [r for path in args.reports for r in json.loads(path.read_text())["ai_jobs"]]
+        records = [r for path in args.reports for r in json.loads(path.read_text(encoding="utf-8"))["ai_jobs"]]
         source = "run reports"
     else:
         with tempfile.TemporaryDirectory() as folder:
@@ -156,7 +156,7 @@ def main():
     if not result["order"]:
         parser.error("No measured jobs. Enable routing and check the available services.")
     result["source"] = source
-    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if args.reports:
         print(json.dumps(result["order"], indent=2))
 

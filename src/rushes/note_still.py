@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from .serve.media import frame_png
-from .util import jload
+from .util import jload, put_in_place
 
 HEIGHT = 540  # px: enough to read the frame, small enough for a prompt
 COLOUR = (255, 0, 0)
@@ -84,6 +84,6 @@ def write(run: Path, left: list[dict]) -> list[str]:
             continue
         tmp = dst.with_suffix(".part")
         tmp.write_bytes(png)
-        tmp.replace(dst)
+        put_in_place(tmp, dst)
         n["still"] = rel
     return warns

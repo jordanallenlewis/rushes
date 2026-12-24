@@ -47,6 +47,7 @@ from .contract import RushesError
 from .media import fps_rational, probe
 from .source_tags import carries_source_tags, clean_copy
 from .timeline import from_dicts, master_offset_s, output_fps
+from .util import put_in_place
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -225,7 +226,8 @@ def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: di
 def _music(ctx: Ctx, edl: dict, fps: float, off: int, assets: dict) -> list[Clip]:
     aj = _read(ctx, "audio.json")
     runtime = round(float(edl.get("runtime") or 0) * fps)
-    if ctx.p("audio.music"):
+    decided = ((aj.get("sound") or {}).get("asked") or {}).get("music")  # for this one video, instead of the profile's
+    if ctx.p("audio.music") and not decided:
         p = Path(str(ctx.p("audio.music"))).expanduser()
         return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"})
     levels = ((aj.get("sound") or {}).get("levels") or {}).get("music") or {}
@@ -733,7 +735,7 @@ def write_layered(ctx: Ctx) -> Path | None:
         dst.unlink(missing_ok=True)
         return None
     tl = build(ctx, bake_moves=True)
-    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}))
+    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}), encoding="utf-8")
     return dst
 
 
@@ -794,7 +796,7 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
                     withheld.append(m)
             finally:
                 clean.unlink(missing_ok=True)
-    part.replace(dst)
+    put_in_place(part, dst)
     return {
         "file": str(dst),
         "format": fmt,

@@ -75,7 +75,7 @@ def encoder_probe_file() -> Path:
 
 def _cmd(args: list[str], timeout: int = 10) -> str:
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
         return r.stdout + r.stderr
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -96,7 +96,7 @@ def _pci_vendors() -> set[str]:
     v = set()
     for p in Path("/sys/class/drm").glob("card*/device/vendor"):
         try:
-            v.add(p.read_text().strip().lower())
+            v.add(p.read_text(encoding="utf-8").strip().lower())
         except OSError:
             pass
     return v
@@ -116,7 +116,9 @@ def render_node_vendor() -> str | None:
     if node is None:
         return None
     try:
-        return PCI_VENDORS.get(Path(f"/sys/class/drm/{Path(node).name}/device/vendor").read_text().strip().lower())
+        return PCI_VENDORS.get(
+            Path(f"/sys/class/drm/{Path(node).name}/device/vendor").read_text(encoding="utf-8").strip().lower()
+        )
     except OSError:
         return None
 
@@ -143,7 +145,7 @@ def cpu_name(cpuinfo: str | None = None) -> str | None:
         return _cmd(["sysctl", "-n", "machdep.cpu.brand_string"]).strip() or None
     if cpuinfo is None:
         try:
-            cpuinfo = Path("/proc/cpuinfo").read_text(errors="replace")
+            cpuinfo = Path("/proc/cpuinfo").read_text(errors="replace", encoding="utf-8")
         except OSError:
             cpuinfo = ""
     m = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
@@ -353,7 +355,7 @@ def device_hints(devices: list[dict]) -> list[str]:
     for d in devices:
         if d["access"]:
             continue
-        what = "NVENC" if "/nvidia" in d["path"] else "VAAPI / QSV"
+        what = "NVENC" if Path(d["path"]).name.startswith("nvidia") else "VAAPI / QSV"
         if d["group"] and d["gid"] not in (0, None) and not d["in_group"]:  # never suggest joining root
             hints.append(
                 f"{what} unavailable: {d['path']} is not accessible (not in group {d['group']}): "
@@ -396,7 +398,7 @@ def working_encoders(listed: list[str]) -> dict[str, bool]:
         key = _probe_key(ver, listed)
         cf = encoder_probe_file()
         try:
-            c = json.loads(cf.read_text())
+            c = json.loads(cf.read_text(encoding="utf-8"))
             saved = c.get("saved_at")
             fresh = isinstance(saved, (int, float)) and 0 <= _wall() - saved < PROBE_TTL_S
             if c.get("key") == key and fresh:
@@ -411,7 +413,7 @@ def working_encoders(listed: list[str]) -> dict[str, bool]:
         res = {e: works[e] for e in listed}
         try:
             cf.parent.mkdir(parents=True, exist_ok=True)
-            cf.write_text(json.dumps({"key": key, "saved_at": _wall(), "result": res}))
+            cf.write_text(json.dumps({"key": key, "saved_at": _wall(), "result": res}), encoding="utf-8")
         except OSError:
             pass
         return res
@@ -577,7 +579,7 @@ def suggest_profile(caps: dict) -> str:
 
 def _read_int(path: str) -> int | None:
     try:
-        txt = Path(path).read_text().strip()
+        txt = Path(path).read_text(encoding="utf-8").strip()
         return int(txt) if txt.isdigit() else None
     except (OSError, ValueError):
         return None
@@ -593,7 +595,7 @@ def cgroup_limit_gb(proc_cgroup: str | None = None, root: str | None = None) -> 
     base = Path(root or CGROUP_ROOT)
     rel, rel_v1 = "", ""
     try:
-        for line in Path(proc_cgroup).read_text().splitlines():
+        for line in Path(proc_cgroup).read_text(encoding="utf-8").splitlines():
             if line.startswith("0::"):
                 rel = line[3:].strip()
             parts_v1 = line.split(":", 2)
@@ -634,7 +636,7 @@ def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = Non
     Without ``/proc/meminfo`` (not Linux): half the RAM it may use."""
     avail: int | None = None
     try:
-        for line in Path(meminfo or PROC_MEMINFO).read_text().splitlines():
+        for line in Path(meminfo or PROC_MEMINFO).read_text(encoding="utf-8").splitlines():
             if line.startswith("MemAvailable:"):
                 avail = int(line.split()[1]) * 1024
                 break
@@ -655,7 +657,7 @@ def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = Non
 def _idle_file_cache(stat: Path) -> int:
     """``inactive_file`` bytes of a cgroup's ``memory.stat`` (0 when unreadable)."""
     try:
-        rows = dict(line.split(maxsplit=1) for line in stat.read_text().splitlines() if " " in line)
+        rows = dict(line.split(maxsplit=1) for line in stat.read_text(encoding="utf-8").splitlines() if " " in line)
         return max(0, int(rows.get("total_inactive_file", rows.get("inactive_file", 0))))
     except (OSError, ValueError):
         return 0
@@ -812,7 +814,7 @@ class _CpuShareGuard:
 
         try:
             path = Path(self._sess.end_profiling())
-            events = json.loads(path.read_text())
+            events = json.loads(path.read_text(encoding="utf-8"))
             path.unlink(missing_ok=True)
         except (OSError, ValueError, AttributeError) as e:
             log(f"hardware: could not read the onnxruntime profile of {self._model}: {e}")

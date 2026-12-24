@@ -669,7 +669,8 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
-    version=5,
+    edits=("redact?",),
+    version=6,
     reads=[
         *(
             "render",
@@ -690,13 +691,14 @@ def in_source_order(pieces: list[dict]) -> bool:
     tool="ffmpeg",
     needs=[
         *(f"work/{f}" for f in ("edl.json", "picture.json", "captions.ass", "mix.wav", "ingest.json", "redact.json")),
-        *("work/words_out.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json"),
+        *("work/words_out.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/layout/**", "work/cards/**"),  # overlay clips in manifests
         *("work/moves.json", "work/broll/**", "work/sfx.json", "work/mix_sfx.wav"),
     ],
     writes=[
         "out/master.json",
         "out/master.part.mp4",
+        "out/master.part.sound/**",
         "out/qa.json",
         "out/timeline-layered.otio",
         "work/render/**",

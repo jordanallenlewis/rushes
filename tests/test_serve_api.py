@@ -19,6 +19,7 @@ from rushes.serve.app import Config, build_app  # noqa: E402
 from rushes.serve.guard import allowed_hosts  # noqa: E402
 
 from .conftest import has_ffmpeg  # noqa: E402
+from .programs import set_home
 
 PORT = 8765
 TOKEN = "test-token-0123456789"
@@ -220,7 +221,7 @@ def test_studio_files_keep_their_types_when_the_system_has_wrong_ones(tmp_path, 
 
 
 def test_profile_builder_endpoints_preview_save_and_confine(tmp_path, root, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    set_home(monkeypatch, tmp_path / "home")
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
 
     async def scenario():
@@ -255,7 +256,7 @@ def test_profile_builder_endpoints_preview_save_and_confine(tmp_path, root, monk
             assert saved.status_code == 200
             path = Path(saved.json()["data"]["path"])
             assert path == tmp_path / "home" / ".config" / "rushes" / "profiles" / "my-channel.toml"
-            assert path.stat().st_mode & 0o777 == 0o644
+            assert os.name == "nt" or path.stat().st_mode & 0o777 == 0o644  # no file modes on Windows
             again = await c.post("/api/profile/save", json={"answers": answers}, headers=AUTH)
             assert again.status_code == 409 and again.json()["error"]["kind"] == "locked"
             overwritten = await c.post("/api/profile/save", json={"answers": answers, "overwrite": True}, headers=AUTH)
@@ -275,7 +276,7 @@ def test_profile_draft_and_save_take_reviewed_keys(tmp_path, root, monkeypatch):
     from rushes import profiles  # noqa: PLC0415
     from rushes.profile_builder import defaults  # noqa: PLC0415
 
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    set_home(monkeypatch, tmp_path / "home")
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
     answers = defaults() | {"name": "Graded", "base_profile": "talking-head"}
     base = profiles.load(str(profiles.BUILTIN / "talking-head.toml"), extra=[str(profiles.BUILTIN)]).values

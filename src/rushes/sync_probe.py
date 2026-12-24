@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from .ffpipe import Pipe
-from .mediapipe_runtime import mediapipe_available
+from .mediapipe_runtime import mediapipe_available, model_option
 
 FPS = 30.0
 WIDTH = 640
@@ -56,6 +56,8 @@ def _probe_duration(path: Path) -> float:
         capture_output=True,
         text=True,
         check=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return float(json.loads(out)["format"]["duration"])
 
@@ -67,6 +69,8 @@ def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
         capture_output=True,
         text=True,
         check=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     st = json.loads(probe)["streams"][0]
     h = round(int(st["height"]) * WIDTH / int(st["width"]) / 2) * 2
@@ -101,7 +105,7 @@ def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
     from mediapipe.tasks.python.core.base_options import BaseOptions  # noqa: PLC0415
 
     opts = vision.FaceLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=str(model)),
+        base_options=BaseOptions(**model_option(model)),
         running_mode=vision.RunningMode.VIDEO,
         output_face_blendshapes=True,
         num_faces=1,

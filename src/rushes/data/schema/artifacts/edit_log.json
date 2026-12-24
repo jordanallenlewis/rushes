@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.edit_log/1",
   "title": "One line of edit-log.ndjson",
-  "description": "The first line holds the starting entries. Each following line sets entries or undoes an earlier operation.",
+  "description": "The first line holds the starting entries. Each following line sets entries, undoes earlier operations, names the state above it, or says that edits.json holds everything above it.",
   "type": "object",
   "required": ["schema"],
   "additionalProperties": false,
@@ -13,11 +13,24 @@
     "at": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"},
     "by": {"enum": ["person", "agent", "model", "profile", "file"]},
     "say": {"$ref": "#/$defs/name"},
-    "undo": {"$ref": "#/$defs/name"},
+    "wrote": {"const": true, "description": "edits.json holds everything above this line."},
+    "name": {"type": "string", "pattern": "\\S", "maxLength": 80, "description": "A named version: the state above this line."},
+    "undo": {
+      "anyOf": [
+        {"$ref": "#/$defs/name"},
+        {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}
+      ],
+      "description": "The operations undone; several are one step."
+    },
+    "lists": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/entry"}},
+      "description": "Section to its entries in order, where the order changed."
+    },
     "needs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/entry"}},
     "set": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "required": ["entry"],
@@ -31,15 +44,16 @@
       }
     }
   },
-  "if": {"required": ["start"]},
+  "if": {"anyOf": [{"required": ["start"]}, {"required": ["wrote"]}]},
   "then": {"maxProperties": 2},
   "else": {
     "required": ["op", "at", "by"],
-    "oneOf": [{"required": ["set"]}, {"required": ["undo"]}],
-    "dependentRequired": {"needs": ["set"]}
+    "oneOf": [{"required": ["set"]}, {"required": ["undo"]}, {"required": ["name"]}],
+    "anyOf": [{"properties": {"set": {"minItems": 1}}}, {"required": ["lists"]}],
+    "dependentRequired": {"needs": ["set"], "lists": ["set"]}
   },
   "$defs": {
     "name": {"type": "string", "pattern": "\\S"},
-    "entry": {"type": "string", "pattern": "^(brief|title|cold_open|thumbnail|(storyboard|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)/\\S.*)$"}
+    "entry": {"type": "string", "pattern": "^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)/\\S.*)$"}
   }
 }

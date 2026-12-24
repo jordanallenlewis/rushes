@@ -2,6 +2,7 @@
 
 import json
 import socket
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -63,8 +64,10 @@ def test_detection_is_cheap_when_nothing_listens(detect_on):
     t0 = time.perf_counter()
     cfg = {"provider": "auto", "base_url": closed_port_url(), "local_urls": [closed_port_url(), closed_port_url()]}
     assert llm.detect_local(cfg)[0] is None
+    first = time.perf_counter() - t0
     assert llm.detect_local(cfg)[0] is None  # cached: no second round of probes
-    assert time.perf_counter() - t0 < 1.0
+    # Windows tries a refused address again until the timeout (0.5 s each): three of them, then
+    assert first < (2.5 if sys.platform == "win32" else 1.0) and time.perf_counter() - t0 - first < 0.2
 
 
 def test_local_proposal_accepted_without_any_key(detect_on, fake, monkeypatch):

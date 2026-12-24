@@ -354,3 +354,108 @@ test('a note draft moves with its original time to the one Agent box without sen
   await expect(page.getByRole('heading', { name: 'Agent' })).toHaveCount(0);
   await expect(note).toHaveCount(0);
 });
+
+// A video without speech: its pieces have no words, only their picture and why they were chosen.
+test('pieces without words are listed with their reason, and can be rejected and dragged', async ({ page }) => {
+  await page.route(/\/review-pack\?/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    body.data.cuts = body.data.cuts.map((c: Record<string, unknown>) => ({ ...c, sids: [], text: undefined, sentences: undefined, reason: 'Chosen for its movement: 84 of 100' }));
+    body.data.removed = [];
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.route(/\/edl\?/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    const edl = body.data ?? body;
+    edl.pieces = edl.pieces.map((p: Record<string, unknown>) => ({ ...p, sids: [] }));
+    await route.fulfill({ response: r, json: body });
+  });
+  await resetFeedback(page);
+  await page.reload();
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Piece 3' });
+  await expect(row).toContainText('Chosen for its movement: 84 of 100');
+  await row.getByRole('button', { name: /^Reject/ }).click();
+  await expect(row).toHaveAttribute('data-state', 'rejected');
+  await page.keyboard.press('Control+z');
+  await dragStart(page, 3, 6.6);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
+});
+
+// A dragged edge stays where it was dragged, in the colour of a person's change, until it is applied, dropped or undone.
+test('a dragged cut stays in the timeline until it is undone, also after a reload', async ({ page }) => {
+  await resetFeedback(page);
+  await page.reload();
+  const mint = 'rgb(46, 230, 182)';
+  const band = page.locator('.lane.wave [data-changed="2-in"]');
+  const handle = page.getByRole('button', { name: 'Drag the start of piece 3' });
+  await dragStart(page, 3, 5.1);
+  await expect(band).toBeVisible();
+  await expect(handle).toHaveCSS('background-color', mint);
+  const at = (await handle.boundingBox())!;
+  expect(Math.abs(at.x - (await detailX(page, 5.1)))).toBeLessThan(12); // where it was dropped, not back at the join
+  await page.reload();
+  await seekOverview(page, 5.1);
+  await expect(band).toBeVisible(); // not saved, not in Edit cuts: still shown
+  await expect(band).toHaveCSS('border-left-color', mint);
+  await expect(page.getByRole('button', { name: /^Save feedback/ })).toHaveAccessibleName('Save feedback (unsaved)');
+  await page.keyboard.press('Control+z');
+  await expect(band).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  await expect(handle).not.toHaveCSS('background-color', mint);
+});
+
+// #849: what the finished video did with the storyboard that was approved, each difference with its reason
+test('says how many parts are as approved, and why one is not', async ({ page }) => {
+  const parts = { parts: 12, as_approved: 11, faults: 0, text: '', looked_at: {}, differences: [
+    { part: 4, id: 'beat:04', title: 'The first test', what: 'The picture', state: 'adjusted', why: 'the clip is 3.1 s, you asked for 4.5 s; the file ends there' },
+  ] };
+  let match: object | undefined = parts;
+  await page.route('**/api/takes/sample-take/qa?*', (r) =>
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve qa', ok: true, error: null, warnings: [], data: { pass: true, info: match ? { storyboard_match: match } : {} } }) }));
+  await page.reload();
+  const box = page.getByTestId('storyboard-match');
+  await expect(box).toContainText('11 of 12 parts as approved');
+  await expect(box.getByRole('listitem')).toBeHidden();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-closed.png` });
+  await box.getByText('See the difference').click();
+  await expect(box.getByRole('listitem')).toHaveText(/Part 4, “The first test”.*The clip is 3\.1 s, you asked for 4\.5 s; the file ends there\./);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-open.png` });
+  await page.setViewportSize({ width: 393, height: 852 });
+  await box.scrollIntoViewIfNeeded();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-phone.png` });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  match = { ...parts, faults: 1, differences: [{ ...parts.differences[0], state: 'fault', why: 'part 5 is heard there instead' }] };
+  await page.reload();
+  await expect(box.getByRole('listitem')).toContainText('Part 5 is heard there instead. No reason was given.');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-fault.png` });
+  match = { ...parts, as_approved: 12, differences: [] };
+  await page.reload();
+  await expect(box).toHaveText('All 12 parts as approved');
+  match = { ...match, how: [
+    { what: 'What is said', how: 'heard in the finished video (14 places)', seen: true },
+    { what: 'Music', how: 'compared in the plan of the edit, not in the finished video', seen: false },
+  ] };
+  await page.reload();
+  await expect(box.getByText('Music')).toBeHidden();
+  await box.getByText('How this was checked').click();
+  await expect(box.locator('dl')).toContainText('Compared in the plan of the edit, not in the finished video');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-how.png` });
+  // what the finished video does not show clearly is said, and is no fault
+  match = { ...match, unsure: [{ part: 7, id: 'beat:07', title: 'Yes', what: 'What is said', why: 'its sound is too short, too quiet or too much covered to be recognised' }] };
+  await page.reload();
+  await expect(box).toContainText('All 12 parts as approved');
+  await expect(box).toContainText('1 could not be told');
+  await expect(box.getByRole('listitem')).toBeHidden();
+  await box.getByText('How this was checked').first().click();
+  await expect(box.getByRole('listitem')).toHaveText(/Part 7, “Yes”.*Its sound is too short/);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-unsure.png` });
+  await page.setViewportSize({ width: 393, height: 852 });
+  await box.scrollIntoViewIfNeeded();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-unsure-phone.png` });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  match = undefined;
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
+  await expect(box).toHaveCount(0);
+});

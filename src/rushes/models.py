@@ -65,7 +65,7 @@ def load(path: Path | None = None) -> list[dict]:
     key = (str(p), st.st_size, st.st_mtime_ns)
     if key not in _LOAD_CACHE:
         _LOAD_CACHE.clear()
-        _LOAD_CACHE[key] = list(yaml.safe_load(p.read_text()).get("models") or [])
+        _LOAD_CACHE[key] = list(yaml.safe_load(p.read_text(encoding="utf-8")).get("models") or [])
     return copy.deepcopy(_LOAD_CACHE[key])
 
 
@@ -91,7 +91,7 @@ def _intact(p: Path, f: dict, *, deep: bool) -> bool:
     if not p.is_file() or p.stat().st_size != f["size"]:
         return False
     try:
-        if _stamp(p).read_text().strip() != f["sha256"]:
+        if _stamp(p).read_text(encoding="utf-8").strip() != f["sha256"]:
             return False
     except OSError:
         return False
@@ -178,7 +178,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
                     f"{mid}: {f['name']} sha256 {h.hexdigest()} does not match the pinned {f['sha256']}; nothing stored",
                     fix="retry; if it persists upstream replaced the file, so the registry pin needs a reviewed update",
                 )
-        dest.with_name(dest.name + ".sha256").write_text(f["sha256"] + "\n")
+        dest.with_name(dest.name + ".sha256").write_text(f["sha256"] + "\n", encoding="utf-8")
     except RushesError:
         raise
     except urllib.error.HTTPError as e:

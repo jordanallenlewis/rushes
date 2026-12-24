@@ -99,6 +99,11 @@ end. This is `cut.on_beat`: `auto` (the default) does it when the track has a cl
    has enough good moments; if not, a notice gives the length it has.
 5. A cut is on the frame nearest to its beat, counted from the beat itself, so rounding never adds up.
 
+When the edit follows an approved storyboard, the storyboard comes first: its moments and their order stay as approved,
+and only the edges of the stretches without words move to a beat, by a quarter of a second per part at most (what
+`storyboard_match` allows). A cut with no beat that near stays where it was approved; a notice says how many, and
+`cuts_on_beat` judges the others.
+
 Every cut is listed in plain words ("cut on the bar, 0:08") in `work/music.json` and `work/decisions.json`. A track with
 no clear beat, or shot limits that hold no whole number of beats, gives a notice and the edit is cut as with `off`. So
 does music made after the cut (`audio.music_generate`). The `cuts_on_beat` gate measures the finished file
@@ -392,6 +397,20 @@ Override single decisions in `edits.json` in the take folder, using sentence ids
 
 ```json
 {"cut": [12, 13], "keep": [4]}
+```
+
+An edit without words (`highlights`, `silence`, `auto-editor`) goes by stretches of the recording instead, in
+milliseconds: `cut_spans` leaves one out, `keep_spans` puts one in. The engine chooses as it would without them, so
+every other piece stays where it is. An edit laid on the beat of its music is then no longer promised to be on it, and a
+notice says so.
+
+With an approved storyboard these two lists come after it and before it in rank: a part without words that a person left
+out, shortened or made longer in Review stays that way, keeps its place in the approved order, and the final check
+(`storyboard_match`) says "changed by you in Review" instead of failing. Take the change back and the approved cut is
+there again. Speech goes by its sentences, so a stretch never adds or removes a spoken word of an approved part.
+
+```json
+{"cut_spans": ["main:5000-8000"], "keep_spans": ["main:21500-23000"]}
 ```
 
 The `auto-editor` engine needs the `cut` extra: `pip install "rushes[cut]"`.

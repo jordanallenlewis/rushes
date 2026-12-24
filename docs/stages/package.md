@@ -22,6 +22,9 @@ The deterministic title, in order:
    export, no date or version number). `take_03` or `Project test` never becomes a title.
 4. `Untitled video`.
 
+A title approved in the storyboard comes before all of these and is used as it is. Only two things win over it, and
+Review then gives the reason: a different `package.title`, and a title longer than `package.title_max`.
+
 Model titles are scored together with it; `Untitled video` is only a candidate when there is nothing else. Keyword research and a richer packaging planner are on the roadmap.
 
 ## Why this tool

@@ -16,7 +16,7 @@ import numpy as np
 from jsonschema import Draft202012Validator
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 
 try:
     import cv2  # type: ignore[import-not-found]
@@ -472,7 +472,7 @@ def _face_zone(u8: np.ndarray) -> tuple[np.ndarray, float] | None:
     from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
 
     height, width = u8.shape[:2]
-    options = vision.FaceLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(model)), num_faces=1)
+    options = vision.FaceLandmarkerOptions(base_options=BaseOptions(**model_option(model)), num_faces=1)
     with vision.FaceLandmarker.create_from_options(options) as landmarker:
         result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(u8)))
     if not result.face_landmarks:

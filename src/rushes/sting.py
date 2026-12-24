@@ -26,6 +26,7 @@ from .contract import RushesError
 from .ffpipe import Pipe
 from .fonts import BOLD
 from .templates.lint import MIN_CONTRAST, surface_contrast
+from .util import put_in_place
 
 SURFACE = "#111419"  # without a card or outline colour
 ARRIVE_S = 0.7  # each element's arrival (power4.out)
@@ -153,5 +154,5 @@ def render(brand: dict, out: Path, *, width: int, height: int, fps: float = 30.0
         raise RushesError(
             "stage_failed", f"sting encode failed: {err[-800:]}", fix="check that ffmpeg is installed (rushes doctor)"
         )
-    tmp.replace(out)
+    put_in_place(tmp, out)
     return {"path": str(out), "frames": n, "seconds": round(n / fps, 6), "width": W, "height": H}

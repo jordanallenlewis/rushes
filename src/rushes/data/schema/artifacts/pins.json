@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.pins/1",
+  "title": "What the approved storyboard asks of one step (work/pins/<step>.json)",
+  "description": "Written once the storyboard is approved and checked against the full words; removed when nothing is approved. A step answers every key in work/followed/<step>.json. Times are seconds of the take, words are indices in words.json.",
+  "type": "object",
+  "required": ["schema", "step", "asks"],
+  "properties": {
+    "schema": { "const": "rushes.pins/1" },
+    "step": { "type": "string" },
+    "asks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "id"],
+        "properties": {
+          "key": { "type": "string", "description": "names what is asked; the step's record answers it" },
+          "id": { "type": "string", "description": "the part of the storyboard, empty for the whole video" }
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -5,6 +5,7 @@ import tomllib
 import pytest
 
 from rushes import profiles as P
+from rushes.render.compose import ass_filter
 from rushes.stages.captions import build_subs
 
 from .conftest import has_ffmpeg
@@ -82,7 +83,7 @@ def test_default_style_keeps_a_dark_edge_over_a_white_frame(tmp_path):
     subs.save(str(ass))
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=1920x1080:r=25:d=2", "-ss", "1.0"]
-        + ["-vf", f"ass={ass}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        + ["-vf", ass_filter(ass, None), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
         capture_output=True,
         check=True,
     ).stdout

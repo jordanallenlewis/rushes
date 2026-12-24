@@ -1,11 +1,15 @@
 <script lang="ts">
   // The inspector: the right-hand pane of a project, 320 px (280 to 420 by dragging its edge, or with the arrow keys on
-  // it). Two tabs: Item is what is selected in the view, Agent is what the agent did and asks.
+  // it). Its tabs: Item is what is selected in the view, Agent is what the
+  // agent did and asks, History is every change of the edit (once there is one, or when it is asked for).
   import type { Snippet } from 'svelte';
   import { INSPECTOR, shell, type InspectorTab } from '../lib/shell.svelte';
 
-  let { label = 'Inspector', fallback = 'agent', item, agent }: { label?: string; fallback?: InspectorTab; item?: Snippet; agent: Snippet } = $props();
-  const tab = $derived(item ? shell.tab(undefined, fallback) : 'agent');
+  let { label = 'Inspector', fallback = 'agent', item, agent, history }: { label?: string; fallback?: InspectorTab; item?: Snippet; agent: Snippet; history?: Snippet } = $props();
+  const tabs = $derived<{ id: InspectorTab; label: string }[]>([
+    ...(item ? [{ id: 'item' as const, label: 'Item' }] : []), { id: 'agent', label: 'Agent' }, ...(history ? [{ id: 'history' as const, label: 'History' }] : []),
+  ]);
+  const tab = $derived.by(() => { const want = shell.tab(undefined, fallback); return tabs.some((x) => x.id === want) ? want : item ? fallback : 'agent'; });
   let drag = $state<{ x: number; w: number } | null>(null);
 
   function down(e: PointerEvent) {
@@ -27,25 +31,27 @@
   function tabKey(e: KeyboardEvent) {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    const tabs = (e.currentTarget as HTMLElement).parentElement;
-    shell.setTab(tab === 'item' ? 'agent' : 'item');
-    requestAnimationFrame(() => tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    const row = (e.currentTarget as HTMLElement).parentElement;
+    const at = tabs.findIndex((x) => x.id === tab) + (e.key === 'ArrowRight' ? 1 : -1);
+    shell.setTab(tabs[(at + tabs.length) % tabs.length].id);
+    requestAnimationFrame(() => row?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   }
 </script>
 
 <aside class="inspector" class:dragging={!!drag} aria-label={label} style:--inspector-w="{shell.inspectorWidth}px">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="edge" role="separator" aria-orientation="vertical" aria-label="Width of the inspector" aria-valuemin={INSPECTOR.min} aria-valuemax={INSPECTOR.max} aria-valuenow={shell.inspectorWidth} tabindex="0" onpointerdown={down} onpointermove={move} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} ondblclick={() => shell.setWidth(INSPECTOR.base)} onkeydown={key}></div>
-  {#if item}
+  {#if tabs.length > 1}
     <div class="tabs">
       <div class="seg" role="tablist" aria-label={label}>
-        <button role="tab" id="insp-tab-item" aria-selected={tab === 'item'} aria-controls="insp-pane" tabindex={tab === 'item' ? 0 : -1} onclick={() => shell.setTab('item')} onkeydown={tabKey}>Item</button>
-        <button role="tab" id="insp-tab-agent" aria-selected={tab === 'agent'} aria-controls="insp-pane" tabindex={tab === 'agent' ? 0 : -1} onclick={() => shell.setTab('agent')} onkeydown={tabKey}>Agent</button>
+        {#each tabs as x (x.id)}
+          <button role="tab" id="insp-tab-{x.id}" aria-selected={tab === x.id} aria-controls="insp-pane" tabindex={tab === x.id ? 0 : -1} onclick={() => shell.setTab(x.id)} onkeydown={tabKey}>{x.label}</button>
+        {/each}
       </div>
     </div>
   {/if}
-  <div class="pane" id="insp-pane" role={item ? 'tabpanel' : undefined} aria-labelledby={item ? `insp-tab-${tab}` : undefined}>
-    {#if tab === 'item' && item}{@render item()}{/if}
+  <div class="pane" id="insp-pane" role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? `insp-tab-${tab}` : undefined}>
+    {#if tab === 'item' && item}{@render item()}{:else if tab === 'history' && history}{@render history()}{/if}
     <div class="conversation" hidden={tab !== 'agent'}>{@render agent()}</div>
   </div>
 </aside>

@@ -67,7 +67,9 @@ def test_no_transcript_yet_is_unchecked_and_refused(ctx_factory, fake, remote):
 
 def test_a_prohibited_span_is_refused(ctx_factory, fake, remote):
     ctx = _take(ctx_factory, ["hello there", "a clean sentence"])
-    ctx.w("scan.json").write_text(json.dumps({"enabled": True, "hits": [], "review": [], "prohibited": [[1.0, 2.0, "redact"]]}))
+    ctx.w("scan.json").write_text(
+        json.dumps({"enabled": True, "hits": [], "review": [], "prohibited": [[1.0, 2.0, "redact"]]}), encoding="utf-8"
+    )
     with disclosure.bound(ctx), pytest.raises(llm.LLMError, match="prohibited"):
         llm.ask_json(llm.Provider(remote), "s", "u", SCHEMA)
     assert _posts(fake) == 0
@@ -184,7 +186,7 @@ def test_feedback_propose_checks_the_take_before_a_remote_model(tmp_path, fake, 
     from .test_feedback import _doc, _synthetic_run
 
     take, run, _ = _synthetic_run(tmp_path)
-    (take / "feedback.json").write_text(json.dumps(_doc(text="tighter")))
+    (take / "feedback.json").write_text(json.dumps(_doc(text="tighter")), encoding="utf-8")
     values = {"llm.provider": "openai-compatible", "llm.base_url": remote["base_url"], "llm.model": "m"}
     base = Profile(name="t", path=tmp_path / "t.toml", values=values)
     ctx = Ctx(take=take, outdir=run, profile=base)
@@ -210,7 +212,7 @@ def test_the_outgoing_text_itself_is_checked(ctx_factory):
 def test_pictures_need_complete_ocr_coverage(ctx_factory):
     ctx = _take(ctx_factory, ["a clean line"])
     ctx.w("scan.json").write_text(
-        json.dumps({"enabled": True, "hits": [], "review": [], "coverage": {"ocr": {"main": "sampled"}}})
+        json.dumps({"enabled": True, "hits": [], "review": [], "coverage": {"ocr": {"main": "sampled"}}}), encoding="utf-8"
     )
     assert "OCR coverage" in disclosure.refusal("hosted model", ctx, text=json.dumps({disclosure.FRAMES_KEY: ["aGk="]}))
     assert disclosure.refusal("hosted model", ctx, text="no pictures") is None
@@ -219,7 +221,7 @@ def test_pictures_need_complete_ocr_coverage(ctx_factory):
 def test_redaction_boxes_in_edits_refuse_before_the_scan_has_run(ctx_factory):
     ctx = _take(ctx_factory, ["a clean line"])
     box = {"rush": "main", "t0": 0.0, "t1": 1.0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}
-    (ctx.take / "edits.json").write_text(json.dumps({"redact": [box]}))
+    (ctx.take / "edits.json").write_text(json.dumps({"redact": [box]}), encoding="utf-8")
     assert "restricted" in disclosure.refusal("hosted model", ctx)
 
 
@@ -305,7 +307,7 @@ def _network_calls() -> set[str]:
                         found.add(f"{mod}:{'.'.join(qual) or '<module>'}")
                         break
 
-        walk(ast.parse(f.read_text()), [])
+        walk(ast.parse(f.read_text(encoding="utf-8")), [])
     return found
 
 

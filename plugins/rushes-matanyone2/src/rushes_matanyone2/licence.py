@@ -96,7 +96,7 @@ def first_run_notice(stream=None) -> bool:  # noqa: ANN001
     print(f"rushes-engine-matanyone2: {TERMS}", file=stream or sys.stderr, flush=True)
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(TERMS + "\n")
+        marker.write_text(TERMS + "\n", encoding="utf-8")
     except OSError:
         pass  # a read-only home: the notice simply shows again next time
     return True

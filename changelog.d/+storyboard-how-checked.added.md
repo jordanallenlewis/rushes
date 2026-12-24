@@ -1,0 +1,1 @@
+Review says how the finished video was compared with your storyboard: what was heard and seen in the video itself, and what was only compared in the plan of the edit. The comparison no longer minds loud music, noise removal, strong colours, a new format or captions over a picture.

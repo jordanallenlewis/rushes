@@ -69,7 +69,7 @@ def _session(folder: str, backend: str):  # noqa: ANN202
     """(ONNX session, labels by class index) for the model folder."""
     from ..hardware import ort_session  # noqa: PLC0415
 
-    labels = json.loads((Path(folder) / "config.json").read_text())["id2label"]
+    labels = json.loads((Path(folder) / "config.json").read_text(encoding="utf-8"))["id2label"]
     return ort_session(Path(folder) / "model.onnx", [backend]), [labels[str(i)] for i in range(len(labels))]
 
 

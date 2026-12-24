@@ -130,11 +130,13 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/storyboard", "storyboard show"),
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
+    ("POST", "/api/takes/{take}/storyboard/approve", "storyboard approve"),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
     ("GET", "/api/takes/{take}/compare", None),
     ("GET", "/media/{take}/source/{name}", None),
     ("GET", "/media/{take}/source/{name}/poster.jpg", None),
+    ("GET", "/media/{take}/@music/{mood}", None),
     ("GET", "/media/{take}/@light/{key}/still.jpg", None),
     ("GET", "/media/{take}/@light/{key}/{path}", None),
     ("GET", "/media/{take}/{profile}/master", None),
@@ -162,6 +164,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "feedback": FEEDBACK_LIVE and "feedback" in sub.choices,
         "thread": "thread" in sub.choices,  # GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40)
         "versions": "version" in sub.choices,  # GET versions, versions/compare, POST versions/{n}/revert (#43)
+        "edits": "edits" in sub.choices,  # GET/POST /api/takes/{take}/edits, GET .../edits/compare: undo anything (#850)
         "outputs": True,  # GET /outputs and /media/.../file/{name}
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)
         # the camera's corner can be pinned from the studio once camoverlay.corner is a reviewed key (SAFE_SET_KEYS)
@@ -194,6 +197,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "readiness": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
+        "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
         # /api/hub and below: shared styles from the internet, once there is a site to ask; whether it is on is in GET /api/hub
         "hub": "search" in list(profile_actions),  # as the help lists it (hub.offered): no stage may import the hub
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take

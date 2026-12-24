@@ -1,16 +1,25 @@
 """One append-only edit history per take.
 
 Call append(take, operation) to record a change, sync(take) to pick up hand edits.
-Use load(take) for the page. None writes edits.json. The first line freezes its migrated entries. Later file
+Use load(take) for the page. None of these writes edits.json. The first line freezes its migrated entries. Later file
 operations describe differences from the last *observed file*, even when the log
-is ahead during a run. A future writer must also record what it materialises.
+is ahead during a run.
+
+settle(take) writes edits.json, the part of the state the stages read, and then the line ``wrote``: the file holds
+everything above it. When a crash fell between the two, the file is compared with both the last observed file and the
+state, and the nearer one is what it was made from. ``rushes.edit_history`` records and settles in one call.
+
+A row sets entries, undoes one or several earlier rows (``undo`` as a list is one step), or gives the state above it a
+name (a named version: a place in the log, never a copy). ``lists`` keeps the order of a section whose order counts.
 
 Invariants:
 - Each complete JSON record survives. Only an incomplete tail may be removed.
 - Operation ids are unique. Undo points backwards, including to another undo.
 - Keys are section/id (singletons use the section alone). Values replace whole
   entries. A drop removes one. Dependencies name entries at the time of replay.
-- Only the log lock is held. Validate the whole transaction before repairing or writing.
+- Validate the whole transaction before repairing or writing.
+- Everything undone leaves the starting document, order included. Test: tests/test_edit_history.py::test_everything_undone_is_the_start
+- A crash at any write ends in the recorded state. Test: tests/test_edit_history.py::test_a_crash_at_any_write_is_finished_later
 """
 
 from __future__ import annotations
@@ -19,12 +28,15 @@ import json
 import math
 import os
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .artifacts import _validator, read_artifact, schema_id
-from .cache import file_lock
+from . import cut_spans
+from .artifacts import _check as _check_artifact
+from .artifacts import _validator, read_artifact, schema_id, write_artifact
+from .cache import EditsLock, file_lock
 from .contract import RushesError
 from .util import now
 
@@ -46,14 +58,21 @@ def _check_value(entry: str, value: object) -> None:
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera"}) and isinstance(row.get("keep", True), bool)
+        valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
+    elif section == "sound":
+        valid = bool(row) and row.keys() <= {"music", "place"} and row.get("place", "up") in ("up", "down")
+        valid &= row.get("music", "none") in ("none", "calm", "warm", "upbeat", "focus")
     elif section == "brief":
         valid = isinstance(value, str)
     elif section == "title":
         valid = isinstance(value, str) and bool(value.strip())
     elif section == "storyboard":
         valid = isinstance(row.get("rev"), str) and bool(row["rev"])
+    elif section == "strategy":
+        valid = isinstance(row.get("choice"), str) and bool(row["choice"]) and row.get("by") in ("person", "rushes")
+        valid &= all(isinstance(e, str) for e in row.get("entries") or [])
     elif section == "files":
         valid = row.get("role") in ("talk", "camera", "screen", "footage", "music", "ignore")
     elif section == "joins":
@@ -62,6 +81,8 @@ def _check_value(entry: str, value: object) -> None:
         valid = isinstance(row.get("say"), str) and _number(row.get("hold")) and row["hold"] > 0
     elif section in ("cut", "keep"):
         valid = type(value) is int and entry == f"{section}/{value}"
+    elif section in cut_spans.FIELDS:
+        valid = isinstance(value, str) and bool(cut_spans.PATTERN.match(value))
     elif section == "keep_trims":
         valid = isinstance(value, str) and value.startswith("trim:")
     elif section == "cold_open":
@@ -103,6 +124,8 @@ def _check_row(row: dict) -> None:
         for entry, value in row["start"].items():
             _check_value(entry, value)
         return
+    if "wrote" in row:
+        return
     try:
         datetime.fromisoformat(row["at"].replace("Z", "+00:00"))
     except ValueError as exc:
@@ -117,13 +140,24 @@ def _check_row(row: dict) -> None:
             _check_value(entry, change["to"])
 
 
-def _apply(entries: dict, changes: list[dict]) -> None:
-    for change in changes:
+def undoes(row: dict) -> list[str]:
+    """The operations a row undoes (none for a change or a name)."""
+    undo = row.get("undo", [])
+    return [undo] if isinstance(undo, str) else undo
+
+
+def _apply(entries: dict, row: dict) -> None:
+    for change in row.get("set", []):
         key = change["entry"]
         if "drop" in change:
             entries.pop(key, None)
         else:
             entries[key] = change["to"]
+    for section, keys in row.get("lists", {}).items():
+        place = {key: n for n, key in enumerate(keys)}
+        mine = [key for key in entries if key.partition("/")[0] == section]
+        for key in sorted(mine, key=lambda k: place.get(k, len(place))):
+            entries[key] = entries.pop(key)
 
 
 def add_up(start: dict, operations: list[dict]) -> dict:
@@ -137,29 +171,29 @@ def add_up(start: dict, operations: list[dict]) -> dict:
     seen = set()
     for row in operations:
         _check(row)
-        if "start" in row or row["op"] in seen:
+        if "op" not in row or row["op"] in seen:
             raise _error("Expected a new edit with a unique id.")
-        if "undo" in row and row["undo"] not in seen:
+        if not seen.issuperset(undoes(row)):
             raise _error("Undo must name an earlier edit.")
         seen.add(row["op"])
 
     undone = set()
     for row in reversed(operations):
-        if "undo" in row and row["op"] not in undone:
-            undone.add(row["undo"])
+        if row["op"] not in undone:
+            undone.update(undoes(row))
 
     entries = start.copy()
     waiting = {}
     winners = {}
     for i, row in enumerate(operations):
         op = row["op"]
-        if op in undone or "undo" in row:
+        if op in undone or "set" not in row:
             continue
         missing = [key for key in row.get("needs", []) if key not in entries]
         if missing:
             waiting[op] = missing
             continue
-        _apply(entries, row["set"])
+        _apply(entries, row)
         for change in row["set"]:
             winners[change["entry"]] = i
 
@@ -185,10 +219,12 @@ def add_up(start: dict, operations: list[dict]) -> dict:
 _PLAIN = {
     "beats": "a part of the video", "order": "the place of a part", "title": "the title", "brief": "what the video is for",
     "storyboard": "the storyboard you see", "thumbnail": "the thumbnail", "captions": "a caption", "cut": "a cut",
-    "keep": "a sentence that stays", "keep_trims": "a word that stays", "chapters": "a chapter", "joins": "how two parts join",
+    "keep": "a sentence that stays", "keep_trims": "a word that stays", "cut_spans": "a part left out", "keep_spans": "a part put in",
+    "chapters": "a chapter", "joins": "how two parts join",
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
+    "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
 }  # fmt: skip
 
 
@@ -197,7 +233,7 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
     section, _, rest = entry.partition("/")
     name = (names or {}).get(rest.partition("/")[0])
     if name and section in ("beats", "order"):
-        what = {"start": "the start of ", "end": "the end of "}.get(rest.rpartition("/")[2], "")
+        what = {"start": "the start of ", "end": "the end of ", "camera": "the camera in "}.get(rest.rpartition("/")[2], "")
         return f"{'the place of ' if section == 'order' else what}\u201c{name}\u201d"
     return _PLAIN.get(section, "something else")
 
@@ -268,6 +304,58 @@ def _file_changes(observed: dict, current: dict) -> list[dict]:
     return changes
 
 
+_SETS = ("cut", "keep", "keep_trims", *cut_spans.FIELDS)  # their order means nothing: always written sorted
+
+
+def file_part(entries: dict) -> dict:
+    """The entries edits.json holds; the storyboard's own stay in the log."""
+    known = _validator("edits").schema["properties"]
+    return {k: v for k, v in entries.items() if k.partition("/")[0] in known}
+
+
+def emptied(operations: list[dict], state: dict) -> set[str]:
+    """The lists that lost an entry to a change in force: written as an empty list when nothing is left, which says
+    that somebody took everything out."""
+    off = {*state["undone"], *state["waiting"]}
+    gone = {c["entry"] for r in operations if r["op"] not in off for c in r.get("set", []) if "drop" in c}
+    return {k.partition("/")[0] for k in gone if "/" in k and not k.startswith("profile/")}
+
+
+def document(entries: dict, empty: set[str] | frozenset[str] = frozenset()) -> dict:
+    """The edits.json these entries make: the inverse of reading one. ``empty``: lists to write even without entries."""
+    doc: dict = {k: [] for k in empty}
+    for key, value in file_part(entries).items():
+        section, slash, rest = key.partition("/")
+        if section == "profile":
+            doc.setdefault(section, {})[rest] = value
+        elif slash:
+            doc.setdefault(section, []).append(value)
+        else:
+            doc[section] = value
+    doc |= {k: sorted(doc[k]) for k in _SETS if k in doc}
+    order = _validator("edits").schema["properties"]
+    return {"schema": schema_id("edits"), **{k: doc[k] for k in order if k in doc}}
+
+
+def _listed(entries: dict) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for key in entries:
+        section, slash, _ = key.partition("/")
+        if slash and section != "profile" and section not in _SETS:
+            out.setdefault(section, []).append(key)
+    return out
+
+
+def difference(before: dict, after: dict) -> dict:
+    """What turns the file entries ``before`` into ``after``, as the ``set`` and ``lists`` of a row; {} for nothing."""
+    changes = _file_changes(before, after)
+    got = dict(before)
+    _apply(got, {"set": changes})
+    have = _listed(got)
+    lists = {section: keys for section, keys in _listed(after).items() if have.get(section) != keys}
+    return ({"set": changes} | ({"lists": lists} if lists else {})) if changes or lists else {}
+
+
 def _open_log(path: str, flags: int) -> int:
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
 
@@ -308,7 +396,12 @@ def _read(raw: bytes) -> tuple[list[dict], int, bytes]:
 
 
 def _update(
-    take: Path, operations: tuple[dict, ...] = (), check: Callable[[dict, dict], None] | None = None, *, read_only: bool = False
+    take: Path,
+    operations: tuple[dict, ...] = (),
+    check: Callable[[dict, dict], None] | None = None,
+    *,
+    read_only: bool = False,
+    write: bool = False,
 ) -> tuple[dict, dict]:
     path = take / LOG
     lock = take / ".edit-log.lock"
@@ -330,35 +423,74 @@ def _update(
         if "start" not in rows[0]:
             raise _error("The edit log has no starting entries.")
         start = rows[0]["start"]
-        observed = start.copy()
-        for row in rows[1:]:
-            if isinstance(row, dict) and row.get("by") == "file":
-                _check(row)
-                _apply(observed, row.get("set", []))
-        changes = _file_changes(observed, current)
-        if changes:
-            rows.append(
-                {"schema": SCHEMA, "op": uuid4().hex, "by": "file", "at": now(), "say": "Changed edits.json", "set": changes}
-            )
+        rows += _hand_edit(start, rows[1:], current, ordered=bool(operations))
         rows += operations
-        history = {"start": start, "operations": rows[1:]}
+        history = {"start": start, "operations": [r for r in rows[1:] if not (isinstance(r, dict) and "wrote" in r)]}
+        for row in rows[1:]:
+            _check(row)
         state = add_up(**history)
         if read_only:
             return state, history
         if check is not None:
             check(state, history)  # it refuses by raising: nothing is written then
-        try:
-            payload = separator + b"".join((json.dumps(row, allow_nan=False) + "\n").encode() for row in rows[count:])
-        except (ValueError, TypeError) as exc:
-            raise _error("The edit contains a value that cannot be saved.") from exc
-        if payload or end != len(raw):
-            with open(path, "ab", opener=_open_log) as stream:
-                if end != len(raw):
-                    stream.truncate(end)
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
+        doc = document(state["entries"], emptied(history["operations"], state))
+        behind = write and bool(difference(current, _entries(doc)))
+        if behind:
+            _check_artifact("edits", doc, "edits.json")  # an edit the file cannot hold is not recorded either
+        _append(path, rows[count:], raw, end, separator)
+        if behind:
+            write_artifact(edits, "edits", doc)
+            raw = path.read_bytes()
+            _append(path, [{"schema": SCHEMA, "wrote": True}], raw, len(raw), b"")
         return state, history
+
+
+def _hand_edit(start: dict, rows: list, current: dict, *, ordered: bool) -> list[dict]:
+    """The rows that explain edits.json as it is now: none when it is the file seen last. The order alone counts only
+    when something is about to be recorded (``ordered``): logs of earlier versions never kept it."""
+    observed = file_part(start)
+    done: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            break  # refused below, with the reason
+        if "wrote" in row:
+            observed = _entries(document(add_up(start, done)["entries"]))
+            continue
+        done.append(row)
+        if row.get("by") == "file":
+            _check(row)
+            _apply(observed, row)
+    changes = difference(observed, current)
+    if not changes or not (changes["set"] or ordered):
+        return []
+    if changes["set"]:
+        state = file_part(add_up(start, done)["entries"])
+        since = difference(state, current)
+        if _entries(document(state)) == observed:
+            return [_hand_row(since)]  # nothing was waiting: said in the names the log itself uses
+        if len(since.get("set", [])) < len(changes["set"]):
+            # settled, and stopped before it could say so
+            told = {"schema": SCHEMA, "wrote": True}
+            return [told, _hand_row(since)] if since.get("set") else [told]
+    return [_hand_row(changes)]
+
+
+def _hand_row(changes: dict) -> dict:
+    return {"schema": SCHEMA, "op": uuid4().hex, "by": "file", "at": now(), "say": "Changed edits.json", **changes}
+
+
+def _append(path: Path, rows: list[dict], raw: bytes, end: int, separator: bytes) -> None:
+    try:
+        payload = separator + b"".join((json.dumps(row, allow_nan=False) + "\n").encode() for row in rows)
+    except (ValueError, TypeError) as exc:
+        raise _error("The edit contains a value that cannot be saved.") from exc
+    if payload or end != len(raw):
+        with open(path, "ab", opener=_open_log) as stream:
+            if end != len(raw):
+                stream.truncate(end)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
 
 
 def snapshot(take: Path) -> dict:
@@ -384,9 +516,57 @@ def append(take: Path, operation: dict) -> dict:
 def record(take: Path, operations: list[dict], check: Callable[[dict, dict], None] | None = None) -> tuple[dict, dict]:
     """Sync and append operations, all or none: (state, history). ``check(state, history)`` sees the result before
     anything is written and refuses it by raising."""
+    _refuse_foreign(operations)
+    return _update(take, tuple(operations), check)
+
+
+def _refuse_foreign(operations: list[dict]) -> None:
     for operation in operations:
         if not isinstance(operation, dict):
             raise _error("Expected an edit.")
-        if operation.get("by") == "file":
+        if operation.get("by") == "file" or "op" not in operation:
             raise _error("Only changes read from edits.json can be recorded as file edits.")
-    return _update(take, tuple(operations), check)
+
+
+def write(
+    take: Path, operations: list[dict], check: Callable[[dict, dict], None] | None = None, *, held: bool = False
+) -> tuple[dict, dict, bool]:
+    """``record``, and edits.json follows: (state, history, whether the file holds the state). While a run reads the
+    file the edit is recorded all the same and the file follows with the next call, run or end of a run.
+    ``held``: the caller holds the take's ``EditsLock``."""
+    _refuse_foreign(operations)
+    lock = nullcontext() if held else EditsLock(take, shared=False)
+    try:
+        lock.__enter__()
+    except RushesError as exc:
+        if exc.kind != "locked":
+            raise
+        return *_update(take, tuple(operations), check), False
+    try:
+        return *_update(take, tuple(operations), check, write=True), True
+    finally:
+        lock.__exit__(None, None, None)
+
+
+_SETTLED: dict[str, tuple] = {}  # take -> (log, file) as they were when nothing was left to write
+
+
+def settle(take: Path) -> bool:
+    """Bring edits.json up to the log when an edit waits for it: whether it holds the state now. Cheap when nothing
+    changed since the last call; a take without a log is left alone."""
+    take = Path(take)
+
+    def stamp() -> tuple:
+        found = [p.stat() if p.is_file() else None for p in (take / LOG, take / "edits.json")]
+        return tuple((s.st_mtime_ns, s.st_size) if s else None for s in found)
+
+    if (before := stamp())[0] is None or _SETTLED.get(str(take)) == before:
+        return True
+    state, _ = _update(take, read_only=True)
+    edits = take / "edits.json"
+    current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+    if difference(current, _entries(document(state["entries"]))).get("set"):
+        return write(take, [])[2]
+    if stamp() == before:
+        _SETTLED[str(take)] = before
+    return True

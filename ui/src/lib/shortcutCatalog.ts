@@ -12,6 +12,9 @@ export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', where: 'project' },
   { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', where: 'project' },
   { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', where: 'project' },
+  { id: 'panel.history', title: 'Show or hide the history of the edit', group: 'Project', keys: 'H', where: 'project' },
+  { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', where: 'project' },
+  { id: 'edits.redo', title: 'Redo', group: 'Project', keys: 'Mod+Shift+Z / Mod+Y', where: 'project' },
   { id: 'run.pause', title: 'Pause or resume this run', group: 'Run', keys: 'P', where: 'project' },
   { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', where: 'project' },
 
@@ -49,7 +52,7 @@ export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', where: 'review' },
   { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', where: 'review' },
   { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', where: 'review' },
-  { id: 'review.undo', title: 'Undo a decision edit', group: 'Review', keys: 'Mod+Z / U', where: 'review' },
+  { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', where: 'review' },
   { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', where: 'review' },
   { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', where: 'review' },
   { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', where: 'review' },

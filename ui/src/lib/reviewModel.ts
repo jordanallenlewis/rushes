@@ -15,6 +15,8 @@ export interface Decision {
   label: string;
   text: string;
   reason?: string;
+  /** A piece or a removed stretch without words: its place in the recording (seconds), for its picture. */
+  shot?: { t0: number; t1: number };
   stale: boolean;
   /** Whether feedback can approve / reject it (rushes.feedback/1 ids; a word trim is shown, not voted on). */
   votable: boolean;
@@ -27,21 +29,23 @@ export const KIND_COLOR: Record<DecisionKind, string> = {
 
 const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7 };
 
-function trim(s: string, n = 140): string {
-  const t = s.replace(/\s+/g, ' ').trim();
+function trim(s: string | undefined, n = 140): string {
+  const t = (s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
+
+const silent = (e: { src0: number; src1: number }, words?: unknown[]) => (words?.length ? {} : { shot: { t0: e.src0, t1: e.src1 } });
 
 export function decisions(pack: ReviewPack): Decision[] {
   const out: Decision[] = [];
   const cuts = [...pack.cuts].sort((a, b) => a.out0 - b.out0);
   for (const c of cuts)
-    out.push({ id: c.id, rev: c.rev, kind: 'cut', t0: c.out0, t1: c.out1, label: `Piece ${c.n}`, text: trim(c.text), stale: c.stale, votable: true });
+    out.push({ id: c.id, rev: c.rev, kind: 'cut', t0: c.out0, t1: c.out1, label: `Piece ${c.n}`, text: trim(c.text) || trim(c.reason) || 'A piece without words', ...silent(c, c.sids), stale: c.stale, votable: true });
   for (const r of pack.removed) {
     // Where it was cut out: the output start of the first kept piece after it (the end of the video otherwise).
     const after = cuts.find((c) => c.src0 >= r.src1 - 1e-6);
     const t = after ? after.out0 : pack.runtime;
-    out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: `${trim(r.text)}${r.reasons.length ? ` · ${plainReasons(r.reasons)}` : ''}`, stale: r.stale, votable: true });
+    out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: [trim(r.text) || 'A part without words', r.reasons.length ? plainReasons(r.reasons) : ''].filter(Boolean).join(' · '), ...silent(r, r.text ? [1] : []), stale: r.stale, votable: true });
   }
   // Trims are in take time: placed where that source time plays in the output (a cut trim, at its junction).
   const outAt = (src: number): number => {

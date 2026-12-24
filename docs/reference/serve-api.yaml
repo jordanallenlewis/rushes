@@ -58,7 +58,7 @@
 # 20. The storyboard (#849): GET /api/takes/{take}/storyboard answers the proposal, the edit log and what the page needs
 #     to play it; the page adds the two up itself (ui/src/lib/storyboard.ts, the same sum as rushes.storyboard.edits)
 #     and draws the video from /media/{take}/@light/... No edit starts a process or renders anything. The edits belong
-#     to the take and go to <take>/edit-log.ndjson; a run neither blocks them nor follows them yet.
+#     to the take and go to <take>/edit-log.ndjson; a run does not block them. POST .../approve freezes what the page shows; a run follows that.
 # 19. Source media, so the UI can show a take before any run: GET (and HEAD) /media/{take}/source/{name} streams a
 #     video or audio file directly in the take folder (Range like the master; a regular file opened without following
 #     a link; never anything under _rushes; Content-Type by extension; Cache-Control private, no-store).
@@ -786,7 +786,7 @@ paths:
   /api/profiles:
     get:
       tags: [cli]
-      summary: "rushes profile list: [{name, description}] (the profiles a run of this server can use, without base; no paths)"
+      summary: "rushes profile list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the profiles a run of this server can use, without base; no paths)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -827,14 +827,14 @@ paths:
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
-      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, own (the rows can be written: your own profile, not a built-in)}; writes nothing"
+      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in)}; writes nothing"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
     post:
       tags: [cli]
-      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,...]: reject rows (not offered again for the same evidence) or write the accepted ones into your own profile (a built-in is refused)"
+      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,... [--as NAME]] [--ask-again WHAT,...]: reject rows (not offered again for the same evidence), write the accepted ones into your own profile (a built-in is refused, name writes a new one built on it), or ask a settled question again; undo: the profile version to restore"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -845,6 +845,8 @@ paths:
               properties:
                 accept: {type: array, items: {type: string}}
                 reject: {type: array, items: {type: string}}
+                ask_again: {type: array, items: {type: string, enum: [look, sound]}}
+                name: {type: string}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1480,6 +1482,7 @@ paths:
                 set: {type: array, items: {type: string, description: "KEY=VALUE; KEY from rushes.setkeys.SAFE_SET_KEYS only"}}
                 no_signoff: {type: boolean}
                 signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
+                storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
       responses:
         "202": {$ref: "#/components/responses/RunStarted"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1605,7 +1608,11 @@ paths:
             schema:
               oneOf:
                 - type: object
-                  properties: {force: {type: boolean}, dry_run: {type: boolean}, profile: {type: string}}
+                  properties:
+                    force: {type: boolean}
+                    dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
+                    feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
+                    profile: {type: string}
                   additionalProperties: false
                 - type: object
                   description: Apply or undo one decision from the current co-pilot report without applying the pending feedback file.
@@ -1641,7 +1648,7 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log}"
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy}"
       description: |
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
@@ -1651,7 +1658,15 @@ paths:
         /media/{take}/@light/{key}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
-        pictures}], improved, problems, error}.
+        pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|profile,
+        changes: [{id, n, title, what: changed|added|removed|unsupported, why?}]}; unsupported: the full words of the
+        recording do not say what the part says, with why. seen is the version shown, for POST .../approve.
+        strategy: {decisions, ask: {hands-off, guided, hands-on: [decision id]}, rest, again, unfit}: what is decided for
+        the whole video (src/rushes/storyboard/strategy.py). A decision is {id, about, ask, depends, state:
+        open|decided|handed|known, by, chosen, why, options: [{id, label, why, recommended, set, touches, seconds, keeps,
+        loses, show, hear}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
+        send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
+        the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1667,8 +1682,9 @@ paths:
       summary: "Append edits to the take's edit log, all or none: {operations: [every operation the page did not know], total}"
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
-        beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters) and
-        storyboard/<profile> {rev}. An operation has set, or undo naming an earlier operation; redo is an undo of the
+        beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
+        beats/<id>/camera {camera: push-in|still}, brief (text), strategy/<decision> {choice, by: person|rushes} and
+        storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
         unchanged. Body at most 64 KiB (413).
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
@@ -1720,6 +1736,25 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/approve:
+    post:
+      tags: [serve]
+      summary: "The person approves the storyboard the page shows: {approved, at, parts}; withdraw: true takes it back"
+      description: |
+        seen is approval.seen of GET .../storyboard; when the storyboard changed since, nothing is approved (400). The
+        approved parts are frozen in <run>/storyboard.json and the next run follows them. No tool of an agent does this.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {profile: {type: string}, seen: {type: string, pattern: "^[0-9a-f]{8}$"}, withdraw: {const: true}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
@@ -1836,6 +1871,49 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/edits:
+    get:
+      tags: [serve]
+      summary: "The edit history (capability edits): {changes: [{op, say, by, at, state (on, undone, waiting), why, sections}] oldest first, versions: [{op, name, at, by, after}], undo, redo (what the next step acts on), total, written (false: a run still reads edits.json, it follows by itself), waiting (what the next run makes: {stages, pieces, seconds, kept, say, approve (true: a storyboard change that waits for approval)}, or null)}"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "One step in the history, also while a run is working; it starts no run. {changed, say, ops, ask: [{op, say, why}], written, effect, edits (the new list)}. With `ask` nothing was changed: send the same step again with those ids in `agreed`"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {enum: [undo, redo, back, name, forget]}
+                op: {type: string, description: "the change or named version; without it undo and redo take the last one, back also takes `start`"}
+                name: {type: string, minLength: 1, maxLength: 80, description: "for `name`: what this state is called"}
+                agreed: {type: array, items: {type: string}, description: "later changes that may be undone with it"}
+                dry: {type: boolean, description: "only say what would happen"}
+                profile: {type: string}
+              additionalProperties: false
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/edits/compare:
+    get:
+      tags: [serve]
+      summary: "What is different between two places in the history: {differences: [{entry, say, was, now}]}"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: a, in: query, required: true, schema: {type: string}, description: "a named version, a change, or `start`"}
+        - {name: b, in: query, schema: {type: string}, description: "the same; without it the edits as they are now"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/keep:
     get:
       tags: [cli]
@@ -1985,6 +2063,19 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {description: 'not there, or the message "no video stream" for an audio-only file', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "503": {$ref: "#/components/responses/Error"}
+  /media/{take}/@music/{mood}:
+    get:
+      tags: [media]
+      summary: The track the full edit would play for a mood, to hear before the music is decided; HEAD too, with Range
+      description: "profile: what the profile asks for. The file is found by the audio step's own rule from the profile's
+        library and the starter pack; the address never names a path."
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: mood, in: path, required: true, schema: {type: string, enum: [profile, calm, warm, upbeat, focus]}}
+        - {$ref: "#/components/parameters/profile"}
+      responses:
+        "200": {description: audio, content: {audio/flac: {}}}
+        "404": {$ref: "#/components/responses/Error"}
   /media/{take}/@light/{key}/still.jpg:
     get:
       tags: [media]
@@ -2224,6 +2315,7 @@ components:
         force: {type: boolean}
         no_signoff: {type: boolean}
         signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
+        storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
     Status:
       type: object
       required: [schema, take, profile, stages]

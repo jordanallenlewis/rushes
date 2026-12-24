@@ -55,7 +55,7 @@ def test_builder_pins_its_named_built_in_base(tmp_path, monkeypatch):
 
     local = tmp_path / "profiles"
     local.mkdir()
-    (local / "talking-head.toml").write_text('[cut]\nmax_pause = "broken"\n')
+    (local / "talking-head.toml").write_text('[cut]\nmax_pause = "broken"\n', encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert tomllib.loads(build_profile(answers()))["extends"] == "builtin:talking-head"
 
@@ -65,7 +65,7 @@ def test_saved_builder_profile_inherits_builtin_when_cwd_shadows_it(tmp_path, mo
 
     local = tmp_path / "profiles"
     local.mkdir()
-    (local / "talking-head.toml").write_text("[cut]\nmax_pause = 9.0\n")
+    (local / "talking-head.toml").write_text("[cut]\nmax_pause = 9.0\n", encoding="utf-8")
     saved = save_profile(answers(), directory=tmp_path / "saved")
     monkeypatch.chdir(tmp_path)
 
@@ -171,7 +171,8 @@ def test_reference_video_proposes_probe_facts_and_face_corner(tmp_path, monkeypa
                     }
                 }
             }
-        )
+        ),
+        encoding="utf-8",
     )
     got = suggest_from_reference(video, analysis)
     assert got["audio_track"]["value"] == "Mic raw (edit)"
@@ -186,7 +187,7 @@ def test_cli_profile_new_answers_and_suggest_json(tmp_path, capsys, monkeypatch)
     from rushes.cli import main
 
     answer_file = tmp_path / "answers.json"
-    answer_file.write_text(json.dumps(answers()))
+    answer_file.write_text(json.dumps(answers()), encoding="utf-8")
     dest = tmp_path / "profiles"
     assert main(["profile", "new", "--ask", "--answers", str(answer_file), "--dir", str(dest)]) == 0
     made = dest / "my-channel.toml"
@@ -211,7 +212,7 @@ def test_existing_profile_new_is_unchanged(tmp_path):
     from rushes.cli import main
 
     assert main(["profile", "new", "mine", "--extends", "screen-tutorial", "--dir", str(tmp_path)]) == 0
-    assert (tmp_path / "mine.toml").read_text().startswith("# mine: your profile.")
+    assert (tmp_path / "mine.toml").read_text(encoding="utf-8").startswith("# mine: your profile.")
 
 
 def test_camoverlay_corner_is_a_profile_key_and_safe_override():
@@ -227,16 +228,16 @@ def test_save_profile_symlink_destination_never_touches_its_target(tmp_path):
     profiles_dir = tmp_path / "profiles"
     profiles_dir.mkdir()
     victim = tmp_path / "victim.toml"
-    victim.write_text("keep me")
+    victim.write_text("keep me", encoding="utf-8")
     destination = profiles_dir / "my-channel.toml"
     destination.symlink_to(victim)
 
     with pytest.raises(ProfileExistsError):
         save_profile(answers(), directory=profiles_dir)
-    assert victim.read_text() == "keep me"
+    assert victim.read_text(encoding="utf-8") == "keep me"
 
     save_profile(answers(description="replacement"), overwrite=True, directory=profiles_dir)
-    assert victim.read_text() == "keep me"
+    assert victim.read_text(encoding="utf-8") == "keep me"
     assert destination.is_file() and not destination.is_symlink()
 
 
@@ -262,7 +263,7 @@ def test_save_profile_windows_branch_uses_path_operations(tmp_path, monkeypatch)
 
     def windows_rename(src, dst, **kwargs):
         rename_calls.append((src, dst))
-        assert src.read_text().endswith("\n")
+        assert src.read_text(encoding="utf-8").endswith("\n")
         assert not dst.exists()
         return real_rename(src, dst, **kwargs)
 
@@ -274,7 +275,7 @@ def test_save_profile_windows_branch_uses_path_operations(tmp_path, monkeypatch)
     monkeypatch.setattr(os, "link", real_link)
 
     builder.save_profile(answers(description="replacement"), overwrite=True, directory=profiles_dir)
-    assert 'description = "replacement"' in saved.read_text()
+    assert 'description = "replacement"' in saved.read_text(encoding="utf-8")
     assert sorted(path.suffix for path in profiles_dir.iterdir() if path.name != ".history") == [".toml", ".toml"]
     assert [p.suffix for p in (profiles_dir / ".history" / saved.stem).iterdir() if p.suffix == ".toml"] == [".toml"]
 
@@ -291,7 +292,7 @@ def test_save_profile_path_fallback_uses_rename_noreplace(tmp_path, monkeypatch)
 
     def rename_noreplace(src, dst, **kwargs):
         calls.append((src, dst, kwargs))
-        assert src.read_text().endswith("\n")
+        assert src.read_text(encoding="utf-8").endswith("\n")
         assert not dst.exists()
         real_rename(src, dst)
         return True
@@ -322,6 +323,7 @@ def test_save_profile_failed_locked_rename_leaves_no_destination(tmp_path, monke
     assert list(profiles_dir.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot work relative to an open folder")
 def test_save_profile_uses_open_directory_when_path_is_swapped(tmp_path, monkeypatch):
     from rushes.profile_builder import save_profile
 
@@ -349,13 +351,13 @@ def test_overwrite_replaces_hard_link_without_changing_other_name(tmp_path):
     profiles_dir = tmp_path / "profiles"
     profiles_dir.mkdir()
     outside = tmp_path / "outside.toml"
-    outside.write_text("keep me")
+    outside.write_text("keep me", encoding="utf-8")
     os.link(outside, profiles_dir / "my-channel.toml")
 
     save_profile(answers(description="new profile"), overwrite=True, directory=profiles_dir)
 
-    assert outside.read_text() == "keep me"
-    assert 'description = "new profile"' in (profiles_dir / "my-channel.toml").read_text()
+    assert outside.read_text(encoding="utf-8") == "keep me"
+    assert 'description = "new profile"' in (profiles_dir / "my-channel.toml").read_text(encoding="utf-8")
     assert (profiles_dir / "my-channel.toml").stat().st_ino != outside.stat().st_ino
 
 
@@ -371,8 +373,12 @@ def test_concurrent_overwrites_publish_only_complete_drafts(tmp_path, monkeypatc
     barrier = threading.Barrier(2)
     real_replace = os.replace
 
+    met = threading.local()
+
     def together(src, dst, **kwargs):
-        barrier.wait(timeout=5)
+        if not hasattr(met, "once"):  # Windows may refuse the first try of one of them, which then tries again
+            met.once = True
+            barrier.wait(timeout=5)
         return real_replace(src, dst, **kwargs)
 
     monkeypatch.setattr(os, "replace", together)
@@ -391,7 +397,7 @@ def test_concurrent_overwrites_publish_only_complete_drafts(tmp_path, monkeypatc
         thread.join(timeout=10)
 
     assert not errors
-    assert (profiles_dir / "my-channel.toml").read_text() in expected
+    assert (profiles_dir / "my-channel.toml").read_text(encoding="utf-8") in expected
     assert sorted(path.name for path in profiles_dir.iterdir() if path.name != ".history") == ["my-channel.toml"]
     assert len(list((profiles_dir / ".history" / "my-channel").glob("*.toml"))) == 2  # both replaced files kept
 

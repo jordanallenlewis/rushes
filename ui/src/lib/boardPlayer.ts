@@ -393,7 +393,9 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   function mix(t: number): void {
     const m = board?.music;
     if (!m || !music || !ctx) return;
-    const want = (m.from ?? 0) + t;
+    const long = music.el.duration;
+    const at = (m.from ?? 0) + t;
+    const want = Number.isFinite(long) && long > 0 ? at % long : at; // a track shorter than the video starts again
     if (!rolling()) {
       if (!music.el.paused) music.el.pause();
       return;
@@ -422,6 +424,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     if (!url || !ctx) return;
     const el = new Audio(url);
     el.preload = 'auto';
+    el.loop = true;
     const node = ctx.createMediaElementSource(el);
     const gain = ctx.createGain();
     gain.gain.value = 0;

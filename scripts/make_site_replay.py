@@ -27,7 +27,7 @@ def main() -> int:
     ap.add_argument("--profile", default="talking-head")
     ap.add_argument("--off", default="matte,skin,bokeh,broll,cards,camoverlay", help="stages the profile leaves off (they finish instantly)")
     a = ap.parse_args()
-    ev = [json.loads(l) for l in open(a.events) if l.strip()]
+    ev = [json.loads(l) for l in open(a.events, encoding="utf-8") if l.strip()]
     t0 = ev[0]["t"]
     rel = lambda e: round(e["t"] - t0, 2)
     st: dict = {}
@@ -40,9 +40,9 @@ def main() -> int:
     stages = [{"name": s, "phase": PHASE_OF.get(s, "Deliver"), "start": d.get("start", 0), "end": d.get("end", 0),
                "off": s in a.off.split(",")} for s, d in st.items()]
     run = Path(a.run); work = run / "work"
-    ed = json.load(open(work / "edl.json")); sents = {s["id"]: s for s in json.load(open(work / "sentences.json"))["sentences"]}
-    flags = json.load(open(work / "flags.json"))["flags"]
-    trims = json.load(open(work / "trims.json"))
+    ed = json.load(open(work / "edl.json", encoding="utf-8")); sents = {s["id"]: s for s in json.load(open(work / "sentences.json", encoding="utf-8"))["sentences"]}
+    flags = json.load(open(work / "flags.json", encoding="utf-8"))["flags"]
+    trims = json.load(open(work / "trims.json", encoding="utf-8"))
     dec = []
     why = {"retake": "A later take of the same line is kept", "editor": "Talk aimed at the editor", "false_start": "False start"}
     for sid in ed["cut_sentences"]:
@@ -55,9 +55,9 @@ def main() -> int:
         if e["type"] == "decided" and e.get("message") in ("music under the main section", "music for the body", "room ambience"):
             ch = e["chosen"]
             dec.append({"group": "Sound", "title": (f"Music bed: {ch}" if "music" in e["message"] else f"Ambience: {ch}"), "why": e.get("reason", "")})
-    au = json.load(open(work / "audio.json"))["out"]
+    au = json.load(open(work / "audio.json", encoding="utf-8"))["out"]
     dec.append({"group": "Sound", "title": f"Loudness {au['I']} LUFS, true peak {au['TP']} dBTP", "why": "Levelled to the platform target"})
-    cap = json.load(open(work / "captions.json"))
+    cap = json.load(open(work / "captions.json", encoding="utf-8"))
     dec.append({"group": "Captions", "title": f"{cap['chunks']} caption cues burned in, plus SRT and VTT", "why": "Readable chunks from the same word times as the cuts"})
     for e in ev:
         if e["type"] == "decided" and e.get("message") == "video title":
@@ -67,7 +67,7 @@ def main() -> int:
            "source_s": round(ed["source_duration"], 1), "result_s": round(ed["runtime"], 1),
            "stages": stages, "phases": list(PHASES), "decisions": dec,
            "gates": {"total": len(gates), "passed": sum(1 for g in gates if g["ok"])}}
-    Path(a.out).write_text(json.dumps(out, indent=1))
+    Path(a.out).write_text(json.dumps(out, indent=1), encoding="utf-8")
     print("wrote", a.out, len(stages), "stages", len(dec), "decisions")
     return 0
 

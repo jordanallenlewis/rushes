@@ -19,8 +19,8 @@ from ..media import Colour, fps_rational
 from ..pipeline import Ctx, StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE, Piece
-from ..util import filter_script_flag, log
-from . import ff
+from ..util import filter_script_flag, log, put_in_place
+from . import ff, sound_peaks
 from .camera import Seg, move_filter
 from .compose import apply_dissolves, ass_filter, run_chain
 
@@ -189,7 +189,7 @@ def encode(
     for ch in choices:
         accel, enc, pre, vf_tail, cargs = ch.accel, ch.encoder, list(ch.pre), list(ch.vf_tail), list(ch.cargs)
         gtxt = graph if not vf_tail else graph.replace("format=yuv420p[v]", "format=yuv420p," + ",".join(vf_tail) + "[v]")
-        gf.write_text(gtxt)
+        gf.write_text(gtxt, encoding="utf-8")
         cmd = ["ffmpeg", "-v", "error", "-y", *pre]
         for i in inputs:
             cmd += i
@@ -201,13 +201,15 @@ def encode(
         ]
 
         def build(bitrate: str, cmd: list[str] = cmd) -> list[str]:
-            aud = ["-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2"]
+            aud = [*ff.AAC, "-b:a", bitrate, "-ar", "48000", "-ac", "2"]
             return [*cmd, *aud, "-t", f"{frames / float(r):.6f}", "-movflags", "+faststart", str(tmp)]
 
         log(f"render: encoding with {enc} ({accel})")
-        res = ff.delivery_encode(build, audio_bitrate or ctx.p("render.audio_bitrate", "384k"), f"encoding with {enc}")
+        bitrate = audio_bitrate or ctx.p("render.audio_bitrate", "384k")
+        res = ff.delivery_encode(build, bitrate, f"encoding with {enc}")
         if res.returncode == 0:
-            tmp.replace(dst)
+            sound_peaks.hold(tmp, audio, frames / float(r), bitrate)
+            put_in_place(tmp, dst)
             return {"accel": accel, "encoder": enc, "args": cargs}  # what ran
         tmp.unlink(missing_ok=True)
         last_err = res.stderr[-1500:]

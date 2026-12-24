@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guessRole, resolution, takeSources } from '../../src/lib/sources';
+import { guessRole, mainRecording, resolution, takeSources } from '../../src/lib/sources';
 
 describe('take sources', () => {
   it('guesses OBS-style roles from file names', () => {
@@ -18,5 +18,15 @@ describe('take sources', () => {
     expect(resolution({ file: 'c', role: 'cam', width: 3840, height: 2160 })).toBe('4K');
     expect(resolution({ file: 'c', role: 'cam', width: 1080, height: 1920 })).toBe('1080p');
     expect(resolution({ file: 'c', role: 'cam' })).toBe('');
+  });
+});
+
+describe('the recording take times count in', () => {
+  const main = { file: 'a.mp4', role: 'main' as const, duration: 60.1 };
+  it('is the one main file as long as the take, and none when several were joined', () => {
+    expect(mainRecording([main, { file: 'cam.mp4', role: 'cam', duration: 60 }], 60)).toBe(main);
+    expect(mainRecording([main, { ...main, file: 'b.mp4' }], 120)).toBeNull();
+    expect(mainRecording([main], 120)).toBeNull();
+    expect(mainRecording([], 60)).toBeNull();
   });
 });

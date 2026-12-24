@@ -94,6 +94,21 @@ def _longest_quiet(pieces: list[dict], t0: float, t1: float, heard: np.ndarray) 
     return float(np.max(np.diff(loud)) - 1) * HOP
 
 
+def _shown(pieces: list[dict], t0: float, t1: float, spans: Iterable[tuple[float, float]]) -> float:
+    """Seconds of ``t0``..``t1`` (output) that show these stretches of the recording."""
+    got = 0.0
+    for p in pieces:
+        a, b = max(t0, p["out0"]), min(t1, p["out1"])
+        if b > a:
+            at = p["src0"] - p["out0"]
+            inside = sorted((max(a + at, s0), min(b + at, s1)) for s0, s1 in spans if min(b + at, s1) > max(a + at, s0))
+            end = -math.inf
+            for s0, s1 in inside:  # overlapping stretches count once
+                got += max(0.0, s1 - max(s0, end))
+                end = max(end, s1)
+    return got
+
+
 def planned(
     ctx,  # noqa: ANN001 - rushes.pipeline.Ctx
     pieces: list[dict],
@@ -130,7 +145,9 @@ def planned(
             kind = "pace"
         elif engine == "words" and point and s <= after_point + LONGER_S:
             kind = "point"
-        elif any(a - 0.01 <= by_i[i]["t0"] and by_i[j]["t1"] <= b + 0.01 for a, b in spans):
+        elif any(a - 0.01 <= by_i[i]["t0"] and by_i[j]["t1"] <= b + 0.01 for a, b in spans) or (
+            spans and s - _shown(pieces, t0, t1, spans) <= most + LONGER_S
+        ):
             kind = "asked"
         elif opening is not None and t0 <= opening <= t1 and s <= E["post_roll"] + E.get("lead_in", 0.0) + LONGER_S:
             kind = "opening"

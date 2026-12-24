@@ -1,13 +1,15 @@
 /** In-memory replay of rushes.edit_log/1. Shared cases live in tests/data/edit-log-examples.json. */
 export type Entries = Record<string, unknown>;
-type Change = { entry: string } & ({ to: unknown } | { drop: true });
+export type Change = { entry: string } & ({ to: unknown } | { drop: true });
 export type Operation = {
   schema: 'rushes.edit_log/1';
   op: string;
   by: 'person' | 'agent' | 'model' | 'profile' | 'file';
   at: string;
   say?: string;
-} & ({ set: Change[]; needs?: string[] } | { undo: string });
+} & ({ set: Change[]; needs?: string[]; lists?: Record<string, string[]> } | { undo: string | string[] } | { name: string });
+/** The operations a row undoes: none for a change or a name. */
+export const undoes = (row: Operation): string[] => ('undo' in row ? (typeof row.undo === 'string' ? [row.undo] : row.undo) : []);
 
 export interface EditState {
   entries: Entries;
@@ -19,7 +21,7 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|title|cold_open|thumbnail|(storyboard|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -30,17 +32,24 @@ function checkValue(k: string, value: unknown) {
   function valid() {
     switch (section) {
       case 'order': return number(row.rank);
-      case 'beats': return ('keep' in row || 't0' in row || 't1' in row)
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row)
+        && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
+      case 'sound': return Object.keys(row).length > 0 && Object.keys(row).every(k => k === 'music' || k === 'place')
+        && (!('place' in row) || row.place === 'up' || row.place === 'down')
+        && (!('music' in row) || ['none', 'calm', 'warm', 'upbeat', 'focus'].includes(row.music as string));
       case 'brief': return typeof value === 'string';
       case 'title': return name(value);
       case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
+      case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'rushes');
       case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
       case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
       case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;
       case 'cut':
       case 'keep': return Number.isInteger(value) && k === section + '/' + value;
+      case 'cut_spans':
+      case 'keep_spans': return typeof value === 'string' && /^[A-Za-z0-9_-]+:\d+-\d+$/.test(value);
       case 'keep_trims': return typeof value === 'string' && value.startsWith('trim:');
       case 'cold_open': return value === 'off' || (number(value) && Number.isInteger(value) && value >= 0);
       case 'thumbnail': return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -54,7 +63,7 @@ function checkValue(k: string, value: unknown) {
   if (!key(k) || !valid()) throw new Error('Invalid edit for ' + k);
 }
 
-const fields = new Set(['schema', 'op', 'by', 'at', 'say', 'set', 'needs', 'undo']);
+const fields = new Set(['schema', 'op', 'by', 'at', 'say', 'set', 'needs', 'undo', 'lists', 'name']);
 function check(row: Operation, seen: Set<string>) {
   if (row.schema !== 'rushes.edit_log/1' || !name(row.op) || seen.has(row.op)
     || !['person', 'agent', 'model', 'profile', 'file'].includes(row.by)
@@ -62,9 +71,13 @@ function check(row: Operation, seen: Set<string>) {
     || !Number.isFinite(Date.parse(row.at)) || ('say' in row && !name(row.say))
     || Object.keys(row).some(k => !fields.has(k))) throw new Error('Invalid edit record.');
   if ('undo' in row) {
-    if ('set' in row || 'needs' in row || !seen.has(row.undo)) throw new Error('Invalid undo.');
+    const targets = undoes(row);
+    if ('set' in row || 'needs' in row || 'lists' in row || 'name' in row || !targets.length || new Set(targets).size !== targets.length
+      || !targets.every(op => seen.has(op))) throw new Error('Invalid undo.');
+  } else if ('name' in row) {
+    if ('set' in row || 'needs' in row || 'lists' in row || !name(row.name)) throw new Error('Invalid name.');
   } else {
-    if (!Array.isArray(row.set) || !row.set.length || ('needs' in row && (!Array.isArray(row.needs)
+    if (!Array.isArray(row.set) || (!row.set.length && !row.lists) || ('needs' in row && (!Array.isArray(row.needs)
       || !row.needs.every(key) || new Set(row.needs).size !== row.needs.length))) throw new Error('Invalid edit.');
     const keys = new Set<string>();
     for (const change of row.set) {
@@ -85,7 +98,7 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
   const off = new Set<string>();
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if ('undo' in row && !off.has(row.op)) off.add(row.undo);
+    if (!off.has(row.op)) for (const op of undoes(row)) off.add(op);
   }
 
   const entries = { ...start };
@@ -106,6 +119,11 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
         else entries[change.entry] = change.to;
         winners.set(change.entry, i);
       }
+      for (const [section, keys] of Object.entries(row.lists ?? {})) {
+        const place = (k: string) => { const at = keys.indexOf(k); return at < 0 ? keys.length : at; };
+        const mine = Object.keys(entries).filter(k => k.split('/', 1)[0] === section).sort((a, b) => place(a) - place(b));
+        for (const k of mine) { const v = entries[k]; delete entries[k]; entries[k] = v; }
+      }
     }
   });
   rows.forEach((row, i) => {
@@ -124,10 +142,11 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
 const PLAIN: Record<string, string> = {
   beats: 'a part of the video', order: 'the place of a part', title: 'the title', brief: 'what the video is for',
   storyboard: 'the storyboard you see', thumbnail: 'the thumbnail', captions: 'a caption', cut: 'a cut',
-  keep: 'a sentence that stays', keep_trims: 'a word that stays', chapters: 'a chapter', joins: 'how two parts join',
+  keep: 'a sentence that stays', keep_trims: 'a word that stays', cut_spans: 'a part left out', keep_spans: 'a part put in', chapters: 'a chapter', joins: 'how two parts join',
   needs: 'a missing shot', files: 'what a file is for', graphics: 'a text on the picture', overlays: 'a text on the picture',
   cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
   redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
+  strategy: 'a decision about the whole video', sound: 'the music and the sound of the place',
 };
 export type Names = Record<string, string>;
 
@@ -135,7 +154,7 @@ export type Names = Record<string, string>;
 export function plain(k: string, names: Names = {}): string {
   const [section, id = '', what = ''] = k.split('/');
   if (names[id] && (section === 'beats' || section === 'order')) {
-    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : '';
+    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : what === 'camera' ? 'the camera in ' : '';
     return `${lead}\u201c${names[id]}\u201d`;
   }
   return PLAIN[section] ?? 'something else';
@@ -149,4 +168,14 @@ export function reasons(state: EditState, op: string, names: Names = {}, say: Na
     result.push(`${what[0].toUpperCase()}${what.slice(1)} was changed again later${say[winner] ? `: ${say[winner]}` : ''}.`);
   }
   return result;
+}
+
+/** Whether a later change in force needs what `op` set, or changed the same again: then the undo is a question. */
+export function leanedOn(rows: readonly Operation[], undone: readonly string[], op: string): boolean {
+  const at = rows.findIndex((r) => r.op === op);
+  const row = rows[at];
+  if (!row || !('set' in row)) return false;
+  const mine = new Set(row.set.map((c) => c.entry));
+  return rows.slice(at + 1).some((r) => 'set' in r && !undone.includes(r.op)
+    && (r.set.some((c) => mine.has(c.entry)) || !!r.needs?.some((k) => mine.has(k))));
 }

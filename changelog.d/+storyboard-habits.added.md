@@ -1,0 +1,1 @@
+**Answer the same way three times, and Rushes offers to stop asking.** It offers once, in the conversation, to put your answer about the camera or the sound into your own profile. A no is remembered, a yes can be undone, and the profile's Style tab lists what you are no longer asked, with "Ask me again". Also `rushes profile learn --as NAME` and `--ask-again WHAT`.

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import hardware, lan, lease, settings, workers
+from .cache import read_text_shared
 
 VENDOR = {"cuda": "nvidia", "rocm": "amd", "coreml": "apple"}
 ACCEL = {"coreml": "metal"}  # backend -> the hardware.accel value to write (metal also covers PyTorch on Apple)
@@ -282,7 +283,7 @@ EXPORT_STEPS = ("render", "shorts")  # on this computer their device is the vide
 
 def _read(path: Any) -> Any:
     try:
-        return json.loads(path.read_text())
+        return json.loads(read_text_shared(path))
     except (OSError, ValueError):
         return None
 
@@ -684,6 +685,8 @@ def _check_edit() -> dict:
                 text=True,
                 timeout=CHECK_TIMEOUT_S,
                 check=True,
+                encoding="utf-8",
+                errors="replace",
             )
             data = json.loads(result.stdout.splitlines()[-1])
             text = f"Sample cut into {data['cuts']} pieces in {data['elapsed']:.1f} s using its transcript."
@@ -720,7 +723,12 @@ def _measure_model(what: str, where: str, backend: str) -> dict[str, Any]:
     """In a process of its own: a GPU runtime keeps memory for as long as its process lives."""
     try:
         p = subprocess.run(
-            [sys.executable, "-m", "rushes.devices", backend], capture_output=True, text=True, timeout=CHECK_TIMEOUT_S
+            [sys.executable, "-m", "rushes.devices", backend],
+            capture_output=True,
+            text=True,
+            timeout=CHECK_TIMEOUT_S,
+            encoding="utf-8",
+            errors="replace",
         )
         ms = float(json.loads(p.stdout.splitlines()[-1])["ms"]) if p.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError):

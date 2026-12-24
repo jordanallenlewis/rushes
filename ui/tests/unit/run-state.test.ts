@@ -128,6 +128,13 @@ describe('run summaries', () => {
     }
   });
 
+  it('a run that waits for the storyboard is no failure', () => {
+    seq = 0;
+    const error = { kind: 'gate_failed', title: 'The storyboard comes first', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it' };
+    const got = summarize(baseInput(fold([start(['plan', 'cut']), begin('plan'), event('error', 'plan', error), end(false, 'plan')])));
+    expect(got).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to approve the storyboard', needsYou: { group: null, covers: error.message } });
+  });
+
   it('recognises a sign-off hold, including signed/current/next and stale steps', () => {
     seq = 0;
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);

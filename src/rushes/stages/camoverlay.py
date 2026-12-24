@@ -45,6 +45,7 @@ from .. import join_style as J
 from .. import overlays, redact
 from ..artifacts import read_artifact, write_artifact
 from ..broll_text import covers_text
+from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import lift_px, moved, reserved
 from ..captions_place import GAP as CAPTION_GAP
@@ -106,7 +107,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     paths += broll_input(ctx)  # B-roll spans (only when one is placed): the A-roll drawn over them
     paths += layout_input(ctx)  # face beats (only when one is placed): no card inside one, the morph next to it
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     return paths + [Path(ing[r]) for r in ("main", "cam") if ing.get(r) and Path(ing[r]).is_file()]

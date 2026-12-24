@@ -50,14 +50,14 @@ from scipy import ndimage as ndi
 
 from .. import mezzanine
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, rush_hash
+from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
 from ..engines.ports import device_label
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 from ..picture import skin as picture_skin
 from ..picture.skin import (
     CARRY,
@@ -80,7 +80,7 @@ from ..picture.skin import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import fhash, link_into_place, log
+from ..util import fhash, link_into_place, log, put_in_place
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
@@ -112,7 +112,7 @@ SHIMMER_MAX = 0.25 / 255  # mean frame-to-frame change of the retouch layer insi
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "matte.json", "layout.json")]
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     role = skin_role(ing, str(ctx.p("skin.rushes", "auto") or "auto"))
@@ -166,7 +166,7 @@ class _Landmarker:
 
         self.mp = mp
         opts = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(path)),
+            base_options=BaseOptions(**model_option(path)),
             running_mode=vision.RunningMode.VIDEO,
             num_faces=1,
             min_face_detection_confidence=0.4,
@@ -205,7 +205,7 @@ class _Segmenter:
 
         self.mp = mp
         opts = vision.ImageSegmenterOptions(
-            base_options=BaseOptions(model_asset_path=str(path)), output_confidence_masks=True, output_category_mask=False
+            base_options=BaseOptions(**model_option(path)), output_confidence_masks=True, output_category_mask=False
         )
         self.seg = vision.ImageSegmenter.create_from_options(opts)
         self.path = path
@@ -430,6 +430,7 @@ def _read(cmd: list[str], n: int, what: str):  # noqa: ANN202
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
         assert proc.stdout is not None
+        stopped = False
         try:
             while True:
                 buf = proc.stdout.read(n)
@@ -439,8 +440,9 @@ def _read(cmd: list[str], n: int, what: str):  # noqa: ANN202
         finally:
             proc.stdout.close()
             if proc.poll() is None:
+                stopped = True
                 proc.kill()
-            if proc.wait() not in (0, -9):
+            if proc.wait() and not stopped:  # a killed process ends with -9 on Linux and macOS, with 1 on Windows
                 err.seek(0)
                 msg = err.read().decode(errors="replace").strip()
                 if msg:
@@ -982,7 +984,7 @@ def _retouch_piece(
         )
     lossless = mezzanine_encoder(kind, ypix).lossless
     outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone) if lossless else None
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
 
 
@@ -1211,7 +1213,7 @@ def _retouch_piece_torch(
             if outside:  # a fingerprint differs: count the differing samples exactly, against a fresh source decode
                 exact = [None if k is None else (k[0], _unpack(k[1], k[0]), k[2], _unpack(k[3], k[2])) for k in keeps]
                 outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, exact, budget, tail_clone)
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
 
 

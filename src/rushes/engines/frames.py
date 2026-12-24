@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..cache import atomic_write
-from ..util import fhash, link_into_place, log, user_cache_dir
+from ..util import fhash, link_into_place, log, put_in_place, user_cache_dir
 from . import lanes
 from .ports import PORTS, BoundEngine, EngineCtx, EngineError, Port, device_label
 
@@ -286,7 +286,7 @@ def speeds(family: str) -> dict[str, float]:
     """Frames per second per device measured by ``python -m rushes.stage_bench --save`` (``cpu``, ``gpu``,
     ``remote:<machine>``), or {}. Only a bench writes it, so a run never changes where the next one goes."""
     try:
-        found = json.loads(speeds_file().read_text()).get(family)
+        found = json.loads(speeds_file().read_text(encoding="utf-8")).get(family)
     except (OSError, ValueError, AttributeError):
         return {}
     items = found.items() if isinstance(found, dict) else ()
@@ -296,20 +296,20 @@ def speeds(family: str) -> dict[str, float]:
 def save_speeds(family: str, found: dict[str, float]) -> None:
     f = speeds_file()
     try:
-        doc = json.loads(f.read_text())
+        doc = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         doc = {}
     doc = doc if isinstance(doc, dict) else {}
     doc[family] = {**speeds(family), **{k: round(v, 3) for k, v in found.items()}}
     f.parent.mkdir(parents=True, exist_ok=True)
     with atomic_write(f) as tmp:
-        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def transfer_rate(name: str) -> float | None:
     """Bytes per second this machine measured uploading to the worker ``name`` (`speed_name`), or None."""
     try:
-        found = (json.loads(speeds_file().read_text()).get(TRANSFER) or {}).get(name)
+        found = (json.loads(speeds_file().read_text(encoding="utf-8")).get(TRANSFER) or {}).get(name)
     except (OSError, ValueError, AttributeError):
         return None
     ok = isinstance(found, (int, float)) and not isinstance(found, bool) and found > 0
@@ -320,7 +320,7 @@ def save_transfer(name: str, bytes_per_s: float) -> None:
     """Keep the upload rate to the worker ``name``: `rushes.stage_bench` times the rush's upload."""
     f = speeds_file()
     try:
-        doc = json.loads(f.read_text())
+        doc = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         doc = {}
     doc = doc if isinstance(doc, dict) else {}
@@ -328,7 +328,7 @@ def save_transfer(name: str, bytes_per_s: float) -> None:
     doc[TRANSFER] = {**known, name: round(bytes_per_s / 1e6, 3)}
     f.parent.mkdir(parents=True, exist_ok=True)
     with atomic_write(f) as tmp:
-        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def speed_name(bound: BoundEngine, backend: str) -> str:
@@ -770,7 +770,7 @@ class Remote:
                     if shares.stopped or shares.cancelled():
                         future.cancel()
                         return
-                    copy.replace(dst)
+                    put_in_place(copy, dst)
                     shares.done(True, job)
                     future.set_result(made)
                 else:

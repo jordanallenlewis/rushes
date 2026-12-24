@@ -254,6 +254,73 @@ def fit(
     return Fit(pieces, at, [frame[i] for i in at], len(able) - len(used), [x != y for x, y in zip(places, places[1:])])
 
 
+@dataclass
+class Nudged:
+    """``spans``: the stretches with their moved edges; ``at``/``frames``: the boundaries on a beat, as in ``Fit``;
+    ``kept``: the output frames of boundaries that stay off the beat; ``last``: the index of the last beat needed."""
+
+    spans: list[tuple[float, float]]
+    at: list[int]
+    frames: list[int]
+    kept: list[int]
+    last: int
+
+
+def nudge(
+    spans: Sequence[tuple[float, float]],
+    part: Sequence[object | None],
+    times: Sequence[float],
+    down: Sequence[bool],
+    *,
+    fps: float,
+    reach_s: float,
+    blocked: Sequence[tuple[float, float]] = (),
+    ends: Sequence[float] = (),
+) -> Nudged:
+    """Stretches somebody approved, in their order, with as many boundaries as possible on a beat. A stretch gets longer or
+    shorter by at most ``reach_s`` together with the others of its ``part`` (None: it may not change), and by no more than
+    a quarter of itself; it never grows into ``blocked``, over one of ``ends`` (scenes) or into another stretch."""
+    frame = beat_frames(times, fps)
+    beat = {f: j for j, f in reversed(list(enumerate(frame)))}
+    n = [max(1, round((b - a) * fps)) for a, b in spans]
+    share = {k: sum(x is not None and x == k for x in part) for k in part if k is not None}
+    room = []
+    for i, (a, b) in enumerate(spans):
+        walls = [*blocked, *(s for j, s in enumerate(spans) if j != i)]
+        after = min([x for x, _ in walls if x >= b - 1e-6] + [x for x in ends if x >= b - 1e-6], default=b)
+        before = max([y for _, y in walls if y <= a + 1e-6] + [x for x in ends if x <= a + 1e-6], default=a)
+        room.append((math.floor((a - before) * fps + 1e-3), math.floor((after - b) * fps + 1e-3)))
+    # position of the boundary -> (cost, how each stretch so far changed)
+    best: dict[int, tuple[float, tuple[int, ...]]] = {0: (0.0, ())}
+    for i, length in enumerate(n):
+        reach = 0 if part[i] is None else math.floor(min(reach_s / share[part[i]], length / fps / 4) * fps - 1e-6)
+        lo, hi = -reach, min(reach, sum(room[i]))
+        new: dict[int, tuple[float, tuple[int, ...]]] = {}
+        for at, (cost, changes) in best.items():
+            for d in {0, *(f - at - length for f in frame if lo <= f - at - length <= hi)}:
+                here = at + length + d
+                j = beat.get(here)
+                c = cost + (1.0 if j is None else 0.0 if down[j] else 0.1) + 0.2 * abs(d) / max(1, reach)
+                if here not in new or c < new[here][0]:
+                    new[here] = (c, (*changes, d))
+        best = new
+    changes = min(best.values())[1]
+    out, at, kept, pos = [], [0], [], 0
+    for (a, b), length, d, (_, after) in zip(spans, n, changes, room):
+        if d:
+            later = min(d, after)  # the end moves; the start only when there is no room behind
+            a -= (d - later) / fps
+            b = a + (length + d) / fps
+        out.append((a, b))
+        pos += length + d
+        if pos in beat:
+            at.append(beat[pos])
+        else:
+            kept.append(pos)
+    last = next((j for j, f in enumerate(frame) if f >= pos), len(frame) - 1)
+    return Nudged(out, at, [frame[j] for j in at], kept, last)
+
+
 def say(fit: Fit, times: Sequence[float], down: Sequence[bool], fps: float) -> list[dict]:
     """The boundaries of the edit as decisions: ``{t, frame, beat_t, bar, off_ms, say}``, the ending last."""
     out = []

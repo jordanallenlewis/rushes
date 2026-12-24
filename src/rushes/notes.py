@@ -179,7 +179,8 @@ def _removed_at(pack: dict, t: float) -> list[dict]:
     i = best[1]
     lo = float(cuts[i - 1]["src1"]) if i > 0 else float("-inf")
     hi = float(cuts[i]["src0"]) if i < len(cuts) else float("inf")
-    return [r for r in pack.get("removed") or [] if float(r["src0"]) >= lo - 0.05 and float(r["src1"]) <= hi + 0.05]
+    said = [r for r in pack.get("removed") or [] if r.get("sid") is not None]
+    return [r for r in said if float(r["src0"]) >= lo - 0.05 and float(r["src1"]) <= hi + 0.05]
 
 
 def resolve(

@@ -51,6 +51,7 @@ from PIL import Image
 
 from .contract import RushesError
 from .ffpipe import Pipe
+from .util import put_in_place, restore_replaced
 
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
 CLIPS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -292,7 +293,7 @@ def mask_alpha(mask: Path, width: int, height: int) -> np.ndarray:
                 f"scale={width}:{height}:force_original_aspect_ratio=decrease",
             ]
             cmd += ["-frames:v", "1", "-pix_fmt", "rgba", str(png)]
-            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False, encoding="utf-8", errors="replace")
             if res.returncode != 0 or not png.exists():
                 raise RushesError(
                     "usage",
@@ -565,7 +566,9 @@ def hold_hashes(clip: Path, start: int) -> list[str]:
         "-fps_mode",
         "passthrough",
     ]
-    res = subprocess.run([*cmd, "-f", "framemd5", "-"], capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        [*cmd, "-f", "framemd5", "-"], capture_output=True, text=True, check=False, encoding="utf-8", errors="replace"
+    )
     return [ln.rsplit(",", 1)[-1].strip() for ln in res.stdout.splitlines() if ln and not ln.startswith("#")]
 
 
@@ -663,6 +666,7 @@ def render(plan: Plan, out: Path) -> dict:
     n, h, fps = plan.frames, plan.hold_start, plan.fps
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    restore_replaced(out.parent, below=False)
     tmp = out.with_name(out.stem + ".part" + out.suffix)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
         head = Path(d) / "head.mp4"
@@ -676,11 +680,11 @@ def render(plan: Plan, out: Path) -> dict:
             yield _yuv420(im) if k <= h else rebuilt
 
     _encode(plan, pictures(), n, tmp)
-    tmp.replace(out)
+    put_in_place(tmp, out)
     result = gates(plan, hold_hashes(out, plan.hold_start))
     manifest = out.with_suffix(".json")
     data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
-    manifest.write_text(json.dumps(data, indent=1) + "\n")
+    manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return {
         "path": str(out),
         "manifest": str(manifest),

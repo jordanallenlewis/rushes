@@ -1,0 +1,1 @@
+**Decide the sound of one video.** The storyboard can ask one question about the sound: no music, music in a mood you can listen to first, or more of the place's own sound. The full edit follows your answer, the comparison with the storyboard checks it, and undo takes it back.

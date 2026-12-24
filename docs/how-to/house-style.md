@@ -64,6 +64,10 @@ only on at least 3 takes and 60 % of the takes read (`--min-takes`, `--min-share
 current folder and the folders in it. `--write --accept captions.position` writes the rows you take;
 `--reject moves.max_per_min` drops a row and does not offer it again until the evidence changes.
 
+Answers in the storyboard's conversation count too: the same answer about the camera or the sound in your last three videos
+becomes a row ([Stop being asked the same thing](agent-panel.md#stop-being-asked-the-same-thing)). `--as NAME` writes the
+rows into a new profile built on this one, and `--ask-again sound` takes such an answer out again.
+
 In the studio, the same rows come to you: after you apply feedback in Review, a quiet "Make this part of your style?"
 offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in profile offers only "Not
 this": duplicate it to keep the change). The Style tab in Profiles shows them too.

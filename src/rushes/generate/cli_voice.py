@@ -9,7 +9,8 @@ description; it never sends a voice sample.
 Invariants:
 - Placeholders are whole words in one argument (``{text}``, ``{output}``, ``{voice}``, ``{workdir}``); the substituted
   value is never parsed as a template, so the text (quotes, braces, a leading ``-``) stays exactly one argument.
-- ``available()`` is true only when the command's program is on ``PATH``.
+- ``available()`` is true only when the command's program is on ``PATH``. On Windows a batch file does not count: its
+  interpreter would run parts of the text as commands (``rushes.procs.program_for_text``).
 - A failure raises; ``rushes.generate.voice()`` turns it into a notice and ``path = None``.
 """
 
@@ -22,7 +23,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ..procs import run_group
+from ..procs import program_for_text, run_group
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, get, register
 
 PLACEHOLDER = re.compile(r"\{(text|output|voice|workdir)\}")
@@ -49,13 +50,17 @@ class CliVoiceProvider(Provider):
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         command = _command(settings)
-        return bool(command and shutil.which(command[0]))
+        return bool(command and program_for_text(command[0]))
 
     def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
         command = _command(settings)
         if not command:
             return f'set command in [generate.providers."{self.id}"]'
-        return None if shutil.which(command[0]) else f"{command[0]} is not on PATH"
+        if program_for_text(command[0]):
+            return None
+        if shutil.which(command[0]):
+            return f"{command[0]} is a batch file, which Windows cannot hand a text safely; name the program it starts"
+        return f"{command[0]} is not on PATH"
 
     def generate(self, request: Request) -> Generated:
         from .builtin import _minimal_env  # noqa: PLC0415 - builtin imports this module

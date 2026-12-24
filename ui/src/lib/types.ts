@@ -27,6 +27,8 @@ export interface Capabilities {
   thread?: boolean;
   /** GET versions, versions/compare and POST versions/{n}/revert (#43). */
   versions?: boolean;
+  /** GET/POST /api/takes/{take}/edits and GET .../edits/compare: undo anything, named versions (#850). */
+  edits?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
@@ -69,6 +71,8 @@ export interface Capabilities {
   keep?: boolean;
   /** /api/takes/{take}/storyboard, its edits and making it (#849). */
   storyboard?: boolean;
+  /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
+  storyboard_approval?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }
@@ -207,7 +211,8 @@ export interface SetupCheck {
 /** POST /api/ai/test: one short request; `sent` false means nothing left the machine. */
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
-export interface ProfileRow { name: string; description: string; }
+/** level: how much the studio asks at first (review.level), '' when the profile says nothing about it. */
+export interface ProfileRow { name: string; description: string; level?: string }
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
   choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
@@ -340,6 +345,8 @@ export interface RunRequest {
   set?: string[];
   force?: boolean;
   no_signoff?: boolean;
+  /** Who approves the storyboard before anything heavy starts: the person, or the profile. */
+  storyboard?: 'ask' | 'auto';
   /** Hands-on: hold the render for the sign-offs (serve maps it to review.signoff=true; only true is accepted). */
   signoff?: true;
 }
@@ -578,13 +585,17 @@ export interface CutEntry extends EntryBase {
   f1: number;
   frames: number;
   sids: number[];
-  text: string;
+  /** What is said in it; absent for a piece without words. */
+  text?: string;
+  /** A piece without words: why it is in the edit, in plain words. */
+  reason?: string;
   /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
    * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
   sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
 }
 export interface RemovedEntry extends EntryBase {
-  sid: number;
+  /** Absent for a stretch without words that a person left out. */
+  sid?: number;
   src0: number;
   src1: number;
   text: string;
@@ -759,7 +770,33 @@ export interface ThreadSaid {
   run: Run | null;
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
+/** What a change makes again: the stages in order, and the time measured in this project (null: not known yet). */
+export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
+export interface EditChange {
+  op: string; say: string; by: 'person' | 'agent' | 'model' | 'profile' | 'file'; at: string;
+  state: 'on' | 'undone' | 'waiting'; why: string[]; sections: string[];
+}
+/** A named state of the edit; `after`: how many changes came before it. */
+export interface EditVersion { op: string; name: string; at: string; by: EditChange['by']; after: number }
+export interface EditsView {
+  changes: EditChange[]; versions: EditVersion[];
+  /** What the next undo and redo act on. */
+  undo: string | null; redo: string | null; total: number;
+  /** False while a run still reads the edits file: it follows by itself. */
+  written: boolean;
+  /** What the next run makes (null: the video shows every change, or there is none yet). */
+  waiting: EditEffect | null;
+}
+export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
+export interface EditStepDone {
+  changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
+  /** Later changes that have to go with it: nothing was changed. */
+  ask: { op: string; say: string; why: string }[];
+}
+export interface EditDifference { entry: string; say: string; was: unknown; now: unknown }
 export interface FeedbackApplied {
+  /** Only of a dry run: what applying makes again. */
+  effect?: EditEffect | null;
   applied: { id: string; action: string }[];
   /** Entries the applied-log already holds (applied by an earlier Apply): skipped. */
   already?: { id: string; action: string }[];
@@ -892,7 +929,11 @@ export interface LearnRow {
   evidence: { takes: string[]; decisions: string[]; of: number };
 }
 /** own: the rows can be written (your own profile, not a built-in). */
-export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean }
+export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean; settled?: Settled[] }
+/** What an answer to a suggestion did. undo: the version in the profile's history from before it. */
+export interface Learned extends StyleLearn { profile?: string; written?: string[]; undo?: number | null }
+/** A question about the whole video that the person's own answers settled in this profile. */
+export interface Settled { what: string; about: string; values: Record<string, unknown> }
 /** `rushes keep` (#906): what the person could keep from a finished video. ask: time to ask, once. */
 export type KeepAnswer = 'always' | 'video' | 'again';
 export interface KeepRow { key: string; label: string; was: string; now: string; why: string; current: unknown; proposed: unknown; answer: KeepAnswer | null }

@@ -109,7 +109,7 @@ def _plain(v: Any) -> Any:
 
 @functools.lru_cache(maxsize=1)
 def load_schema() -> dict:
-    return json.loads(SCHEMA_FILE.read_text())
+    return json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
 
 
 @functools.lru_cache(maxsize=1)
@@ -135,10 +135,20 @@ def _validation_on() -> bool:
 def open_target(spec: str) -> TextIO:
     """``--events`` target: ``-`` is stdout, ``fd:N`` an inherited file descriptor (left open on close; never 1 or 2:
     stdout is ``-``), anything else a file path, appended to (never truncated: opened before the run lock, and a
-    reader tells runs apart by ``run``). Bad specs are usage errors."""
+    reader tells runs apart by ``run``). Bad specs are usage errors.
+
+    ``handle:N`` is the studio's own form on Windows, where a program inherits handles and not descriptors."""
     if spec == "-":
         return sys.stdout
     fix = "use --events - (stdout), --events fd:N or --events <path>"
+    if sys.platform == "win32" and spec.startswith("handle:"):
+        import msvcrt  # noqa: PLC0415
+
+        try:
+            fd = msvcrt.open_osfhandle(int(spec[7:]), 0)
+            return os.fdopen(fd, "w", buffering=1, encoding="utf-8", newline="\n")
+        except (ValueError, OverflowError, OSError) as e:
+            raise RushesError("usage", f"--events {spec}: not an open handle ({e})", fix=fix) from None
     if spec.startswith("fd:"):
         try:
             fd = int(spec[3:])
@@ -146,11 +156,11 @@ def open_target(spec: str) -> TextIO:
                 raise ValueError(fd)
             if fd in (1, 2):
                 raise RushesError("usage", f"--events {spec}: stdout and stderr are not event targets", fix=fix)
-            return os.fdopen(fd, "w", buffering=1, encoding="utf-8", closefd=False)
+            return os.fdopen(fd, "w", buffering=1, encoding="utf-8", newline="\n", closefd=False)
         except (ValueError, OSError) as e:
             raise RushesError("usage", f"--events {spec}: not an open file descriptor ({e})", fix=fix) from None
     try:
-        return open(spec, "a", buffering=1, encoding="utf-8")  # noqa: SIM115 (closed by Events.close)
+        return open(spec, "a", buffering=1, encoding="utf-8", newline="\n")  # noqa: SIM115 (closed by Events.close)
     except OSError as e:
         raise RushesError("usage", f"--events {spec}: cannot write ({e.strerror})", fix=fix) from None
 
@@ -381,7 +391,7 @@ class Events:
                     w = self._outdir / "work"
                     w.mkdir(parents=True, exist_ok=True)
                     keep_previous(w)
-                    self._work = open(w / WORK_FILE, "w", buffering=1, encoding="utf-8")  # noqa: SIM115
+                    self._work = open(w / WORK_FILE, "w", buffering=1, encoding="utf-8", newline="\n")  # noqa: SIM115
                 except OSError as e:  # the stream is a convenience: never fail the run over it
                     log(f"events: cannot write work/{WORK_FILE} ({e}); continuing without it")
                     self._work = None

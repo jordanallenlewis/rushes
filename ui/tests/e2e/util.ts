@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 
 // How often to ask is the first row of the toolbar's "more" menu: open the menu, then the row. Escape closes both.
 export async function openMode(page: Page): Promise<void> {
@@ -92,4 +92,17 @@ export const ownServer = base.extend({
       server.kill();
     }
   },
+});
+
+/** The texts inside `area` with less than 4.5:1 between them and what is behind them. */
+export const faint = (area: Locator): Promise<string[]> => area.evaluate((panel) => {
+  const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+  const light = (c: number[]) => { const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  return [...panel.querySelectorAll<HTMLElement>('p, small, button, span, dt, dd, h2')].filter((el) => el.checkVisibility() && !el.matches(':disabled') && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())).flatMap((el) => {
+    let under: HTMLElement | null = el;
+    while (under && (rgb(getComputedStyle(under).backgroundColor)[3] ?? 1) < 1) under = under.parentElement;
+    const a = light(rgb(getComputedStyle(el).color).slice(0, 3)), b = light(under ? rgb(getComputedStyle(under).backgroundColor).slice(0, 3) : [0, 0, 0]);
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    return ratio < 4.5 ? [`${el.textContent!.trim().slice(0, 40)}: ${ratio.toFixed(2)}`] : [];
+  });
 });

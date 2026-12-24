@@ -27,7 +27,7 @@
     client.profileLearn(p).then((l) => { if (!dead) learned = l; }).catch(() => { if (!dead) learned = null; });
     return () => { dead = true; };
   });
-  const rows = $derived(learned?.rows ?? []);
+  const rows = $derived((learned?.rows ?? []).filter((r) => r.rule !== 'answer')); // those are asked where they were answered: in the conversation
   async function answer(r: LearnRow, yes: boolean) {
     said = ''; problem = '';
     try {

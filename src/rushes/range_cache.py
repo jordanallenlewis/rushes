@@ -117,9 +117,10 @@ def _tidy(p: Path) -> bool:
 def _place(tmp: Path, dst: Path) -> None:
     if tmp.is_dir():
         replace_folder(tmp, dst)
-    else:
-        _remove(dst)
+    elif _tidy(dst):
         os.replace(tmp, dst)
+    else:  # the same key holds the same frames: the copy in use stays
+        _remove(tmp)
 
 
 class RangeCache:
@@ -144,7 +145,7 @@ class RangeCache:
 
     def _read(self, key: str) -> tuple[str, dict] | None:
         try:
-            raw = self._rec_path(key).read_text()
+            raw = self._rec_path(key).read_text(encoding="utf-8")
             rec = json.loads(raw)
         except (OSError, ValueError):
             return None
@@ -172,8 +173,8 @@ class RangeCache:
         rec["used"] = _now_ns()
         try:
             with atomic_write(rec_path) as tmp:
-                tmp.write_text(json.dumps(rec))
-                if rec_path.read_text() != raw:
+                tmp.write_text(json.dumps(rec), encoding="utf-8")
+                if rec_path.read_text(encoding="utf-8") != raw:
                     raise _Changed
         except (OSError, _Changed):
             pass  # changed meanwhile, pruned, or a read-only cache: the hit is still served
@@ -201,7 +202,7 @@ class RangeCache:
         t = _now_ns()
         rec = {"key": key, "file": dst.name, "bytes": _size(dst), "created": t, "used": t, "meta": meta or {}}
         with atomic_write(rec_path) as w:
-            w.write_text(json.dumps(rec))
+            w.write_text(json.dumps(rec), encoding="utf-8")
         return dst
 
     def _scan(self, prune: bool) -> tuple[list[tuple[int, int, Path, Path]], int]:
@@ -221,11 +222,11 @@ class RangeCache:
                 if not name.endswith(_REC):
                     continue
                 try:
-                    rec = json.loads(p.read_text())
+                    rec = json.loads(p.read_text(encoding="utf-8"))
                     data = d / Path(rec["file"]).name
                     used = int(rec.get("used", 0))
-                except (OSError, ValueError, KeyError, TypeError):
-                    if prune:
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    if prune and not (os.name == "nt" and isinstance(e, PermissionError)):  # there: just being written
                         _tidy(p)
                     continue
                 if not data.exists():
