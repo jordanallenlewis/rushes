@@ -134,7 +134,9 @@ def test_pair_runtime_error_is_json(monkeypatch):
     pairing = Mock()
     pairing.begin.side_effect = RuntimeError("Install spake2")
     worker.make_server(SimpleNamespace(pairing=pairing), "192.0.2.1", 8792)
-    request = SimpleNamespace(headers={"Content-Length": "2"}, rfile=io.BytesIO(b"{}"), _json=Mock())
+    connection = Mock()  # the body is read with a time limit on the socket
+    connection.gettimeout.return_value = None
+    request = SimpleNamespace(headers={"Content-Length": "2"}, rfile=io.BytesIO(b"{}"), connection=connection, _json=Mock())
     server.handler._pair(request, "/v1/pair")  # noqa: SLF001
     request._json.assert_called_once_with(503, {"ok": False, "error": {"kind": "unavailable", "message": "Install spake2"}})  # noqa: SLF001
 

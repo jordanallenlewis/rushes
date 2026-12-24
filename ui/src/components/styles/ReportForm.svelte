@@ -4,12 +4,13 @@
   import { hub } from '../../lib/hub.svelte';
   import { REASONS, trouble } from '../../lib/styleWords';
   import SignIn from './SignIn.svelte';
+  import ToAccount from './ToAccount.svelte';
   let { style, what, onclose }: { style: string; what: { type?: 'comment' | 'rating'; id?: string; name: string }; onclose: () => void } = $props();
-  let reason = $state(''); let note = $state(''); let busy = $state(false); let bad = $state('');
+  let reason = $state(''); let note = $state(''); let busy = $state(false); let bad = $state(''); let you = $state(false);
   async function send(e: SubmitEvent) {
     e.preventDefault(); if (!reason || busy) return;
-    busy = true; bad = '';
-    try { await app.client.styleReport(style, { reason, note: note.trim(), ...(what.type ? { type: what.type, id: what.id } : {}) }); app.toast('ok', 'Reported. A person will look at it.'); onclose(); } catch (err) { const t = trouble(err); bad = `${t.title}. ${t.text}`; } finally { busy = false; }
+    busy = true; bad = ''; you = false;
+    try { await app.client.styleReport(style, { reason, note: note.trim(), ...(what.type ? { type: what.type, id: what.id } : {}) }); app.toast('ok', 'Reported. A person will look at it.'); onclose(); } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = `${t.title}. ${t.text}`; } finally { busy = false; }
   }
 </script>
 
@@ -17,14 +18,14 @@
 <div class="report dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="rp-title" use:focusTrap={onclose}>
   <h2 id="rp-title">Report {what.name}</h2>
   {#if !hub.handle}
-    <SignIn why="Sign in to report something. Your name is seen only by the people who run the site." />
+    <SignIn why="Sign in to report something. Your handle is seen only by the people who run the site." />
     <div class="acts"><button class="btn ghost" onclick={onclose}>Cancel</button></div>
   {:else}
     <form onsubmit={send}>
       <label><span>What is wrong?</span><select class="input" data-first bind:value={reason}><option value="" disabled>Choose a reason</option>{#each Object.entries(REASONS) as [id, label] (id)}<option value={id}>{label}</option>{/each}</select></label>
       <label><span>Anything that helps (optional)</span><textarea class="input" rows="3" maxlength="1000" bind:value={note}></textarea></label>
       <p class="quiet">Only the people who run the site read this. Nothing disappears by itself: a person decides.</p>
-      {#if bad}<p class="bad" role="alert">{bad}</p>{/if}
+      {#if bad}<p class="bad" role="alert">{bad}</p>{#if you}<ToAccount />{/if}{/if}
       <div class="acts"><button type="button" class="btn ghost" onclick={onclose}>Cancel</button><button class="btn primary" disabled={!reason || busy}>{busy ? 'Sending…' : 'Report'}</button></div>
     </form>
   {/if}

@@ -21,12 +21,28 @@ info:
     **Versions** of a style are whole numbers from 1. A published version never changes; the same number never means
     other bytes. Unknown fields in an answer are to be ignored.
 
-    **Limits.** A hub limits what one person, one address and everyone together can add in a day (429, `daily_limit`: nothing
-    was stored, `Retry-After` is the time until midnight UTC, and `message` says which it is) and how fast anyone may ask
-    (429, `rate_limited`, with `Retry-After`). Other ends are 503: `hub_full` (no room, nothing was stored), `busy` (too many
-    apps are being connected, or too many people are adding something at this moment, with `Retry-After`; asking again uses up nothing), or `resting` (read enough for one day, with
-    `Retry-After`; the files of versions and the signed index still download, and lists may be up to a day old). Taking
-    something down or leaving is never refused for a limit.
+    **Limits.** A hub limits what one person, one address and everyone together can add in a day, how much is read in a
+    day, and how fast anyone may ask. Whatever is refused with 429 or 503 was not stored. Taking something down or
+    leaving is never refused for a limit. `Retry-After` is always a number of seconds. What each answer means:
+
+    | Status and `error` | Meaning | `Retry-After` | What a client does |
+    |---|---|---|---|
+    | 429 `daily_limit` | This person, this address or everyone together has added as much as one day allows, or the hub's check has done its work for the day; `message` says which. It holds until midnight UTC, for writing only: reading goes on. | until midnight UTC | Show `message`. Do not ask again before then. |
+    | 429 `account_again` | The same sign-in made an account today and deleted it. A new one works after midnight UTC. It appears while signing in on the hub's web page, never at an address an app asks. | until midnight UTC | Nothing: the page says it. |
+    | 429 `rate_limited` | Too many requests from this address within a minute, reading included. Nobody's day is used up. | 60 | Wait that long, then ask again. |
+    | 503 `busy` | Too many people are adding something at this very moment, or too many apps are waiting to be connected. The hub works, and it was not the client's fault. An attempt to add something counts as one of the person's day, so ask again at most a few times. | 60 | Wait that long, then send the same request again. |
+    | 503 `publishing_rests` | Only new versions wait: a new Rushes is out and the hub is being prepared for it. Ratings, comments, changed descriptions and reading go on. `publishing` in `GET /hub/v1` is false meanwhile. | 3600, a guess and no promise | Say so and let the person publish later. Do not ask again by itself. |
+    | 503 `read_only` | The operator has turned writing off, for no stated time. Nobody can publish, rate, comment, change a description or choose a handle. Reading, reporting, connecting an app, taking down and leaving work. `writing` in `GET /hub/v1` is false meanwhile. | none | Say so. Look at `writing` before offering it again. |
+    | 503 `check_unavailable` | The hub's check gave no answer, so there was no yes. The attempt counts as one of the person's day. | none | Ask again in a few minutes, a few times at most. |
+    | 503 `hub_full` | There is no room for more of this kind. | none | Show `message`. |
+    | 503 `resting` | The hub, or this address, has read as much as one day allows. The files of versions and the signed index still download; lists may be up to a day old. | until midnight UTC | Go on with what is there. |
+    | 503 `no_index` | The hub has not made a signed index yet. | 3600 | Ask again later. |
+    | 404 for `GET /hub/v1` | No hub at this address, or it is closed. The body may be a web page and not JSON. | none | Say that there is no hub. |
+
+    Who may not write is told apart: 503 `read_only` is a pause for everyone, 403 `muted` is this person alone, and 409 `no_handle`
+    is somebody who has not chosen a handle yet (`choose_at` is the page for it). `GET /hub/v1/me` gives the same word and sentence
+    beforehand, in `why_not`. During a pause everyone gets `read_only`. For `muted`, show `message` and a link to
+    `/account#shared`, where the person reads the reason: no answer to an app holds it. Trying again does not help.
 servers:
   - url: https://rushes.cloud
 security: [{}]
@@ -149,7 +165,8 @@ paths:
         "200": {description: This very version was published before, content: {application/json: {schema: {$ref: "#/components/schemas/Published"}}}}
         "409": {description: "version_conflict (with latest), unchanged, looks_alike, no_handle or too_many", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "422": {description: "refused (with problems), bad_name or licence", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "503": {description: "read_only, publishing_rests, check_unavailable or hub_full: nothing was published", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "429": {description: "daily_limit (until midnight UTC) or rate_limited (a minute), both with Retry-After: nothing was published", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: "read_only, publishing_rests, busy (with Retry-After), check_unavailable or hub_full: nothing was published", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         default: {$ref: "#/components/responses/Error"}
   /hub/v1/profiles/{handle}/{name}/versions/{version}:
     parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/version"}]
@@ -403,8 +420,15 @@ paths:
       tags: [sign in]
       operationId: signOut
       summary: Sign this app out
-      description: The token that is sent stops working at once. Other apps and the account are not touched. 401 `bad_token` means that it was over already.
-      security: [{token: []}]
+      description: |
+        With the token: it stops working at once. Other apps and the account are not touched. 401 `bad_token` means that it was over already.
+        Without a token, with the `device_code` in the body: ends that sign-in whatever became of it. The code can't be allowed or
+        exchanged any more, and a token that was given for it stops working, also when its answer never arrived. Always 200, also
+        when there was nothing to end, so it can be sent again. Send it whenever a sign-in is given up or its answer was lost.
+      security: [{token: []}, {}]
+      requestBody:
+        content:
+          application/json: {schema: {type: object, required: [device_code], properties: {device_code: {type: string}}}}
       responses:
         "200": {$ref: "#/components/responses/Done"}
         "401": {$ref: "#/components/responses/Error"}
@@ -415,7 +439,7 @@ paths:
       summary: Who the token belongs to
       security: [{token: []}]
       responses:
-        "200": {description: OK, content: {application/json: {schema: {type: object, required: [handle, may_write], properties: {handle: {oneOf: [{$ref: "#/components/schemas/Handle"}, {type: "null"}]}, may_write: {type: boolean}, since: {type: [string, "null"]}}}}}}
+        "200": {description: OK, content: {application/json: {schema: {type: object, required: [handle, may_write], properties: {handle: {oneOf: [{$ref: "#/components/schemas/Handle"}, {type: "null"}]}, may_write: {type: boolean}, why_not: {$ref: "#/components/schemas/WhyNot"}, since: {type: [string, "null"]}}}}}}
         "401": {$ref: "#/components/responses/Error"}
     delete:
       tags: [account]
@@ -482,11 +506,16 @@ components:
     Pace: {enum: [tight, natural, loose]}
     Aspect: {enum: [pacing, captions, picture, movement, graphics, sound, shorts, easy]}
     Aspects: {type: object, propertyNames: {$ref: "#/components/schemas/Aspect"}, additionalProperties: {enum: [well, so-so, badly]}}
+    WhyNot:
+      description: Null when the person may write. Else what a write would be refused with now.
+      oneOf:
+        - {type: "null"}
+        - {type: object, required: [code, message], properties: {code: {enum: [read_only, muted, no_handle]}, message: {type: string}}}
     Error:
       type: object
       required: [error, message]
       properties:
-        error: {type: string}
+        error: {type: string, description: "A word that does not change. Those of 429 and 503 are explained under Limits; one a client does not know means what its status means"}
         message: {type: string}
         field: {type: string}
         latest: {type: integer}
@@ -653,7 +682,7 @@ components:
           type: [object, "null"]
           required: [path, sha256, bytes, created_at, styles, complete]
           properties: {path: {type: string}, sha256: {$ref: "#/components/schemas/Sha256"}, bytes: {type: integer}, created_at: {$ref: "#/components/schemas/Time"}, styles: {type: integer}, complete: {type: boolean, description: False when the hub has more styles than fit; the index itself always lists all}}
-    DeviceAsk: {type: object, properties: {system: {enum: [linux, mac, windows], description: Shown to the person who confirms}}}
+    DeviceAsk: {type: object, properties: {system: {enum: [linux, mac, windows], description: Shown to the person who confirms}, version: {type: string, examples: ["0.4.5"], description: "The version of Rushes, shown to the person who confirms. Anything that is not a version number is left out"}}}
     Device:
       type: object
       required: [device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval]

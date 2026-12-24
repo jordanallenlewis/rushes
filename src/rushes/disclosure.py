@@ -77,7 +77,9 @@ OUTBOUND = {
     "rushes.lan:<module>": "no take data: the connection that accepts only a paired worker's own certificate",
     "rushes.lan:opener": "no take data: builds the opener rushes.workers:_post and Client._open use",
     "rushes.hub:<module>": "no take data: imports http.client for its connections and exception types",
-    "rushes.hub:_ask": "no take data: shared styles, when the user asks for them; what a publish sends is shown and confirmed",
+    # every request to the hub, shared styles and the account: ``hub._on`` refuses while shared styles are off, except to
+    # end a sign-in the person ended (that one token or code is all it sends). A publish is shown and confirmed first.
+    "rushes.hub:_ask_once": "no take data: shared styles and the account, when the user asks; off: rushes profile hub off",
     "rushes.readiness:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.workers:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",

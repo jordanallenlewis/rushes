@@ -215,6 +215,7 @@ def test_a_silent_worker_in_a_pool_counts_as_gone_and_its_piece_moves_on(monkeyp
 
 
 class _Ctx:
+    take = scratch = None  # no project of the person, so nothing that has to stay on this device
     utilization = None
     backend = "remote:cuda"
     params: dict = {}  # noqa: RUF012

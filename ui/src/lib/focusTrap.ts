@@ -1,3 +1,6 @@
+/** The open dialogs, the one on top last. */
+const open: HTMLElement[] = [];
+
 /** A dialog's keys: Escape closes, Tab stays inside, and no key reaches the screen under it. Focus goes back when it closes. */
 export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: () => void } {
   const opener = document.activeElement as HTMLElement | null;
@@ -12,7 +15,11 @@ export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: ()
     }
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   };
+  // A button that is disabled while it works loses the focus to the page itself: the keys are still this dialog's.
+  const stray = (e: KeyboardEvent) => { if (e.target === document.body && open.at(-1) === node) keys(e); };
+  open.push(node);
   node.addEventListener('keydown', keys);
+  document.addEventListener('keydown', stray, true);
   (node.querySelector<HTMLElement>('[data-first]') ?? node.querySelector<HTMLElement>('input, button'))?.focus();
-  return { destroy: () => { node.removeEventListener('keydown', keys); requestAnimationFrame(() => opener?.isConnected && opener.focus()); } };
+  return { destroy: () => { open.splice(open.indexOf(node), 1); node.removeEventListener('keydown', keys); document.removeEventListener('keydown', stray, true); requestAnimationFrame(() => opener?.isConnected && opener.focus()); } };
 }

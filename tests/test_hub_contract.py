@@ -126,9 +126,14 @@ def test_writing_needs_a_token():
 
 @needs_hub
 def test_device_flow_before_anyone_says_yes():
-    d = ok("Device", call("POST", "/hub/v1/device", {"system": "linux"}))
-    code, body, _ = call("POST", "/hub/v1/device/token", {"device_code": d["device_code"]})
+    d = ok("Device", call("POST", "/hub/v1/device", {"system": "linux", "version": "0.4.0"}))
+    mine = {"device_code": d["device_code"]}
+    code, body, _ = call("POST", "/hub/v1/device/token", mine)
     assert (code, json.loads(body)["error"]) == (400, "authorization_pending")
+    for _ in range(2):  # given up, and once more for a lost answer
+        ok(None, call("DELETE", "/hub/v1/device/token", mine))
+    code, body, _ = call("POST", "/hub/v1/device/token", mine)
+    assert (code, json.loads(body)["error"]) == (400, "expired_token")
     code, body, _ = call("POST", "/hub/v1/device/token", {"device_code": "x" * 43})
     assert code == 400 and json.loads(body)["error"] in ("expired_token", "invalid_grant")
 

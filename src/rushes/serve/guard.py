@@ -8,6 +8,7 @@ import ipaddress
 import os
 import re
 import stat
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,16 @@ def is_lan(addr: str) -> bool:
     return not ipaddress.ip_address(addr).is_loopback
 
 
+PASSED_ON = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
+
+
+def passed_on(headers: Iterable[str]) -> bool:
+    """Whether a proxy passed the request on, by the names of its headers. A proxy on this computer connects from here for
+    everybody, so what one has passed on is not from here. nginx and HAProxy send none of these by themselves: set
+    X-Forwarded-For, or start with ``--no-account``."""
+    return any(k in PASSED_ON or k.startswith("x-forwarded") for k in map(str.lower, headers))
+
+
 def _hostport(host: str, port: int) -> str:
     return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
@@ -83,13 +94,10 @@ def token_ok(given: str | None, token: str) -> bool:
     return bool(given) and hmac.compare_digest(given.encode(), token.encode())
 
 
-PASSED_ON = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
-
-
 def here(request: Any) -> bool:
-    """Whether the request comes from this computer: from loopback, or from the very address it was sent to. A proxy on this
-    computer connects from here for everybody, so what one has passed on is not from here."""
-    if request.client is None or any(k in PASSED_ON or k.startswith("x-forwarded") for k in request.headers):
+    """Whether the request comes from this computer: from loopback, or from the very address it was sent to, and not
+    passed on by a proxy (`passed_on`: nginx and HAProxy have to be told to say so)."""
+    if request.client is None or passed_on(request.headers):
         return False
     try:
         ip = ipaddress.ip_address(request.client.host)

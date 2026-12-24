@@ -23,7 +23,7 @@ minor release.
 | `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--as` `--ask` `--ask-again` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | your profiles: list, show, explain, create, export, import |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
-| `worker` | beta | `worker_cmd` `address` `id` | `--clear` `--code` `--host` `--json` `--port` `--remove` `--root` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
+| `worker` | beta | `worker_cmd` `address` `id` | `--allow` `--clear` `--code` `--host` `--json` `--keep` `--mine` `--not-mine` `--port` `--refuse` `--remove` `--root` `--show` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
 | `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
@@ -50,7 +50,7 @@ minor release.
 | `storyboard` | beta | `action` `take` | `--events` `--hardware` `--json` `--no-improve` `--out` `--profile` `--profile-path` `--set` `--sketch` `-p` | the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat (make: read the recordings and propose one; show: print the last one; approve: the edit follows it from now on; withdraw: take the approval back) |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
-| `serve` | beta | - | `--host` `--json` `--new-token` `--open` `--port` `--profile-path` `--root` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |
+| `serve` | beta | - | `--host` `--json` `--new-token` `--no-account` `--open` `--port` `--profile-path` `--root` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |
 | `contract` | beta | - | `--json` `--markdown` | the JSON contract: commands, flags, error kinds, exit codes |
 
 `rushes run --tier draft --json` is `rushes draft --json` under the `run` command: its `data` is the draft record
