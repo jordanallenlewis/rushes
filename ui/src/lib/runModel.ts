@@ -1,6 +1,6 @@
 // Folds the rushes.event/1 stream (docs/reference/events.md) into what the run view shows. Pure: no DOM, no I/O.
 import { stepDoing, stepInSentence } from './stepNames';
-import type { RushesEvent, FailureText } from './types';
+import type { RushesEvent, FailureText, StageState } from './types';
 
 type RunError = FailureText & { kind: string; message: string; fix: string };
 
@@ -70,6 +70,8 @@ export interface RunView {
   failed: string | null;
   secs: number | null;
   endError: RunError | null;
+  /** The local model, once its server said something about it: `since` is when the run asked it (event time). */
+  model?: { state: 'loading' | 'ready' | 'down'; since: number } | null;
   /** Stages that went on degraded (notice events), newest last; one per stage and message. */
   notices: { stage: string; kind: string; message: string; fix: string | null; t: number; video_t?: number }[];
 }
@@ -139,6 +141,11 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     next.current = null;
     if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
     next.log = log(s, ev, ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
+    return next;
+  }
+  if (ev.type === 'model') {
+    next.model = { state: ev.state, since: ev.t - (ev.secs ?? 0) };
+    next.log = log(s, ev, ev.state === 'loading' ? 'the local model is loading' : ev.state === 'ready' ? 'the local model is ready' : 'the local model did not answer');
     return next;
   }
   const name = ev.stage;
@@ -363,6 +370,17 @@ export function deviceLabel(backend: string | null | undefined): { kind: 'cpu' |
   if (kind === 'gpu') return { kind: 'gpu', name };
   if (/[-_ ]/.test(backend)) return { kind: laneKind(backend), name: laneLabel(backend) };
   return { kind: 'cpu', name: backend };
+}
+
+const WHY_WITHOUT = { loading: 'was still loading when it was needed', slow: 'took too long to answer', down: 'did not answer' };
+
+/** Which parts of a result the built-in rules made because the local model gave no answer; null: none. */
+export function withoutModel(stages: Record<string, StageState> | undefined): string | null {
+  const rows = Object.values(stages ?? {}).flatMap((stage) => (stage.without_model ? [stage.without_model] : []));
+  if (!rows.length) return null;
+  const parts = rows.map((row) => row.parts);
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}` : parts[0];
+  return `The local model ${WHY_WITHOUT[rows[0].reason] ?? WHY_WITHOUT.down}. Built-in rules made ${list}.`;
 }
 
 export function fmtSecs(s: number | null | undefined): string {

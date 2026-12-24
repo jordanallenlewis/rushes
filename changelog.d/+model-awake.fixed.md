@@ -1,0 +1,1 @@
+A local model that sleeps when idle is woken as soon as a run starts, so its loading time no longer holds up the planning step. While it loads, the Run page says so with the seconds. If it still comes too late, the result names the parts the built-in rules made, and one button (or `rushes run --retry-model`) repeats only those.

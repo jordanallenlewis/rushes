@@ -94,6 +94,19 @@ def test_rerun_maps_to_force_only(root, fake, monkeypatch):
     assert argv[argv.index("--only") + 1] == "captions" and "--force" in argv and "--from" not in argv
 
 
+def test_repeat_what_the_rules_made_is_one_flag_and_not_for_a_draft(root, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_SLEEP", "0")
+    c = make_client(root)
+    argv_file = fake(c)
+    r = c.post("/api/takes/take1/run", json={"retry_model": True, "tier": "draft"}, headers=AUTH)
+    assert r.status_code == 400 and "retry_model" in r.json()["error"]["fix"]
+    r = c.post("/api/takes/take1/run", json={"retry_model": True}, headers=AUTH)
+    assert r.status_code == 202
+    _wait(c, r.json()["data"]["run_id"], lambda v: v["state"] == "done")
+    argv = json.loads(argv_file.read_text())
+    assert "--retry-model" in argv and "--force" not in argv and "--only" not in argv
+
+
 def test_run_409_when_locked(root, fake):
     c = make_client(root)
     fake(c)

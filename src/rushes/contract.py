@@ -222,6 +222,7 @@ _EVENT_MEANING = {
     "decided": "agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id)",
     "done": "terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`)",
     "error": "terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks`",
+    "model": "the local model at the start of a run: `state` (`loading`, `ready` or `down`), `secs` waited so far",
     "run_end": "`ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix`",
 }
 

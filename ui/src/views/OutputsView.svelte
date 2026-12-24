@@ -16,10 +16,11 @@
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import Transport from '../components/Transport.svelte';
 
-  let { s, runs }: { s: Session; runs: TakeRuns } = $props();
+  let { s, runs, onrepeat }: { s: Session; runs: TakeRuns; onrepeat?: () => void } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
@@ -315,6 +316,7 @@
           </section>
         {/if}
       </div>
+      <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
       {#if qa}
         {#if qa.skills.length}
           <details class="checks">
@@ -499,6 +501,7 @@
   .stage.empty { background: var(--c-surface); }
 
   /* thumbnails: three across, the result of the checks as a line under each */
+  .unmade:not(:empty) { padding: 0 var(--s-5) var(--s-4) var(--s-6); }
   .grid3 { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-6); }
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
   .th[aria-pressed='true'] { outline-color: var(--c-text); }

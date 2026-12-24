@@ -98,10 +98,16 @@ listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); 
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
-server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. One that takes the connection
-but does not answer yet, such as a llama.cpp server waking from `--sleep-idle-seconds`, gets up to `llm.timeout`
-(300 s) to load its model, and the log says so. That long wait happens once per server; after it, each request only looks
-again briefly, so a model that finishes loading later is still used. `plan.json` `text_tier` and `copy.json`
+server that is down costs at most `llm.detect_timeout`, not `llm.timeout`.
+
+**A local model that sleeps when idle** (llama.cpp with `--sleep-idle-seconds`) can need minutes to load again. A run
+asks it for one token at its very start, so it loads while the recording is read, and the Run page and the log say
+"loading" with the seconds. A step that needs the model before it is there waits up to `llm.timeout` (300 s): the steps
+before the cut share one such wait, the title, thumbnails and Shorts beside the edit share another. When the wait ends
+without the model, the built-in rules do that part, the result names it, and **Repeat these with the model** (or
+`rushes run <take> --retry-model`) makes only those parts again.
+
+`plan.json` `text_tier` and `copy.json`
 `text_tier` / `title_source` record which tier produced the text and why, and the stages emit
 `decided` events with the same.
 

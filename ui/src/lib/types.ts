@@ -344,6 +344,8 @@ export interface RunRequest {
   only?: string[];
   set?: string[];
   force?: boolean;
+  /** Make again only what the built-in rules made because the local model did not answer. */
+  retry_model?: boolean;
   no_signoff?: boolean;
   /** Who approves the storyboard before anything heavy starts: the person, or the profile. */
   storyboard?: 'ask' | 'auto';
@@ -356,6 +358,8 @@ export interface StageState {
   at?: string;
   key?: string;
   secs?: number;
+  /** The step went on with its rules because the local model did not answer. */
+  without_model?: { reason: 'loading' | 'slow' | 'down'; parts: string };
   [k: string]: unknown;
 }
 
@@ -536,6 +540,13 @@ export interface DeviceEvent extends EventBase {
   backend: string;
   engine?: string;
 }
+/** model: the local model the run will ask, while its server loads it. */
+export interface ModelEvent extends EventBase {
+  type: 'model';
+  stage: null;
+  state: 'loading' | 'ready' | 'down';
+  secs: number;
+}
 /** notice: the stage goes on degraded (a warning or a plain notice), with one command that fixes it. */
 export interface NoticeEvent extends EventBase {
   type: 'notice';
@@ -547,6 +558,7 @@ export interface NoticeEvent extends EventBase {
 }
 export type RushesEvent =
   | NoticeEvent
+  | ModelEvent
   | RunStartEvent
   | StartEvent
   | ProgressEvent
