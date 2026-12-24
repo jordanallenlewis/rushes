@@ -233,7 +233,7 @@
           // use the last whole run as an upper estimate, before any write.
           const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
-          const duration = stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
+          const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
             minutes = Math.ceil(duration / 60);
             unsure = parsed?.understood === false; // the server reads it again and may find a change

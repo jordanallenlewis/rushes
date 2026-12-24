@@ -3,6 +3,7 @@ import type { Capabilities } from './types';
 
 export const SETTINGS_SECTIONS = [
   { id: 'general', label: 'General', icon: 'settings', aliases: [] as string[] },
+  { id: 'account', label: 'Account', icon: 'person', aliases: ['sign in', 'sign out', 'log in', 'log out', 'my account', 'handle'] },
   { id: 'appearance', label: 'Appearance', icon: 'contrast', aliases: ['look', 'colours', 'colors'] },
   { id: 'ai', label: 'AI services', icon: 'spark', aliases: ['llm', 'model server', 'provider', 'agent programs', 'privacy'] },
   { id: 'models', label: 'Models', icon: 'chip', aliases: ['speed', 'check'] },
@@ -13,10 +14,11 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 export type SectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
-type Caps = Pick<Capabilities, 'ai_services' | 'setup'>;
+type Caps = Pick<Capabilities, 'ai_services' | 'setup' | 'hub'>;
 /** A part is listed when this server has what it shows. */
 export function sectionShown(id: SectionId, caps: Caps): boolean {
   if (id === 'ai') return !!caps.ai_services;
+  if (id === 'account') return !!caps.hub;
   if (id === 'models') return !!caps.setup;
   return true;
 }

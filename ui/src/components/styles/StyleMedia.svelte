@@ -10,7 +10,7 @@
   import StyleDrawing from './StyleDrawing.svelte';
 
   let { style, wanted = false, big = false }: { style: StyleCard; wanted?: boolean; big?: boolean } = $props();
-  let bad = $state(false); let failed = $state(false); let running = $state(false);
+  let bad = $state(false); let shown = $state(false); let failed = $state(false); let running = $state(false);
   const id = $derived(`${big ? 'page' : 'card'}:${style.id}`);
   const on = $derived(hub.playing === id);
   const clip = $derived(style.clip && !failed);
@@ -26,7 +26,7 @@
 </script>
 
 <div class="media" class:big>
-  {#if style.poster && !bad}<img src={app.client.styleMedia(style.id, 'poster.jpg')} alt="" loading="lazy" decoding="async" onerror={() => (bad = true)} />
+  {#if style.poster && !bad}<img src={app.client.styleMedia(style.id, 'poster.jpg')} alt="" class:shown loading="lazy" decoding="async" onload={() => (shown = true)} onerror={() => (bad = true)} />
   {:else}<StyleDrawing facts={style.facts} kind={style.kind} />{/if}
   {#if on && clip}
     <video class:running src={app.client.styleMedia(style.id, 'clip.mp4')} muted loop autoplay playsinline tabindex="-1" aria-hidden="true" onplaying={() => (running = true)} onerror={() => { failed = true; hub.playing = ''; }}></video>
@@ -39,6 +39,7 @@
 <style>
   .media { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-md); background: var(--c-raised); }
   img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline-color: transparent; }
+  img { opacity: 0; transition: opacity var(--m-base) var(--ease); } img.shown { opacity: 1; }
   .media::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--c-line); pointer-events: none; }
   video { background: var(--c-raised); opacity: 0; transition: opacity var(--m-base) var(--ease); }
   video.running { opacity: 1; }

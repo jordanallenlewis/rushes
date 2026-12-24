@@ -9,6 +9,8 @@ from rushes import signs
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import transcribe as tr
 
+from .conftest import heard_voice
+
 HITS = [{"t": 20, "frame": 600}, {"t": 22, "frame": 660}]
 NAMES = {"THALLEES": HITS}
 
@@ -136,6 +138,7 @@ def test_transcript(ctx_factory, monkeypatch, mode):
     write_artifact(ctx.w("ingest.json"), "ingest", {"main": str(path), "fps": 30, "width": 120, "height": 100, "duration": 65})
     if mode == "sidecar":
         write_artifact(ctx.take / "words.json", "words", words())
+    heard_voice(ctx.w("voice.wav"))
     monkeypatch.setattr(tr, "run", lambda *a: None)
     monkeypatch.setattr(tr, "faster_whisper", lambda *a, **kw: words()[:3] if mode == "ordinary" else words())
     import importlib.metadata
