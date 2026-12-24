@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from .clock import sleep_here
+
 _p = Path(__file__).resolve().parents[1] / ".github/scripts/no_runner_retry.py"
 _spec = importlib.util.spec_from_file_location("no_runner_retry", _p)
 R = importlib.util.module_from_spec(_spec)
@@ -46,7 +48,7 @@ def test_the_first_rerun_is_at_once_and_later_ones_wait(monkeypatch):
 
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setattr(R, "gh", gh)
-    monkeypatch.setattr(R.time, "sleep", slept.append)
+    sleep_here(monkeypatch, slept.append)
     assert R.main(["7", "1"]) == 0 and slept == []
     assert R.main(["7", "3"]) == 0 and slept == [R.WAIT_S]
     assert R.main(["7", "5"]) == 0 and slept == [R.WAIT_S]
