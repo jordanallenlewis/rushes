@@ -30,6 +30,7 @@ Invariants:
 - Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
+- A Short's captions are one line inside the safe width as drawn. Test: tests/test_shorts_captions_fit.py::test_drawn_captions_stay_in_the_safe_width
 - A Short burns its captions with the brand's faces and the bundled Inter, as the master does. Test: tests/contracts/test_captions.py::test_a_short_burns_with_the_brand_face_and_inter
 """
 
@@ -47,6 +48,7 @@ from .. import exposure_match, mezzanine, roles
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..captions_place import BOX_PAD
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
 from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
@@ -70,12 +72,15 @@ from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
 from ..util import log, norm_words
 from .captions import (
     HIGHLIGHTS,
+    Reading,
     build_emphasis_subs,
     build_subs,
     caption_cfg,
     chunk_words,
+    display_case,
     faces_in_output,
     reading_rules,
+    row_width,
 )
 from .cut import out_time
 from .picture import fit_chain
@@ -87,6 +92,9 @@ PAD_IN, PAD_OUT = 0.2, 0.35  # s of the master kept before the first and after t
 FADE_IN, FADE_OUT = 0.05, 0.25  # s
 CAP_SIZE = 0.056  # caption font, a share of the Short's height
 CAP_CHARS = 18  # characters per caption line in a Short
+MIN_CHARS = 8  # a line is never cut shorter than this to fit: longer words are drawn smaller instead
+BOUNCE_PEAK = 1.12  # `captions.animate = "bounce"` passes this share of the full size (`captions.entrance`)
+EMPHASIS_BOX, EMPHASIS_SOFT = 0.2, 0.14  # an emphasis card's box and its soft edge past the letters, of the font size
 FONTS_DIR = "short-fonts"  # work/short-fonts/: the burn's font folder, apart from the render's (the two run side by side)
 MAX_RUNS = 8  # pieces (open decoders) per window part, as the master's render
 PIP_DROPPED = (
@@ -217,6 +225,7 @@ def vertical_captions(ctx: Ctx) -> dict:
     from ..profiles import BUILTIN  # noqa: PLC0415
 
     defaults = {"style": "highlight", "max_chars": CAP_CHARS, "size": CAP_SIZE, "position": 0.708, "outline": 0.018}
+    # one line whatever the wide video uses; `short_caption_subs` also shortens it to what the upright picture can hold
     sources = ctx.profile.source
     overrides = {
         key: ctx.p("captions." + key, value)
@@ -224,7 +233,7 @@ def vertical_captions(ctx: Ctx) -> dict:
         else value
         for key, value in defaults.items()
     }
-    return overrides | {"highlight": short_highlight(ctx)}
+    return overrides | {"highlight": short_highlight(ctx), "lines": 1}
 
 
 def vertical_platforms(ctx: Ctx) -> list[dict]:
@@ -266,7 +275,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
-    version=7,
+    version=8,
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
         "llm",
@@ -362,6 +371,45 @@ def _caption_words(ctx: Ctx, T0: float, T1: float) -> list[list]:
     return [[w[0] - T0, w[1] - T0, w[2]] for w in ow if T0 <= w[0] and w[1] <= T1]
 
 
+def caption_reach(C: dict, fs: float) -> float:
+    """How far (px) a caption's outline, shadow or box is drawn past its letters on each side."""
+    if float(C.get("box", 0.0) or 0.0) > 0:
+        return fs * BOX_PAD + 2
+    return fs * (float(C.get("outline", 0.0)) + float(C.get("shadow", 0.0))) + 2
+
+
+def fit_chunks(
+    words: list[list], cfg: dict, room: float, fs: int, rules: Reading, joins: list[float], runtime: float
+) -> list[list[list]]:
+    """One-line captions whose letters take at most ``room`` px at font size ``fs``, measured in the font that draws
+    them: the longest line length at which every caption fits; one that is still too wide (words joined because they
+    are spoken too fast to be shown apart) is split. Only a single word can stay wider (`build_subs` draws it smaller)."""
+    C, B = cfg["captions"], cfg["brand"]
+
+    def wide(c: list[list]) -> bool:
+        text = " ".join(w[2] for w in display_case([c], C)[0])
+        return len(c) > 1 and row_width(C, B, text, fs) > room
+
+    best: tuple[int, list[list[list]]] | None = None
+    for n in range(int(C["max_chars"]), MIN_CHARS - 1, -1):
+        chunks = chunk_words(words, n, 1, rules, joins, runtime)
+        over = sum(map(wide, chunks))
+        if best is None or over < best[0]:
+            best = over, chunks
+        if not over:
+            break
+    out: list[list[list]] = []
+    todo = list(best[1]) if best else chunk_words(words, int(C["max_chars"]), 1, rules, joins, runtime)
+    while todo:
+        c = todo.pop(0)
+        if wide(c):
+            j = max((j for j in range(1, len(c)) if not wide(c[:j])), default=1)
+            todo[0:0] = [c[:j], c[j:]]
+        else:
+            out.append(c)
+    return out
+
+
 def short_caption_subs(
     ctx: Ctx,
     T0: float,
@@ -379,6 +427,10 @@ def short_caption_subs(
     mode = str(ctx.p("captions.mode", "running"))
     if mode == "off":
         return pysubs2.SSAFile()
+    C, B = cfg["captions"], cfg["brand"]
+    x0, _, x1, _ = safe_box(W, H, vertical_platforms(ctx))
+    mid = W // 2 if cx is None else cx
+    safe_w = 2 * min(mid - x0, x1 - mid)  # the lines are centred: as far as the nearer side of the safe box allows
     if mode == "emphasis":
         report = read_artifact(ctx.w("captions.json"), "captions") if ctx.w("captions.json").exists() else {}
         cards = []
@@ -396,11 +448,25 @@ def short_caption_subs(
                 }
             )
         local_cfg = {**cfg, "captions": {**cfg["captions"], "emphasis_position": cfg["captions"]["position"]}}
-        return build_emphasis_subs(cards, local_cfg, W, H, cx=cx)
+        full = build_emphasis_subs(cards, local_cfg, W, H, cx=cx)
+        fs = int(full.styles["Emphasis"].fontsize)
+        placed = []
+        for card in cards:
+            text = " ".join(str(w[2]).upper() for w in card["words"])
+            width = row_width(C, B, text, fs, bold=True) + 2 * EMPHASIS_BOX * fs
+            # the soft edge keeps its size however small the card is drawn
+            placed.append({"baseline": float(C["position"]), "scale": min(1.0, (safe_w - 4 - 2 * EMPHASIS_SOFT * fs) / width)})
+        return build_emphasis_subs(cards, local_cfg, W, H, placed, cx=cx)
     rules = rules or reading_rules(cfg["captions"])
     words = _caption_words(ctx, T0, T1)
-    chunks = chunk_words(words, int(cfg["captions"]["max_chars"]), int(cfg["captions"]["lines"]), rules, joins, runtime)
-    return build_subs(chunks, cfg, W, H, rules=rules, runtime=runtime, cx=cx)
+    fs = int(round(H * C["size"]))
+    room = safe_w - 2 * caption_reach(C, fs)
+    if C.get("animate") == "bounce":  # it grows past its size on the way in
+        room /= BOUNCE_PEAK
+    chunks = fit_chunks(words, cfg, room, fs, rules, joins, runtime)
+    # the row is settled here: no later step may wrap it again
+    one = {**cfg, "captions": {**C, "lines": 1, "max_chars": max((len(" ".join(w[2] for w in c)) for c in chunks), default=1)}}
+    return build_subs(chunks, one, W, H, rules=rules, runtime=runtime, cx=cx, text_w=room)
 
 
 def _check(dst: Path, frames: int, fps: float) -> None:
@@ -636,7 +702,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     ]
     # the layout: safe zones of the vertical platforms, the caption band, the overlays re-placed
     portrait = vertical_captions(ctx)
-    size, lines = float(portrait["size"]), int(ctx.p("captions.lines", 1))
+    size, lines = float(portrait["size"]), int(portrait["lines"])
     band = caption_band(safe, W, H, size, lines)
     band["baseline"] = min(band["baseline"], float(portrait["position"]))
     band["top"] = max(safe[1], round(H * (band["baseline"] - lines * size * 1.25)))
