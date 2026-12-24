@@ -124,6 +124,21 @@ export function trouble(e: unknown): Trouble {
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }
 }
+/** Why a sign-in ended without one, and the way on. */
+export function saySignIn(why: string | undefined, message = '', site = 'the site'): string {
+  switch (why) {
+    case 'expired_token': return 'The code ran out before it was confirmed.';
+    case 'access_denied': return `The sign-in was refused on ${site}. Nothing changed here.`;
+    case 'no_handle': return `Choose the name others see on ${site} first, then sign in here.`;
+    case 'signed_out': return `You were signed out: ${site} no longer knows this sign-in. It ran out, or it was removed on your account page.`;
+    case 'closed': return `${site[0].toUpperCase()}${site.slice(1)} takes no sign-ins yet.`;
+    case 'unreachable': case 'bad_answer': return `${site[0].toUpperCase()}${site.slice(1)} cannot be reached. Try again when you are online.`;
+    case 'not_saved': return `The sign-in could not be saved on this computer. ${sentence(message)}`.trim();
+    default: return message ? sentence(message) : 'That did not work.';
+  }
+}
+/** The word for what went wrong, "" when the server gave none. */
+export const codeOf = (e: unknown): string => String((dataOf(e) as { code?: unknown } | null | undefined)?.code ?? '');
 const dataOf = (e: unknown) => (e as ApiError | undefined)?.envelope?.data;
 /** When the site said to come back, "later" when it did not. */
 function inTime(data: unknown): string {

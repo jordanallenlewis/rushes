@@ -64,6 +64,7 @@ import type {
   Version,
   VersionCompare,
   VersionReverted,
+  HubAccount,
   HubSignin,
   HubState,
   SharedStyle,
@@ -513,6 +514,7 @@ export class Client {
   // ---- shared styles. The server asks the site; the page never does.
   hub(): Promise<HubState> { return this.get('api/hub'); }
   hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }
+  hubAccount(): Promise<HubAccount> { return this.get('api/hub/account'); }
   hubSignIn(): Promise<HubSignin> { return this.post('api/hub/signin', {}); }
   hubSignOut(): Promise<{ signed_out: boolean; told?: boolean }> { return this.post('api/hub/signout', {}); }
   sharedStyles(query: { q?: string; kind?: string; pace?: string; sort?: string; page?: number }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }

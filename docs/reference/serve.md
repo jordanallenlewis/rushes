@@ -87,14 +87,16 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
 | `GET /api/takes` | the takes under the root, their run folders and states |
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
-| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody |
+| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device `here` is `false`, and nothing about the account is in the answer |
+| `GET /api/hub/account` | asks the site whether it still knows the sign-in: `{handle, may_write, since}`. 409 `signed_out` when it does not; the sign-in is then gone here too |
+| Every route below that signs in or out, publishes, withdraws, rates, comments or reports, and `GET /api/hub/account` | only from the computer `rushes serve` runs on: 403 `not_here` for any other device, also one with the token |
 | Every `POST` below for shared styles | only from the studio's own page (`Origin`), and no `GET` from a page elsewhere (`Sec-Fetch-Site`): 403 `confirm`. While the site is not open: 503 `closed`, without a request |
 | `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `.../clip.mp4`, `GET /api/hub/updates` | `rushes profile search`, `look`, the preview picture made again here, the preview clip passed on, `update`. The page never talks to the hub itself |
 | `POST /api/hub/styles/{handle}/{name}/compare {with}` | what the style does differently from one of your profiles, in words. It fetches the style and writes no profile |
 | `GET`, `POST /api/hub/styles/{handle}/{name}/comments`, `POST /api/hub/comments/{id}/remove`, `POST .../rating/remove`, `GET /api/hub/people/{handle}` | read and write comments, take back a comment or rating of yours, the styles of one person |
 | `POST /api/profiles/{profile}/back {}` | undo an update of a shared style, keeping your own changes. Asks no hub |
 | `POST /api/hub/styles/{handle}/{name}/get`, `/fork`, `/withdraw`, `POST /api/profiles/{profile}/update`, `/remove` | the commands of the same names: first the answer says what would happen, `"yes": true` does it |
-| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signout` | `rushes profile try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`), `sign-out` |
+| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signout` | `rushes profile try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`: `signin.state` is `waiting`, `done` or `failed`, `signin.why` the reason in a word, `signin.offline` that the site does not answer now), `sign-out` |
 | `POST /api/profiles/{profile}/publish` | `rushes profile publish`: the first answer is exactly what becomes public and its hash. It is sent only with that hash (`seen`), the style's name typed by the person (`confirm`) and from the studio's own page |
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |

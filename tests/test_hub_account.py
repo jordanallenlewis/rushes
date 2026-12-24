@@ -82,6 +82,16 @@ def test_a_busy_hub_does_not_end_a_sign_in(fake_hub):
     assert e.value.code == "busy" and "in 2 minutes" in e.value.fix
 
 
+def test_a_token_whose_person_cannot_be_asked_is_not_lost(fake_hub):
+    """The hub gives a token once: when the next answer fails, the same sign-in goes on."""
+    s = hub.sign_in()
+    fake_hub.answers["/hub/v1/me"] = (503, b"<html>", None)
+    assert not s.ask() and s.offline and hub.account() == "" and TOKEN not in repr(s)
+    fake_hub.answers["/hub/v1/device/token"] = (400, {"error": "expired_token", "message": "x"}, None)
+    del fake_hub.answers["/hub/v1/me"]
+    assert s.ask() and hub.account() == "example" and not s.token
+
+
 def test_the_sign_in_goes_nowhere_else(fake_hub, tmp_path, monkeypatch):
     signed_in(fake_hub)
     fake_hub.asked.clear()

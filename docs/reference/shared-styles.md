@@ -240,6 +240,26 @@ What a hub answers is described in [hub-api.yaml](hub-api.yaml). Checking the li
 **Find more styles**, under the list in Profiles and under the profiles of a new project, opens the list of shared
 styles. Looking needs no account. The studio's own server talks to the site; your browser loads nothing from elsewhere.
 
+### Your account
+
+An account is only for sharing styles, rating them and commenting. Rushes edits, finds and gets styles without one, and
+never asks you to make one.
+
+**Sign in** at the foot of the sidebar opens **Settings, Account**. Rushes shows a code and a button that opens the site
+in your browser. Check that the site shows the same code and choose **Allow** there; Rushes goes on by itself, and the
+desktop app comes back to the front. You type no password in Rushes. Once you are signed in, the page shows:
+
+- your handle, the name others see. The site gives Rushes no other name, no picture and no e-mail address;
+- what this computer may do in your name: publish and withdraw styles, rate, comment and report. It cannot change your account;
+- **Open account**, your page on the site, which also lists every Rushes that is signed in;
+- **Sign out**, which ends the sign-in here and on the site. If the site cannot be told, Rushes says so, and you can remove
+  it on your page there.
+
+Opening this page asks the site once whether it still knows the sign-in. The account belongs to the computer Rushes runs
+on: a studio opened from [another device](serve.md) does not see who is signed in and cannot act in that name.
+
+### Styles
+
 | You want to | Do this |
 |---|---|
 | Find one | Choose a kind of video and a pace, or search. Point at a style, focus it or tap its play button to see the sample move |

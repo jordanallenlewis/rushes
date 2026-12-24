@@ -952,9 +952,12 @@ export type StyleKind = 'camera' | 'screen' | 'narrated' | 'vertical';
 export type StylePace = 'tight' | 'natural' | 'loose';
 export type StyleSort = 'best' | 'new' | 'name';
 export type StyleFacts = Record<string, string | number | boolean>;
-export interface HubSignin { state: 'waiting' | 'done' | 'failed'; code: string; link: string; message: string }
-/** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to. */
-export interface HubState { enabled: boolean; address: string; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
+export interface HubSignin { state: 'waiting' | 'done' | 'failed'; code: string; link: string; message: string; why?: string; offline?: boolean }
+/** GET /api/hub/account: what the site says of the sign-in when it is asked. */
+export interface HubAccount { handle: string; may_write: boolean; since: string }
+/** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
+ * `here`: false on another device, which is told nothing about the account. */
+export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
 export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;

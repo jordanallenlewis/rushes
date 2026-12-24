@@ -1,8 +1,9 @@
 // Shared styles in the studio: who is signed in, what the list last showed (so that going back finds it as it was),
 // the project somebody came from, and drafts that are being tried. The server talks to the site, never this page.
 import { app } from './app.svelte';
-import { trouble, type Trouble } from './styleWords';
-import type { HubState, Run, StyleCard, StyleHave, StyleSort } from './types';
+import { comeForward } from './platform';
+import { codeOf, saySignIn, trouble, type Trouble } from './styleWords';
+import type { HubAccount, HubState, Run, StyleCard, StyleHave, StyleSort } from './types';
 
 export interface Tried { style: string; take: string; profile: string; run: Run; had: boolean }
 
@@ -28,6 +29,8 @@ class Hub {
   listOld = $state<string | null>(null);
   /** Signed out here, but the site could not be told. */
   untold = $state(false);
+  /** What the site last said of the sign-in: null before it was asked, `offline` when it did not answer. */
+  about = $state.raw<HubAccount | 'offline' | null>(null);
   signing = $state(false); signProblem = $state('');
   /** The card or page whose clip is playing: one at a time. */
   playing = $state('');
@@ -36,11 +39,26 @@ class Hub {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   get handle(): string { return this.state?.handle ?? ''; }
+  /** The site by its name, such as rushes.cloud. */
+  get site(): string { try { return new URL(this.state?.address ?? '').hostname; } catch { return 'the site'; } }
+  /** The person's page there: only an https address, or this computer's own. */
+  get accountPage(): string { const p = this.state?.account_page ?? ''; return /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(p) ? p : ''; }
+  /** The studio is open on another device than the one it runs on: the account is not for that one. */
+  get elsewhere(): boolean { return this.state?.here === false; }
   get filtered(): boolean { return !!(this.q.trim() || this.kind || this.pace); }
 
   async load(): Promise<void> {
     if (!app.caps.hub) return;
-    try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ }
+    try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ return; }
+    if (this.state.signin?.state === 'waiting' && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
+  }
+  /** Ask the site whether the sign-in still counts. Only when the person opens their account. */
+  async look(): Promise<void> {
+    if (!this.handle || !this.state?.enabled) return;
+    try { this.about = await app.client.hubAccount(); } catch (e) {
+      if (codeOf(e) !== 'signed_out') { this.about = 'offline'; return; }
+      await this.load(); this.about = null; this.signProblem = saySignIn('signed_out', '', this.site);
+    }
   }
   /** The list from its first page, or the next one. */
   async search(next = false): Promise<void> {
@@ -76,6 +94,12 @@ class Hub {
     try { this.state = await app.client.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
   }
 
+  /** What the menus of the shared styles say of the account; nothing on another device. */
+  accountMenu(ask: () => void): { label: string; icon: string; run: () => void }[] {
+    if (this.elsewhere) return [];
+    if (!this.handle) return [{ label: 'Sign in', icon: 'person', run: ask }];
+    return [{ label: 'Your account', icon: 'person', run: () => app.go({ view: 'settings', take: null, section: 'account' }) }, { label: `Sign out ${this.handle}`, icon: 'close', run: () => void this.signOut() }];
+  }
   async signIn(): Promise<void> {
     if (this.signing) return;
     this.signing = true; this.signProblem = ''; this.untold = false;
@@ -84,7 +108,11 @@ class Hub {
       if (this.state) this.state = { ...this.state, signin };
       else await this.load();
       this.wait();
-    } catch (e) { this.signing = false; const t = trouble(e); this.signProblem = `${t.title}. ${t.text}`; }
+    } catch (e) { this.signing = false; this.signProblem = this.why(e); }
+  }
+  private why(e: unknown): string {
+    const code = codeOf(e); const t = trouble(e);
+    return ['closed', 'unreachable', 'bad_answer'].includes(code) ? saySignIn(code, '', this.site) : `${t.title}. ${t.text}`;
   }
   private wait(): void {
     clearTimeout(this.timer);
@@ -93,8 +121,8 @@ class Hub {
       const s = this.state?.signin;
       if (s?.state === 'waiting') return this.wait();
       this.signing = false;
-      if (this.handle) { app.toast('ok', `Signed in as ${this.handle}`); return; }
-      this.signProblem = s?.message ? `It did not work: ${s.message}.` : 'It did not work. Get a new code.';
+      if (this.handle) { this.about = null; app.toast('ok', `Signed in as ${this.handle}`); comeForward(); return; }
+      this.signProblem = s === null && this.state ? '' : saySignIn(s?.why, s?.message, this.site); // null: ended in another tab
     }, 2000);
   }
   /** Leave the code alone: nothing is signed in, and the server stops waiting. */
@@ -104,7 +132,7 @@ class Hub {
     await this.load();
   }
   async signOut(): Promise<void> {
-    try { const d = await app.client.hubSignOut(); await this.load(); this.untold = d.signed_out && d.told === false; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
+    try { const d = await app.client.hubSignOut(); await this.load(); this.about = null; this.signProblem = ''; this.untold = d.signed_out && d.told === false; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }
 export const hub = new Hub();

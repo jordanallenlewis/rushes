@@ -6,6 +6,9 @@ happen, and does it with ``"yes": true``. Every POST has to come from the studio
 from a page elsewhere. Publishing asks for more: the hash of exactly what was shown (``seen``) and the style's name typed by
 the person (``confirm``). While the hub is not open, only the routes that need none work.
 
+The account belongs to the person at this computer. A studio opened from another device (``--host``) finds, looks at and
+gets styles, but is told nothing about who is signed in and can neither sign in or out nor do anything in that name (``not_here``).
+
 A refusal of the hub's client is an error envelope whose ``data.code`` is a word that does not change (``off``,
 ``closed``, ``unreachable``, ``signed_out``, ``blocked``, …), so that the page can say it its own way.
 
@@ -13,6 +16,7 @@ Invariants:
 - The sign-in is in no answer. Test: tests/test_serve_hub.py::test_the_page_never_gets_the_sign_in
 - A slow hub holds up nothing but the pages about it. Test: tests/test_serve_hub.py::test_a_slow_hub_holds_up_nothing_else
 - A program with the token alone does nothing in the person's name. Test: tests/test_serve_hub.py::test_every_post_comes_from_the_studios_own_page
+- Another device reads nothing of the account and changes nothing in it. Test: tests/test_serve_hub.py::test_the_account_is_for_this_computer_only
 - No page elsewhere makes this server ask the hub. Test: tests/test_serve_hub.py::test_a_page_elsewhere_cannot_make_the_studio_ask_the_site
 - Nothing is asked before the hub is open. Test: tests/test_serve_hub.py::test_while_the_site_is_closed_the_studio_asks_nothing
 - Nothing is published without the hash of what was shown and the name typed. Test: tests/test_serve_hub.py::test_publishing_from_the_page
@@ -20,6 +24,7 @@ Invariants:
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import threading
 import time
@@ -39,7 +44,7 @@ from ..profiles import list_profiles
 from .media import _LRU
 
 STATUS = {
-    "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
+    "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "not_here": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
     "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
     "rate_limited": 429, "daily_limit": 429, "account_again": 429, "hub_full": 503, "busy": 503, "resting": 503, "publishing_rests": 503, "read_only": 503, "gone": 409, "removed": 409,
 }  # fmt: skip
@@ -47,6 +52,22 @@ AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
 HERE = ("/api/hub", "/api/hub/signout", "/api/profiles/{profile}/back", "/api/profiles/{profile}/remove")  # need no hub
 STYLE = "/api/hub/styles/{handle}/{name}"
+
+
+def ended(state: str, message: str = "", why: str = "") -> dict[str, Any]:
+    """A sign-in that is over. ``why`` is a word that does not change, for the page."""
+    return {"state": state, "code": "", "link": "", "message": message, "why": why, "offline": False}
+
+
+def here(request: Request) -> bool:
+    """Whether the request comes from this computer: from loopback, or from the very address it was sent to."""
+    if request.client is None:
+        return False
+    try:
+        ip = ipaddress.ip_address(request.client.host)
+        return ip.is_loopback or ip == ipaddress.ip_address((request.scope.get("server") or ("", 0))[0])
+    except ValueError:
+        return False
 
 
 class SignIn:
@@ -62,7 +83,7 @@ class SignIn:
         with self._lock:
             self._n += 1
             mine = self._n
-            self.view = {"state": "waiting", "code": s.code, "link": s.link, "message": ""}
+            self.view = {"state": "waiting", "code": s.code, "link": s.link, "message": "", "why": "", "offline": False}
         threading.Thread(target=self._wait, args=(s, mine), daemon=True, name="hub-sign-in").start()
         return self.view
 
@@ -79,14 +100,18 @@ class SignIn:
                 return
             try:
                 if s.ask():
-                    end = {"state": "done", "code": "", "link": "", "message": ""}
+                    end = ended("done")
+                else:
+                    with self._lock:
+                        if self._n == mine and self.view:
+                            self.view = self.view | {"offline": s.offline}
             except HubError as e:
                 if e.code != "unreachable" or time.monotonic() > s.ends:
-                    end = {"state": "failed", "code": "", "link": "", "message": e.message}
+                    end = ended("failed", e.message, e.code)
                     if e.code == "account_again":  # the page has no other word on when
                         end["message"] += f". {e.fix.capitalize()}"
             except (RushesError, OSError) as e:
-                end = {"state": "failed", "code": "", "link": "", "message": getattr(e, "message", "it could not be saved here")}
+                end = ended("failed", getattr(e, "message", "it could not be saved here"), "not_saved")
         with self._lock:
             if self._n == mine:
                 self.view = end
@@ -133,8 +158,9 @@ def routes(
     pictures, clips = _LRU(256), _LRU(6)
     media = anyio.CapacityLimiter(MEDIA_AT_ONCE)
 
-    def on(path: str, command: str, *methods: str, limiter: anyio.CapacityLimiter = limiter) -> Callable:
-        """A route whose handler returns the data. Its work runs in a thread, a few at a time."""
+    def on(path: str, command: str, *methods: str, limiter: anyio.CapacityLimiter = limiter, account: bool = False) -> Callable:
+        """A route whose handler returns the data. Its work runs in a thread, a few at a time. ``account``: it reads or uses
+        the sign-in, so it is for the person at this computer."""
 
         def deco(fn: Callable) -> Route:
             @handle(command)
@@ -142,6 +168,8 @@ def routes(
                 body = await small_body(request) if request.method == "POST" else {}
                 try:
                     own_page(request)
+                    if account and not here(request):
+                        raise HubError("not_here", "the account is used on the computer Rushes runs on", "do it there", "usage")
                     if path not in HERE:
                         hub.must_be_offered()
                     data = await anyio.to_thread.run_sync(fn, request, body, limiter=limiter)
@@ -167,22 +195,24 @@ def routes(
         """What would happen, or with ``yes`` what did."""
         return plan.do() if body.get("yes") is True else plan.data | {"lines": plan.lines, "question": plan.question}
 
-    def state() -> dict[str, Any]:
+    def state(r: Request) -> dict[str, Any]:
         view = signing.view  # first: a sign-in that ends in between is then still waiting, never done without a name
-        return hub_cli.state() | {"signin": view}
+        if here(r):
+            return hub_cli.state() | {"signin": view, "here": True}
+        return hub_cli.state() | {"signin": None, "here": False, "handle": "", "account_page": "", "shared": {}}
 
     @on("/api/hub", "profile hub", "GET", "HEAD")
-    def _state(_r: Request, _b: dict) -> dict:
-        return state()
+    def _state(r: Request, _b: dict) -> dict:
+        return state(r)
 
     @on("/api/hub", "profile hub", "POST")
-    def _switch(_r: Request, b: dict) -> dict:
+    def _switch(r: Request, b: dict) -> dict:
         if not isinstance(_only(b, enabled=bool).get("enabled"), bool):
             raise RushesError("usage", "say on or off", fix='{"enabled": false}')
         hub_cli.switch(b["enabled"])
         if not b["enabled"]:
             signing.stop()
-        return state()
+        return state(r)
 
     @on("/api/hub/styles", "profile search")
     def _search(r: Request, _b: dict) -> dict:
@@ -223,12 +253,12 @@ def routes(
     def _comments(r: Request, _b: dict) -> dict:
         return {"comments": hub.comments(style(r))}
 
-    @on(STYLE + "/comments", "serve hub comment", "POST")
+    @on(STYLE + "/comments", "serve hub comment", "POST", account=True)
     def _comment(r: Request, b: dict) -> dict:
         _only(b, text=str, reply_to=str)
         return hub_styles.comment(style(r), b.get("text", ""), b.get("reply_to"))
 
-    @on("/api/hub/comments/{id}/remove", "serve hub comment", "POST")
+    @on("/api/hub/comments/{id}/remove", "serve hub comment", "POST", account=True)
     def _uncomment(r: Request, b: dict) -> dict:
         _only(b)
         return hub_styles.uncomment(r.path_params["id"])
@@ -272,23 +302,23 @@ def routes(
         run = runs.start(b["take"], prof, t / "_rushes" / prof, argv, False)
         return run.view() | {"profile": prof, "style": here.name, "notes": here.notes}
 
-    @on(STYLE + "/rating", "profile rate", "POST")
+    @on(STYLE + "/rating", "profile rate", "POST", account=True)
     def _rate(r: Request, b: dict) -> dict:
         _only(b, version=int, stars=int, aspects=dict, good=str, better=str)
         return hub_styles.rate(style(r, b.get("version")), b.get("stars"), b.get("aspects"), b.get("good"), b.get("better"))
 
-    @on(STYLE + "/report", "profile report", "POST")
+    @on(STYLE + "/report", "profile report", "POST", account=True)
     def _report(r: Request, b: dict) -> dict:
         _only(b, version=int, reason=str, note=str, type=str, id=str)
         about = {"kind": b.get("type", "style"), "which": b.get("id", "")}
         return hub_styles.report(style(r, b.get("version")), b.get("reason", ""), b.get("note"), **about)
 
-    @on(STYLE + "/rating/remove", "serve hub rating", "POST")
+    @on(STYLE + "/rating/remove", "serve hub rating", "POST", account=True)
     def _unrate(r: Request, b: dict) -> dict:
         _only(b)
         return hub_styles.unrate(style(r))
 
-    @on(STYLE + "/withdraw", "profile withdraw", "POST")
+    @on(STYLE + "/withdraw", "profile withdraw", "POST", account=True)
     def _withdraw(r: Request, b: dict) -> dict:
         _only(b, version=int, yes=bool)
         return step(hub_styles.withdraw(style(r, b.get("version"))), b)
@@ -297,12 +327,16 @@ def routes(
     def _updates(_r: Request, _b: dict) -> dict:
         return {"profiles": hub_styles.overview()}
 
-    @on("/api/hub/signin", "profile sign-in", "POST")
+    @on("/api/hub/account", "serve hub account", account=True)
+    def _account(_r: Request, _b: dict) -> dict:
+        return hub.whose()
+
+    @on("/api/hub/signin", "profile sign-in", "POST", account=True)
     def _sign_in(_r: Request, b: dict) -> dict:
         _only(b)
         return signing.start()
 
-    @on("/api/hub/signout", "profile sign-out", "POST")
+    @on("/api/hub/signout", "profile sign-out", "POST", account=True)
     def _sign_out(_r: Request, b: dict) -> dict:
         _only(b)
         signing.stop()
@@ -324,7 +358,7 @@ def routes(
         _only(b, yes=bool)
         return step(hub_styles.remove(r.path_params["profile"]), b)
 
-    @on("/api/profiles/{profile}/publish", "profile publish", "POST")
+    @on("/api/profiles/{profile}/publish", "profile publish", "POST", account=True)
     def _publish(r: Request, b: dict) -> dict:
         _only(b, name=str, changes=str, good_for=str, not_for=str, base=int, seen=str, confirm=str)
         profile = r.path_params["profile"]

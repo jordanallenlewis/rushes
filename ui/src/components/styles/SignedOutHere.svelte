@@ -2,13 +2,12 @@
   // Signed out on this computer, but the site could not be told: what that means, and where to end it there.
   import { hub } from '../../lib/hub.svelte';
   import Icon from '../Icon.svelte';
-  const address = $derived(hub.state?.address ?? '');
 </script>
 
 {#if hub.untold && !hub.handle}
   <div class="note" role="status" data-testid="untold">
-    <p><b>You are signed out on this computer.</b> The site could not be told. To end the sign-in there too, open your page and remove Rushes.</p>
-    <div class="acts">{#if address.startsWith('https://') || address.startsWith('http://127.0.0.1')}<a class="btn" href="{address}/hub" target="_blank" rel="noopener noreferrer">Open your page<Icon name="external" size={14} /></a>{/if}<button class="btn ghost" onclick={() => (hub.untold = false)}>Close</button></div>
+    <p><b>You are signed out on this computer.</b> {hub.site} could not be told. To end the sign-in there too, open your account and remove Rushes.</p>
+    <div class="acts">{#if hub.accountPage}<a class="btn" href={hub.accountPage} target="_blank" rel="noopener noreferrer">Open account<Icon name="external" size={14} /></a>{/if}<button class="btn ghost" onclick={() => (hub.untold = false)}>Close</button></div>
   </div>
 {/if}
 

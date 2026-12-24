@@ -8,7 +8,9 @@
   import { dragRegion } from '../lib/platform';
   import { projectName } from '../lib/projects';
   import { leadRun, runTime, type RunRow } from '../lib/runs';
+  import { hub } from '../lib/hub.svelte';
   import { shell } from '../lib/shell.svelte';
+  import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
   import MobileSheet from './MobileSheet.svelte';
@@ -35,8 +37,19 @@
   const tasksKeys = $derived(commands.shown('tasks.open', 'Mod+9'));
 
   onMount(() => shell.watch());
+  // who is signed in, from this computer's own files: nobody is asked
+  $effect(() => { if (app.caps.hub) void hub.load(); });
+  const onAccount = $derived(app.route.view === 'settings' && app.route.section === 'account');
   const onProjects = $derived(app.route.view === 'takes' || (!app.route.take && app.route.view !== 'new' && app.route.view !== 'settings' && app.route.view !== 'hardware' && app.route.view !== 'profiles' && app.route.view !== 'styles' && app.route.view !== 'setup'));
 </script>
+
+{#snippet account(sheet: boolean)}
+  {#if hub.state && !hub.elsewhere && (hub.handle || hub.state.enabled)}
+    <a class="row" href="#/settings/account" data-testid="account-entry" aria-current={onAccount ? 'page' : undefined} aria-label={hub.handle ? `Account: ${hub.handle}` : undefined} title={shell.rail && !sheet ? hub.handle || 'Sign in' : undefined} onclick={() => (shell.navOpen = false)}>
+      {#if hub.handle}<AccountMark handle={hub.handle} size={shell.rail && !sheet ? 20 : 16} />{:else}<Icon name="person" />{/if}<span class="txt one">{hub.handle || 'Sign in'}</span>
+    </a>
+  {/if}
+{/snippet}
 
 {#snippet nav(sheet: boolean)}
   <nav aria-label={sheet ? 'Mobile' : 'Main'}>
@@ -53,9 +66,10 @@
     <span class="grow"></span>
     <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Profiles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Profiles</span></a>
     {#if app.caps.setup}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
-    {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
+    {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' && !onAccount ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
     <button class="row" data-command="help.open" title={shell.rail && !sheet ? 'Help' : undefined} onclick={() => { shell.navOpen = false; commands.toggle('?'); }}><Icon name="question" /><span class="txt">Help</span></button>
+    {#if sheet}{@render account(true)}{/if}
   </nav>
 {/snippet}
 
@@ -66,6 +80,7 @@
   <button class="row find" data-command="palette.toggle" aria-label="Search or run a command" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
   {@render nav(false)}
   <div class="foot">
+    {@render account(false)}
     <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {going ? `${going} running` : 'nothing running'}" title="Background tasks ({tasksKeys})" onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
       <Icon name="tasks" /><span class="txt">Tasks</span>{#if going}<span class="count num">{going}</span>{/if}
     </button>
@@ -88,7 +103,7 @@
   .row[aria-current='page'], .row[aria-expanded='true'] { background: var(--c-hover); color: var(--c-text); }
   /* words wrap when the text is large; a project's name stays on one line until less than 12 letters fit */
   .row .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .recent .row .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent .row .txt, .row .txt.one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .kbd { flex: none; }
   .find { margin-bottom: var(--s-4); color: var(--c-faint); }
   .label { flex: none; margin: var(--s-6) 0 var(--s-2); padding: 0 var(--s-4); }
@@ -101,7 +116,7 @@
   .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .foot { position: relative; flex: none; margin-top: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
+  .foot { position: relative; flex: none; display: flex; flex-direction: column; gap: var(--s-1); margin-top: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   .count { flex: none; min-width: 18px; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-size: var(--fs-micro); line-height: 18px; text-align: center; }
   /* the rail: icons only, centred in 52 px */
   .rail { padding-right: var(--s-3); padding-left: var(--s-3); }
@@ -113,7 +128,7 @@
   .sheet-nav nav { gap: var(--s-4); overflow: visible; }
   .sheet-nav .row { height: var(--h-touch); }
   @media (pointer: coarse) {
-    nav, .recent { gap: var(--s-4); }
+    nav, .recent, .foot { gap: var(--s-4); }
     .row { height: var(--h-touch); }
     .find { margin-bottom: var(--s-4); }
   }

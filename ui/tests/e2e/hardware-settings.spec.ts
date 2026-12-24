@@ -703,7 +703,7 @@ test.describe('settings', () => {
   test('a serve without the AI screen or the setup lists the parts it has', async ({ page }) => {
     await without(page, 'ai_services', 'setup');
     await page.goto('#/ai');
-    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Appearance', 'Shortcuts', 'Advanced']);
+    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Account', 'Appearance', 'Shortcuts', 'Advanced']);
     await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveCount(0);
   });

@@ -80,20 +80,24 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const yours = (id) => [...mine].filter(([, v]) => v.style === id).map(([k]) => k);
   const facts = (name) => (mine.has(name) ? STYLES.find((x) => x.id === mine.get(name).style)?.facts ?? USUAL : { ...USUAL, ...(BASES[name] ?? {}) });
   const differ = (from, to) => Object.keys(LABEL).filter((k) => from[k] !== to[k]).map((key) => ({ key, label: LABEL[key], about: '', from: from[key], to: to[key] }));
-  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin });
+  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', account_page: s.away ? '' : 'https://styles.example/hub/account', here: !s.away, has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.away ? '' : s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin });
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
-    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.state = 'open'; fresh(); }
+    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.away = false; s.paused = false; s.revoked = false; s.state = 'open'; fresh(); }
     if (b.state) s.state = b.state;
     if ('handle' in b) s.handle = b.handle;
     if ('old' in b) s.old = b.old; // the date of a list that no newer one replaced for days
     if ('refuse' in b) s.refuse = b.refuse; // [code, seconds]: what somebody writes, while reading goes on
     if ('deny' in b) s.deny = b.deny; // [code, seconds]: every request that is not the list or a page
     if ('untold' in b) s.untold = b.untold;
+    if ('away' in b) s.away = b.away; // the studio is open on another device
+    if ('paused' in b) s.paused = b.paused; // the site takes nothing new from this person
+    if ('revoked' in b) s.revoked = b.revoked; // the sign-in was ended on the site
+    if (b.signin && s.signin) s.signin = { ...s.signin, ...b.signin };
     if ('slow' in b) s.slow = b.slow;
     if (b.confirm && s.signin) { s.handle = b.confirm; s.signin = { state: 'done', code: '', link: '', message: '' }; }
-    if (b.refuse && s.signin) s.signin = { state: 'failed', code: '', link: '', message: 'the sign-in was refused in the browser' };
+    if (b.refuse && s.signin) s.signin = { state: 'failed', code: '', link: '', message: 'the sign-in was refused in the browser', why: 'access_denied', offline: false };
     if (b.block) s.blocked.add(b.block);
     if (b.withdraw) s.gone.add(b.withdraw);
     if (b.version) s.news.set(b.version[0], b.version[1]);
@@ -202,6 +206,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     s.gone.delete(id);
     send(res, 200, env('profile publish', { ...plan, created: true, page: `https://styles.example/styles/${id}`, note: '', done: true }));
   });
-  route('POST', '/api/hub/signin', (req, res) => { if (stopped(res, 'profile sign-in')) return; s.signin = { state: 'waiting', code: 'BCDF-GHJK', link: 'https://styles.example/hub/device?code=BCDF-GHJK', message: '' }; send(res, 200, env('profile sign-in', s.signin)); });
+  route('GET', '/api/hub/account', (req, res) => {
+    if (stopped(res, 'serve hub account') || outside(res, 'serve hub account')) return;
+    if (s.revoked) { s.handle = ''; s.revoked = false; return outside(res, 'serve hub account'); }
+    send(res, 200, env('serve hub account', { handle: s.handle, may_write: !s.paused, since: '2026-12-01T09:00:00Z' }));
+  });
+  route('POST', '/api/hub/signin', (req, res) => { if (stopped(res, 'profile sign-in')) return; s.signin = { state: 'waiting', code: 'BCDF-GHJK', link: 'https://styles.example/hub/device?code=BCDF-GHJK', message: '', why: '', offline: false }; send(res, 200, env('profile sign-in', s.signin)); });
   route('POST', '/api/hub/signout', (req, res) => { const was = !!s.handle; s.handle = ''; s.signin = null; send(res, 200, env('profile sign-out', { signed_out: was, told: was && !s.untold })); });
 }

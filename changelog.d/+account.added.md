@@ -1,0 +1,1 @@
+Your Rushes account has a place in the studio: **Sign in** at the foot of the sidebar opens **Settings, Account**, where you sign in with a code you confirm in your browser, see what Rushes may do in your name, open your account and sign out. An account is only for sharing, rating and commenting on styles; everything else works without one.

@@ -47,6 +47,11 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
                 crate::update::by_hand(&goes);
                 return false;
             }
+            // an answer given in the browser arrived, such as a sign-in: the window comes back by itself
+            if is_studio(&goes, url) && url.path() == "/desktop/come-forward" {
+                bring_forward(&goes);
+                return false;
+            }
             let stays = is_start_page(url) || is_studio(&goes, url);
             if !stays {
                 open_outside(&goes, url);

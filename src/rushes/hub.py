@@ -1290,6 +1290,18 @@ def sign_out() -> dict[str, bool]:
     return {"signed_out": was, "told": told}
 
 
+def whose() -> dict[str, Any]:
+    """Whether the hub still knows this sign-in, and what it says of the person: ``{handle, may_write, since}``.
+    ``signed_out`` when it does not: the sign-in is then gone from this computer too."""
+    d = as_person("GET", "/hub/v1/me")
+    return {"handle": account(), "may_write": d.get("may_write") is not False, "since": _match(d.get("since"), _TIME)}
+
+
+def account_page() -> str:
+    """The person's own page at the hub: their handle, their styles and the apps that are signed in. "" without a hub."""
+    return f"{address()}/hub/account" if address() else ""
+
+
 def takes_versions() -> None:
     """HubError when the hub says that it takes no new versions now, so that nobody types a name for nothing. A hub that
     does not say, or cannot answer this, is asked to publish all the same."""
@@ -1323,35 +1335,36 @@ class SignIn:
     every: float
     secret: str = field(repr=False)
     handle: str = ""
+    offline: bool = False  # the last question had no answer
+    token: str = field(default="", repr=False)  # the hub gives it once: kept while it cannot say whose it is
 
     def ask(self) -> bool:
         """Whether the person has said yes in the browser; HubError when they said no or the code is too old."""
         if time.monotonic() > self.ends:
             raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes profile sign-in", "usage")
+        self.offline = False
+        if self.token:
+            return self._whose()
         try:
             a = _ask("POST", "/hub/v1/device/token", body={"device_code": self.secret, "grant_type": GRANT})
         except HubError as e:
             if e.code != "unreachable":
                 raise
+            self.offline = True
             return False  # the person is in the browser meanwhile: ask again until the code is too old
         if a.status == 429 and (no := refusal(a)).code == "account_again":
             raise no  # waiting for the code would not help today
         if a.status == 429 or a.status >= 500:
             self.every = min(60.0, max(self.every + 5, float(a.retry_after)))
+            self.offline = a.status >= 500
             return False
         d = _json(a.body)
         if a.status == 200:
             token = _match(d.get("access_token"), _TOKEN)
             if not token or d.get("scope") != "hub":
                 raise _bad("it gave no sign-in")
-            me = _call("GET", "/hub/v1/me", token=token)
-            handle = me.get("handle")
-            if not isinstance(handle, str) or not share.HANDLE.match(handle):
-                raise HubError("no_handle", "choose a handle on the hub's website first", "then: rushes profile sign-in", "usage")
-            with _accounts_open() as rows:
-                rows[address()] = {"token": token, "handle": handle}
-            self.handle = handle
-            return True
+            self.token = token
+            return self._whose()
         error = d.get("error")
         if error == "slow_down":
             self.every = min(60.0, self.every + 5)
@@ -1360,6 +1373,23 @@ class SignIn:
         elif error != "authorization_pending":
             raise HubError("expired_token", "the code is no longer valid", "rushes profile sign-in", "usage")
         return False
+
+    def _whose(self) -> bool:
+        """Keep the sign-in, with the handle it belongs to."""
+        try:
+            me = _call("GET", "/hub/v1/me", token=self.token)
+        except HubError as e:
+            if e.code not in DOWN:
+                raise
+            self.offline = True
+            return False
+        handle = me.get("handle")
+        if not isinstance(handle, str) or not share.HANDLE.match(handle):
+            raise HubError("no_handle", "choose a handle on the hub's website first", "then: rushes profile sign-in", "usage")
+        with _accounts_open() as rows:
+            rows[address()] = {"token": self.token, "handle": handle}
+        self.handle, self.token = handle, ""
+        return True
 
 
 GRANT = "urn:ietf:params:oauth:grant-type:device_code"

@@ -35,7 +35,7 @@
   function find(e: SubmitEvent) { e.preventDefault(); clearTimeout(typing); void hub.search(); }
   $effect(() => { if (hub.handle) asking = false; });
   const menu = $derived([
-    ...(hub.handle ? [{ label: `Sign out ${hub.handle}`, icon: 'person', run: () => void hub.signOut() }] : [{ label: 'Sign in', icon: 'person', run: () => (asking = true) }]),
+    ...hub.accountMenu(() => (asking = true)),
     ...(hub.handle && person !== hub.handle ? [{ label: 'Styles you share', icon: 'profile', run: () => app.go({ view: 'styles', section: `@${hub.handle}` }) }] : []),
     { label: 'Switch shared styles off', icon: 'eye-off', run: () => void hub.turn(false) },
   ]);
@@ -54,7 +54,7 @@
         <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search styles" placeholder="Search" maxlength="40" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
       {/if}
     </header>
-    {#if asking && !hub.handle}<SignIn why="Sign in to rate, comment and share your own styles." />{/if}
+    {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
     <SignedOutHere />
     {#if wrong}<HubTrouble trouble={wrong} onagain={() => void load()} />
     {:else}

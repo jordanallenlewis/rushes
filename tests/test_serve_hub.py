@@ -58,7 +58,7 @@ def test_every_route_needs_the_token_and_the_own_page(api, fake_hub):
 
     ours = [(m, p) for m, p, _ in ENDPOINTS if p.startswith("/api/hub") or p.split("/")[-1] in ("update", "publish", "back")]
     ours.append(("POST", "/api/profiles/{profile}/remove"))
-    assert len(ours) == 25
+    assert len(ours) == 26
     for m, p in ours:
         p = p.format(handle="example", name="quick-cuts", profile="mine", id="c1")
         assert api.request(m, p, json={} if m == "POST" else None).status_code == 401, p
@@ -133,6 +133,91 @@ def test_the_page_never_gets_the_sign_in(api, fake_hub):
         seen.append(api.get(path, headers=AUTH).text)
     assert TOKEN not in str(seen) and "d" * 43 not in str(seen)
     assert _post(api, "/api/hub/signout") == {"signed_out": True, "told": True} and _get(api, "/api/hub")["handle"] == ""
+
+
+ACCOUNT = [
+    ("GET", "/api/hub/account"),
+    ("POST", "/api/hub/signin"),
+    ("POST", "/api/hub/signout"),
+    ("POST", f"{ONE}/rating"),
+    ("POST", f"{ONE}/rating/remove"),
+    ("POST", f"{ONE}/comments"),
+    ("POST", "/api/hub/comments/c1/remove"),
+    ("POST", f"{ONE}/report"),
+    ("POST", f"{ONE}/withdraw"),
+    ("POST", "/api/profiles/mine/publish"),
+]
+
+
+def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
+    """A studio that is open to the network (``--host``): the person at the computer, and a device with the same link."""
+    at = "192.168.7.20"
+    page = AUTH | {"Origin": BASE.replace("127.0.0.1", at)}
+    (tmp_path / "root").mkdir()
+    owner = make_client(tmp_path / "root", at, (at, 50000))  # its own address: only this computer can come from there
+    _post(owner, "/api/hub/signin", headers=page)
+    for _ in range(100):
+        if _get(owner, "/api/hub")["handle"]:
+            break
+        time.sleep(0.1)
+    assert _get(owner, "/api/hub")["here"] is True and _get(owner, "/api/hub/account")["handle"] == "example"
+    other = make_client(tmp_path / "root", at, ("192.168.7.31", 50000))
+    n = len(fake_hub.asked)
+    seen = _get(other, "/api/hub")
+    assert (seen["here"], seen["handle"], seen["signin"], seen["account_page"], seen["shared"]) == (False, "", None, "", {})
+    for m, p in ACCOUNT:
+        r = other.request(m, p, json={} if m == "POST" else None, headers=page)
+        assert (r.status_code, r.json()["data"]["code"]) == (403, "not_here"), p
+        assert "example" not in r.json()["error"]["message"] and TOKEN not in r.text, p
+    assert len(fake_hub.asked) == n and TOKEN in fake_hub.tokens and hub.account() == "example"
+    assert _get(other, ONE)["id"] == REF  # looking and getting go on
+
+
+def test_no_page_elsewhere_reads_the_account_or_changes_it(api, fake_hub):
+    _sign_in(api)
+    n = len(fake_hub.asked)
+    for m, p in [*ACCOUNT, ("GET", "/api/hub"), ("POST", "/api/hub")]:
+        body = {} if m == "POST" else None
+        for head in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "http://127.0.0.1:9999"}):
+            r = api.request(m, p, json=body, headers=(PAGE if m == "POST" else AUTH) | head)
+            assert r.status_code == 403 and '"handle"' not in r.text, (p, head)
+        assert api.request(m, p, json=body, headers=PAGE | {"Host": "evil.example"}).status_code == 421, p
+        assert api.request(m, p, json=body, headers={"Origin": BASE}).status_code == 401, p
+    assert len(fake_hub.asked) == n and hub.account() == "example"
+
+
+def test_the_account_page_asks_whether_the_sign_in_still_counts(api, fake_hub):
+    _sign_in(api)
+    fake_hub.answers["/hub/v1/me"] = (200, {"handle": "example", "may_write": False, "since": "2026-12-01T10:00:00Z"}, None)
+    assert _get(api, "/api/hub/account") == {"handle": "example", "may_write": False, "since": "2026-12-01T10:00:00Z"}
+    fake_hub.answers["/hub/v1/me"] = (503, {"error": "resting", "message": "x"}, None)
+    assert _get(api, "/api/hub/account", 503)["code"] == "resting" and _get(api, "/api/hub")["handle"] == "example"
+    fake_hub.answers["/hub/v1/me"] = (401, {"error": "bad_token", "message": "x"}, None)
+    assert _get(api, "/api/hub/account", 409)["code"] == "signed_out" and _get(api, "/api/hub")["handle"] == ""
+
+
+@pytest.mark.parametrize(("error", "why"), [("access_denied", "access_denied"), ("expired_token", "expired_token")])
+def test_a_sign_in_that_ends_without_one_says_why_in_a_word(api, fake_hub, error, why):
+    fake_hub.answers["/hub/v1/device/token"] = (400, {"error": error, "message": "x"}, None)
+    _post(api, "/api/hub/signin")
+    for _ in range(100):
+        s = _get(api, "/api/hub")["signin"]
+        if s["state"] != "waiting":
+            break
+        time.sleep(0.1)
+    assert (s["state"], s["why"], s["code"], s["link"]) == ("failed", why, "", "")
+
+
+def test_a_wait_without_an_answer_is_said_and_goes_on(api, fake_hub):
+    fake_hub.answers["/hub/v1/device/token"] = (503, b"<html>", None)
+    _post(api, "/api/hub/signin")
+    for _ in range(50):
+        s = _get(api, "/api/hub")["signin"]
+        if s["offline"]:
+            break
+        time.sleep(0.1)
+    assert s["state"] == "waiting" and s["offline"] is True and s["code"] == "BCDF-GHJK"
+    _post(api, "/api/hub/signout")
 
 
 def test_publishing_from_the_page(api, fake_hub):

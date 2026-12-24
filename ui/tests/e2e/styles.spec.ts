@@ -103,8 +103,8 @@ test('signing out when the site cannot be told says so, with the way to end it t
   await page.goto('#/styles');
   await page.getByRole('button', { name: /^More: sign in/ }).click();
   await page.getByRole('menuitem', { name: 'Sign out morning-light' }).click();
-  await expect(page.getByTestId('untold')).toContainText('The site could not be told');
-  await expect(page.getByRole('link', { name: 'Open your page' })).toHaveAttribute('href', 'https://styles.example/hub');
+  await expect(page.getByTestId('untold')).toContainText('styles.example could not be told');
+  await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/hub/account');
 });
 
 test('a picture that cannot be shown leaves the drawing, and nothing looks broken', async ({ page }) => {
@@ -206,7 +206,7 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
   await page.getByRole('button', { name: 'Rate it' }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByTestId('signin-code')).toHaveText('BCDF-GHJK');
-  const link = page.getByRole('link', { name: 'Open the site' });
+  const link = page.getByRole('link', { name: 'Open styles.example' });
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(link).toHaveAttribute('target', '_blank');
   await set(page, { confirm: 'morning-light' });

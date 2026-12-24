@@ -335,7 +335,7 @@ def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
     else:
         said = (
             "signed out on this computer. The hub was not told, because it could not be asked: "
-            f"to end it there too, remove the app on your page: {hub.address()}/hub"
+            f"to end it there too, remove the app on your page: {hub.account_page()}"
         )
     out(args, d, said)
     return 0
@@ -346,6 +346,7 @@ def state() -> dict[str, Any]:
     return {
         "enabled": hub.enabled(),
         "address": hub.address(),
+        "account_page": hub.account_page(),
         "has_key": bool(hub.KEYS or hub.os.environ.get("RUSHES_HUB_KEY")),
         "handle": hub.account() if hub.address() else "",
         "profiles": (mine := hub_styles.mine()),

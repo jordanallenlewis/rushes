@@ -116,7 +116,7 @@
   }
   $effect(() => { if (hub.handle) asking = false; });
   const menu = $derived([
-    ...(hub.handle ? [{ label: `Sign out ${hub.handle}`, icon: 'person', run: () => void hub.signOut() }] : [{ label: 'Sign in', icon: 'person', run: () => (asking = true) }]),
+    ...hub.accountMenu(() => (asking = true)),
     ...have.map((h) => ({ label: `Remove ${h.name}`, icon: 'trash', run: () => (confirm = h.name) })),
     ...(own || offline || !style ? [] : [{ label: 'Report this style', icon: 'flag', run: () => (report = { name: styleName(slug) }) }]),
   ]);
@@ -152,7 +152,7 @@
           {/if}
         </div>
       </header>
-      {#if asking && !hub.handle}<SignIn why="Sign in to rate, comment and share your own styles." />{/if}
+      {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
       <SignedOutHere />
       {#if style.list_old}<p class="note" data-testid="list-old"><Icon name="warn" size={14} />{sayOldList(style.list_old)}</p>{/if}
       {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />{sayCopy(style.copy_of, style.copy_because)}. {have.length ? 'Yours keeps working.' : 'You can get this style when the site answers again.'}</p>{/if}
