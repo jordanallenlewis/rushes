@@ -436,17 +436,19 @@
   .sp { flex: 1; }
 
   /* the list: 44 px rows with a picture and a size */
-  .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); }
+  .olist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--c-line); container-type: inline-size; }
   .scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--s-4); }
   .olist .label { margin: var(--s-5) var(--s-4) var(--s-2); }
   .olist .label:first-child { margin-top: var(--s-2); }
   ul { list-style: none; margin: 0; padding: 0; }
-  .orow { display: flex; align-items: center; gap: var(--s-4); width: 100%; height: var(--h-touch); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
+  .orow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-touch); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .orow:hover { background: var(--c-hover); }
   .orow[aria-current='true'] { background: var(--c-accent-soft); }
   .pic { flex: none; display: grid; place-items: center; width: 48px; height: 28px; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-faint); }
   .pic img { width: 100%; height: 100%; object-fit: cover; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* large text (the row is less than 16 letters wide): the name wraps and the row grows, nothing is cut */
+  @container (max-width: 16em) { .name { overflow-wrap: anywhere; white-space: normal; } }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
   .live { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); }
   .live i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); animation: pulse 1.2s var(--ease) infinite; }
@@ -536,6 +538,7 @@
   @media (pointer: coarse) {
     .copy { opacity: 1; }
     .orow { margin-bottom: var(--s-4); }
+    .checks summary { min-height: var(--h-touch); }
     .head { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); }
     .head :global(.pm) { margin-right: var(--s-4); }
     .formats .seg { flex-wrap: wrap; }

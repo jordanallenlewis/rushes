@@ -16,7 +16,7 @@
 
   const LEAST = 92;
   const GAP = 4;
-  const MARK = 20;
+  const MARK = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 44 : 20; // a finger needs 44
   let width = $state(0);
   let row = $state<HTMLElement>();
   let scroller = $state<HTMLElement>();

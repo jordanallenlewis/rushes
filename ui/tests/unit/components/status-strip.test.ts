@@ -126,8 +126,9 @@ describe('StatusStrip', () => {
     expect(within(groups[4]).getByRole('button', { name: 'Review' })).toBeVisible();
     await fireEvent.click(within(groups[1]).getByRole('button', { name: 'Re-run with softer blur' }));
     expect(onremedy).toHaveBeenCalledWith(expect.objectContaining({ from: 'bokeh', set: ['bokeh.strength=0.3'] }));
-    // re-run estimates stay: the cost line is the leading fix's
-    expect(screen.getByText(/About \d+ min left/)).toBeVisible();
+    // the leading fix has not started: its line says when a time comes, and claims none
+    expect(screen.getByText(/The time left shows once it has started\./)).toBeVisible();
+    expect(screen.queryByText(/\d+ min/)).toBeNull();
   });
 
   it('keeps diagnostics local and copies only public metadata', async () => {
