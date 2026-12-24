@@ -152,6 +152,7 @@ def test_the_cut_stage_lays_every_cut_on_the_clicks(tmp_path, fps):
     assert doc["cuts"][-1]["say"].startswith("end on the bar, 0:")
     kinds = [d["kind"] for d in json.loads(ctx.w("decisions.json").read_text())["decisions"]]
     assert "beat" in kinds
+    assert "shots" in kinds and all(p["reason"] for p in edl["pieces"])
 
 
 def test_music_start_is_moved_to_the_nearest_beat(tmp_path):
