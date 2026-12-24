@@ -108,7 +108,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-22.04, triple: x86_64-unknown-linux-gnu, bundles: "appimage,deb"}  # the oldest glibc we support
-          - {os: macos-15, triple: aarch64-apple-darwin, bundles: "app,dmg"}
+          - {os: macos-15, triple: aarch64-apple-darwin, bundles: app}  # scripts/desktop_dmg.py makes the .dmg
           - {os: windows-latest, triple: x86_64-pc-windows-msvc, bundles: msi}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,12 +182,28 @@ jobs:
           fi
           if [ "$SIGN_UPDATES" = true ]; then args+=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); fi
           node node_modules/@tauri-apps/cli/tauri.js build "${args[@]}" -- --locked
-          if [ "$RUNNER_OS" = macOS ] && [ "$SIGN_APPLE" = true ]; then
-            # Tauri notarizes and staples the app; the disk image around it needs its own ticket to open offline
-            dmg="$(ls target/release/bundle/dmg/*.dmg)"
-            xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 45m
-            xcrun stapler staple "$dmg"
-          fi
+      - name: The disk image people open (macOS)
+        # In a step without secrets, because its tools come from PyPI (pinned with hashes)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          uv venv --python 3.13 "$RUNNER_TEMP/dmg"
+          uv pip install --python "$RUNNER_TEMP/dmg" --require-hashes --only-binary :all: -r desktop/dmg/requirements.txt
+          "$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py build desktop/target/release/bundle/macos/Rushes.app desktop/target/release/bundle/dmg/Rushes.dmg
+      - name: Sign and notarize the disk image (macOS)
+        # Tauri notarizes and staples the app; the disk image around it needs its own ticket to open offline
+        if: runner.os == 'macOS' && needs.plan.outputs.apple == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/sign_dmg.sh desktop/target/release/bundle/dmg/Rushes.dmg
+      - name: The window, the link and the signature are in the disk image (macOS)
+        if: runner.os == 'macOS'
+        run: '"$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py check desktop/target/release/bundle/dmg/Rushes.dmg'
       - name: A version Debian sorts before the finished one (Linux)
         if: runner.os == 'Linux'
         run: scripts/deb_version.sh desktop/target/release/bundle/deb/*.deb
@@ -240,6 +256,44 @@ jobs:
         run: uv run --no-project --python 3.13 python scripts/desktop_manifest.py collect desktop/target/release/bundle --triple "$TRIPLE" --out out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "desktop-${{ matrix.triple }}", path: out/, if-no-files-found: error, retention-days: 14}
+      # On a branch only: pictures for the person who changed the window, and Apple's own words for docs/desktop.md. Here,
+      # because this job already has one of GitHub's few Macs.
+      - name: The open window, and the first time somebody opens the app (macOS)
+        if: runner.os == 'macOS' && github.ref_type != 'tag'
+        run: |
+          "$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py pictures out/Rushes-macos-arm64.dmg window
+          "$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py refused out/Rushes-macos-arm64.dmg window
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'macOS' && github.ref_type != 'tag'
+        with: {name: desktop-window-macos-15, path: window/, if-no-files-found: error, retention-days: 14}
+
+  window:
+    name: What people see on macOS 26
+    # The same pictures on the other macOS, also on a branch only
+    if: github.ref_type != 'tag'
+    needs: app
+    runs-on: macos-26
+    permissions: {contents: read}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.13.7", enable-cache: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: desktop-aarch64-apple-darwin, path: dmg/}
+      - name: The tools, with hashes
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/dmg"
+          uv pip install --python "$RUNNER_TEMP/dmg" --require-hashes --only-binary :all: -r desktop/dmg/requirements.txt
+      - run: '"$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py check dmg/Rushes-macos-arm64.dmg'
+      - name: The open window, in light and in dark
+        run: '"$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py pictures dmg/Rushes-macos-arm64.dmg out'
+      - name: The first time somebody opens it
+        run: '"$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py refused dmg/Rushes-macos-arm64.dmg out'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: desktop-window-macos-26, path: out/, if-no-files-found: error, retention-days: 14}
 
   publish:
     name: Put it on the release

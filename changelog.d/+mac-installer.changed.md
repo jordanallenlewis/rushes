@@ -1,0 +1,1 @@
+The Mac download opens in a window that shows how to drag Rushes to Applications, with a rounded app icon. The docs and rushes.cloud/install/mac show how to open it the first time, and Rushes says so when it still runs from the download.

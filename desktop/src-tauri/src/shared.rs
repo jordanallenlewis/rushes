@@ -80,6 +80,10 @@ pub struct Shared {
     pub going: Mutex<Going>,
     /// Held while the window closes or the app quits: one question at a time.
     pub closing: Mutex<()>,
+    /// A Mac runs the app from the disk image, not from Applications (core::environment::not_installed).
+    pub not_installed: bool,
+    /// The person was told so and goes on all the same, until the next start.
+    pub stays: AtomicBool,
     /// The background update check was started.
     pub updating: AtomicBool,
 }
@@ -128,6 +132,12 @@ impl Shared {
             quitting: AtomicBool::new(false),
             going: Mutex::new(Going::default()),
             closing: Mutex::new(()),
+            not_installed: environment::not_installed(
+                Os::current(),
+                &std::env::current_exe()?,
+                |p| p.is_symlink(),
+            ),
+            stays: AtomicBool::new(false),
             updating: AtomicBool::new(false),
         })
     }

@@ -20,6 +20,7 @@ one no longer matches.
 | `favicon.svg` | Browser-tab icon: the 16 px mark, optically centred, black on light tab strips and white on dark ones |
 | `favicon.ico`, `favicon-16.png`, `favicon-32.png` | Favicon fallbacks (the ICO holds 16, 32 and 48 px) |
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
+| `icon-mac.svg` | The app icon for a Mac: a rounded tile with room around it, because macOS draws the file as it is |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
 | `og-image-1200x630.png` | Link preview image: the web studio mid-run. The player shows NASA GSFC/SVS globe B-roll (public domain) from the example edit; no person appears, per the media decision in `docs/assets/demo/MANIFEST.md`. |
 | `social-preview.png` | 1280x640 GitHub social preview (same card as the og image, cropped and upscaled to GitHub's size). GitHub's API cannot set it: upload it by hand under Settings, General, Social preview. |
