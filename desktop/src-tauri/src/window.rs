@@ -3,7 +3,7 @@
 use rushes_desktop_core::background::{self, Do, Event, Now, OnClose, Phase, HIDDEN_ARG};
 use rushes_desktop_core::engine::Ready;
 use rushes_desktop_core::state::Theme;
-use rushes_desktop_core::{footage, http, links};
+use rushes_desktop_core::{footage, http, links, updates};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -38,18 +38,24 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
         .inner_size(1440.0, 900.0)
         .min_inner_size(720.0, 560.0)
         .visible(!hidden)
+        .initialization_script(crate::update::introduction(app))
         .on_navigation(move |url| {
             if is_studio(&goes, url) && url.path() == "/desktop/install-graphics" {
                 boot::retry_graphics(&goes);
                 return false;
             }
-            if is_studio(&goes, url) && url.path() == "/desktop/check-updates" {
-                crate::update::by_hand(&goes);
+            if is_studio(&goes, url) && url.path().starts_with(updates::ASKS) {
+                crate::update::asked(&goes, url);
                 return false;
             }
             // an answer given in the browser arrived, such as a sign-in: the window comes back by itself
-            if is_studio(&goes, url) && url.path() == "/desktop/come-forward" {
-                bring_forward(&goes);
+            if is_studio(&goes, url) && url.path() == updates::COME_FORWARD {
+                if crate::update::from_page(&goes, url) {
+                    bring_forward(&goes);
+                }
+                return false;
+            }
+            if crate::update::is_own(&goes, url) {
                 return false;
             }
             let stays = is_start_page(url) || is_studio(&goes, url);
@@ -146,6 +152,12 @@ pub fn follow_studio_theme(app: &AppHandle, ready: &Ready) {
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
+    // the page's questions to the app carry a key, and the engine may have just stopped or changed its port
+    if crate::update::is_own(app, url) {
+        return app
+            .state::<Shared>()
+            .log("an address meant for the app itself was not opened in the browser");
+    }
     if matches!(url.scheme(), "https" | "http" | "mailto") {
         let _ = app.opener().open_url(url.as_str(), None::<&str>);
     }
@@ -171,6 +183,16 @@ pub fn show_start_page(app: &AppHandle) {
         .is_some_and(|u| is_start_page(&u) || u.scheme() == "about");
     if !there {
         navigate(app, START_PAGE);
+    }
+}
+
+/// Run `script` in the studio's page, and in no other.
+pub fn run_in_studio(app: &AppHandle, script: &str) {
+    if let Some(window) = window(app).filter(|w| w.url().is_ok_and(|u| is_studio(app, &u))) {
+        if let Err(e) = window.eval(script) {
+            app.state::<Shared>()
+                .log(&format!("the studio was not told: {e}"));
+        }
     }
 }
 
@@ -420,17 +442,18 @@ pub fn ask(app: &AppHandle, title: &str, text: &str, yes: &str, no: &str) -> boo
         .blocking_show()
 }
 
-/// Whether the engine may be stopped: always when it does nothing, else the user decides.
+/// Whether the engine may be stopped: always when it does nothing, else the user decides. After a yes it takes no new
+/// work, so the caller stops it right away.
 pub fn may_stop_runs(app: &AppHandle, yes: &str, what: &str) -> bool {
-    let work = app.state::<Shared>().work();
-    let Some(going) = work.going() else {
+    let shared = app.state::<Shared>();
+    let Some(text) = background::question(shared.close_to_work(), what) else {
         return true;
     };
-    let mut text = format!("{going} {what}");
-    if work.runs > 0 {
-        text.push_str(" What is finished so far is kept, and the next run continues from there.");
+    let stop = ask(app, "Rushes is working", &text, yes, "Keep it running");
+    if stop {
+        shared.close_for_good();
     }
-    ask(app, "Rushes is working", &text, yes, "Keep it running")
+    stop
 }
 
 /// Closing the window: hide it, ask once what it should do, or quit (background::decide).
@@ -444,7 +467,7 @@ pub fn close(app: &AppHandle) {
         let now = Now {
             setting: lock(&shared.state).on_close,
             // as the engine said a moment ago: a busy one must not hold up a click. `quit_now` asks it again
-            work: lock(&shared.going).work(),
+            work: lock(&shared.going).work,
             icon: tray::is_shown(&app),
             mac: cfg!(target_os = "macos"),
             engine: boot::phase(&shared) != Phase::NeedsYou,

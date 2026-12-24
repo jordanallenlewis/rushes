@@ -45,6 +45,8 @@ from .. import hub, hub_cli, hub_styles, share
 from ..contract import RushesError, envelope
 from ..hub import HubError
 from ..profiles import list_profiles
+from .going import Going
+from .guard import passed_on
 from .media import _LRU
 
 STATUS = {
@@ -70,13 +72,10 @@ def view(state: str, message: str = "", why: str = "", **more: Any) -> dict[str,
     return {"state": state, "code": "", "link": "", "handle": "", "message": message, "why": why, "offline": False} | more
 
 
-PASSED_ON = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
-
-
 def here(request: Request) -> bool:
-    """Whether the request comes from this computer: from loopback, or from the very address it was sent to. A proxy on this
-    computer connects from here for everybody, so what one has passed on is not from here."""
-    if request.client is None or any(k in PASSED_ON or k.startswith("x-forwarded") for k in request.headers):
+    """Whether the request comes from this computer: from loopback, or from the very address it was sent to, and not
+    passed on by a proxy (``guard.passed_on``: nginx and HAProxy have to be told to say so)."""
+    if request.client is None or passed_on(request.headers):
         return False
     try:
         ip = ipaddress.ip_address(request.client.host)
@@ -102,6 +101,10 @@ class SignIn:
         self._leave(old)
         threading.Thread(target=self._wait, args=(s, over), daemon=True, name="hub-sign-in").start()
         return seen
+
+    def under_way(self) -> int:
+        with self._lock:
+            return int(self._now is not None)
 
     def stop(self) -> None:
         with self._lock:
@@ -188,9 +191,10 @@ def part(data: bytes, asked: str | None) -> Response:
 
 def routes(
     handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any,
-    profile_dirs: Callable, offers_account: bool = True,
+    profile_dirs: Callable, offers_account: bool = True, going: Going | None = None,
 ) -> list[Route]:  # fmt: skip
-    """``offers_account``: False on a server that is not the person's own computer (``--no-account``)."""
+    """``offers_account``: False on a server that is not the person's own computer (``--no-account``). ``going`` hears
+    of a sign-in under way, which would be lost with this engine."""
 
     def is_here(request: Request) -> bool:
         return offers_account and here(request)
@@ -204,6 +208,8 @@ def routes(
 
     limiter = anyio.CapacityLimiter(AT_ONCE)
     signing = SignIn()
+    if going:
+        going.sources.append(("other", signing.under_way))
     pictures, clips = _LRU(256), _LRU(6)
     media = anyio.CapacityLimiter(MEDIA_AT_ONCE)
 

@@ -158,7 +158,7 @@ test('the first start offers it once, folded, and goes on without it', async ({ 
   await expect(next).toBeEnabled(); // waiting holds nothing up
   await set(page, { confirm: 'morning-light' });
   await page.getByRole('button', { name: 'Yes, this is me' }).click();
-  await expect(page.getByText('Signed in as morning-light.')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Signed in as morning-light.')).toBeVisible();
   await set(page, { reset: true, away: true }); await page.reload();
   for (let i = 0; i < 2; i++) await next.click();
   await expect(page.getByRole('heading', { name: 'Add your footage' })).toBeVisible();

@@ -49,10 +49,10 @@ test('delete one project from its menu, with the space it frees, and undo', asyn
   await expect(dialog).toContainText('The footage is kept. You can undo this for 7 days.');
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
-  await expect(page.getByText('Deleted 2 projects')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Deleted 2 projects' })).toBeVisible();
   await expect(page.locator('details.trash summary')).toContainText('Recently deleted');
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByText('Restored 2 projects')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored 2 projects' })).toBeVisible();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
   await expect(page.locator('details.trash')).toHaveCount(0);
 });
@@ -83,7 +83,7 @@ test('remove a take from the list without deleting anything, filter Hidden, brin
   const card = page.locator('[data-take="sample-take"]');
   await card.getByRole('button', { name: `More for ${TITLE}` }).click();
   await page.getByRole('menuitem', { name: 'Remove from list' }).click();
-  await expect(page.getByText(`Removed ${TITLE} from the list`)).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: `Removed ${TITLE} from the list` })).toBeVisible();
   await expect(card).toHaveCount(0);
   await page.getByRole('button', { name: /^Hidden/ }).click();
   await expect(card).toBeVisible();
@@ -103,7 +103,7 @@ test('delete with "also remove from the list" hides the card; Undo brings runs a
   await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
   await expect(card).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByText('Restored 2 projects')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored 2 projects' })).toBeVisible();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
 });
 
@@ -116,7 +116,7 @@ test('delete from the studio goes back to the list; a running project cannot be 
   await dialog.getByRole('button', { name: 'Delete project' }).click();
   await expect(page).toHaveURL(/#\/$/);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByText('Restored the project')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored the project' })).toBeVisible();
   const r = await page.request.post('api/takes/sample-take/run', { headers: { Authorization: 'Bearer e2e' }, data: { profile: 'talking-head' } });
   expect(r.ok()).toBe(true);
   const del = await page.request.post('api/takes/sample-take/delete', { headers: { Authorization: 'Bearer e2e' }, data: { profiles: ['talking-head'] } });

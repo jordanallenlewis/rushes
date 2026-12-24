@@ -693,3 +693,40 @@ def test_an_old_list_is_said_on_the_page(api, fake_hub):
     kept.write_bytes(fake_hub.signed())  # four days without a new one
     for path in ("/api/hub/styles", ONE, "/api/hub/people/example"):
         assert _get(api, path)["list_old"] == fake_hub.made, path
+
+
+def test_a_sign_in_under_way_is_said_before_the_engine_stops(api, fake_hub):
+    """An update would end it: it counts from the code until the person has said whose account it is."""
+
+    def going():
+        r = api.get("/api/going", headers=AUTH)
+        return r.json()["data"]["work"]
+
+    assert going() == []
+    for yes in (True, False):
+        _post(api, "/api/hub/signin")
+        assert going() == [{"kind": "other", "count": 1}]
+        _until(api, "confirm")
+        assert going() == [{"kind": "other", "count": 1}]
+        _post(api, ANSWER, {"yes": True, "handle": "example"} if yes else {"yes": False})
+        assert going() == []
+
+
+@pytest.mark.parametrize("through", PROXIED)
+def test_what_is_for_the_person_at_the_computer_is_not_done_through_a_proxy(api, through):
+    """The other checks of this kind: downloads, sharing, folders, updates."""
+    asked = [
+        ("/api/going", {"closed": True}),
+        ("/api/updates", {"auto": False}),
+        ("/api/updates/check", {}),
+        ("/api/workers/local/readiness", {}),
+        ("/api/sharing/preparation", {}),
+        ("/api/sharing", {"on": True, "allow": True}),
+        ("/api/sharing/copies/clear", {}),
+    ]
+    for path, body in asked:
+        r = api.post(path, json=body, headers=PAGE | through)
+        assert r.status_code == 403, (path, r.text)
+    may = api.get("/api/contract", headers=AUTH | through).json()["data"]["serve"]["capabilities"]
+    assert (may["open_folder"], may["readiness"], may["updates"]) == (False, False, False)
+    assert api.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["updates"] is True

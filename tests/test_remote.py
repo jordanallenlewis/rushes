@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -2045,3 +2046,36 @@ def test_heartbeat_body_read_reset_raises_unavailable(monkeypatch):
         with pytest.raises(EngineError) as ei:
             c.heartbeat_job("job-1")
         assert ei.value.kind == "unavailable"
+
+
+def test_footage_that_arrives_counts_until_a_moment_after_the_last_piece(worker_factory, monkeypatch):
+    """The desktop app must not stop between two pieces, nor before the job that needs them is here."""
+    import http.client
+    import urllib.parse
+
+    from rushes import worker as worker_mod
+
+    w = worker_factory()
+    data = b"x" * 4096
+    sha = hashlib.sha256(data).hexdigest()
+    assert not w.worker.receiving()
+    con = http.client.HTTPConnection(urllib.parse.urlsplit(w.url).netloc, timeout=10)
+    con.putrequest("PUT", f"/v1/blobs/{sha}?offset=0&final=1")
+    con.putheader("Authorization", f"Bearer {TOKEN}")
+    con.putheader("Content-Length", str(len(data)))
+    con.endheaders()
+    con.send(data[:100])  # a slow network
+    end = time.monotonic() + 10
+    while not w.worker.receiving() and time.monotonic() < end:
+        time.sleep(0.01)
+    monkeypatch.setattr(worker_mod, "PIECE_AFTER_S", 0.0)
+    assert w.worker.receiving()  # on its way, however long it takes
+    con.send(data[100:])
+    assert con.getresponse().status == 200
+    con.close()
+    end = time.monotonic() + 10
+    while w.worker.receiving() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert not w.worker.receiving()
+    monkeypatch.setattr(worker_mod, "PIECE_AFTER_S", 60.0)
+    assert w.worker.receiving()  # the next piece, or the job, may be on its way

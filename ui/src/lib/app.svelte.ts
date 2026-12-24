@@ -1,5 +1,8 @@
-// App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/"), toasts.
+// App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
 import { Client } from './api';
+import { sentence } from './conversation';
+import type { NoticeAction, Tone } from './noticeModel';
+import { notices } from './notices.svelte';
 import { plainError } from './plainError';
 import type { Capabilities } from './types';
 
@@ -52,23 +55,12 @@ export function hashFor(r: Partial<Route>): string {
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
 }
 
-export interface Toast {
-  id: number;
-  kind: 'info' | 'ok' | 'error';
-  text: string;
-  fix?: string;
-  /** One follow-up action, such as Undo after a delete; the toast then stays longer. */
-  action?: { label: string; run: () => void };
-}
-
 class AppState {
   client = new Client({ base: typeof location === 'undefined' ? 'http://127.0.0.1/' : location.href });
   caps = $state<Capabilities>({ feedback: false, draft: false, open_folder: false, signoff: false, new_take: false, upload: false, example: false, source_media: false });
   capsLoaded = $state(false);
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
-  toasts = $state<Toast[]>([]);
   sheet = $state(false);
-  private n = 0;
 
   async init(): Promise<void> {
     if (typeof window !== 'undefined') {
@@ -94,13 +86,9 @@ class AppState {
     location.hash = hashFor({ ...this.route, ...r });
   }
 
-  toast(kind: Toast['kind'], text: string, fix?: string, action?: Toast['action']): void {
-    const id = ++this.n;
-    this.toasts = [...this.toasts, { id, kind, text, fix, action }];
-    setTimeout(() => this.dismiss(id), action ? 12000 : kind === 'error' ? 8000 : 3500);
-  }
-  dismiss(id: number): void {
-    this.toasts = this.toasts.filter((t) => t.id !== id);
+  /** A short confirmation, or what went wrong. One follow-up action, such as Undo after a delete, makes it stay longer. */
+  toast(tone: Tone, text: string, fix?: string, action?: NoticeAction): void {
+    notices.post({ tone, text, fix: fix ? sentence(fix) : undefined, main: action });
   }
   error(e: unknown, what: string): void {
     const { text, fix } = plainError(e);

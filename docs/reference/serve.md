@@ -39,11 +39,15 @@ cancels the runs it started.
 The account of [shared styles](shared-styles.md#your-account) belongs to the person at the computer Rushes runs on. A
 proxy on that computer connects from it for everybody, so a request with one of the headers `Forwarded`,
 `X-Forwarded-*`, `X-Real-IP`, `Via`, `X-Client-IP`, `True-Client-IP` or `CF-Connecting-IP` counts as another device: the
-studio works, and says that signing in works only on the computer itself.
+studio works, and says that signing in works only on the computer itself. What else is only for the person there, such as
+allowing downloads, opening folders and updating, is refused in the same way.
 
-- **A proxy that removes these headers looks like the person at the computer.** Start the server with `--no-account` then.
+- **nginx and HAProxy send none of these by themselves**, so whoever comes through one looks like the person at the
+  computer: set `X-Forwarded-For`, or start with `--no-account`. The same is so for a proxy that removes these headers.
 - **An SSH tunnel looks local too** (`ssh -L`): whoever has the tunnel and the studio's link can use the account. Use
   `--no-account` when that is not only you.
+
+`--no-account` switches off only the account. For the rest, only the header says that somebody is not at the computer.
 
 ### Under the desktop app
 

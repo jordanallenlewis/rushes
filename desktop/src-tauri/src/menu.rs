@@ -251,7 +251,8 @@ pub fn chosen(app: &AppHandle, id: &str) {
                 .auto_update
                 .is_checked()
                 .unwrap_or(true);
-            app.state::<Shared>().change(|s| s.auto_update = on);
+            let app = app.clone();
+            std::thread::spawn(move || update::set_automatic(&app, on));
         }
         KEEP_RUNNING => {
             let keep = app.state::<Boxes>().keep_running.is_checked();

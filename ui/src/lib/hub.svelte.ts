@@ -2,6 +2,7 @@
 // the project somebody came from, and drafts that are being tried. The server talks to the site, never this page.
 import { tick } from 'svelte';
 import { app } from './app.svelte';
+import { notices } from './notices.svelte';
 import { comeForward } from './platform';
 import { codeOf, saySignIn, trouble, type Trouble } from './styleWords';
 import type { HubAccount, HubState, Run, StyleCard, StyleHave, StyleSort } from './types';
@@ -104,7 +105,14 @@ class Hub {
   async check(): Promise<void> {
     if (this.checking) return;
     this.checking = true;
-    try { this.have = (await app.client.styleUpdates()).profiles; this.checked = true; } finally { this.checking = false; }
+    try { this.have = (await app.client.styleUpdates()).profiles; this.checked = true; this.tellNews(); } finally { this.checking = false; }
+  }
+  /** In the bell's list, not on screen: the person is looking at the styles already. */
+  private tellNews(): void {
+    for (const h of this.have) {
+      if (this.news(h.profile) !== 'Update') continue;
+      notices.post({ key: `style:${h.profile}`, topic: 'styles', quiet: true, text: `The style of ${h.profile} has a newer version.`, main: { label: 'See the update', run: () => { this.showUpdate = h.profile; app.go({ view: 'styles', section: h.style }); } } });
+    }
   }
   /** The word beside a profile: what the last check found, against the version it has now. */
   news(profile: string): '' | 'Update' | 'Taken down' {

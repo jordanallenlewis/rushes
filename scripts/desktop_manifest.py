@@ -16,6 +16,7 @@ import argparse
 import base64
 import binascii
 import json
+import re
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -85,7 +86,26 @@ def percentage(text: str) -> int:
     return n
 
 
-def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None = None) -> dict:
+def summary(tag: str, changelog: str) -> str:
+    """The line that opens this version's release notes, when it is one short plain paragraph. The app shows it beside the
+    new version (rushes_desktop_core::updates::summary has the same limits); it shows nothing when there is none."""
+    wanted = _pep440(tag.removeprefix("v"))
+    for section in re.split(r"^## \[", changelog, flags=re.MULTILINE)[1:]:
+        name, _, rest = section.partition("]")
+        if _pep440(name) != wanted:
+            continue
+        paragraphs = re.split(r"\n\s*\n", rest.partition("\n")[2].strip(), maxsplit=1)
+        line = " ".join(paragraphs[0].split())
+        return "" if len(line) > 240 or re.search(r"[<>`\[\]*#|]|^[-+] |https?://", line) else line
+    return ""
+
+
+def _pep440(version: str) -> str:
+    """0.4.0-beta.2, as a tag may say it, is 0.4.0b2 in the changelog."""
+    return re.sub(r"-?(alpha|beta|rc)\.?(\d+)$", lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2], version)
+
+
+def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None = None, news: str = "") -> dict:
     if not pubkey:
         raise Refused("tauri.conf.json has no updater public key (docs/desktop.md, Signing setup)")
     version = tag.removeprefix("v")
@@ -102,6 +122,7 @@ def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None 
         platforms[theirs] = {"signature": text, "url": f"{DOWNLOADS}/{tag}/{name}"}
     return {
         "version": version,
+        **({"summary": news} if news else {}),
         "notes": f"https://github.com/jordanallenlewis/rushes/releases/tag/{tag}",
         "pub_date": (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "rollout": {"percent": percent},
@@ -133,7 +154,8 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(collect(args.bundle, args.triple, args.out)))
         elif args.do == "make":
             pubkey = json.loads(CONF.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
-            write(args.files / "latest.json", make(args.files, args.tag, args.percent, pubkey))
+            news = summary(args.tag, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+            write(args.files / "latest.json", make(args.files, args.tag, args.percent, pubkey, news=news))
         else:
             manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
             before = manifest.get("rollout", {}).get("percent", 100)
