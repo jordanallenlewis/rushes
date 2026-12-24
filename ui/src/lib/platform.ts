@@ -168,6 +168,9 @@ export function dragOut(e: DragEvent, file: { name: string; mime: string; url: s
   return false;
 }
 
-export function requestUpdate() {
-  window.location.assign('/desktop/check-updates');
+/** Bring the desktop app's window back, such as after an answer given in the browser. A browser tab cannot do that. The app
+ * wants the key it gave this page at its start, so that a link in a text cannot do it. */
+export function comeForward() {
+  const key = (window as unknown as { __RUSHES_UPDATES__?: string }).__RUSHES_UPDATES__;
+  if (chrome === 'native' && key) window.location.assign(`/desktop/come-forward?key=${encodeURIComponent(key)}`);
 }

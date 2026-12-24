@@ -76,7 +76,7 @@ info:
   version: "1"
   summary: Local API of Rushes for the web UI and the desktop shell.
   description: |
-    Started by `rushes serve [--root DIR] [--port 0] [--host ADDR] [--new-token] [--open]`. Bound to 127.0.0.1 unless --host names
+    Started by `rushes serve [--root DIR] [--port 0] [--host ADDR] [--new-token] [--no-account] [--open]`. Bound to 127.0.0.1 unless --host names
     a private LAN address. Every request carries the session token (Bearer header, `t` query or the `rushes_t_<port>`
     cookie). Host must be the bound address (or localhost on loopback) with the port; a request with an Origin must
     come from that same origin. No CORS. No telemetry. The internet is
@@ -363,6 +363,77 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/going:
+    get:
+      tags: [serve]
+      summary: "Everything that stopping this server would end now: {busy, closed, work: [{kind: edit|storyboard|upload|feedback|download|device|other, count}]}. An upload counts for five seconds after it, for the next file"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "closed: true takes no new work (503 to requests that change something) and then answers what still goes on, as GET does; false takes it again, and so do 60 seconds. The desktop app sends it before it stops the engine. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [closed]
+              properties:
+                closed: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates:
+    get:
+      tags: [serve]
+      summary: "Which Rushes runs here and what was last heard about a newer one, offline: {version, build (short commit, empty for a release), system, method: menu|package|installer|pipx|uv|docker|source|pip, how, command, auto, checked (Unix seconds or null), newest, newer, summary, url, notes, why, page (the studio's own script, to notice an old page), here (whether the client is on this device)}. menu: the desktop app updates itself"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Look for a newer release by itself, once a day while the studio is open (off at first); the answer is GET /api/updates's. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [auto]
+              properties:
+                auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/check:
+    post:
+      tags: [serve]
+      summary: "Ask GitHub for the newest release now: GET /api/updates's answer, with why when it could not be reached. auto: only when that is switched on and a day has passed. It installs nothing, and asks nobody when the desktop app updates itself. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/telemetry:
     get:
       tags: [cli]
@@ -459,6 +530,8 @@ paths:
     get:
       tags: [serve]
       summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update, off), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}], both, offer, said}], sharing}. both: each may use the other; state off: its owner does not share it now (why says so); offer: the number to compare while its owner is asked for the other direction; said: what became of that. Never a token"
+      parameters:
+        - {name: only, in: query, schema: {type: string, enum: [paired]}, description: "paired: ask the paired devices only, not the worker of RUSHES_REMOTE_URL"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1235,6 +1308,17 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/hub/account:
+    get:
+      tags: [serve]
+      summary: "Ask the site whether it still knows the sign-in: {handle, may_write, why_not: null or {code, message}, since}. signed_out when it does not. Only from the computer the server runs on (403 not_here)"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/hub/signin:
     post:
       tags: [cli]
@@ -1252,6 +1336,21 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/hub/signin/answer:
+    post:
+      tags: [serve]
+      summary: "Whether the account the site named (signin.state confirm, signin.handle) is the person's own. Nothing is saved before yes. No ends the sign-in, also one that still waits, and gives it back. The answer is GET /api/hub"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, required: ["yes"], properties: {"yes": {type: boolean}, handle: {type: string}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/hub/signout:
     post:
       tags: [cli]
@@ -1265,6 +1364,16 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/room:
+    get:
+      tags: [serve]
+      summary: "The free space where the project is kept: {free (bytes), low (less than 5 GiB)}"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/files:
     get:
       tags: [serve]

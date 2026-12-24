@@ -3456,6 +3456,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ui", help="folder of the built web UI (default: the packaged one, else a placeholder page)")
     p.add_argument("--profile-path", action="append", default=[], help="extra profile directory (repeatable)")
     p.add_argument(
+        "--no-account",
+        action="store_true",
+        help="a server others reach through a proxy: nobody signs in, rates or publishes in the studio",
+    )
+    p.add_argument(
         "--supervised",
         type=int,
         metavar="API",
@@ -3473,9 +3478,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import engine_use  # noqa: PLC0415
     from .util import utf8_output  # noqa: PLC0415
 
     utf8_output()
+    engine_use.hold()
     raw = list(sys.argv[1:] if argv is None else argv)
     _Parser.json_mode = "--json" in raw or _events_on_stdout(raw)  # --events -: stdout is JSON lines only
     args = None

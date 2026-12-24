@@ -48,6 +48,7 @@ fn main() {
             }
             let hidden = !show && std::env::args().any(|a| a == HIDDEN_ARG);
             app.manage(shared);
+            app.manage(update::Updates::new(&handle));
 
             // An installer registers rushes:// itself; an AppImage and a development build have none.
             #[cfg(any(windows, target_os = "linux"))]

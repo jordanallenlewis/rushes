@@ -100,6 +100,9 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
 /* a row of the settings: 44 px, the label on the left with its help under it, the control on the right */
 .set-rows { display: flex; flex-direction: column; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); min-height: var(--h-touch); padding: var(--s-2) 0; }
+/* where the help runs over two lines, the rule between the rows needs more air */
+.set-rows.airy .set-row { padding: var(--s-5) 0; }
+.set-rows.airy .set-what { gap: var(--s-1); }
 .set-row + .set-row { border-top: 1px solid var(--c-line); }
 .set-what { display: flex; flex-direction: column; min-width: 0; }
 .set-what small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }

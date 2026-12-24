@@ -506,7 +506,7 @@ test.describe('hardware', () => {
 
 test.describe('settings', () => {
   const parts = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
-  const SECTIONS = ['General', 'Appearance', 'AI services', 'Models', 'Shortcuts', 'Advanced'];
+  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Models', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
 
   test('the parts in a list on the left, the open part as 44 px rows in a form of at most 640 px', async ({ page }) => {
     await page.goto('#/settings');
@@ -528,6 +528,8 @@ test.describe('settings', () => {
     // the arrow keys move along the parts
     await parts(page).getByRole('link', { name: 'General' }).focus();
     await page.keyboard.press('ArrowDown');
+    await expect(page).toHaveURL(/#\/settings\/account$/);
+    await page.keyboard.press('ArrowDown');
     await expect(page).toHaveURL(/#\/settings\/appearance$/);
     await expect(parts(page).getByRole('link', { name: 'Appearance' })).toBeFocused();
     await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
@@ -541,7 +543,7 @@ test.describe('settings', () => {
 
   test('every part fits a 900 x 640 window without a sideways scroll', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 640 });
-    for (const id of ['', '/appearance', '/ai', '/models', '/shortcuts', '/advanced']) {
+    for (const id of ['', '/account', '/appearance', '/ai', '/models', '/shortcuts', '/advanced']) {
       await page.goto(`#/settings${id}`);
       await expect(page.locator('.form h2')).toBeVisible();
       if (id === '/ai') await expect(page.locator('[data-service="local"]')).toBeVisible();
@@ -703,7 +705,7 @@ test.describe('settings', () => {
   test('a serve without the AI screen or the setup lists the parts it has', async ({ page }) => {
     await without(page, 'ai_services', 'setup');
     await page.goto('#/ai');
-    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Appearance', 'Shortcuts', 'Advanced']);
+    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Account', 'Appearance', 'Updates', 'Notices', 'Shortcuts', 'Advanced']);
     await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveCount(0);
   });

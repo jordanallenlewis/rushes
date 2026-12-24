@@ -45,8 +45,9 @@ from . import guard, home, spec
 from . import history as history_mod
 from . import media as media_mod
 from . import storyboard as story_mod
+from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
-from .runs import Runs
+from .runs import LIVE, Runs
 from .tokens import TokenReader
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mts"}
@@ -177,6 +178,7 @@ class Config:
     share_host: str | None = None  # sharing listens here (None: this device's LAN address)
     share_port: int = 8792  # rushes.lan.SHARE_PORT
     share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
+    account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
 
 
 def _desktop_help(value: Any, key: str = "") -> Any:
@@ -321,6 +323,7 @@ def build_app(cfg: Config) -> Starlette:
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
+    going = Going()
 
     def take_dir(take: str) -> Path:
         if not safe_name(take, spaces=True):
@@ -405,6 +408,7 @@ def build_app(cfg: Config) -> Starlette:
         if env["ok"]:  # the one per-request flag: the file manager opens on the serve host, so only for a local client
             env["data"]["serve"]["capabilities"]["open_folder"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
+            env["data"]["serve"]["capabilities"]["updates"] = _loopback(request)
         return _json(env)
 
     @handle("profile questions")
@@ -2038,7 +2042,11 @@ def build_app(cfg: Config) -> Starlette:
 
         return _ok(
             "serve workers",
-            {"local": workers.local_name(), "workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()},
+            {
+                "local": workers.local_name(),
+                "workers": await anyio.to_thread.run_sync(workers.rows, request.query_params.get("only") == "paired"),
+                "sharing": sharing_state(),
+            },
         )
 
     @handle("serve workers search")
@@ -2239,6 +2247,8 @@ def build_app(cfg: Config) -> Starlette:
         """This device's own edit comes first: a run of this studio, whatever it uses, or one that holds the GPU."""
         from ..worker import OWN_EDIT, own_edit  # noqa: PLC0415
 
+        if going.closed:
+            return RESTARTS
         return OWN_EDIT if any(r.state == "running" and not r.exited for r in runs.list()) else own_edit()
 
     def firewall_state(s: Any) -> dict:
@@ -2616,7 +2626,21 @@ def build_app(cfg: Config) -> Starlette:
     ]
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going)
+    from .updates import routes as update_routes  # noqa: PLC0415
+
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
+
+    def downloads() -> int:
+        there = [local_parts, *([s.worker.preparation] if (s := shared.get("on")) else [])]
+        return sum(p.snapshot().get("state") == "downloading" for p in there)
+
+    going.sources += [
+        ("edit", lambda: sum(r.state in LIVE and not r.done.is_set() for r in runs.list())),
+        ("storyboard", makers.count_going),
+        ("download", downloads),
+        ("device", lambda: s.jobs() + s.receiving() if (s := shared.get("on")) else 0),
+    ]
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():
@@ -2667,7 +2691,8 @@ def build_app(cfg: Config) -> Starlette:
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)
-    app.state.runs, app.state.makers = runs, makers
+    app.state.runs, app.state.makers, app.state.going = runs, makers, going
+    app.add_middleware(Gate, going=going, refuse=lambda: _err("serve", "locked", RESTARTS, "wait a moment, then try again", 503))
     app.add_middleware(Guard, cfg=cfg)
     return app
 
@@ -2932,8 +2957,13 @@ def _navigation(headers: dict[str, str]) -> bool:
 
 
 def _loopback(request: Request) -> bool:
+    """Whether the person is at this computer: connected from it, and not passed on by a proxy that runs on it."""
     try:
-        return request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
+        return (
+            request.client is not None
+            and not guard.passed_on(request.headers)
+            and ipaddress.ip_address(request.client.host).is_loopback
+        )
     except ValueError:
         return False
 

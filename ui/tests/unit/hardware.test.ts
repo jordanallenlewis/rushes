@@ -189,7 +189,7 @@ describe('small texts', () => {
 describe('the parts of the settings', () => {
   it('opens the part the address names, and General for one that is not listed', () => {
     const all = { ai_services: true, setup: true };
-    expect(SETTINGS_SECTIONS.map((x) => x.label)).toEqual(['General', 'Appearance', 'AI services', 'Models', 'Shortcuts', 'Advanced']);
+    expect(SETTINGS_SECTIONS.map((x) => x.label)).toEqual(['General', 'Account', 'Appearance', 'AI services', 'Models', 'Updates', 'Notices', 'Shortcuts', 'Advanced']);
     expect(sectionOf('shortcuts', all)).toBe('shortcuts');
     expect(sectionOf(undefined, all)).toBe('general');
     expect(sectionOf('nothing', all)).toBe('general');

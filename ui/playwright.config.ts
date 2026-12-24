@@ -5,7 +5,7 @@ import { defineConfig } from '@playwright/test';
 // `rushes serve` instead (tokenised URL); RUSHES_UI_DIST picks the build to serve (default dist).
 const dist = process.env.RUSHES_UI_DIST ?? 'dist';
 const real = process.env.RUSHES_E2E_URL;
-// Mocks on P through P+18 (RUSHES_E2E_PORT, default 18811): parallel worktrees pick their own. runs.soon.spec.ts gets
+// Mocks on P through P+19 (RUSHES_E2E_PORT, default 18811): parallel worktrees pick their own. runs.soon.spec.ts gets
 // a "soon" mock of its own: it reads the take's stopped run, which a run another file starts on the shared mock would
 // hide behind "A run is going on this take" (a race between the two workers, not a timing problem).
 const P = Number(process.env.RUSHES_E2E_PORT ?? 18811);
@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|notices)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -51,10 +51,14 @@ export default defineConfig({
         { name: 'reports', testMatch: /usage-reports\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 15}/?t=e2e` } },
         // shared styles: who is signed in, what is published, which profiles there are. Its sample clips are drawn first.
         { name: 'styles', testMatch: /(?<![\w.-])styles\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 16}/?t=e2e` } },
+        // the account: who is signed in, and the first start that offers it. A mock of its own.
+        { name: 'account', testMatch: /(?<![\w.-])account\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 20}/?t=e2e` } },
         // it plays the storyboard: a run another file starts on the shared mock would put a second Pause on the page
         { name: 'storyboard', testMatch: /(?<![\w.-])storyboard\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 17}/?t=e2e` } },
         // it undoes and names versions, which every page of the take shows
         { name: 'edits', testMatch: /edit-history\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 18}/?t=e2e` } },
+        // it changes the version, what is missing here and the space left
+        { name: 'notices', testMatch: /notices\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 19}/?t=e2e` } },
         // the player on its own page and server (made by the spec; needs ffmpeg): no mock, and its timings are measured
         { name: 'player', testMatch: /storyboard-player\.spec\.ts/ },
       ],
@@ -79,6 +83,8 @@ export default defineConfig({
         { command: `node mock/server.mjs --port ${P + 14} --token e2e --speed 6 --signoff --keep --ui ${dist}`, url: `http://127.0.0.1:${P + 14}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 15} --token e2e --reports --ui ${dist}`, url: `http://127.0.0.1:${P + 15}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 18} --token e2e --speed 6 --signoff --cam-corner --history --ui ${dist}`, url: `http://127.0.0.1:${P + 18}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/server.mjs --port ${P + 20} --token e2e --empty --ui ${dist}`, url: `http://127.0.0.1:${P + 20}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/server.mjs --port ${P + 19} --token e2e --speed 6 --signoff --ui ${dist}`, url: `http://127.0.0.1:${P + 19}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/hub-clips.mjs --quick && node mock/server.mjs --port ${P + 16} --token e2e --speed 12 --ui ${dist}`, url: `http://127.0.0.1:${P + 16}/`, reuseExistingServer: false, stdout: 'ignore' },
       ],
 });

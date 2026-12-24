@@ -141,7 +141,7 @@ export function fmtBytes(n: number): string {
 }
 
 declare const __RUSHES_REPO_URL__: string;
-const REPO_URL = typeof __RUSHES_REPO_URL__ === 'string' ? __RUSHES_REPO_URL__ : '';
+export const REPO_URL = typeof __RUSHES_REPO_URL__ === 'string' ? __RUSHES_REPO_URL__ : '';
 const PACKAGE_URL = 'https://pypi.org/project/rushes/';
 const doc = (path: string): string => (REPO_URL ? `${REPO_URL}/blob/main/docs/${path}` : PACKAGE_URL);
 export const DOCS_URL = REPO_URL ? `${REPO_URL}/tree/main/docs#readme` : PACKAGE_URL;

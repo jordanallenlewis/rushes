@@ -1,0 +1,1 @@
+Updates show up in the studio: a card says that a new version is ready, and one press updates and restarts, or waits until the edit, storyboard, upload or download that is going has finished. Settings, Updates checks for a newer version, says how to update an installation that cannot do it itself, and shows which version runs; the version is also at the foot of the sidebar.

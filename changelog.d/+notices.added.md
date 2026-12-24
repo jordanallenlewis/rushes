@@ -1,0 +1,1 @@
+The studio has one kind of notice for everything: short confirmations, cards with one clear action, and progress that updates in place, all at the top right. The new bell in the toolbar keeps them, `Ctrl+8` goes to the newest, and Settings, Notices chooses which kinds show.

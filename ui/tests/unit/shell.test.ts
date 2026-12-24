@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keyName } from '../../src/lib/commands.svelte';
 import { accelerator, detectChrome, detectOs, dragRegion, markPlatform, nativeMenus } from '../../src/lib/platform';
 import { clampWidth, INSPECTOR, shell } from '../../src/lib/shell.svelte';
 
+beforeEach(() => { shell.narrow = false; shell.phone = false; }); // a wide window
 afterEach(() => localStorage.clear());
 
 describe('shell state', () => {
@@ -142,5 +143,21 @@ describe('native menus', () => {
     expect(nativeMenus(menus)[1].items[0]).toEqual({ id: 'panel.inspector', title: 'Hide the inspector', keys: 'I', enabled: true });
     // nothing but data: it must pass the bridge to the shell
     expect(JSON.parse(JSON.stringify(nativeMenus(menus)))).toEqual(nativeMenus(menus));
+  });
+});
+
+describe('coming back to the front', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+  it('asks the app with the key of this start, and does nothing without it or in a browser', async () => {
+    const assign = vi.fn();
+    const from = async (more: object) => {
+      vi.resetModules(); assign.mockClear();
+      vi.stubGlobal('window', { location: { assign }, ...more });
+      (await import('../../src/lib/platform')).comeForward();
+      return assign.mock.calls.flat();
+    };
+    expect(await from({ __RUSHES_SHELL__: {}, __RUSHES_UPDATES__: 'k3y' })).toEqual(['/desktop/come-forward?key=k3y']);
+    expect(await from({ __RUSHES_SHELL__: {} })).toEqual([]);
+    expect(await from({ __RUSHES_UPDATES__: 'k3y' })).toEqual([]);
   });
 });

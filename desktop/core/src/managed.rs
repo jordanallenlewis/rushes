@@ -22,6 +22,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 const MARKER: &str = "rushes-engine.json";
+/// Every process of an engine holds a lock on a byte of this file in its folder (`rushes.engine_use`), also an edit that
+/// was started in a terminal, which the app knows nothing of.
+const IN_USE: &str = "in-use";
 
 /// `engine.json` beside the wheel in the app's resources (written by scripts/desktop_stage.py).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -112,6 +115,22 @@ impl Engines {
         same && self.python(version).exists()
     }
 
+    /// A process runs from this version's folder. The system lets go of the lock when the process ends, however it ends.
+    pub fn is_in_use(&self, version: &str) -> bool {
+        fs::File::options()
+            .read(true)
+            .write(true)
+            .open(self.folder(version).join(IN_USE))
+            .is_ok_and(|f| matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)))
+    }
+
+    /// Whether to start the engine that is there. One of the same version from another wheel is replaced first, unless
+    /// something still runs from it: then it stays for now, and a later start replaces it.
+    pub fn may_start(&self, bundle: &Bundle) -> bool {
+        self.is_installed(&bundle.version, Some(bundle))
+            || (self.is_installed(&bundle.version, None) && self.is_in_use(&bundle.version))
+    }
+
     fn uv(&self, program: &Path) -> Invocation {
         Invocation::new(program)
             .env("UV_NO_CONFIG", "1") // a uv.toml of the user's must not change what is installed
@@ -148,6 +167,11 @@ impl Engines {
         uv: &Path,
     ) -> io::Result<Vec<Step>> {
         let folder = self.folder(&bundle.version);
+        if self.is_in_use(&bundle.version) {
+            return Err(io::Error::other(
+                "An edit that was started outside the app still uses this engine. Try again when it has finished.",
+            ));
+        }
         if folder.exists() {
             fs::remove_dir_all(&folder)?;
         }
@@ -324,14 +348,15 @@ impl Engines {
         versions
     }
 
-    /// Delete every engine but these.
+    /// Delete every engine but these and the ones something still runs from.
     pub fn prune(&self, keep: &[&str]) {
         let Ok(entries) = fs::read_dir(self.all()) else {
             return;
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            if !keep.iter().any(|k| name == *k) {
+            let used = name.to_str().is_some_and(|v| self.is_in_use(v));
+            if !used && !keep.iter().any(|k| name == *k) {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
@@ -450,6 +475,33 @@ mod tests {
         }
         engines.prune(&["0.4.0", "0.3.1"]);
         assert_eq!(engines.installed(), ["0.3.1", "0.4.0"]);
+    }
+
+    #[test]
+    fn an_engine_something_runs_from_is_neither_deleted_nor_replaced() {
+        let engines = Engines::new(folder("in-use"));
+        for version in ["0.3.1", "0.4.0"] {
+            pretend_installed(&engines, version, "bb");
+        }
+        let hold = |version: &str| {
+            let file = fs::File::create(engines.folder(version).join(IN_USE)).unwrap();
+            file.lock_shared().unwrap();
+            file
+        };
+        let (old, same) = (hold("0.3.1"), hold("0.4.0"));
+        engines.prune(&["0.4.0"]);
+        assert_eq!(engines.installed(), ["0.3.1", "0.4.0"]);
+        // a rebuilt app of the same version goes on with the engine that is there
+        assert!(engines.may_start(&bundle()));
+        let steps = || engines.install_steps(&bundle(), Path::new("res"), Path::new("uv"));
+        assert!(steps().unwrap_err().to_string().contains("still uses"));
+        assert!(engines.python("0.4.0").exists());
+        // the file stays when the process has ended, and says nothing then
+        drop((old, same));
+        engines.prune(&["0.4.0"]);
+        assert_eq!(engines.installed(), ["0.4.0"]);
+        assert!(!engines.may_start(&bundle()));
+        assert!(steps().is_ok());
     }
 
     #[test]
