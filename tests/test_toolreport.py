@@ -46,6 +46,16 @@ def _graphics(out, *engines):
     _put(out, "work/graphics.json", {"engine": engines[0], "reason": None, "cues": [{"kind": "x", "engine": e} for e in engines]})
 
 
+def test_speech_too_unclear_to_align_is_the_sound_not_the_tool(tmp_path):
+    _put(
+        tmp_path,
+        "work/transcribe.json",
+        {"engine": "faster-whisper", "timing": "aligned", "words": 19, "alignment": {"aligned": 0}},
+    )
+    row = _rows(tmp_path, ALL)["word alignment"]
+    assert row["status"] == "idle" and "too unclear" in row["why"] and row["used"] is None
+
+
 def test_the_first_choice_did_the_job(tmp_path):
     _put(
         tmp_path,

@@ -8,6 +8,7 @@ when there is one) and is removed after.
 ffmpeg never gets the caller's stdin (it would read keys from it, and on a terminal it changes the terminal's mode, which
 stops a background job). ``stall_s`` stops a command whose progress has not moved for that long (a stuck encoder, #11):
 the result is a `Stalled`, so the caller can retry differently or fail with a clear message instead of waiting forever.
+On Windows every stop ends the program and all it started: ``ffmpeg`` there is often a small starter of the real one.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import time
 from pathlib import Path
 from threading import Event
 
+from . import procs
 from .events import piece_open, piece_scratch, tick
 from .util import fitting_command
 
@@ -59,17 +61,19 @@ def _run(
     scratch = scratch or (piece_scratch() if report else None)  # never the system temp folder when the run has one
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ff-progress-", dir=scratch) as d:
+    with tempfile.TemporaryDirectory(prefix="ff-progress-", dir=scratch, ignore_cleanup_errors=procs.WINDOWS) as d:
         prog, out, err = Path(d) / "progress", Path(d) / "out", Path(d) / "err"
         with open(out, "wb") as fo, open(err, "wb") as fe:
             watch = report or stall_s is not None
             cmd = [args[0], "-progress", str(prog), *args[1:]] if watch else args
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe)  # noqa: S603
+            flags = procs.start_flags()
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe, creationflags=flags)  # noqa: S603
+            procs.put_in_job(proc)  # Windows: it runs only once it is in its job; nothing elsewhere
             mark, moved, stalled = None, time.monotonic(), False
             try:
                 while True:
                     if cancel is not None and cancel.is_set():
-                        proc.kill()
+                        procs._kill(proc)
                         rc = proc.wait()
                         break
                     try:
@@ -84,13 +88,15 @@ def _run(
                             if m != mark:
                                 mark, moved = m, now
                             elif now - moved >= stall_s:
-                                proc.kill()  # SIGKILL / TerminateProcess: a stuck ffmpeg ignores one SIGTERM
+                                procs._kill(proc)  # SIGKILL / TerminateProcess: a stuck ffmpeg ignores one SIGTERM
                                 rc, stalled = proc.wait(), True
                                 break
             except BaseException:
-                proc.kill()
+                procs._kill(proc)
                 proc.wait()
                 raise
+            finally:
+                procs.close_job(proc)
         n = frames_done(prog) if report else 0
         if n:
             tick(n, force=True)

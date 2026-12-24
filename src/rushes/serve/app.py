@@ -1158,13 +1158,19 @@ def build_app(cfg: Config) -> Starlette:
         _, run = run_dir(take, prof)
         if name == "peaks":
             n = _int(request.query_params.get("n"), 2000, 100, 20000, "n")
+            of = request.query_params.get("of", "video")
+            if of not in ("video", "source"):
+                raise RushesError("usage", f"of must be video or source, got {of!r}", fix="leave it out for the finished video")
 
-            def fallback(n: int) -> dict:  # before any master or draft: the take's own audio
+            def own(n: int) -> dict:  # the take's own audio: asked for, or before any master or draft
                 return media.source_peaks(root, take, prof, n, ingest_settings(prof))
 
             try:
                 async with heavy:
-                    doc = await anyio.to_thread.run_sync(media.peaks, run, n, rerun_cmd(take, prof), fallback)
+                    if of == "source":
+                        doc = await anyio.to_thread.run_sync(own, n)
+                    else:
+                        doc = await anyio.to_thread.run_sync(media.peaks, run, n, rerun_cmd(take, prof), own)
                 return _ok("serve data", doc)
             except media.NotThere as e:
                 raise _NotFound(e.message, e.fix, plain=True) from None

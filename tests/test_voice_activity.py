@@ -68,3 +68,22 @@ def test_without_a_detector_the_level_decides(monkeypatch, tmp_path):
     assert without_background(env, None) is env and without_background(env, []) is env
     monkeypatch.setattr(voice_activity, "envelope_file", lambda path, hop: env)
     assert voice_activity.voice_envelope(tmp_path / "voice.wav") is env
+
+
+def test_a_few_words_beside_a_long_roar_leave_a_quiet_start():
+    """Four short words a few dB over a loudspeaker's hiss, then a roar: most of the take is one even level once the roar
+    is taken out, which is not somebody talking throughout."""
+    rng = np.random.default_rng(3)
+    env = -34.0 + rng.uniform(-2, 2, round(60 / HOP))
+    words = [(3.0, 4.8), (10.0, 11.3), (15.0, 16.3), (20.0, 21.6), (53.0, 54.2)]
+    for a, b in words:
+        env[round(a / HOP) : round(b / HOP)] = -29.0
+    env[round(30 / HOP) : round(50 / HOP)] = -2.0
+    clean = without_background(env, words)
+    floor = edges.speech_relative_floor(clean)
+    thr = floor + edges.VOICED_DB
+    assert not (clean[:280] > thr).any() and not (clean[round(31 / HOP) : round(49 / HOP)] > thr).any()
+    assert all((clean[round(a / HOP) : round(b / HOP)] > thr).all() for a, b in words)
+    sents = [{"id": k, "w0": k, "w1": k} for k in range(len(words))]
+    said = [{"w": "ten.", "t0": a, "t1": b} for a, b in words]
+    assert edges.edge_fragments(said, sents, clean, 60.0, floor) == {"start": None, "end": None}

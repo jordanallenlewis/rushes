@@ -2673,13 +2673,14 @@ def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> 
     ``whys`` (``work/trims.json``; ``veto``: an edits.json ``keep_trims`` entry), when the words line up with the
     transcript (``captions.source_indices``)."""
     trims = r.art("work/trims.json", "trims", {}) or {}
-    kept = {k for t in trims.get("items") or [] if t.get("why") in whys for k in range(t["w0"], t["w1"] + 1)}
-    if not kept or not (r.ctx.outdir / "work/words.json").exists():
+    items = [t for t in trims.get("items") or [] if t.get("why") in whys]
+    if not items or not (r.ctx.outdir / "work/words.json").exists():
         return set()
     from .captions import source_indices  # noqa: PLC0415
 
     words = r.art("work/words.json", "words", [])
     words = words.get("words", []) if isinstance(words, dict) else words
+    kept = trimlib.kept_words(items, words)
     idx = source_indices(words, r.edl["pieces"], skip)
     return {p for p, i in enumerate(idx) if i in kept} if len(idx) == n else set()
 

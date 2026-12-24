@@ -1587,11 +1587,23 @@ route('GET', '/api/takes/{take}/qa', (req, res, p, url) => {
   const copilot = lastCopilot(p.take, prof(url));
   return exists(f) || copilot ? send(res, 200, env('serve qa', { ...(exists(f) ? readJson(f) : {}), copilot })) : fail(res, 404, 'serve qa', 'usage', 'no out/qa.json yet', `rushes run ${p.take}`);
 });
+// The recording's own waveform (of=source): the video's bars where its pieces lie in the take, a low murmur between them.
+function recordingPeaks(video, pieces, n) {
+  const duration = Math.max(...pieces.map((x) => x.src1)) + 5;
+  const peaks = Array.from({ length: n }, (_, i) => {
+    const t = ((i + 0.5) / n) * duration;
+    const on = pieces.find((x) => t >= x.src0 && t < x.src1);
+    const bar = on && video.peaks[Math.floor(((on.out0 + t - on.src0) / video.duration) * video.peaks.length)];
+    return bar || [-0.03 - 0.02 * Math.sin(t * 9) ** 2, 0.03 + 0.02 * Math.sin(t * 7) ** 2];
+  });
+  return { ...video, source: 'work/voice.wav', from: 'source', duration, peaks };
+}
 route('GET', '/api/takes/{take}/data/{name}', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
   const file = { words: 'work/words_out.json', edl: 'work/edl.json', peaks: 'work/peaks.json' }[p.name];
   if (!file) return fail(res, 404, 'serve data', 'usage', 'unknown data', 'words, edl or peaks');
   const f = path.join(runDir(p.take, prof(url)), file);
+  if (p.name === 'peaks' && url.searchParams.get('of') === 'source' && exists(f)) return send(res, 200, env('serve data', recordingPeaks(readJson(f), readJson(path.join(path.dirname(f), 'edl.json')).pieces, Number(url.searchParams.get('n') ?? 2000))));
   return exists(f) ? send(res, 200, env('serve data', readJson(f))) : fail(res, 404, 'serve data', 'usage', `no ${file} yet`, `rushes run ${p.take}`);
 });
 route('POST', '/api/takes/{take}/open', async (req, res, p) => {

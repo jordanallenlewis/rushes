@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import stat
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -297,8 +299,8 @@ def test_a_program_that_ends_in_between_leaves_no_token(fake_hub, monkeypatch):
     assert s.ask() and not hub.owes()
     hub.search()
     assert fake_hub.tokens  # there is still time to say yes
-    now = hub.time.time()
-    monkeypatch.setattr(hub.time, "time", lambda: now + 300 + hub.HOLD_S + 1)
+    later = time.time() + 300 + hub.HOLD_S + 1
+    monkeypatch.setattr(hub, "time", SimpleNamespace(**{**vars(time), "time": lambda: later}))  # this module's clock alone
     assert hub.owes() and hub.search() and not fake_hub.tokens
     assert _code(s.keep) == "expired_token" and hub.account() == ""
 

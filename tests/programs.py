@@ -40,6 +40,18 @@ def fake_program(folder: Path, name: str, body: str) -> Path:
     return program
 
 
+def bash() -> str:
+    """The bash that runs this repository's scripts. On Windows the plain name starts System32's bash.exe (the Linux
+    subsystem) before anything on PATH, so it is the one that came with Git."""
+    if os.name != "nt":
+        return "bash"
+    core = Path(subprocess.run(["git", "--exec-path"], capture_output=True, encoding="utf-8", check=True).stdout.strip())
+    for root in core.parents:  # <Git>/mingw64/libexec/git-core
+        if (program := root / "bin" / "bash.exe").is_file():
+            return str(program)
+    raise FileNotFoundError(f"no bash.exe beside Git ({core})")
+
+
 def set_home(monkeypatch, folder: Path) -> None:
     """Make ``folder`` the home folder: HOME, and USERPROFILE, which is what Windows goes by."""
     monkeypatch.setenv("HOME", str(folder))

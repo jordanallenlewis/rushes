@@ -637,6 +637,11 @@ def _frames(path: Path, w: int, h: int, fmt: str = "rgb24") -> np.ndarray:
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, c)
 
 
+def _gray(frames: np.ndarray) -> np.ndarray:
+    """The mean of each pixel's colours, in 4 bytes: whole videos as 8-byte numbers took 7 GB a test."""
+    return frames.mean(-1, dtype=np.float32)
+
+
 @ffmpeg_only
 def test_reframed_short_from_the_master(tmp_path):
     from rushes.audio.dsp import integrated_loudness, true_peak_db
@@ -665,7 +670,7 @@ def test_reframed_short_from_the_master(tmp_path):
     assert true_peak_db(y, sr) <= -1.0 + 0.1  # the AAC encode may move a peak by a hair
     assert abs(it["audio"]["lufs"] - -14.0) <= 0.5 and it["audio"]["true_peak"] <= -1.0
     fr = _frames(dst, SW, SH)
-    gray = fr.astype(int).mean(3)
+    gray = _gray(fr)
     sb = safe_box(SW, SH, [{"aspect": "9:16", "safe_bottom_px": 420, "safe_right_px": 120, "safe_top_px": 150}])
     band_top = it["captions"]["top"]
     # the face: whole (never cut by the crop's edges) on every frame, above the overlays and captions
@@ -837,7 +842,7 @@ def test_punched_in_master_short_keeps_the_face_and_never_moves_twice(tmp_path):
     assert b["frames"] == a["frames"] and b["crop"]["groups"] == a["crop"]["groups"]
     assert np.array_equal(plain, moved)  # no second move: the Short never reads the master's transform
     fy0, fy1 = round(200 * SH / MH), round((200 + FACE) * SH / MH)
-    for k, g in enumerate(moved.astype(int).mean(3)):
+    for k, g in enumerate(_gray(moved)):
         cols = np.flatnonzero((g[fy0 + 4 : fy1 - 4] > 200).any(0))
         assert cols.size and cols[0] > 0 and cols[-1] < SW - 1, k
 
@@ -1027,7 +1032,7 @@ def test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen(tmp_path)
     assert it["base"] == "cam" and "pip" not in it  # nothing is dropped: the camera is the picture
     assert it["crop"]["faces"] > 0 and it["crop"]["size"] == [304, 540]
     fr = _frames(Path(it["file"]), SW, SH)
-    gray = fr.astype(int).mean(3)
+    gray = _gray(fr)
     fy0, fy1 = round(200 * SH / MH), round((200 + FACE) * SH / MH)
     for k, g in enumerate(gray):  # the speaker's face, whole on every frame
         cols = np.flatnonzero((g[fy0 + 4 : fy1 - 4] > 200).any(0))
@@ -1049,7 +1054,7 @@ def test_a_camera_short_blurs_the_cameras_redaction_boxes_not_the_screens(tmp_pa
     it = _run_shorts(ctx)[0]
     assert it["base"] == "cam"
     y = round((200 + FACE / 2) * SH / MH)  # a row through the face: a sharp edge unless the box blurs it
-    rows = _frames(Path(it["file"]), SW, SH).astype(int).mean(3)[:, y]
+    rows = _gray(_frames(Path(it["file"]), SW, SH)[:, y])
     steps = np.abs(np.diff(rows, axis=1)).max(1)
     assert (steps.max() < 40) if hidden else (steps.min() > 80), (steps.min(), steps.max())
 

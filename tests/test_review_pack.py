@@ -728,7 +728,7 @@ def test_a_part_of_a_sentence_and_a_filler_say_so():
 
 
 def test_the_studio_says_every_reason_in_the_same_words():
-    ui = (Path(__file__).parents[1] / "ui/src/lib/decisionText.ts").read_text()
+    ui = (Path(__file__).parents[1] / "ui/src/lib/decisionText.ts").read_text(encoding="utf-8")
     steps = json.loads((Path(__file__).parents[1] / "ui/src/lib/step-names.json").read_text())
     ui = ui.replace("`${stepInSentence('scan')} left it out`", f"'the {steps['scan']['name'].lower()} left it out'")
     for code, said in rp.WHY_REMOVED.items():

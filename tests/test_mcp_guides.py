@@ -173,7 +173,7 @@ def _call(tmp_path, *calls):
 
 
 def test_every_result_carries_the_skills_again(tmp_path, transport, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    set_home(monkeypatch, tmp_path / "home")
     args = _project(tmp_path)
     dry = ("rushes_feedback_apply", args | {"dry_run": True})
     hello, results = _call(tmp_path, dry, ("rushes_status", args), *[dry] * 3)
@@ -191,7 +191,7 @@ def test_every_result_carries_the_skills_again(tmp_path, transport, monkeypatch)
 def test_a_withheld_result_carries_nothing_of_the_project(tmp_path, transport, monkeypatch):
     from rushes.agent import gate
 
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    set_home(monkeypatch, tmp_path / "home")
     args = _project(tmp_path)
     monkeypatch.setattr(gate, "refusal", lambda *a: "a phone number")
     _, (status, edit) = _call(tmp_path, ("rushes_status", args), ("rushes_feedback_apply", args | {"dry_run": True}))
