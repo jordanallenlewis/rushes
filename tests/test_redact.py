@@ -476,16 +476,30 @@ def test_shorts_are_blurred_too(sample_run):
     short = out / "out" / "short_1.mp4"
 
     def top(path: Path) -> float:
-        """The most detailed of a few frames (the reframe follows the subject; the moving square comes and goes)."""
+        """The most detailed of a few frames (the reframe follows the subject; the moving square comes and goes), at half
+        size: a single pixel of the encoder's noise is averaged away, an edge stays."""
         raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", str(path), "-vf", "fps=1/2", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-vf",
+                "fps=1/2,scale=540:960:flags=area",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "gray",
+                "-",
+            ],
             capture_output=True,
             check=True,
         ).stdout
-        frs = np.frombuffer(raw, np.uint8).reshape(-1, 1920, 1080).astype(np.float64)
+        frs = np.frombuffer(raw, np.uint8).reshape(-1, 960, 540).astype(np.float64)
         edge = 0.0
         for f in frs:  # the sharpest edge above the vertical caption band
-            g = f[: int(1920 * 0.62)]
+            g = f[: int(960 * 0.62)]
             lap = -4 * g[1:-1, 1:-1] + g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]
             edge = max(edge, float(np.abs(lap).max()))
         return edge
@@ -507,7 +521,7 @@ def test_shorts_are_blurred_too(sample_run):
         "render.height=360",
     ]
     assert main([*args, "--out", str(out), "--json"]) == 0
-    assert before >= 20 and top(short) <= 0.3 * before  # a sharp edge before; after, only the blur's soft blob
+    assert before >= 40 and top(short) <= 0.2 * before  # a sharp edge before; after, only the blur's soft blob
 
 
 @pytest.mark.parametrize(("hold", "span", "expected"), [([10, 20], (0.9, 1.0), (0.9, 2.0)), ([0, 10], (1.0, 1.1), (0.0, 1.1))])
