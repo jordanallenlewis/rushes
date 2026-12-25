@@ -36,6 +36,7 @@ from .. import origin
 from ..cache import atomic_write, file_lock
 from ..contract import RushesError
 from ..generate.places import FREE, OWN, PLACES, PLAN, PRICED, UNKNOWN, cost_of, place_of
+from ..generate.providers import StillWorking
 from ..util import log, now, user_cache_dir
 from . import made
 from .strategy import clip as short
@@ -152,7 +153,7 @@ def services(prof: Any, kind: str) -> list[dict]:
 
     cap, prof_settings, out = _capability(kind), _settings(prof), []
     for p, own in generate.used_by(prof_settings, cap):
-        address = generate._endpoint_identity(own)  # noqa: SLF001 - no user name, no key
+        address = generate._endpoint_identity(own, p)  # noqa: SLF001 - no user name, no key
         place, computer = place_of(address) if p.kind != ProviderKind.CLI else ("online", "")
         if place in ("network", "online") and not prof_settings.get("enabled", False):
             continue  # nobody allowed anything outside these computers
@@ -398,7 +399,11 @@ class _Stop:
 def _watched(take: Path, job: str) -> Iterator[_Stop]:
     """While this runs the job's file says that its process is there, and a stop (``made.stop``) interrupts the work."""
     stop = _Stop(take, job)
-    before = {n: signal.signal(n, stop.heard) for n in (signal.SIGINT, signal.SIGTERM)} if stop.main else {}
+    before: dict[Any, Any] = {}
+    for name in ("SIGINT", "SIGTERM", "SIGHUP") if stop.main else ():  # SIGHUP: its terminal was closed
+        n = getattr(signal, name, None)
+        if n is not None and (name != "SIGHUP" or signal.getsignal(n) != signal.SIG_IGN):  # `nohup` said to go on
+            before[n] = signal.signal(n, stop.heard)
     thread = threading.Thread(target=stop.watch, daemon=True)
     thread.start()
     try:
@@ -488,7 +493,9 @@ def make(
                     break  # it would only fail again
         state = "done" if doc["made"] else "failed"
         put(state=state, share=None, error="" if doc["made"] else doc["problems"][-1] if doc["problems"] else "")
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as e:
+        if isinstance(e, StillWorking):
+            doc["problems"].append(f"{s['name']} did not answer when it was stopped. It may still work on the last version.")
         put(state="stopped", share=None)
     except Exception as e:
         put(state="failed", share=None, error=str(e) if isinstance(e, RushesError) else "It could not be made.")
@@ -540,6 +547,9 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
                     shutil.move(str(side), dst.with_name(dst.name + ".json"))
                 view = prepare(take, dst)
             doubts, looked = look_over(prof, doc["kind"], doc["request"], view)
+            if doc["seconds"] and not 0.5 <= view["seconds"] / doc["seconds"] <= 1.5:
+                say = f"It is {view['seconds']:.0f} seconds long, you asked for {doc['seconds']:.0f}."
+                doubts = [*doubts, {"kind": "other", "say": say}]
         except KeyboardInterrupt:
             doubts, looked, cut_off = [], NOT_LOOKED, True
         except BaseException:
@@ -558,7 +568,7 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
                     "doubts": doubts, "looked": looked, **({"rate": rate} if rate else {}),
                 },
             )  # fmt: skip
-            address = generate._endpoint_identity(generate._provider_settings(own, _provider(s["id"])))  # noqa: SLF001
+            address = generate._endpoint_identity(generate._provider_settings(own, _provider(s["id"])), _provider(s["id"]))  # noqa: SLF001
             _remember(s["id"], address, doc["kind"], took)
             put(made=[*doc["made"], dst.name])
         if cut_off:

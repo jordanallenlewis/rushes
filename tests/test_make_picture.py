@@ -3,6 +3,8 @@
 import contextlib
 import itertools
 import json
+import os
+import signal
 import threading
 import time
 from pathlib import Path
@@ -390,6 +392,81 @@ def test_stop_while_it_is_asked(it, service):
     got = it.make(request="slow water", versions=2)
     assert got["state"] == "stopped" and got["made"] == []
     assert [j["cancelled"] for j in service.jobs.values()] == [True]
+
+
+def test_stop_when_the_service_never_says_which_job(it, service, monkeypatch):
+    """Nothing can be cancelled then, and that is said instead of kept quiet."""
+    monkeypatch.setattr(wangp, "NAME_GRACE_S", 0.5)
+    service.take_s = 4.0
+
+    def stop():
+        while not service.jobs:
+            time.sleep(0.02)
+        made.stop(it.take)
+
+    threading.Thread(target=stop, daemon=True).start()
+    got = it.make(request="slow water")
+    assert got["state"] == "stopped" and "may still work" in got["problems"][0]
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="no terminals to close here")
+def test_a_closed_terminal_stops_the_work(it, service):
+    def close():
+        while not service.jobs:
+            time.sleep(0.02)
+        time.sleep(0.5)
+        os.kill(os.getpid(), signal.SIGHUP)
+
+    threading.Thread(target=close, daemon=True).start()
+    assert it.make(request="slow water")["state"] == "stopped" and [j["cancelled"] for j in service.jobs.values()] == [True]
+
+
+def test_a_service_that_drips_does_not_hold_up_the_page(it):
+    """One byte at a time, for ever: each one looks like life."""
+    import socket
+
+    door = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        with contextlib.suppress(OSError):
+            line, _ = door.accept()
+            line.recv(65536)
+            line.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n")
+            while True:
+                line.sendall(b" ")
+                time.sleep(0.2)
+
+    threading.Thread(target=drip, daemon=True).start()
+    it.prof = Style(**{"generate.providers": {"local:wangp": {"url": f"http://127.0.0.1:{door.getsockname()[1]}"}}})
+    before = time.monotonic()
+    row = make_picture.services(it.prof, "clip")[0]
+    door.close()
+    assert not row["ready"] and time.monotonic() - before < wangp.LOOK_S + 2
+
+
+def test_a_length_nobody_asked_for_is_a_doubt(it, service, tmp_path):
+    from .fake_pictures import draw
+
+    draw("A hill", 5, "640x360", 240, tmp_path / "long.mp4")
+    service.sends = ("long.mp4", (tmp_path / "long.mp4").read_bytes())
+    (row,) = it.make(request="A hill")["pictures"]
+    assert "you asked for 2" in row["doubts"][-1]["say"]
+
+
+def test_the_same_bytes_twice_are_two_versions(it, service, tmp_path):
+    """Their light copy is one: deleting the first leaves the second its picture."""
+    from .fake_pictures import draw
+
+    draw("A hill", 5, "640x360", 48, tmp_path / "same.mp4")
+    service.sends = ("same.mp4", (tmp_path / "same.mp4").read_bytes())
+    one, two = it.make(request="A hill", versions=2)["pictures"]
+    assert one["key"] == two["key"]
+    light = it.take / "_rushes/.look" / two["key"] / "light/000.mp4"
+    with origin.acting(origin.PERSON):
+        made.delete(it.take, one["file"])
+        assert light.is_file()
+        made.delete(it.take, two["file"])
+        assert not light.exists()
 
 
 def test_stop_during_the_check(it, service, monkeypatch):

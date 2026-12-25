@@ -27,19 +27,19 @@ HOW = "a person allows it: Settings, AI services in the studio, or `rushes mcp -
 _SHARED = ("enabled", "provider", "preference", "timeout_s", "max_per_run")  # settings of [generate] that name no address
 
 
-def key_of(service: str, own: dict[str, Any]) -> str:
+def key_of(provider: Any, own: dict[str, Any]) -> str:
     """What a permission is for: the service, its address, and which key it gets."""
     from .generate import _endpoint_identity  # noqa: PLC0415
 
     env = str(own.get("api_key_env") or "")
-    return " ".join(x for x in (service, _endpoint_identity(own), f"key={env}" if env else "") if x)
+    return " ".join(x for x in (provider.id, _endpoint_identity(own, provider), f"key={env}" if env else "") if x)
 
 
 def _never(provider: Any, own: dict[str, Any]) -> str:
     """Why this one can never be allowed, "" when it can."""
     from .generate import ProviderKind, _endpoint_identity, places  # noqa: PLC0415
 
-    place, _ = places.place_of(_endpoint_identity(own))
+    place, _ = places.place_of(_endpoint_identity(own, provider))
     if provider.kind not in (ProviderKind.LOCAL, ProviderKind.HTTP_API):
         return "Only a person can start it: it works with your own account."
     if place not in places.OWN:
@@ -51,7 +51,7 @@ def _never(provider: Any, own: dict[str, Any]) -> str:
 
 def why_not(provider: Any, own: dict[str, Any]) -> str:
     """Why an agent may not use this service with these settings, "" when it may."""
-    return _never(provider, own) or ("" if key_of(provider.id, own) in settings.agent_pictures() else NOT_ALLOWED)
+    return _never(provider, own) or ("" if key_of(provider, own) in settings.agent_pictures() else NOT_ALLOWED)
 
 
 # ------------------------------------------------------------------------------------------ the styles of an agent session
@@ -109,8 +109,8 @@ def rows(extra: list[str] | None = None) -> list[dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
 
     def note(p: Any, own: dict[str, Any], style: str) -> None:
-        address = generate._endpoint_identity(own)  # noqa: SLF001
-        key = key_of(p.id, own)
+        address = generate._endpoint_identity(own, p)  # noqa: SLF001
+        key = key_of(p, own)
         row = found.setdefault(
             key,
             {"key": key, "id": p.id, "name": p.title or p.name, "computer": places.place_of(address)[1], "address": address, "styles": [],
@@ -130,7 +130,7 @@ def rows(extra: list[str] | None = None) -> list[dict[str, Any]]:
             continue  # a style that does not load makes nothing
         for p in able:
             own = _own(flat, p.id)
-            if generate._endpoint_identity(own) and not _never(p, own):  # noqa: SLF001
+            if generate._endpoint_identity(own, p) and not _never(p, own):  # noqa: SLF001
                 note(p, own, name)
     for p in able:  # those that run inside Rushes and need no style
         if p.kind == ProviderKind.LOCAL and p.id != "local:wangp" and p.available({}):

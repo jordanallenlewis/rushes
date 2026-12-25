@@ -35,6 +35,7 @@ IMAGE = frozenset({Capability.IMAGE})
 
 
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+MAX_REPLY_BYTES = 2 * MAX_DOWNLOAD_BYTES  # such a picture inside a JSON reply
 OPENAI_IMAGE_SIZES = ("1024x1024", "1536x1024", "1024x1536")
 
 
@@ -219,16 +220,34 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _validate_image_url(url: str, api: str) -> None:
-    """``api``: the service that named this address. One on the internet never points Rushes to a computer in the house: to
-    ask it there is already something it could not do itself."""
-    from .places import place_of  # noqa: PLC0415
-
+    """``api``: the service that named this address. It never points Rushes to something nearer than it is itself: one on the
+    internet to no computer in the house, one in the house to nothing on this computer."""
     parsed = urlparse(url)
     local = parsed.scheme == "http" and bool(parsed.hostname) and is_loopback(f"http://{parsed.hostname}")
     if parsed.scheme != "https" and not local:
         raise RuntimeError("image reply URL must use HTTPS (HTTP is allowed only for loopback hosts)")
-    if place_of(url)[0] != "online" and place_of(api)[0] == "online":
+    if _origin_host(url) != _origin_host(api) and _nearness(url) < _nearness(api):
         raise RuntimeError("image reply URL points into your own network, and the service is outside it")
+
+
+def _origin_host(url: str) -> str:
+    return (urlparse(url).hostname or "").lower().rstrip(".")
+
+
+def _nearness(url: str) -> int:
+    """0 on this computer, 1 in the network of the house, 2 outside. By where the name leads, since ``127.1`` or a public
+    name can lead home too."""
+    from ..engines.remote import _addresses, own_network  # noqa: PLC0415
+
+    host = _origin_host(url)
+    at = _addresses(host) or {host}
+    near = [2]
+    for a in at:
+        try:
+            near.append(0 if is_loopback(f"http://[{a}]" if ":" in a else f"http://{a}") else 1 if own_network(a) else 2)
+        except ValueError:
+            near.append(0 if host == "localhost" else 1 if "." not in host else 2)
+    return min(near)
 
 
 def _download_image(url: str, timeout: float, api: str) -> bytes:
@@ -261,7 +280,10 @@ class OpenAICompatibleProvider(Provider):
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         settings = settings or {}
-        return bool(self._env(settings, "base_url_env"))
+        return bool(self.address(settings))
+
+    def address(self, settings: dict[str, Any]) -> str:
+        return self._env(settings, "base_url_env").strip()  # `url` is not read here
 
     @staticmethod
     def _fields(settings: dict[str, Any]) -> set[str]:
@@ -271,7 +293,7 @@ class OpenAICompatibleProvider(Provider):
         return "seed" in self._fields(settings)
 
     def generate(self, request: Request) -> Generated:
-        base = self._env(request.settings, "base_url_env").rstrip("/")
+        base = self.address(request.settings).rstrip("/")
         if not base:
             raise RuntimeError("base URL environment variable is unset")
         endpoint = f"{base}/images/generations" if base.endswith("/v1") else f"{base}/v1/images/generations"
@@ -303,7 +325,10 @@ class OpenAICompatibleProvider(Provider):
         req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
         try:
             with net.opener(base).open(req, timeout=float(request.settings.get("timeout_s", 300))) as response:
-                doc = json.loads(response.read())
+                raw = response.read(MAX_REPLY_BYTES + 1)
+                if len(raw) > MAX_REPLY_BYTES:
+                    raise RuntimeError("the reply is far too large")
+                doc = json.loads(raw)
             item = doc["data"][0]
             if item.get("b64_json"):
                 raw = base64.b64decode(item["b64_json"], validate=True)

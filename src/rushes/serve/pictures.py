@@ -28,7 +28,8 @@ from ..contract import RushesError
 from ..storyboard import made, make_picture
 from .storyboard import _profile
 
-GRACE_S = 12.0  # it ends the work at the service first
+GRACE_S = 32.0  # it ends the work at the service first, and may have to wait for the name of its job
+CLOSE_S = 12.0  # the same when Rushes itself is closed
 FIELDS = {"kind": str, "request": str, "like": str, "versions": int, "seconds": (int, float), "service": str}
 
 
@@ -99,7 +100,7 @@ class Painters:
         mine = [(t, j, p) for j, (t, p) in self._all.items() if p.poll() is None]
         for take, job, _ in mine:
             made.stop(take, job)
-        until = time.monotonic() + GRACE_S
+        until = time.monotonic() + CLOSE_S
         for _, _, proc in mine:
             try:
                 proc.wait(max(0.1, until - time.monotonic()))

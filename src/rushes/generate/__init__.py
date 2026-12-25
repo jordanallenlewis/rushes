@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -242,7 +241,7 @@ def _provider_settings(settings: dict[str, Any], provider: Provider) -> dict[str
     return shared
 
 
-def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
+def _public_settings(settings: dict[str, Any], provider: Provider | None = None) -> dict[str, Any]:
     """Settings that affect bytes and are safe for cache metadata (never environment values or caps)."""
     keep = (
         "model",
@@ -260,17 +259,15 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "style",
     )
     public = {k: settings[k] for k in keep if k in settings}
-    if where := _endpoint_identity(settings):
+    if where := _endpoint_identity(settings, provider):
         public["endpoint"] = where
     return public
 
 
-def _endpoint_identity(settings: dict[str, Any]) -> str:
-    """Which server answers: scheme, host, port and path of ``url`` (else of the URL in ``base_url_env``), without
+def _endpoint_identity(settings: dict[str, Any], provider: Provider | None = None) -> str:
+    """Which server answers: scheme, host, port and path of the address ``provider`` asks (``Provider.address``), without
     user info, query or fragment, so two servers never share a cache entry and no credential reaches the metadata."""
-    url = str(settings.get("url") or "").strip()
-    if not url and settings.get("base_url_env"):
-        url = os.environ.get(str(settings["base_url_env"]), "").strip()
+    url = provider.address(settings) if provider is not None else Provider.address(None, settings)  # type: ignore[arg-type]
     if not url:
         return ""
     parts = urllib.parse.urlsplit(url)
@@ -302,7 +299,7 @@ def _key(
         "size": list(size),
         "seed": seed,
         "refs": [_hash_file(path) for path in refs],
-        "settings": _public_settings(settings),
+        "settings": _public_settings(settings, provider),
     }
     return hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
@@ -426,7 +423,7 @@ def _image_providers(settings: dict[str, Any], local_only: bool) -> list[Provide
         elif provider.kind == ProviderKind.LOCAL:
             # Local providers can be backed by a server, including a URL supplied through the environment.
             try:
-                base = _endpoint_identity(_provider_settings(settings, provider))
+                base = _endpoint_identity(_provider_settings(settings, provider), provider)
                 if base and not is_loopback(base):
                     continue
             except ValueError:  # malformed URL
@@ -691,7 +688,7 @@ def _generate_media(
             "duration_s": round(float(duration_s), 3),
             "options": options,
             "seed": seed,
-            "settings": _public_settings(attempt_settings),
+            "settings": _public_settings(attempt_settings, provider),
             **({"refs": [_hash_file(path) for path in own_refs]} if own_refs else {}),
         }
         digest = hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
@@ -716,7 +713,8 @@ def _generate_media(
                 generated: Generated = provider.generate(request)
                 if not generated.path.is_file():
                     raise RuntimeError("provider returned no file")
-                _media_ok(generated.path, capability)
+                if _media_ok(generated.path, capability) > MAX_MEDIA_S:
+                    raise RuntimeError(f"output is longer than {MAX_MEDIA_S:.0f} seconds")
                 _normalise_media(generated.path, output, capability)
             actual = _media_ok(output, capability)
             metadata = {

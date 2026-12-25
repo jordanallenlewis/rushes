@@ -40,7 +40,7 @@ from typing import Any
 
 from .. import net
 from ..media import play_rate
-from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
+from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, StillWorking, register
 
 TASKS = {
     Capability.IMAGE: "gen_image",
@@ -75,7 +75,7 @@ OK_STATES = {"done", "completed", "complete", "succeeded", "success", "finished"
 # timeout_s bounds an attempt end to end (probe, submit, polling, download). Cancelling a job that ran out of time is
 # the one call made after it, and it gets at most this long.
 CANCEL_GRACE_S = 5.0
-NAME_GRACE_S = 6.0  # stopped while the server took the request: how long its answer, which names the job, is waited for
+NAME_GRACE_S = 20.0  # stopped while the server took the request: how long its answer, which names the job, is waited for
 WATCHED_S = 2  # how long one poll waits while somebody watches the progress and may stop it
 LOOK_S = 4.0  # a question whether the server is there, asked while a person waits for the page
 _READ_BYTES = 1 << 20
@@ -129,11 +129,12 @@ def _read_all(response: Any, limit: int, deadline: float | None, fallback: float
     writing to ``sink``, a truncation otherwise)."""
     parts: list[bytes] = []
     total = 0
+    read = getattr(response, "read1", response.read)  # what is there now: a server that drips cannot outlast the deadline
     while True:
         if deadline is not None:
             _sock_timeout(response, _left(deadline, fallback))
         try:
-            block = response.read(min(_READ_BYTES, limit - total + 1) if sink is not None else min(_READ_BYTES, limit - total))
+            block = read(min(_READ_BYTES, limit - total + 1) if sink is not None else min(_READ_BYTES, limit - total))
         except TimeoutError as e:
             if _spent(deadline):
                 raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
@@ -518,9 +519,22 @@ class WanGPProvider(Provider):
         templates = settings.get("templates")
         return str((templates.get(capability.value) if isinstance(templates, dict) else "") or DEFAULT_TEMPLATES[capability])
 
+    def address(self, settings: dict[str, Any]) -> str:
+        return endpoint(settings)
+
     def look(self, settings: dict[str, Any]) -> dict[str, Any]:
         if not endpoint(settings):
             return {"ready": False, "why": "It has no address yet."}
+        got: list[dict[str, Any]] = []
+        asking = threading.Thread(
+            target=contextvars.copy_context().run, args=(lambda: got.append(self._ask(settings)),), daemon=True
+        )
+        asking.start()
+        asking.join(LOOK_S + 1.0)  # a person waits: no trick of a server makes this longer
+        return got[0] if got else {"ready": False, "why": "It answers too slowly."}
+
+    @staticmethod
+    def _ask(settings: dict[str, Any]) -> dict[str, Any]:
         try:
             info = probe({**settings, "timeout_s": LOOK_S}, deadline=time.monotonic() + LOOK_S)
         except (OSError, ValueError, WanGPError) as e:
@@ -623,6 +637,8 @@ class WanGPProvider(Provider):
                 thread.join(0.1)  # short waits: on Windows nothing interrupts a long one
         except BaseException:
             thread.join(NAME_GRACE_S)
+            if thread.is_alive():
+                raise StillWorking from None
             raise
         if "error" in got:
             raise got["error"]

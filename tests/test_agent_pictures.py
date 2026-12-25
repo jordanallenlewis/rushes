@@ -151,12 +151,27 @@ def test_a_paid_or_outside_service_is_never_for_an_agent(house, monkeypatch, pla
         "online": "https://p.example.com",
     }
     monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": "https://10.0.0.7:8792", "name": "PC"}])
-    table = {"url": at[place], **own}
+    table = {"url": at[place], "base_url_env": "AT", **own}
+    monkeypatch.setenv("AT", at[place])
     provider = generate.providers.get(kind)
-    settings.write({}, agent_pictures={agent_services.key_of(kind, table): True})
+    settings.write({}, agent_pictures={agent_services.key_of(provider, table): True})
     may = agent_services.why_not(provider, table) == ""
     free = own.get("price") == 0 or (own == {} and kind == "local:wangp")
     assert may == (place in ("here", "paired") and free and kind != "cli:codex")
+
+
+def test_the_address_shown_is_the_one_that_is_asked(house, monkeypatch):
+    """A harmless `url` beside the variable that really counts: no one is told the first and sent to the second."""
+    api = generate.providers.get("api:openai-compatible")
+    own = {"url": "http://127.0.0.1:9", "base_url_env": "PICTURES_URL", "api_key_env": "PICTURES_KEY", "price": 0}
+    monkeypatch.setenv("PICTURES_URL", "http://192.0.2.2:8000")
+    settings.write({}, agent_pictures={"api:openai-compatible http://127.0.0.1:9 key=PICTURES_KEY": True})
+    assert "not on your own computers" in agent_services.why_not(api, own)
+    head = '[generate]\nenabled = true\npreference = ["api:openai-compatible"]\n[generate.providers."api:openai-compatible"]\n'
+    house.style(head + "".join(f"{k} = {json.dumps(v)}\n" for k, v in own.items()))
+    row = next(r for r in make_picture.services(profiles.load("house"), "still") if r["id"] == api.id)
+    assert (row["computer"], row["local"]) == ("192.0.2.2", False)
+    assert [r["id"] for r in agent_services.rows() if r["styles"]] == ["local:wangp"]
 
 
 def test_the_permission_is_for_one_address_and_one_key(house, monkeypatch):

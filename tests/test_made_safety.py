@@ -146,7 +146,16 @@ def test_a_picture_that_starts_a_program_is_not_opened(hostile, tmp_path, kind, 
 
 
 @pytest.mark.parametrize(
-    "inside", ["http://127.0.0.1:{port}/admin", "http://localhost:{port}/admin", "https://192.168.1.1/admin"]
+    "inside",
+    [
+        "http://127.0.0.1:{port}/admin",
+        "http://localhost:{port}/admin",
+        "https://192.168.1.1/admin",
+        "https://127.1/x",
+        "https://0x7f.1/x",
+        "https://localhost./x",
+        "https://127.0.0.1./x",
+    ],
 )
 def test_a_service_outside_sends_nobody_into_the_house(inside, monkeypatch):
     """The reply of an image API names where its picture lies. That is no way to have a program at home asked."""
@@ -161,6 +170,9 @@ def test_a_service_outside_sends_nobody_into_the_house(inside, monkeypatch):
             builtin._download_image(url, 5, "https://pictures.example.com/v1")
         with pytest.raises(RuntimeError, match="your own network"):  # nor by a detour
             builtin._SafeRedirect("https://pictures.example.com/v1").redirect_request(None, None, 302, "", {}, url)
+        if "192.168" not in url:  # and one in the house not to a program on this computer
+            with pytest.raises(RuntimeError, match="your own network"):
+                builtin._download_image(url, 5, "http://192.168.1.9:8000")
         assert door.seen == []
         if url.startswith("http:"):  # a server of one's own keeps its pictures where it is
             assert builtin._download_image(url, 5, "http://127.0.0.1:4000/v1") == b"{}"
@@ -214,6 +226,26 @@ def test_a_signed_in_program_gets_nothing_before_the_transcript_was_checked(code
     with disclosure.bound(ctx), pytest.raises(RuntimeError, match="personal data"):
         _ask(codex, tmp_path, "A harbour wall")
     assert codex.sent == []
+
+
+def test_a_picture_the_style_asks_for_needs_no_transcript_yet(codex, ctx_factory, monkeypatch):
+    """B-roll of the style is made before anybody read the recording. Its words are the person's own: they are checked by
+    themselves, and as soon as there is a transcript that counts too."""
+    from rushes.stages.ingest import generate_insert
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/tool" if name == "codex" else None)
+    ctx = ctx_factory(**{"generate.enabled": True, "generate.provider": "cli:codex"})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+
+    def ask(words):
+        return generate_insert(ctx, "rope", {"generate": words, "generate_as": "still", "generate_s": 1.0}, (64, 36))
+
+    with disclosure.bound(ctx):
+        assert ask(PRIVATE["mail"]) == (None, None) and codex.sent == []
+        ask("A rope on a pier")
+        assert len(codex.sent) == 1
+        write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": PRIVATE["card"]}])
+        assert ask("Another rope") == (None, None) and len(codex.sent) == 1
 
 
 def test_a_signed_in_program_gets_no_unchecked_picture_of_the_footage(codex, clean_take, tmp_path):

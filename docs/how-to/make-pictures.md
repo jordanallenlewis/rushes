@@ -13,7 +13,8 @@ or a drawing. You choose one, and it is in the edit. Nothing changes before you 
    words, and the page says so.
 4. Next to the button stands who makes it, on which computer, about how long it takes and what it costs.
 5. Press **Make 3 clips**. Go on working: the progress stays at the top of the storyboard, and **Stop** ends it, at the
-   service too. A version that is already finished stays.
+   service too. A version that is already finished stays. If the service gives no answer, the page says that it may still
+   work on the last one.
 6. Watch the versions side by side. A click makes one larger. **Use it** puts one on the part. **Make others** and **Change
    the request** ask again. Earlier versions stay until you delete them.
 

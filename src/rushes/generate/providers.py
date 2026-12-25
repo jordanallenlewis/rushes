@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -68,6 +69,10 @@ class Request:
 PICTURES = ("PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF")
 
 
+class StillWorking(KeyboardInterrupt):
+    """Stopped, and the service did not say which job it was: it may go on with it."""
+
+
 @dataclass
 class Generated:
     path: Path
@@ -96,6 +101,14 @@ class Provider(ABC):
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.capabilities
+
+    def address(self, settings: dict[str, Any]) -> str:
+        """The address ``generate`` will ask with these settings, "" for a provider that runs inside Rushes. What a person
+        is told, what an agent may use and what the cache keeps apart all come from here: never from a second reading."""
+        url = str(settings.get("url") or "").strip()
+        if not url and settings.get("base_url_env"):
+            url = os.environ.get(str(settings["base_url_env"]), "").strip()
+        return url
 
     def takes_seed(self, settings: dict[str, Any]) -> bool:
         """Whether a seed reaches what draws. Where it does not, no record says that one was used."""

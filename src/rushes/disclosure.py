@@ -13,6 +13,7 @@ own (``bound``). A model on loopback under the user's control is not a disclosur
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import json
 from collections.abc import Iterator
@@ -187,6 +188,20 @@ def words_of(doc: object, skip: frozenset[str] = frozenset()) -> str:
     return "\n".join(found)
 
 
+_STYLE: contextvars.ContextVar[bool] = contextvars.ContextVar("rushes_words_of_the_style", default=False)
+
+
+@contextlib.contextmanager
+def words_of_the_style() -> Iterator[None]:
+    """What is asked in this block was written by the person in their style, before anybody read the recording: nothing of the
+    take is in it. While there is no transcript yet only the request itself is checked; once there is one, everything is."""
+    token = _STYLE.set(True)
+    try:
+        yield
+    finally:
+        _STYLE.reset(token)
+
+
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
@@ -196,7 +211,8 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
     if ctx is None:
         return f"no take is bound to this call, so nothing can be checked before it goes to the {target}"
     rec = transcript_coverage(ctx)
-    if rec["state"] != "complete":
+    early = _STYLE.get() and text is not None and not ctx.w("sentences.json").exists()
+    if rec["state"] != "complete" and not early:
         why = "gitleaks failed" if rec.get("gitleaks") == "failed" else "no work/sentences.json yet"
         return f"the transcript is unchecked ({why}), so nothing may go to the {target}"
     if rec["hits"]:

@@ -78,6 +78,8 @@ H.264 clip in `work/generate/broll`, and places it like footage, always `screen+
 `ingest.json` and `broll.json` record it as `generated` (provider, model, prompt, `capability = "image"`, the clip as
 `asset` and the image as `image`), the image keeps its usual sidecar, and `work/decisions.json` lists it. With no such
 provider, or with `generate.enabled = false`, the insert is left out with a warning and the run is otherwise the same.
+The picture is made before the recording is transcribed. For a service that is not on this computer, the words of `generate`
+are checked for private information first.
 
 ## Selection and fallback
 
@@ -186,7 +188,8 @@ timeout_s = 600
   names a seed only when `fields` holds `seed`, so that the service got one. `sizes` defaults to `1024x1024`, `1536x1024`, and `1024x1536`; Rushes chooses the closest
   aspect ratio, preferring the smallest candidate that covers the requested dimensions. Both `b64_json` and URL replies
   are accepted. Downloads require HTTPS except for loopback HTTP, keep the redirect scheme unchanged, use the provider
-  timeout, are capped at 25 MB, and never lead from a service on the internet into your own network. The key never follows
+  timeout, are capped at 25 MB, and never lead to something nearer than the service itself: from
+  the internet into your own network, or from another computer to this one. The key never follows
   a redirect to another address. DALL-E-style services can opt into fields such as `response_format` and configure
   their own sizes (for example `1792x1024`).
 - `local:wangp`: a [WanGP](https://github.com/deepbeepmeep/WanGP) MCP server the user runs (never bundled: its licence

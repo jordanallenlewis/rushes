@@ -148,7 +148,8 @@ def delete(take: Path, name: str) -> dict:
     if kept:
         keep(take, record["n"], {**record, "deleted": True})
     else:
-        if KEY.fullmatch(str(record.get("key") or "")):
+        others = {r.get("key") for r in records(take, deleted=True) if r["file"] != name}  # the same bytes share a light copy
+        if KEY.fullmatch(str(record.get("key") or "")) and record["key"] not in others:
             from .read import LOOK_DIR  # noqa: PLC0415
 
             shutil.rmtree(Path(take) / "_rushes" / LOOK_DIR / record["key"], ignore_errors=True)
