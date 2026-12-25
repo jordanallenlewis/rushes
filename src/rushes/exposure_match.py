@@ -34,7 +34,9 @@ TOLERANCE = np.array([12, 13, 6, 6])
 IDENTITY = (0.0, 1.0, 0, 0, 1.0)
 DIMMED = 1.15  # a smaller even gain is no fade; the curve handles it
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
-NOISE = 5  # codes: a difference too small to say anything about the light
+SAME = float(
+    TOLERANCE[0]
+)  # codes: what the planner calls the same light; a person who moves shifts the darkest share by this much
 # Median likeness of neighbouring samples in one view. A tripod holds over 0.995 whatever the light does; a camera walking
 # with its subject stays near 0.97 even while the view as a whole looks the same.
 STILL_VIEW = 0.99
@@ -261,11 +263,15 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float) -> t
     if not DIMMED <= gain <= 2**limit:
         return None
     lifted = 219 * gain * (np.maximum(now, 0) / 219) ** bend
-    slack = np.maximum(EVEN * want, NOISE)
+    slack = np.maximum(EVEN * want, SAME)
     if np.any(abs(lifted - want)[known] > slack[known]) or np.any((want - lifted)[white] > slack[white]):
         return None
     gain, bend = 1 + (gain - 1) * strength, 1 + (bend - 1) * strength
-    return (0.0, round(bend * 200) / 200, 0, 0, round(gain * 200) / 200)  # the same gain brings the colour back
+    # The same gain brings the colour back. A tint of this part alone can be told only where nothing in the reference is
+    # blown out: the tint is measured without such areas, and in the faded part they look like any other wall.
+    tint = np.zeros(2) if want.max() >= 219 * 245 / 255 else ref[2:4] - row[2:4] * gain  # 245: ``_measure``
+    u, v = (round(float(np.clip(d * strength * 0.65, -5, 5))) for d in tint)
+    return (0.0, round(bend * 200) / 200, u, v, round(gain * 200) / 200)
 
 
 def _full(params: tuple) -> tuple:
@@ -331,6 +337,11 @@ def _boundary(previous: float, t: float, upper: float, scenes: list[float], fps:
     return t
 
 
+def outdated(rows: list[list[float]]) -> bool:
+    """Whether the light was measured by an older Rushes, in rows this planner cannot read."""
+    return bool(rows) and len(rows[0]) != len(FIELDS) + len(SPREAD) + 2
+
+
 def plan_match(
     rows: list[list[float]],
     mode: str,
@@ -341,7 +352,7 @@ def plan_match(
     scenes: Iterable[dict] = (),
 ) -> dict:
     """Plan each setup across all its visits on the recording's sample grid."""
-    if not rows or len(rows[0]) != len(FIELDS) + len(SPREAD) + 2:
+    if not rows or outdated(rows):
         return {}
     times = np.array([row[0] for row in rows])
     period = float(np.median(np.diff(times))) if len(rows) > 1 else 1 / fps

@@ -7,7 +7,7 @@ import { summarize, type RunSummary } from '../../../src/lib/runState';
 
 const callbacks = { ontoggle: vi.fn(), onremedy: vi.fn(), onsign: vi.fn(), onreview: vi.fn(), onoutputs: vi.fn(), onresume: vi.fn() };
 const stage = (name: string, index: number) => ({ name, index, status: 'waiting', layer: 'picture', fraction: null, piece: null, pieces: null, frames: null, fps: null, eta_s: null, eta_updated: null, message: null, secs: null, cache: null, backend: null, engine: null, started: null, frame: null, previews: [], error: null, lane: null, waits_on: [], waits_known: false });
-const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null, stoppedStage: null };
+const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null };
 
 describe('StatusStrip', () => {
   afterEach(cleanup);
