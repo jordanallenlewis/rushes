@@ -482,6 +482,8 @@ def _compared(raw: list[str], toks: list[str], found: list[tuple[int, int, int]]
         if len(plain) == 1 and (last := goes_on(plain[0])):
             plain = [(*plain[0][:2], last)]
         return sorted([*plain, *(f for f in now if any(joined(y, f) for y in plain))])
+    if now and backs and backs[0][0] < now[0][0] and not beside(backs[0], "since"):
+        now = [f for f in now if any(joined(y, f) for y in backs)]  # "forty years ago there was twice as much ice as today"
     if now:
         return sorted(now)
     if since:

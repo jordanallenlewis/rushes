@@ -185,6 +185,9 @@ MEANS = [
     ("Since the turn of the century it has warmed.", 2023), ("Since forty years ago it has shrunk.", 2023),
     ("In 1950 the current level was unthinkable.", 1950), ("In 1896 it began, and today we know it.", 1896), ("What you see now is the map.", None),
     ("You're currently looking at a map.", None),
+    ("Forty years ago there was twice as much ice as today.", 1983), ("Forty years ago the city was half the size it is today.", 1983),
+    ("Fifty years ago there were fewer people than there are now.", 1973), ("Fifty years ago today's temperatures were unthinkable.", 1973),
+    ("A century ago the ice reached what is now a car park.", 1923), ("Fifty years ago winters were harsh, today they are mild.", 2023),
     # what we are and have in the world, and what we do in the video
     ("Today, we are at 1.5 degrees.", 2023), ("Today we have twice as much.", 2023), ("We are now at 1.5 degrees above normal.", 2023),
     ("We now live in a warmer world.", 2023), ("But now it is hot.", 2023), ("And now the ice is gone.", 2023), ("Today we are seeing record heat.", 2023),
