@@ -157,7 +157,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    from .pipeline import STAGE_NAMES, Ctx, burns_captions, load_state, run  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, Ctx, burns_captions, load_stages, load_state, run  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
     if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
@@ -180,11 +180,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    firstaid.need_ffmpeg()
     prof = _load(args)
     for s in (args.from_, args.to, *(args.only or [])):
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
+    first, last = STAGE_NAMES.index(args.from_ or STAGE_NAMES[0]), STAGE_NAMES.index(args.to or STAGE_NAMES[-1])
+    if any(load_stages()[n].tool == "ffmpeg" for n in args.only or STAGE_NAMES[first : last + 1]):
+        firstaid.need_ffmpeg()  # not for one step that works on text
     whole = not (args.from_ or args.to or args.only)
     outdir = _outdir(take, prof.name, args.out)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)

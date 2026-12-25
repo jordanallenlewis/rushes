@@ -54,6 +54,7 @@ def take(tmp_path, monkeypatch):
         job_report.finish_report(ctx)
         return True
 
+    monkeypatch.setattr(cli.firstaid, "need_ffmpeg", lambda: None)  # nothing here is made with it, and this PATH has none
     monkeypatch.setattr(draft, "run_draft", proxy)
     monkeypatch.setattr(pipeline, "run", finish)
     monkeypatch.setattr(cli, "_ran_where", lambda *args: "")

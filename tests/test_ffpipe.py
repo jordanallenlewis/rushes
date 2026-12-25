@@ -76,10 +76,9 @@ def test_a_program_behind_a_starter_is_ended_too(tmp_path, end):
 def test_every_end_ends_what_the_program_started(monkeypatch):
     """The same on every system, by the calls: the kill goes through the job, and the job is let go once."""
     said = []
-    real = ffpipe.procs._kill
-    monkeypatch.setattr(ffpipe.procs, "put_in_job", lambda p: said.append("in"))
-    monkeypatch.setattr(ffpipe.procs, "_kill", lambda p: (said.append("kill"), real(p)))
-    monkeypatch.setattr(ffpipe.procs, "close_job", lambda p: said.append("out"))
+    for name, word in (("put_in_job", "in"), ("_kill", "kill"), ("close_job", "out")):
+        real = getattr(ffpipe.procs, name)  # called too: on Windows the program waits until it is in its job
+        monkeypatch.setattr(ffpipe.procs, name, lambda p, real=real, word=word: (said.append(word), real(p)))
     wait = [sys.executable, "-c", "import time; time.sleep(60)"]
     Pipe(wait, stdout=True).abort()
     Pipe(wait, stdout=True).stop()

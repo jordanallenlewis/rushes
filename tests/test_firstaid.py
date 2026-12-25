@@ -130,6 +130,16 @@ def test_without_ffmpeg_a_run_says_so_and_leaves_nothing_behind(tmp_path, monkey
     assert not (take / "_rushes").exists()
 
 
+@pytest.mark.parametrize(
+    ("steps", "needs"),
+    [(["--only", "plan"], False), (["--from", "package", "--to", "package"], False), (["--only", "cut"], True), (["--from", "render"], True)],
+)  # fmt: skip
+def test_a_step_that_works_on_text_needs_no_ffmpeg(steps, needs, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    monkeypatch.setattr(pipeline, "run", lambda *a, **k: True)
+    assert (main(["run", str(tmp_path), *steps]) == 127) == needs == ("ffmpeg not found" in capsys.readouterr().err)
+
+
 def test_a_full_disk_in_a_step_is_said_in_the_result(ctx_factory, monkeypatch):
     for n, error in enumerate((FULL, pipeline.StageFailed("ffmpeg: No space left on device", fix="report a bug"))):
         ctx = ctx_factory()
