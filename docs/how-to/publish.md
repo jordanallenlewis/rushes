@@ -108,7 +108,7 @@ After a change to the edit, the Shorts must be made again as well: [let a run go
 
 | Reason | What to do |
 |---|---|
-| the video was not made, or not checked yet | `rushes run` to the end |
+| the video or its texts were never made, or it was not checked | `rushes run` to the end |
 | the video failed its checks, or was rendered again without them | repair it and run again |
 | public without `--confirm-public` | add it, or stay private |
 | a publish time with unlisted or public | use private |
@@ -116,8 +116,8 @@ After a change to the edit, the Shorts must be made again as well: [let a run go
 | no client file, or the extra is missing | the setup above |
 
 Nothing is uploaded in any of these cases. Texts, thumbnails and Shorts that are older than the video are **not**
-refused, also when their step failed or is in `stages.skip`: [make them again](#upload-it-as-private) after every
-change.
+refused, also when their step failed: [make them again](#upload-it-as-private) after every change. A step in
+`stages.skip` is never made again, so take it out of that list first.
 
 ## Where next
 

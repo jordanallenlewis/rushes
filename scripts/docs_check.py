@@ -816,6 +816,7 @@ def _is_data(dotted: str, around: str) -> bool:
     return ".json" in around and all(f'"{part}"' in _code_text() for part in dotted.split(".")[1:])
 
 
+_QUOTE = re.compile(r"^\s*(?:>\s?)+")
 _DEFAULT_COLUMN = re.compile(r"(?:the |built-in |our )?defaults?(?: values?)?(?: in base| \((?P<of>[^)]*)\))?")
 
 
@@ -823,7 +824,18 @@ def _default_of(heading: str) -> str | None:
     """The built-in style whose values a column states; None for a column of something else."""
     m = _DEFAULT_COLUMN.fullmatch(heading.strip("*_` ").lower())
     of = ((m["of"] or "base") if m else "").strip("` ")
+    if re.fullmatch(r"(?:the )?base(?: (?:profile|style))?|s|ms|sec|seconds|milliseconds|db|px|%", of):
+        return "base"
     return of if of in _styles() else None
+
+
+@functools.lru_cache(maxsize=None)
+def _as_written(style: str) -> dict:
+    """What the files of a style say, its parents first: "platform", where a run then works with -14."""
+    from rushes import profiles
+
+    own = profiles.flatten(tomllib.loads((profiles.BUILTIN / f"{style}.toml").read_text("utf-8")))
+    return (_as_written(own["extends"]) if "extends" in own else {}) | own
 
 
 # A cell that says one number, however it is dressed: `5`, 5 s, ~5, up to 5 seconds between words. No second number.
@@ -841,7 +853,11 @@ def _rounds_to(said: str, unit: str, value: object) -> bool:
     whole, _, part = said.partition(".")
     step = 10.0 ** (-len(part) if part else len(whole) - len(whole.rstrip("0")) if whole.strip("-0") else 0)
     scales = {float(form) / float(said) for form in _forms("", said, unit)} if float(said) else {1.0}
-    return any(math.isclose(round(value / k / step) * step, float(said), abs_tol=1e-9) for k in scales)
+    return any(
+        math.isclose(round(value / k / step) * step, float(said), abs_tol=1e-9)
+        and abs(value / k - float(said)) <= 0.2 * abs(value / k)  # 60 is not "about 100"
+        for k in scales
+    )
 
 
 def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
@@ -854,6 +870,7 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
     held = profiles.flatten(base)
     cols: list[str] = []
     for no, line in page.prose:
+        line = _QUOTE.sub("", line)
         if not line.lstrip().startswith("|"):
             cols = []
             continue
@@ -861,49 +878,49 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
         if not cols:
             cols = [c.lower() for c in cells]
             continue
-        at = next((i for i, c in enumerate(cols) if i and _default_of(c)), 0)
-        if not at or len(cells) <= at or set(line) <= set("|-: "):
+        if set(line) <= set("|-: "):
             continue
-        names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[at])
-        if names and names[0].startswith("--"):
-            real = _option_defaults().get(names[0].split()[0].partition("=")[0])
-            said = stated[0] if stated else cells[at]
-            if real and re.fullmatch(r"[\w.:-]+", said) and said not in real:
-                yield Finding(page.name, no, "default", f"{names[0]} is {' or '.join(sorted(real))}, the page says {said}")
-            continue
-        prefix = ""
-        for i, key in enumerate(names):
-            sec = key.partition(".")[0]
-            if "." not in key and prefix:
-                key = f"{prefix}.{key}"
-            prefix = key.rpartition(".")[0]
-            if sec not in sections and prefix.partition(".")[0] not in sections:
+        for at in (i for i, c in enumerate(cols) if 0 < i < len(cells) and _default_of(c)):
+            names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[at])
+            if names and names[0].startswith("--"):
+                real = _option_defaults().get(names[0].split()[0].partition("=")[0])
+                said = stated[0] if stated else cells[at]
+                if real and re.fullmatch(r"[\w.:-]+", said) and said not in real:
+                    yield Finding(page.name, no, "default", f"{names[0]} is {' or '.join(sorted(real))}, the page says {said}")
                 continue
-            if key.endswith("*"):
-                if not any(k.startswith(key[:-1]) for k in _known()[0]):
-                    yield Finding(page.name, no, "setting", f"no profile key starts with {key[:-1]}")
-                continue
-            if bad := wrong_setting(key):
-                yield Finding(page.name, no, "setting", bad)
-                continue
-            style = _default_of(cols[at]) or "base"
-            flat = held if style == "base" else _styles()[style]  # base as its file has it: "platform", not -14
-            if key not in flat or not cells[at] or "](" in cells[at]:
-                continue
-            if number := _NUMBER_CELL.fullmatch(cells[at].replace("**", "")):  # "about 5 s"
-                said = number["number"]
-                same = any(_same(f, flat[key]) for f in _forms(key, said, number["unit"] or "")) or (
-                    bool(number["about"]) and _rounds_to(said, number["unit"] or "", flat[key])
-                )
-            elif not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
-                continue  # told in words
-            else:
-                said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[at]
-                same = _same(said, flat[key])
-            if not same:
-                yield Finding(
-                    page.name, no, "default", f"{key} is {json.dumps(flat[key], ensure_ascii=False)}, the page says {said}"
-                )
+            prefix = ""
+            for i, key in enumerate(names):
+                sec = key.partition(".")[0]
+                if "." not in key and prefix:
+                    key = f"{prefix}.{key}"
+                prefix = key.rpartition(".")[0]
+                if sec not in sections and prefix.partition(".")[0] not in sections:
+                    continue
+                if key.endswith("*"):
+                    if not any(k.startswith(key[:-1]) for k in _known()[0]):
+                        yield Finding(page.name, no, "setting", f"no profile key starts with {key[:-1]}")
+                    continue
+                if bad := wrong_setting(key):
+                    yield Finding(page.name, no, "setting", bad)
+                    continue
+                style = _default_of(cols[at]) or "base"
+                flat = held if style == "base" else _as_written(style)
+                if key not in flat or not cells[at] or "](" in cells[at]:
+                    continue
+                if number := _NUMBER_CELL.fullmatch(cells[at].replace("**", "")):  # "about 5 s"
+                    said = number["number"]
+                    same = any(_same(f, flat[key]) for f in _forms(key, said, number["unit"] or "")) or (
+                        bool(number["about"]) and _rounds_to(said, number["unit"] or "", flat[key])
+                    )
+                elif not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
+                    continue  # told in words
+                else:
+                    said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[at]
+                    same = _same(said, flat[key])
+                if not same:
+                    yield Finding(
+                        page.name, no, "default", f"{key} is {json.dumps(flat[key], ensure_ascii=False)}, the page says {said}"
+                    )
 
 
 @functools.lru_cache(maxsize=1)
@@ -943,7 +960,7 @@ _STATED = tuple(
         rf"\bdefault\s+(?:of|for)\s+{_KEY}\s+is\s+{_VALUE}",
     )
 )
-_UNITS = {"ms": 0.001, "millisecond": 0.001, "min": 60, "minute": 60, "%": 0.01}
+_UNITS = {"ms": 0.001, "msec": 0.001, "millisecond": 0.001, "min": 60, "minute": 60, "%": 0.01}
 
 
 def _forms(key: str, said: str, unit: str) -> set[str]:
@@ -971,10 +988,8 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
     if not page.held:
         return
     # In a table the sentence stands in the cell after the key: | `cut.max_pause` | the longest wait (default 0.9) |
-    text = "\n".join(
-        re.sub(r"(?<!\\)\|", " ", line) + "|" if re.match(r"\|\s*(?:\*\*)?`", line) else re.sub(r"^\s*(?:>\s?)+", "", line)
-        for _, line in page.prose
-    )
+    lines = [_QUOTE.sub("", line) for _, line in page.prose]
+    text = "\n".join(re.sub(r"(?<!\\)\|", " ", x) + "|" if x.lstrip().startswith("|") else x for x in lines)
     for pattern in _STATED:
         for m in pattern.finditer(text):
             key, said = m["key"], m["said"] or m["text"]
