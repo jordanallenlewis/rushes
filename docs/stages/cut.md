@@ -145,7 +145,7 @@ Alternatives:
 | `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), around where the sound rises. |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
-| `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. At least 0.15 s stays (`0` too): the final check asks for that much quiet. |
+| `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. With `0` too, 0.15 s stay where the recording has them: the final check asks for that much quiet. |
 | `cut.tail` | `0.7` | Quiet after the last word: the tail beat. Never into cut speech or voice the transcript has no words for, never past the source's end. |
 | `cut.key_pause` | `1.1` | After a key point a pause up to this long stays whole. |
 | `cut.key_post` | `0.65` | A longer pause after a key point is tightened to this much quiet after the word. |

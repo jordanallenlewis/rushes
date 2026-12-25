@@ -2172,7 +2172,7 @@ def build_edl(
     edge_heal = heal.get("edges") or {}
     min_lead = max(float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD)), float(edge_heal.get("min_lead_s", 0)))
     min_tail = max(float(ctx.p("qa.min_tail_s", 0.3)), float(edge_heal.get("min_tail_s", 0)))
-    lead_in = max(float(ctx.p("cut.lead_in", 0.0)), min_lead, edgelib.BUS_HEAD_S)  # as long as the check listens for quiet
+    lead_in = max(float(ctx.p("cut.lead_in", 0.0)), min_lead)
     tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
     scenes = scene_starts(ctx) if eng == "words" and env is not None else []
     scenes = sorted(scenes + [t for a in avoid for t in a])  # no piece grows over damage, as over a picture cut
@@ -2181,7 +2181,7 @@ def build_edl(
     def fit_edges(blocked: list[tuple[float, float]]) -> dict:
         return edgelib.fit_edges(
             pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scenes,
-            lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=blocked,
+            lead_in=max(lead_in, edgelib.BUS_HEAD_S), tail=tail_beat, post_roll=E["post_roll"], forbidden=blocked,
             min_lead_s=min_lead, face_samples=edge_face_samples(ctx), voice=voice, fps=ing["fps"],
         )  # fmt: skip
 
