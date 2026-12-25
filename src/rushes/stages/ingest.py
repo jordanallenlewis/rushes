@@ -36,6 +36,7 @@ from ..media import (
     fps_of,
     holds_nothing,
     mono_args,
+    one_side,
     play_rate,
     probe,
     video_stream,
@@ -572,7 +573,9 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
         legs.append(f"[v{i}]")
         for j in range(tracks):
             lay = _layout(voice[j])
-            src = f"[{i}:a:{j}]" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
+            k = one_side(c, j) if audio_streams(pr) else None
+            side = f"pan=stereo|c0=c{k}|c1=c{k}," if k is not None else ""
+            src = f"[{i}:a:{j}]{side}" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
             graph.append(
                 f"{src}aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
                 f"atrim=end_sample={round(d * 48000)},asetpts=N/SR/TB[a{i}_{j}]"
@@ -610,6 +613,12 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
     for c, pr in zip(clips[1:], probes[1:]):
         if bad := [k for k, v in _format_of(pr).items() if v != first[k]]:
             differ[c.name] = bad
+    # one clip with a channel upside down among others that are right: no single choice of a side fits the joined sound
+    sides = [[one_side(c, j) for j in range(len(audio_streams(pr)))] for c, pr in zip(clips, probes)]
+    if len({tuple(k is not None for k in s) for s in sides}) > 1:
+        for c, s in zip(clips, sides):
+            if any(k is not None for k in s):
+                differ.setdefault(c.name, []).append("sound channels that cancel each other out")
     out_dir = ctx.w(CLIPS_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
     if differ:

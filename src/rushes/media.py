@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -95,16 +96,30 @@ def lone_channel(blocks: Iterable[Any]) -> int | None:
 
 def mono_args(p: str | Path, track: int = 0) -> list[str]:
     """ffmpeg output options that turn audio stream ``track`` of ``p`` into one channel: the plain mix, or one side alone
-    where the mix would be silent (`lone_channel`). Only a stereo stream is listened to, at a low rate."""
+    where the mix would be silent (`lone_channel`)."""
+    k = one_side(p, track)
+    return ["-ac", "1"] if k is None else ["-af", f"pan=mono|c0=c{k}"]
+
+
+def one_side(p: str | Path, track: int = 0) -> int | None:
+    """`lone_channel` of a file's audio stream. Only a stereo stream is listened to, at a low rate, and once per file."""
+    try:
+        st = Path(p).stat()
+    except OSError:
+        return None
+    return _one_side(str(p), track, st.st_size, st.st_mtime_ns)
+
+
+@functools.lru_cache(maxsize=256)
+def _one_side(p: str, track: int, _size: int, _mtime: int) -> int | None:
     import subprocess  # noqa: PLC0415
 
     import numpy as np  # noqa: PLC0415
 
-    plain = ["-ac", "1"]
     look = ["ffprobe", "-v", "error", "-select_streams", f"a:{track}", "-show_entries", "stream=channels", "-of", "csv=p=0"]
     r = subprocess.run([*look, str(p)], capture_output=True, check=False)
     if r.stdout.split()[:1] != [b"2"]:
-        return plain
+        return None
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(p), "-map", f"0:a:{track}", "-ar", "8000", "-f", "f32le", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         out = proc.stdout
@@ -114,8 +129,7 @@ def mono_args(p: str | Path, track: int = 0) -> list[str]:
             while data := out.read(1 << 20):
                 yield np.frombuffer(data[: len(data) // 8 * 8], "<f4").reshape(-1, 2)
 
-        k = lone_channel(blocks())
-    return plain if k is None else ["-af", f"pan=mono|c0=c{k}"]
+        return lone_channel(blocks())
 
 
 def fps_of(stream: dict) -> float:

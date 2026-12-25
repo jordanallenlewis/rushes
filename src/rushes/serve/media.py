@@ -460,21 +460,34 @@ class PeakAgg:
         return fold(pairs, self.base)
 
 
+def _channels(src: Path | Src, stream: int) -> int:
+    from ..media import audio_streams  # noqa: PLC0415
+
+    try:
+        return int(audio_streams(probe_file(src))[stream].get("channels") or 0)
+    except (ValueError, IndexError, KeyError, RushesError):
+        return 0
+
+
 def _base_peaks(src: Path | Src, rel: str, stamp: dict, stream: int | None = None) -> dict:
     """``stream``: the audio stream to read (``0:a:<stream>``); None for ffmpeg's default choice. The decoded audio
     (mono, PEAK_RATE) is read in chunks into a ``PeakAgg``: memory does not grow with the length of the file."""
     pick = ["-map", f"0:a:{stream}"] if stream is not None else []
     arg, fds = _arg(src)
-    cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-i", arg, *pick, "-vn", "-ac", "1", "-ar", str(PEAK_RATE),
+    # of two channels the louder sample is drawn: their mix can be silent (one is upside down) while the voice is there
+    sides = 2 if stream is not None and _channels(src, stream) == 2 else 1
+    cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-i", arg, *pick, "-vn", "-ac", str(sides), "-ar", str(PEAK_RATE),
            "-f", "s16le", "-"]  # fmt: skip
     agg, odd = PeakAgg(PEAK_BASE), [b""]
 
     def sink(chunk: bytes) -> None:
         data = odd[0] + chunk
-        k = len(data) & ~1
+        k = len(data) // (2 * sides) * (2 * sides)
         odd[0] = data[k:]
         if k:
-            agg.feed(np.frombuffer(data[:k], dtype="<i2"))
+            x = np.frombuffer(data[:k], dtype="<i2").reshape(-1, sides)
+            loud = np.abs(x.astype(np.int32)).argmax(axis=1)
+            agg.feed(x[np.arange(len(x)), loud])
 
     rc, _ = _run(cmd, timeout=PEAKS_TIMEOUT, sink=sink, pass_fds=fds)
     if rc != 0:

@@ -165,3 +165,28 @@ def test_no_words_mean_no_speech_only_when_somebody_listened(tmp_path, monkeypat
     (tmp_path / "transcribe.json").write_text(json.dumps(record))
     monkeypatch.setattr(listened, "speech_spans", lambda _p: spans)
     assert soundrun.no_speech(listened.transcript(tmp_path / "words.json"), []) is silent
+
+
+def test_joined_clips_keep_the_voice_of_the_one_that_is_upside_down(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    v = voice()
+    ctx = _take(tmp_path, v, v)
+    (ctx.take / "main.mp4").rename(ctx.take / "clip1.mp4")
+    _take(tmp_path, v, -v)
+    (ctx.take / "main.mp4").rename(ctx.take / "clip2.mp4")
+    ctx.profile.values["ingest.clips"] = "clip*"
+    x = _heard(ctx)
+    first, second = np.split(x[: len(x) // 2 * 2], 2)
+    assert _loud(second) > 0.5 * _loud(first) > 0
+    assert len(read_artifact(ctx.w("ingest.json"), "ingest")["clips"]) == 2
+
+
+def test_the_waveform_shows_a_voice_whose_channels_cancel(tmp_path):
+    pytest.importorskip("starlette")
+    from rushes.serve.media import _base_peaks
+
+    v = voice()
+    ctx = _take(tmp_path, v, -v)
+    peaks = _base_peaks(ctx.take / "main.mp4", "main.mp4", {}, 0)["peaks"]
+    assert max(b for _a, b in peaks) > 0.1
