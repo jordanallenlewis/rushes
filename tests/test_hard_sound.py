@@ -16,6 +16,8 @@ from rushes.pipeline import Ctx
 from rushes.profiles import load
 from rushes.util import jload
 
+from .conftest import SAMPLE
+
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 RATE = 16000
 
@@ -94,3 +96,18 @@ def test_the_storyboard_and_the_studio_hear_it_too(tmp_path):
     ctx = _take(tmp_path, v, -v)
     row = look_at_file(ctx.take / "main.mp4", ctx.take, tmp_path / "hashes.json", tmp_path / "read")
     assert _loud(sf.read(voice_files(row)[1], dtype="float32")[0]) == pytest.approx(_loud(v), rel=0.1)
+
+
+@pytest.mark.parametrize(("ends", "lead"), [(0.71, 60), (0.73, 60), (0.755, 0), (0.76, 0)])
+def test_one_word_is_brought_to_its_level_without_leaning_on_the_limiter(tmp_path, ends, lead):
+    """The first word of the sample take with quiet around it. Its loudness is the mean of a few blocks and jumps when one
+    of them falls out of the measure; the limiter then worked for 26 to 35 % of the time, where the check allows 5 %."""
+    from rushes.audio import chain
+
+    src = tmp_path / "word.wav"
+    cmd = ["ffmpeg", "-v", "error", "-ss", "0.4", "-t", "4", "-i", SAMPLE / "take.mp4", "-vn", "-ac", "1", "-ar", "48000"]
+    word = f"afade=t=out:st={ends}:d=0.05,volume=0:enable='gt(t,0.8)',adelay={lead},atrim=0:1.4"
+    subprocess.run([*cmd, "-af", word, "-c:a", "pcm_f32le", src], check=True)
+    spoken = [(0.16 + lead / 1000, 0.72 + lead / 1000)]
+    rep = chain.finish(src, spoken, {"target_lufs": -14.0}, tmp_path / "work")
+    assert rep["limiter_share"] < 0.05 and abs(rep["out"]["I"] + 14.0) <= 1.0

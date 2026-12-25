@@ -82,12 +82,14 @@ from .soundscape import duck_env, peak_dip
 WORK_LUFS = -23.0  # internal working level of the voice bus
 DENOISE_ABOVE = -62.0  # denoise only when the pause floor at the working level is above this (dBFS)
 PEAK_OVER = 16.0  # peak catcher ceiling over the levelled loudness (dB), capped by the true-peak room: transients only
+SHORT_S = 60.0  # s: up to this length the peak catcher looks for its ceiling step by step when the short way fails
 PEAK_CHASE = 9.0  # dB: the peak catcher never lowers its ceiling further than this while it searches
 SFX_UNDER = 14.0  # default SFX placement under the voice's 95th-percentile momentary loudness (dB)
 SOLVE_TOL = 0.05  # LU
 _MAX_LAG = 8192  # samples: the most latency an external denoiser may add
 DENOISE_MAX = 12.0  # dB: the most denoise may take (DESIGN 10.5)
 EXPANDER_MAX = 8.0  # dB: the most the expander may take (DESIGN 10.5)
+BACK_OFF = (0.3, 0.6, 0.9, 1.5, 2.2, 3.0)  # dB of gain given back, as long as the loudness stays within the tolerance
 LEVEL_LOSS = 2.0  # dB: loudness the leveler and peak catcher typically take, made up by the later linear gain
 FLOOR_MARGIN = 1.0  # dB: aim this far under the pause-floor gate
 CENTRE = float(np.sqrt(0.5))  # the mono voice centred in the stereo master: -3 dB per channel, loudness unchanged
@@ -917,6 +919,14 @@ def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER, *, tolerance: 
         y, gr = y1, gr1
         slope = float(np.clip((p1 - p0) / (c1 - c0), 0.1, 1.0)) if c1 != c0 else 1.0
         c0, p0, c1 = c1, p1, c1 + (over - p1) / slope
+    # A word or two: the loudness is a mean of a few blocks, and it jumps when one falls out of it, past the ceiling the
+    # steps above look for. Then the highest ceiling under them that is low enough, else the master limiter does the rest.
+    if p0 > over + tolerance and len(x) <= SHORT_S * sr:
+        c, best = c0, (p0, c0, y, gr)
+        while best[0] > over + tolerance and (c := c - 0.5) >= lowest:
+            y1, gr1, p1 = run(c)
+            best = min(best, (p1, c, y1, gr1), key=lambda b: b[0])
+        p0, c0, y, gr = best
     act = gr[gr > 0.05]
     return y, {
         "ceiling_dbfs": round(c0, 1),
@@ -1476,6 +1486,13 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
                 if not misses(got[1], got[3]):
                     break
             steps.append(f"sparse speech: music lifted {lift:.1f} dB between the lines, unchanged under them")
+    if not no_speech and share >= max_share:  # a word or two: the last tenths of a dB can cost more gain than they are worth
+        for back in BACK_OFF:
+            got = master(mix, gm - back)
+            if not misses(got[1], got[3]):
+                steps.append(f"{back:g} dB less gain, so the limiter stays a safety")
+                hi, (gm, y, gr, share) = gm - back, got
+                break
     capped = round(hi, 2) if hi is not None and gm >= hi - 1e-6 else None
     sf.write(work / "mix.wav", y, sr, subtype="FLOAT")
     S["master"] = {"gain_db": round(gm, 2), "limiter_share": round(share, 4), "limiter_max_db": round(float(gr.max()), 2)}
