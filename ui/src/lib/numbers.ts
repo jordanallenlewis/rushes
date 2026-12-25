@@ -13,8 +13,8 @@ export interface NumbersDoc {
 export interface Asks { line: number; text: string; cell: string; point: string; comma: string }
 export interface Column { name: string; kind: 'number' | 'date' | 'text'; least?: number; most?: number; unit?: string; asks?: Asks }
 export interface TableInfo { file: string; problem?: string; rows?: number; columns?: Column[]; first?: string[][]; letters?: Record<string, string>; found?: Found }
-/** The columns a picture takes when nobody names them. */
-export interface Found { x?: string; y?: string; lat?: string; lon?: string; places?: string[] }
+/** The columns a picture takes when nobody names them. `unsure`: called like a place, and maybe none ("Long" beside "Short"). */
+export interface Found { x?: string; y?: string; lat?: string; lon?: string; places?: string[]; unsure?: string[] }
 export interface NumbersRow { file: string; t: number; until: number; scene: { data: NumbersDoc } }
 export interface NumbersAnswer { tables: TableInfo[]; parts: Record<string, { entry: string; t: number; until?: number; data: NumbersDoc; problem: string }[]> }
 export interface NumbersTry {
@@ -43,10 +43,12 @@ export async function bytes(file: Blob): Promise<string> {
   return btoa(out);
 }
 
-/** The column rows are drawn from when nobody names one, as the server takes it: never the place on a map. */
+/** The column rows are drawn from when nobody names one, as the server takes it: never the place on a map, and none when it is
+ * not sure which one is meant. */
 export function firstOf(table?: TableInfo, x = table?.found?.x ?? table?.columns?.[0]?.name): string | undefined {
-  const { lat, lon, places = [] } = table?.found ?? {};
-  return table?.columns?.find((c) => c.kind === 'number' && ![x, lat, lon, ...places].includes(c.name))?.name;
+  const { lat, lon, places = [], unsure = [] } = table?.found ?? {};
+  const able = (table?.columns ?? []).filter((c) => c.kind === 'number' && ![x, lat, lon, ...places].includes(c.name));
+  return able.length > 1 && unsure.includes(able[0].name) ? undefined : able[0]?.name;
 }
 
 /** A first document for somebody who fills in the fields instead of asking in words. */
@@ -57,9 +59,9 @@ export function blank(table: TableInfo): NumbersDoc {
 }
 
 /** Another column orders the rows: it is not drawn as well. */
-export function orderedBy(doc: NumbersDoc, x: string, numbers: string[]): NumbersDoc {
+export function orderedBy(doc: NumbersDoc, x: string, table?: TableInfo): NumbersDoc {
   const y = (doc.y ?? []).filter((c) => c !== x);
-  const next = numbers.find((c) => c !== x && !(onMap(doc.kind) && [doc.lat, doc.lon].includes(c)));
+  const next = firstOf(table, x);
   return drawing({ ...doc, x }, y.length || onMap(doc.kind) || !next ? y : [next]);
 }
 

@@ -205,13 +205,29 @@ describe('numbers on a part', () => {
     await fireEvent.change(screen.getByLabelText('One row for each'), { target: { value: 'wind (knots)' } });
     expect(chosen('Column')).toBe('');
   });
-  it('shows the column of a picture that names none', async () => {
-    const { y: _, ...none } = doc;
+  it('asks for the column of a kept picture that names none, and takes no other one', async () => {
+    const { y: _, ...none } = doc; // the server names it when it is sure
     const { asked } = open(true, () => ({ tables: [storm], entry: ENTRY, row, drop: [], scene: { score } }), '', [storm], none);
     await fireEvent.click(screen.getByText('Change'));
-    expect(chosen('Column')).toBe('wind (knots)');
-    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(chosen('Column')).toBe('');
+    expect(screen.getByRole('alert').textContent).toContain('Choose the column');
+    expect(asked).toEqual([]);
+    await fireEvent.change(screen.getByLabelText('Column'), { target: { value: 'wind (knots)' } });
+    await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
     expect(asked[0].data).toMatchObject({ y: ['wind (knots)'], title: 'High water' });
+  });
+  it('asks which column is meant when Long stands beside Short', async () => {
+    const desk = { file: 'tide.csv', rows: 3, found: { x: 'date', unsure: ['Long'] }, columns: [{ name: 'date', kind: 'date' }, { name: 'Long', kind: 'number' }, { name: 'Short', kind: 'number' }] };
+    const { asked } = open(false, () => ({ tables: [desk], entry: ENTRY, row, drop: [], scene: { score } }), '', [desk]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.click(screen.getByText('Fill in the fields'));
+    await fireEvent.input(screen.getByLabelText('Source'), { target: { value: 'The desk' } });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Choose the column'), { timeout: 2000 });
+    expect([chosen('Column'), asked]).toEqual(['', []]);
+    await fireEvent.change(screen.getByLabelText('Column'), { target: { value: 'Long' } });
+    await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
+    expect(asked[0].data).toMatchObject({ x: 'date', y: ['Long'], title: 'Long' });
+    expect(firstOf({ ...desk, columns: desk.columns.slice(0, 2) } as never)).toBe('Long'); // there is no other one
   });
   it('never keeps a picture of a table that is not chosen any more', async () => {
     const other = { ...table, file: 'b.csv' };
@@ -303,7 +319,7 @@ describe('the document', () => {
     expect(ofKind({ ...doc, kind: 'map', y: undefined, x: 'wind' }, 'bars', table as never, { ...doc, y: ['wind'] }).y).toEqual(['hour']);
   });
   it('keeps the title of a column with its column', () => {
-    expect(orderedBy({ ...doc, x: 'hour', title: 'metres' }, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ y: ['hour'], title: 'hour' });
+    expect(orderedBy({ ...doc, x: 'hour', title: 'metres' }, 'metres', table as never)).toMatchObject({ y: ['hour'], title: 'hour' });
     expect(drawing({ ...doc, title: 'Metres' }, ['wind']).title).toBe('wind');
     expect(drawing(doc, ['wind']).title).toBe('High water');
     const two = { ...doc, kind: 'lines', y: ['metres', 'wind'], title: 'Metres and wind' };
@@ -318,8 +334,8 @@ describe('the document', () => {
     expect(ofKind(doc, 'map').title).toBe('High water');
   });
   it('does not draw the column that orders the rows', () => {
-    expect(orderedBy(doc, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ x: 'metres', y: ['hour'] });
-    expect(orderedBy(doc, 'hour', ['hour', 'metres', 'wind'])).toMatchObject({ x: 'hour', y: ['metres'] });
+    expect(orderedBy(doc, 'metres', table as never)).toMatchObject({ x: 'metres', y: ['hour'] });
+    expect(orderedBy(doc, 'hour', table as never)).toMatchObject({ x: 'hour', y: ['metres'] });
   });
   it('loses what another kind has no use for', () => {
     const globe = { ...doc, kind: 'globe', reach: 'wind', lat: 'a', stay: 2, marks: [{ x: 1 }] };

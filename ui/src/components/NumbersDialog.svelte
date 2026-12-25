@@ -11,7 +11,7 @@
   let { b, id, now, onclose }: { b: BoardSession; id: string; now: { entry: string; data: NumbersDoc } | null; onclose: () => void } = $props();
   const WAIT = 450, REST_S = 1.6;
   let tables = $state.raw(untrack(() => b.answer?.numbers?.tables ?? []));
-  let doc = $state<NumbersDoc | null>(untrack(() => (now ? ofKind(JSON.parse(JSON.stringify(now.data)), now.data.kind, tables.find((t) => t.file === now.data.file)) : null)));
+  let doc = $state<NumbersDoc | null>(untrack(() => (now ? JSON.parse(JSON.stringify(now.data)) : null)));
   let before: NumbersDoc | null = null; // the last picture of rows, for when a map is left again
   let file = $state(untrack(() => now?.data.file ?? b.answer?.numbers?.tables.find((t) => !t.problem)?.file ?? ''));
   let text = $state('');
@@ -32,7 +32,6 @@
   const found = $derived(table?.found ?? {});
   const x = $derived(doc?.x ?? found.x ?? '');
   const numbers = $derived(columns.filter((c) => c.kind === 'number' && c.name !== x));
-  const numberNames = $derived(columns.filter((c) => c.kind === 'number').map((c) => c.name));
   const asks = $derived(columns.find((c) => c.asks)?.asks ?? null);
   const spelled = $derived(Object.entries(table?.letters ?? {})); // an old file: how one of its names can read
   const open = $derived((!!asks && !decimal) || (spelled.length > 0 && !letters)); // nothing is drawn before that is answered
@@ -97,6 +96,7 @@
     if (!doc) return;
     if (open) { got = null; problem = 'Say first how this table is written.'; return; }
     if (!doc.source.trim()) { got = null; problem = 'Say where the numbers come from. It is shown under the picture.'; return; }
+    if (!onMap(doc.kind) && !doc.y?.length) { got = null; problem = 'Choose the column to draw.'; return; }
     const answer = await send({ part: id, ...same, data: tidy($state.snapshot(doc) as NumbersDoc) });
     got = answer?.row ? answer : null;
   }
@@ -222,7 +222,7 @@
           <label class="field"><span class="label">What is measured</span><input class="input" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
           <label class="field"><span class="label">Source</span><input class="input" maxlength="80" bind:value={doc.source} oninput={() => change()} placeholder="Who measured it" /></label>
           <div class="field"><span class="label" id="numbers-x">{onMap(doc.kind) ? 'Runs through' : 'One row for each'}</span>
-            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, numberNames.filter((c) => c !== found.lat && c !== found.lon && !found.places?.includes(c))))}>
+            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, table))}>
               {#if !x}<option value="">Choose a column</option>{/if}
               {#each columns as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
             </Select></div>
@@ -243,7 +243,7 @@
           <div class="pair">
             <div class="field"><span class="label" id="numbers-column">{onMap(doc.kind) ? 'Size of a dot' : 'Column'}</span>
               <Select aria-labelledby="numbers-column" value={doc.y?.[0] ?? ''} onchange={(e) => change(drawing(doc!, e.currentTarget.value ? [e.currentTarget.value, ...(doc!.y ?? []).slice(1).filter((c) => c !== e.currentTarget.value)] : []))}>
-                {#if onMap(doc.kind)}<option value="">All the same</option>{/if}
+                {#if onMap(doc.kind)}<option value="">All the same</option>{:else if !doc.y?.length}<option value="">Choose a column</option>{/if}
                 {#each numbers as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
               </Select></div>
             {#if (doc.y?.length ?? 0) < 2}
