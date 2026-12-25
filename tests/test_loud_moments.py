@@ -133,6 +133,66 @@ def test_words_made_up_over_the_noise_do_not_hide_it(tmp_path, monkeypatch):
     assert first["src0"] == pytest.approx(13.7, abs=0.1)
 
 
+MADE_UP = {
+    "no length": [
+        (w, 20.0 + 0.3 * k, 20.02 + 0.3 * k) for k, w in enumerate("So we use the data here and there again now.".split())
+    ],
+    "over and over": [(w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate(["we", "use", "the", "data."] * 4)],
+}
+
+
+def _with_made_up(tmp_path, monkeypatch, extra, *, heard=COUNT[:3], loud=((14.0, 33.0),), edits=None):
+    """The countdown and ``extra`` words over a loud stretch, with a detector that hears a voice only under ``heard``."""
+    import soundfile as sf
+
+    spec = [*COUNT[:3], *extra]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in heard])
+    ctx = _cut_ctx(tmp_path, spec, [], 34.0, edits=edits)
+    ctx.profile.values["cut.end_complete_within_s"] = 0.0  # the words are the last ones: how an edit ends is not asked here
+    sf.write(ctx.w("voice.wav"), _noise(list(loud), 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
+    return ctx, build_edl(ctx)
+
+
+@pytest.mark.parametrize("kind", list(MADE_UP))
+def test_with_and_without_the_storyboard_the_same_loud_moment_plays(tmp_path, monkeypatch, kind):
+    """#1019: words made up over the engines were played as sentences, so the edit without a storyboard had more of it."""
+    from rushes.stages.captions import caption_stream
+
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP[kind])
+    doc = _storyboard(tmp_path, COUNT[:3], [(14.0, 33.0)])  # its own read leaves such words out (storyboard/read.py)
+    (part,) = [b["at"] for b in doc["beats"] if not b["heard"]["text"]]
+    after = [(p["src0"], p["src1"]) for p in edl["pieces"] if p["src1"] > 13.0]
+    assert after == [pytest.approx((part["t0"], part["t1"]), abs=0.1)]
+    words = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
+    assert [w[2] for w in caption_stream(words, edl, [])[0]] == ["Three.", "Two.", "One."]
+    rows = [r for r in _pack(ctx, edl)["removed"] if "sid" in r]
+    assert rows and all(r["reasons"] == ["no_voice"] for r in rows)
+
+
+def test_words_over_loud_sound_stay_when_they_may_be_real(tmp_path, monkeypatch):
+    """No voice was heard under them, but they last as long as spoken words do and say one thing once."""
+    real = [(w, 20.0 + 0.5 * k, 20.35 + 0.5 * k) for k, w in enumerate("There it goes right over the tower now.".split())]
+    rough = [
+        (w, 20.0 + 0.5 * k, 20.0 + 0.5 * k + n) for k, (w, n) in enumerate([("That", 0), ("is", 0), ("the", 0), ("one.", 0.4)])
+    ]
+    for name, words in (("real", real), ("rough times", rough)):  # some recognisers give a few real words no length
+        (tmp_path / name).mkdir()
+        _, edl = _with_made_up(tmp_path / name, monkeypatch, words)
+        assert 3 in edl["kept_sentences"], name
+
+
+def test_quiet_speech_and_words_a_person_keeps_are_never_made_up(tmp_path, monkeypatch):
+    for name in ("quiet", "kept", "heard"):
+        (tmp_path / name).mkdir()
+    short = MADE_UP["no length"]
+    _, quiet = _with_made_up(tmp_path / "quiet", monkeypatch, short, loud=())  # nothing loud there: a voice far away
+    assert 3 in quiet["kept_sentences"]
+    _, kept = _with_made_up(tmp_path / "kept", monkeypatch, short, edits={"schema": "rushes.edits/2", "keep": [3]})
+    assert 3 in kept["kept_sentences"]
+    _, heard = _with_made_up(tmp_path / "heard", monkeypatch, short, heard=[*COUNT[:3], ("", 21.0, 21.5)])
+    assert 3 in heard["kept_sentences"]
+
+
 def test_the_setting_switches_it_off(tmp_path):
     _, edl = _cut(tmp_path, [(18.0, 23.0)], **{"cut.loud_moments": False})
     assert not _silent(edl) and not any("without words" in w for w in edl["warnings"])
