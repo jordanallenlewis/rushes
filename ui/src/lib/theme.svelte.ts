@@ -19,6 +19,11 @@ export function parseTheme(saved: string | null): ThemeSetting {
   return saved === 'light' ? 'light' : 'system';
 }
 
+/** Text a quarter larger than usual or more is large (public/theme.js does the same before the first paint). */
+function noteText(el: HTMLElement): void {
+  if ((parseFloat(getComputedStyle(el).fontSize) || 16) >= 20) el.setAttribute('data-text', 'large'); else el.removeAttribute('data-text');
+}
+
 class Appearance {
   theme = $state<ThemeSetting>('system');
   contrast = $state<Contrast>('normal');
@@ -52,15 +57,27 @@ class Appearance {
     };
     window.addEventListener('storage', onStorage);
     off.push(() => window.removeEventListener('storage', onStorage));
+    // Large text: the browser's own setting, which the sizes follow by themselves (rem). The page only notes it, so that
+    // names may take more lines. Nothing tells a page about the change; the window hears of it soon enough.
+    const onText = () => noteText(el);
+    onText();
+    window.addEventListener('resize', onText);
+    window.addEventListener('focus', onText);
+    off.push(() => { window.removeEventListener('resize', onText); window.removeEventListener('focus', onText); });
     // A browser counts a clicked text field as :focus-visible. Remember that the last move was the pointer, so app.css
     // can leave the gold ring to the keyboard. Capture: a component may stop the event before it reaches the window.
     const onPointer = () => { el.dataset.focus = 'pointer'; };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Tab') delete el.dataset.focus; };
+    let tabbed = false;
+    const onKey = (e: KeyboardEvent) => { tabbed = e.key === 'Tab'; if (tabbed) delete el.dataset.focus; };
+    // A browser leaves a control where it is as soon as a part of it shows. What Tab reaches comes into view as a whole.
+    const onFocus = (e: FocusEvent) => { if (tabbed) (e.target as Element | null)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); };
     window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('keydown', onKey, true);
+    window.addEventListener('focusin', onFocus);
     off.push(() => {
       window.removeEventListener('pointerdown', onPointer, true);
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('focusin', onFocus);
       delete el.dataset.focus;
     });
     return () => off.forEach((f) => f());

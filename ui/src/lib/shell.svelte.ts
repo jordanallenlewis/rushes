@@ -13,6 +13,10 @@ export const INSPECTOR = { min: 280, max: 420, base: scale.layout.inspector };
  * beside it for the decisions, the picture and the timeline.
  */
 export const RAIL_BELOW = 1280;
+/** Widths in em, as in every stylesheet here: with text twice as large a window counts as half as wide. */
+export const below = (px: number): string => `(max-width: ${px / 16}em)`;
+export const PHONE = below(600);
+const NARROW = below(RAIL_BELOW - 1);
 /** At this width and above the inspector is open the first time a view is shown. */
 export const INSPECTOR_FROM = 1400;
 export type InspectorTab = 'item' | 'agent' | 'history';
@@ -40,8 +44,8 @@ class Shell {
   /** On a narrow window the sidebar is a rail until it is opened by hand; this is that hand. */
   private narrowOpen = $state(false);
   // right from the first frame, or the sidebar would fold up as the page opens
-  narrow = $state(matches(`(max-width: ${RAIL_BELOW - 1}px)`));
-  phone = $state(matches('(max-width: 600px)'));
+  narrow = $state(matches(NARROW));
+  phone = $state(matches(PHONE));
   /** The phone's navigation sheet. */
   navOpen = $state(false);
   private opened = $state<Partial<Record<View, boolean>>>(read(STORE.inspector, {}));
@@ -72,8 +76,8 @@ class Shell {
   /** Watch the window's width (the rail under 1100 px, the phone layout under 600). */
   init(): () => void {
     if (typeof matchMedia !== 'function') return () => undefined;
-    const narrow = matchMedia(`(max-width: ${RAIL_BELOW - 1}px)`);
-    const phone = matchMedia('(max-width: 600px)');
+    const narrow = matchMedia(NARROW);
+    const phone = matchMedia(PHONE);
     const sync = () => {
       this.narrow = narrow.matches;
       this.phone = phone.matches;

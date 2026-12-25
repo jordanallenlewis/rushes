@@ -78,12 +78,31 @@ describe('design tokens', () => {
     expect(contrast(GOLD, THEMES.light.surface)).toBeLessThan(3); // why the light theme has its own
   });
 
+  it('what a scan cannot tell is readable too: the marks of the timeline, and words over a picture', () => {
+    const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const over = (a: string, part: number, b: string) => `#${rgb(a).map((v, i) => Math.round(v * part + rgb(b)[i] * (1 - part)).toString(16).padStart(2, '0')).join('')}`;
+    for (const mode of MODES) for (const c of CONTRASTS) {
+      const p = palette(mode, c);
+      // Timeline.svelte: .mark, .mark:hover, .mark.kept, .mark.kept:hover, .mark.rejected, .words i
+      const pairs = { open: [p.text, over(p.faint, 0.4, p.raised)], 'open, pointed at': [p.text, over(p.text, 0.24, p.raised)], kept: [p.bg, over(p.text, 0.62, p.raised)], 'kept, pointed at': [p.bg, over(p.text, 0.76, p.raised)], rejected: [p.faint, p.raised], word: [p.muted, p.hover] };
+      for (const [name, [fg, bg]] of Object.entries(pairs)) expect(contrast(fg, bg), `${mode}, ${c}: ${name}`).toBeGreaterThanOrEqual(4.5);
+      // a switch: its track on the pane, and its knob on the track
+      expect(contrast(p.lineStrong, p.raised), `${mode}, ${c}: switch`).toBeGreaterThanOrEqual(3);
+      expect(contrast(p.bg, p.lineStrong), `${mode}, ${c}: knob`).toBeGreaterThanOrEqual(3);
+    }
+    // --c-on-media on --c-media-scrim, over the worst picture there is: white
+    expect(contrast('#f5f5f5', over('#000000', 0.72, '#ffffff'))).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('exports the type ramp, one spacing scale, four heights and four radii', () => {
     const vars = cssVars('dark');
     expect(Object.values(TYPE).map((t) => `${t.size}/${t.line}`)).toEqual(['11/14', '12/16', '13/18', '15/20', '18/24', '22/28', '28/34']);
-    expect(vars['--fs-micro']).toBe('11px');
-    expect(vars['--fs-md']).toBe('13px');
-    expect(vars['--lh-3xl']).toBe('34px');
+    // in rem: 11, 13 and 34 px at the browser's usual 16 px, and twice that for somebody who set 32
+    expect(vars['--fs-micro']).toBe('0.6875rem');
+    expect(vars['--fs-md']).toBe('0.8125rem');
+    expect(vars['--lh-3xl']).toBe('2.125rem');
+    expect(vars['--h-sm']).toBe('1.75rem');
+    expect(vars['--h-touch']).toBe('max(44px, 2rem)');
     expect(scale.space).toEqual([2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64]);
     expect(vars['--s-1']).toBe('2px');
     expect(vars['--s-12']).toBe('64px');
@@ -104,7 +123,9 @@ describe('design tokens', () => {
     expect(css).toContain(`@media (prefers-color-scheme: light) { :root:not([data-theme]) { color-scheme: light;`);
     expect(css).toContain(`:root[data-theme='light'] { color-scheme: light;`);
     expect(css).toContain(`:root[data-contrast='more'] { --c-line: ${palette('dark', 'more').line}; --c-faint: ${THEMES.dark.muted}; }`);
-    expect(css).toContain(`:root[data-density='comfortable'] { --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; }`);
+    expect(css).toContain(`:root[data-density='comfortable'] { --fs-sm: 0.8125rem; --fs-md: 0.875rem; --fs-lg: 1rem; }`);
     expect(css).toContain(`--c-bg: ${THEMES.light.bg};`);
+    // asked for in the system's settings, more contrast needs no setting here
+    expect(css).toContain(`@media (prefers-contrast: more) { :root:not([data-contrast]) { --c-line: ${palette('dark', 'more').line};`);
   });
 });
