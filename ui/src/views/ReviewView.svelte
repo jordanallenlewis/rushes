@@ -9,7 +9,7 @@
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
-  import { shell } from '../lib/shell.svelte';
+  import { below, follows, shell } from '../lib/shell.svelte';
   import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
@@ -51,6 +51,7 @@
   import { focusIsNowhere } from '../lib/focusTrap';
 
   let { s }: { s: Session } = $props();
+  const oneColumn = follows(below(859)); // then the decisions come after the picture
 
   let dismissed = $state<DraftFinding[]>([]);
   function respond(f: DraftFinding, accept: boolean) {
@@ -967,7 +968,8 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
+      {#snippet decisions()}<DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />{/snippet}
+      {#if !oneColumn.current}{@render decisions()}{/if}
 
       <div class="viewer">
         <div class="stagewrap">
@@ -1087,6 +1089,7 @@
         {/if}
         <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
+      {#if oneColumn.current}{@render decisions()}{/if}
     </div>
   {/if}
 
@@ -1207,7 +1210,7 @@
     /* one column: the picture, its transport and the bar, then the decisions, then the timelines */
     .review { flex: none; }
     .top { display: flex; flex-direction: column; }
-    .top > :global(.dl) { order: 1; max-height: 480px; border-top: 1px solid var(--c-line); border-right: 0; }
+    .top > :global(.dl) { max-height: 480px; border-top: 1px solid var(--c-line); border-right: 0; }
     .viewer { overflow: visible; }
     .stagewrap { flex: none; container-type: normal; }
     .stage { width: 100%; }
@@ -1215,7 +1218,7 @@
   @media (min-width: 53.75em) and (max-width: 68.6875em) {
     /* a small window: the decisions stay beside the picture, as tall as the picture and its bars; the timelines follow */
     .top { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
-    .top > :global(.dl) { order: 0; height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
+    .top > :global(.dl) { height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
   }
   @media (max-width: 37.5em) {
     .sp { display: none; }

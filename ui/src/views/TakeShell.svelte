@@ -502,5 +502,5 @@
   }
   /* large text on a small screen: the menu takes the width there is, and scrolls when it is longer than the screen */
   @media (max-width: 37.5em) { :global(html[data-text='large']) .menu { position: fixed; top: auto; right: var(--s-4); left: var(--s-4); width: auto; max-height: 70dvh; overflow: auto; } }
-  :global(html[data-text='large']) .phone-bar button { min-width: 0; overflow-wrap: anywhere; }
+  :global(html[data-text='large']) .phone-bar { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(5.5em, 1fr)); }
 </style>

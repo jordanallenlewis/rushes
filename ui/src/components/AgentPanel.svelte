@@ -2,6 +2,7 @@
   // The agent, in one conversation: what it does now, what it decided and why (one short message each, in its own
   // words), what it is not sure about, what it asks, and a box to talk to it. Routine choices fold into one quiet line;
   // a single open question follows the history, beside the answer box.
+  import { closeOnLeave } from '../lib/focusTrap';
   import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { CopilotLevel } from '../lib/types';
@@ -577,7 +578,7 @@
 <aside class="agent panel" aria-label="Agent">
   <header>
     {#if !tabbed}<h2>Agent</h2>{/if}
-    <div class="controls" bind:this={controls}>
+    <div class="controls" bind:this={controls} use:closeOnLeave={() => (menu = false)}>
       <button class="btn sm ghost" bind:this={trigger} aria-expanded={menu} aria-label="How often to ask: {modes.find(m => m[0] === autonomy.level)?.[1]}" title="How often to ask" onclick={() => menu = !menu}>{modes.find(m => m[0] === autonomy.level)?.[1]}<Icon name="chevron-down" size={14} /></button>
       <div class="settings popover" hidden={!menu}>
           <fieldset>

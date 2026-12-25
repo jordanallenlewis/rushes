@@ -1,5 +1,6 @@
 // The app shell's own state: the sidebar (open, or a rail of icons), the inspector (open or not per view, its tab and
 // its width), what the status bar says, and the lists the sidebar shows (recent projects, runs that are going).
+import { MediaQuery } from 'svelte/reactivity';
 import type { Snippet } from 'svelte';
 import { app, type View } from './app.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
@@ -37,6 +38,8 @@ const read = readJsonPref;
 const write = writeJsonPref;
 export const clampWidth = (w: number) => Math.round(Math.min(INSPECTOR.max, Math.max(INSPECTOR.min, w)));
 
+/** Follows a media query. For what stands above what: a page changes its own order then, because CSS changes it only for the eye. */
+export const follows = (query: string): { readonly current: boolean } => (typeof matchMedia === 'function' ? new MediaQuery(query) : { current: false });
 const matches = (query: string) => typeof matchMedia === 'function' && matchMedia(query).matches;
 
 class Shell {

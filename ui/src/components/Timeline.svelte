@@ -27,6 +27,7 @@
   // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
   // crosses both. A dragged cut edge opens both at its cut: positions inside a strip are edit time, and the strip is
   // drawn in the segments between the openings (lib/openCuts.ts), so a drag only moves whole segments.
+  import { closeOnLeave } from '../lib/focusTrap';
   import { tick, untrack } from 'svelte';
   import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
   import { readPref, writePref } from '../lib/prefs';
@@ -109,7 +110,7 @@
 
   /** `t` is the edge in edit time and `t0` where it was; `win0` / `len0` are the view and the opening the drag began with. */
   interface CutDrag { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; t0: number; x: number; perPx: number; off: number; moved: boolean; slop: number; at: number; win0: number; len0: number; near: { t0: number; t1: number }; keys?: boolean }
-  interface LayerDrag { kind: 'layer'; id: string; mode: 'move' | 'end'; from: { t0: number; t1: number }; to: { t0: number; t1: number }; x: number; perPx: number; moved: boolean; slop: number }
+  interface LayerDrag { kind: 'layer'; id: string; mode: 'move' | 'end'; from: { t0: number; t1: number }; to: { t0: number; t1: number }; x: number; perPx: number; moved: boolean; slop: number; keys?: boolean }
   let track = $state<HTMLDivElement | null>(null);
   let over = $state<HTMLDivElement | null>(null);
   let laneW = $state(0);
@@ -272,7 +273,7 @@
     unskim();
   }
   function move(e: PointerEvent) {
-    if (!dragging || (dragging.kind === 'cut' && dragging.keys)) return skim(e); // what the keys carry the pointer leaves alone
+    if (!dragging || ('keys' in dragging && dragging.keys)) return skim(e); // what the keys carry the pointer leaves alone
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
     if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
     else if (dragging.kind === 'layer') {
@@ -286,13 +287,33 @@
       else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
     }
     if (dragging?.kind === 'layer' && dragging.moved) {
-      if (e?.type === 'pointerup') onlayer?.(dragging.id, dragging.to, dragging.mode);
+      if (e?.type === 'pointerup' || dragging.keys) onlayer?.(dragging.id, dragging.to, dragging.mode);
       dropped = performance.now();
     }
     dragging = null;
   }
   /** An edge the keys carry is put down where it is before the pointer starts something else. */
-  function putDown() { if (dragging?.kind === 'cut' && dragging.keys) up(); }
+  function putDown() { if (dragging && 'keys' in dragging && dragging.keys) up(); }
+  /**
+   * A layer with the keyboard, as a cut handle (cutKey): left and right carry it, up and down make it longer or shorter,
+   * Enter or going on puts it down, Escape takes it back.
+   */
+  function layerKey(e: KeyboardEvent, m: Marker) {
+    if (!m.timed || !onlayer || e.ctrlKey || e.metaKey || e.altKey) return;
+    const held = dragging?.kind === 'layer' && dragging.keys && dragging.id === m.id ? dragging : null;
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
+    if (by) {
+      const mode = e.key === 'ArrowUp' || e.key === 'ArrowDown' ? 'end' : 'move';
+      const from = held?.from ?? { t0: m.t0, t1: m.t1 };
+      const to = dragged(held?.to ?? from, mode, by * (e.shiftKey ? 0.5 : 0.1), [], 0, dur);
+      dragging = { kind: 'layer', id: m.id, mode, from, to, x: 0, perPx: 0, moved: true, slop: 0, keys: true };
+      said = `${m.label} at ${fmtTime(to.t0, true)} for ${(to.t1 - to.t0).toFixed(1)} s, Enter puts it here`;
+    } else if (held && e.key === 'Enter') { up(); said = ''; }
+    else if (held && e.key === 'Escape') { dragging = null; said = 'Taken back'; }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   let dropped = 0; // the click that ends a drag picks nothing
   function layerDown(e: PointerEvent, m: Marker, mode: 'move' | 'end') {
     if (!m.timed || !onlayer || e.button) return;
@@ -399,6 +420,13 @@
     ask(part);
     void tick().then(() => (note?.querySelector<HTMLElement>('button') ?? note)?.focus());
   }
+  /** A press opened it and the focus is elsewhere: Tab goes to it first, or it would lie over whatever comes next. */
+  function tabToNote(e: KeyboardEvent) {
+    if (!note || note.contains(document.activeElement)) return;
+    e.preventDefault();
+    from = document.activeElement as HTMLElement | null;
+    (note.querySelector<HTMLElement>('button') ?? note).focus();
+  }
   function back() {
     const part = asked?.part;
     closeNote();
@@ -477,7 +505,10 @@
     style="left:{(a / dur) * 100}%;{b > a ? `width:${((b - a) / dur) * 100}%` : ''}"
     title={m.timed ? `${m.label}. Drag to move it, drag its end to make it longer or shorter` : m.label}
     aria-label={nameOf(m)}
-    tabindex="-1"
+    aria-describedby={m.timed && onlayer ? 'tl-layer-keys' : undefined}
+    tabindex={m.timed && onlayer ? 0 : -1}
+    onkeydown={(e) => layerKey(e, m)}
+    onblur={() => { if (dragging?.kind === 'layer' && dragging.id === m.id) putDown(); }}
     onpointerdown={(e) => layerDown(e, m, 'move')}
     onpointermove={move}
     onpointerup={up}
@@ -504,13 +535,13 @@
 <svelte:window
   bind:innerWidth={innerW}
   onpointerdown={(e) => { if (asked && !(e.target as Element).closest('.why, .overview')) closeNote(); }}
-  onkeydowncapture={(e) => { if (asked && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNote(); } }}
+  onkeydowncapture={(e) => { if (asked && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNote(); } else if (asked && e.key === 'Tab') tabToNote(e); }}
   onresize={closeNote}
 />
 
 {#if asked && partOf}
   {@const say = partOf(asked.part)}
-  <div class="why" bind:this={note} bind:clientWidth={noteW} role="dialog" tabindex="-1" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
+  <div class="why" use:closeOnLeave={() => { asked = null; ongone?.(null); }} bind:this={note} bind:clientWidth={noteW} role="dialog" tabindex="-1" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
     <p>{say.why} <span class="num">{(asked.part.src1 - asked.part.src0).toFixed(1)} s</span></p>
     {#if say.said}<p class="said">“{say.said}”</p>{/if}
     {#if onback}<button class="btn sm" onclick={back}>Bring it back</button>{/if}
@@ -693,6 +724,7 @@
       </div>
     </div>
   </div>
+  <p class="sr-only" id="tl-layer-keys">Left and right carry it by a tenth of a second, up and down make it longer or shorter, with Shift by half a second. Enter puts it down, Escape takes it back.</p>
   <div class="sr-only" aria-live="polite" data-testid="cut-said">{said}</div>
   <div class="headwrap" aria-hidden="true">
     {#if !split || (headAt >= win.t0 && headAt <= win.t1)}<div class="playhead" class:below={inSrc} class:split data-testid="playhead" style="left:{split ? ((headAt - win.t0) / shown) * 100 : (headAt / viewDur) * 100}%"><i></i></div>{/if}
@@ -800,6 +832,7 @@
   .tracks .mark { top: 1px; }
   /* a layer that can be moved shows its end as something to hold; a change that waits has the colour of a person's change */
   .mark.timed { cursor: grab; touch-action: pan-y; }
+  .mark:focus-visible { z-index: 2; outline-offset: -2px; }
   .mark.held { z-index: 2; cursor: grabbing; }
   .mark.changed-mark { box-shadow: inset 0 0 0 1px var(--c-you); }
   .mark .end { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; }

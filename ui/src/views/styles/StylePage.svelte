@@ -6,6 +6,7 @@
   import { ApiError } from '../../lib/api';
   import { profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
+  import { below, follows } from '../../lib/shell.svelte';
   import { sayChanges, sayCopy, sayOldList, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
   import type { ProfileRow, Run, SharedStyle, StyleCompare, Take } from '../../lib/types';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
@@ -24,6 +25,7 @@
   import StyleMedia from '../../components/styles/StyleMedia.svelte';
   import UpdateStyle from '../../components/styles/UpdateStyle.svelte';
   let { id }: { id: string } = $props();
+  const oneColumn = follows(below(1020)); // then what there is to know stands under the picture
 
   let style = $state.raw<SharedStyle | null>(null); let wrong = $state.raw<Trouble | null>(null);
   let profiles = $state.raw<ProfileRow[]>([]); let takes = $state.raw<Take[]>([]);
@@ -160,6 +162,21 @@
       {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />{sayCopy(style.copy_of, style.copy_because)}. {have.length ? 'Yours keeps working.' : 'You can get this style when the site answers again.'}</p>{/if}
 
       <div class="cols">
+        {#snippet about(style: SharedStyle)}<aside aria-label="About this style">
+          {#each have as h (h.name)}
+            <UpdateStyle profile={h.name} version={h.version} newest={style.version} {offline} onchanged={refresh} />
+          {/each}
+          {#if got && !project}<p class="quiet" role="status">Choose {got} when you start a project.</p>{/if}
+          {#if style.description}<blockquote>{style.description}</blockquote>{/if}
+          <dl>
+            {#if style.good_for}<div><dt>Good for</dt><dd>{style.good_for}</dd></div>{/if}
+            {#if style.not_for}<div><dt>Not for</dt><dd>{style.not_for}</dd></div>{/if}
+            {#if style.videos?.length}<div><dt>Videos made with it</dt><dd class="videos">{#each style.videos as v (v.url)}<a href={v.url} target="_blank" rel="noopener noreferrer">{v.title || 'A video'}<span class="quiet">opens {v.site}<Icon name="external" size={12} /></span></a>{/each}</dd></div>{/if}
+            <div><dt>Free to use</dt><dd>Anyone may use and change it, for any video ({style.licence}).</dd></div>
+            <div><dt>Version</dt><dd>{style.version}, {when(style.versions[0]?.published_at)}{#if style.versions[0]?.changes}<br />{style.versions[0].changes}{/if}
+              {#if style.versions.length > 1}<details><summary>Older versions</summary><ol>{#each style.versions.slice(1) as v (v.version)}<li>Version {v.version}, {when(v.published_at)}{#if v.changes}: {v.changes}{/if}</li>{/each}</ol></details>{/if}</dd></div>
+          </dl>
+        </aside>{/snippet}
         <div class="left">
           {#if choosing && !tried}
             <section class="try" aria-label="Try it on your video">
@@ -185,9 +202,10 @@
           {/if}
           {#if done && tried && show === 'mine'}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video class="mine" controls playsinline preload="metadata" src={app.client.media(tried.take, tried.profile, 'draft')} data-testid="try-video"></video>
+            <video class="mine" controls playsinline preload="metadata" src={app.client.media(tried.take, tried.profile, 'draft')} aria-label="Your draft in this style" data-testid="try-video"></video>
           {:else}<StyleMedia {style} big />{#if !style.clip}<p class="quiet">No sample yet. This drawing is made from its settings.</p>{/if}{/if}
 
+          {#if oneColumn.current}{@render about(style)}{/if}
           <section aria-labelledby="st-changes">
             <div class="head"><h2 id="st-changes">What it changes</h2>
               {#if profiles.length}<label class="against"><span>compared with</span><select class="input" bind:value={against}>{#each profiles as p (p.name)}<option value={p.name}>{profileName(p.name)}{p.name === (hub.forTake ? hub.forProfile : lastUsed) ? (hub.forTake ? ', chosen now' : ', used last') : ''}</option>{/each}</select></label>{/if}</div>
@@ -200,22 +218,7 @@
           <Ratings {style} onchanged={refresh} onreport={(w) => (report = w)} />
           {#if !offline}<Comments {id} author={style.handle} onreport={(w) => (report = w)} />{/if}
         </div>
-
-        <aside aria-label="About this style">
-          {#each have as h (h.name)}
-            <UpdateStyle profile={h.name} version={h.version} newest={style.version} {offline} onchanged={refresh} />
-          {/each}
-          {#if got && !project}<p class="quiet" role="status">Choose {got} when you start a project.</p>{/if}
-          {#if style.description}<blockquote>{style.description}</blockquote>{/if}
-          <dl>
-            {#if style.good_for}<div><dt>Good for</dt><dd>{style.good_for}</dd></div>{/if}
-            {#if style.not_for}<div><dt>Not for</dt><dd>{style.not_for}</dd></div>{/if}
-            {#if style.videos?.length}<div><dt>Videos made with it</dt><dd class="videos">{#each style.videos as v (v.url)}<a href={v.url} target="_blank" rel="noopener noreferrer">{v.title || 'A video'}<span class="quiet">opens {v.site}<Icon name="external" size={12} /></span></a>{/each}</dd></div>{/if}
-            <div><dt>Free to use</dt><dd>Anyone may use and change it, for any video ({style.licence}).</dd></div>
-            <div><dt>Version</dt><dd>{style.version}, {when(style.versions[0]?.published_at)}{#if style.versions[0]?.changes}<br />{style.versions[0].changes}{/if}
-              {#if style.versions.length > 1}<details><summary>Older versions</summary><ol>{#each style.versions.slice(1) as v (v.version)}<li>Version {v.version}, {when(v.published_at)}{#if v.changes}: {v.changes}{/if}</li>{/each}</ol></details>{/if}</dd></div>
-          </dl>
-        </aside>
+        {#if !oneColumn.current}{@render about(style)}{/if}
       </div>
     </div>
   {/if}
@@ -267,7 +270,7 @@
   summary { margin-top: var(--s-3); color: var(--c-muted); cursor: pointer; } ol { margin: var(--s-3) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); }
   .gh { display: grid; align-content: start; gap: var(--s-4); padding-top: var(--h-sm); } .gh.side { padding-top: 0; } .pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); } .t3 { width: min(23.75rem, 100%); height: 16px; }
   .t1 { width: min(200px, 70%); height: 28px; } .t2 { height: 420px; border-radius: var(--r-md); } .t2.short { height: 120px; }
-  @media (max-width: 63.75em) { .cols { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-5); } .left { display: contents; } .cols > aside { order: 1; margin-top: var(--s-5); } .left > section:not(.try), .left > :global(section:not(.try)) { order: 2; } }
+  @media (max-width: 63.75em) { .cols { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-5); } .left > aside { margin-top: var(--s-5); } }
   @media (max-width: 37.5em) { .page { padding: var(--s-5) var(--s-6) var(--s-11); } header .acts { width: 100%; } header .acts > .btn { flex: 1; } }
   @media (pointer: coarse) { .back, summary, .videos a { min-height: var(--h-touch); align-content: center; } summary { line-height: var(--h-touch); } }
 </style>

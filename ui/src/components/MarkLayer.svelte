@@ -44,6 +44,26 @@
     from = null;
     if (draft && Math.abs(draft.x1 - draft.x0) < MIN && Math.abs(draft.y1 - draft.y0) < MIN) draft = null;
   }
+  /** With the keyboard: Enter or an arrow puts a drawing in the middle, the arrows move it, with Shift they change its size. */
+  let said = $state('');
+  function key(e: KeyboardEvent) {
+    if (!marking || e.ctrlKey || e.metaKey || e.altKey) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const clear = e.key === 'Delete' || e.key === 'Backspace';
+    if (!d && !clear && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (clear) { draft = null; said = 'Nothing drawn'; return; }
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    if (!draft) draft = { shape, x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 };
+    else if (d && e.shiftKey) draft = { ...draft, x1: clamp(draft.x1 + d[0] * 0.02, draft.x0 + 0.02, 1), y1: clamp(draft.y1 + d[1] * 0.02, draft.y0 + 0.02, 1) };
+    else if (d) {
+      const [x, y] = [clamp(d[0] * 0.02, -Math.min(draft.x0, draft.x1), 1 - Math.max(draft.x0, draft.x1)), clamp(d[1] * 0.02, -Math.min(draft.y0, draft.y1), 1 - Math.max(draft.y0, draft.y1))];
+      draft = { ...draft, x0: draft.x0 + x, x1: draft.x1 + x, y0: draft.y0 + y, y1: draft.y1 + y };
+    }
+    const pc = (v: number) => Math.round(v * 100);
+    said = `${draft.shape}, ${pc(draft.x0)} % from the left, ${pc(draft.y0)} % from the top, ${pc(Math.abs(draft.x1 - draft.x0))} % wide, ${pc(Math.abs(draft.y1 - draft.y0))} % high`;
+  }
   const head = (m: Shape) => {
     const a = Math.atan2(m.y1 - m.y0, m.x1 - m.x0);
     const k = 0.035;
@@ -61,8 +81,8 @@
   {/if}
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="marks" class:on={marking} bind:this={el} bind:clientWidth={cw} bind:clientHeight={ch} data-testid="marks" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
+<div class="marks" class:on={marking} bind:this={el} bind:clientWidth={cw} bind:clientHeight={ch} data-testid="marks" role={marking ? 'application' : undefined} tabindex={marking ? 0 : undefined} aria-label={marking ? 'Draw on the picture. Enter puts the shape in the middle, the arrow keys move it, with Shift they change its size, Delete takes it away' : undefined} onkeydown={key} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
   <div class="pic" style="left:{pic.left}px;top:{pic.top}px;width:{pic.width}px;height:{pic.height}px">
     <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
       {#each shown as n, i (i)}{#if n.mark}{@render drawn(n.mark, 'saved')}{/if}{/each}
@@ -75,10 +95,12 @@
     {/each}
   </div>
 </div>
+<div class="sr-only" aria-live="polite" data-testid="mark-said">{said}</div>
 
 <style>
   .marks { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
   .marks.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
+  .marks:focus-visible { outline-offset: -2px; }
   .pic { position: absolute; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   ellipse, rect, line, polygon { fill: none; stroke: var(--c-accent); stroke-width: 2.5; vector-effect: non-scaling-stroke; }

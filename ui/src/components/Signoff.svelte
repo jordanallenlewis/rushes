@@ -60,7 +60,7 @@
     {#if status}{#if stale}<i class="dot stale"></i>{/if}Signed <span class="num">{signed}/{status.groups.length}</span>{:else}Sign-off{/if}<Icon name="chevron-down" size={12} />
   </button>
   {#if open && status}
-    <div class="pop popover" role="dialog" aria-label="Sign-off" tabindex="-1" in:popIn out:popOut>
+    <div class="pop popover" role="dialog" aria-label="Sign-off" tabindex="-1" {@attach (el) => (el as HTMLElement).focus()} in:popIn out:popOut>
       {#each status.groups as g (g.group)}
         {@const v = signoffView(g)}
         <div class="row" role="group" aria-label="Sign off {names[g.group]}" data-group={g.group} data-state={v}>
@@ -76,7 +76,7 @@
 
 <style>
   .so { position: relative; }
-  .pop { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 27.5rem; max-width: calc(100vw - var(--s-6)); padding: var(--s-3); animation: none; }
+  .pop { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 27.5rem; max-width: calc(100vw - var(--s-6)); padding: var(--s-3); animation: none; outline: none; }
   .row { display: grid; grid-template-columns: 8px 132px minmax(0, 1fr) auto; align-items: center; gap: var(--s-4); min-height: 44px; padding: 0 var(--s-3); border-radius: var(--r-sm); }
   .copy { display: flex; flex-direction: column; min-width: 0; }
   .copy b { font-weight: 550; }

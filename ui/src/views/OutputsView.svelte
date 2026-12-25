@@ -7,7 +7,7 @@
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { dragOut, nativeShell } from '../lib/platform';
-  import { below, shell } from '../lib/shell.svelte';
+  import { below, follows, shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
@@ -88,10 +88,11 @@
     pick = id;
     if (focus) void tick().then(() => document.querySelector<HTMLElement>('.olist [aria-current="true"]')?.focus());
   }
+  const oneColumn = follows(below(1099)); // then the files come after what they show
   /** In a narrow window the files are under what they show: a press brings that back into view. */
   async function show(id: string) {
     select(id);
-    if (!matchMedia(below(1099)).matches) return;
+    if (!oneColumn.current) return;
     await tick();
     document.querySelector('.outputs > .pane')?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
@@ -290,7 +291,7 @@
   </div>
 {:else}
   <div class="outputs" aria-busy={!out}>
-    <nav class="olist" aria-label="Outputs">
+    {#snippet files()}<nav class="olist" aria-label="Outputs">
       {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
@@ -333,7 +334,8 @@
           <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>
         </details>
       {/if}
-    </nav>
+    </nav>{/snippet}
+    {#if !oneColumn.current}{@render files()}{/if}
 
     <section class="pane" aria-label={current?.label ?? 'Preview'}>
       <header class="head">
@@ -423,6 +425,7 @@
         </div>
       {/if}
     </section>
+    {#if oneColumn.current}{@render files()}{/if}
   </div>
 {/if}
 
@@ -568,9 +571,7 @@
   }
   @media (max-width: 68.6875em) {
     .outputs { display: flex; flex-direction: column; }
-    /* what is selected comes first, then the files; Tab follows the eye where the browser can */
-    .outputs { reading-flow: flex-visual; }
-    .olist { order: 1; flex: none; border-top: 1px solid var(--c-line); border-right: 0; }
+    .olist { flex: none; border-top: 1px solid var(--c-line); border-right: 0; }
     .scroll { flex: none; overflow: visible; }
     .checks { max-height: none; }
     .pane { flex: none; }
