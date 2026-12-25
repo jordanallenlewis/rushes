@@ -111,7 +111,8 @@ def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None
     where = [*dict.fromkeys(str(f.parent) for f in texts), *(extra or [])]
     own = {f.resolve() for f in texts} | {f.stem for f in texts}
     read: dict = {}
-    for kinds in (set(P.SEARCH_KINDS), P._search_kinds()):  # what the person's commands find, and what this session finds
+    # what the person's commands find in this folder, what they find in one without profiles, and what this session finds
+    for kinds in (set(P.SEARCH_KINDS), {"user", "builtin"}, P._search_kinds()):
         now, then = _all_ask({}, kinds, where, read), _all_ask(texts, kinds, where, read)
         for key, (asked, broken) in now.items():
             if key in own and broken:

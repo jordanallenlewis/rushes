@@ -526,6 +526,39 @@ def test_no_text_put_into_a_new_profile_becomes_a_setting(tmp_path, home, monkey
     assert not [f for f in home.iterdir() if "\n" in f.name]
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_an_agent_cannot_drop_a_level_that_only_the_folder_it_works_in_still_gives(tmp_path, home, agent, capsys, linked):
+    """A base of the same name beside the project, or beside the linked file, asks the same: the person's other folders have
+    none."""
+    from rushes.cli import main
+
+    base = 'extends = "builtin:talking-head"\n' + LEVEL
+    file = home / "mine.toml"
+    if linked:
+        (dot := tmp_path / "dot").mkdir()
+        try:
+            file.symlink_to(dot / "mine-profile.toml")
+        except OSError:
+            pytest.skip("this system makes no links here")
+        (dot / "talking-head.toml").write_text(base)
+    else:
+        (tmp_path / "here" / "profiles").mkdir()
+        (tmp_path / "here" / "profiles" / "talking-head.toml").write_text(base)
+    file.write_text(MINE)
+    H.snapshot(file.resolve(), "older")
+    file.write_text(now := MINE + LEVEL)
+    agent()
+    writes = [["profile", "restore", "mine@1"]]
+    if linked:
+        writes.append(_style_import(tmp_path, "mine-profile", "talking-head", "--out", str(tmp_path / "dot"), "--force"))
+    else:
+        writes.append(_style_import(tmp_path, "mine", "talking-head", "--out", str(home), "--force"))
+    for argv in writes:
+        assert main(argv) == 2, argv
+        assert "cannot decide what you are asked" in capsys.readouterr().err
+    assert file.read_text() == now
+
+
 def test_a_name_is_refused_only_for_what_ends_a_line(tmp_path, home):
     from rushes.cli import main
 
