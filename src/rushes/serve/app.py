@@ -728,6 +728,7 @@ def build_app(cfg: Config) -> Starlette:
 
         def save() -> dict:
             done = feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
+            pickup.seen(take, feedback.choices(done))
             return done | {"rev": feedback.rev(t)}
 
         try:
@@ -747,34 +748,32 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--force")
         if body.get("dry_run") is True:
             argv.append("--dry-run")
-        live = runs.live_for(run)
-        if body.get("during") is True and live is not None and not body.keys() - {"during", "profile"}:
+        while body.get("during") is True and not body.keys() - {"during", "profile"}:
             # a run works: it picks the decisions up, or the answer says why not
             from .. import feedback  # noqa: PLC0415
 
-            before = pickup.last_sent(take, prof)
+            await anyio.to_thread.run_sync(pickup.written, take)  # then the file says what is still asked for
+            live = runs.live_for(run)
+            if live is None:
+                break
 
             def look() -> tuple[dict, set, feedback.Sent]:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                # a message that waits can write this file before it is its turn
-                sent = feedback.as_sent(t, run, before["file"] if before else None)
+                sent = feedback.as_sent(t, run)  # a message that waits can write this file before it is its turn
                 return *pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile), sent=sent), sent
 
             got, touches, sent = await anyio.to_thread.run_sync(look)
-            if before and not sent.asks:  # it was sent already, and waits
-                item = {k: before[k] for k in ("id", "kind", "say", "state", "changes")}
-                return _ok("feedback apply", got | {"waiting": item}, 202)
-            if before:  # it can ask for what the edit has now, and has no more once the one before is done
-                touches = touches | before["touches"]
-            elif not got["edits_changed"]:
-                return _ok("feedback apply", got | {"waiting": None})
 
-            def write() -> dict:
+            def write(turn: feedback.Sent) -> dict:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                return feedback.apply_to_run(ctx, base, sent=sent)
+                return feedback.apply_to_run(ctx, base, sent=turn)
 
-            item = pickup.add(live, "review", f"{len(got['changes'])}", touches, write, file=sent.whole)
-            return _ok("feedback apply", got | {"waiting": item}, 202)
+            try:
+                changes = got["edits_changed"] or bool(got["always"])
+                item = pickup.send(live, f"{len(got['changes'])}", touches, write, sent, changes)
+            except pickup_mod.Writing:
+                continue
+            return _ok("feedback apply", got | {"waiting": item}, 202 if item else 200)
         # edits.json is the take's: a run of any profile this server accepted holds it from the moment it is
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
         with runs.hold(take):
@@ -840,7 +839,6 @@ def build_app(cfg: Config) -> Starlette:
         once, so the player shows it; a message only a language model can read is read meanwhile (GET .../live has it)."""
         from .. import feedback  # noqa: PLC0415
         from .. import thread as thread_mod  # noqa: PLC0415
-        from ..artifacts import read_artifact  # noqa: PLC0415
         from ..conversation import turn  # noqa: PLC0415
         from ..directions import MAX_TEXT, parse_to_run, shown  # noqa: PLC0415
 
@@ -857,11 +855,6 @@ def build_app(cfg: Config) -> Starlette:
             ctx, base = history_mod.context(t, run, prof, profile_dirs())
             if body["mode"] != "change":
                 return steps(ctx, [None]), None
-            log_file = run / feedback.LOG_FILE
-            read["since"] = (
-                feedback.read_doc(t),
-                read_artifact(log_file, "feedback_log") if log_file.exists() else {"applied": []},
-            )
             got = parse_to_run(ctx, base, text, at=at, selected=about)
             if not got["understood"] and not got.get("refused"):  # the phrasebook of notes next, as ``turn`` does
                 note = {"text": text, "scope": "video", "t": float(at or 0)}
@@ -872,6 +865,7 @@ def build_app(cfg: Config) -> Starlette:
             return steps(ctx, [c.get("stage") for c in got["changes"]]), got
 
         read: dict = {}
+        held = feedback.choices(feedback.read_doc(t))  # what was chosen before the message; ``pickup`` keeps it true
 
         def read_on(item: str) -> None:
             """With the language model, as ``turn`` would: it then writes what is read here."""
@@ -889,7 +883,7 @@ def build_app(cfg: Config) -> Starlette:
             if "reading" in read:
                 read["reading"].join()
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"), since=read.get("since"))
+            return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"), held=held)
 
         touches, got = await anyio.to_thread.run_sync(look)
         unread = got is not None and not got["understood"] and not got.get("refused")
@@ -898,7 +892,7 @@ def build_app(cfg: Config) -> Starlette:
         if unread:
             read["reading"] = threading.Thread(target=lambda: (begin.wait(), read_on(mine["id"])), daemon=True)
             read["reading"].start()
-        item = pickup.add(live, "chat", str(words or text), touches, write, (got or {}).get("changes"))
+        item = pickup.add(live, "chat", str(words or text), touches, write, (got or {}).get("changes"), held)
         mine.update(item)
         begin.set()
         return _ok(

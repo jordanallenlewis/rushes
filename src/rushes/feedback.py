@@ -819,39 +819,21 @@ def _in_place(change: dict, entry: dict, ed: dict) -> bool:
     return any(has(row) for row in ed.get(path) or [] if bool(row.get("hide")) == bool(value.get("hide")))
 
 
-def mark_left(log: dict, *docs: dict) -> bool:
+def mark_left(log: dict, *docs: dict, again: set[str] | frozenset[str] = frozenset()) -> bool:
     """Mark the applied entries and notes none of the feedback files ``docs`` holds any more (``left``): one that is in a
-    later file was asked for again. Returns whether a mark is new."""
+    later file was asked for again. ``again``: the ones that were gone and are back already. Returns whether a mark is new."""
     here = {entry_fp(d) for doc in docs for d in doc.get("decisions") or []}
-    here |= {note_fp(n) for doc in docs for n in doc.get("notes") or []}
+    here = (here | {note_fp(n) for doc in docs for n in doc.get("notes") or []}) - again
     new = [r for r in log.get("applied") or [] if r["entry"] not in here and not r.get("left")]
     for r in new:
         r["left"] = True
     return bool(new)
 
 
-def waits(doc: dict, log: dict, edits: dict, since: tuple[dict, dict] | None = None) -> dict[str, bool]:
-    """What a feedback file asks for that no apply has done: decision ids, and ``profile.<key>`` for a value. ``since``:
-    the file and the applied-log as they were earlier; what was written into the file after that and not applied yet waits
-    too, also when the same was asked for and done before. The value says whether it was written after ``since``."""
-    rows = [r["entry"] for r in log.get("applied") or []]
-    values = [(r["key"], r["value"]) for r in log.get("settings") or []]
-    old, then = since or ({}, {})
-    had = [entry_fp(d) for d in old.get("decisions") or []]
-    rows_then = [r["entry"] for r in then.get("applied") or []]
-    values_then = [(r["key"], r["value"]) for r in then.get("settings") or []]
-    out: dict[str, bool] = {}
-    for d in doc.get("decisions") or []:
-        fp = entry_fp(d)
-        again = since is not None and fp not in had and rows.count(fp) <= rows_then.count(fp)
-        if d["action"] != "approve" and (fp not in rows or again):
-            out[str(d["id"])] = since is not None and fp not in had
-    now, was = edits.get("profile") or {}, old.get("profile") or {}
-    for k, v in (doc.get("profile") or {}).items():
-        again = since is not None and was.get(k) != v and values.count((k, v)) <= values_then.count((k, v))
-        if now.get(k) != v and ((k, v) not in values or again):
-            out[f"profile.{k}"] = since is not None and was.get(k) != v
-    return out
+def waits(doc: dict, log: dict) -> set[str]:
+    """The decisions a feedback file asks for that no apply has done. One that had left the file is asked for anew."""
+    done = {r["entry"] for r in log.get("applied") or [] if not r.get("left")}
+    return {str(d["id"]) for d in doc.get("decisions") or [] if d["action"] != "approve" and entry_fp(d) not in done}
 
 
 def without(old: dict, new: dict) -> dict | None:
@@ -1508,63 +1490,26 @@ def graphics_anchors(run: Path) -> dict[str, dict | None]:
 
 
 class Sent(NamedTuple):
-    """What one Apply that has to wait asks for (``as_sent``)."""
+    """An Apply that waits for a run: all the feedback file said when it was pressed, and what of it has its turn now."""
 
-    doc: dict  # only what is new in it
+    doc: dict
     by: dict[str, str]  # who made its entries
-    left: set[str]  # the entries that had left an earlier file: those are asked for anew
-    whole: dict  # the feedback file as it was
-    anew: set[str]  # the entries of ``doc`` that are applied whatever the applied-log says
-    already: list[dict]  # what the edit has, for the answer
-
-    @property
-    def asks(self) -> bool:
-        return bool(self.doc["profile"]) or any(d["action"] != "approve" for d in self.doc["decisions"])
+    left: frozenset[str]  # the entries that had left an earlier file: those are asked for anew
+    at: float  # when it was read: of two at once, the later one counts
+    now: frozenset[str] | None = None  # the ``choices`` that have their turn; None: all of them
+    before: frozenset[str] = frozenset()  # the ones that had it already
+    anew: bool = False  # they were made after a message that is done: whatever the applied-log says, they count
 
 
-def as_sent(take: Path, run: Path, before: dict | None = None) -> Sent:
-    """The take's feedback file for an Apply that has to wait. The file also holds what was asked for earlier, and asking for
-    that once more would undo what a message in between asks. So only what is new is sent: what differs from the file of the
-    newest Apply that still waits (``before``), also when it goes back to what the edit has now; without one, what the
-    edit does not have."""
-    take, run = Path(take), Path(run)
-    read = lambda p, kind: read_artifact(p, kind) if p.exists() else {}  # noqa: E731
-    rows = read(run / LOG_FILE, "feedback_log").get("applied") or []
-    left = {r["entry"] for r in rows if r.get("left")}
-    done = {r["entry"] for r in rows if not r.get("left")}
-    edits = {k: v for k, v in read(take / "edits.json", "edits").items() if k != "schema"}
-    whole, by = load(take), dict(authors(take))
-    doc: dict = {**copy.deepcopy(whole), "decisions": []}
-    anew, already = set(), []
-    sent = {d["id"]: d for d in (before or {}).get("decisions") or []}
-    pack = read(run / "work/draft/review.json", "review_pack") if before is None else {}
-    anchors = graphics_anchors(run)
-    for d in whole.get("decisions") or []:
-        fp = entry_fp(d)
-        if before is not None:
-            new = _new_in(sent[d["id"]], d) if d["id"] in sent else d
-        elif d["action"] == "approve" or fp in done:
-            new = d
-        else:
-            new = _not_in_edit(d, edits, pack, anchors)
-            if new is None:
-                already.append({"id": d["id"], "action": d["action"], "entry": fp, "rev": d.get("rev")})
-        if new is None:
-            continue
-        doc["decisions"].append(new)
-        if new != d:
-            if who := by.get(fp):
-                by[entry_fp(new)] = who
-        if new != d or d["id"] in sent:
-            anew.add(entry_fp(new))
-    asked = whole.get("profile") or {}
-    old = (edits if before is None else before).get("profile") or {}
-    doc["profile"] = {k: v for k, v in asked.items() if k not in old or old[k] != v}
-    return Sent(doc, by, left, whole, anew, already)
+def as_sent(take: Path, run: Path) -> Sent:
+    """The take's feedback file for an Apply that has to wait."""
+    log, at = Path(run) / LOG_FILE, time.monotonic()
+    rows = read_artifact(log, "feedback_log").get("applied") or [] if log.exists() else []
+    return Sent(load(take), authors(take), frozenset(r["entry"] for r in rows if r.get("left")), at)
 
 
 def _parts(entry: dict) -> list[dict]:
-    """A change entry in the smallest pieces that say something on their own."""
+    """An entry in the smallest pieces that say something on their own; a yes or a no is one."""
     head = {k: v for k, v in entry.items() if k not in ALL_CHANGE_FIELDS}
     out = []
     for f in ALL_CHANGE_FIELDS:
@@ -1574,50 +1519,103 @@ def _parts(entry: dict) -> list[dict]:
             out += [{**head, f: {k: [r]}} for k, refs in entry[f].items() for r in refs or []]
         elif f in entry:
             out.append({**head, f: entry[f]})
-    return out
+    return out if entry["action"] == "change" and out else [entry]
 
 
-def _not_in_edit(entry: dict, edits: dict, pack: dict, anchors: dict) -> dict | None:
-    """An entry without the parts the edit has already; None when it has them all."""
-    index = _index(pack)
-    if check_entry(entry, index) or entry.get("rev", index[entry["id"]][1]["rev"]) != index[entry["id"]][1]["rev"]:
-        return entry  # the apply says what is wrong with it
-
-    def there(part: dict) -> bool:
-        got = apply(pack, {"decisions": [part]}, edits, graphics_anchors=anchors)
-        return bool(got["applied"]) and got["edits"] == edits
-
-    if entry["action"] == "reject":
-        return None if there(entry) else entry
-    parts = _parts(entry)
-    keep = [p for p in parts if not there(p)]
-    if len(keep) == len(parts):
-        return entry
-    return functools.reduce(added, keep) if keep else None
+def _choice(part: dict) -> str:
+    return digest({k: v for k, v in part.items() if k not in ("rev", "note")})
 
 
-def _new_in(old: dict, new: dict) -> dict | None:
-    """What an entry asks for that ``old``, sent before it, did not; None when that is nothing."""
-    if {k: v for k, v in old.items() if k != "note"} == {k: v for k, v in new.items() if k != "note"}:
-        return None
-    if old["action"] != "change" or new["action"] != "change" or old.get("rev") != new.get("rev"):
-        return new
-    out = dict(new)
-    for f in ALL_CHANGE_FIELDS:
-        if f not in new or f not in old:
+def choices(doc: dict) -> set[str]:
+    """All a feedback file asks for, in its smallest pieces: a field of a decision, a word, an edge, a value, a note. The same
+    choice has the same name whatever stands beside it. An approve asks for nothing."""
+    out = {_choice(p) for d in doc.get("decisions") or [] if d["action"] != "approve" for p in _parts(d)}
+    out |= {note_fp(n) for n in doc.get("notes") or []}
+    out |= {setting_fp(k, v) for k, v in (doc.get("profile") or {}).items()}
+    return out | ({"text:" + digest(doc["text"])} if doc.get("text") else set())
+
+
+def ids_of(doc: dict, some: set[str]) -> set[str]:
+    """The decisions of a feedback file that ask for one of these ``choices``."""
+    return {d["id"] for d in doc.get("decisions") or [] if some & {_choice(p) for p in _parts(d)}}
+
+
+def stay(old: dict, entry: dict, waits: bool, held: set[str] | frozenset[str]) -> dict | None:
+    """What stays in the feedback file of ``old`` when a message asks for ``entry``: what was chosen after the message was sent
+    (not in ``held``, the ``choices`` that were there then), and what still ``waits`` and the message does not name."""
+    rest = without(old, entry) if waits else None
+    kept = {_choice(p) for p in _parts(rest)} if rest else set()
+    goes = [p for p in _parts(old) if _choice(p) in held and _choice(p) not in kept]
+    if not goes or entry["action"] == "reject" and len(goes) < len(_parts(old)):
+        return old  # what is changed after a message took it out comes back with all that is set for it
+    return None if len(goes) == len(_parts(old)) else without(old, functools.reduce(added, goes))
+
+
+def _stands(part: dict, pack: dict, edits: dict, anchors: dict) -> bool:
+    """Whether the edit has what this piece of an entry asks for."""
+    got = apply(pack, {"decisions": [part]}, edits, graphics_anchors=anchors)
+    return bool(got["applied"]) and all(_in_place(c, part, edits) for c in got["changes"])
+
+
+def _turn(sent: Sent, pack: dict, edits: dict, anchors: dict, done: set[str], take: Path) -> tuple[dict, dict, list[dict]]:
+    """The part of an Apply that has its turn now, as a feedback file, who made it, and the decisions that cannot be made
+    because the run planned that place anew. An entry is whole only when the edit has the pieces that had their turn before:
+    so the applied-log never calls one done that is not. ``done``: the entries the log has."""
+    index, by = _index(pack), dict(sent.by)
+    now = choices(sent.doc) if sent.now is None else sent.now
+    yours, who = {d["id"]: d for d in read_doc(take).get("decisions") or []}, authors(take)
+    doc = {**sent.doc, "decisions": [], "notes": [n for n in sent.doc.get("notes") or [] if note_fp(n) in now]}
+    doc["profile"] = {k: v for k, v in (sent.doc.get("profile") or {}).items() if setting_fp(k, v) in now}
+    if doc.get("text") and "text:" + digest(doc["text"]) not in now:
+        doc.pop("text")
+    gone = []
+    for d in sent.doc.get("decisions") or []:
+        parts = {_choice(p): p for p in _parts(d)}
+        if d["action"] != "approve" and not parts.keys() & now:
             continue
-        rest = new[f]
-        if f in ("edges", "params"):
-            rest = {k: v for k, v in rest.items() if k not in old[f] or old[f][k] != v}
-        elif f == "words":
-            rest = {k: refs for k, all_ in rest.items() if (refs := [r for r in all_ if r not in (old[f].get(k) or [])])}
-        elif rest == old[f]:
-            rest = {}
-        if rest == {}:
-            out.pop(f)
-        else:
-            out[f] = rest
-    return out if any(f in out for f in ALL_CHANGE_FIELDS) else None
+        if entry_fp(d) not in done and check_entry(d, index):  # it was right when it was sent
+            if d["action"] != "approve":
+                gone.append({"id": d["id"], "action": d["action"], "pinned": d.get("rev"), "now": None, "message": CONFLICT})
+            continue
+        # what is changed after a message took it out comes back with all that is set for it, as the picture shows it
+        back = _stands({"id": d["id"], "action": "reject"}, pack, edits, anchors) if d["action"] == "change" else False
+        has = {k: p for k, p in parts.items() if k in now or back or k in sent.before and _stands(p, pack, edits, anchors)}
+        whole = d["action"] == "approve" or len(has) == len(parts)
+        entry = d if whole else functools.reduce(added, has.values())
+        name = by.get(entry_fp(d))
+        # the file can say the same in other words by now, or less: then its entry is the one that is done
+        mine = yours.get(d["id"])
+        if mine and mine != entry and entry_fp(entry) not in done and mine.get("rev") == d.get("rev"):
+            if {_choice(p) for p in _parts(mine)} == has.keys():
+                entry, name = mine, who.get(entry_fp(mine), name)
+        doc["decisions"].append(entry)
+        if name:
+            by[entry_fp(entry)] = name
+    return doc, by, gone
+
+
+def together(got: list[dict], failed: set[str]) -> dict:
+    """The answers of an Apply that was made in several turns as one. Only a decision that is done as a whole is ``applied``;
+    ``failed``: the ones a turn could not be made for."""
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
+    if len(got) == 1 and not failed:
+        return got[0]
+    out = dict(got[-1])
+    for k in ("applied", "approved", "already", "conflicts", "changes", "notes", "always", "history", "warnings"):
+        out[k] = [row for r in got for row in r[k]]
+    out["for_agent"] = {k: [row for r in got for row in r["for_agent"][k]] for k in ("notes", "unmapped")}
+    out["for_agent"]["text"] = next((x for r in got if (x := r["for_agent"]["text"])), None)
+    out["profile_changes"] = {k: v for r in got for k, v in r["profile_changes"].items()}
+    out["conflicts"] = list({c["id"]: c for c in out["conflicts"]}.values())
+    told = failed | {c["id"] for c in [*out["conflicts"], *out["for_agent"]["unmapped"]]}
+    for k in ("applied", "approved", "already"):  # each decision once
+        out[k] = list({r["id"]: r for r in out[k] if r["id"] not in told}.values())
+        told = told | {r["id"] for r in out[k]}
+    out["edits_changed"] = any(r["edits_changed"] for r in got)
+    out["next"] = next((r["next"] for r in got if r["next"]), None)
+    out["rerun_from"] = min((s for r in got if (s := r["rerun_from"])), key=STAGE_NAMES.index, default=None)
+    return out
 
 
 def apply_to_run(
@@ -1633,13 +1631,15 @@ def apply_to_run(
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
     sent: Sent | None = None,
+    again: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
     holds the folder, without its locks. ``sent``: what ``as_sent`` read
-    when somebody pressed Apply, where the file can have changed since. Returns the command's data."""
+    when somebody pressed Apply, where the file and the plan can have changed since. ``again``: entries of the file that
+    were chosen once more after this message was sent. Returns the command's data."""
     from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
@@ -1690,7 +1690,8 @@ def apply_to_run(
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
-        marked = mark_left(log, doc, read_doc(take))  # a message is no file: what the take's own file holds stays there
+        # a message is no file: what the take's own file holds stays there
+        marked = mark_left(log, doc, read_doc(take), again=again)
         # an entry whose edit was undone in the history may be applied again; its row stays where versions count it
         undone = edit_history.undone(take)
         every = log.get("applied") or []
@@ -1718,10 +1719,13 @@ def apply_to_run(
                 if section == "captions" and any(c["t"] == item.get("src") for c in edits.get("captions", [])):
                     continue
                 doc["decisions"].append(decision)
-        seen = log
+        seen, gone = log, []
         if sent:  # what left the file only after Apply was pressed was not asked for anew
-            rows = [r for r in log["applied"] if r["entry"] not in sent.anew]
-            seen = log | {"applied": [r if r["entry"] in sent.left else {**r, "left": False} for r in rows]}
+            again = {entry_fp(d) for d in sent.doc.get("decisions") or []} if sent.anew else set()
+            rows = [{**r, "left": r["entry"] in sent.left} for r in log["applied"] if r["entry"] not in again]
+            seen = log | {"applied": rows}
+            if not dry_run:
+                doc, by, gone = _turn(sent, pack, edits, anchors, {r["entry"] for r in rows}, take)
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
@@ -1730,6 +1734,7 @@ def apply_to_run(
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by,
         )  # fmt: skip
+        res["conflicts"] += gone
         if take_choice:
             # Resolve the displayed number against the stage artifact under both locks.
             # Never accept an arbitrary recording offset from the browser.
@@ -1787,14 +1792,6 @@ def apply_to_run(
             return {"edit": op} if op else {}
 
         recs = [{**r, "at": now(), **in_history(r["changes"])} for r in res["applied"] + res["approved"]]
-        if sent:  # what the file holds is done with it
-            whole = {d["id"]: d for d in sent.whole.get("decisions") or []}
-            for d in read_doc(take).get("decisions") or []:  # a message can have left less of it there meanwhile
-                if d["id"] in whole and _new_in(whole[d["id"]], d) is None:
-                    whole[d["id"]] = d
-            names = {k: entry_fp(whole[d["id"]]) for d in sent.doc["decisions"] if (k := entry_fp(d))}
-            recs = [{**r, "entry": names.get(r["entry"], r["entry"])} for r in recs]
-            res["already"] += sent.already
         for applied in res["applied"]:
             applied.pop("previous", None)
         recs += [
@@ -1838,7 +1835,7 @@ def apply_to_run(
                 still_warns = note_still.write(run, res["for_agent"]["notes"])
             else:
                 still_warns = []
-    conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
+    conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now'] or 'gone'}); not applied" for c in res["conflicts"]]
     stage = rerun_from(res["changes"], ctx) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
         "applied": res["applied"],
@@ -2025,14 +2022,15 @@ class Changed(RushesError):
         )
 
 
-def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None) -> dict:
+def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None, kept: dict | None = None) -> dict:
     """Check a whole feedback file and write it to ``<take>/feedback.json`` (``rushes feedback save``; the studio's
     POST /feedback). Checked like ``apply`` checks it, before anything is written: the schema, one entry per decision
     id, each entry against the review pack the reviewer saw (``<run>/work/draft/review.json``, when there is one: an
     unknown id, a change the decision does not take, an overlay or move value that is not allowed; an entry the
     applied-log already holds is skipped, as apply skips it: a re-run gives the pieces it touched new ids), and ``profile``
     keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here. ``since`` is the
-    `rev` the page read: when another one was saved since, `Changed` and nothing is written."""
+    `rev` the page read: when another one was saved since, `Changed` and nothing is written. ``kept``: the file a message is written into; its
+    entries were checked before, and a place the run planned anew since never stops a message about something else."""
     import json  # noqa: PLC0415
 
     from .artifacts import _check, write_artifact  # noqa: PLC0415
@@ -2064,6 +2062,7 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
         index = _index(pack)
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
         done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
+        done |= {entry_fp(d) for d in (kept or {}).get("decisions") or []}
         for n, entry in enumerate(doc["decisions"]):
             if entry_fp(entry) in done:
                 continue

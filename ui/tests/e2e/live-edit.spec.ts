@@ -153,6 +153,32 @@ test('a card dragged on its track is there on the picture, and a change during a
   await expect(page.getByText(/That card is no longer in the edit\./).first()).toBeVisible();
 });
 
+test('a change that was sent to the run can be taken back, also when it was the only one', async ({ page }) => {
+  const now = await live(page);
+  const files: { decisions?: object[] }[] = [];
+  await page.route('**/feedback/apply*', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (body?.dry_run) return route.fallback();
+    const file = await (await page.request.get(route.request().url().replace('/feedback/apply', '/feedback'))).json() as { data: { decisions?: object[] } };
+    files.push(file.data);
+    const item = file.data.decisions?.length ? { id: `w${files.length}`, kind: 'review', say: '1', state: 'waiting', why: null, result: null } : null;
+    now.waiting = item ? [item] : [];
+    return route.fulfill({ status: item ? 202 : 200, json: { ok: true, command: 'feedback apply', data: { dry_run: true, applied: [], changes: [], conflicts: [], warnings: [], edits_changed: !!item, waiting: item } } });
+  });
+  await open(page);
+  await mark(page, 'graphic:lower-third:4a7c19e2b0').click();
+  await page.keyboard.press('x');
+  await expect(card(page)).toHaveCount(0);
+  await applyButton(page).click();
+  await expect(page.getByRole('button', { name: 'Sent to the run' })).toBeDisabled();
+  await page.keyboard.press('u');
+  await expect(card(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect(page.getByText('Taken back. The run does not make it.').first()).toBeVisible();
+  expect(files.map((f) => f.decisions?.length ?? 0)).toEqual([1, 0]);
+  await expect(page.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+});
+
 test('on a phone the planned edit fits and plays', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await live(page);

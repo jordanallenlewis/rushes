@@ -342,7 +342,7 @@
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && ready && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -533,13 +533,17 @@
   const rejectCount = $derived(openRejects(s.fb, list));
   // sent to the run already: the button does not ask for them again
   let sent = $state('');
-  const now = $derived(JSON.stringify([s.changes, s.fb.votes]));
-  const waits = $derived(s.live.waiting.some((w) => w.kind === 'review' && w.state === 'waiting') && sent === now);
+  const now = $derived(JSON.stringify([s.changes, s.fb.votes, s.fb.notes]));
+  const held = $derived(s.live.waiting.find((w) => w.kind === 'review' && w.state === 'waiting')?.id);
+  const waits = $derived(!!held && sent === now);
   const rejects = $derived(rejectCount > 0);
   // what Apply will act on: the proposed changes and the rejects (keeps and notes are saved, and change nothing)
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
+  // what was sent and is taken back again has to be told to the run too, also when nothing else is left
+  const ready = $derived((pending > 0 || !!held) && !waits);
   const applyTitle = $derived(
-    !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
+    !pending && held ? 'Take back what the run was to pick up'
+      : !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
       : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${stepInSentence(rerunFrom)}`
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
@@ -561,8 +565,9 @@
   });
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
-    if (!app.caps.feedback || !pending) return;
+    if (!app.caps.feedback || !ready) return;
     saving = true;
+    const before = held;
     try {
       await asking; // it reads the same files
       s.sent = s.changes;
@@ -576,8 +581,11 @@
         else await s.written(r);
         const why = notApplied(r);
         if (why) app.toast('info', `Not applied: ${why}`);
-        else app.toast('ok', r.waiting ? 'The run picks your change up.' : 'Nothing in the edit changes.');
-        return void (await s.live.refresh());
+        else if (r.waiting) app.toast('ok', 'The run picks your change up.');
+        await s.live.refresh();
+        const back = !!before && !s.live.waiting.some((w) => w.id === before); // else it is in the edit already
+        if (!why && !r.waiting) app.toast('ok', back ? 'Taken back. The run does not make it.' : 'Nothing in the edit changes.');
+        return;
       }
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
       const unmapped = r?.for_agent?.unmapped ?? [];
@@ -948,7 +956,7 @@
   {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <button class="btn primary" disabled={saving || !ready || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : held ? 'Take it back' : 'Apply'}</button>
   {:else}
     <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}

@@ -1729,7 +1729,7 @@ paths:
                     force: {type: boolean}
                     dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
                     feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
-                    during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up as they are now (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
+                    during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up as they are now, in place of the ones of an Apply that still waits (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not; 200 with `waiting` null: there is nothing to do, and nothing waits any more)"}
                     profile: {type: string}
                   additionalProperties: false
                 - type: object

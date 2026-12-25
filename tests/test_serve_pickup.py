@@ -53,7 +53,9 @@ def root(tmp_path, monkeypatch):
     run = take / "_rushes" / "talking-head"
     _write_run(run, _fixed_edit(), [(0, 1, 30, "link-card", "docs", False)], [0])
     build(run, take=take)
-    return tmp_path / "root"
+    yield tmp_path / "root"
+    for step in ("transcribe", "matte", "render"):  # a test that failed leaves no run behind
+        (tmp_path / f"finish-{step}").write_text("")
 
 
 class Box:
@@ -247,6 +249,21 @@ def during(box, *decisions, **more):
     assert r.status_code == 202, r.text
 
 
+def save(box, *decisions, **more):
+    fb = {"schema": "rushes.feedback/1", "decisions": list(decisions), **more}
+    assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+
+
+def send(box, *decisions, **more):
+    """Like ``during``, for an Apply that may have nothing to do."""
+    save(box, *decisions, **more)
+    return box.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+
+
+def no(e):
+    return {"id": e["id"], "rev": e["rev"], "action": "reject"}
+
+
 def left_to_do(box):
     """What the saved file would still change, once the run that went on is over and lets go of the folder."""
     ask = lambda: box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True})  # noqa: E731
@@ -367,10 +384,10 @@ def test_going_back_to_an_earlier_choice_counts_too(root):
     assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
     assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
     box.start()
-    no = {"id": b["id"], "rev": b["rev"], "action": "reject"}
-    during(box, hand(a, hold=2.5), no, profile={"captions.position": 0.3})
+    gone = no(b)
+    during(box, hand(a, hold=2.5), gone, profile={"captions.position": 0.3})
     during(box, hand(a, hold=2.5), hand(b, text="Shown"), profile={"captions.position": 0.3})
-    during(box, hand(a, hold=1.5), no, profile={"captions.position": 0.5})
+    during(box, hand(a, hold=1.5), gone, profile={"captions.position": 0.5})
     box.finish("transcribe")
     box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
     ed = box.edits()
@@ -436,6 +453,203 @@ def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
     assert box.edits()["captions"][0]["hold"] == 1.5
     saved = json.loads((box.take / "feedback.json").read_text())
     assert saved["decisions"][0]["hold"] == 2.5
+
+
+def pack_of(box):
+    return box.c.get("/api/takes/take1/review-pack").json()["data"]
+
+
+def finished(box, step="transcribe"):
+    box.finish(step)
+    box.until(lambda: box.waiting() and not any(w["state"] == "waiting" for w in box.waiting()))
+
+
+def plan_another_card(box):
+    """What a run does when it plans a card anew: the one somebody decided about is not in the edit any more."""
+    _write_run(box.take / "_rushes" / "talking-head", _fixed_edit(), [(0, 1, 30, "lower-third", "me", False)], [0])
+
+
+def test_a_card_that_is_kept_again_before_the_run_has_it_stays(root):
+    """Reject it, Apply, take that back, change something else, Apply: only the last list counts."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    g, c = box.graphic(), pack_of(box)["captions"][0]
+    during(box, no(g))
+    during(box, no(c))
+    assert len(box.waiting()) == 1  # one Apply waits, the last
+    finished(box)
+    assert box.edits()["captions"][0]["hide"] and not box.edits().get("graphics")
+
+
+def test_keep_takes_a_waiting_reject_back(root):
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    g, c = box.graphic(), pack_of(box)["captions"][0]
+    during(box, no(g))
+    during(box, {"id": g["id"], "rev": g["rev"], "action": "approve"}, no(c))
+    finished(box)
+    assert box.edits()["captions"][0]["hide"] and not box.edits().get("graphics")
+
+
+def test_taking_everything_back_leaves_nothing_for_the_run(root):
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    during(box, no(box.graphic()))
+    assert send(box).json()["data"]["waiting"] is None and not box.waiting()
+    box.finish("transcribe")
+    time.sleep(3 * pickup.LOOK_S)
+    assert not box.edits() and len(box.starts()) == 1
+
+
+def test_a_part_of_a_change_that_is_taken_back_is_not_made(root):
+    """A text beside a length, one edge of a piece, one word, a value for the whole video, a note."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    c, cut = pack_of(box)["captions"][0], next(x for x in pack_of(box)["cuts"] if len(x.get("words") or []) > 1)
+    one, two = (w["ref"] for w in cut["words"][:2])
+    note = {"t": 0.05, "text": "no music", "scope": "video"}
+    during(
+        box,
+        hand(c, text="Typed", hold=1.5),
+        hand(cut, words={"out": [one, two]}),
+        profile={"captions.position": 0.5},
+        notes=[note],
+    )
+    during(box, hand(c, hold=1.5), hand(cut, words={"out": [two]}))
+    finished(box)
+    ed = box.edits()
+    assert ed["captions"][0]["hold"] == 1.5 and "text" not in ed["captions"][0]
+    assert ed["cut_words"] == [two] and not ed.get("profile")
+
+
+def test_a_note_added_while_an_apply_waits_is_applied_too(root):
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    during(box, hand(c, hold=1.5))
+    during(box, hand(c, hold=1.5), notes=[{"t": 0.05, "text": "no music", "scope": "video"}])
+    finished(box)
+    assert box.edits()["captions"][0]["hold"] == 1.5 and box.edits()["profile"]["sound.music"] == "none"
+
+
+def test_a_changed_plan_never_loses_a_change_that_is_told_as_done(root):
+    """The run plans another card while two Applies are sent. The text and the length are in the edit, and the card is told."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    g, c = box.graphic(), pack_of(box)["captions"][0]
+    during(box, hand(c, text="Typed"), no(g))
+    during(box, hand(c, text="Typed", hold=1.5), no(g))
+    plan_another_card(box)
+    finished(box)
+    got = box.edits()["captions"][0]
+    assert (got["text"], got["hold"]) == ("Typed", 1.5)
+    (w,) = box.waiting()
+    assert w["state"] == "applied" and "no longer the same" in w["why"]
+    assert [a["id"] for a in w["result"]["applied"]] == [c["id"]]
+
+
+def test_a_refused_apply_is_not_told_as_done(root, monkeypatch):
+    """Whatever stops the first part of an Apply: what is not in the edit is not in the log, and can be asked for again."""
+    from rushes import feedback
+
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    during(box, hand(c, text="Typed"))
+    say(box, "captions at the top")
+    during(box, hand(c, text="Typed", hold=1.5))
+    real, asked = feedback.apply_to_run, []
+
+    def once(ctx, base, **k):
+        if k.get("sent") and not k.get("dry_run"):
+            asked.append(k)
+            if len(asked) == 1:
+                raise RushesError("usage", "not now")
+        return real(ctx, base, **k)
+
+    monkeypatch.setattr(feedback, "apply_to_run", once)
+    finished(box)
+    monkeypatch.undo()
+    w = next(w for w in box.waiting() if w["kind"] == "review")
+    assert w["why"] == "not now" and c["id"] not in [a["id"] for a in (w["result"] or {}).get("applied", [])]
+    assert left_to_do(box)["edits_changed"]  # the text still waits in the file
+    box.until(lambda: box.c.post("/api/takes/take1/feedback/apply", json={}).status_code == 200)
+    got = box.edits()["captions"][0]
+    assert (got["text"], got["hold"]) == ("Typed", 1.5) and box.edits()["profile"]["captions.position"] == 0.2
+
+
+def test_a_damaged_review_is_made_again_when_apply_is_pressed_during_a_run(root):
+    box = Box(root, [["transcribe"], []])
+    c = pack_of(box)["captions"][0]
+    box.start()
+    fb = {"schema": "rushes.feedback/1", "decisions": [hand(c, hold=1.5)]}
+    assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+    (box.take / "_rushes/talking-head/work/draft/review.json").write_text('{"schema": "rushes.rev')
+    r = box.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+    assert r.status_code == 202, r.text
+    finished(box)
+    assert box.edits()["captions"][0]["hold"] == 1.5
+
+
+def test_a_value_set_back_by_hand_after_a_message_counts(root):
+    """The edit has it already, but the message that waits asks for something else, and the hand came last."""
+    box = Box(root, [["transcribe"], []])
+    fb = {"schema": "rushes.feedback/1", "decisions": [], "profile": {"captions.position": 0.5}}
+    assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+    assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+    save(box)  # the studio takes what is applied out of the file
+    box.start()
+    say(box, "captions at the top")
+    during(box, profile={"captions.position": 0.5})
+    finished(box)
+    assert box.edits()["profile"]["captions.position"] == 0.5
+
+
+def test_an_older_length_never_wins_over_a_message_when_a_later_apply_brings_it_again(root):
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    g, c = box.graphic(), pack_of(box)["captions"][0]
+    during(box, hand(g, hold=9.0))
+    body = {"mode": "change", "text": "hold this 2 seconds longer", "at": g["out0"], "during": True}
+    assert box.c.post("/api/takes/take1/thread", json=body).status_code == 202
+    asked = box.waiting()[1]["changes"][0]["decision"]["hold"]
+    during(box, hand(g, hold=9.0), hand(c, hold=1.5))
+    assert [w["kind"] for w in box.waiting()] == ["chat", "review"]
+    finished(box)
+    assert box.edits()["captions"][0]["hold"] == 1.5 and box.edits()["graphics"][0]["hold"] == asked != 9.0
+
+
+def test_a_change_after_a_message_took_it_out_brings_all_of_it_back(root):
+    """The list and the picture show the text with the new length, so the edit has both."""
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    during(box, hand(c, text="Typed"))
+    say(box, "remove this", c["id"])
+    during(box, hand(c, text="Typed", hold=1.5))
+    finished(box)
+    got = box.edits()["captions"][0]
+    assert (got.get("text"), got["hold"], got.get("hide")) == ("Typed", 1.5, None)
+    assert not left_to_do(box)["edits_changed"]
+
+
+def test_a_length_from_before_a_message_stays_beside_a_later_start(root):
+    """A start set later by hand never takes the length back that was set before a message about something else."""
+    captions = root / "take1/_rushes/talking-head/work/captions.json"
+    doc = json.loads(captions.read_text())
+    doc["cues"][0] |= {"word_t0": doc["cues"][0]["t0"], "long": 0.4}  # another keeps it short: a start alone sets a length too
+    doc["lay"] = {"runtime": 2.0, "cues": [], "left": []}
+    captions.write_text(json.dumps(doc))
+    box = Box(root, [["transcribe"], []])
+    box.start()
+    c = pack_of(box)["captions"][0]
+    during(box, hand(c, hold=1.5))
+    say(box, "captions at the top")
+    during(box, hand(c, hold=1.5, time=c["t0"] + 0.1))
+    finished(box)
+    got = box.edits()["captions"][0]
+    assert got["hold"] == 1.5 and got["shift"]
+    assert not left_to_do(box)["edits_changed"]
 
 
 @pytest.mark.parametrize(

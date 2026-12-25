@@ -44,11 +44,15 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
 - A message is read when it is sent, and what it was read as is laid on the picture like a change made by hand. When only
   a language model can read it, that happens while the run works, and the run writes what was read. What the player cannot
   draw is said under the player.
-- A change that waits for a run is applied as it was when it was sent, each on its own and in the order it was asked. A
-  message takes the place of what a change by hand that is still in the feedback file says about the same field, unless
-  that one came later; the other fields of it stay. An Apply sends what is new in the file: what differs from the
-  file of the Apply that waits before it, else what the edit does not have. The same choice sent twice
-  counts once, also when a message came in between.
+- While a run works, one Apply waits at most: the last, with all that was chosen when it was pressed. A newer one takes its
+  place, so what was taken back is not made. Messages wait beside it, each on its own.
+- Each choice (a field, a word, an edge, a value, a note) has its turn where it was made: before the messages that were
+  sent while the feedback file held it, after the others. A choice that left the file and came back was made anew. So the
+  later one of two counts, and nobody has to work out which of them named what.
+- Every turn is measured against the edit and the plan as they are then. A decision about a place the run planned anew is
+  told and left out, the others are made, and a decision is written down as done only when the edit has all of it.
+- The same value typed again after a message, without another one in between, is the choice from before the message: the
+  file looks the same.
 - A run that reads the recording or plans the cut makes the light copies meanwhile (`rushes.play_copies`), not only one
   the studio started. A run of later steps alone does not. Until there is a copy, the first picture is a still from the
   recording.

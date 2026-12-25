@@ -143,11 +143,14 @@ what is added with the update, such as the cut-out or the background blur.
 
 A change shows at once, also one you ask for in the chat. What the player cannot draw yet, such as larger captions or
 shorter pauses, comes with the update, and the line under the picture says so. **Apply** puts a change in the edit. While
-a run works you can go on changing: the run picks the change up as it was when you pressed **Apply** and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
-of the old one until the update is there, and the studio says so.
+a run works you can go on changing: the run picks the change up as it was when you pressed **Apply** and makes only what
+it touches again, or the studio says why it could not be applied. Press **Apply** again after another change: the run then
+makes what is in your list now, and nothing you took back. When you took everything back, press **Take it back**. A new cut
+plays with the music of the old one until the update is there, and the studio says so.
 
 When you ask for two things that touch each other, by hand and in the chat, the last one counts. New words for a caption
-in the chat and a new length by hand are both kept. When an update fails, the picture goes on showing what is in the edit
+in the chat and a new length by hand are both kept. To ask again for a value you had set before a message,
+say it in the chat. When an update fails, the picture goes on showing what is in the edit
 and was not made yet, until you load the page again.
 
 An edit you plan on the command line or with an agent opens here as fast as one planned in the studio. Safari does

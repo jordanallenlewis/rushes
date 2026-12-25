@@ -1,0 +1,1 @@
+A change you take back before a run has picked it up is not made any more, also when it was the only one: press **Take it back**. When the run has planned a card anew that you decided about, the studio says so and still makes your other changes. A note you add while a change waits is made too.

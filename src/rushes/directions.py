@@ -192,11 +192,14 @@ def _resolve(t: str | None, kinds: tuple[str, ...], pack: dict, selected: str | 
     return f"{len(found)} decisions are called “{t}”: select the one you mean, or say which by its full name"
 
 
+GONE = "is not in the current review pack"
+
+
 def _this(pack: dict, kinds: tuple[str, ...], selected: str | None, at: float | None) -> tuple[str, dict] | str:
     if selected:
         hit = _index(pack).get(selected)
         if hit is None:
-            return f"the selected decision {selected} is not in the current review pack"
+            return f"the selected decision {selected} {GONE}"
         # the reviewer picked it (the studio sends a pick only while the playhead is on it): never another one instead
         return hit if hit[0] in kinds else f"{name(*hit)} cannot be changed that way"
     if at is None:
@@ -242,7 +245,9 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     (`caption_scene`); with it a named place for the captions becomes the nearest line there that stays clear of faces,
     and one that would cover a face is ``refused``: understood, not proposed, with ``message`` saying what works. Pure:
     nothing is written."""
-    no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
+    # what "this" meant is gone: nothing else is meant instead, not what a looser reading finds at the playhead either
+    lost = lambda why: {"unavailable": True} if why.split("; ")[0].endswith(GONE) else {}  # noqa: E731
+    no = lambda why: {"understood": False, "changes": [], "message": why} | lost(why)  # noqa: E731
     s, question = _words(text)
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")

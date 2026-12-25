@@ -246,11 +246,12 @@ def turn(
     undo: str | None,
     words: str | None = None,
     parsed: dict | None = None,
-    since: tuple[dict, dict] | None = None,
+    held: set[str] | None = None,
 ) -> dict:
     """One turn. ``parsed``: what a language model read in ``text`` already (``directions.parse_to_run``), so that it is
-    not asked twice; it is checked against the edit as it is now like every decision. ``since``: the take's feedback file
-    and the applied-log when the message was sent, for one that had to wait. The answer's ``shows`` is what was
+    not asked twice; it is checked against the edit as it is now like every decision. ``held``: what the take's
+    feedback file has asked for ever since the message was sent (``feedback.choices``), for one that had to wait; what
+    this message writes there is added to it. The answer's ``shows`` is what was
     changed, for the player."""
     text, read, shows = text.strip(), parsed, []
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -315,15 +316,18 @@ def turn(
                 note = None
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
-            scoped = thread._merge({}, parsed, note)
+            scoped, again = thread._merge({}, parsed, note), set()
             if not pick and not unavailable and not refused:
-                waits = feedback.waits(before["feedback"], before["feedback_log"], before["edits"], since)
-                feedback.save(
-                    take, ctx.outdir, thread._merge(before["feedback"], parsed, note, waits, since=since and since[0]), profile
-                )
+                waits = feedback.waits(before["feedback"], before["feedback_log"])
+                merged = thread._merge(before["feedback"], parsed, note, waits, held=held)
+                feedback.save(take, ctx.outdir, merged, profile, kept=before["feedback"])
+                if held is not None:  # what stays in the file beside the message was chosen after it: it is still to be done
+                    said = {d["id"]: feedback.entry_fp(d) for d in scoped["decisions"]}
+                    held |= feedback.choices(merged) - feedback.choices(before["feedback"])
+                    again = {fp for d in merged["decisions"] if (fp := feedback.entry_fp(d)) != said.get(d["id"], fp)}
             if "status" not in reply:
                 result = feedback.apply_to_run(
-                    ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
+                    ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None, again=again
                 )
                 if pick and result["edits_changed"]:
                     parsed["changes"].append({"say": text})

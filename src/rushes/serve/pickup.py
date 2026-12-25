@@ -11,7 +11,9 @@ Invariants:
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - A change asked for in words is told to the page as soon as it is read, before the run has it. Test: tests/test_serve_pickup.py::test_a_message_is_on_the_picture_before_the_run_has_it
-- A change is applied as it was when it was sent: a message about the same thing that waits before it neither replaces it nor is lost to it. Test: tests/test_serve_pickup.py::test_a_message_and_a_change_by_hand_to_one_caption_are_both_in_the_edit
+- At most one Apply of a video waits, the last: it holds all the person's choices, so what was taken back is not made. Test: tests/test_serve_pickup.py::test_a_card_that_is_kept_again_before_the_run_has_it_stays
+- Every choice has its turn where it was made: before the messages that were sent while the feedback file held it, after the others. So whatever was asked for last is what the edit has. Test: tests/test_pickup_choices.py::test_the_edit_has_what_the_person_chose_last
+- Only what is in the edit is told as done. Test: tests/test_serve_pickup.py::test_a_changed_plan_never_loses_a_change_that_is_told_as_done
 - What is saved after Apply was pressed waits for the next one. Test: tests/test_serve_pickup.py::test_what_is_saved_after_apply_waits_for_the_next_apply
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
 """
@@ -30,6 +32,8 @@ from .runs import LIVE, Run, Runs
 
 LOOK_S = 0.2
 HELD_S = 120  # how long a run that goes on waits for whoever holds the video
+BROKEN = "It could not be applied. It is still in your list."
+PASS_S = 60  # how long an Apply waits for the changes that are being written just then
 KEEP = 20  # settled changes a page can still ask for, per video
 FINISHING = frozenset({"render", "qa", "package", "thumbnails", "shorts"})  # what any change to the edit makes again
 
@@ -60,12 +64,21 @@ def go_on(argv: list[str]) -> list[str]:
     return out
 
 
+class Writing(Exception):
+    """The changes that waited are being written: what an Apply was read against is not true any more."""
+
+
+def _told(item: dict) -> dict:
+    return {k: item[k] for k in ("id", "kind", "say", "state", "changes")}
+
+
 class PickUp:
     def __init__(self, runs: Runs) -> None:
         self.runs = runs
         self._all: dict[str, list[dict]] = {}  # take -> its changes, oldest first
         self._working: set[str] = set()
-        self._lock = threading.Lock()
+        self._writing: set[str] = set()  # the takes whose changes are being written
+        self._lock = threading.Condition()
 
     def view(self, take: str, profile: str) -> list[dict]:
         with self._lock:
@@ -80,32 +93,70 @@ class PickUp:
         touches: set[str],
         apply: Callable[[], dict],
         changes: list[dict] | None = None,
-        file: dict | None = None,
+        held: set[str] | None = None,
     ) -> dict:
         """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed). ``changes``:
-        what a message was read as (``directions.parse``), for the page to show at once. ``file``: the feedback file it was
-        sent with."""
+        what a message was read as (``directions.parse``), for the page to show at once. ``held``: what the feedback file asked
+        for when it was sent (``feedback.choices``); a choice that leaves the file is taken out of it (``seen``)."""
+        with self._lock:
+            return self._add(run, kind, say, touches, changes, held=held, apply=apply)
+
+    def send(self, run: Run, say: str, touches: set[str], apply: Callable[[Any], dict], sent: Any, changes: bool) -> dict | None:
+        """Take an Apply (``sent``: ``feedback.as_sent``) in place of the one that waits. ``changes``: the edit as it is now
+        does not have it all; one that has can still go back on a message that waits. None when there is nothing to do.
+        ``Writing`` when the changes are being written at this moment."""
+        from .. import feedback  # noqa: PLC0415
+
+        with self._lock:
+            if run.take in self._writing:
+                raise Writing
+            rows = self._all.setdefault(run.take, [])
+            for c in [c for c in rows if c["state"] == "waiting" and c["sent"] and c["profile"] == run.profile]:
+                if c["sent"].at > sent.at:  # pressed after this one, and read faster
+                    return _told(c)
+                rows.remove(c)
+            said, turns = [c for c in rows if c["state"] == "waiting" and c["held"] is not None], {}
+            rest = feedback.choices(sent.doc)
+            self._seen(run.take, rest)
+            for c in said:
+                turns[c["id"]], rest = frozenset(rest & c["held"]), rest - c["held"]
+            after = bool(said and rest)
+            if not changes and not after:
+                return None
+            touches = touches.union(*(c["touches"] for c in said)) if after else touches
+            return self._add(run, "review", say, touches, None, apply=apply, sent=sent, turns=turns, rest=frozenset(rest))
+
+    def _add(self, run: Run, kind: str, say: str, touches: set[str], changes: list[dict] | None, **more: Any) -> dict:
         item: dict[str, Any] = {
             "id": uuid.uuid4().hex[:10], "take": run.take, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
-            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": apply, "changes": changes or [], "file": file,
+            "state": "waiting", "why": None, "result": None, "touches": set(touches), "changes": changes or [],
+            "held": None, "sent": None, "turns": {}, **more,
         }  # fmt: skip
-        with self._lock:
-            rows = self._all.setdefault(run.take, [])
-            settled = [c for c in rows if c["state"] != "waiting"]
-            for c in settled[:-KEEP]:
-                rows.remove(c)
-            rows.append(item)
-            start = run.take not in self._working
+        rows = self._all.setdefault(run.take, [])
+        settled = [c for c in rows if c["state"] != "waiting"]
+        for c in settled[:-KEEP]:
+            rows.remove(c)
+        rows.append(item)
+        if run.take not in self._working:
             self._working.add(run.take)
-        if start:
             threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
-        return {k: item[k] for k in ("id", "kind", "say", "state", "changes")}
+        return _told(item)
 
-    def last_sent(self, take: str, profile: str) -> dict | None:
-        """The newest Apply that still waits."""
+    def _seen(self, take: str, now: set[str]) -> None:
+        for c in self._all.get(take, []):
+            if c["state"] == "waiting" and c["held"] is not None:
+                c["held"] &= now
+
+    def seen(self, take: str, now: set[str]) -> None:
+        """The feedback file as it is saved (``feedback.choices``): what left it and comes back later is chosen anew."""
         with self._lock:
-            rows = [c for c in self._all.get(take, []) if c["state"] == "waiting" and c["profile"] == profile and c["file"]]
-        return rows[-1] if rows else None
+            self._seen(take, now)
+
+    def written(self, take: str) -> None:
+        """Wait until no changes of the take are being written."""
+        with self._lock:
+            if not self._lock.wait_for(lambda: take not in self._writing, PASS_S):
+                raise RushesError("locked", "earlier changes are still being written", fix="press Apply again in a moment")
 
     def learn(self, take: str, item: str, changes: list[dict], touches: set[str]) -> None:
         """A message that took longer to read: what it changes, and the steps that makes again."""
@@ -141,7 +192,7 @@ class PickUp:
             by_hand = run.cancelled and not stopped
             try:
                 with self.runs.hold(take):
-                    changed = [self._apply(c) for c in self._waiting(take)]
+                    changed = self._write(take)
             except RushesError:  # a new run was started in between: it is the one that picks them up
                 newer = self.runs.live_for_take(take)
                 if newer is None:
@@ -155,6 +206,54 @@ class PickUp:
                 if not any(c["state"] == "waiting" for c in self._all.get(take, [])):
                     self._working.discard(take)
                     return
+
+    def _write(self, take: str) -> list[bool]:
+        """Everything that waits, in the order it was asked for: each message, before it what the Apply that waits holds from
+        before that message, and the rest of the Apply where it was sent."""
+        with self._lock:
+            rows = [c for c in self._all.get(take, []) if c["state"] == "waiting"]
+            self._writing.add(take)
+        try:
+            changed = []
+            for c in rows:
+                for a in rows:
+                    if part := a["turns"].get(c["id"]):
+                        self._part(a, part, anew=c["id"] != next(iter(a["turns"])))
+                had = set(c["held"] or ())
+                changed.append(self._apply(c))
+                if wrote := (c["held"] or set()) - had:  # that is older than the messages after it
+                    with self._lock:
+                        for later in rows[rows.index(c) + 1 :]:
+                            if later["held"] is not None:
+                                later["held"] |= wrote
+            return changed
+        finally:
+            with self._lock:
+                self._writing.discard(take)
+                self._lock.notify_all()
+
+    def _part(self, c: dict, now: frozenset[str], anew: bool) -> None:
+        """One turn of an Apply (``anew``: chosen after a message that is done). What stops it stops only this turn."""
+        got = c.setdefault("got", {"before": frozenset(), "done": [], "lost": frozenset(), "why": []})
+        try:
+            got["done"].append(c["apply"](c["sent"]._replace(now=now, before=got["before"], anew=anew)))
+        except RushesError as e:
+            got["why"].append(e.message)
+            got["lost"] |= now
+        except Exception as e:  # noqa: BLE001 - as in ``_apply``
+            log(f"serve: a change was not applied ({type(e).__name__}: {e})")
+            got["why"].append(BROKEN)
+            got["lost"] |= now
+        got["before"] |= now
+
+    def _finish(self, c: dict) -> bool:
+        from .. import feedback  # noqa: PLC0415
+
+        if c["rest"] or not any(c["turns"].values()):
+            self._part(c, c["rest"], anew=bool(c["turns"]))
+        got = c["got"]
+        result = feedback.together(got["done"], feedback.ids_of(c["sent"].doc, got["lost"])) if got["done"] else None
+        return self._settle(c, result, got["why"])
 
     def _go_on(self, run: Run) -> Run:
         """The run again, or the one somebody else started meanwhile. The page asks what a change would make again
@@ -172,19 +271,23 @@ class PickUp:
             time.sleep(LOOK_S)
 
     def _apply(self, c: dict) -> bool:
+        if c["sent"]:
+            return self._finish(c)
         try:
             result = c["apply"]()
         except RushesError as e:
-            c.update(state="refused", why=e.message)
-            return False
+            return self._settle(c, None, [e.message])
         except Exception as e:  # noqa: BLE001 - one change that breaks never holds up the others or the run
             log(f"serve: a change was not applied ({type(e).__name__}: {e})")
-            c.update(state="refused", why="It could not be applied. It is still in your list.")
-            return False
+            return self._settle(c, None, [BROKEN])
+        return self._settle(c, result, [])
+
+    def _settle(self, c: dict, result: dict | None, why: list[str]) -> bool:
         c["result"] = result
-        why = reasons(result)
-        c.update(state="applied" if result.get("next") else "refused" if why else "applied", why=why)
-        return bool(result.get("next"))
+        said = "; ".join(dict.fromkeys([*why, *([r] if result and (r := reasons(result)) else [])])) or None
+        changed = bool(result and result.get("next"))
+        c.update(state="refused" if said and not changed else "applied", why=said)
+        return changed
 
 
 def reasons(result: dict) -> str | None:

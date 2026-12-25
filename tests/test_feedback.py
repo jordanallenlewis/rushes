@@ -897,21 +897,31 @@ def test_locked_music_reject_is_unmapped():
 
 
 def test_what_a_file_still_asks_for():
-    """Neither what an apply has done nor what a message wrote since waits; what somebody saved since does, also when the
-    same was asked for and done before."""
-    a, b = ({"id": "caption:1", "action": "change", "hold": h} for h in (1.5, 2.5))
-    doc = lambda d, **profile: {"decisions": [d], "profile": profile}  # noqa: E731
-    row = lambda d: {"entry": fb.entry_fp(d)}  # noqa: E731
-    size = {"key": "captions.size", "value": 0.05}
-    was = {"applied": [row(a), row(b)], "settings": [size]}
-    edits = {"profile": {"captions.size": 0.04}}
-    assert fb.waits(doc(a), {"applied": []}, {}) == {"caption:1": False} and not fb.waits(doc(a), {"applied": [row(a)]}, {})
-    assert not fb.waits(doc(a | {"action": "approve"}), {"applied": []}, {})
-    assert not fb.waits(doc(a, **{"captions.size": 0.05}), was, edits)  # done once, and changed since
-    since = (doc(b, **{"captions.size": 0.04}), was)
-    assert fb.waits(doc(a, **{"captions.size": 0.05}), was, edits, since) == {"caption:1": True, "profile.captions.size": True}
-    now = {"applied": [*was["applied"], row(a)], "settings": [size, size]}  # a message before this one did it
-    assert not fb.waits(doc(a, **{"captions.size": 0.05}), now, edits, since)
+    """What no apply has done waits; an entry that was gone from the file is asked for anew."""
+    a = {"id": "caption:1", "action": "change", "hold": 1.5}
+    row = {"entry": fb.entry_fp(a)}
+    assert fb.waits(_doc(a), {"applied": []}) == {"caption:1"}
+    assert not fb.waits(_doc(a), {"applied": [row]}) and not fb.waits(_doc(a | {"action": "approve"}), {"applied": []})
+    assert fb.waits(_doc(a), {"applied": [row | {"left": True}]}) == {"caption:1"}
+
+
+def test_the_same_choice_has_the_same_name_whatever_stands_beside_it():
+    text = {"id": "caption:1", "rev": "r1", "action": "change", "text": "A", "note": "A"}
+    more = {"id": "caption:1", "rev": "r2", "action": "change", "text": "A", "hold": 1.5, "note": "A · lasts 1.5 s"}
+    assert fb.choices(_doc(text)) < fb.choices(_doc(more)) and len(fb.choices(_doc(more))) == 2
+    cut = {"id": "cut:1", "action": "change", "words": {"out": ["a", "b"]}, "edges": {"src0": 1.0, "src1": 2.0}}
+    assert len(fb.choices(_doc(cut, {"id": "caption:2", "action": "approve"}) | {"profile": {"captions.size": 0.05}})) == 5
+
+
+def test_what_stays_in_the_file_when_a_message_asks_for_the_same_thing():
+    change = lambda **f: {"id": "caption:1", "action": "change", **f}  # noqa: E731
+    old = change(text="A", hold=1.5)
+    all_, said = fb.choices(_doc(old)), change(text="B")
+    assert fb.stay(old, said, True, all_) == change(hold=1.5)  # the length still waits, and the message is not about it
+    assert fb.stay(old, said, False, all_) is None  # it is done
+    assert fb.stay(old, said, False, fb.choices(_doc(change(text="A")))) == change(hold=1.5)  # chosen after the message
+    assert fb.stay(old, said, False, fb.choices(_doc(change(hold=1.5)))) == change(text="A")
+    assert fb.stay(old, {"id": "caption:1", "action": "reject"}, True, all_) is None
 
 
 def test_two_changes_of_one_decision_add_up_as_in_the_studio():
