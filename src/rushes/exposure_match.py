@@ -56,6 +56,7 @@ FADE = (0.95, 0.99)  # of the range: colour goes from whole to none between thes
 # yellow can be that bright by itself. A strong blue cannot: there it is a sky whose blue outran the range.
 PALE = (14, 28)
 COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
+ONE_TABLE = 4  # corrections in one graph that get a table of their own; more of them (a ramp) share the fade
 FULL = 0.25  # stops: a smaller correction takes less colour, in quarters, so a ramp ends without a jump
 LIT = 155  # a person brighter than this (face and chest, video-range codes) says that a white area was lost to the exposure
 DIMMED = 1.08  # a smaller even gain is inside the dead band of the planner; the curve handles it
@@ -829,7 +830,8 @@ def grade(plan: dict, role: str) -> str | dict:
     return record if record.get("matched") else filter_for(record)
 
 
-def _lut(params: tuple) -> str:
+def _curves(params: tuple) -> tuple[str, str, str]:
+    """Brightness, U and V of one correction, in the words of lutyuv."""
     stops, gamma, u, v, even, white = _full(params)
     gain = 2**stops
     x = f"pow((val-minval)/(maxval-minval),{gamma})"
@@ -843,14 +845,14 @@ def _lut(params: tuple) -> str:
             top = max(even, min(1.0, white))
             x = "min(1,(val-minval)/(maxval-minval))"
             level = f"{even}*pow({x},{gamma})+{top - even}*pow(max(0,({x}-{1 - SOFT})/{SOFT}),2)"
-            return f"lutyuv=y='if(gt(val,minval),floor(minval+(maxval-minval)*({level})+0.5),val)':u='{u}':v='{v}'"
+            return f"if(gt(val,minval),floor(minval+(maxval-minval)*({level})+0.5),val)", u, v
         knee = round(white - SOFT, 4)
         slope = SOFT / (1 - knee)
         q = f"st(1,min(1,(ld(0)-{knee})/{SOFT}))"
         bent = f"{knee}+{1 - knee}*({slope}*{q}*pow(1-ld(1),2)+ld(1)*ld(1)*(3-2*ld(1)))"
         level = f"st(0,{even}*{x});if(lte(ld(0),{knee}),ld(0),{bent})"
         y = f"if(between(val,minval+1,maxval-1),min(maxval,floor(minval+(maxval-minval)*({level})+0.5)),val)"
-        return f"lutyuv=y='{y}':u='{u}':v='{v}'"
+        return y, u, v
     headroom = 1 - 0.38 * gain
     shoulder = f"1-{headroom}*pow((1-{x})/0.62,{0.62 * gain / headroom})"
     curve = f"minval+(maxval-minval)*if(lte({x},0.38),{gain}*{x},{shoulder})"
@@ -860,7 +862,18 @@ def _lut(params: tuple) -> str:
     def chroma(delta: int) -> str:
         return f"if(between(val,minval,maxval),clip(val+({delta})*minval/16,minval,maxval),val)"
 
-    return f"lutyuv=y='{y}':u='{chroma(u)}':v='{chroma(v)}'"
+    return y, chroma(u), chroma(v)
+
+
+def _lut(params: tuple) -> str:
+    y, u, v = _curves(params)
+    return f"lutyuv=y='{y}':u='{u}':v='{v}'"
+
+
+def _in_table(curve: str, of: str, white: int) -> str:
+    """A curve of ``_curves`` for an 8-bit value ``of`` of a lut2 table, cut to a whole code as lutyuv does."""
+    words = {"val": of, "minval": "16", "maxval": str(white)}
+    return f"trunc({re.sub(r'(minval|maxval|val)', lambda m: words[m[1]], curve)})"
 
 
 TABLE_FORMATS = "|".join(f"yuv{sub}p{deep}" for deep in ("", "10le") for sub in ("420", "422", "444", "440"))
@@ -873,12 +886,13 @@ def _amount(params: tuple) -> float:
     return min(4, max(1, round(4 * size / FULL))) / 4
 
 
-def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
+def _fade(pix: str | None, name: str, amounts: list[tuple[float, str, tuple | None]]) -> str:
     """Take the colour out of what stands near white: a window turns white and never cyan, because blue and green cannot
     reach the end of the range before red does. A strong warm colour up there (a yellow wall) is one and stays.
     A table over (colour, the brightness beside it) does it, exact below ``FADE``. It needs the brightness in the size of
     the colour planes: where the format is known (``pix``) that is a small copy; else a slower filter that fits every
-    format makes it. ``amounts``: how much of it -> the ``enable`` option of its frames."""
+    format makes it. ``amounts``: how much of it, the ``enable`` option of its frames and, for an 8-bit picture that has
+    not been through ``_lut``, the correction itself: one table then does both, with the same result."""
     a, b, c, d, e = (f"[{name}{x}]" for x in "abcde")
     known = re.fullmatch(r"yuv(420|422|444)p(10le)?", pix or "")
     if known:
@@ -895,18 +909,25 @@ def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
         copy = "pseudocolor=c0=val:c1=val:c2=val:i=0"
     unit = "pow(2,bdx-8)"
     lo, hi = (16 + 219 * f for f in FADE)
-    q = f"st(0,clip((y/pow(2,bdy-8)-{lo:.3f})/{hi - lo:.3f},0,1))"
-    weak = f"clip(({PALE[1]}-abs(x-ld(1))/{unit})/{PALE[1] - PALE[0]},0,1)"
     masks = [f"[{name}m{k}]" for k in range(len(amounts))]
     spread = f",split={len(masks)}{''.join(masks)}" if len(masks) > 1 else masks[0]
     out = f",format={pix if known else TABLE_FORMATS},split{a}{b};{b}{copy}{spread}"
     last, depth = a, "d=10:" if known and known[2] else ""
-    for k, (mask, (amount, enable)) in enumerate(zip(masks, amounts.items(), strict=True)):
+    for k, (mask, (amount, enable, params)) in enumerate(zip(masks, amounts, strict=True)):
+        luma, *chroma = ("x", "x", "x")
+        beside = "y/pow(2,bdy-8)"
+        if params:
+            curves = _curves(params)
+            luma, beside = _in_table(curves[0], "x", 235), _in_table(curves[0], "y", 235)
+            chroma = [_in_table(curve, "x", 240) for curve in curves[1:]]
         keep = []
-        for cool in COOL:
-            lost = f"{amount}*{q}*ld(0)*(3-2*ld(0))*if(gt({cool}*(x-ld(1)),0),1,{weak})"
-            keep.append(f"st(1,128*{unit});ld(1)+floor((x-ld(1))*(1-{lost})+0.5)")
-        out += f";{last}{mask}lut2={depth}c0=x:c1='{keep[0]}':c2='{keep[1]}'{enable}"
+        for cool, colour in zip(COOL, chroma, strict=True):
+            q = f"st(0,clip((ld(3)-{lo:.3f})/{hi - lo:.3f},0,1))"
+            weak = f"clip(({PALE[1]}-abs(ld(2)-ld(1))/{unit})/{PALE[1] - PALE[0]},0,1)"
+            lost = f"{amount}*{q}*ld(0)*(3-2*ld(0))*if(gt({cool}*(ld(2)-ld(1)),0),1,{weak})"
+            grey = f"st(1,128*{unit})"
+            keep.append(f"st(2,{colour});st(3,{beside});{grey};ld(1)+floor((ld(2)-ld(1))*(1-{lost})+0.5)")
+        out += f";{last}{mask}lut2={depth}c0='{luma}':c1='{keep[0]}':c2='{keep[1]}'{enable}"
         if k + 1 < len(masks):
             last = f"[{name}s{k}]"
             out += last
@@ -1011,24 +1032,34 @@ def _append(spans: list, frame: int, params: tuple) -> None:
         spans.append((frame, frame + 1, params))
 
 
-def filters(spans: list[tuple], at: int, frames: int, pix: str | None = None, name: str = "light") -> str:
+def filters(
+    spans: list[tuple], at: int, frames: int, pix: str | None = None, name: str = "light", eight_bit: bool = False
+) -> str:
     """Filter suffix for a local frame counter, including the leading comma. ``pix`` is the format the graph works in;
-    ``name`` keeps the labels of two corrections in one graph apart."""
+    ``name`` keeps the labels of two corrections in one graph apart. ``eight_bit``: the frames that arrive have no more,
+    so a few corrections take one table each instead of two."""
     enabled: dict[tuple, list[str]] = {}
     for a, b, params in spans:
         lo, hi = max(0, a - at), min(frames, b - at)
         if hi <= lo:
             continue
         if lo == 0 and hi == frames:
-            return "," + _lut(params) + _fade(pix, name, {_amount(params): ""})
+            enabled = {params: []}
+            break
         enabled.setdefault(params, []).append(f"between(n,{lo},{hi - 1})")
     if not enabled:
         return ""
-    tables = "".join(f",{_lut(params)}:enable='{any_of(ranges)}'" for params, ranges in enabled.items())
+
+    def when(ranges: list[str]) -> str:
+        return f":enable='{any_of(ranges)}'" if ranges else ""
+
+    if eight_bit and pix in ("yuv420p", "yuv422p", "yuv444p") and len(enabled) <= ONE_TABLE:
+        return _fade(pix, name, [(_amount(params), when(ranges), params) for params, ranges in enabled.items()])
     faded: dict[float, list[str]] = {}
     for params, ranges in enabled.items():
         faded.setdefault(_amount(params), []).extend(ranges)
-    return tables + _fade(pix, name, {k: f":enable='{any_of(r)}'" for k, r in faded.items()})
+    tables = "".join(f",{_lut(params)}{when(ranges)}" for params, ranges in enabled.items())
+    return tables + _fade(pix, name, [(amount, when(ranges), None) for amount, ranges in faded.items()])
 
 
 def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float = 1, pix: str | None = None) -> str:

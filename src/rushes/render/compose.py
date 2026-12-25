@@ -373,7 +373,10 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         mv = move_filter(S.moves, at, frames)
         return (
             ";".join(
-                [*head, f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt)}{',' + mv if mv else ''}[pre]"]
+                [
+                    *head,
+                    f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt, eight_bit=S.pix_fmt == 'yuv420p')}{',' + mv if mv else ''}[pre]",
+                ]
             )
             + ";"
             + fit_chain(S.fit, *(S.base_size or (W, H))).replace("[in]", "[pre]")

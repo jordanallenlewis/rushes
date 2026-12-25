@@ -436,3 +436,31 @@ def test_a_part_that_stays_very_dark_is_named_and_is_no_fade():
     rgb = cooler_window((150, 165, 185))
     rgb[:60] = rgb[:60] // 3
     assert any(s["src0"] == 0 and s["src1"] == 6.0 for s in planned(rgb)[0]["steps"])
+
+
+@pytest.mark.parametrize(
+    "params",
+    [(0.0, 0.96, 1, -2, 1.33, 1.05), (0.0, 1.03, 0, 3, 0.8, 0.87), (0.6, 0.95, 2, 0, 1.0, 1.05), (-0.5, 1.0, 0, 0, 1.0, 1.05), (0, 0.9, 0, 0, 1.4, 0.9)],
+)  # fmt: skip
+def test_one_table_gives_the_pixels_of_two(params):
+    """A render window may take either way, so a film of windows shows no seam."""
+    frame = np.random.default_rng(4).integers(0, 256, 256 * 256 * 3 // 2, np.uint8).tobytes()
+    got = []
+    for spans, eight_bit in (([(0, 1, params)], False), ([(0, 1, params)], True)):
+        vf = filters(spans, 0, 1, "yuv420p", eight_bit=eight_bit)[1:]
+        assert ("lutyuv" in vf) is not eight_bit
+        cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "256x256", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
+        got.append(subprocess.run(cmd, input=frame, capture_output=True, check=True).stdout)
+    assert got[0] == got[1]
+
+
+def test_a_few_corrections_and_a_ramp_of_many_agree_frame_by_frame():
+    looks = [(k, k + 1, (0.0, 1.0, 0, 0, round(1.1 + 0.05 * k, 3), 1.05)) for k in range(6)]
+    frame = np.random.default_rng(5).integers(0, 256, 64 * 64 * 3 // 2, np.uint8).tobytes()
+
+    def run(at, n):
+        vf = filters(looks, at, n, "yuv420p", eight_bit=True)[1:]
+        cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "64x64", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
+        return subprocess.run(cmd, input=frame * n, capture_output=True, check=True).stdout
+
+    assert run(0, 6) == run(0, 3) + run(3, 1) + run(4, 2)
