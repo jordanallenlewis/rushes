@@ -185,6 +185,13 @@ MEANS = [
     ("Since the turn of the century it has warmed.", 2023), ("Since forty years ago it has shrunk.", 2023),
     ("In 1950 the current level was unthinkable.", 1950), ("In 1896 it began, and today we know it.", 1896), ("What you see now is the map.", None),
     ("You're currently looking at a map.", None),
+    # what we are and have in the world, and what we do in the video
+    ("Today, we are at 1.5 degrees.", 2023), ("Today we have twice as much.", 2023), ("We are now at 1.5 degrees above normal.", 2023),
+    ("We now live in a warmer world.", 2023), ("But now it is hot.", 2023), ("And now the ice is gone.", 2023), ("Today we are seeing record heat.", 2023),
+    ("It is warmer in my town today.", 2023), ("My grandmother says it is warmer today.", 2023), ("Today we're losing the ice.", 2023),
+    ("Today we are looking at ice.", None), ("Today we have a map.", None), ("We are now going to look at ice.", None), ("We're now looking at ice.", None),
+    ("Now we are here.", None), ("And now the interesting part.", None), ("Today we're looking at ice.", None), ("We have now seen the map.", None),
+    ("In the late 1900s it rose.", 1999), ("In the mid-1900s it was cool.", 1959), ("In the early 1900s it was cool.", 1909),
 ]  # fmt: skip
 
 
@@ -396,6 +403,8 @@ def test_an_old_approval_keeps_the_transition_and_other_settings_of_the_profile(
     ins = {"map": {**MAP, "layout": "screen", "transition_s": 0.6, "min_s": 1.0}}
     (sp,), odd = spans_of({}, ins)  # an old approval: nothing was written down about the speaker
     assert not odd and (sp["layout"], sp["transition_s"], sp["kind"], sp["ease"]) == ("screen", 0.6, "data", "smooth")
+    long = {"map": {**ins["map"], "min_s": 3.0}}
+    assert [spans_of({}, x, hold=4.0)[0][0]["min_on_screen_s"] for x in (ins, long)] == [2.5, 3.0]
     assert spans_of({"layout": "screen+cam"}, ins)[0][0]["layout"] == "screen+cam", (
         "what was decided on the storyboard comes first"
     )
@@ -443,6 +452,7 @@ def test_the_ask_carries_the_word_and_what_was_decided():
         "from": 0.0,
         "hold": 1.0,
         "layout": "screen",
+        "insert": "near",
         "start": {"word": "the", "t": spec[2][1]},
     }
     p = part(1, *at[0], words=spec, seen={**pic, "otherwise": {"kind": "speaker"}})
@@ -450,6 +460,7 @@ def test_the_ask_carries_the_word_and_what_was_decided():
     rows = bind.pins_of(doc, bind.fit(doc, full(spec), ING), ING)["broll"]
     assert rows[1]["shows"][0]["word"] == "the"
     assert rows[1]["shows"][0]["layout"] == "screen"
+    assert rows[1]["shows"][0]["insert"] == "near", "of two inserts of one file the one it was chosen by"
 
 
 @needs_ffmpeg
@@ -568,7 +579,7 @@ def test_every_picture_of_the_storyboard_keeps_its_own_insert(tmp_path):
     ctx = _ctx_of(out, folder, tmp_path)
     three = [
         {**shows("screen-map.mp4", at=2.2, hold=1.2), "word": "warming"},
-        {**shows("screen-map.mp4", at=5.0, hold=1.2), "word": "w12"},
+        {**shows("screen-map.mp4", at=5.0, hold=1.2), "word": "and", "insert": "near"},  # it came in on another word
         shows("own.mp4", at=6.6, hold=1.2),
     ]
     pins.write(ctx.work, {"broll": [{"key": "only", "id": ""}, ask(*three, spans=((2.0, 8.0),))]})

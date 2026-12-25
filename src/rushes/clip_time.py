@@ -74,7 +74,7 @@ _BETWEEN = {"turn", "in", "the", "of", "it", "was", "were", "is", "with", "to", 
             "start", "middle"}  # fmt: skip
 _CLICKS = {"click", "press", "open", "take", "watch", "scroll", "drag", "pick", "choose", "type", "select", "this", "that", "here",
            "here's", "for", "back", "to", "on", "comes", "let", "let's"}  # fmt: skip
-_SHOWS = {"know", "go", "look", "turn", "move", "come", "get", "start", "begin", "talk", "show", "want", "will", "are", "can", "have", "learn",
+_SHOWS = {"know", "go", "look", "turn", "move", "come", "get", "start", "begin", "talk", "show", "want", "will", "can", "learn",
           "explore", "build", "make", "cover", "discuss", "dive", "visit", "find", "use", "need", "take", "compare", "ask", "follow",
           "continue", "finish", "end"}  # fmt: skip
 _OPENERS = {
@@ -96,13 +96,48 @@ _OPENERS = {
     "everyone",
     "because",
 }
+# what we are or have in the world, not in the video: "today we are seeing record heat"
+_LIVED = {
+    "seeing",
+    "living",
+    "losing",
+    "emitting",
+    "burning",
+    "warming",
+    "facing",
+    "using",
+    "heading",
+    "breaking",
+    "getting",
+    "approaching",
+}
+_OURS = {"town", "city", "country", "home", "state", "region", "village", "street", "garden", "mother", "father", "grandmother", "grandfather",
+         "parents", "grandparents", "family", "neighbours", "neighbors"}  # fmt: skip
+_TELLS = {"click", "press", "look", "go", "try", "start", "stop", "get", "join", "buy", "download", "let", "let's", "see", "take"}
+# what we are doing in the world, not in the video: "today we are seeing record heat"
+_LIVED = {
+    "seeing",
+    "living",
+    "losing",
+    "emitting",
+    "burning",
+    "warming",
+    "facing",
+    "using",
+    "heading",
+    "breaking",
+    "getting",
+    "approaching",
+}
+_OURS = {"town", "city", "country", "home", "state", "region", "village", "street", "garden", "mother", "father", "grandmother", "grandfather",
+         "parents", "grandparents", "family", "neighbours", "neighbors"}  # fmt: skip
 _ME = {"i", "i'm", "i'd", "i'll", "i've", "me", "my", "mine", "us"}
 _SAY = {"think", "believe", "guess", "say", "said", "mean", "know", "suppose", "fear", "hope", "find"}
 _VIDEO = ("upload", "subscri", "video", "episode", "channel", "tutorial", "vlog", "film", "footage", "welcome", "thank", "sponsor",
           "livestream", "click", "comment", "lesson")  # fmt: skip
 _WARMER = set(
     "more less fewer warmer hotter cooler colder higher lower larger bigger smaller thinner thicker drier wetter faster slower "
-    "stronger weaker worse better deeper older younger longer shorter gone almost nearly".split()
+    "stronger weaker worse better deeper older younger longer shorter gone almost nearly hot cold warm cool dry wet melting".split()
 )
 _TEENS: dict[str, int] = {
     w: n for n, w in enumerate("ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 10)
@@ -159,10 +194,22 @@ def _spelled(toks: list[str]) -> tuple[int, int, bool] | None:
     return (head + n[0], 1 + n[1], False) if n and n[0] >= 10 else None
 
 
+def _doing(verb: str, then: str) -> bool:
+    """Whether "we ``verb`` ``then``" is what is done in the video ("we are looking at", "we have a map"), not how the world is
+    ("we are at 1.5 degrees", "we have less ice")."""
+    if verb in ("are", "were", "we're", "you're"):
+        return (then.endswith("ing") and then not in _LIVED) or then in ("here", "back", "live", "in", "on", "ready", "done")
+    if verb in ("have", "we've", "you've"):
+        return then in ("a", "an", "the", "some", "something", "another", "to", "our", "one", "two", "three", "seen", "looked")
+    return verb in _SHOWS or (verb == "see" and then in ("how", "what", "why", "where", "that", "the"))
+
+
 def _to_us(who: str, does: str, then: str = "") -> bool:
     """ "now let us", "today I", "now you can see", "today we look at": about the video, not about a time."""
-    return who in ("let", "let's", "lets", "i", "i'm", "i'd", "i'll", "i've", "we're", "we'll", "you'll") or (
-        who in ("we", "you") and (does in _SHOWS or (does == "see" and then in ("how", "what", "why", "where", "that", "the")))
+    if who in ("we're", "you're", "we've", "you've"):
+        return _doing(who, does)
+    return who in ("let", "let's", "lets", "i", "i'm", "i'd", "i'll", "i've", "we'll", "you'll") or (
+        who in ("we", "you") and _doing(does, then)
     )
 
 
@@ -176,7 +223,10 @@ def _about_us(raw: list[str], toks: list[str], i: int) -> bool:
     while b + 1 < len(toks) and raw[b][-1:] not in tuple(",;:") and toks[b + 1] not in stops:
         b += 1
     here = toks[a : b + 1]
-    return any((t in _ME and not (k + 1 < len(here) and here[k + 1] in _SAY)) or t.startswith(_VIDEO) for k, t in enumerate(here))
+    return any(
+        (t in _ME and not (k + 1 < len(here) and here[k + 1] in (_OURS if t == "my" else _SAY))) or t.startswith(_VIDEO)
+        for k, t in enumerate(here)
+    )
 
 
 def _number_before(toks: list[str], end: int) -> int | None:
@@ -316,6 +366,9 @@ def _named(raw: list[str], toks: list[str]) -> list[tuple[int, int, int]]:
         if year is not None and 1000 <= year[0] <= 2199:
             if year[1]:  # "the 1800s" are a hundred years; "the 1900s" and "the 2000s" may be ten, which lie in both
                 last = year[0] + (99 if year[0] % 100 == 0 and year[0] < 1900 else 9)
+                part = re.match(r"\W*(mid|late)\b", raw[i].casefold()) or re.match("(mid|late)$", toks[i - 1] if i else "")
+                if year[0] == 1900 and part:  # "the late 1900s" are not the ten years from 1900 on
+                    last = 1999 if part[1] == "late" else 1959
                 before = "before" in (toks[i - 1] if i else "", toks[i - 2] if i > 1 else "")
                 out.append((i, year[0], year[0] if before else last))
             elif not _counts(raw, toks, i, n, year[0]):
@@ -543,42 +596,32 @@ def _now(raw: list[str], toks: list[str], i: int, dated: bool) -> bool:
     """Whether a "now" says when: "it is now warmer", "in 1950 it was cool, now it is hot". Not where it only leads on ("now
     you see how", "so now the map") or is about what is done ("you can now see", "click on it now")."""
     at = lambda k: toks[k] if 0 <= k < len(toks) else ""  # noqa: E731
-    before, a, b = at(i - 1), at(i + 1), at(i + 2)
-    if a in ("if", "look", "imagine", "we", "you", "called", "known", *_CLICKS) or _to_us(a, b):
+    who, before, a, b = at(i - 2), at(i - 1), at(i + 1), at(i + 2)
+    if a in ("if", "look", "imagine", "you", "called", "known", "see", "understand", *_CLICKS) or _to_us(a, b, at(i + 3)):
         return False
-    if (a == "and" and b in ("then", "again")) or (before, a) == ("from", "on") or before in ("for", "just"):
-        return False
-    if (at(i - 2), before) == ("you", "see"):
-        return False
-    if before in ("we", "you", "we'll", "we've", "we're", "you're", "let's") or (
-        at(i - 2) in ("we", "you") and before in ("are", "can", "will", "have", "could", "should", "must", "may")
+    if (
+        (a == "and" and b in ("then", "again"))
+        or (before, a) == ("from", "on")
+        or before in ("for", "just", "you", "we'll", "let's")
     ):
         return False
-    if at(0) in (
-        "click",
-        "press",
-        "look",
-        "go",
-        "try",
-        "start",
-        "stop",
-        "get",
-        "join",
-        "buy",
-        "download",
-        "let",
-        "let's",
-        "see",
-        "take",
+    if (
+        (who, before) == ("you", "see")
+        or (before == "we" and _doing(a, b))
+        or (before != "we" and before[:2] == "we" and _doing(before, a))
     ):
         return False
-    leads = (
-        i == 0 or raw[i - 1][-1:] in tuple(",;:") or all(t in _OPENERS for t in toks[:i]) or (dated and before in ("but", "and"))
-    )
-    if not leads:
+    if who in ("we", "you") and (before in ("can", "will", "could", "should", "must", "may") or _doing(before, a)):
+        return False
+    if at(0) in _TELLS:
+        return False
+    opens = i == 0 or raw[i - 1][-1:] in tuple(",;:") or all(t in _OPENERS for t in toks[:i])
+    if not opens and not (dated and before in ("but", "and")):
         return True
-    states = a in ("it", "it's", "they", "they're", "there", "there's", "that", "that's")
-    return states and (dated or any(t in _WARMER for t in toks[i + 2 : i + 6]))
+    if a == "the":  # "and now the ice is gone", not "and now the interesting part"
+        return any(t in _WARMER for t in toks[i + 3 : i + 8])
+    states = a in ("it", "it's", "they", "they're", "there", "there's", "that", "that's", "we", "we're")
+    return states and (dated or before == "but" or any(t in _WARMER for t in toks[i + 2 : i + 6]))
 
 
 # --------------------------------------------------------------------------------------------- the years of a clip
