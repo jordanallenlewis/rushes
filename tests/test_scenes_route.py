@@ -78,7 +78,8 @@ def test_a_leg_takes_as_long_as_it_is(routed):
             if long[a] > 1.5 * long[b]:
                 assert time[a] > time[b]
     for n, f in zip(t.names, [t.leaves, *at[1:]]):  # it comes with the word, and no place is left before its name was read
-        assert 0 < f - n.f <= (route.AFTER_S + 0.05) * t.fps, n.text
+        long_after = route.LAST_S if n is t.names[-1] and len(t.names) > 2 else route.AFTER_S
+        assert 0 < f - n.f <= (long_after + 0.05) * t.fps, n.text
     for n, away in zip(t.names[1:-1], at[2:]):
         assert away - n.f > route.READ_S * t.fps
 

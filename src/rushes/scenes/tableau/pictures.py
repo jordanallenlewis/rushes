@@ -379,7 +379,11 @@ def load(root: Path, wanted: Sequence[Need], pictures: Sequence[Picture], look: 
     inside = tuple(float(v) for v in rgb(look.inside))
     for n, p in zip(wanted, pictures, strict=True):
         try:
-            got = [vehicles.draw(n.icon, look)] if p.drawn else cut.cut_out(_read(root / p.file), VERSIONS if n.many else 1)
+            got = (
+                [(vehicles.flat if n.rolls else vehicles.draw)(n.icon, look)]
+                if p.drawn
+                else cut.cut_out(_read(root / p.file), VERSIONS if n.many else 1)
+            )
             if p.faces == "left":
                 got = [Cutout(c.rgba[:, ::-1].copy()) for c in got]
         except (BadPicture, OSError) as e:

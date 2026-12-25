@@ -91,9 +91,7 @@ def _trip(
             raise NoPictures("; ".join(wrong)[:300])
         if n.many:
             raise NoPictures("a crowd cannot go over a map yet")
-        top = vehicles.above(n.icon, look)
-        cuts[f"{n.id}:above"] = top or vehicles.card(cuts[n.id], look)
-        rider = (n.id, n.icon, art.aspect[n.id], top.rgba.shape[0] / top.rgba.shape[1] if top else 0.0)
+        rider = (n.id, n.icon, art.aspect[n.id])
         leaves = max(0.0, on[doc["steps"][k]["word"]] - route.LEAD_S * fps)
         th = next(t for t in stage.things if t.art == n.id)
         p, cam = th.pose(leaves + 0.6 * fps), stage.camera(leaves)
@@ -110,8 +108,11 @@ def _trip(
     else:
         raise NoPictures(why)
     if stage is not None and rider is not None and trip.rider and trip.side < 0:  # it looks where it will go
-        th, stands = next((t, t.pose) for t in stage.things if t.art == rider[0])
-        th.pose = lambda f: replace(p, sx=-p.sx) if (p := stands(f)) else None
+        if trip.solid is not None:
+            cuts[rider[0]] = vehicles.draw(rider[1], look, -1)
+        else:
+            th, stands = next((t, t.pose) for t in stage.things if t.art == rider[0])
+            th.pose = lambda f: replace(p, sx=-p.sx) if (p := stands(f)) else None
     trip.facts = [*(stage.facts if stage else []), *trip.facts]
     begins = film.Film(stage, cuts, look, size) if stage else None
     smallest = min([route.NAME, *(w.size for w in trip.said)])

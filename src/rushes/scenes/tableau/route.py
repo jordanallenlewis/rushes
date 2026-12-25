@@ -5,12 +5,13 @@ Lengths are those of a picture whose short side is 1080, places are degrees on t
 frames. The camera (`View`) looks down at a slant; near the start it is close to what travels, at the end it shows the
 whole way.
 
-- What travels lies down with the ground as the camera rises, and is then seen from above: its bow and its stern both stay
-  on the way, so it turns as the way does. What has no picture from above travels on a round card, which has no front.
+- What travels is a solid (`solid`) under the same camera as the ground, on the stage and on the map. Its bow and its stern
+  both stay on the way, so it turns as the way does. What Rushes has no solid of stands on the map as the picture it is.
 - It leaves from beside the first place and stops before the last one, so that both can be seen.
 - Ships go by sea (`relief.by_water`), what drives goes over land, everything else in a bow. What cannot go the way
   does not: then only the line does.
-- A longer leg takes longer, as far as the words leave room, and no place is left before its name could be read.
+- A longer leg takes longer, as far as the words leave room, and no place is left before its name could be read. It may
+  still be under way when what is said next begins.
 - A name comes on its word, is never blurred, and stays off the way, the traveller, the other names and the captions.
 
 Invariants:
@@ -38,7 +39,7 @@ import numpy as np
 from .. import sea
 from .. import shapes as S
 from ..build import evenly, travel
-from . import film, letters, relief, vehicles
+from . import film, letters, relief, solid, vehicles
 from .cut import Cutout
 from .direct import ALOFT, FOOT, GONE_S, HORIZON, Cam, Pose, Window, glide, number, out, rock, settle
 from .look import Look, rgb
@@ -49,6 +50,8 @@ PUSH = 0.16  # how much closer it comes after the last place
 LEAST = 11.0  # degrees across the picture at the end: the land is not known finely enough for less
 CLOSE = 0.40  # of the width at the end is seen at the start
 AFTER_S = 0.95  # it may come to a place so long after its name
+LAST_S = 1.55  # and to the last one
+SHUT = 0.6  # of the usual exposure: the map goes by fast, and its coasts have to be seen
 READ_S = 0.45  # and a place is left no sooner than so long after it
 CRANE_S, LEAD_S = 1.15, 0.50  # the camera rises so long, and so long before the first name
 NAME, NUMBER = 50.0, 190.0  # heights of a capital
@@ -132,26 +135,18 @@ class Name:
 
 @dataclass(frozen=True)
 class Ride:
-    """What travels, in the picture: its middle, its length and breadth, and the way its front points (radians from the
-    right, on the ground). ``lies``: 0 while it stands on the stage, 1 when it is seen from above."""
+    """What travels, in the picture: where it stands on the ground, its length, the way its front points (radians
+    clockwise from the right, on the ground) and how steeply it is seen."""
 
     x: float
     y: float
     long: float
-    beam: float
     head: float
-    lies: float
-    squash: float  # how flat its breadth is seen
-    lift: float = 0.0
+    pitch: float
+    box: tuple[float, float, float, float]
+    lies: float = 1.0  # 0 on the stage, 1 when the camera has risen
+    lift: float = 0.0  # how high it is over the ground
     lean: float = 0.0  # degrees, on the stage
-    side: int = 1  # where it looks on the stage
-
-    @property
-    def box(self) -> tuple[float, float, float, float]:
-        c, s = abs(math.cos(self.head)), abs(math.sin(self.head)) * self.squash
-        w = 0.5 * (self.long * c + self.beam * s) + 4
-        h = 0.5 * (self.long * s + self.beam * c * self.squash) + 4
-        return self.x - w, self.y - self.lift - h, self.x + w, self.y - self.lift * (self.lies < 0.5) + h
 
 
 @dataclass
@@ -186,12 +181,11 @@ class Trip:
     rider: str | None = None
     ship: bool = False
     aspect: float = 1.0  # its width by its height
-    slim: float = 0.25  # its breadth by its length
     aloft: bool = False
-    turns: bool = True  # it is seen from above; else it travels on a card
+    solid: solid.Model | None = None
     flash: float = 1e9  # when a light runs along the whole way
     start: tuple[float, float, float] = (960.0, FOOT, 0.0)  # what travels, on the stage: middle, foot and height
-    tall: tuple[float, float] = (0.0, 0.0)  # its height at the start and at the end of the way
+    long: tuple[float, float] = (0.0, 0.0)  # its length at the start and at the end of the way
     facts: list[dict] = field(default_factory=list)
     last: tuple[float, float, float] = (0.0, 0.0, 1.0)  # x, y and units a degree of the last view
     head: float = 0.0  # how far the map is turned in it
@@ -221,7 +215,8 @@ class Trip:
         """How much of the way is drawn: up to what travels, and when it has arrived, to the place itself."""
         if self.rider is None or self._goes is None:
             return float(self.far(f))
-        return float(self.mid(f)) + self.gaps[1] * glide((f - self.comes) / (0.3 * self.fps))
+        way = float(self.mid(f)) * glide((f - self.leaves + 2.0) / (0.4 * self.fps))  # none before it leaves
+        return way + self.gaps[1] * glide((f - self.comes) / (0.3 * self.fps))
 
     def at(self, s: Any) -> np.ndarray:
         u = np.linspace(0, 1, len(self.way))
@@ -272,47 +267,41 @@ class Trip:
     def side(self) -> int:
         """Where it looks on the stage: 1 to the right, -1 to the left."""
         first = self.at([0.0, 0.25 * (self.ports[1] if len(self.ports) > 1 else 1.0)])
-        return -1 if self.turns and first[1, 0] < first[0, 0] else 1
+        return -1 if first[1, 0] < first[0, 0] else 1
 
     def _long(self, u: float) -> float:
-        return math.exp(math.log(self.tall[0]) * (1 - u) + math.log(self.tall[1]) * u) * self.aspect
+        return math.exp(math.log(self.long[0]) * (1 - u) + math.log(self.long[1]) * u)
 
     def pose(self, f: float) -> Ride | None:
         """What travels, in the picture."""
         if self.rider is None:
             return None
         v, s = self.view(f), float(self.mid(f))
-        x, y, near = v(self.at([s]))[0]
+        x, y, near = (float(q) for q in v(self.at([s]))[0])
         long = self._long(self._share(f)) * (0.6 + 0.4 * near)
         a, b = self.rises
-        flat, lies, turned = math.sin(self.steep), 1.0, 1.0
-        if b > a and f < b:
-            w = out((f - a) / (0.8 * (b - a)))
-            long = self.start[2] * self.aspect * (1 - w) + long * w
-            lies = math.sin(math.pi / 2 * glide((f - a) / (0.72 * (b - a))))
-            turned = glide((f - a - 0.58 * (b - a)) / (0.42 * (b - a)))
-        head, beam = 0.0, long
-        if self.turns:  # its bow and its stern are both on the way
+        rise = b > a and f < b
+        lies = glide((f - a) / (b - a)) if rise else 1.0
+        head, box = 0.0, np.array([-0.5, -1 / self.aspect, 0.5, 0.0])
+        if self.solid is not None:  # its bow and its stern are both on the way
             half = 0.5 * long / (v.per * near) / self.length
             p = v(self.at(np.clip([s - half, s + half], 0, 1)))
             head = math.atan2((p[1, 1] - p[0, 1]) / math.sin(v.pitch), p[1, 0] - p[0, 0])
             begin = 0.0 if self.side > 0 else math.pi
-            head = begin + ((head - begin + math.pi) % (2 * math.pi) - math.pi) * turned
-            beam = self.slim * long
-        lean = up = 0.0
-        if self.ship or self.aloft:
-            lean, up = rock(f, self.fps)
-        tall = long / self.aspect * (1 - lies) + beam * flat * lies  # it turns over, from its side to its top
-        low = 6.0 - 0.5 * tall
-        if self.ship:
-            low += 10.0
-        lift = 0.0
-        if self.aloft:
-            lift = ALOFT * (1 - lies) + (0.10 * long + 8) * lies
-        return Ride(
-            float(x), float(y) + low * (1 - lies), long, beam, head, lies, tall / beam,
-            lift + up * (1 - lies), lean * (1 - lies), self.side,
-        )  # fmt: skip
+            if rise:
+                turned = glide((f - a - 0.15 * (b - a)) / (0.85 * (b - a)))
+                head = begin + ((head - begin + math.pi) % (2 * math.pi) - math.pi) * turned
+            box = self.solid.spread(head, v.pitch)
+        if rise:  # from where and how large it is on the stage
+            first = self.solid.spread(begin, v.pitch) if self.solid is not None else box
+            w = out((f - a) / (0.8 * (b - a)))
+            long = self.start[2] / float(first[3] - first[1]) * (1 - w) + long * w
+            x -= float(first[0] + first[2]) / 2 * long * (1 - lies)
+            y += (6.0 + 10.0 * self.ship - float(first[3]) * long) * (1 - lies)
+        lean, up = rock(f, self.fps) if self.ship or self.aloft else (0.0, 0.0)
+        lift = (ALOFT * (1 - lies) + (0.10 * long + 8) * lies if self.aloft else 0.0) + up * (1 - lies)
+        l, t, r, d = (float(q) for q in box * long)
+        return Ride(x, y, long, head, v.pitch, (x + l - 3, y - lift + t - 3, x + r + 3, y + d + 5), lies, lift, lean * (1 - lies))
 
     @property
     def length(self) -> float:
@@ -324,7 +313,7 @@ class Planner:
     """The trip for the steps of a scene from its map on."""
 
     def __init__(self, steps: Sequence[dict], on: Sequence[int], frames: int, fps: float, size: tuple[float, float], look: Look,
-                 rider: tuple[str, str, float, float] | None, start: tuple[float, float, float] | None, floor: float, wider: float = 1.0):  # fmt: skip
+                 rider: tuple[str, str, float] | None, start: tuple[float, float, float] | None, floor: float, wider: float = 1.0):  # fmt: skip
         """``rider``: what travels, its pictogram, its width by its height, and its breadth by its length as it
         is seen from above (0: there is no such picture). ``start``: where it stands on the stage."""
         self.w, self.h, self.look, self.fps, self.frames, self.floor = *size, look, fps, frames, floor
@@ -365,10 +354,10 @@ class Planner:
         self.trip = t = Trip(frames, fps, self.w, self.h, middle, evenly(way, POINTS) if legs else way, [], [], ports, [], rises)
         if rider is not None and goes:
             t.rider, t.ship, t.aspect = rider[0], icon in sea.SHIPS, rider[2]
-            t.aloft, t.turns = vehicles.flies(icon), rider[3] > 0
-            t.slim = rider[3]
-            long = 0.21 * self.w if t.turns else 0.6 * min(0.27 * self.h * min(1.0, rider[2]), 0.21 * self.w)
-            t.tall = tuple(long / rider[2] * v for v in ((1.00, 0.62) if self.h > self.w else (0.70, 0.34)))  # type: ignore[assignment]
+            t.aloft = vehicles.flies(icon)
+            t.solid = solid.Model(icon, look) if solid.known(icon) else None
+            long = 0.21 * self.w if t.solid else 0.6 * min(0.27 * self.h * min(1.0, rider[2]), 0.21 * self.w)
+            t.long = (0.85 * long, 0.55 * long) if self.h > self.w else (0.56 * long, 0.31 * long)
         if start is not None:
             t.start = start
         for s, p, f in zip(places, spots, words):
@@ -378,8 +367,7 @@ class Planner:
                 t.lands.append((s["place"]["land"], f))
         t.facts = [{"f": float(on[s["word"]]), "word": s["word"], "do": s["do"], "of": s["of"]} for s in steps]
         if legs:
-            after = [float(on[s["word"]]) for s in steps if float(on[s["word"]]) > words[-1] + 1]
-            self._go(words, min([*after, frames - 0.9 * fps]))
+            self._go(words)
         self._last()
         if legs and t.rider is not None:
             self._ends()
@@ -388,17 +376,23 @@ class Planner:
         self._close()
         self._names()
         t.flash = min((float(on[s["word"]]) for s in steps if s["do"] == "number"), default=1e9)
+        t.flash = max(t.flash, t.comes + 0.2 * fps)  # when it has arrived
         for s in steps:
             if s["do"] in ("number", "label"):
                 self._say(s, float(on[s["word"]]))
 
-    def _go(self, words: list[float], until: float) -> None:
-        """When it is where: at each place on its word, and it only slows down there. To the last one it has a little
-        longer, before what is said next (``until``): by then the whole way is seen and the camera is calm."""
+    def _go(self, words: list[float]) -> None:
+        """When it is where: at each place on its word, and it only slows down there. To the last of several it has
+        longer, also while the next thing is said: by then the whole way is seen and the camera is calm."""
         from scipy.interpolate import PchipInterpolator  # noqa: PLC0415
 
         t, fps = self.trip, self.fps
-        ports, last = t.ports, max(words[-1] + 0.12 * fps, min(words[-1] + AFTER_S * fps, until - 0.15 * fps))
+        ports, last = (
+            t.ports,
+            max(
+                words[-1] + 0.12 * fps, min(words[-1] + (LAST_S if len(t.ports) > 2 else AFTER_S) * fps, self.frames - 1.1 * fps)
+            ),
+        )
         t.leaves = max(words[0] + 0.10 * fps, min(words[0] + READ_S * fps, words[1] - 0.6 * fps))
         if words[1] - t.leaves < 0.35 * fps:
             t.leaves = words[1] - 0.35 * fps
@@ -407,6 +401,10 @@ class Planner:
             even = xs[-1] + (last - xs[-1]) * (ports[k] - ports[k - 1]) / max(1e-9, 1 - ports[k - 1])
             soon = words[k] + 0.12 * fps
             late = last if k == len(ports) - 1 else min(words[k] + AFTER_S * fps, max(soon, words[k + 1] - READ_S * fps))
+            if len(xs) > 1:  # it does not dawdle on a short leg after a long one
+                late = min(
+                    late, xs[-1] + 1.1 * (xs[-1] - xs[-2]) * (ports[k] - ports[k - 1]) / max(1e-9, ports[k - 1] - ports[k - 2])
+                )
             xs.append(max(xs[-1] + 2.0, soon, min(even, late)))
         t.comes, t.wide_at = xs[-1], min(xs[-1], words[-1] + 0.12 * fps) + 0.35 * fps
         t._goes = PchipInterpolator([xs[0] - 20 * fps, *xs, xs[-1] + 20 * fps], [0.0, *map(float, ports), 1.0])
@@ -425,15 +423,15 @@ class Planner:
 
         t, fps = self.trip, self.fps
         xs, us = [min(t.leaves, t.names[0].f + 0.25 * fps)], [0.0]
-        for n in t.names[1:]:
+        for k, n in enumerate(t.names[1:], 1):
             f = n.f + 0.06 * fps
             if not xs[-1] + 2 < f < t.wide_at - 2:
                 continue
             usual = t._share(f)
             for u in np.linspace(usual, 1, 40):
                 t._opens = lambda _, u=u: u
-                x, y = t.view(f)(n.at)[0, :2]
-                if 0.10 * self.w < x < 0.90 * self.w and 0.12 * self.h < y < self.floor - 0.10 * self.h:
+                x, y = t.view(f)(np.array([q.at for q in t.names[: k + 1]]))[:, :2].T  # with those before it
+                if 0.08 * self.w < x.min() and x.max() < 0.92 * self.w and 0.10 * self.h < y.min() and y.max() < self.floor - 40:
                     break
             t._opens = None
             xs.append(f), us.append(max(us[-1], float(u)))
@@ -669,8 +667,6 @@ class Film(film.Film):
             self.art = {trip.rider: c}
             self.levels, self.soft = {trip.rider: film._levels(c.rgba)}, {trip.rider: film._soft(c.rgba[..., 3])}
             self.feet = {trip.rider: film._foot(c.rgba[..., 3], self.soft[trip.rider].shape)}
-            top = art[f"{trip.rider}:above"].rgba
-            self.above, self.under = film._levels(top), film._soft(top[..., 3])
         self._finish()
         self.sheets = self._sheets()
         self.strips_ = [letters.strip(n.text, n.size, look, self.k, n.half, 5 + i) for i, n in enumerate(trip.names)]
@@ -866,11 +862,15 @@ class Film(film.Film):
                 self._flat(
                     img, self.pin[0], self.pin[1], x, y, settle(u, 1.5) * min(1.1, 0.5 + 0.5 * z), 0.0, min(1.0, u * 3), 3.0, 0.86
                 )
-        if (p := trip.pose(t)) is not None and trip.rider is not None:
-            self._ride(img, p)
-            if self.stage is not None and self.stage.waves and (left := 1 - self._new(t)) > 0:
-                self._before(img, v, t, left)
         return img
+
+    def _travels(self, img: np.ndarray, t: float) -> None:
+        """What travels, sharp as the words are: the eye goes with it."""
+        if (p := self.trip.pose(t)) is None:
+            return
+        self._ride(img, p)
+        if self.stage is not None and self.stage.waves and (left := 1 - self._new(t)) > 0:
+            self._before(img, self.trip.view(t), t, left)
 
     def _words(self, img: np.ndarray, t: float) -> None:
         """What is read: painted once and sharp, however fast the map goes by."""
@@ -891,41 +891,41 @@ class Film(film.Film):
         self._speak(img, t)
 
     def _ride(self, img: np.ndarray, p: Ride) -> None:
-        """What travels: from above, flat on the ground, and as long as the camera is low, the side of it that stands on it."""
-        assert self.trip.rider is not None
-        c, s = math.cos(p.head), math.sin(p.head)
-        ground = np.array([[c, -s], [s * p.squash, c * p.squash]])
-        stands = 1 - glide((p.lies - 0.30) / 0.45)
-        if stands < 1:
-            h, w = self.under.shape
-            for more, dark, off in ((1.05, 0.55, 0.05), (1.0, 0.8, 0.02)):  # its shadow, away from it when it flies
-                m = np.zeros((2, 3))
-                m[:, :2] = ground * (p.long * self.k * more / (w - 2 * film.EDGE))
-                to = np.array([p.x + (off * p.beam + 0.4 * p.lift), p.y + (off * p.beam + 0.3 * p.lift) + 2])
-                m[:, 2] = to * self.k - m[:, :2] @ (w / 2, h / 2)
-                self._darken([img], self.under, m, self.look.depth * dark * (1 - stands))
-            self._level(img, self.above, ground, p.long, p.x, p.y - p.lift)
-        if stands > 0:
-            a, tall = math.radians(p.lean), p.beam * p.squash
-            side = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]) @ np.diag(
-                [float(p.side), tall * self.trip.aspect / p.long]
-            )
-            if not self.trip.ship and not self.trip.aloft and self.stage is not None:
-                foot = p.y + 0.5 * tall
-                pose = Pose(p.x, foot, tall, 0.0, sx=float(p.side), ground=foot, lift=0.0)
-                self._shadow([img], self.trip.rider, "stand", pose, FLAT, stands * (1 - p.lies))
-            self._level(img, self.levels[self.trip.rider], side, p.long, p.x, p.y - p.lift, stands)
+        """What travels, and the shadow under it."""
+        trip, k = self.trip, self.k
+        assert trip.rider is not None
+        if trip.solid is None:
+            self._stands(img, p)
+            return
+        a = math.radians(p.lean)
+        ring = trip.solid.ground(p.head, p.pitch) * p.long + (p.x + 0.5 * p.lift, p.y + 0.4 * p.lift)
+        x0, y0 = (int(v) for v in np.floor(ring.min(0) * k - 30 * k))
+        x1, y1 = (int(v) for v in np.ceil(ring.max(0) * k + 30 * k))
+        if x1 - x0 < 6 * self.w and y1 - y0 < 6 * self.h:
+            m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+            cv2.fillPoly(m, [np.int32((ring * k - (x0, y0)) * 16)], 255, cv2.LINE_AA, 4)
+            m = cv2.GaussianBlur(m, (0, 0), (2.5 + 0.12 * p.lift) * k)
+            fade = p.lies if trip.ship or trip.aloft else 1.0
+            self._darken([img], m, np.array([[1.0, 0, x0], [0, 1.0, y0]]), self.look.depth * (0.7 if trip.aloft else 1.25) * fade)
+        rgba, at = trip.solid.paint(p.long * k, p.head, p.pitch, k)
+        q = np.array([[math.cos(a), -math.sin(a), 0.0], [math.sin(a), math.cos(a), 0.0]])
+        q[:, 2] = np.array([p.x, p.y - p.lift]) * k - q[:, :2] @ at
+        self._put(img, rgba, q)
 
-    def _level(self, img: np.ndarray, levels: list, m: np.ndarray, long: float, x: float, y: float, alpha: float = 1.0) -> None:
-        """One of the sizes of a picture that is ``long`` in the picture, its middle at ``x``, ``y``."""
-        n = 0
-        while n + 1 < len(levels) and levels[n + 1].shape[1] >= long * self.k:
+    def _stands(self, img: np.ndarray, p: Ride) -> None:
+        """A picture on the map, upright on its foot as on the stage."""
+        trip, tall = self.trip, p.long / self.trip.aspect
+        assert trip.rider is not None
+        pose = Pose(p.x, p.y, tall, 0.0, sx=float(trip.side), ground=p.y, lift=p.lift)
+        self._shadow([img], trip.rider, "stand", pose, FLAT, 1.0)
+        levels, n = self.levels[trip.rider], 0
+        while n + 1 < len(levels) and levels[n + 1].shape[1] >= p.long * self.k:
             n += 1
         h, w = levels[n].shape[:2]
-        q = np.zeros((2, 3))
-        q[:, :2] = m * (long * self.k / w)
-        q[:, 2] = np.array([x, y]) * self.k - q[:, :2] @ (w / 2, h / 2)
-        self._put(img, levels[n], q, alpha)
+        s = p.long * self.k / w
+        q = np.array([[s * trip.side, 0.0, 0.0], [0.0, s, 0.0]])
+        q[:, 2] = np.array([p.x, p.y - p.lift]) * self.k - q[:, :2] @ (w / 2, h)
+        self._put(img, levels[n], q)
 
     def _speak(self, img: np.ndarray, t: float) -> None:
         for w, parts in zip(self.trip.said, self.said):
@@ -934,7 +934,7 @@ class Film(film.Film):
                 continue
             big = w.role == "number"
             for n, part in enumerate(parts):
-                u = (t - w.f + 0.5 - n * (0.8 if big else 1.6)) / (0.20 * self.trip.fps)
+                u = (t - w.f + 0.5 - n * (0.25 if big else 1.6)) / (0.20 * self.trip.fps)
                 if u <= 0:
                     continue
                 h, wide = part.rgba.shape[:2]
@@ -998,6 +998,7 @@ class Film(film.Film):
     def paint(self, f: float, open_: float = film.OPEN) -> np.ndarray:
         if self.stage is not None and f + open_ <= self.trip.rises[0]:
             return self.stage.paint(f, open_)
+        open_ *= SHUT
         n = self._many(f, open_)
         if n == 1:
             img = self._moment(f + open_ / 2)
@@ -1006,6 +1007,7 @@ class Film(film.Film):
             for i in range(n):
                 cv2.add(total, self._moment(f + open_ * (i + 0.5) / n), total, dtype=cv2.CV_16U)
             img = cv2.convertScaleAbs(total, alpha=1 / n)
+        self._travels(img, f + open_ / 2)
         self._words(img, f + open_ / 2)
         cv2.multiply(img, self.dim, img, 1 / 255)
         return img
@@ -1020,7 +1022,4 @@ class Film(film.Film):
         far = float(np.hypot(*(b(a.back(grid[:, 0], grid[:, 1]))[:, :2] - grid).T).max())
         if a.horizon > 0:
             far = max(far, abs(b.horizon - a.horizon))
-        p, q = self.trip.pose(f), self.trip.pose(f + open_)
-        if p and q:
-            far = max(far, math.hypot(q.x - p.x, q.y - p.y) + 0.5 * p.long * abs(q.head - p.head))
         return int(min(MOMENTS, max(1, math.ceil(far * self.k / (2.0 + 1.4 * self.k)))))

@@ -114,13 +114,32 @@ def sheet(look: Look, box: Box, middle: float, per: float, thick: float, borders
         a, b = y0 - over, min(h, y0 + ROWS) + over
         part = (box[0], box[1] + a / per, box[2], box[1] + b / per)
         near, cold = ([q - (0, a) for q, lo, hi in row if hi >= part[1] and lo <= part[3]] for row in (rings, ice))
-        got = (_pen if look.pen else _paper)(look, near, cold, _height(part, middle, w, b - a), t, 71 + y0, borders)
+        net = _net(part, middle, per, w, b - a, t)
+        got = (_pen if look.pen else _paper)(look, near, cold, _height(part, middle, w, b - a), t, 71 + y0, borders, net)
         out[y0 : y0 + ROWS] = got[over : over + min(ROWS, h - y0)]
 
     _round()  # once, not in every thread
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(make, range(0, h, ROWS)))
     return out
+
+
+def _net(box: Box, middle: float, per: float, w: int, h: int, t: float) -> np.ndarray:
+    """The lines of a chart, every 15 degrees: the open sea is not an empty sheet."""
+    m = np.zeros((h, w), np.uint8)
+    wide = max(1, round(0.13 * t))
+    for lon in range(15 * math.ceil((box[0] + middle) / 15), math.ceil(box[2] + middle), 15):
+        x = round((lon - middle - box[0]) * per * 16)
+        cv2.line(m, (x, 0), (x, h * 16), 255, wide, cv2.LINE_AA, 4)
+    for lat in range(-75, 76, 15):
+        y = (S.flat_map(0.0, lat)[1] - box[1]) * per
+        if -wide < y < h + wide:
+            cv2.line(m, (0, round(y * 16)), (w * 16, round(y * 16)), 255, wide, cv2.LINE_AA, 4)
+    return m.astype(np.float32) / 255
+
+
+def _large(rings: list[np.ndarray], than: float) -> list[np.ndarray]:
+    return [q for q in rings if np.ptp(q, axis=0).max() > than]
 
 
 def _filled(rings: list[np.ndarray], w: int, h: int) -> np.ndarray:
@@ -143,19 +162,28 @@ def _shore(land: np.ndarray) -> np.ndarray:
 
 
 def _paper(
-    look: Look, rings: list[np.ndarray], ice: list[np.ndarray], high: np.ndarray, t: float, seed: int, borders: bool
+    look: Look,
+    rings: list[np.ndarray],
+    ice: list[np.ndarray],
+    high: np.ndarray,
+    t: float,
+    seed: int,
+    borders: bool,
+    net: np.ndarray,
 ) -> np.ndarray:
     h, w = high.shape
     rng = np.random.default_rng(seed)
     grain = fibres(h, w, rng, max(0.6, 0.32 * t))
     grain += 0.6 * cv2.resize(fibres(h // 4 + 1, w // 4 + 1, rng, max(0.6, 0.3 * t)), (w, h), interpolation=cv2.INTER_LINEAR)
     land = _filled(rings, w, h)
-    far = _shore(land)
-    far = cv2.GaussianBlur(far, (0, 0), 1.6 * t)
     img = (rgb(look.sea[0])[None, None] * (1 + 0.030 * grain[..., None])).astype(np.float32)
     lift = 0.7
-    for n, colour in ((22.0, look.sea[1]), (9.0, look.sea[2])):
+    for n, colour, least in ((22.0, look.sea[1], 26.0), (9.0, look.sea[2], 7.0)):  # a small island lies in deep water
+        far = _shore(_filled(_large(rings, least * t), w, h))
+        far = cv2.GaussianBlur(np.minimum(far, 1e4), (0, 0), 1.6 * t)
         img = _lay(img, np.clip((n * t - far) + 0.5, 0, 1), colour, grain, t, lift, look)
+    line = (0.20 * net)[..., None]
+    img = (img * (1 - line) + rgb(look.sea[2]) * line).astype(np.float32)
     img = _lay(img, land, look.land[0], grain, t, 1.25, look)
     if ice:
         cold = np.minimum(_filled(ice, w, h), land)
@@ -190,12 +218,19 @@ def _lay(img: np.ndarray, m: np.ndarray, colour: str, grain: np.ndarray, t: floa
 
 
 def _pen(
-    look: Look, rings: list[np.ndarray], ice: list[np.ndarray], high: np.ndarray, t: float, seed: int, borders: bool
+    look: Look,
+    rings: list[np.ndarray],
+    ice: list[np.ndarray],
+    high: np.ndarray,
+    t: float,
+    seed: int,
+    borders: bool,
+    net: np.ndarray,
 ) -> np.ndarray:
     h, w = high.shape
     grain = fibres(h, w, np.random.default_rng(seed), max(0.6, 0.32 * t))
     land = _filled(rings, w, h)
-    far = _shore(land) / t
+    far = np.minimum(_shore(_filled(_large(rings, 12.0 * t), w, h)), _shore(land) + 9.0 * t) / t  # and draws few lines
     wash = np.clip(1 - far / 26, 0, 1)[..., None]  # the water is darkest along the coast
     img = (rgb(look.sea[0]) * (1 - wash) + rgb(look.sea[2]) * wash) * (1 + 0.025 * grain[..., None])
     lines = np.zeros((h, w), np.float32)
@@ -203,7 +238,7 @@ def _pen(
     for n in range(7):  # lines along the coast, further and further apart, as on an engraved map
         lines = np.maximum(lines, np.clip(1 - np.abs(far - at) * t / max(0.7, 0.16 * t), 0, 1) * (0.62 - 0.075 * n))
         at += 1.6 + 0.62 * n
-    ink = lines * (1 - land)
+    ink = np.maximum(lines, 0.16 * net) * (1 - land)
     steep = cv2.GaussianBlur(high, (0, 0), 0.9 * t)
     level = np.clip(np.sqrt(np.maximum(steep, 0) / 5200), 0, 1)[..., None]
     ground = rgb(look.land[0]) * (1 - level) + rgb(look.land[3]) * level
