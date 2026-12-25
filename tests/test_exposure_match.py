@@ -214,7 +214,9 @@ def test_an_interview_whose_light_changes_matches_across_the_cut(tmp_path, ctx_f
     assert steps["off"] > 25 and steps["match"] < 5
     assert gates == {"off": False, "match": True}
     stretches = doc["exposure"]["roles"]["main"]["stretches"]
-    assert stretches[0]["start"][0] > 0 and max(abs(s["start"][0]) for s in stretches) <= 0.9  # recorded and bounded
+    # Subject and room are darker by the same share, so one gain lifts both; the cooler tint goes too.
+    assert 1.4 < stretches[0]["start"][4] <= 2**0.9 and stretches[0]["start"][2] < 0
+    assert max(abs(s["start"][0]) for s in stretches) <= 0.9  # recorded and bounded
     assert all(s["before"]["subject"] and s["after"]["subject"] for s in stretches)
     assert GATE_HELP["subject_step"].profile_key == "picture.exposure"
 
@@ -513,6 +515,22 @@ def test_an_evenly_dimmed_part_comes_all_the_way_back(tmp_path):
     path = video(tmp_path, rgb)
     out = pixels(path, f"[0:v]{filters(timeline(p, 'main', pieces, FPS), 0, len(rgb)).lstrip(',')}[v]").astype(int)
     assert abs(out[20] - out[120]).max() <= 4  # light and colour
+
+
+def test_a_person_who_moves_does_not_keep_the_faded_part_dark():
+    """Measured on a real interview: the fade is even, but the darkest share of the picture (hair, trousers) sits a few
+    codes off, because it follows how the person sits."""
+    from rushes.exposure_match import _undim
+
+    faded = [77.5, 132.0, 0.2, -0.2, 0.0, 77.0, 79.2, 0.6, 55.5, 77.8, 99.3, 122.5, 145.7, 169.7, 169.7, 171.4]
+    rest = [113.1, 194.3, -3.9, 3.0, 0.0, 112.2, 115.9, 0.1, 71.8, 109.6, 148.3, 180.9, 217.0, 235.0, 235.0, 235.0]
+    params = _undim(np.array(faded), np.array(rest), 1.0, 0.9)
+    assert params and params[4] == pytest.approx(1.7, abs=0.01)
+    assert params[2:4] == (0, 0), "the window is blown out in the rest, so the two tints cannot be compared"
+    no_white = [*rest[:13], 225.0, 228.0, 230.0]
+    assert _undim(np.array(faded), np.array(no_white), 1.0, 0.9) is None, "a window that did not follow the fade"
+    other_light = [*rest[:9], 95.0, *rest[10:]]
+    assert _undim(np.array(faded), np.array(other_light), 1.0, 0.9) is None
 
 
 def test_a_lamp_that_did_not_dim_is_not_blown_out():
