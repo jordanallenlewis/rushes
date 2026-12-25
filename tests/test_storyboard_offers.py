@@ -13,6 +13,7 @@ from rushes import edit_log
 from rushes.contract import RushesError
 from rushes.profiles import load
 from rushes.serve.storyboard import Boards
+from rushes.serve.storyboard import edit as serve_edit
 from rushes.serve.storyboard import view as page
 from rushes.storyboard import approve, offers, steer
 from rushes.storyboard.propose import phrases_in
@@ -132,6 +133,117 @@ def test_what_was_taken_off_by_hand_is_not_offered(it):
     assert it.page()["offers"] == []
     it.do({"do": "no_picture", "part": 1})
     assert it.page()["offers"] == []
+
+
+def old_board(it, **made):
+    """A storyboard with the boat on part 1, made with other settings or from before they were kept."""
+    path = it.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    doc["made"] = {k: v for k, v in (doc["made"] | made).items() if v is not None}
+    pic = {"kind": "clip", "file": "boat.mp4", "from": 0.0, "hold": 2.0, "start": {"word": "The boat", "t": 2.0}}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+
+
+def by_hand(it, **what):
+    """A row of the log as an earlier version of Rushes wrote it."""
+    edit_log.append(it.take, {"schema": edit_log.SCHEMA, "op": "old", "by": "person", "at": "2026-01-01T00:00:00Z", **what})
+
+
+def left_out(it):
+    """What the report of a run names (``offers.of_run``)."""
+    got = approve.current(it.take, it.run, "talking-head")
+    return [r["file"] for r in offers.of_run(SimpleNamespace(take=it.take, profile=it.prof), it.run, got)]
+
+
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_an_offer_that_was_taken_and_removed_does_not_come_back(it, by):
+    it.style(boat=BOAT)
+    (offer,) = it.page()["offers"]
+    if by == "command":
+        it.do({"do": "take_offer", "offer": offer["id"]})
+        it.do({"do": "no_picture", "part": 1, "which": 1})
+    else:
+        send = lambda op, rows: serve_edit(Boards(), it.take, it.run, "talking-head", {  # noqa: E731
+            "operations": [{"op": op, "say": "x", "set": rows}]}, [])  # fmt: skip
+        send("a", offer["set"])
+        got = send("b", [{"entry": f"beats/{A}/seen", "to": {"seen": {"kind": "filmed"}}}])
+        assert any(c["entry"].startswith("offers/") for c in got["operations"][-1]["set"]), "the page is told"
+    assert it.page()["offers"] == [] and left_out(it) == []
+    it.style(boat={**BOAT, "max_s": 3.0})
+    assert it.page()["offers"] == [], "also when the style changes how long it shows"
+    it.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": "The boat", "seconds": 1.0})
+    assert [p["file"] for p in it.pictures(A)] == ["boat.mp4"], "it can still be put back by hand"
+
+
+def test_undoing_the_removal_brings_all_back(it):
+    it.style(boat=BOAT)
+    (offer,) = it.page()["offers"]
+    it.do({"do": "take_offer", "offer": offer["id"]})
+    it.do({"do": "no_picture", "part": 1})
+    by_hand(it, undo=edit_log.load(it.take)["operations"][-1]["op"])
+    assert [p["file"] for p in it.pictures(A)] == ["boat.mp4"]
+    assert not [k for k in edit_log.snapshot(it.take) if k.startswith("offers/")]
+
+
+@pytest.mark.parametrize("made", [{"style": None}, {"style": {"broll.inserts": {"boat": {**BOAT, "max_s": 6.0}}}}, {}])
+def test_a_proposed_picture_that_was_removed_is_not_missing(it, made):
+    """An old storyboard does not say what its style was; another was made before the style changed."""
+    old_board(it, **made)
+    it.style(boat=BOAT)
+    it.do({"do": "no_picture", "part": 1})
+    assert it.page()["offers"] == [] and left_out(it) == []
+
+
+def test_a_part_that_was_emptied_before_this_was_remembered_stays_empty(it):
+    old_board(it, style=None)
+    it.style(boat=BOAT)
+    by_hand(it, set=[{"entry": f"beats/{A}/seen", "to": {"seen": {"kind": "filmed"}}}])
+    assert it.page()["offers"] == [] and left_out(it) == []
+
+
+def test_a_new_file_that_was_removed_or_replaced_is_not_offered_again(it):
+    for n, change in enumerate(({"do": "no_picture", "part": 1}, {"do": "picture", "part": 1, "which": 1, "file": "wall.mp4"})):
+        (it.folder / f"gulls{n}.mp4").write_bytes(b"z")
+        (o,) = [o for o in it.page()["offers"] if o["file"] == f"gulls{n}.mp4"]
+        it.do({"do": "take_offer", "offer": o["id"], "part": 1})
+        it.do(change)
+        assert f"gulls{n}.mp4" not in {o["file"] for o in it.page()["offers"]}
+
+
+def test_a_picture_that_goes_to_another_part_was_not_removed(it):
+    it.do({"do": "picture", "part": 1, "file": "boat.mp4"})
+    it.do({"do": "no_picture", "part": 1}, {"do": "picture", "part": 4, "file": "boat.mp4"})
+    assert not [k for k in edit_log.snapshot(it.take) if k.startswith("offers/")]
+
+
+def test_an_offer_keeps_the_least_time_of_the_style(it):
+    """ "eleven" is said shortly before the part ends: with ``min_s`` the clip comes in on an earlier word."""
+    late = {"file": "boat.mp4", "phrases": ["eleven"], "max_s": 2.0}
+    it.style(boat=late)
+    (short,) = it.page()["offers"]
+    assert short["seconds"] < 1.5
+    it.style(boat={**late, "min_s": 2.0})
+    (o,) = it.page()["offers"]
+    assert o["seconds"] >= 2.0 and o["word"] == "eleven" and o["set"][0]["to"]["seen"]["start"]["t"] < 5.0
+    it.do({"do": "take_offer", "offer": o["id"]})
+    assert it.page()["offers"] == []
+
+
+@pytest.mark.parametrize(("file", "words", "found"), [
+    ("VID_20240501_120000.mp4", "this video is long", False), ("clip.mp4", "the clip is long", False),
+    ("Größe.mp4", "die Größe zählt", True), ("cat.mp4", "a new category of boats", False), ("cat.mp4", "two cats sleep", True),
+    ("low-water_02.mp4", "then low water came", True), ("море.mp4", "вот море здесь", True),
+])  # fmt: skip
+def test_a_new_file_is_offered_where_its_name_is_said(it, monkeypatch, file, words, found):
+    (it.folder / file).write_bytes(b"z")
+    monkeypatch.setattr(
+        approve,
+        "said_in",
+        lambda row, said, trims: [[w, row["t0"] + k * 0.3, row["t0"] + k * 0.3 + 0.2] for k, w in enumerate(words.split())],
+    )
+    (o,) = [o for o in it.page()["offers"] if o["file"] == file]
+    assert (o["part"] is not None) == found
 
 
 def test_a_picture_that_was_replaced_moved_or_made_longer_is_offered(it):

@@ -1406,7 +1406,7 @@ def build_app(cfg: Config) -> Starlette:
         take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
         t, run = run_dir(take, prof)
         body = await _small_body(request)
-        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body, profile_dirs()))
 
     @handle("edits list")
     async def edits_ep(request: Request) -> Response:

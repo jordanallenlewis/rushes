@@ -147,6 +147,7 @@ class Table:
         if (self.take / edit_log.LOG).exists() or (self.take / "edits.json").exists():
             self.history = edit_log.load(self.take)
         self.start = len(self.history["operations"])
+        self.boards.recall(self.take, self.run, prof)
         self.files = self.boards.files(self.take, prof.name)
         self.read()
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
@@ -411,9 +412,13 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     asked = c
     old: dict[str, Any] = {}
     there, k = _which(t, c, row) if "which" in c else (offers.pictures(t.beats[row["id"]]) if c.get("also") else [], None)
+    marks, by_itself = t.said[row["id"]].get("times") or [], False
     if k is None:
         _need(c, "file")
     else:  # what is not said stays as it is
+        by_itself = in_time.by_itself(
+            row, there, k, next((p for p in t.pictures() if p["file"] == there[k]["file"]), None), marks
+        )
         old = there.pop(k)
         same = c.get("file", old["file"]) == old["file"]
         c = {"file": old["file"], **({"from": old["from"], "seconds": old["hold"]} if same else {}), **c}
@@ -439,8 +444,12 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         secs = min(left, clip["seconds"], float(c.get("seconds", left)))
-        if "from" not in asked and (not old or old["file"] != clip["file"] or _fits(t, row, clip, old) == old["from"]):
-            fits = _fits(t, row, clip, {**seen, "hold": secs})  # nobody chose the part by hand: the one the words ask for
+        if "from" not in asked and (not old or old["file"] != clip["file"] or by_itself):
+            new = {**seen, "hold": secs}
+            row_ = sorted([*there, new], key=lambda s: in_time.begins(row, s))
+            fits = in_time.fits(
+                row, row_, row_.index(new), clip, marks
+            )  # nobody chose the part by hand: the one the words ask for
             seen["from"] = seen["from"] if fits is None else fits
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
@@ -453,13 +462,20 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
 
 
-def _fits(t: Table, row: dict, clip: dict, pic: dict) -> float | None:
-    """The second of the clip that fits what is said over this picture, or None where nothing says it."""
-    at = pic["start"]["t"] if pic.get("start") else row["t0"]
-    begins = in_time.played(row["spans"], at) if pic.get("start") else 0.0
-    shown = min(float(pic["hold"]), row["s"] - begins)
-    until = in_time.moment(row["spans"], begins + shown)
-    return in_time.part_of(in_time.fit_of(pic, clip), clip["seconds"], shown, t.said[row["id"]].get("times") or [], at, until)
+def _follow(t: Table, c: dict, rows: list[dict]) -> list[dict]:
+    """``rows`` of one change and, where it shortens a part or changes the pictures of one, what that asks of the clips
+    there (``in_time.follow``). A second of the clip that is named in the change itself stands."""
+    entries = {k: v for k, v in t.entries.items() if k not in {x["entry"] for x in rows}}
+    entries |= {x["entry"]: x["to"] for x in rows if "to" in x}
+    fixed = None
+    if c["do"] == "picture" and "from" in c:
+        before = offers.pictures(t.beats[rows[0]["entry"].split("/")[1]])
+        changed = [s for s in offers.pictures(rows[0]["to"]) if s not in before]
+        fixed = next(((s["file"], (s.get("start") or {}).get("t")) for s in changed), None)
+    more = in_time.follow(t.doc, t.entries, entries, t.said, lambda: {p["file"]: p for p in t.pictures()}, fixed)
+    more = [x for x in more if "to" in x or x["entry"] in t.entries]
+    new = {x["entry"] for x in more}
+    return [*(x for x in rows if x["entry"] not in new), *more]
 
 
 def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
@@ -580,6 +596,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         rows, say = _changes(t, c)
         if not rows:
             continue
+        rows = _follow(t, c, rows)
         for x in rows:
             if x["entry"].startswith("strategy/") and (x.get("to") or {}).get("by") == origin.PERSON:
                 x = {**x, "to": {**x["to"], "by": by}}  # noqa: PLW2901 - an answer says who gave it

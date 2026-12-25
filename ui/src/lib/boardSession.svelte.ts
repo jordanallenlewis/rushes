@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
+import { addUp, undoes, type Change, type EditState, type Entries, type Names, type Operation } from './editLog';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -53,9 +53,9 @@ export class BoardSession {
   readonly entries = $derived.by(() => {
     const d = this.draft;
     if (!d) return this.state.entries;
-    return { ...this.state.entries, [`beats/${d.id}/${d.side}`]: { [d.side === 'start' ? 't0' : 't1']: d.t } };
+    return this.with([{ entry: `beats/${d.id}/${d.side}`, to: { [d.side === 'start' ? 't0' : 't1']: d.t } }]).entries;
   });
-  readonly doc = $derived(this.answer?.state === 'ready' ? sb.pictured(this.answer.board, this.state.entries) : null);
+  readonly doc = $derived(this.answer?.state === 'ready' ? sb.pictured(this.answer.board, this.entries) : null);
   readonly offers = $derived(this.answer?.offers ?? []);
   readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
@@ -199,9 +199,22 @@ export class BoardSession {
     if (by) this.push({ undo: by.op });
   }
 
+  /** The entries after a change, and the change with what it asks of the clips over its parts. */
+  private with(set: Change[]): { entries: Entries; set: Change[] } {
+    const add = (to: Entries, rows: Change[]) => {
+      const out = { ...to };
+      for (const c of rows) if ('to' in c) out[c.entry] = c.to; else delete out[c.entry];
+      return out;
+    };
+    const was = this.state.entries, a = this.answer, now = add(was, set);
+    const more = a?.state === 'ready' ? sb.follow(a.board, a.words, a.pictures ?? [], was, now) : [];
+    const own = new Set(more.map((c) => c.entry));
+    return { entries: add(now, more), set: [...set.filter((c) => !own.has(c.entry)), ...more] };
+  }
   private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
+    if ('set' in what) what = { ...what, set: this.with(what.set).set };
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });
     const rows = [row(what)];
     const pin = `storyboard/${this.profile}`;

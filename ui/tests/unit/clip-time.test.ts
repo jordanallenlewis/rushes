@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import * as ct from '../../src/lib/clipTime';
 import examples from '../../../tests/data/clip-time.json';
+import * as sb from '../../src/lib/storyboard';
+import type { Change, Entries } from '../../src/lib/editLog';
+import edited from '../../../tests/data/storyboard-edits.json';
+import refit from '../../../tests/data/clip-refit.json';
 import inserts from '../../../tests/data/clip-inserts.json';
 
 interface Case { name: string; seconds: number; shown: number; clip: ct.ClipFit; marks: ct.Mark[]; t0: number; t1: number; from: number | null; years: [number, number] | null }
@@ -11,6 +15,17 @@ describe('the part of a clip that fits what is said', () => {
     if (c.from === null) return expect(from).toBeNull();
     expect(from).toBeCloseTo(c.from, 2);
     if (c.years) expect([from!, from! + Math.min(c.shown, c.seconds)].map((t) => ct.yearAt(c.clip.run!, t / c.seconds))).toEqual(c.years);
+  });
+});
+
+describe('a part or a picture beside it that changed', () => {
+  it.each(refit.cases as unknown as { name: string; seen: sb.Seen | null; was: Entries; now: Entries; changes: Change[] }[])('fits again as the build does: $name', (c) => {
+    const doc = structuredClone(edited.board) as unknown as sb.BoardDoc, words = structuredClone(edited.words) as unknown as sb.Words;
+    words[refit.part].times = refit.times as ct.Mark[];
+    if (c.seen) doc.beats[0].seen = { ...c.seen, otherwise: { kind: 'speaker' } };
+    expect(sb.follow(doc, words, refit.pictures as sb.PictureFile[], c.was, c.now)).toEqual(c.changes);
+    // the page gets a storyboard to which the server already added what it knows
+    expect(sb.follow(sb.pictured(doc, c.was), words, refit.pictures as sb.PictureFile[], c.was, c.now)).toEqual(c.changes);
   });
 });
 

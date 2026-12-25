@@ -3,7 +3,8 @@ and new files in the footage folder. Each is offered on its part, to take or to 
 
 What an offer sets is one edit of the same kind as any other (``beats/<id>/seen``), so it can be undone and what was
 approved stands until somebody approves the change. ``offers/<id>`` remembers that somebody left one: the id is made of the
-file, the place and the length, so the same picture is offered again only when the style says something else about it.
+file, the place and the length, so the same picture is offered again only when the style says something else about it. A
+picture somebody takes off a part by hand is remembered the same way, by the file and the part (``taken_off``), whoever put it there.
 
 Invariants:
 - A picture the style got after the approval is named by the page and by the report of the run. Test: tests/test_storyboard_offers.py::test_a_picture_added_after_the_approval_is_named
@@ -15,13 +16,30 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import unicodedata
+from collections.abc import Iterable
 from typing import Any
 
-from ..broll import INSERT_DEFAULTS
+from ..broll import INSERT_DEFAULTS, norm
 from ..decision_id import rev_of
 from . import edits, in_time
 from .bind import _shown
 
+_CAMERA = {
+    "vid",
+    "img",
+    "mov",
+    "mvi",
+    "dsc",
+    "dscf",
+    "dscn",
+    "pxl",
+    "gopr",
+    "dji",
+    "video",
+    "image",
+    "clip",
+}  # what a camera calls a file
 NEAR_S = 0.35  # a picture that starts this close to a word starts on it
 MOST = 40
 
@@ -40,8 +58,27 @@ def laid(rows: list[dict]) -> dict:
 
 
 def _named(file: str) -> str:
-    """The words in a file's name: "low-water_02.mp4" is "low water"."""
-    return " ".join(w for w in re.split(r"[^A-Za-z]+", file.rpartition(".")[0]) if len(w) > 2)
+    """The words in a file's name: "low-water_02.mp4" is "low water", "VID_2024.mp4" has none."""
+    words = re.findall(r"[^\W\d_]+", unicodedata.normalize("NFC", file.rpartition(".")[0]))
+    return " ".join(w for w in words if len(w) > 2 and w.lower() not in _CAMERA)
+
+
+def _off(file: str, part: str) -> str:
+    """The entry that remembers that somebody took this file off this part."""
+    return f"offers/{rev_of(['taken off', file, part])}"
+
+
+def taken_off(doc: dict, was: dict[str, Any], entries: dict[str, Any]) -> list[str]:
+    """The entries that remember which files an edit took off a part or put another one in the place of. ``was`` and
+    ``entries``: before and after it. One that only went to another part is not gone, and what was first proposed can be
+    taken back without a trace."""
+    files = lambda e: {  # noqa: E731
+        b["id"]: {s["file"] for s in pictures(b)} for d in [edits.pictured(doc, e)] for b in [*d["beats"], *d["left_out"]]
+    }
+    before, after = files(was), files(entries)
+    moved = {f for key, there in after.items() for f in there - before[key]}
+    gone = [(f, key) for key, there in before.items() if f"beats/{key}/seen" in entries for f in there - after[key] - moved]
+    return sorted(e for f, key in gone if (e := _off(f, key)) not in entries)
 
 
 class _Finder:
@@ -53,11 +90,25 @@ class _Finder:
         self.was = (self.made.get("style") or {}).get("broll.inserts") or {}
         self.rows = [r for r in edits.resolve(doc, said, entries)["parts"] if r["keep"]]
         self.words = {r["id"]: said_in(r, said.get(r["id"]), beats[r["id"]]["heard"]["trims"]) for r in self.rows}
+        self.beats, self.clips = beats, {c["file"]: c for c in have}
         self.shown = {r["id"]: pictures(beats[r["id"]]) for r in self.rows}
         self.out: list[dict] = []
 
-    def by_hand(self, key: str) -> bool:
-        return f"beats/{key}/seen" in self.entries
+    def by_hand(self, row: dict) -> bool:
+        """Whether somebody chose the pictures of a part: not where only the part of a clip followed a change of the words."""
+        key = row["id"]
+        if (chosen := self.entries.get(f"beats/{key}/seen")) is None:
+            return False
+        now, first = pictures(self.beats[key]), pictures({"seen": self.beats[key].get("proposed")})
+        what = lambda s: {k: v for k, v in s.items() if k != "from" and v}  # noqa: E731
+        if chosen["seen"]["kind"] == "filmed" or [what(s) for s in now] != [what(s) for s in first]:
+            return True
+        marks = self.said.get(key, {}).get("times") or []
+        fits = lambda i, s: in_time.by_itself(row, now, i, self.clips.get(s["file"]), marks)  # noqa: E731
+        return any(a["from"] != b["from"] and not fits(i, a) for i, (a, b) in enumerate(zip(now, first)))
+
+    def was_taken_off(self, file: str, parts: Iterable[str]) -> bool:
+        return any(_off(file, key) in self.entries for key in parts)
 
     def spots(self, phrases: list[str]) -> list[tuple[dict, str, float]]:
         """Every place in the video where one of these is said: ``(part, the words, their time)``."""
@@ -92,12 +143,20 @@ class _Finder:
             there = [p for p in self.shown[row["id"]] if p is not gone]
             old = next((p for p in there if abs(self.at(row, p) - t) < edits.PART_MIN_S), None)
             rest = [p for p in there if p is not old]
+            chosen = (self.prof.get("broll.inserts") or {}).get(more.get("insert", "")) if self.prof is not None else None
+            if chosen and chosen.get("min_s") and clip["kind"] == "clip":  # it comes in earlier where it would be too short
+                front = max((p for p in rest if self.at(row, p) < t), key=lambda p: self.at(row, p), default=None)
+                after = min((p for p in rest if self.at(row, p) > t), key=lambda p: self.at(row, p), default=None)
+                floor = in_time.least_of(front, self.prof, self.clips.get(front["file"], {}).get("seconds")) if front else 0.0
+                words = self.words[row["id"]]
+                in_time.earlier(pic, float(chosen["min_s"]), row, words, front, floor, after, clip["seconds"])
+                word, t, hold = pic["start"]["word"], pic["start"]["t"], pic["hold"]
+                out["hold"] = hold
             before = lambda x: sum(max(0.0, min(b, x) - a) for a, b in row["spans"])  # noqa: E731
             ends = [before(self.at(row, p)) for p in rest if self.at(row, p) > t]
             out["seconds"] = edits.r3(max(0.0, min([hold, row["s"] - before(t), *(e - before(t) for e in ends)])))
             pic["from"] = out["from"] = self.starts(clip, row, word, t, out["seconds"], start, more.get("insert", ""))
             pic |= {"insert": more["insert"]} if more.get("insert") else {}
-            chosen = (self.prof.get("broll.inserts") or {}).get(more.get("insert", "")) if self.prof is not None else None
             if chosen:
                 pic["layout"] = chosen.get("layout") or INSERT_DEFAULTS["layout"]
             if out["seconds"] >= edits.PART_MIN_S:
@@ -131,17 +190,22 @@ class _Finder:
             if clip is None or not spots:
                 continue
             start, hold = insert_window(cfg, clip["seconds"])
+            known = "style" in self.made
             same = {k: cfg.get(k) for k in ("file", "phrases")} == {k: was.get(k) for k in ("file", "phrases")}
             mine = [(r, p) for r in self.rows for p in self.shown[r["id"]] if p["file"] == clip["file"]]
             on = next(((r, p, w, t) for r, p in mine for s, w, t in spots if s is r and self.covers(r, p, t)), None)
             if on is not None:
                 r, p, w, t = on
                 longer = cfg.get("max_s") != was.get("max_s") and abs(p["hold"] - hold) > 0.05
-                if same and longer and not self.by_hand(r["id"]):
+                if same and longer and not self.by_hand(r):
                     self.offer("style", clip, r, w, t, start=start, hold=hold, insert=name)
                 continue
-            if any(self.by_hand(r["id"]) for r, _ in mine) or (same and any(self.by_hand(r["id"]) for r, _, _ in spots)):
+            if any(self.by_hand(r) for r, _ in mine) or (same and any(self.by_hand(r) for r, _, _ in spots)):
                 continue  # somebody moved it, or took it off
+            if self.was_taken_off(clip["file"], [r["id"] for r, _, _ in spots]):
+                continue
+            if not known and any(self.entries.get(f"beats/{r['id']}/seen") == {"seen": {"kind": "filmed"}} for r, _, _ in spots):
+                continue  # an old storyboard does not say what its style was: a part somebody emptied stays empty
             r, w, t = next((s for s in spots if s[2] + edits.PART_MIN_S < s[0]["t1"]), spots[0])
             home, gone = mine[0] if mine and was and not same else (None, None)
             self.offer("style", clip, r, w, t, start=start, hold=hold, home=home, gone=gone, insert=name)
@@ -153,11 +217,12 @@ class _Finder:
         used = {p["file"] for rows in self.shown.values() for p in rows} | {o["file"] for o in self.out}
         for clip in self.have:
             known = self.made.get("files" if clip["of"] == "this take" else "clips")
-            if known is None or clip["file"] in known or clip["file"] in used:
+            if known is None or clip["file"] in known or clip["file"] in used or self.was_taken_off(clip["file"], self.beats):
                 continue
             _, hold = insert_window({}, clip["seconds"])
             name = _named(clip["file"])
-            spot = next(iter(self.spots([name]) if name else []), None)
+            last = norm(name.rpartition(" ")[2])  # "cat.mp4" is what "cats" says, not what "category" says
+            spot = next((s for s in (self.spots([name]) if name else []) if len(norm(s[1].split()[-1])) <= len(last) + 2), None)
             self.offer("folder", clip, *(spot or (None,)), hold=hold)
 
 

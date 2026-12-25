@@ -1797,6 +1797,7 @@ paths:
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
         .../edits, empty where it has no part yet or no time to be seen; offers/<id> {left: true} leaves it out.
+        board.beats[].proposed: what was first proposed, where somebody chose other pictures.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1816,7 +1817,8 @@ paths:
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, more: [the
         pictures after it]} or {kind: filmed}}, offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
-        undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
+        undo. Who and when are written by the server, and so are two things an edit asks for besides itself: beats/<id>/seen of a
+        part whose clips fit other words now, and offers/<id> for a picture it took off. The answer has them. A refused edit (400, message in plain words) leaves the log
         unchanged. Body at most 64 KiB (413).
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:

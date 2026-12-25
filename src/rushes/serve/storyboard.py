@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -139,6 +140,25 @@ class Boards:
             if run := in_time.kept_counter(folder):
                 out[name]["run"] = run
         return out
+
+    def recall(self, take: Path, run: Path, prof: Any) -> None:
+        """Find the light copies of the style's clips that were made before this process started, by the hashes kept then."""
+        if prof is None:
+            return
+        spot, rushes = (str(take), prof.name), take / "_rushes"
+        known = self._library.get(spot, {})
+        there = {n: p for n, (p, whose) in self._there(take, run, prof).items() if whose == "the style" and n not in known}
+        if not there:
+            return
+        try:
+            kept = json.loads(read_text_shared(rushes / "hashes.json"))
+        except (OSError, ValueError):
+            return
+        for name, p in there.items():
+            hit = kept.get(str(p.resolve())) if isinstance(kept, dict) else None
+            st = p.stat()
+            if hit and hit.get("id") == [st.st_size, st.st_mtime_ns, st.st_ino]:
+                self._library.setdefault(spot, {})[name] = f"{hit['hash'][:20]}-r{read.RECIPE}"
 
     @staticmethod
     def words(take: Path, files: dict[str, dict]) -> dict[str, list[dict]]:
@@ -278,9 +298,10 @@ def view(
         there = (run / "work" / "storyboard" / "proposal.json").is_file()
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
+    p = _profile(prof, dirs)
+    boards.recall(take, run, p)
     files = boards.files(take, prof)
     painted = boards.films.done
-    p = _profile(prof, dirs)
     have = boards.pictures(take, run, p, files)
     style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
     now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, style])
@@ -385,12 +406,35 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
-def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
-    """Append the page's operations, all or none. The answer holds every operation the page does not know yet."""
+def _and_so(
+    doc: dict, history: dict, row: dict, said: dict[str, dict], clips: Callable[[], dict[str, dict]] | None
+) -> list[dict]:
+    """What an edit asks for besides itself: the clips of a part it shortens or lays pictures on fit the words again
+    (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""
+    n = history["operations"].index(row)
+    was, now_ = (edit_log.add_up(history["start"], history["operations"][:k])["entries"] for k in (n, n + 1))
+    more = in_time.follow(doc, was, now_, said, clips) if clips is not None else []
+    left = {"left": True}
+    return [*more, *({"entry": e, "to": left} for e in offers.taken_off(doc, was, now_))]
+
+
+def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
+    """Append the page's operations, all or none. The answer holds every operation the page does not know yet. ``dirs``: where
+    profiles are; without them the clips were fitted to the words before (``steer.change``)."""
     given, seen = body.get("operations"), body.get("seen", 0)
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
         raise RushesError("usage", "send one or more edits", fix='{"operations": [{"op": "id", "set": [...]}], "seen": 0}')
     rows = [_operation(x) for x in given]
+    about = re.compile(r"beats/[^/]+/(?:start|end|seen)")
+    touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
+    files: dict[str, dict] = {}
+
+    def clips() -> dict[str, dict]:
+        if not files:
+            p = _profile(prof, dirs or [])
+            boards.recall(take, run, p)
+            files.update({r["file"]: r for r in boards.pictures(take, run, p, boards.files(take, prof))})
+        return files
 
     def check(state: dict, history: dict) -> None:
         entries = state["entries"]
@@ -410,6 +454,10 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
+        for row in touch:
+            more = {c["entry"]: c for c in _and_so(doc, history, row, said, clips if dirs is not None else None)}
+            row["set"] = [*(c for c in row["set"] if c["entry"] not in more), *more.values()]
+        entries = edit_log.add_up(**history)["entries"] if touch else entries
         edits.check_result(doc, said, entries)
 
     _, history, _ = edit_log.write(take, rows, check)

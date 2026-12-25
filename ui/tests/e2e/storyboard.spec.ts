@@ -671,6 +671,36 @@ test('a clip that runs through years shows its first and last picture, and the s
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('a clip still shows the years that fit after its part or the picture beside it changed', async ({ page }) => {
+  const words = structuredClone(data.words), board = structuredClone(data.board);
+  words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
+  board.beats[0].seen = { ...over('low-water.mp4', 5, 1.5), from: 23.5, otherwise: { kind: 'speaker' } };
+  const s = await open(page, { board, words, more: clips, fits: { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } } });
+  await part(page, TITLES[0]).click();
+  const box = page.getByTestId('pictures'), row = box.locator('.row').first();
+  await expect(row).toContainText('to 2023');
+  const earlier = page.getByRole('button', { name: 'End one word earlier' }).first();
+  await earlier.click();
+  await expect(row).toContainText('to 2023'); // at once, before anything is sent
+  await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['end', 'seen']);
+  expect((chosen(s)[0] as unknown as { from: number }).from).toBeGreaterThan(23.5);
+  await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0); // nobody chose another picture
+  await shot(page, 'shortened-years');
+  await row.click();
+  await box.getByRole('button', { name: 'Shorter' }).click();
+  await expect(row).toContainText('to 2023'); // still not taken for a part chosen by hand
+  await page.locator('[data-command="board.undo"]').first().click();
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(row).toContainText('1.5 s. Shows 2014 to 2023');
+  // a second picture over its end, and away again
+  await page.getByRole('button', { name: 'Add a picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /gulls/ }).click();
+  await expect(box.locator('.row')).toHaveCount(2);
+  const mine = box.locator('.row').filter({ hasText: 'low water' });
+  await expect(mine).toContainText('to 2023');
+  await expect(box.getByRole('button', { name: 'As first proposed' })).toBeVisible();
+});
+
 test('two inserts of one file each say what they show', async ({ page }) => {
   const board = structuredClone(data.board);
   const over = (k: number, insert: string) => ({ kind: 'clip', file: 'low-water.mp4', from: 0, hold: 0.6, insert, start: { word: said[k][0], t: said[k][1] } });

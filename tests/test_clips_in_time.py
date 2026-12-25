@@ -385,10 +385,64 @@ def test_the_least_time_setting_of_the_profile_is_kept(tmp_path):
     assert secs >= 3.0 and s["start"]["t"] < late["start"]["t"] and part["t0"] <= s["start"]["t"]
 
 
+def both(tmp_path, one=None, two=None, dur=20.0):
+    """Two clips of the profile on one part, on "the ice" and "sea": what each shows, ``[(file, start, seconds)]``."""
+    clips = [row(n, "footage", shots=[shot(0, dur, None)], duration=dur) for n in ("a.mp4", "b.mp4")]
+    first = "Hello and welcome back to the workshop where we look at some more of the old maps ."
+    look = spoken([first, "Look at all of the ice up here in the north and then at the sea .", "And that is it ."], clips)
+    ins = {
+        "a": {"file": "a.mp4", "phrases": ["the ice"], **(one or {})},
+        "b": {"file": "b.mp4", "phrases": ["sea"], **(two or {})},
+    }
+    st, plan = story(tmp_path, look, **{"broll.inserts": ins})
+    doc = board.lay_out(st.look, st.units, st.apply_house(st.settle(plan)), st.prof)
+    said = edits.words_of(doc, {r["name"]: r["words"] for r in st.look["files"]})
+    parts = {r["id"]: r for r in edits.resolve(doc, said, {})["parts"]}
+    (b,) = [b for b in doc["beats"] if bind._shown(b)]
+    pics = [{"file": p["file"], "at": p["at"] - parts[b["id"]]["from"], "s": p["seconds"], "word": p["word"]}
+            for p in steer._laid(b, parts[b["id"]], {}, False)]  # fmt: skip
+    return pics, parts[b["id"]]["s"], (doc, said, b)
+
+
+def test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own(tmp_path):
+    (a, b), _, _ = both(tmp_path / "0")
+    assert a["s"] > 3.0 > b["s"], "as they are said"
+    usual = B.DEFAULTS["min_on_screen_s"]
+    (a1, b1), whole, _ = both(tmp_path / "1", two={"min_s": 4.0})
+    assert usual <= a1["s"] <= a["s"] and b1["s"] >= b["s"], "the first keeps the usual least time"
+    (a2, b2), _, _ = both(tmp_path / "2", one={"min_s": 3.0}, two={"min_s": 3.0})
+    assert a2["s"] >= 3.0 and b2["s"] >= b["s"], "the first keeps its own"
+    (a3, _), _, _ = both(tmp_path / "3", one={"max_s": 1.0}, two={"min_s": 3.0})
+    assert a3["s"] == pytest.approx(1.0), "one that shows shorter by itself needs no more"
+
+
+def test_the_least_time_of_a_clip_is_no_longer_than_the_clip(tmp_path):
+    ((pic,), whole, _) = both(tmp_path, one={"phrases": ["nobody says this"]}, two={"min_s": 5.0}, dur=3.0)
+    assert pic["s"] == pytest.approx(3.0, abs=0.02) and pic["at"] + 3.0 <= whole + 0.01
+    own = both(tmp_path / "x", one={"phrases": ["nobody says this"]}, dur=3.0)[0][0]
+    assert pic["at"] < own["at"] < pic["at"] + pic["s"], "it still shows when its own word is said"
+
+
+def test_a_clip_that_comes_earlier_stays_until_its_word():
+    row_ = {"spans": [[0.0, 10.0]], "s": 10.0}
+    s = {"start": {"word": "map", "t": 9.0}, "hold": 3.0}
+    in_time.earlier(s, 3.0, row_, [["all", 0.5, 0.8], ["is", 4.0, 4.6], ["map", 9.0, 9.4]])
+    assert s["start"]["t"] == 4.0 and s["start"]["t"] + s["hold"] > 9.0
+    s = {"start": {"word": "map", "t": 9.0}, "hold": 3.0}
+    in_time.earlier(s, 3.0, row_, [["all", 0.5, 0.8], ["is", 4.0, 4.6], ["map", 9.0, 9.4]], clip_s=3.0)
+    assert s["start"]["t"] == 9.0, "the clip is too short to reach it"
+
+
+def test_two_inserts_with_one_phrase_do_not_lock_a_part(tmp_path):
+    (pic,), _, (doc, said, b) = both(tmp_path, one={"phrases": ["the ice"]}, two={"phrases": ["the ice"]})
+    assert pic["file"] == "a.mp4"
+    edits.check(doc, said, {"set": [{"entry": f"beats/{b['id']}/seen", **{"to": offers.laid(offers.pictures(b))}}]})
+
+
 def test_an_earlier_word_is_one_that_is_heard():
     row_ = {"spans": [[0.0, 2.0], [4.0, 8.0]], "s": 6.0}
     s = {"start": {"word": "map", "t": 7.0}, "hold": 1.0}
-    in_time._earlier(s, 3.0, row_, [["all", 0.5, 0.8], ["is", 4.4, 4.6], ["map", 7.0, 7.4]], None)
+    in_time.earlier(s, 3.0, row_, [["all", 0.5, 0.8], ["is", 4.4, 4.6], ["map", 7.0, 7.4]], None)
     assert s["start"] == {"word": "is", "t": 4.4}
 
 
@@ -771,6 +825,130 @@ def test_a_picture_added_by_hand_fits_and_a_part_chosen_by_hand_stays(dated):
     dated.do({"do": "picture", "part": 1, "which": 1, "from": 3.0})
     dated.do({"do": "picture", "part": 1, "which": 1, "seconds": 1.0})
     assert dated.first()["from"] == 3.0
+
+
+def ends_at(dated, k=0):
+    """The last year of the picture that the view names."""
+    return dated.view()["parts"][0]["pictures"][k]["years"][1]
+
+
+def on_page(dated, op, *rows):
+    from rushes.serve.storyboard import Boards, edit
+
+    body = {"operations": [{"op": op, "say": "x", "set": list(rows)}]}
+    return edit(Boards(), dated.take, dated.run, "talking-head", body, [])
+
+
+def proposed(dated, **more):
+    """The map on part 1 as Rushes proposes it: its end, over "this decade"."""
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    pic = {"kind": "clip", "file": "map.mp4", "from": 7.5, "hold": 1.5, "start": {"word": "harbour", "t": 4.0}, **more}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    words = dated.page()["words"][A]["words"]
+    return [w[0].strip(".") for w in words], words
+
+
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_a_shortened_part_still_shows_the_years_that_fit(dated, by):
+    said, words = proposed(dated)
+    assert ends_at(dated) == 2023
+    if by == "command":
+        dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    else:
+        got = on_page(dated, "a", {"entry": f"beats/{A}/end", "to": {"t1": words[-2][2]}})
+        assert len(got["operations"][-1]["set"]) == 2, "the page is told what else changed"
+    first = dated.first()
+    assert first["seconds"] < 1.5 and ends_at(dated) == 2023
+    if by == "command":
+        dated.do({"do": "picture", "part": 1, "which": 1, "seconds": 0.6})
+        assert ends_at(dated) == 2023, "it was not chosen by hand"
+        dated.do({"do": "whole", "part": 1})
+    else:
+        on_page(dated, "b", {"entry": f"beats/{A}/end", "drop": True})
+        assert f"beats/{A}/seen" not in edit_log.snapshot(dated.take), "as it was proposed"
+    assert ends_at(dated) == 2023
+
+
+REFIT = json.loads((Path(__file__).parent / "data/clip-refit.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", REFIT["cases"], ids=[c["name"] for c in REFIT["cases"]])
+def test_the_page_and_the_build_fit_a_changed_part_the_same(case):
+    data = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text(encoding="utf-8"))
+    doc, said, clips = data["board"], data["words"], {r["file"]: r for r in REFIT["pictures"]}
+    said[REFIT["part"]]["times"] = REFIT["times"]
+    if case["seen"]:
+        doc["beats"][0]["seen"] = {**case["seen"], "otherwise": {"kind": "speaker"}}
+    assert in_time.follow(doc, case["was"], case["now"], said, lambda: clips) == case["changes"]
+
+
+def test_a_picture_beside_it_leaves_the_years_that_fit(dated):
+    said, words = proposed(dated)
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-2], "also": True})
+    assert dated.first()["seconds"] < 1.5 and ends_at(dated) == 2023, "a second one was added"
+    dated.do({"do": "no_picture", "part": 1, "which": 2})
+    assert dated.first()["seconds"] == pytest.approx(1.5) and ends_at(dated) == 2023, "and taken away"
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-2], "also": True})
+    dated.do({"do": "picture", "part": 1, "which": 2, "word": said[-3]})
+    assert ends_at(dated) == 2023, "and moved"
+    dated.do({"do": "picture", "part": 1, "file": "wall.mp4", "word": said[1], "also": True, "seconds": 0.5})
+    dated.do({"do": "picture", "part": 1, "which": 1, "file": "map.mp4"})
+    assert ends_at(dated) == 2023 == ends_at(dated, 1), "one put in the place of another counts its neighbour too"
+
+
+def test_a_part_of_a_clip_that_was_chosen_by_hand_stays_when_the_words_change(dated):
+    said, _ = proposed(dated)
+    dated.do({"do": "picture", "part": 1, "which": 1, "from": 3.0})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert dated.first()["from"] == 3.0
+    dated.do({"do": "whole", "part": 1})
+    assert dated.first()["from"] == 3.0
+    dated.do({"do": "picture", "part": 1, "which": 1, "from": 7.5, "seconds": 0.6})
+    assert dated.first()["from"] == 7.5, "named in the same call, also where it is the second it had"
+
+
+def test_one_call_that_shortens_and_changes_fits_too(dated):
+    said, _ = proposed(dated)
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]}, {"do": "picture", "part": 1, "which": 1, "seconds": 0.5})
+    assert ends_at(dated) == 2023
+    dated.do({"do": "proposed_picture", "part": 1})
+    assert dated.first()["seconds"] > 0.5 and ends_at(dated) == 2023, "the proposal was made for the whole part"
+
+
+def test_shortening_a_part_is_no_choice_of_its_pictures(dated):
+    """What only followed the words is not taken for a picture chosen by hand: a longer one of the style is still offered."""
+    said, _ = proposed(dated)
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    was = {"file": "map.mp4", "phrases": ["harbour"], "years": [1880, 2023], "max_s": 1.5}
+    doc["made"]["style"] = {"broll.inserts": {"map": was}}
+    path.write_text(json.dumps(doc))
+    dated.style(map={**was, "max_s": 3.0})
+    assert [o["hold"] for o in dated.page()["offers"]] == [3.0]
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert dated.first()["from"] != 7.5 and [o["hold"] for o in dated.page()["offers"]] == [3.0]
+
+
+def test_a_new_process_knows_the_years_in_the_picture_of_the_styles_clip(dated):
+    """The command line starts anew each time: a counter that was read before still says which years a clip runs through."""
+    from rushes.cache import rush_hash
+    from rushes.serve.storyboard import Boards
+    from rushes.storyboard import read
+
+    clip, rushes = dated.folder / "map.mp4", dated.take / "_rushes"
+    folder = rushes / read.LOOK_DIR / f"{rush_hash(clip, rushes / 'hashes.json')[:20]}-r{read.RECIPE}"
+    folder.mkdir(parents=True)
+    (folder / "file.json").write_text(
+        json.dumps({"name": "map.mp4", "kind": "video", "duration": 9.0, "picture_s": 9.0, "fps": 30.0})
+    )
+    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}')
+    dated.style(map={"file": "map.mp4", "phrases": ["the harbour"], "max_s": 2.0})
+    said, _ = proposed(dated)
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert ends_at(dated) == 2023
+    Boards().recall(dated.take, dated.run, None)
 
 
 def test_an_old_approval_is_still_the_approved_one(dated):

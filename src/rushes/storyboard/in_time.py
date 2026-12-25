@@ -2,9 +2,12 @@
 
 ``settle`` runs once a storyboard is laid out, when it is known how long every picture really shows: the last years of a
 map are its end only if the picture plays up to there. ``facts`` is what the page, the offers and ``rushes storyboard
-edit`` know of a clip to do the same for a picture somebody adds by hand.
+edit`` know of a clip to do the same for a picture somebody adds by hand. ``refit`` does it once more for the pictures of a
+part that was shortened, or whose picture beside them was changed; the page does the same (``refit`` in ui/src/lib/storyboard.ts).
 
 Invariants:
+- After a part or a picture beside it changed, a clip still shows the years that fit; one placed by hand stays. Test: tests/test_clips_in_time.py::test_a_shortened_part_still_shows_the_years_that_fit
+- A clip that wants more time takes none from the least time of the picture before it. Test: tests/test_clips_in_time.py::test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own
 - A clip with a running date shows the years that are said, and its end over words about now. Test: tests/test_clips_in_time.py::test_the_storyboard_shows_the_year_that_is_said
 - Where nothing says which part, a clip stays where it was. Test: tests/test_clips_in_time.py::test_other_clips_stay_where_they_were
 """
@@ -12,19 +15,22 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .. import clip_time as CT
-from ..broll import insert_cfg, insert_for, insert_said, inserts_of, phrase_tokens
+from ..broll import DEFAULTS, insert_cfg, insert_for, insert_said, inserts_of, phrase_tokens
 from ..cache import atomic_write, read_text_shared
 from ..util import log
 
 COUNTER = "years.json"  # in a file's look folder
 LONGEST_S = 900.0  # nobody lays a longer clip over a sentence; its counter is not looked for
 FRAME_W = 1280
+SAME_S = 0.06  # a clip that starts this close to the second that fits was put there by the rule, not by hand
+REACH_S = 0.5  # how much of its own word a picture that comes in earlier still shows
 
 
 def _profiles(prof: Any) -> dict:
@@ -101,6 +107,96 @@ def moment(spans: list[list[float]], s: float) -> float:
     return spans[-1][1] if spans else s
 
 
+def begins(row: dict, pic: dict) -> float:
+    """How far into its part (a row of ``edits.resolve``) a picture comes in."""
+    return played(row["spans"], pic["start"]["t"]) if pic.get("start") else 0.0
+
+
+def over(row: dict, pics: list[dict], i: int, longest: float) -> tuple[float, float, float]:
+    """What of the recording is heard under picture ``i`` of a part, and how long it shows: up to the next one, the end of
+    the part or ``longest``. ``pics`` in the order they start."""
+    pic, at = pics[i], begins(row, pics[i])
+    ends = [row["s"], at + longest, *(begins(row, x) for x in pics[i + 1 : i + 2])]
+    shown = min([float(pic.get("hold") or row["s"]), *(x - at for x in ends)])
+    own = pic["start"]["t"] if pic.get("start") else None  # also where a cut ends right before this word
+    t0 = own if own is not None and row["t0"] <= own <= row["t1"] else moment(row["spans"], at)
+    return t0, moment(row["spans"], at + shown), shown
+
+
+def fits(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) -> float | None:
+    """The second picture ``i`` starts its clip at so that it fits the words over it; None: nothing says which. ``clip``: its
+    row (``ways``), ``marks``: the times that are named there."""
+    if clip is None or clip["kind"] != "clip" or pics[i]["kind"] != "clip" or not clip["seconds"]:
+        return None
+    t0, t1, shown = over(row, pics, i, clip["seconds"])
+    return part_of(fit_of(pics[i], clip), clip["seconds"], shown, marks, t0, t1) if shown >= 0.2 else None
+
+
+def by_itself(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) -> bool:
+    """Whether the part of the clip that picture ``i`` shows is the one that fits, so nobody chose another by hand."""
+    to = fits(row, pics, i, clip, marks)
+    return to is not None and abs(to - float(pics[i].get("from") or 0.0)) < SAME_S
+
+
+def refit(row: dict, pics: list[dict], was: tuple[dict, list[dict]], clips: dict[str, dict], marks: list) -> list[dict]:
+    """``pics`` of a part as it is now, each with the part of its clip that fits now, where it was the one that fitted before
+    (``was``: the part and its pictures then). One that is new or was placed by hand stays."""
+    old_row, old = was
+    out = []
+    for i, s in enumerate(pics):
+        same = [k for k, x in enumerate(old) if x["file"] == s["file"] and x.get("from") == s.get("from")]
+        k = next((k for k in same if old[k].get("start") == s.get("start")), next(iter(same), None))
+        clip = clips.get(s["file"])
+        to = fits(row, pics, i, clip, marks) if k is not None and by_itself(old_row, old, k, clip, marks) else None
+        out.append(s if to is None or to == s.get("from") else {**s, "from": to})
+    return out
+
+
+def follow(
+    doc: dict, was: dict[str, Any], entries: dict[str, Any], said: dict[str, dict], clips: Callable[[], dict[str, dict]],
+    fixed: tuple[str, float | None] | None = None,
+) -> list[dict]:  # fmt: skip
+    """What an edit changes besides itself: the pictures of the parts it shortens, lengthens or lays pictures on, fitted again.
+    ``was`` and ``entries``: before and after it. ``clips``: file -> its row, asked for only where it is needed. ``fixed``: the file
+    and the start of a picture whose part of the clip was named in this very edit."""
+    from .edits import pictured, resolve  # noqa: PLC0415
+    from .offers import laid, pictures  # noqa: PLC0415
+
+    of = lambda e, key: [e.get(f"beats/{key}/{k}") for k in ("start", "end", "seen")]  # noqa: E731
+    keys = {k.split("/")[1] for k in {*was, *entries} if k.startswith("beats/")}
+    touched = {k for k in keys if of(was, k) != of(entries, k)}
+    states = []
+    for e in (was, entries, {}):
+        d = pictured(doc, e)
+        states.append(({r["id"]: r for r in resolve(d, said, e)["parts"]}, {b["id"]: b for b in [*d["beats"], *d["left_out"]]}))
+    out = []
+    for key in sorted(touched & set(states[0][0])):
+        entry = f"beats/{key}/seen"
+        before, now, first = ((rows[key], pictures(beats[key])) for rows, beats in states)
+        if not any(s["kind"] == "clip" for s in now[1]):
+            continue
+        # what was proposed stands again: it was made for the whole part
+        old = first if entry not in entries else before
+        got = refit(*now, old, clips(), said.get(key, {}).get("times") or [])
+        if fixed is not None:
+            got = [a if (a["file"], (a.get("start") or {}).get("t")) == fixed else b for a, b in zip(now[1], got)]
+        if got == now[1]:
+            continue
+        if got == first[1]:
+            out.append({"entry": entry, "drop": True})
+        else:
+            out.append({"entry": entry, "to": laid(got)})
+    return out
+
+
+def least_of(pic: dict, prof: Any, seconds: float | None) -> float:
+    """How long a picture has to stay up: ``min_s`` of its insert, else ``broll.min_on_screen_s``; not longer than it can."""
+    raw = insert_for(_profiles(prof), pic["file"], (pic.get("start") or {}).get("word", ""), pic.get("insert", "")) or {}
+    usual = (prof.get("broll.min_on_screen_s") if prof is not None else None) or DEFAULTS["min_on_screen_s"]
+    most = [x for x in (pic.get("hold"), seconds) if x]
+    return min([float(raw.get("min_s") or usual), *map(float, most)])
+
+
 def settle(beats: list[dict], look: dict, prof: Any) -> None:
     """Every clip laid over a part, from the second that fits what is said, for as long as it really shows."""
     from .bind import _shown  # noqa: PLC0415
@@ -121,42 +217,47 @@ def settle(beats: list[dict], look: dict, prof: Any) -> None:
                 continue
             raw = insert_for(_profiles(prof), s["file"], word, s.get("insert", ""))
             if raw and raw.get("min_s"):
-                _earlier(
-                    s,
-                    float(raw["min_s"]),
-                    row,
-                    [w for w in said[b["id"]]["words"] if not taken_out(w[1], w[2], b["heard"]["trims"])],
-                    shown[k - 1] if k else None,
-                )
-            at = played(row["spans"], s["start"]["t"]) if s.get("start") else 0.0
-            after = [played(row["spans"], x["start"]["t"]) for x in shown[k + 1 : k + 2] if x.get("start")]
-            secs = min([float(s.get("hold") or row["s"]), row["s"] - at, clip["duration"], *(x - at for x in after)])
+                before = shown[k - 1] if k else None
+                floor = least_of(before, prof, (rows.get(before["file"]) or {}).get("duration")) if before else 0.0
+                heard = [w for w in said[b["id"]]["words"] if not taken_out(w[1], w[2], b["heard"]["trims"])]
+                after = next(iter(shown[k + 1 : k + 2]), None)
+                earlier(s, float(raw["min_s"]), row, heard, before, floor, after, clip["duration"])
+            t0, t1, secs = over(row, shown, k, clip["duration"])
             if secs < 0.5:
                 continue
             cuts = [c for c in clip.get("shots") or [] if c["t0"] <= s["from"] < c["t1"]]
             inside = (cuts[0]["t0"], cuts[0]["t1"]) if raw is None and cuts and len(clip["shots"]) > 1 else None
             here = facts(s["file"], prof, None if raw and raw.get("years") else seen(s["file"]), word, s.get("insert", ""))
             inside = None if here.get("run") else inside  # its years run through all of it
-            t0, t1 = moment(row["spans"], at), moment(row["spans"], at + secs)
             start = part_of(here, clip["duration"], secs, said[b["id"]].get("times") or [], t0, t1, inside)
             if start is not None:
                 s["from"], s["hold"] = start, round(secs, 2)
 
 
-def _earlier(s: dict, least: float, row: dict, words: list[list], before: dict | None) -> None:
-    """A clip the profile wants up for ``least`` seconds comes in on an earlier word where its part ends too soon after its
-    own word."""
-    if not s.get("start") or row["s"] - played(row["spans"], s["start"]["t"]) >= least:
+def earlier(
+    s: dict, least: float, row: dict, words: list[list], before: dict | None = None, keep: float = 0.0, after: dict | None = None,
+    clip_s: float = math.inf,
+) -> None:  # fmt: skip
+    """A clip the profile wants up for ``least`` seconds comes in on an earlier word where its part ends, or the picture
+    ``after`` it comes in, too soon after its own word. The picture ``before`` it is left the ``keep`` seconds it needs, and a
+    clip of ``clip_s`` seconds never comes in so early that it is over before its own word is said."""
+    if not s.get("start"):
         return
-    floor = 0.0
-    if before is not None:
-        floor = played(row["spans"], before["start"]["t"]) + 0.5 if before.get("start") else 0.5
-    fits = [w for w in words if floor <= (at := played(row["spans"], w[1])) and row["s"] - at >= least and w[1] < s["start"]["t"]]
-    if not fits:  # the part is shorter than that: all of it
-        fits = [w for w in words if floor <= played(row["spans"], w[1]) and w[1] < s["start"]["t"]][:1]
-    if fits:
-        s["start"] = {"word": fits[-1][0].strip(".,;:!?"), "t": fits[-1][1]}
-        s["hold"] = max(float(s.get("hold") or 0.0), least)
+    least, own = min(least, clip_s), begins(row, s)
+    end = begins(row, after) if after else row["s"]
+    if end - own >= least:
+        return
+    floor = begins(row, before) + keep if before else 0.0
+    until = own + min(REACH_S, end - own)
+    there = [
+        (at, w) for w in words if w[1] < s["start"]["t"] and floor <= (at := played(row["spans"], w[1])) and until - at <= clip_s
+    ]
+    long = [x for x in there if end - x[0] >= least]
+    if not there:
+        return
+    at, w = long[-1] if long else there[0]  # the part is shorter than that: all of it
+    s["start"] = {"word": w[0].strip(".,;:!?"), "t": w[1]}
+    s["hold"] = round(max(float(s.get("hold") or 0.0), least, until - at), 2)
 
 
 # ------------------------------------------------------------------------------------------------ the year on screen

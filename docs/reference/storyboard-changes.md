@@ -37,6 +37,9 @@ has only an id.
 | `decide_rest` | | Leaves every open question to Rushes. |
 | `use_newest` | | Goes on with the newest storyboard. |
 
+When a part gets shorter or longer, or a picture beside a clip changes, the clip shows the years that fit the words again. One
+whose `from` you gave stays.
+
 A word that is said more than once in a part has to be given with the words next to it.
 
 `rushes storyboard view` also says where each picture lands, how long it shows, how much of the clip does not fit, the
@@ -46,7 +49,8 @@ whether the `speaker` stays over it. Its
 
 `offers` lists pictures the storyboard could show and does not: those of the style that were added or changed after it was
 made (`of: style`), and new files in the footage folder (`of: folder`). `part` is where the words of the picture are said; a
-new file whose name nobody says has none. An approved storyboard stays as it is until you take an offer and approve it again.
+new file whose name nobody says has none. A picture you took off a part, or put another one in the place of, is not offered
+there again. An approved storyboard stays as it is until you take an offer and approve it again.
 
 ```sh
 rushes storyboard edit harbour --do '[

@@ -177,6 +177,8 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
         found = _said(units, look, cfg.get("phrases") or []) if hit else None
         if hit and found:
             n, word, t = found
+            if any(x["start"]["t"] == t for x in out.get(n, [])):
+                continue  # one word brings in one picture; the other one is offered in its place (``offers``)
             start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,

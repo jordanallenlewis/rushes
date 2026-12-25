@@ -103,16 +103,19 @@ def filmed(seen: dict | None) -> dict:
 
 
 def pictured(doc: dict, entries: dict[str, Any]) -> dict:
-    """The storyboard with the pictures somebody chose by hand in place of the proposed ones."""
+    """The storyboard with the pictures somebody chose by hand in place of the proposed ones, which stay beside them as
+    ``proposed``. Works on one that was made with other edits as well."""
+    parts = [*doc["beats"], *doc["left_out"]]
     chosen = {k.split("/")[1]: v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")}
-    if not chosen:
+    if not chosen and not any("proposed" in b for b in parts):
         return doc
 
     def part(b: dict) -> dict:
+        first = b.get("proposed", b.get("seen"))
         if (new := chosen.get(b["id"])) is None:
-            return b
-        own = filmed(b.get("seen"))
-        return {**b, "seen": own if new["kind"] == "filmed" else {**new, "otherwise": own}}
+            return {k: v for k, v in b.items() if k != "proposed"} | {"seen": first} if "proposed" in b else b
+        own = filmed(first)
+        return {**b, "seen": own if new["kind"] == "filmed" else {**new, "otherwise": own}, "proposed": first}
 
     return {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
 

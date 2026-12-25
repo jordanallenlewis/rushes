@@ -182,7 +182,8 @@ word earlier or later, show it longer or shorter, or remove it. **Add a picture*
 
 A clip shows its first and its last picture, and the years when it runs through some. Rushes picks the part that fits the
 words: the 1950s where you say "in the 1950s", the end where you speak about today. **Earlier part** and **Later part**
-change that. When your style keeps the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
+change that; what you choose there stays, while the rest is fitted again when you change the part. When your style keeps
+the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
 
 When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
 in it yet. It takes you to the part where each belongs: **Show it** or **Leave it out**. A new file in the footage folder

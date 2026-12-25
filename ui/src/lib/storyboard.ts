@@ -22,7 +22,7 @@ export interface BeatCard { kind: 'title-card' | 'end-card' | 'callout'; text: s
 export interface Beat {
   id: string; keep: boolean; at: At; rank: number; why: string;
   heard: { text: string; trims: [number, number][] };
-  title?: string; seen?: Seen; next?: { join: string; why?: string; hide?: boolean } | null;
+  title?: string; seen?: Seen; /** What Rushes proposed, where somebody chose other pictures. */ proposed?: Seen; next?: { join: string; why?: string; hide?: boolean } | null;
   cards?: BeatCard[]; camera?: { kind: string } | null; from?: string; open?: string[];
 }
 export interface BoardDoc {
@@ -385,9 +385,10 @@ const PICTURE_MIN_S = 0.5;
 export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   const part = (b: Beat): Beat => {
     const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
-    if (!seen) return b;
-    const own = b.seen?.otherwise ?? b.seen?.until_then ?? b.seen ?? { kind: 'speaker' as const };
-    return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own } };
+    const { proposed, ...rest } = b, first = 'proposed' in b ? proposed : b.seen;
+    if (!seen) return 'proposed' in b ? { ...rest, seen: first } : b;
+    const own = first?.otherwise ?? first?.until_then ?? first ?? { kind: 'speaker' as const };
+    return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own }, proposed: first };
   };
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
@@ -455,10 +456,16 @@ const fitFor = (s: Seen, files: PictureFile[]): ClipFit => fitOf(files.find((f) 
 /** The second of its clip that fits what is said over a picture; null: nothing says which part. */
 function fits(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number): number | null {
   const one = laidOver(b, p)[i], f = files.find((x) => x.file === one?.seen.file);
-  if (!one || one.seen.kind !== 'clip' || !f) return null;
-  let left = one.end, t1 = p.t1;
-  for (const [a, c] of p.spans) { if (left <= c - a + 1e-6) { t1 = a + left; break; } left -= c - a; }
-  return fit(f.seconds, one.end - one.at, fitFor(one.seen, files), named(said?.times ?? [], one.seen.start?.t ?? p.t0, t1));
+  if (!one || one.seen.kind !== 'clip' || f?.kind !== 'clip' || !f.seconds) return null;
+  const shown = Math.min(one.end - one.at, f.seconds), own = one.seen.start?.t;
+  if (shown < 0.2) return null;
+  const t0 = own !== undefined && own >= p.t0 && own <= p.t1 ? own : heardAt(p, one.at);
+  return fit(f.seconds, shown, fitFor(one.seen, files), named(said?.times ?? [], t0, heardAt(p, one.at + shown)));
+}
+/** The second of the recording that is heard `s` seconds into a part (`moment` in in_time.py). */
+function heardAt(p: Part, s: number): number {
+  for (const [a, c] of p.spans) { if (s <= c - a + 1e-6) return a + s; s -= c - a; }
+  return p.spans.at(-1)?.[1] ?? s;
 }
 const byItself = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number) => {
   const to = fits(b, p, said, files, i);
@@ -472,6 +479,41 @@ export function inTime(b: Beat, p: Part, said: Said | undefined, files: PictureF
   const [first, ...more] = order;
   const to = fits({ ...b, seen: { ...first, more, otherwise: b.seen?.otherwise ?? b.seen } }, p, said, files, order.indexOf(rows[i]));
   return to === null ? rows : rows.map((s, k) => (k === i ? { ...s, from: to } : s));
+}
+/** The pictures of a part as an edit holds them. */
+const pics = (b: Beat | undefined, p: Part): Seen[] => (b ? laidOver(b, p).map((x) => bare(x.seen)) : []);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** What an edit changes besides itself: the clips of the parts it shortens, lengthens or lays pictures on show what fits the
+ *  words again. One that is new or was placed by hand stays. `was` and `now`: the entries before and after it; the same sum as
+ *  `follow` in src/rushes/storyboard/in_time.py, and tests/data/clip-refit.json holds the examples both must agree on. */
+export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: Entries, now: Entries): Change[] {
+  const touched = new Set([...Object.keys(was), ...Object.keys(now)].filter((k) => /^beats\/[^/]+\/(start|end|seen)$/.test(k) && !same(was[k], now[k])).map((k) => k.split('/')[1]));
+  if (!touched.size) return [];
+  const state = (e: Entries) => { const d = pictured(doc, e); return { beats: new Map(beatsOf(d).map((b) => [b.id, b])), parts: new Map(resolve(d, words, e).parts.map((p) => [p.id, p])) }; };
+  const before = state(was), after = state(now), first = state({});
+  const out: Change[] = [];
+  for (const id of [...touched].sort()) {
+    const b = after.beats.get(id), p = after.parts.get(id), entry = `beats/${id}/seen`, said = words[id];
+    if (!b || !p) continue;
+    const old = Object.hasOwn(now, entry) ? before : first; // what was proposed was made for the whole part
+    const ob = old.beats.get(id)!, op = old.parts.get(id)!, had = pics(ob, op), rows = pics(b, p);
+    const got = rows.map((s, i) => {
+      const alike = had.flatMap((x, k) => (x.file === s.file && x.from === s.from ? [k] : []));
+      const k = alike.find((x) => same(had[x].start, s.start)) ?? alike[0];
+      const to = k !== undefined && byItself(ob, op, said, files, k) ? fits(b, p, said, files, i) : null;
+      return to === null || to === s.from ? s : { ...s, from: to };
+    });
+    if (same(got, rows)) continue;
+    const back = same(got, pics(first.beats.get(id), first.parts.get(id)!));
+    out.push(back ? { entry, drop: true } : { entry, to: lay(id, got)[entry] });
+  }
+  return out;
+}
+/** Whether somebody chose the pictures of a part: not where only the part of a clip followed a change of the words. */
+export function chosenByHand(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], entries: Entries): boolean {
+  if (!Object.hasOwn(entries, `beats/${b.id}/seen`)) return false;
+  const now = pics(b, p), first = pics({ ...b, seen: b.proposed }, p), what = (rows: Seen[]) => rows.map((s) => ({ ...s, from: 0 }));
+  return !same(what(now), what(first)) || !now.every((s, i) => s.from === first[i].from || byItself(b, p, said, files, i)) || !now.length;
 }
 /** The pictures with one of them showing an earlier or a later part of its clip; null when there is no more of it. */
 export function shiftPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: -1 | 1): Seen[] | null {

@@ -2,7 +2,7 @@
   // The pictures over one part: each can be changed, moved, shown longer or removed on its own. Below them the pictures
   // Rushes offers, from the style or new in the footage folder. Nothing changes until one is taken.
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { addPicture, fileName, holdPicture, inTime, laidOver, lay, nameOf, partShown, seconds, shiftPicture, speakerStays, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
+  import { addPicture, chosenByHand, fileName, holdPicture, inTime, laidOver, lay, nameOf, partShown, seconds, shiftPicture, speakerStays, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
   import Icon from './Icon.svelte';
 
   let { b, id }: { b: BoardSession; id: string } = $props();
@@ -13,7 +13,7 @@
   const rows = $derived(laidOver(beat, part));
   const mine = $derived(b.offers.filter((o) => o.part === id));
   const loose = $derived(b.offers.filter((o) => o.part === null));
-  const own = $derived(Object.hasOwn(b.entries, `beats/${id}/seen`));
+  const own = $derived(chosenByHand(beat, part, said, files, b.entries));
   let open = $state<number | null>(null);
   /** Which picture is being chosen: the number of one that is replaced, or a new one. */
   let choosing = $state<number | 'new' | null>(null);
