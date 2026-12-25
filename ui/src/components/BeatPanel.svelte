@@ -1,10 +1,11 @@
 <script lang="ts">
   // One part of the video in words: what is heard, what is seen and why, and everything that can be done with it.
   import Icon from './Icon.svelte';
+  import BeatPictures from './BeatPictures.svelte';
   import LargeWords from './LargeWords.svelte';
   import NumbersPanel from './NumbersPanel.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { nameOf, seconds, seenLines, step, tokens } from '../lib/storyboard';
+  import { laidOver, nameOf, seconds, seenLines, step, tokens } from '../lib/storyboard';
 
   let { b, id, head = true, onremove, onback, onmove, onstep, onfootage }: {
     b: BoardSession; id: string;
@@ -20,7 +21,9 @@
   const count = $derived(b.now!.parts.filter((p) => p.keep).length);
   const said = $derived(b.answer!.words[id]);
   const words = $derived(part.cut ? tokens(b.doc!, beat, said, part) : []);
-  const seen = $derived(seenLines(beat, b.now!.title));
+  const laid = $derived(part.keep ? laidOver(beat, part).length : 0);
+  /** The pictures have rows of their own below. */
+  const seen = $derived.by(() => { const all = seenLines(beat, b.now!.title); return laid ? { missing: false, lines: all.lines.slice(laid) } : all; });
   const unit = $derived(said?.words.length ? 'one word' : 'half a second');
   const asks = $derived(b.doc!.questions.filter((q) => b.doc!.beats[q.beat - 1]?.id === id && part.keep));
   const can = (side: 'start' | 'end', by: number) => step(beat, said, part, side, by) !== null;
@@ -46,8 +49,9 @@
         <dd>
           {#each seen.lines as line, i (i)}
             {#if seen.missing && i === 0}<p class="need"><Icon name="flag" size={14} /><span><b>Missing shot.</b> {line}</span></p>
-            {:else}<p class:muted={i > 0}>{line}</p>{/if}
+            {:else}<p class:muted={i > 0 || laid > 0}>{line}</p>{/if}
           {/each}
+          {#if part.keep}<BeatPictures {b} {id} />{/if}
           {#if asks.length && onfootage}
             <p class="ask"><span>Do you have it, or can you film it?</span><button class="btn sm" onclick={onfootage}><Icon name="upload" size={14} />Add footage</button></p>
           {/if}
