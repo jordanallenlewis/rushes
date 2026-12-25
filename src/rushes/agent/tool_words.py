@@ -83,12 +83,12 @@ def _command() -> re.Pattern[str]:
     """A command line in a sentence: in backticks, or the command, its action and what looks like its arguments."""
     from ..cli import build_parser  # noqa: PLC0415
 
-    subs = next(a for a in build_parser()._actions if hasattr(a, "_name_parser_map")).choices  # noqa: SLF001
+    subs: Any = next(a.choices for a in build_parser()._actions if hasattr(a, "_name_parser_map"))  # noqa: SLF001
     one = []
     for name in sorted(subs, key=len, reverse=True):
         acts = next((a.choices for a in subs[name]._actions if not a.option_strings and a.choices), None) or ()  # noqa: SLF001
         words = "|".join(re.escape(str(a)) for a in sorted(acts, key=lambda a: -len(str(a))))
-        one.append(rf"{re.escape(name)}(?![\w-])" + (rf"(?: (?:{words})(?:\|[a-z|]+)?(?![\w-]))?" if words else ""))
+        one.append(rf"{re.escape(str(name))}(?![\w-])" + (rf"(?: (?:{words})(?:\|[a-z|]+)?(?![\w-]))?" if words else ""))
     line = rf"(?:{_FETCH}|rushes (?:{'|'.join(one)})(?: (?:{_OPTION}|{_ARG}))*)"
     return re.compile(rf"`(rushes [^`]+|pip install [^`]+)`|(?<![\w`/.\[-])({line})")
 
@@ -248,7 +248,9 @@ def outgoing(env: dict, own: dict, take: str = "") -> dict:
         env["warnings"] = [plain(w, own, take) if isinstance(w, str) else w for w in env["warnings"]]
     data = env.get("data")
     if isinstance(data, dict):
-        new = {k: plain(data[k], own, take) for k in ("next", "error") if isinstance(data.get(k), str) and "rushes " in data[k]}
+        new: dict[str, Any] = {
+            k: plain(data[k], own, take) for k in ("next", "error") if isinstance(data.get(k), str) and "rushes " in data[k]
+        }
         stop = data.get("stopped")
         if isinstance(stop, dict):
             new["stopped"] = {**stop, **{k: plain(stop[k], own, take) for k in ("why", "fix") if stop.get(k)}}

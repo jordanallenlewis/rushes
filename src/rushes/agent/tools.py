@@ -392,7 +392,7 @@ def checked_args(tool: str, args: dict | None, root: Path | None = None) -> dict
     paths resolved; ``usage`` on a bad call."""
     spec = TOOLS.get(tool)
     if spec is None:
-        names = sorted({*TOOLS, *studio_tools.SERVER_TOOLS, GUIDE_TOOL["name"]})
+        names = sorted({*TOOLS, *studio_tools.SERVER_TOOLS, str(GUIDE_TOOL["name"])})
         near = difflib.get_close_matches(tool if tool.startswith("rushes_") else f"rushes_{tool}", names, n=3, cutoff=0.5)
         raise RushesError(
             "usage",
