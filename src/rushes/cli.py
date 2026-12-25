@@ -853,6 +853,7 @@ def _load_ref(ref: str, extra: list[str]):  # noqa: ANN202 - rushes.profiles.Pro
 
 def _profile_history(args: argparse.Namespace, a: str) -> int:
     """``rushes profile history | restore``."""
+    from . import origin  # noqa: PLC0415
     from . import profile_history as H  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
 
@@ -870,26 +871,25 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
-    _agent_keeps_guards(path, H.version_file(path, n))
+    before, was = path.read_bytes(), P.load(name, args.profile_path, validate_it=False).values if origin.guarded() else {}
     H.restore(path, n)
-    P.load(name, args.profile_path)  # the restored file still loads
+    try:
+        now = P.load(name, args.profile_path).values  # the restored file still loads
+        if origin.guarded():
+            _agent_keeps_guards(was, now)
+    except (P.ProfileError, RushesError):
+        if origin.guarded():
+            path.write_bytes(before)
+        raise
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
     return 0
 
 
-def _agent_keeps_guards(now: Path, then: Path) -> None:
+def _agent_keeps_guards(now: dict[str, Any], then: dict[str, Any]) -> None:
     """An agent session brings back no version that asks for less: the sign-offs, the checks and the hidden words are the
-    person's, as they are in every other change it makes."""
-    import tomllib  # noqa: PLC0415
-
-    from . import origin  # noqa: PLC0415
-    from .profiles import flatten  # noqa: PLC0415
-
-    if not origin.guarded():
-        return
-    a, b = (flatten(tomllib.loads(p.read_text(encoding="utf-8"))) for p in (now, then))
+    person's, as they are in every other change it makes. Both are the settings in force, with what the style extends."""
     theirs = ("review.", "scan.", "qa.", "lint.", "stages.")
-    if bad := sorted(k for k in {*a, *b} if k.startswith(theirs) and a.get(k) != b.get(k)):
+    if bad := sorted(k for k in {*now, *then} if k.startswith(theirs) and now.get(k) != then.get(k)):
         raise RushesError(
             "usage",
             f"an agent cannot bring back this version: it changes {', '.join(bad[:5])}",
@@ -2528,7 +2528,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         with RunLock(ctx.outdir):
             fps = signoff.fingerprints(load_state(ctx)["stages"])
             doc = signoff.sign(
-                signoff.load(ctx.outdir),
+                signoff.counted(ctx, signoff.load(ctx.outdir)),
                 group,
                 fps,
                 at=now(),
@@ -2537,11 +2537,12 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                 review_pack=signoff.review_pack_hash(ctx.outdir),
                 run_args=at,
                 by=origin.AGENT if origin.guarded() else origin.PERSON,
+                leave=origin.guarded() and agent_rights.mode() == "all",
             )
             signoff.save(ctx.outdir, doc)
     else:
         fps = signoff.fingerprints(load_state(ctx)["stages"])
-        doc = signoff.load(ctx.outdir)
+        doc = signoff.counted(ctx, signoff.load(ctx.outdir))
     rows = signoff.group_status(doc, fps)
     data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
     if missing:

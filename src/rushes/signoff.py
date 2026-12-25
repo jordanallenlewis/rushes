@@ -140,6 +140,7 @@ def sign(
     review_pack: str | None = None,
     run_args: str = "<take>",
     by: str = "person",
+    leave: bool = False,
 ) -> dict:
     """Record ``group`` as signed for the current fingerprints (pure: returns the new record). Usage errors: an unknown
     group, an earlier group not signed for the current fingerprints, a member stage that has not run."""
@@ -173,6 +174,8 @@ def sign(
         "sample": sample,
         "rushes": __version__,
     }
+    if leave:
+        rec["leave"] = True  # an agent, with the person's leave to sign for them
     if review_pack:
         rec["review_pack"] = review_pack
     out = {**doc, "signoffs": {**(doc.get("signoffs") or {}), group: rec}}
@@ -213,7 +216,7 @@ def remember(take: Path, prof: str, asks: bool) -> None:
     with _LOCK:
         modes = _modes(take)
         new = {**(modes or {}), prof: asks}
-        if new == modes:
+        if new == modes or modes is None and asks:  # a damaged note holds everything already, and says no less
             return
         try:
             with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
@@ -267,7 +270,8 @@ def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False
         return
     remember(take, prof.name, asks)
     try:
-        agent_rights.note_request(run, asks)
+        for folder in {Path(run)} if asks else {Path(run), Path(take) / "_rushes" / prof.name}:
+            agent_rights.note_request(folder, asks)
         if asks:
             agent_rights.hand_over(run)
     except (OSError, RushesError) as e:
@@ -290,11 +294,25 @@ def enforced(ctx: Ctx) -> bool:
     return origin.guarded() and asked(ctx.take, ctx.profile.name, ctx.outdir)
 
 
+def counted(ctx: Ctx, doc: dict) -> dict:
+    """The record without the signatures that do not count here: where a person asked to sign off, an agent's counts only
+    when the person let it sign for them (``rushes mcp --sign-off all``), whenever and through whatever folder it came."""
+    from . import agent_rights, origin  # noqa: PLC0415
+
+    key = "review.signoff"
+    own = origin.guarded() and ctx.profile.source.get(key) == "--set"  # an agent that asks itself for a hands-on run
+    theirs = bool(ctx.p(key, False)) and not own or agent_rights.reserved()
+    if not theirs and not asked(ctx.take, ctx.profile.name, ctx.outdir):
+        return doc
+    good = {g: r for g, r in (doc.get("signoffs") or {}).items() if r.get("by") != origin.AGENT or r.get("leave")}
+    return {**doc, "signoffs": good}
+
+
 def holding(ctx: Ctx) -> list[dict]:
     """The sign-offs that are not signed for the current stage keys (enforcement and ``--no-signoff`` aside)."""
     from .pipeline import load_state  # noqa: PLC0415
 
-    rows = group_status(load(ctx.outdir), fingerprints(load_state(ctx)["stages"]))
+    rows = group_status(counted(ctx, load(ctx.outdir)), fingerprints(load_state(ctx)["stages"]))
     return [r for r in rows if r["state"] != "signed"]
 
 

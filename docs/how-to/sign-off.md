@@ -19,7 +19,8 @@ look first, so switching it can make the cut again.
 What you ask for once, there or by starting a run with **Hands-on** in the studio, also holds for every later run of an
 [agent program](mcp.md) on the same recordings and profile, and for everything it makes in the same run folder, whatever it
 sends: its final video waits for you. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
-request back. It is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
+request back. Where you asked, a sign-off an agent gave does not count, also an earlier one, unless you
+let it sign for you with `rushes mcp --sign-off all`. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
 
 ## The loop
 

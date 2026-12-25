@@ -390,9 +390,11 @@ class Guide:
         from ..project_desk import sources  # noqa: PLC0415
 
         there: list[dict] = []
-        for t in [t for t in d["takes"] if NO_TEXT not in t["take"] and self._sayable([t["take"]], {})][
-            :3
-        ]:  # a call cannot name a folder that is no text
+        for t in d["takes"]:
+            if len(there) == 3:
+                break
+            if NO_TEXT in t["take"] or not self._sayable([t["take"]], {}):
+                continue  # a call cannot name a folder that is no text, and a hidden name is not said
             styles = [r["profile"] for r in t["projects"]]
             own = {
                 "take": f"./{t['take']}" if t["take"].startswith("-") else t["take"],
@@ -714,7 +716,9 @@ class Guide:
         if d.get("next"):
             return [step("rushes_guide", {"task": d["task"], "skill": d["next"]}, "The next part of this guide.")]
         if waits := self.memory.waits_for_guide.pop(d["task"], None):
-            return [{**waits, "why": f"The guide is read. Now do this: {waits['why']}"}]
+            # where the person's sign-off is next, being content with what one read is a way on too
+            theirs = [s for s in self._stand(waits["args"]) if "to sign" in s.get("ask_person", "")]
+            return [{**waits, "why": f"The guide is read. Now do this: {waits['why']}"}, *theirs]
         return self._somewhere()
 
     def done_doctor(self, args: dict, d: dict) -> list[dict]:

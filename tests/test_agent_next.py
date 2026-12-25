@@ -779,3 +779,14 @@ def test_the_same_failure_in_the_background_is_counted_with_it(ways):
 def test_an_empty_session_folder_is_no_project(tmp_path):
     it = next_step.Guide(tmp_path, next_step.Memory(), lambda task: None, list)
     assert it._folder({"take": "."}) is None
+
+
+def test_being_content_with_what_one_read_leads_to_the_persons_sign_off(ways, monkeypatch):
+    from rushes import project_desk
+
+    monkeypatch.setattr(project_desk, "show", lambda *a: _state(agent_may_sign=False))
+    it = ways(unread="rushes")
+    it.after("rushes_review_pack", {"take": "harbour"}, envelope("pack", True, {}))
+    it.unread = lambda task: None
+    judge, theirs = it.after("rushes_guide", {"task": "feedback"}, envelope("g", True, {"task": "feedback", "next": None}))
+    assert judge["tool"] == "rushes_feedback" and "studio" in theirs["ask_person"]

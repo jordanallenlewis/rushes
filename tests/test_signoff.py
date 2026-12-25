@@ -437,6 +437,78 @@ def test_no_other_folder_or_style_leads_past_the_request(tmp_path, monkeypatch, 
     capsys.readouterr()
 
 
+def test_a_signature_of_the_agent_does_not_count_where_a_person_asked(tmp_path, monkeypatch, capsys):
+    """Given before the request, or to its own project whose folder a run of the person's then used."""
+    from rushes import agent_rights, pipeline
+    from rushes.cli import main
+    from rushes.profiles import load
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    p, q = tmp_path / "p", tmp_path / "q"
+    p.mkdir()
+    q.mkdir()
+    pipeline.load_stages()
+    made = []
+    monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", lambda ctx: made.append(ctx.outdir))
+    only = ["--only", "render", "--force", "--json"]
+    signoff.remember(p, "talking-head", True)
+    _as_agent(monkeypatch)
+    for take, style in ((p, "vlog"), (q, "talking-head")):
+        run = take / "_rushes" / style
+        agent_rights.claim(take, run, load(style))
+        _folder(run)
+        for g in signoff.ORDER:
+            assert main(["signoff", g, str(take), "--profile", style, "--json"]) == 0
+        assert main(["run", str(p), "--out", str(run), *only]) == 1  # the person's project, in that folder
+    assert made == []
+    # its own project, signed by itself; then the person asks to see it
+    assert main(["run", str(q), "--set", "review.signoff=true", *only]) == 0
+    _as_agent(monkeypatch, False)
+    assert main(["run", str(q), "--set", "review.signoff=true", *only]) == 1
+    _as_agent(monkeypatch)
+    assert main(["run", str(q), *only]) == 1 and len(made) == 1
+    monkeypatch.setenv(agent_rights.ENV, "all")  # now with leave, which stays when the person runs it
+    for g in signoff.ORDER:
+        assert main(["signoff", g, str(q), "--json"]) == 0
+    _as_agent(monkeypatch, False)
+    assert main(["run", str(q), "--set", "review.signoff=true", *only]) == 0 and len(made) == 2
+    capsys.readouterr()
+
+
+def test_an_agent_that_may_sign_nothing_gets_no_video_by_what_it_signed_before(tmp_path, monkeypatch, capsys):
+    from rushes import agent_rights
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    _as_agent(monkeypatch)
+    monkeypatch.setenv(agent_rights.ENV, "own")
+    agent_rights._save(out, {"started_by": "agent", "profile": "talking-head", "take": "take"})
+    for g in signoff.ORDER:
+        assert main(["signoff", g, str(take), "--out", str(out), "--json"]) == 0
+    monkeypatch.setenv(agent_rights.ENV, "none")
+    assert main(["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]) == 1
+    capsys.readouterr()
+
+
+def test_a_damaged_note_is_not_made_smaller(tmp_path):
+    note = tmp_path / "_rushes" / signoff.MODES_FILE
+    note.parent.mkdir()
+    note.write_text('{"talking-head": true, "vl')
+    signoff.remember(tmp_path, "mine", True)
+    assert signoff.asked(tmp_path, "talking-head", tmp_path / "run")
+
+
+def test_taking_back_from_another_folder_counts_everywhere(tmp_path):
+    from rushes import agent_rights
+    from rushes.profiles import load
+
+    home, other = tmp_path / "_rushes" / "talking-head", tmp_path / "other"
+    signoff.settle_request(tmp_path, home, load("talking-head", None, None, ["review.signoff=true"]))
+    assert agent_rights.asks_sign_off(home)
+    signoff.settle_request(tmp_path, other, load("talking-head"), no_signoff=True)
+    assert not signoff.asked(tmp_path, "talking-head", home)
+
+
 def test_the_request_stays_with_a_run_folder_of_its_own_name(tmp_path, monkeypatch, capsys):
     from rushes.cli import main
 
