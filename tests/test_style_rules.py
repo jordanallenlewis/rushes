@@ -431,3 +431,140 @@ def test_a_file_replaced_at_the_same_moment_is_not_written_over(mine, monkeypatc
     with pytest.raises(RushesError, match="same moment"):
         mine.change(set_={"captions.size": 0.05})
     assert mine.path.read_text() == 'extends = "talking-head"\n'
+
+
+# ------------------------------------------------------------------------------------------------ parents in several folders
+@pytest.fixture
+def spread(tmp_path, monkeypatch):
+    """A profile whose parents are in two other folders, all named on the command line."""
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
+    dirs = [tmp_path / n for n in ("one", "two", "three")]
+    for d, name, body in zip(
+        dirs,
+        ("mine", "middle", "root"),
+        (
+            'extends = "middle"\n[captions]\nsize = 0.07\n',
+            'extends = "root"\n[captions]\nsize = 0.06\n',
+            'extends = "talking-head"\n[captions]\nsize = 0.05\n[cut]\nmax_pause = 0.9\n',
+        ),
+        strict=True,
+    ):
+        d.mkdir()
+        (d / f"{name}.toml").write_text(body)
+    return dirs
+
+
+def test_rules_of_a_profile_whose_parents_are_in_two_folders(spread, capsys) -> None:
+    from rushes.cli import main
+
+    flags = [x for d in spread for x in ("--profile-path", str(d))]
+    said = lambda *more: (main(["profile", "rules", "mine", *flags, "--json", *more]), json.loads(capsys.readouterr().out))  # noqa: E731
+    code, got = said()
+    (size,) = got["data"]["rules"]
+    assert code == 0 and size["else"] == f"Captions {round(0.06 * 1080)} px high"  # what the middle one says
+    assert said("--off", "captions.size")[0] == 0 and said("--set", "cut.max_pause=0.5")[0] == 0
+    prof = P.load("mine", [str(d) for d in spread])
+    assert prof.get("captions.size") == 0.06 and prof.get("cut.max_pause") == 0.5
+    assert R.without(prof, {"cut.max_pause"}).get("cut.max_pause") == 0.9
+    assert R.explained(prof, [{"key": "cut.max_pause", "current": 0.5, "proposed": 0.7}])[0]["conflicts"]
+
+
+def test_a_parent_that_is_gone_stops_no_list(spread) -> None:
+    prof = P.load("mine", [str(d) for d in spread])
+    (spread[2] / "root.toml").unlink()
+    assert R.rules(prof)["rules"][0]["else"] == ""  # nothing is known below it, and nothing fails
+
+
+@pytest.mark.parametrize("answer", ["learn", "copy"])
+def test_learn_reads_and_copies_a_profile_whose_parents_are_in_two_folders(spread, tmp_path, capsys, answer) -> None:
+    from rushes.cli import main
+
+    from .test_style_learn import _take
+
+    takes = [str(_take(tmp_path / "takes", n, profile={"captions.position": 0.82})) for n in "abc"]
+    flags = [x for d in spread for x in ("--profile-path", str(d))]
+    more = ["--write", "--as", "other"] if answer == "copy" else []
+    assert main(["profile", "learn", "mine", *flags, "--takes", *takes, "--json", *more]) == 0
+    got = json.loads(capsys.readouterr().out)["data"]
+    assert [r["key"] for r in got["rows"]] == ["captions.position"]
+    if answer == "copy":
+        assert P.load("other", [str(d) for d in spread]).get("captions.position") == 0.82
+
+
+# ------------------------------------------------------------------------------------------------ files, comments and locks
+def test_answers_that_were_emptied_leave_the_file(tmp_path, monkeypatch) -> None:
+    """Saving further keeps what a draft does not mention; an answer it holds empty was taken back."""
+    from rushes.profile_builder import save_profile
+
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
+    given = {"name": "Mine", "base_profile": "talking-head"}
+    full = {
+        "render_fps": 50,
+        "render_width": 1280,
+        "render_height": 720,
+        "brand_font_family": "Inter",
+        "accent_colour": "#112233",
+    }
+    keys = {"render.fps", "render.width", "render.height", "brand_values.font", "brand_values.accent_color"}
+    save = lambda more: P.flatten(tomllib.loads(save_profile(  # noqa: E731
+        given | more, directory=tmp_path, overwrite=True, keys={}, cleared=[]).read_text()))  # fmt: skip
+    assert keys <= save(full).keys()
+    assert keys <= save({}).keys()  # not mentioned: the file goes on saying it
+    empty = {"render_fps": None, "render_width": None, "render_height": None, "brand_font_family": "", "accent_colour": ""}
+    assert not keys & save(empty).keys()
+
+
+@pytest.mark.parametrize("font", [{"brand_font_file": ""}, {}])
+def test_an_emptied_font_takes_its_folder_along(tmp_path, font) -> None:
+    from rushes.profile_builder import save_profile
+
+    given = {"name": "Mine", "base_profile": "talking-head"}
+    path = save_profile(given | {"brand_font_file": "/fonts/Mine.ttf"}, directory=tmp_path, keys={})
+    assert P.flatten(tomllib.loads(path.read_text()))["brand_values.font_dir"]
+    save_profile(given | {"brand_font_family": "", **font}, directory=tmp_path, overwrite=True, keys={}, cleared=[])
+    assert not {"brand_values.font", "brand_values.font_dir"} & P.flatten(tomllib.loads(path.read_text())).keys()
+
+
+def test_the_comments_of_a_table_go_off_and_come_back_with_its_rule(mine) -> None:
+    mine.path.write_text(FILE + '\n[transitions.cut]  # mine\nstyle = "dissolve"  # soft\nduration_s = 0.4  # and slow\n')
+    mine.change(off=["transitions.cut"])
+    mine.change(on=["transitions.cut"])
+    line = next(x for x in mine.path.read_text().splitlines() if x.startswith("cut = "))
+    assert line.endswith("  # mine  # soft  # and slow") and mine.doc()["transitions"]["cut"]["duration_s"] == 0.4
+    mine.path.write_text(FILE + '\n[transitions.cut]\nstyle = "dissolve"  # soft\n')
+    mine.change(set_={"transitions.cut": {"style": "none"}})
+    assert 'cut = { style = "none" }  # soft' in mine.path.read_text()
+
+
+def test_a_list_over_several_lines_can_be_changed(mine) -> None:
+    several = 'locks = [\n  "sound.music",  # a # in "words"\n  # on its own\n  "cut.max_pause",\n]  # the end'
+    mine.path.write_text(FILE.replace('locks = ["sound.music"]', several))
+    mine.change(lock=["captions.size"])
+    assert mine.doc()["locks"] == ["captions.size", "cut.max_pause", "sound.music"]
+    text = mine.path.read_text()
+    assert all(x in text for x in ('# a # in "words"', "# on its own", "# the end"))
+    mine.path.write_text(FILE.replace('locks = ["sound.music"]', several))
+    mine.change(unlock=["sound.music", "cut.max_pause"])
+    assert mine.doc()["locks"] == [] and mine.doc()["captions"]["bold"] is True
+
+
+def test_a_value_over_several_lines_goes_and_comes_back(mine) -> None:
+    mine.path.write_text(FILE + '\n[transitions]\nstyle = """\ndissolve"""\n[sound.duck]\n')
+    before = mine.doc()["transitions"]["style"]
+    mine.change(off=["transitions.style"])
+    assert "transitions" not in {k: v for k, v in mine.doc().items() if v}
+    profile_edit.set_key(mine.path, "captions.bold", False, provenance="x", lock=False)
+    assert mine.doc()["style"]["off"]["transitions.style"] == before
+
+
+def test_a_lock_must_name_a_setting(mine) -> None:
+    before = mine.path.read_text()
+    with pytest.raises(RushesError, match="captions.szie") as e:
+        mine.change(lock=["captions.szie"])
+    assert "captions.size" in e.value.fix and mine.path.read_text() == before
+    with pytest.raises(RushesError, match="captoins"):
+        mine.change(unlock=["captoins"])
+    mine.change(lock=["cut.max_pause", "graphics"])  # a setting, or a whole section
+    mine.path.write_text(mine.path.read_text().replace('"graphics"', '"grafics"'))  # misspelled by hand once
+    mine.change(unlock=["grafics"])
+    assert mine.doc()["locks"] == ["cut.max_pause", "sound.music"]

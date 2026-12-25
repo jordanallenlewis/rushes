@@ -341,6 +341,7 @@ class Profile:
     platforms: dict[str, dict[str, Any]] = field(default_factory=dict)
     entries: dict[str, dict[str, str]] = field(default_factory=dict)  # MERGED_KEYS: key -> entry -> file it came from
     made: dict[str, str] = field(default_factory=dict)  # flat key -> the shared style whose lock says it (still inherited)
+    extra: list[str] = field(default_factory=list)  # the folders it was looked for in besides the usual ones (--profile-path)
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
@@ -535,7 +536,7 @@ def load(
         flat["name"] = own_name
         source["name"] = str(path)
     entries = {k: v for k, v in entries.items() if source.get(k) != "--set"}  # --set replaces the whole table
-    prof = Profile(name=own_name, path=path, values=flat, source=source, chain=chain, entries=entries)
+    prof = Profile(name=own_name, path=path, values=flat, source=source, chain=chain, entries=entries, extra=list(extra or []))
     prof.made = {k: f for k, (f, below) in made.items() if source.get(k) == below}
     prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
@@ -743,12 +744,12 @@ def diff(a: Profile, b: Profile) -> list[tuple[str, Any, Any]]:
     ]
 
 
-def new(name: str, extends: str, dest_dir: Path, description: str = "") -> Path:
+def new(name: str, extends: str, dest_dir: Path, description: str = "", extra: list[str] | None = None) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     p = dest_dir / f"{name}.toml"
     if p.exists():
         raise ProfileError(f"{p} already exists")
-    find(extends)  # must exist
+    find(extends, extra)  # must exist
     p.write_text(
         f'''# {name}: your profile. Only write what differs from "{extends}"; `rushes profile explain {name}` shows every
 # effective value and where it came from. Keys: docs/profile-reference.md.

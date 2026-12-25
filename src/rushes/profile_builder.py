@@ -244,6 +244,21 @@ def _overrides(answer: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# An answer that may be left empty -> the settings it gives. A font's name also stands for the folder it is in.
+_MAY_BE_EMPTY = {
+    "render_fps": ("render.fps",), "render_width": ("render.width",), "render_height": ("render.height",),
+    "accent_colour": ("brand_values.accent_color",), "brand_font_family": ("brand_values.font", "brand_values.font_dir"),
+}  # fmt: skip
+
+
+def _emptied(given: dict[str, Any]) -> set[str]:
+    """The settings of the answers ``given`` holds empty: taken back, where an answer it leaves out says nothing."""
+    empty = {i for i in _MAY_BE_EMPTY if i in given and (given[i] is None or not str(given[i]).strip())}
+    if given.get("brand_font_file"):
+        empty.discard("brand_font_family")  # the file names the font
+    return {key for i in empty for key in _MAY_BE_EMPTY[i]}
+
+
 def _toml_value(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -567,7 +582,7 @@ def save_profile(
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. ``cleared``:
     this is a profile edited further, not another one under its name; what its file holds besides the draft stays
-    (``_carried``), without the keys the person took back in the draft."""
+    (``_carried``), without the keys the person took back in the draft and the answers they emptied."""
     text = build_profile(given, keys)
     slug = profile_slug(given.get("name"))
     root = (directory or user_profiles_dir()).expanduser()
@@ -583,7 +598,7 @@ def save_profile(
         snapshot(candidate, "the profile builder replaced it")
         return _publish(text, root, slug, overwrite)
     with alone(candidate):  # a rule changed at the same moment is carried over, or finds the new file
-        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
+        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, *_emptied(given), "name", "description", "extends"}
         text = _carried(candidate.read_text(encoding="utf-8"), text, own)
         snapshot(candidate, "the profile builder replaced it")
         return _publish(text, root, slug, overwrite)

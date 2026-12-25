@@ -99,7 +99,12 @@ def _shots(edits: dict, log: dict) -> list[dict]:
             v, items = c.get("value"), edits.get(c["path"])
             if c["path"] not in ("moves", "graphics", "transitions") or not isinstance(v, dict) or not isinstance(items, list):
                 continue
-            shot = canon([c["path"], {k: x for k, x in v.items() if k in ("kind", "t", "sid", "k", "end", "join", "insert")}])
+            shot = canon(
+                [
+                    c["path"],
+                    {k: x for k, x in v.items() if k in ("kind", "t", "sid", "k", "end", "join", "rush", "insert", "cold_open")},
+                ]
+            )
             if shot in seen or not any(v.items() <= item.items() for item in items if isinstance(item, dict)):
                 continue
             seen.add(shot)  # the newest edit of a shot is the one that counts, whoever made it
@@ -252,8 +257,8 @@ def new_profile(prof: Any, name: str) -> Any:
     slug, folder = profile_slug(name), _folder(prof)
     if _taken(slug, folder):
         raise RushesError("usage", f"there is already a profile named {slug}", fix="choose another name")
-    path = P.new(slug, prof.name, folder)
-    return P.load(str(path), [str(folder)])
+    path = P.new(slug, prof.name, folder, extra=prof.extra)
+    return P.load(str(path), [str(folder), *prof.extra])
 
 
 def answer(
@@ -309,7 +314,7 @@ def answer(
         if said := [r["key"] for r in q["rows"] if r.get("repeated") and choices.get(r["key"]) in ("always", "video")]:
             from .profiles import load  # noqa: PLC0415
 
-            fresh = load(str(prof.path)) if out["written"] and name is None else prof
+            fresh = load(str(prof.path), prof.extra) if out["written"] and name is None else prof
             style_learn.settle(fresh, style_learn.find_takes(Path(ctx.take).parent, prof.name), said)
     return {**out, "answers": {k: v["answer"] for k, v in kept.items()}}
 

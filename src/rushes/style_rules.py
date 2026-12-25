@@ -170,6 +170,21 @@ def settings(prof: Any, keys: list[str]) -> list[dict]:
     return out
 
 
+def _unknown(prof: Any, keys: list[str]) -> None:
+    """Refuse a lock on what is no setting: a misspelled one would hold nothing, and nobody would see it."""
+    import difflib  # noqa: PLC0415
+
+    from .profiles import known_keys  # noqa: PLC0415
+
+    known = known_keys() | set(prof.values)
+    there = known | {k.rpartition(".")[0] for k in known if "." in k}
+    for k in keys:
+        if k in there or any(k.startswith(f"{x}.") and isinstance(v, dict) for x, v in prof.values.items()):
+            continue
+        near = difflib.get_close_matches(k, sorted(there), n=1)
+        raise _usage(f"{k} is not a setting", f"did you mean {near[0]}?" if near else "docs/profile-reference.md lists them")
+
+
 def _held(key: str, locks: list[str]) -> bool:
     from .profiles import _locked  # noqa: PLC0415
 
@@ -191,11 +206,18 @@ def without(prof: Any, keys: set[str]) -> Any:
     from . import profiles as P  # noqa: PLC0415
 
     try:
-        below = P.load(str(prof.chain[1]), validate_it=False) if len(prof.chain) > 1 else None
-    except RushesError:
+        below = P.load(str(prof.chain[1]), prof.extra, validate_it=False) if len(prof.chain) > 1 else None
+    except (P.ProfileError, RushesError):
         below = None
     values = {k: (below.get(k) if below is not None else None) for k in keys}
-    return P.Profile(name=prof.name, path=prof.path, values={**prof.values, **values}, source=prof.source, chain=prof.chain)
+    return P.Profile(
+        name=prof.name,
+        path=prof.path,
+        values={**prof.values, **values},
+        source=prof.source,
+        chain=prof.chain,
+        extra=prof.extra,
+    )
 
 
 def rules(prof: Any) -> dict:
@@ -427,6 +449,7 @@ def _change(prof: Any, path: Path, set_, off, on, undo, remove, lock: list[str],
     lists: dict[str, Any] = {}
     if lock or unlock:
         held = list(_now(prof, path, "locks") or [])  # as the file says it now: another page may have changed it
+        _unknown(prof, [*lock, *(k for k in unlock if k not in held)])  # one misspelled by hand can be taken out
         whole = [x for k in unlock for x in held if k != x and k.startswith(f"{x}.")]
         if whole:
             raise _usage(f"{', '.join(whole)} is locked as a whole", "change locks in the profile file")

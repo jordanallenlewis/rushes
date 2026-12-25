@@ -23,6 +23,22 @@ max_chars = 28  # my line length
 """
 
 
+@pytest.mark.parametrize(
+    "wish",
+    ["avoid hard cuts", "avoiding hard cuts", "I hate hard cuts", "I dislike hard cuts", "I can't stand hard cuts",
+     "skip the hard cuts", "fewer hard cuts", "less hard cuts", "too many hard cuts", "a whip instead of hard cuts",
+     "avoid straight cuts only", "avoid soft cuts", "avoid a whip into b-roll", "avoid big captions"],
+)  # fmt: skip
+def test_a_dislike_never_asks_for_what_it_names(wish) -> None:
+    assert sn.map_phrase(sn.phrases(wish)[0]) == []
+
+
+def test_a_wish_after_a_dislike_still_counts() -> None:
+    got = {e["key"]: e["value"] for p in sn.phrases("I hate fades, hard cuts only and no music") for e in sn.map_phrase(p)}
+    assert got["transitions.cut"] == {"style": "none"} and got["sound.music"] == "none"
+    assert sn.map_phrase("fewer zooms")[0]["key"] == "moves.max_per_min"
+
+
 def _mine(tmp_path, body: str = MINE):
     d = tmp_path / "profiles"
     d.mkdir(exist_ok=True)

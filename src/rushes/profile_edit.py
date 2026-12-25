@@ -54,15 +54,26 @@ def toml_key(k: str) -> str:
     return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else toml_value(k)
 
 
-def _comment(line: str) -> str:
-    """The comment behind a value on its line, with the space before it."""
-    for m in re.finditer("#", line):
+_CODE = re.compile(r"""(?:[^"'#]|"(?:\\.|[^"\\])*"|'[^']*')*""")
+
+
+def _comment(*lines: str) -> str:
+    """The comments behind a value on its line (or lines), with the space before them."""
+    if len(lines) > 1 and any(q in x for x in lines for q in ('"""', "'''")):
+        return ""  # what looks like a comment there may be the text itself
+    rest = [x[m.end() :].rstrip() for x in lines if (m := _CODE.match(x))]
+    return "".join(f"  {x}" for x in rest if x.startswith("#"))
+
+
+def _until(lines: list[str], i: int) -> int:
+    """The line after the value that starts on line ``i``: a list, or a text, can stand on several."""
+    for end in range(i + 1, len(lines) + 1):
         try:
-            tomllib.loads(line[: m.start()])
+            tomllib.loads("\n".join(lines[i:end]))
         except tomllib.TOMLDecodeError:
-            continue  # a # inside the value
-        return "  " + line[m.start() :].rstrip()
-    return ""
+            continue
+        return end
+    return i + 1
 
 
 def _save(path: Path, text: str, seen: str) -> None:
@@ -121,7 +132,8 @@ def _set_in_table(lines: list[str], table: str | None, name: str, value: str) ->
     pat = _name_re(name)
     for i in range(start, end):
         if pat.match(lines[i]):
-            return [*lines[:i], f"{name} = {value}{_comment(lines[i])}", *lines[i + 1 :]]
+            to = _until(lines, i)
+            return [*lines[:i], f"{name} = {value}{_comment(*lines[i:to])}", *lines[to:]]
     at = end
     while at > start and not lines[at - 1].strip():
         at -= 1  # after the table's last line, before its trailing blank lines
@@ -217,12 +229,15 @@ OFF = "style.off"  # a rule that is switched off: its key with its value, so it 
 def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
     """``lines`` without ``name`` in ``table``, also where it stands as a table of its own (``[transitions.cut]``). The
     comments on lines of their own stay."""
-    now, pat, out = None, _name_re(name), []
+    now, pat, out, skip = None, _name_re(name), [], 0
     own = f"{table}.{name}" if table else name
-    for line in lines:
+    for i, line in enumerate(lines):
+        if i < skip:
+            continue
         if m := _HEADER.match(line):
             now = m.group(1).strip()
         elif now == table and pat.match(line):
+            skip = _until(lines, i)
             continue
         if now == own and line.strip() and not line.lstrip().startswith("#"):
             continue
@@ -237,19 +252,23 @@ def _own_table(lines: list[str], key: str) -> bool:
 def _put_line(lines: list[str], table: str | None, name: str, value: str) -> list[str]:
     """``_set_in_table``, also where ``name`` stood as a table of its own: the one line takes its place."""
     if _own_table(lines, f"{table}.{name}" if table else name):
+        value += _said(lines, table, name)
         lines = _drop(lines, table, name)
     return _set_in_table(lines, table, name, value)
 
 
 def _said(lines: list[str], table: str | None, name: str) -> str:
-    """The comment behind ``name`` in ``table``: it goes with a rule that is switched off, and comes back with it."""
-    now, pat = None, _name_re(name)
-    for line in lines:
+    """The comment behind ``name`` in ``table``: it goes with a rule that is switched off, and comes back with it. Of a
+    table of its own, the comments behind its header and its values; those on lines of their own stay where they are."""
+    now, pat, own, words = None, _name_re(name), f"{table}.{name}" if table else name, ""
+    for i, line in enumerate(lines):
         if m := _HEADER.match(line):
             now = m.group(1).strip()
         elif now == table and pat.match(line):
-            return _comment(line)
-    return ""
+            return _comment(*lines[i : _until(lines, i)])
+        if now == own and not line.lstrip().startswith("#"):
+            words += _comment(line)
+    return words
 
 
 def _put(doc: dict, key: str, value: Any) -> None:

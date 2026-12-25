@@ -21,7 +21,7 @@ Invariants:
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
 - A value equal to the current one is listed under ``unchanged``, not as a row.
-- A match right after a negation ("don't", "not", "never") that the pattern does not hold itself is no match: such a
+- A match right after a negation ("don't", "never", "avoid", "I hate") that the pattern does not hold itself is no match: such a
   phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
 - Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
 """
@@ -51,7 +51,10 @@ ABOUT_CHARS = 160
 _WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
 _SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+")
 _ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
-_NEGATION = re.compile(r"\b(?:no|not|don'?t|never|without|zero)\b")
+_NEGATION = re.compile(
+    r"\b(?:no|not|don'?t|never|without|zero|avoid(?:s|ing)?|hat(?:e|es|ing)|dislikes?|(?:can'?t|cannot) stand|skip|fewer|less"
+    r"|too (?:many|much)|instead of|rather than)\b"
+)
 NEGATION_REACH = 24  # characters: a negation ending this close before a match negates it ("i don't want big captions")
 
 # What a model may propose from a description of a style: the creative choices of SAFE_SET_KEYS a person would name in
@@ -232,6 +235,8 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
     for r in open_rows:  # these words take the place of the notes there are, so the old notes are no conflict
         r["says"] = says(r["key"], r["proposed"], r["current"], prof=prof)
         r["conflicts"] = [c for c in older(prof, r["key"], r["proposed"]) if c["kind"] != "notes"]
+    for r in unchanged:
+        r["says"] = says(r["key"], r["current"], prof=prof)
     return {
         "phrases": ps,
         "rows": open_rows,
