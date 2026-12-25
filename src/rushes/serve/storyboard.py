@@ -211,10 +211,13 @@ class Boards:
     ) -> None:
         """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background.
         ``plays``: file -> the half minutes of it that are shown; without it the first."""
-        need = {n: (plays or {}).get(n) or {0} for n in wanted}
-        light = {n: (files.get(n) or {}).get("light") for n in wanted}
-        lacks = {n: {k for k in ks if light[n] is None or (k < len(light[n]) and not light[n][k])} for n, ks in need.items()}
-        missing = {n: ks for n, ks in lacks.items() if n not in files or (ks and light[n] is not None)}
+        missing: dict[str, set[int]] = {}
+        for n in wanted:
+            need, light = (plays or {}).get(n) or {0}, files.get(n, {}).get("light")
+            if n not in files:
+                missing[n] = need
+            elif light and (lacks := {k for k in need if k < len(light) and not light[k]}):
+                missing[n] = lacks
         there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:

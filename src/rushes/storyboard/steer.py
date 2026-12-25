@@ -236,7 +236,7 @@ def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dic
 
 def _layout(pic: dict, clip: dict) -> str:
     """Whether the speaker stays over a picture: as decided on the storyboard, else as the profile has it for this clip."""
-    return pic.get("layout") or (clip.get("fit") or {}).get("layout") or INSERT_DEFAULTS["layout"]
+    return pic.get("layout") or (clip.get("fit") or {}).get("layout") or str(INSERT_DEFAULTS["layout"])
 
 
 def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool) -> dict:
@@ -408,7 +408,8 @@ def _which(t: Table, c: dict, row: dict) -> tuple[list[dict], int]:
 def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if "which" in c and c.get("also"):
         raise _no("A picture is changed or added, not both.", "give which or also")
-    asked, old = c, None
+    asked = c
+    old: dict[str, Any] = {}
     there, k = _which(t, c, row) if "which" in c else (offers.pictures(t.beats[row["id"]]) if c.get("also") else [], None)
     if k is None:
         _need(c, "file")
@@ -433,14 +434,14 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         secs = min(left, clip["seconds"], float(c.get("seconds", left)))
-        if "from" not in asked and (old is None or old["file"] != clip["file"] or _fits(t, row, clip, old) == old["from"]):
+        if "from" not in asked and (not old or old["file"] != clip["file"] or _fits(t, row, clip, old) == old["from"]):
             fits = _fits(t, row, clip, {**seen, "hold": secs})  # nobody chose the part by hand: the one the words ask for
             seen["from"] = seen["from"] if fits is None else fits
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
     if "speaker" in asked:
         seen["layout"] = "screen+cam" if asked["speaker"] else "screen"
-    elif old is not None and old.get("layout") and old["file"] == clip["file"]:
+    elif old.get("layout") and old["file"] == clip["file"]:
         seen["layout"] = old["layout"]
     if seen["hold"] < PICTURE_MIN_S:
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")

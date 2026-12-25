@@ -41,11 +41,11 @@ _COUNTED = {
     "pounds", "tons", "tonnes", "percent", "stations", "times", "years", "hours", "days", "watts", "kilograms", "kilos",
     "islands", "species", "words", "homes", "houses", "families",
 }  # fmt: skip
-_TEENS = {
+_TEENS: dict[str, int] = {
     w: n for n, w in enumerate("ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 10)
 }
-_TENS = {w: n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
-_ONES = {w: n for n, w in enumerate("one two three four five six seven eight nine".split(), 1)}
+_TENS: dict[str, int] = {w: n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_ONES: dict[str, int] = {w: n for n, w in enumerate("one two three four five six seven eight nine".split(), 1)}
 
 
 def _plain(word: str) -> str:
