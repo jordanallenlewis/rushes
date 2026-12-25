@@ -242,8 +242,8 @@
   .view { position: relative; min-height: 0; max-height: 62dvh; overflow: auto; border-radius: var(--r-md); background: var(--c-bg); overscroll-behavior: contain; }
   .sheet { position: relative; width: 100%; overflow: hidden; cursor: pointer; user-select: none; touch-action: pan-y; }
   .sheet img { display: block; width: 100%; height: 100%; outline: 0; }
-  .part { position: absolute; border-radius: 2px; box-shadow: 0 0 0 2px var(--c-text), 0 0 0 200vmax rgb(0 0 0 / 0.55); cursor: grab; touch-action: none; }
-  .mark { position: absolute; border-radius: 2px; background: rgb(255 214 92 / 0.42); pointer-events: none; }
+  .part { position: absolute; border-radius: var(--r-xs); box-shadow: 0 0 0 2px var(--c-text), 0 0 0 200vmax var(--c-smoke); cursor: grab; touch-action: none; }
+  .mark { position: absolute; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-focus) 42%, transparent); pointer-events: none; }
   .side { display: flex; flex-direction: column; gap: var(--s-6); min-width: 0; min-height: 0; overflow-y: auto; padding: 2px; }
   .side p { overflow-wrap: anywhere; }
   .line { display: grid; grid-template-columns: 56px 1fr 1fr; align-items: center; gap: var(--s-2); }
