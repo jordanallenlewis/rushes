@@ -175,7 +175,7 @@ def explain(e: BaseException) -> RushesError | None:
 # ---------------------------------------------------------------------------------- commands for this very installation
 # Not matched: a command that names its own python or environment already (``fit`` ran before), and one for another computer.
 _PIP = re.compile(
-    r"(?<![\w/\\.\"-])(?:uv |python3? -m )?pip install (?!--python )(?P<up>-U |--upgrade )?"
+    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?!--python )(?P<up>-U |--upgrade )?"
     r"(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?(?! on the worker)"
 )
 _IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.)?")

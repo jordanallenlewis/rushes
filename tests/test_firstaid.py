@@ -272,8 +272,10 @@ def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
 # --------------------------------------------------------------------------------------- what the first review broke
 @pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
 @pytest.mark.parametrize("text", [ASR, BOTH, "pip install 'rushes[asr]' and python -m pip install torch"])
-def test_a_text_that_passes_twice_stays_the_same(how, text, installed, monkeypatch):
+@pytest.mark.parametrize("pip", [True, False])
+def test_a_text_that_passes_twice_stays_the_same(how, text, pip, installed, monkeypatch):
     installed(how)
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object() if pip else None)
     for exe in ("/env/bin/python", "/env/bin/python3.13", "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe"):
         monkeypatch.setattr(firstaid.sys, "executable", exe)
         assert firstaid.fit(firstaid.fit(text)) == firstaid.fit(text)
