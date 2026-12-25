@@ -209,6 +209,72 @@ def test_the_page_is_told_what_is_wrong(board, client, body, status):  # noqa: F
     assert rows(board.take) == {}
 
 
+def test_a_file_as_windows_saves_it(board, client):  # noqa: F811
+    import base64
+
+    raw = "Ort;Höhe\r\nKöln;1,5\r\nGießen;2,5\r\n".encode("cp1252")
+    sent = {"table": {"name": "orte.csv", "base64": base64.b64encode(raw).decode()}}
+    (got,) = [t for t in client.post(URL, json=sent).json()["data"]["tables"] if t["file"] == "orte.csv"]
+    assert (board.take / "data" / "orte.csv").read_bytes() == raw and got["first"][0] == ["Köln", "1,5"]
+    assert got["columns"][1] == {"name": "Höhe", "kind": "number", "least": 1.5, "most": 2.5, "gaps": 0}
+
+
+def test_a_number_that_can_be_two_is_asked_everywhere(board, client):  # noqa: F811
+    table = {"name": "leute.csv", "text": "Jahr;Leute\n2001;1.234\n2002;2.345\n"}
+    (got,) = [t for t in client.post(URL, json={"table": table}).json()["data"]["tables"] if t["file"] == "leute.csv"]
+    assert got["columns"][1]["asks"]["cell"] == "1.234" and "least" not in got["columns"][1]
+    data = {**DATA, "file": "leute.csv", "title": "People"}
+    with pytest.raises(RushesError) as e:
+        board.do({**CHANGE, "data": data})
+    assert 'Line 2 of leute.csv says "2001;1.234"' in e.value.message and rows(board.take) == {}
+    ask = {"part": A, "file": "leute.csv", "text": "bars, source the town"}
+    assert client.post(URL, json=ask).status_code == 400
+    got = client.post(URL, json={**ask, "decimal": ","}).json()["data"]
+    assert got["row"]["scene"]["data"]["decimal"] == ","
+    texts = json.dumps([n["format"] for n in got["scene"]["score"]["nodes"] if "format" in n]), got["scene"]["score"]["shapes"]
+    assert texts and client.post(URL, json={"part": A, "data": got["row"]["scene"]["data"]}).status_code == 200
+
+
+def test_a_change_keeps_the_words_a_picture_stands_on(board, client):  # noqa: F811
+    board.do({**CHANGE, "word": "boat"})
+    ((entry, row),) = rows(board.take).items()
+    whole = client.post(URL, json={"part": A, "data": DATA}).json()["data"]["row"]
+    got = client.post(URL, json={"part": A, "entry": entry, "data": {**DATA, "title": "Warmer"}}).json()["data"]
+    assert (got["entry"], got["row"]["t"], got["row"]["until"]) == (entry, row["t"], row["until"]) and whole["t"] < row["t"]
+
+
+def test_damaged_text_and_a_file_in_the_way(board, client):  # noqa: F811
+    import shutil
+
+    for body in (
+        '{"part": "%s", "file": "temperature.csv", "text": "bars \\ud800, source me"}' % A,
+        '{"table": {"text": "a,b\\n\\ud800,2"}}',
+    ):
+        r = client.post(URL, content=body, headers={"content-type": "application/json"})
+        assert r.status_code == 400 and "damaged letter" in r.json()["error"]["message"]
+    shutil.rmtree(board.take / "data")
+    (board.take / "data").write_text("mine")
+    r = client.post(URL, json={"table": {"name": "a.csv", "text": "a,b\n1,2\n"}})
+    assert r.status_code == 400 and "file called data" in r.json()["error"]["message"]
+    assert (board.take / "data").read_text() == "mine"
+
+
+def test_two_files_of_one_name(board, tmp_path):
+    from rushes import project_desk
+
+    take = board.take  # noqa: F811
+    for k in "ab":
+        (tmp_path / k).mkdir()
+        (tmp_path / k / "same.csv").write_text(f"x,v\n1,{ord(k)}\n2,3\n")
+    with pytest.raises(RushesError, match="same name"):
+        project_desk.add(take, [str(tmp_path / k / "same.csv") for k in "ab"])
+    (tmp_path / "a" / "new.csv").write_text("x,v\n1,2\n2,3\n")
+    project_desk.add(take, [str(tmp_path / "a" / "same.csv")])
+    with pytest.raises(RushesError, match="another same.csv"):  # and nothing of it is kept
+        project_desk.add(take, [str(tmp_path / "a" / "new.csv"), str(tmp_path / "b" / "same.csv")])
+    assert not (take / "data" / "new.csv").exists()
+
+
 def test_a_video_of_two_recordings(tmp_path):
     """Each recording has its own clock: the picture stands on the words of the one it names, wherever that part plays."""
     from rushes.storyboard import drawn

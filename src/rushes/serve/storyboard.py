@@ -12,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import binascii
 import json
 import os
 import re
@@ -335,19 +336,38 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
 
 def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -> dict:
     """What showing numbers on a part would look like: the row to save as an edit and the scene to play. Nothing is
-    written but a new table (``table``: {name, text}), which goes into the take's ``data`` folder."""
+    written but a new table (``table``: {text} of a pasted one, or {name, base64}: a file as it is), which goes into the take's
+    ``data`` folder."""
+    import base64  # noqa: PLC0415
+
     from ..scenes.numbers import T  # noqa: PLC0415
     from ..storyboard import steer  # noqa: PLC0415
 
-    known = {"profile", "part", "file", "text", "data", "word", "until", "table"}
-    if set(body) - known or not all(isinstance(body.get(k, ""), str) for k in ("part", "file", "text", "word", "until")):
+    known = {"profile", "part", "file", "text", "data", "word", "until", "table", "entry", "decimal"}
+    if set(body) - known or not all(
+        isinstance(body.get(k, ""), str) for k in ("part", "file", "text", "word", "until", "entry", "decimal")
+    ):
         raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
+    try:
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # half of a letter, which no file can hold
+        raise RushesError("usage", "There is a damaged letter in this text.", fix="Type it again.") from None
     out: dict[str, Any] = {}
     if (new := body.get("table")) is not None:
-        if not isinstance(new, dict) or set(new) - {"name", "text"} or not isinstance(new.get("text"), str):
+        if (
+            not isinstance(new, dict)
+            or set(new) - {"name", "text", "base64"}
+            or not all(isinstance(v, str) for v in new.values())
+            or ("text" in new) == ("base64" in new)
+        ):
             raise RushesError("usage", "This is not a table.", fix='{"table": {"name": "a.csv", "text": "..."}}')
         try:
-            kept = T.keep(take, new["name"], new["text"].encode("utf-8")) if new.get("name") else T.pasted(take, new["text"])
+            if "base64" in new:  # which letters it is written in is for the reader to say, not for the browser
+                kept = T.keep(take, new.get("name", ""), base64.b64decode(new["base64"], validate=True))
+            else:
+                kept = T.keep(take, new["name"], new["text"].encode("utf-8")) if new.get("name") else T.pasted(take, new["text"])
+        except binascii.Error:
+            raise RushesError("usage", "This is not a table.", fix="Reload the page and try again.") from None
         except T.BadTable as e:
             raise RushesError("usage", f"{e}.", fix="Choose another file, or correct this one.") from None
         out["file"] = kept.name
@@ -358,7 +378,7 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
         if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
             raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
         t = steer.Table(take, run, p)
-        c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until")}
+        c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until", "entry", "decimal")}
         with origin.acting(origin.at_page()):
             out |= steer.plan_numbers(t, c, t.part(body["part"]))
     return out | {"tables": numbers.tables(take)}

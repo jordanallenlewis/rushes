@@ -5,15 +5,16 @@
   import Select from './Select.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { focusTrap } from '../lib/focusTrap';
-  import { blank, KINDS, ofKind, onMap, tidy, type NumbersDoc, type NumbersTry } from '../lib/numbers';
+  import { blank, bytes, KINDS, ofKind, onMap, readIn, tidy, type NumbersDoc, type NumbersTry } from '../lib/numbers';
   import { paintScene } from '../lib/scenePlayer';
 
-  let { b, id, now, onclose }: { b: BoardSession; id: string; now: { data: NumbersDoc } | null; onclose: () => void } = $props();
+  let { b, id, now, onclose }: { b: BoardSession; id: string; now: { entry: string; data: NumbersDoc } | null; onclose: () => void } = $props();
   const WAIT = 450, REST_S = 1.6;
   let tables = $state.raw(untrack(() => b.answer?.numbers?.tables ?? []));
   let doc = $state<NumbersDoc | null>(untrack(() => (now ? JSON.parse(JSON.stringify(now.data)) : null)));
   let file = $state(untrack(() => now?.data.file ?? b.answer?.numbers?.tables.find((t) => !t.problem)?.file ?? ''));
   let text = $state('');
+  let decimal = $state(untrack(() => now?.data.decimal ?? ''));
   let pasting = $state(false);
   let pasted = $state('');
   let got = $state.raw<NumbersTry | null>(null);
@@ -27,6 +28,10 @@
   const table = $derived(tables.find((t) => t.file === file));
   const columns = $derived(table?.columns ?? []);
   const numbers = $derived(columns.filter((c) => c.kind === 'number' && c.name !== doc?.x));
+  const asks = $derived(columns.find((c) => c.asks)?.asks ?? null);
+  const open = $derived(!!asks && !decimal); // nothing is drawn before the question is answered
+  // a picture that is changed keeps the words it stands on
+  const same = $derived(now ? { entry: now.entry } : {});
   const score = $derived(got?.scene?.score ?? null);
 
   async function send(body: Record<string, unknown>): Promise<NumbersTry | null> {
@@ -45,12 +50,13 @@
       if (mine === asked) busy = false;
     }
   }
-  async function add(name: string | null, content: string): Promise<void> {
-    const answer = await send({ table: name ? { name, text: content } : { text: content } });
+  async function add(new_: { name: string; base64: string } | { text: string }): Promise<void> {
+    const answer = await send({ table: new_ });
     if (!answer?.file) return;
     file = answer.file;
     doc = null;
     got = null;
+    decimal = '';
     pasting = false;
     pasted = '';
   }
@@ -58,17 +64,18 @@
     const f = files?.[0];
     if (!f) return;
     if (f.size > 2 << 20) { problem = 'This file is larger than 2 MB. Keep only what the picture needs.'; return; }
-    await add(/\.(csv|tsv|txt)$/i.test(f.name) ? f.name : `${f.name}.csv`, await f.text());
+    await add({ name: /\.(csv|tsv|txt)$/i.test(f.name) ? f.name : `${f.name}.csv`, base64: await bytes(f) });
     picker.value = '';
   }
   async function ask(): Promise<void> {
-    const answer = await send({ part: id, file, text });
+    const answer = await send({ part: id, file, text, ...same, ...(decimal ? { decimal } : {}) });
     if (answer?.row) { got = answer; doc = JSON.parse(JSON.stringify(answer.row.scene.data)); }
   }
   async function attempt(): Promise<void> {
     if (!doc) return;
+    if (open) { got = null; problem = 'Say first how the numbers in this table are written.'; return; }
     if (!doc.source.trim()) { got = null; problem = 'Say where the numbers come from. It is shown under the picture.'; return; }
-    const answer = await send({ part: id, data: tidy($state.snapshot(doc) as NumbersDoc) });
+    const answer = await send({ part: id, ...same, data: tidy($state.snapshot(doc) as NumbersDoc) });
     got = answer?.row ? answer : null;
   }
   /** A field was changed: draw it again when the hand rests. */
@@ -78,6 +85,17 @@
     clearTimeout(timer);
     got = null;
     timer = setTimeout(() => void attempt(), WAIT);
+  }
+  function answer(mark: string): void {
+    decimal = mark;
+    problem = '';
+    if (doc) change({ decimal: mark });
+  }
+  function setStart(at: string): void {
+    const start: { word?: string; t?: number } = {};
+    doc = { ...doc!, start };
+    setWord(doc.start!, at);
+    if (!at) change({ start: undefined });
   }
   function setWord(row: { word?: string; t?: number }, at: string): void {
     const w = words[Number(at)];
@@ -135,7 +153,7 @@
         <div class="field"><span class="label" id="numbers-table">Table</span>
           <div class="row">
             {#if tables.length}
-              <Select class="grow" aria-labelledby="numbers-table" value={file} onchange={(e) => { file = e.currentTarget.value; doc = null; got = null; problem = ''; }}>
+              <Select class="grow" aria-labelledby="numbers-table" value={file} onchange={(e) => { file = e.currentTarget.value; doc = null; got = null; problem = ''; decimal = ''; }}>
                 {#each tables as t (t.file)}<option value={t.file} disabled={!!t.problem}>{t.file}</option>{/each}
               </Select>
             {/if}
@@ -145,16 +163,23 @@
           <input bind:this={picker} type="file" accept=".csv,.tsv,.txt,text/csv" hidden aria-label="Choose a table" onchange={(e) => void choose(e.currentTarget.files)} />
           {#if pasting}
             <textarea rows="5" bind:value={pasted} aria-label="Paste a table" placeholder={'year,people\n2001,1200\n2002,1350'}></textarea>
-            <button class="btn" disabled={!pasted.trim() || busy} onclick={() => void add(null, pasted)}>Use this table</button>
+            <button class="btn" disabled={!pasted.trim() || busy} onclick={() => void add({ text: pasted })}>Use this table</button>
           {/if}
-          {#if columns.length}<p class="muted small">{table?.rows} rows: {columns.map((c) => c.name).join(', ')}</p>{/if}
+          {#if columns.length}<p class="muted small">{table?.rows} rows: {columns.map(readIn).join(', ')}</p>{/if}
         </div>
+        {#if asks}
+          <fieldset class="ask"><legend class="label">What is {asks.cell}?</legend>
+            <p class="small">Line {asks.line} says “{asks.text}”. It can be read in two ways, and nothing else in the file settles it.</p>
+            <label><input type="radio" name="decimal" checked={decimal === ','} onchange={() => answer(',')} />{asks.comma} (a comma has the decimals)</label>
+            <label><input type="radio" name="decimal" checked={decimal === '.'} onchange={() => answer('.')} />{asks.point} (a point has the decimals)</label>
+          </fieldset>
+        {/if}
         {#if table && !table.problem}
           <label class="field"><span class="label">What should it show?</span>
             <textarea rows="2" maxlength="2000" bind:value={text} placeholder="The yearly change as bars, mark 2024, source NASA"></textarea></label>
           <div class="row">
-            <button class="btn" class:primary={!doc} disabled={!text.trim() || busy} onclick={() => void ask()}>Make the picture</button>
-            {#if !doc}<button class="btn" onclick={() => { doc = blank(table); void attempt(); }}>Fill in the fields</button>{/if}
+            <button class="btn" class:primary={!doc} disabled={!text.trim() || busy || open} onclick={() => void ask()}>Make the picture</button>
+            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...(decimal ? { decimal } : {}) }; void attempt(); }}>Fill in the fields</button>{/if}
           </div>
         {/if}
         {#if doc}
@@ -194,6 +219,11 @@
             <label class="field"><span class="label">From</span><input class="input" bind:value={doc.from} oninput={() => change()} placeholder="First row" /></label>
             <label class="field"><span class="label">To</span><input class="input" bind:value={doc.to} oninput={() => change()} placeholder="Last row" /></label>
           </div>
+          <div class="field"><span class="label" id="numbers-start">The numbers begin</span>
+            <Select aria-labelledby="numbers-start" value={wordAt(doc.start ?? {})} onchange={(e) => setStart(e.currentTarget.value)}>
+              <option value="">At once</option>
+              {#each words as w, i (i)}<option value={String(i)}>On “{w[0]}”</option>{/each}
+            </Select></div>
           {#if doc.groups}
             {#each doc.groups as g, n (n)}
               <fieldset><legend class="label">{n ? 'Second average' : 'First average'}</legend>
@@ -246,6 +276,7 @@
   .checks label { display: flex; align-items: center; gap: var(--s-2); }
   fieldset { display: grid; gap: var(--s-2); justify-items: start; margin: 0; padding: 0; border: 0; min-width: 0; }
   fieldset .row { width: 100%; }
+  .ask label { display: flex; align-items: center; gap: var(--s-2); }
   hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--c-line); }
   .problem { color: var(--c-warning); }
   .actions { display: flex; justify-content: flex-end; gap: var(--s-4); }

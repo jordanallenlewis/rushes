@@ -92,9 +92,9 @@ SCHEMA: dict[str, Any] = {
             },
             "data": {
                 "type": "object",
-                "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, marks}. "
+                "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, decimal, start, marks}. "
                 f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. y: the column (lines: up to four). map, globe: also lat, lon, name, stay, trail; globe: reach. marks: "
-                "[{x, label, word}], a row by its x and the word it is pointed out on. start: {word}, when the numbers begin. groups (averages): two of {from, to, label, word}. Values come from the file, never from you. "
+                "[{x, label, word}], a row by its x and the word it is pointed out on. start: {word}, when the numbers begin. groups (averages): two of {from, to, label, word}. decimal: '.' or ',', only when a table's column says `asks` (1,234 can be two numbers): ask the person, never guess. Values come from the file, never from you. "
                 "Full description: docs/stages/data-pictures.md.",
             },
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
@@ -452,6 +452,8 @@ def plan_numbers(t: Table, c: dict, row: dict) -> dict:
     words = [w for w in words if row["t0"] - edits.EPS <= w[1] and w[2] <= row["t1"] + edits.EPS]
     first = t.phrase(row, c["word"])[0][1] if "word" in c else -math.inf
     last = t.phrase(row, c["until"])[1][1] if "until" in c else math.inf
+    if (was := t.entries.get(c.get("entry", ""))) and not {"word", "until"} & set(c):  # changed: it keeps its words
+        first, last = was["t"] - edits.EPS, was.get("until", math.inf) + edits.EPS
     words = [w for w in words if first <= w[1] <= last]
     file, tries = beat["at"]["file"], []
     if "data" in c:
@@ -464,7 +466,8 @@ def plan_numbers(t: Table, c: dict, row: dict) -> dict:
         tries.append((data, {"by": origin.who(), "why": ""}))
     else:
         cfg = None if origin.who() == origin.AGENT else {**t.prof.section("llm"), "job": "ideas"}  # an agent is the model
-        tries = numbers.asked(t.take, c["text"], c.get("file"), words, cfg)
+        mark = {",": " ; with a decimal comma", ".": " ; with a decimal point"}.get(c.get("decimal", ""), "")
+        tries = numbers.asked(t.take, c["text"] + mark, c.get("file"), words, cfg)
     for n, (data, who) in enumerate(tries):
         try:
             entry, value = numbers.compose(t.take, file, words, data)
