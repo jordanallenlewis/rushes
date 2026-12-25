@@ -33,6 +33,7 @@ from typing import Any
 
 from .. import exposure_match, holds, overlays
 from ..artifacts import read_artifact
+from ..bigtype.saved import is_on
 from ..compute import affinity_cpus
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -488,6 +489,16 @@ class Plans:
         ]
         dissolves = [[a, n] for a, n in sorted(load_dissolves(ctx).items())] if looks["camera"] else []
 
+        # -- the speaker beside the large words
+        framing: list[dict] = []
+        if is_on(ctx.profile) and "spokentype" not in (ctx.p("stages.skip") or []):
+            if step("spokentype", "work/type.json"):
+                from ..stages.render import load_framing  # noqa: PLC0415
+
+                framing = [vars(g) for g in load_framing(ctx)]
+            else:
+                stand_ins.append({"id": "large", "say": "The large words come once they are drawn.", "ready": False})
+
         # -- captions: the step's own, else the same step run early
         burn = bool(ctx.p("captions.burn", True)) and str(ctx.p("captions.mode", "running")) != "off"
         looks["captions"] = step("captions", "work/captions.ass")
@@ -612,7 +623,7 @@ class Plans:
             "state": "ready", "width": width, "height": height, "fps": [rate.numerator, rate.denominator], "frames": frames,
             "fit": plan.get("fit", "crop" if not plan else "pad"), "source_size": [row.get("width"), row.get("height")],
             "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": [[a, b, c or {}] for a, b, c in shades],
-            "moves": moves, "dissolves": dissolves, "layers": layers, "captions": letters,
+            "moves": moves, "framing": framing, "dissolves": dissolves, "layers": layers, "captions": letters,
             "sound": {
                 "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"] if spoken else None, "offset": voice["offset"],
                 "stamp": _stamp(run, (f"work/{sound}.wav",)),

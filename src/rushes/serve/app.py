@@ -36,6 +36,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import hidden as hidden_mod
 from .. import projects
+from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
@@ -1442,7 +1443,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         prof = profile_of(body.get("profile"))
         t, run = run_dir(take, prof)
-        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body))
+        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body, profile_dirs()))
 
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
@@ -1513,6 +1514,17 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(*missing, plain=True)
         kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         return _send_beneath(file.resolve().parent, file.resolve().name, missing, {"Cache-Control": "private, no-store"}, kind)
+
+    @handle("serve media")
+    async def type_font_ep(request: Request) -> Response:
+        """The faces the large words are set in, for the storyboard: named by the pair and the size, never by a path."""
+        missing = ("no such font", "take the pair from GET /storyboard")
+        pair, level = type_draw.PAIRS.get(request.path_params["pair"]), request.path_params["level"]
+        if pair is None or level not in ("small", "big"):
+            raise _NotFound(*missing, plain=True)
+        return _send_beneath(
+            type_draw.FONTS, getattr(pair, level), missing, {"Cache-Control": "private, max-age=86400"}, "font/ttf"
+        )
 
     @handle("serve media")
     async def light_still_ep(request: Request) -> Response:
@@ -2719,6 +2731,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/@font/{key}", live_font_ep),
         Route("/media/{take}/{profile}/@sound/{name}.wav", live_sound_ep),
         Route("/media/{take}/@music/{mood}", music_ep, methods=["GET", "HEAD"]),
+        Route("/media/{take}/@type/{pair}/{level}", type_font_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
         Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),

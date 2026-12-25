@@ -19,7 +19,8 @@ other side falls into shade, and every word sharpens into its final place as it 
 - **The shade** follows the soft cut-out when `matte.enabled` is on: it starts behind the head and falls partly on the
   dark side of the person. Where the recording ends beside the words, everything goes into the dark, an outstretched arm
   too. Without a cut-out it is a long gradient that stays clear of the face. Over footage, or with several
-  people in the shot, it comes in from the side the words stand at and is only as deep as the words need.
+  people in the shot, it comes in from the side the words stand at and is only as deep as the words need. The light stays
+  on the people; over text that is part of the picture the shade runs evenly.
 - **Pauses.** With no block for more than 1.2 s the light slowly comes back, all of it in a pause of 3 s, and goes again
   before the next word. In shorter pauses it stays, so it never pumps. In a wide frame the speaker keeps their place for
   up to 4 s; after that, and in an upright one after 1.4 s, the whole picture glides back.
@@ -28,7 +29,7 @@ other side falls into shade, and every word sharpens into its final place as it 
 
 `work/type.json` (`rushes.type/1`) is the one record of words, sizes, lines, places and frames. The render reads the framing
 from it, the captions leave out the lines it shows (the SRT and VTT files stay complete), and qa's `large_type` gate
-measures the finished picture: 4.5:1 behind every word on every frame, no word on a face or on text in the
+measures the finished picture: 4.5:1 behind every word on every frame, no word on a face, a hand or on text in the
 footage, readable on a phone.
 
 It is left out of Shorts, and stays away from cards, drawn scenes, full camera beats and screen
@@ -68,3 +69,18 @@ entrance = "words"     # words: as they are said; line, none: a block at once
 
 `words` says how many words the block takes, `big = -1` sets none of them large. A place given by hand is kept as it is;
 qa still measures it.
+
+## In the storyboard
+
+The storyboard plays the large words before anything is rendered (`rushes.storyboard.large_type`). The same functions
+choose the sentences, the sizes, the lines and the places, from the light copies instead of the recording, and the page
+draws the result with the same fonts and times. It keeps them in `work/storyboard/type.json`.
+
+- **Approve** freezes every block. The step puts it exactly there. Only where the full picture has somebody in that place
+  it looks for another one, and `work/followed/spokentype.json` and the check of the finished video say so.
+- **Change** a block under "Large words" of its part: the text, the big word, line breaks, size, place, time, or captions
+  instead. Each change is one entry of the history and can be undone.
+- Without a face finder the sketch cannot tell where people are. Then the page says so and the finished video places the
+  words itself.
+- The sketch has no soft cut-out, so its shade stays clear of the head where the finished one falls partly on it. A block
+  changed later in Review wins over the storyboard.

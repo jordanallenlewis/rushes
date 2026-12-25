@@ -51,6 +51,8 @@ def said_in(row: dict, said: dict | None, trims: list[list[float]]) -> list[list
 def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[dict]:
     """The parts in the video, in playing order, with everything a step has to follow. ``rev`` is the hash of what is
     approved about a part: its own words, picture, cards and place, and nothing that a neighbour decides."""
+    from . import large_type  # noqa: PLC0415 - it needs the step, which reads the approval
+
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
     beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     out = []
@@ -72,6 +74,8 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
         }
+        if hand := large_type.edits_of(entries, row["id"]):  # their places follow from this and the picture
+            own["large"] = hand
         text = spell(" ".join(w[0] for w in words), spelling)
         out.append(
             {
@@ -83,6 +87,7 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
                 "text": text,
                 "words": words,
                 "seconds": row["s"],
+                **({"type": there["type"]} if "type" in (there := said.get(row["id"]) or {}) else {}),
                 "rev": rev_of(own),
             }
         )
@@ -167,6 +172,7 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     """(document, its version, edits in force, the words of its parts, the words of its recordings): what the storyboard
     page shows now. ``entries``: with these edits instead."""
     from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
+    from . import large_type  # noqa: PLC0415
 
     boards = Boards()
     if entries is None:
@@ -177,7 +183,9 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
         return None
     doc, rev, _ = got
     files = boards.files(take, prof)
-    return doc, rev, entries, boards.said(take, doc, rev, files), boards.words(take, files)
+    said = boards.said(take, doc, rev, files)
+    shown = large_type.kept(run, large_type.state_of(doc, said, entries, files)[0])
+    return doc, rev, entries, large_type.attach(said, shown), boards.words(take, files)
 
 
 def said_rev(approved: dict) -> str:
@@ -210,9 +218,11 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
     }
 
 
-def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str | None = None) -> dict:
+def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str | None = None, profile: Any = None) -> dict:
     """Freeze the storyboard as it is now. ``seen``: the version the person looked at; another one is refused, so a
-    change made elsewhere meanwhile is never approved unseen."""
+    change made elsewhere meanwhile is never approved unseen. ``profile``: the settings, for the large words they ask for."""
+    from . import large_type  # noqa: PLC0415
+
     if by == "person" and origin.guarded():
         agent_rights.check(run, "approve the storyboard")
         by = origin.AGENT
@@ -228,6 +238,8 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
         raise RushesError(
             "usage", "The storyboard changed since you looked at it.", fix="Look at the newest version, then approve it."
         )
+    if profile is not None:
+        got = (*got[:3], large_type.placed(take, run, profile, *got[:4]), got[4])
     with _LOCK:
         out = _frozen(got, load(run), prof, by)
         write_artifact(Path(run) / FILE, "storyboard_approved", out)
@@ -368,7 +380,7 @@ class Gate:
 
             log("storyboard: made and approved by the profile (review.storyboard = auto)")
             Maker(take, ctx.profile, self.run).make()
-        approve(take, self.run, prof, by="profile")
+        approve(take, self.run, prof, by="profile", profile=ctx.profile)
         ctx.events.decided("storyboard", "review.storyboard = auto: approved by the profile", chosen="approved")
 
     def _bind(self, ctx: Ctx) -> RushesError | None:
