@@ -232,7 +232,7 @@ Every number is a profile key; `short-vertical` keeps its tighter values.
 
 A recording that is itself edited can cut to another picture while the last word before it still sounds. A piece never shows
 that next shot, so its picture stops at the cut. The sound of the word goes on (`src/rushes/word_over_scene.py`): it is
-followed in the voice's level from the word's last letters until it is over, at most 0.6 s, and never into the next word, a
+followed in the voice's level from the word's last letters until it is over, at least to where the word is written to end and at most 0.6 s, and never into the next word, a
 sentence the privacy scan dropped, or a word you took out.
 
 A whoosh, applause or the noise of the next shot often starts on that cut, and is as loud as the word. So the pitch and the colour of the
