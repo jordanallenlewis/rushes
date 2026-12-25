@@ -102,7 +102,8 @@ def emit(env: dict, compact: bool = False) -> int:
     return EXIT[err["kind"]] if err else EXIT["stage_failed"]
 
 
-STABLE = {"run", "status", "profile", "doctor", "publish"}
+STABLE = {"run", "status", "style", "profile", "doctor", "publish"}
+OLD_COMMANDS = {"profile": "style"}  # they keep working, and no page or help lists them
 
 
 def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
@@ -115,6 +116,8 @@ def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
         if isinstance(a, argparse._SubParsersAction) or a.type not in (None, str, int, float):  # noqa: SLF001
             return None
         flag = next((f for f in a.option_strings if f.startswith("--")), None)
+        if a.dest in ("profile", "profile_path"):  # shown as --style; the name of the field stays
+            flag = "--" + a.dest
         key = flag[2:].replace("-", "_") if flag else a.dest
         kind = {int: "integer", float: "number"}.get(a.type, "string")
         if isinstance(a, argparse._StoreTrueAction):  # noqa: SLF001
@@ -137,11 +140,16 @@ def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
 
 
 def _command_info(p: argparse.ArgumentParser) -> dict:
-    flags, positionals = [], []
+    flags, old, positionals = [], [], []
 
     def collect(parser: argparse.ArgumentParser) -> None:
+        shown = {a.dest for a in parser._actions if a.help is not argparse.SUPPRESS}  # noqa: SLF001
         for a in parser._actions:  # noqa: SLF001
             if a.help is argparse.SUPPRESS:
+                if a.option_strings and a.dest in shown:  # the name an option had before: it still works
+                    old.extend(a.option_strings)
+                elif not a.option_strings and a.dest != argparse.SUPPRESS:
+                    positionals.append(a.dest)
                 continue
             if a.option_strings:
                 flags.extend(a.option_strings)
@@ -155,7 +163,8 @@ def _command_info(p: argparse.ArgumentParser) -> dict:
     return {
         "help": p.description or "",
         "positionals": list(dict.fromkeys(positionals)),
-        "flags": sorted(set(flags)),
+        "flags": sorted({*flags, *old}),
+        "old_flags": sorted(set(old)),
         "tier": "stable" if p.prog.split()[-1] in STABLE else "beta",
     }
 
@@ -168,6 +177,8 @@ def contract(parser: argparse.ArgumentParser) -> dict:
     cmds = {}
     for name, p in sub.choices.items():
         info = _command_info(p)
+        if name in OLD_COMMANDS:
+            info["now"] = OLD_COMMANDS[name]
         if schema := _input_schema(p):
             info["inputSchema"] = schema
         info["help"] = helps.get(name) or info["help"]
@@ -230,7 +241,7 @@ _EVENT_MEANING = {
 _KIND_MEANING = {
     "usage": "bad arguments or a missing file named on the command line",
     "bad_input": "an input file, manifest or downloaded file failed validation",
-    "profile_invalid": "a profile key or value is wrong (the message names it, with a did-you-mean)",
+    "profile_invalid": "a style key or value is wrong (the message names it, with a did-you-mean)",
     "missing_tool": "an external program is not installed (ffmpeg, Node for HyperFrames ...)",
     "stage_failed": "a stage could not finish",
     "gate_failed": "a quality gate failed; nothing is derived from the master",
@@ -256,13 +267,15 @@ def contract_markdown(parser: argparse.ArgumentParser) -> str:
         "## Commands",
         "",
         "Stable commands keep their flags and JSON fields within a major version (ADR 0012); beta commands may change in a",
-        "minor release.",
+        "minor release. An option that had another name before still takes it: the JSON lists those names as `old_flags`.",
         "",
         "| Command | Tier | Arguments | Flags | What it does |",
         "|---|---|---|---|---|",
     ]
     for name, i in c["commands"].items():
-        flags = " ".join(f"`{f}`" for f in i["flags"] if f not in ("-h", "--help"))
+        if "now" in i:
+            continue
+        flags = " ".join(f"`{f}`" for f in i["flags"] if f not in ("-h", "--help", *i["old_flags"]))
         pos = " ".join(f"`{p}`" for p in i["positionals"]) or "-"
         L.append(f"| `{name}` | {i['tier']} | {pos} | {flags} | {(i['help'] or '').replace('|', '/')} |")
     L += [

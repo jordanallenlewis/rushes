@@ -26,6 +26,8 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
+from rushes.profiles import SHARED_SUFFIXES
+
 HUB = os.environ.get("HUB_URL", "").rstrip("/")
 API = yaml.safe_load((Path(__file__).resolve().parents[1] / "docs" / "reference" / "hub-api.yaml").read_text(encoding="utf-8"))
 needs_hub = pytest.mark.skipif(not HUB, reason="HUB_URL is not set")
@@ -184,7 +186,7 @@ def test_signed_index():
 @needs_hub
 def test_a_style_from_publish_to_withdraw():
     one, two = os.environ["HUB_TOKEN"], os.environ["HUB_TOKEN_2"]
-    files = sorted(Path(os.environ["HUB_STYLES"]).glob("*.rushes-profile.toml"))
+    files = sorted(f for x in SHARED_SUFFIXES for f in Path(os.environ["HUB_STYLES"]).glob(f"*{x}"))
     sent = [
         {
             "file": f.read_text(),

@@ -20,12 +20,12 @@ from .contract import RushesError
 ACTIONS = {
     "search": "find shared styles on the internet",
     "look": "one shared style: its versions and ratings",
-    "get": "a profile of yours that builds on a shared style",
+    "get": "get a shared style: you have your own copy of it, to use and change",
     "try": "a quick draft of one take with a shared style; installs nothing",
     "update": "the newest version of a style you got (without a name: what is new)",
-    "fork": "copy a shared style into a profile of your own",
-    "remove": "delete a profile you got",
-    "publish": "share a profile of yours with everyone",
+    "fork": "copy a shared style for good: updates of the original no longer reach it",
+    "remove": "delete a style you got",
+    "publish": "share a style of yours with everyone",
     "withdraw": "take back a style of yours",
     "rate": "rate a shared style",
     "report": "report a shared style",
@@ -49,13 +49,14 @@ class Actions(list):
 def add_arguments(p: argparse.ArgumentParser) -> None:
     _add_arguments(p)
     if not hub.offered():
-        for a in p._action_groups[-1]._group_actions:  # noqa: SLF001 - argparse has no other way to its last group
-            a.help = argparse.SUPPRESS
+        for q in getattr(p, "parsers", [p]):  # rushes.cli._StyleParsers: one for each action
+            for a in q._action_groups[-1]._group_actions:  # noqa: SLF001 - argparse has no other way to its last group
+                a.help = argparse.SUPPRESS
 
 
 def as_help() -> str:
     """What ``--as`` means here, added to its help: ``profile learn`` has the same option."""
-    return "; publish: the style's name on the hub (default: the profile's)" if hub.offered() else ""
+    return "; publish: its name on the hub (default: the name it has here)" if hub.offered() else ""
 
 
 def _add_arguments(p: argparse.ArgumentParser) -> None:
@@ -158,15 +159,15 @@ def _run(args: argparse.Namespace, out: Any) -> int:
         "get": (1, 2, "get handle/name [my-name]"),
         "try": (2, 2, "try handle/name <take>"),
         "fork": (2, 2, "fork handle/name my-name"),
-    }.get(a, (1, 1, f"{a} {'my-profile' if a in ('publish', 'update', 'remove') else 'handle/name'}"))
+    }.get(a, (1, 1, f"{a} {'my-style' if a in ('publish', 'update', 'remove') else 'handle/name'}"))
     if not least <= len(more) <= most:
-        raise RushesError("usage", f"rushes profile {a} takes {usage.partition(' ')[2]}", fix=f"rushes profile {usage}")
+        raise RushesError("usage", f"rushes style {a} takes {usage.partition(' ')[2]}", fix=f"rushes style {usage}")
     name = more[0]
     if a == "look":
         return _look(args, out, name)
     if a == "get":
         plan = hub_styles.get(name, more[1] if len(more) > 1 else None)
-        return _go(args, out, plan, "you have it: rushes run <take> --profile {profile}")
+        return _go(args, out, plan, "you have it: rushes run <take> --style {profile}")
     if a == "fork":
         return _go(args, out, hub_styles.fork(name, more[1]), "{profile} is yours: {file}")
     if a == "try":
@@ -203,7 +204,7 @@ def _search(args: argparse.Namespace, out: Any, q: str) -> int:
         lines += ["nothing found" if q or args.kind or args.pace else "nobody has shared a style yet"]
     else:
         lines += [f"more: --page {args.page + 1}"] if d["more"] else []
-        lines += ["look at one: rushes profile look handle/name"]
+        lines += ["look at one: rushes style look handle/name"]
     out(args, d, "\n".join(lines))
     return 0
 
@@ -214,7 +215,7 @@ def _look(args: argparse.Namespace, out: Any, text: str) -> int:
     if version:
         d["versions"] = [v for v in d["versions"] if v["version"] == version]
         if not d["versions"]:
-            raise RushesError("usage", f"{ref} offers no version {version}", fix=f"rushes profile look {ref}")
+            raise RushesError("usage", f"{ref} offers no version {version}", fix=f"rushes style look {ref}")
     try:
         d |= hub.ratings(ref) if not d["copy_of"] else {"ratings": [], "aspects": []}
     except hub.HubError:  # the style is what was asked for
@@ -237,7 +238,7 @@ def _look(args: argparse.Namespace, out: Any, text: str) -> int:
     for r in d["ratings"][:5]:
         lines += [f"  {r['stars']} of 5 by {r['handle']}, version {r['version']}"]
         lines += [f"    {label}: {r[k]}" for k, label in (("good", "does well"), ("better", "could be better")) if r[k]]
-    out(args, d, "\n".join([*lines, f"get it: rushes profile get {d['id']}"]))
+    out(args, d, "\n".join([*lines, f"get it: rushes style get {d['id']}"]))
     return 0
 
 
@@ -258,7 +259,7 @@ def _overview(args: argparse.Namespace, out: Any) -> int:
             said += f"; BLOCKED by the people who run the hub: {r['blocked']}"
         lines += [f"{r['profile']:<24} {r['style']}@{r['version']}  {said}"]
     lines += [f"{hub.say_old(old)}."] if rows and (old := hub.old_list()) else []
-    out(args, rows, "\n".join(lines) or "none of your profiles builds on a shared style")
+    out(args, rows, "\n".join(lines) or "none of your styles was made from a shared one")
     return 0
 
 
@@ -267,10 +268,10 @@ def _try(args: argparse.Namespace, text: str, take: str) -> int:
 
     hub.person_only("try a style")
     if not Path(take).is_dir():
-        raise RushesError("usage", f"take folder not found: {take}", fix="rushes profile try handle/name <take>")
+        raise RushesError("usage", f"take folder not found: {take}", fix="rushes style try handle/name <take>")
     here = hub_styles.bring(text)
     if not args.json:
-        print("\n".join([f"A quick draft of {take} with {here.name}. No profile is installed.", *here.notes]), flush=True)
+        print("\n".join([f"A quick draft of {take} with {here.name}. No style is installed.", *here.notes]), flush=True)
     args.take, args.profile, args.out, args.height, args.force = take, f"hub:{here.name}", None, None, False
     return cmd_draft(args)
 
@@ -378,7 +379,7 @@ def switch(on: bool) -> dict[str, Any]:
 
 def _hub(args: argparse.Namespace, out: Any, more: list[str]) -> int:
     if more and more not in (["on"], ["off"]):
-        raise RushesError("usage", "the hub is on or off", fix="rushes profile hub off")
+        raise RushesError("usage", "the hub is on or off", fix="rushes style hub off")
     d = switch(more == ["on"]) if more else state()
     who = f"signed in as @{d['handle']}" if d["handle"] else "not signed in"
     lines = [f"shared styles on the internet: {'on' if d['enabled'] else 'off'}"]

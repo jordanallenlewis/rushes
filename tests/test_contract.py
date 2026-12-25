@@ -76,8 +76,10 @@ def test_contract_lists_every_subcommand():
         flags = {s for a in p._actions if a.help != argparse.SUPPRESS for s in a.option_strings}
         hidden = {s for a in p._actions if a.help == argparse.SUPPRESS for s in a.option_strings}
         assert flags <= set(c["commands"][name]["flags"]), name
+        old = set(c["commands"][name]["old_flags"])  # the names options had before: not in --help, and they still work
+        assert old <= {"--profile", "--profile-path"} and old <= set(c["commands"][name]["flags"]), name
         # hidden from --help and from the list alike, and only what waits for a site of shared styles (#825)
-        assert not hidden & set(c["commands"][name]["flags"]) and (not hidden or name == "profile"), name
+        assert not (hidden - old) & set(c["commands"][name]["flags"]) and (not hidden - old or name == "profile"), name
     assert "contract" in c["commands"]
 
 

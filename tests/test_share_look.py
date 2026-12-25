@@ -16,7 +16,7 @@ from rushes.pipeline import Ctx, load_stages
 from rushes.stages.shorts import vertical_captions
 
 STYLES = Path(__file__).parents[1] / "examples" / "styles"
-SUFFIX = share.P.SHARED_SUFFIX
+SUFFIX = share.P.OLD_SHARED_SUFFIX  # the starter styles keep the names their links have
 BUILT_IN = sorted(f.stem for f in P.BUILTIN.glob("*.toml"))
 STARTERS = sorted(f.name.removesuffix(SUFFIX) for f in STYLES.glob(f"*{SUFFIX}"))
 SHAPES = {"wide": (1920, 1080), "upright": (1080, 1920)}
@@ -92,7 +92,7 @@ def test_every_stage_reads_the_same_with_and_without_the_lock(tmp_path, name):
     }
     (tmp_path / "thin").mkdir()
     (tmp_path / "thin" / "style.toml").write_text('extends = "hub:example/quick-cuts@4"\n')
-    ways["a profile on the hub's style"] = str(tmp_path / "thin" / "style.toml")
+    ways["my own version of the hub's style"] = str(tmp_path / "thin" / "style.toml")
     today = _write(tmp_path / "today", out.shared.installed())
     for shape in SHAPES:
         want = _seen(today, take, shape)

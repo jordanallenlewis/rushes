@@ -28,7 +28,7 @@ from .test_highlights import _ride_ctx
 ROOT = Path(__file__).parents[1]
 STYLES = ROOT / "examples" / "styles"
 PAGES = ROOT / "docs" / "styles"
-SUFFIX = ".rushes-profile.toml"
+SUFFIX = ".rushes-profile.toml"  # style_word: the old name, which these files keep so that links to them do
 NAMES = [
     "action-and-sport",
     "calm-and-slow",
@@ -84,7 +84,7 @@ def test_a_style_loads_without_an_unknown_key_or_a_warning(styles, name):
 def test_a_style_passes_the_checks_of_a_shared_file_and_is_written_as_rushes_writes_it(name):
     raw = file_of(name).read_bytes().replace(b"\r\n", b"\n")
     shared = share.read(raw)
-    assert shared.text().encode() == raw, "write the file with `rushes profile export`, not by hand"
+    assert shared.text().encode() == raw, "write the file with `rushes style export`, not by hand"
     assert share.name_problem(name) is None
     assert shared.values["description"]
 

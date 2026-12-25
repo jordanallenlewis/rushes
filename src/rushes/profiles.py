@@ -33,13 +33,15 @@ from .util import is_loopback, log, user_data_dir
 DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
 HUB = "hub:"
-SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
+SHARED_SUFFIX = ".rushes-style.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
+OLD_SHARED_SUFFIX = ".rushes-profile.toml"  # style_word: the old name; files with it are held to the same rules
+SHARED_SUFFIXES = (SHARED_SUFFIX, OLD_SHARED_SUFFIX)
 
 
 class ProfileError(Exception):
     """A profile that cannot be used; ``fix`` and ``file`` go into the error every command and the studio report."""
 
-    fix = "run `rushes profile validate <name>` or `rushes profile explain <name>`"
+    fix = "run `rushes style validate <name>` or `rushes style explain <name>`"
     file: str | None = None
 
 
@@ -51,7 +53,7 @@ class BrandFileMissing(ProfileError):
     """A profile that is there but whose ``brand`` line names a file that is not."""
 
     def __init__(self, brand: Path, profile: Path):
-        super().__init__(f"the brand file {brand.name} is missing from {brand.parent}; the profile {profile.name} uses it")
+        super().__init__(f"the brand file {brand.name} is missing from {brand.parent}; the style {profile.name} uses it")
         self.fix = f"Put {brand.name} back in {brand.parent}, or change the brand line in {profile}."
         self.file = str(brand)
 
@@ -162,8 +164,8 @@ def _agent_guard(layers: list[Path]) -> None:
         bad = _agent_refused(flat)
         if bad:
             raise ProfileError(
-                f"agent session: profile layer {f} sets {', '.join(bad)}; agent sessions refuse network and credential "
-                "keys from profiles that are not built in (run it yourself without the agent)"
+                f"agent session: style layer {f} sets {', '.join(bad)}; agent sessions refuse network and credential "
+                "keys from styles that are not built in (run it yourself without the agent)"
             )
 
 
@@ -187,7 +189,7 @@ def hub_ref(p: Path) -> str:
 
 def shared_file(p: Path) -> bool:
     """Whether ``p`` came from someone else by its place or its name: only ``rushes.share`` reads those."""
-    return bool(hub_ref(p)) or p.name.lower().endswith(SHARED_SUFFIX)
+    return bool(hub_ref(p)) or p.name.lower().endswith(SHARED_SUFFIXES)
 
 
 def name_of(p: Path) -> str:
@@ -219,11 +221,11 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
     if name.startswith("builtin:"):
         builtin_name = name.removeprefix("builtin:")
         if not builtin_name or Path(builtin_name).name != builtin_name or Path(builtin_name).suffix:
-            raise ProfileError(f"invalid built-in profile name '{name}'")
+            raise ProfileError(f"invalid built-in style name '{name}'")
         candidate = BUILTIN / sub / f"{builtin_name}.toml" if sub else BUILTIN / f"{builtin_name}.toml"
         if candidate.is_file():
             return candidate.resolve()
-        raise ProfileError(f"no built-in {sub.rstrip('/') or 'profile'} named '{builtin_name}'")
+        raise ProfileError(f"no built-in {sub.rstrip('/') or 'style'} named '{builtin_name}'")
     p = Path(name).expanduser()
     if p.suffix == ".toml" and p.exists():
         return p.resolve()
@@ -234,7 +236,7 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
     avail = sorted({q.stem for d in search_path(extra) for q in ((d / sub) if sub else d).glob("*.toml")})
     hint = difflib.get_close_matches(name, avail, n=1)
     raise ProfileNotFound(
-        f"no {sub.rstrip('/') or 'profile'} named '{name}'"
+        f"no {sub.rstrip('/') or 'style'} named '{name}'"
         + (f" (did you mean '{hint[0]}'?)" if hint else "")
         + f". Available: {', '.join(avail)}"
     )
@@ -433,7 +435,7 @@ def load(
         chain.append(p)
         ext = _read(p).get("extends")
         if ext and not isinstance(ext, str):
-            raise ProfileError(f"{p}: extends must be the name of a profile, in quotes")
+            raise ProfileError(f"{p}: extends must be the name of a style, in quotes")
         if ext:
             # a profile may extend a same-named built-in (e.g. a private talking-head.toml extending the built-in one)
             home, stem = _home(p)
@@ -463,8 +465,8 @@ def load(
         if "brand" in data:
             if not isinstance(data["brand"], str):
                 raise ProfileError(
-                    f"{f.name} has a [brand] table, so it is a brand file, not a profile: point a profile at it with "
-                    f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
+                    f"{f.name} has a [brand] table, so it is a brand file, not a style: point a style at it with "
+                    f'brand = "{f.name}" and validate that style (rushes style validate <style>)'
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
             branded = f
@@ -510,7 +512,7 @@ def load(
     if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
         # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
         raise ProfileError(
-            f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
+            f"blocked_by_lock: {', '.join(blocked)} locked in style '{name_of(path)}' (locks); an agent may not change it"
         )
     _merge_values(flat, source, cli_values, "--set")
     if (
@@ -526,7 +528,7 @@ def load(
         source.pop(key, None)
         if key not in _WARNED_DEPRECATED:  # a long-lived process (the studio) loads profiles many times a second
             _WARNED_DEPRECATED.add(key)
-            log(f"WARNING: profile key {key} is no longer used and is ignored")
+            log(f"WARNING: style key {key} is no longer used and is ignored")
     own_name = name_of(path)
     if source.get("name") != str(path):
         flat["name"] = own_name
@@ -538,7 +540,7 @@ def load(
     if validate_it:
         errs = validate(prof)
         if errs:
-            raise ProfileError(f"profile '{own_name}' is invalid:\n  " + "\n  ".join(errs))
+            raise ProfileError(f"style '{own_name}' is invalid:\n  " + "\n  ".join(errs))
     for plat in flat.get("platforms", []) or []:
         try:
             prof.platforms[plat] = _read(find(plat, extra, sub="platforms"))
@@ -571,11 +573,11 @@ def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     roots = [d.resolve() for d in search_path(extra)]
     if not any(target.is_relative_to(r) for r in roots):
         raise ProfileError(
-            f"{profile}: extends {ext!r} leaves the profile folders ({', '.join(map(str, roots))}); "
-            "in an agent session a profile may only extend a profile inside them"
+            f"{profile}: extends {ext!r} leaves the style folders ({', '.join(map(str, roots))}); "
+            "in an agent session a style may only extend a style inside them"
         )
     if not target.exists():
-        raise ProfileError(f"{profile}: extends {ext!r}: no such profile ({target})")
+        raise ProfileError(f"{profile}: extends {ext!r}: no such style ({target})")
     return target
 
 
@@ -602,8 +604,8 @@ def _from_platform(prof: Profile, extra: list[str] | None) -> None:
         fb = PLATFORM_FALLBACK[key]
         where = f"platform {hit}" if hit else "no listed platform (" + (", ".join(prof.platforms) or "none") + ")"
         log(
-            f'WARNING: profile {prof.name}: {key} = "platform", but {where} gives {field_}; using {fb:g}. '
-            f"Set {key} to a number in the profile to choose it."
+            f'WARNING: style {prof.name}: {key} = "platform", but {where} gives {field_}; using {fb:g}. '
+            f"Set {key} to a number in the style to choose it."
         )
         prof.values[key] = fb
         prof.source[key] = f"default ({field_} not given by any listed platform)"
@@ -613,7 +615,7 @@ def _find_in(name: str, dirs: list[Path]) -> Path:
     for d in dirs:
         if (d / f"{name}.toml").exists():
             return (d / f"{name}.toml").resolve()
-    raise ProfileError(f"extends '{name}': no other profile with that name on the search path")
+    raise ProfileError(f"extends '{name}': no other style with that name on the search path")
 
 
 def validate(prof: Profile) -> list[str]:
@@ -747,7 +749,7 @@ def new(name: str, extends: str, dest_dir: Path, description: str = "") -> Path:
         raise ProfileError(f"{p} already exists")
     find(extends)  # must exist
     p.write_text(
-        f'''# {name}: your profile. Only write what differs from "{extends}"; `rushes profile explain {name}` shows every
+        f'''# {name}: your style. Only write what differs from "{extends}"; `rushes style explain {name}` shows every
 # effective value and where it came from. Keys: docs/profile-reference.md.
 description = "{description or f"My {extends} videos"}"
 extends = "{extends}"
@@ -824,15 +826,15 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
             hint = difflib.get_close_matches(k, sorted(known), n=1)
             raise RushesError(
                 "usage",
-                f"{where}: profile: unknown key '{k}'",
-                fix=f"in {where} profile: " + (f"did you mean '{hint[0]}'?" if hint else "see docs/profile-reference.md"),
+                f"{where}: \"profile\": unknown key '{k}'",
+                fix=f"in {where}: " + (f"did you mean '{hint[0]}'?" if hint else "see docs/profile-reference.md"),
                 file=where,
             )
         if not is_safe_set_key(k):
             raise RushesError(
                 "usage",
-                f"{where}: profile: '{k}' cannot be set per take",
-                fix=f"remove '{k}' from {where} profile; set it in the profile or with --set (a take may set only "
+                f"{where}: \"profile\": '{k}' cannot be set per take",
+                fix=f"remove '{k}' from {where}; set it in the style or with --set (a take may set only "
                 "creative and quality keys: rushes.setkeys.SAFE_SET_KEYS)",
                 file=where,
             )
@@ -840,7 +842,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
         if prof.source.get(k) == "--set":
             from .util import log  # noqa: PLC0415
 
-            log(f"warning: {where} profile sets {k}, overriding --set {k}={prof.values.get(k)!r}")
+            log(f"warning: {where} sets {k}, overriding --set {k}={prof.values.get(k)!r}")
     flat = {**prof.values, **copy.deepcopy(values)}
     source = {**prof.source, **dict.fromkeys(values, where)}
     out = Profile(name=prof.name, path=prof.path, values=flat, source=source, chain=list(prof.chain), platforms=prof.platforms)
@@ -849,8 +851,8 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     if new:
         raise RushesError(
             "usage",
-            f"{where}: profile: " + "; ".join(new),
-            fix=f"fix the value(s) in {where} profile (keys and types: docs/profile-reference.md)",
+            f'{where}: "profile": ' + "; ".join(new),
+            fix=f"fix the value(s) in {where} (keys and types: docs/profile-reference.md)",
             file=where,
         )
     return out
