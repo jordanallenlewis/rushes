@@ -65,7 +65,7 @@
   const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style' };
   const status = $derived.by(() => {
     if (!current) return '';
-    if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'This version of Rushes changes profiles in their files.';
+    if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'Built in. It cannot be changed here.';
     if (!current.editable) return 'Made outside the studio. Change it in its file.';
     if (current.kind === 'draft') return 'Not saved yet';
     return dirty ? 'Changed, not saved' : 'Saved';
