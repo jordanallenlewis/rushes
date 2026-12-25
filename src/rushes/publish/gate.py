@@ -1,4 +1,8 @@
-"""What publish may ship (ADR 0007, DESIGN 10.15): only a master whose gates ran after it was rendered, and passed."""
+"""What publish may ship (ADR 0007, DESIGN 10.15): only a master whose gates ran after it was rendered, and passed.
+
+Invariants:
+- While a step waits for its person the video on disk is not of this edit, so it is not published. Test: tests/test_cut_first.py::test_a_video_from_before_the_question_is_not_published
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,8 @@ from ..util import jload
 
 
 def check_publishable(outdir: Path) -> None:
-    """Raise ``gate_failed`` unless out/qa.json passed AND state.json shows render then qa both done, qa after render.
+    """Raise ``gate_failed`` unless out/qa.json passed AND state.json shows render then qa both done, qa after render, and
+    no step waits for its person (a sign-off or the storyboard).
 
     A missing qa.json is ``usage`` (the run never got that far). Render deletes qa.json when it starts and writes a
     failing one when a render gate fails, so an older passing verdict can never stand for a newer master."""
@@ -24,8 +29,14 @@ def check_publishable(outdir: Path) -> None:
     st_p = Path(outdir) / "state.json"
     stages = jload(st_p).get("stages", {}) if st_p.exists() else {}
     r, q = stages.get("render", {}), stages.get("qa", {})
-    why = ""
-    if qa.get("pass") is not True:
+    held = next(((n, s) for n, s in stages.items() if s.get("status") == "held"), None)
+    why, fix = "", "re-run `rushes run` until render and qa pass, then publish"
+    if held:
+        asks = held[1].get("waits_for")
+        what = "the storyboard" if asks == "storyboard" else f"the sign-off of the {asks}" if asks else "an answer"
+        why = f"{held[0]} waits for {what}, so the video on disk is not of the edit as it is now"
+        fix = "answer it, then `rushes run` until render and qa pass, then publish"
+    elif qa.get("pass") is not True:
         why = f"the master failed its QA gates {qa.get('failed') or []}"
     elif r.get("status") != "done" or q.get("status") != "done":
         why = f"render is {r.get('status', 'not run')} and qa is {q.get('status', 'not run')} (both must be done)"
@@ -37,5 +48,5 @@ def check_publishable(outdir: Path) -> None:
             f"publish refused: {why} (out/qa.json, state.json)",
             stage="qa",
             file="out/qa.json",
-            fix="re-run `rushes run` until render and qa pass, then publish",
+            fix=fix,
         )

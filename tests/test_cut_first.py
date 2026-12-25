@@ -5,11 +5,14 @@ import json
 import pytest
 
 from rushes import events, pipeline, signoff
+from rushes.artifacts import write_artifact
 from rushes.cli import main
-from rushes.pipeline import load_state
+from rushes.contract import RushesError
+from rushes.pipeline import load_state, run
+from rushes.publish.gate import check_publishable
 
 from .conftest import SAMPLE_ARGS
-from .test_open_edit import Desk
+from .test_open_edit import NAMES, Desk
 
 HANDS_ON = ["--set", "review.signoff=true"]
 
@@ -74,8 +77,6 @@ def test_an_undone_change_finds_the_cut_signed(desk, monkeypatch):
 
 def test_what_cannot_be_prepared_after_the_cut_is_a_failure(desk, monkeypatch):
     """The cut is signed while the run is still making it, and then a model is missing: no question is left to answer."""
-    from rushes.contract import RushesError
-
     real = pipeline.preflight_plan
 
     def plan(ctx, stages, names):
@@ -128,6 +129,105 @@ def test_only_a_person_who_wants_to_see_the_cut_first_is_asked(desk, monkeypatch
     desk.values["review.signoff"] = False
     monkeypatch.setattr("rushes.agent_rights.reserved", lambda: True)
     assert signoff.before(desk.ctx(), "matte") == () and signoff.before(desk.ctx(), "render") == signoff.ORDER
+
+
+# ------------------------------------------------------------------------------- what a run that waits says of the project
+def finished(desk) -> None:
+    """A video that is done, checked and may be published."""
+    desk.stages["qa"] = desk.step("qa", ["qa"], ["work/render.json"])
+    desk.mp.setattr(pipeline, "STAGE_NAMES", [*NAMES, "qa"])
+    desk.own.add("cut.fade_ms")
+    desk.values["review.signoff"] = False
+    assert run(desk.ctx())
+    out = desk.take / "_rushes/t/out"
+    out.mkdir(exist_ok=True)
+    write_artifact(out / "qa.json", "qa", {"pass": True, "failed": [], "warned": [], "gates": {}, "info": {}})
+    (out / "master.mp4").write_bytes(b"video")
+    check_publishable(out.parent)
+
+
+def refused(desk) -> str:
+    with pytest.raises(RushesError, match="publish refused") as e:
+        check_publishable(desk.take / "_rushes/t")
+    assert e.value.kind == "gate_failed" and e.value.fix
+    return e.value.message
+
+
+def test_a_video_from_before_the_question_is_not_published(desk):
+    """The person cut something private out and is asked for the new cut: the video on disk still has it."""
+    finished(desk)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    assert not run(desk.ctx())
+    assert "waits" in refused(desk)
+    assert load_state(desk.ctx())["stages"]["render"]["status"] == "held"
+    # the answer alone makes no new video, and neither does a run that is stopped or fails before it
+    desk.sign("cut")
+    refused(desk)
+    desk.fail = {"matte"}
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.fail = set()
+    assert not run(desk.ctx())  # the look
+    refused(desk)
+    desk.sign("look", "package")
+    assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_change_taken_back_makes_the_video_publishable_again(desk, monkeypatch):
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    finished(desk)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    desk.sign("cut")
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.values["cut.fade_ms"] = 5
+    desk.ran.clear()
+    assert run(desk.ctx()) and desk.ran == []
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_any_step_that_waits_holds_publishing_back(desk):
+    finished(desk)
+    ctx = desk.ctx()
+    pipeline.mark(ctx, "captions", "held", waits_for="storyboard", fix="approve it")
+    assert "captions waits" in refused(desk)
+
+
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+def test_an_older_failure_does_not_hide_the_question(desk, schedule):
+    from rushes.project_desk import stopped
+    from rushes.serve.app import _state
+
+    desk.values["hardware.schedule"] = schedule
+    desk.own.add("cut.fade_ms")
+    desk.begin()
+    desk.sign(*signoff.ORDER)
+    desk.fail = {"render"}
+    desk.go()
+    where = desk.take / "_rushes/t"
+    assert _state(where) == "failed" and stopped(load_state(desk.ctx())["stages"])["state"] == "failed"
+    desk.values["cut.fade_ms"] = 9
+    desk.go()
+    stages = load_state(desk.ctx())["stages"]
+    assert _state(where) == "waiting" and not [n for n, r in stages.items() if r["status"] == "failed"]
+    said = stopped(stages)
+    assert (said["stage"], said["state"]) != ("render", "held") and "cut" in said["why"]
+    # and a failure after the question is news again
+    desk.sign("cut")
+    desk.fail = {"captions"}
+    desk.go()
+    assert _state(where) == "failed" and stopped(load_state(desk.ctx())["stages"])["stage"] == "captions"
+
+
+def test_a_step_of_the_cut_that_failed_stays_failed(desk):
+    """No answer mends it: the person cannot sign a cut that was not made."""
+    from rushes.serve.app import _state
+
+    desk.fail = {"cut"}
+    desk.go()
+    run(desk.ctx(), start="matte")
+    assert load_state(desk.ctx())["stages"]["cut"]["status"] == "failed" and _state(desk.take / "_rushes/t") == "failed"
 
 
 # --------------------------------------------------------------------------------------------------- the real pipeline

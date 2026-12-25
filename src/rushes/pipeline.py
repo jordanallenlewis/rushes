@@ -1068,7 +1068,7 @@ def load_state(ctx: Ctx) -> dict:
             return fresh
         try:
             st = jload(p)
-        except ValueError:
+        except (ValueError, RecursionError):
             st = None
         table = lambda v: isinstance(v, dict) and all(isinstance(r, dict) for r in v.values())  # noqa: E731
         if not isinstance(st, dict) or not table(st.get("stages", {})):
@@ -1367,7 +1367,8 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
         if not heavy or not gate.plain() or not all(kept.finished(ctx, stages[n]) for n in light) or gate.hold(ctx, heavy[0]):
             return  # each step looks for its own once it may start (``_run_stage``)
         for n in heavy:
-            _unhold(ctx, n)
+            if n != "render":  # the video on disk is right again only once every step before it is (its own turn)
+                _unhold(ctx, n)
     kept.bring_back(ctx, stages, names, deps)
 
 
@@ -1437,6 +1438,27 @@ def _hold(ctx: Ctx, name: str, err: RushesError, waits_for: str | None, **info: 
     mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, waits_for=waits_for, **info)
     log(f"{name}: waits: {err.message}")
     ctx.events.held(waits_for, err.message, err.fix)
+
+
+def _rest_waits(ctx: Ctx, asks: str) -> None:
+    """The run stopped for its person, so what it did not come to waits as well. A video that is there is the one from
+    before the question: it may not be published, whatever happens until it is made again or the change is taken back. And
+    a failure of an earlier run is no news. A step that has to stand before the question keeps its failure: no answer mends
+    that."""
+    if asks == "storyboard":
+        before: tuple[str, ...] = importlib.import_module("rushes.storyboard.approve").LIGHT
+    else:
+        before = importlib.import_module(".signoff", __package__).GROUPS["cut"]
+    with STATE_LOCK:
+        stages = load_state(ctx)["stages"]
+        said = {k: stages.get(ctx.failed or "", {}).get(k) for k in ("error", "kind", "fix")}
+        for n, old in stages.items():
+            if n in before:
+                continue
+            if old.get("status") == "failed":
+                mark(ctx, n, "held", waits_for=asks, **said)
+            elif n == "render" and old.get("status") == "done":
+                mark(ctx, n, "held", waits_for=asks, before=old, **said)
 
 
 def waiting_for(ctx: Ctx, failed: str | None, states: dict[str, str]) -> str | None:
@@ -2300,7 +2322,9 @@ def _run(
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
-        ctx.waits_for = None if ok else waiting_for(ctx, ctx.failed, out.states)
+        if not ok and (asks := waiting_for(ctx, ctx.failed, out.states)):
+            ctx.waits_for = asks
+            _rest_waits(ctx, asks)
         from . import job_report  # noqa: PLC0415
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)

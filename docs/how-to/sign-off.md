@@ -34,8 +34,14 @@ says `WAITING FOR YOU` and what it waits for (exit 1, `gate_failed`, and `data.w
 next command. Nothing failed, and the run is not recorded as failed: the event stream ends with `waits_for` and the
 studio shows the run as waiting. Before you sign the cut, watch it: the studio plays it with its sound from a small copy
 of the recording, or make a file with `rushes draft`. When you change the cut, only the cut is made again and you are
-asked again. The steps that wait are `held` in `rushes status`. For the render that means: it keeps the stage key of the master already on disk (if any), so nothing about that master is
-forgotten, but `rushes publish` refuses while the render is held, because the current inputs no longer match it.
+asked again. The steps that wait are `held` in `rushes status`. A master that is on disk already is the one from before the question, so
+its render is held as well: `rushes publish` refuses while any step waits, and also after you signed, until the new master
+is made. Take the change back and run again, and the master on disk may be published again. A failure of an earlier run is
+no longer shown while the run waits for you.
+
+In the studio you sign in **Run** or in **Review**. When you signed in the menu of Review, press **Continue** there or in
+Run, and the edit goes on.
+
 `rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
 render, and why.
 

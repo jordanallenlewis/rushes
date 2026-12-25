@@ -21,7 +21,7 @@ minor release.
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `update` | beta | `folder` | `--json` `--now` | look for a newer Rushes, how to get it, and whether an open edit would lose steps |
 | `stages` | beta | - | `--json` | list stages |
-| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--as` `--ask` `--ask-again` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | your profiles: list, show, explain, create, export, import |
+| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--as` `--ask` `--ask-again` `--aspect` `--better` `--changes` `--description` `--dir` `--extends` `--file` `--good` `--good-for` `--hardware` `--json` `--keep` `--keys` `--kind` `--lock` `--markdown` `--min-share` `--min-takes` `--not-for` `--note` `--output` `--pace` `--page` `--profile-path` `--reason` `--reject` `--rows` `--set` `--sort` `--stars` `--style` `--takes` `--text` `--write` `--yes` `-o` | your profiles, and shared styles: list, show, explain, create, find, get, publish |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
 | `worker` | beta | `worker_cmd` `address` `id` | `--clear` `--code` `--host` `--json` `--port` `--remove` `--root` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
@@ -101,10 +101,10 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 | `decided` | agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
 | `done` | terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`) |
 | `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
-| `held` |  |
+| `held` | terminal, and no error: the stage waits for its person. `waits_for` (`cut`, `look`, `package` or `storyboard`), `message`, `fix`, `secs` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
 | `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |
 | `waiting` | a stage cannot start yet: `waits_on` (missing inputs, `slot:<lane>`, `memory` or `placement`), `lane` |
 | `model` | the local model at the start of a run: `state` (`loading`, `ready` or `down`), `secs` waited so far |
-| `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix` |
+| `run_end` | `ok`, `failed` (the stage, or null), `secs`, `waits_for` (what a run that stopped for its person asks); a run that could not start (`locked`): `kind`, `message`, `fix` |

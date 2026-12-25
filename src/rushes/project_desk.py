@@ -109,8 +109,11 @@ def stopped(stages: dict[str, Any]) -> dict | None:
     failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held")]
     if not failed:
         return None
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
     order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") == "failed"]
-    name = order[0] if order else failed[0][1]  # the first step that failed; the ones after it only follow
+    held = sorted((n for _, n, _ in failed), key=lambda n: STAGE_NAMES.index(n) if n in STAGE_NAMES else len(STAGE_NAMES))
+    name = order[0] if order else held[0]  # the first step that failed or waits; the ones after it only follow
     s = stages[name]
     return {
         "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
