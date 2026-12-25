@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from rushes import word_cuts as wc
-from rushes.artifacts import read_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages.captions import caption_stream
 from rushes.stages.cut import build_edl
 
@@ -180,6 +180,20 @@ def test_a_repaired_cut_never_brings_back_the_first_or_last_word(tmp_path, n, si
     after, said_then = again(ctx, out)
     assert said_then == said and "moved_cuts" not in after
     assert [(p["src0"], p["src1"]) for p in after["pieces"]] == [(p["src0"], p["src1"]) for p in plain["pieces"]]
+
+
+def test_a_repaired_cut_never_brings_back_a_very_short_word(tmp_path):
+    ctx, _, _ = cut_of(tmp_path, [{"line": 1}, {"line": 2}, {"line": 0}])
+    words = read_artifact(ctx.w("words.json"), "words")
+    um = next(w for w in words if w["w"] == "um")
+    um["t1"] = round(um["t0"] + 0.06, 3)  # two frames
+    write_artifact(ctx.w("words.json"), "words", words)
+    plain, _ = again(ctx, [ref_of(ctx, um["i"])])
+    cut = next(p["src1"] for p in plain["pieces"] if abs(p["src1"] - um["t0"]) < 0.5)
+    fix = {"kind": "cut_off", "t": 1.0, "words": "x", "side": "end", "move": [cut, um["t1"] + 0.02]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, _ = again(ctx, [ref_of(ctx, um["i"])])
+    assert "moved_cuts" not in after
 
 
 def test_a_repaired_cut_stays_out_of_a_stretch_left_out_by_hand(tmp_path):

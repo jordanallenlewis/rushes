@@ -2320,7 +2320,10 @@ def build_edl(
         frame = 1 / float(ing["fps"])  # a cut may end on the frame in which a word taken out by hand begins, no later
         silent = {k for d in taken if "cut0" not in d for k in d["out"]}  # these have no sound of their own
         by_sound = {k for d in taken for k in d["out"]}  # the first and last word of the video are cut by their times
-        by_person = [(words[k]["t0"] + frame, words[k]["t1"] - frame) for k in sorted(asked_out - silent)]
+        by_person = []
+        for w in (words[k] for k in sorted(asked_out - silent)):
+            edge = min(frame, (w["t1"] - w["t0"]) / 4)  # a short "a" is protected too
+            by_person.append((w["t0"] + edge, w["t1"] - edge))
         by_person += [(a + 0.001, b - 0.001) for a, b in spanlib.seconds(ed, "cut_spans")]  # and what they left out in Review
         by_person = [(a, b) for a, b in by_person if a < b]
         refused = lambda ps: set(validate(ps, words, kept, sents, E, removed, spans, by_hand=by_sound)[0])  # noqa: E731
