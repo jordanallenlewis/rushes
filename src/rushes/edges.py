@@ -274,7 +274,8 @@ def edge_fragments(
     thr = floor + margin
     if len(sents) >= 2:  # never the only sentence
         last = words[sents[-1]["w1"]]
-        a, b = _i(last["t1"] - 0.1, len(env), hop), _i(min(last["t1"], duration), len(env), hop) + 1
+        end = min(last["t1"], duration)  # a recogniser can end the last word after the recording does
+        a, b = _i(end - 0.1, len(env), hop), _i(end, len(env), hop) + 1
         if duration - last["t1"] <= tol and float(np.mean(env[a:b])) > thr:
             out["end"] = sents[-1]["id"]
     if bool(np.all(env[:3] > thr)):  # a short voiced onset counts: the first 30 ms, not an average over 100 ms
@@ -339,19 +340,22 @@ def sentence_complete(
     """Did the sentence ``sents[k]`` end its thought? No when its last word is a dangling one ("in", "of", "the" ...,
     even with a full stop after it), when the recording stops within ``SOURCE_END_S`` of it (``end_t``), or when ``falls``
     (the pitch over its last word, ``pitch_falls``) is ``False`` for a statement that runs straight on (a real pause
-    after it is stronger evidence than a one-word pitch track). Otherwise terminal punctuation (not an
+    after it is stronger evidence than a one-word pitch track). "that" is the exception among the dangling words: with a
+    full stop and a real pause after it, it points back ("keeping track of that.") and ends the sentence. Otherwise terminal punctuation (not an
     ellipsis) says yes; the recogniser often leaves the full stop out, so without one it counts as ended when a pause of
     ``min_gap`` or more follows (or, as the recording's last words, ``end_t`` lies that far after it)."""
     w = words[sents[k]["w1"]]
     txt = w["w"].rstrip().rstrip("\"')]")
     bare = txt.rstrip(".?!,;:-\u2026").lower()
     nxt = words[sents[k]["w1"] + 1] if sents[k]["w1"] + 1 < len(words) else None
-    if bare in DANGLING or txt.endswith(("...", "\u2026", ",", ";", ":", "-")):
+    paused = (nxt["t0"] - w["t1"] >= min_gap) if nxt is not None else (end_t is not None and end_t - w["t1"] >= SOURCE_END_S)
+    if (bare in DANGLING and not (bare == "that" and _complete(w["w"]) and paused)) or txt.endswith(
+        ("...", "\u2026", ",", ";", ":", "-")
+    ):
         return False
     if nxt is None and end_t is not None and end_t - w["t1"] < SOURCE_END_S:  # the source stops right after it: on its own
         if not _complete(w["w"]) or falls is False:  # that proves nothing, but with another sign it means cut off
             return False
-    paused = (nxt["t0"] - w["t1"] >= min_gap) if nxt is not None else (end_t is not None and end_t - w["t1"] >= SOURCE_END_S)
     if falls is False and not txt.endswith("?") and not paused:  # a flat voice that runs straight on has not finished
         return False
     if _complete(w["w"]):
@@ -371,13 +375,16 @@ def incomplete_ending(
     end_t: float | None = None,
     falls: Callable[[dict], bool | None] | None = None,
     pause: Callable[[dict], bool] | None = None,
+    room: float = 0.0,
 ) -> list[int]:
     """Ids of the trailing kept sentences to drop so the edit ends on a complete sentence (``sentence_complete``: terminal
     punctuation, or a finished thought followed by a pause). When the last kept sentence is incomplete and an earlier
     complete one ends within ``within`` seconds of the last word, everything after it goes. With none in reach (or
     ``within`` 0, or a trailing sentence named in ``keep``) nothing changes and ``edges_clean`` judges the ending.
     ``pause(word)`` (``pause_follows`` on the voice): a sentence whose last word the voice runs straight on from (the
-    recogniser put a full stop where the speaker drew no breath) is not an ending, whatever its punctuation."""
+    recogniser put a full stop where the speaker drew no breath) is not an ending, whatever its punctuation. With no such
+    pause in reach the text alone decides, but never for a sentence that ends within ``room`` seconds of ``end_t``:
+    ``edges_clean`` has to refuse it."""
     live = [s for s in sents if s["id"] not in cut]
     if within <= 0 or not live:
         return []
@@ -387,6 +394,8 @@ def incomplete_ending(
         done[-1] = sentence_complete(sents, pos[live[-1]["id"]], words, end_t, falls=falls(words[live[-1]["w1"]]))
     if pause is not None:  # a full stop with the voice running straight on is no ending
         done = [d and pause(words[s["w1"]]) for d, s in zip(done, live, strict=True)]
+    if end_t is not None and room > 0:
+        done = [d and end_t - words[s["w1"]]["t1"] >= room for d, s in zip(done, live, strict=True)]
     if done[-1]:
         return []
     end_t1 = words[live[-1]["w1"]]["t1"]
@@ -397,7 +406,7 @@ def incomplete_ending(
             tail = [s["id"] for s in live[k + 1 :]]
             return [] if any(i in keep for i in tail) else tail
     if pause is not None:  # no ending with a real pause in reach: fall back to the text's own (the voice may run on)
-        return incomplete_ending(sents, words, within=within, keep=keep, cut=cut, end_t=end_t, falls=falls)
+        return incomplete_ending(sents, words, within=within, keep=keep, cut=cut, end_t=end_t, falls=falls, room=MIN_SOURCE_END)
     return []
 
 
