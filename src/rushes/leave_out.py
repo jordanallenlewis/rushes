@@ -59,6 +59,7 @@ def leave_out(take: Path, sentences: list[dict], text: str, by: str, *, length: 
     a, b = stretch(text)
     if length is not None and a >= length:
         raise RushesError("usage", f"the recording ends at {clock(length)}", fix="give a stretch before that")
+    b = min(b, length) if length is not None else b
     state, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
     before = edit_log.file_part(state["entries"])
     doc = edit_log.document(before, edit_log.emptied(history["operations"], state))

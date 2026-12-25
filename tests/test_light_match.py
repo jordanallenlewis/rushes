@@ -375,7 +375,7 @@ def test_an_overexposed_white_wall_is_no_window():
 
 def test_a_fade_from_and_to_black_is_no_step():
     rgb = film(seen, seen).astype(float)
-    for seconds in (3, 4):
+    for seconds in (2, 3, 4, 5):
         k = seconds * FPS
         level = np.ones(len(rgb))
         level[:k], level[-k:] = np.linspace(0, 1, k), np.linspace(1, 0, k)
@@ -399,3 +399,40 @@ def test_a_clearly_blue_sky_in_the_window_does_not_turn_cyan_either(sky, exposur
     rec, _ = planned(rgb)
     out = delivered(rgb, rec)
     assert apart(out)["window"] <= NEAR and rec["steps"] == []
+
+
+def test_a_step_at_the_end_of_a_ramp_is_named():
+    """The light grows all through the first part and then jumps at a cut: that is a place where two lights meet."""
+    rgb = cooler_window((150, 165, 185)).astype(float)
+    rgb[:60] *= np.linspace(0.75, 1.1, 60)[:, None, None, None]
+    rec, _ = planned(np.clip(np.rint(rgb), 0, 255).astype(np.uint8))
+    assert any("window" in s["differs"] and s["src1"] == 6.0 for s in rec["steps"])
+
+
+@pytest.mark.parametrize("columns", [24, 64])
+def test_a_blown_out_wall_and_a_window_are_told_apart_by_the_person(columns):
+    """A white area of any size: with the person well lit it is a window, with the person too bright it is a loss."""
+
+    def look(exposure):
+        def of(name):
+            light = dict(window=(1.2, 1.2, 1.2), wall=(0.3, 0.28, 0.26)).get(name, LIGHT[name])
+            return 255 * np.clip(1.099 * np.power(np.array(light) * exposure, 0.45) - 0.099, 0, 1)
+
+        return of
+
+    def with_area(rgb, level):
+        for part, value in zip((slice(0, 60), slice(60, None)), level, strict=True):
+            rgb[part, :, :columns] = value
+            rgb[part, 60:80, :columns] = rgb[part][:, 85:86, 110:111]
+        return rgb
+
+    window = planned(with_area(film(look(0.55), look(1.0)), (212, 255)))[0]
+    assert "most recorded" in window["reference_reason"]
+    wall = planned(with_area(film(look(1.0), look(1.9)), (221, 255)))[0]
+    assert "less clipping" in wall["reference_reason"]
+
+
+def test_a_part_that_stays_very_dark_is_named_and_is_no_fade():
+    rgb = cooler_window((150, 165, 185))
+    rgb[:60] = rgb[:60] // 3
+    assert any(s["src0"] == 0 and s["src1"] == 6.0 for s in planned(rgb)[0]["steps"])

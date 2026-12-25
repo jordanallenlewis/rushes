@@ -42,7 +42,8 @@ TOLERANCE = np.array([12, 13, 6, 6])
 # What may stay between two matched parts without a word, in video-range codes: what the planner calls the same light,
 # and for the person, who moves, what QA allows at a cut (qa.max_subject_step).
 STEP = {"subject": 18.0, "background": 13.0, "window": 13.0, "tint": 6.0}
-MOVING = 24  # codes from one end of a stretch to the other: the light changes all the way through it
+MOVING = 24  # codes from one end of a stretch to the other ...
+BLACK = 56  # ... that starts or ends under this level: a fade
 SOFT = 0.1  # of the range: how far below its white point a lifted picture starts to bend into white
 WHITE = 1.05  # the light that becomes white where no window says otherwise
 IDENTITY = (0.0, 1.0, 0, 0, 1.0, WHITE)
@@ -56,7 +57,7 @@ FADE = (0.95, 0.99)  # of the range: colour goes from whole to none between thes
 PALE = (14, 28)
 COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
 FULL = 0.25  # stops: a smaller correction takes less colour, in quarters, so a ramp ends without a jump
-WALL = 0.25  # of the frame: a blown out area larger than this is a wall that lost its detail, not a window
+LIT = 155  # a person brighter than this (face and chest, video-range codes) says that a white area was lost to the exposure
 DIMMED = 1.08  # a smaller even gain is inside the dead band of the planner; the curve handles it
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
 SAME = float(
@@ -146,17 +147,14 @@ class _Places:
         Three samples or more, so no flash."""
         lost = self.blown >= 3
         bright = (self.seen > 0) & (self.above > 0.9 * (self.seen + self.blown))  # a window that is never blown out
-        window = lost & (self.above * 2 >= self.seen)
-        if window.mean() > WALL:
-            window[:] = False
-        return lost, window, lost | bright | (self.black >= 3)
+        return lost, lost & (self.above * 2 >= self.seen), lost | bright | (self.black >= 3)
 
 
 def _beside(
     row: list, cells: np.ndarray, lost: np.ndarray, window: np.ndarray, without: np.ndarray, box: list | None, face_room: float
-) -> None:
+) -> float | None:
     """Measure the room of ``row`` again on the places that are the same in every part, and the places that are
-    blown out in one of them by themselves."""
+    blown out in one of them by themselves. Returns the clipped share without the windows, if there are any."""
     y = _luma(cells)
     extra = [0.0, 0.0, 0.0, row[1 + FIELDS.index("headroom")], 0.0]
     side = np.zeros_like(window)
@@ -173,11 +171,11 @@ def _beside(
         extra[0] = 16 + 219 * float(np.median(y[lost])) / 255
         extra[1], extra[2] = (float(np.median((cells[..., c] - y)[lost])) * k for c, k in ((2, 0.473), (0, 0.558)))
     if window.any():
-        row[1 + FIELDS.index("clipped")] = round(float(((y >= 253) & ~window).mean()), 3)
         rest = cells.copy()
         rest[window] = 255  # already white: no lift takes anything from it
         extra[3] = min(face_room, headroom(rest, y, None, _table()))
     row[1 + LEVELS :] = [round(v, 3) for v in extra]
+    return round(float(((y >= 253) & ~window).mean()), 3) if window.any() else None
 
 
 def _structure(y: np.ndarray) -> np.ndarray:
@@ -286,8 +284,9 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
         for _, setup, cells in pictures():
             places.setdefault(setup, _Places(size[:2])).add(_luma(cells))
         found_windows = {setup: p.windows() for setup, p in places.items()}
+        clipped = {}
         for i, setup, cells in pictures():
-            _beside(out[i], cells, *found_windows[setup], boxes.get(i), face_rooms[i])
+            clipped[i] = _beside(out[i], cells, *found_windows[setup], boxes.get(i), face_rooms[i])
         known: dict[int, list[int]] = {}
         for i, setup in enumerate(ids):
             if setup and i in boxes:
@@ -302,6 +301,9 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
                     nearest = min(found[max(0, k - 1) : k + 1], key=lambda j: abs(i - j))
                     subject, face, surround = _subject(y, boxes[nearest])
                     out[i][1], out[i][6], out[i][7] = round(subject, 3), round(face, 3), round(surround, 3)
+        for i, rest in clipped.items():
+            if rest is not None and out[i][1] <= LIT:  # windows are white in a good exposure too
+                out[i][1 + FIELDS.index("clipped")] = rest
     return out
 
 
@@ -602,6 +604,21 @@ def plan_match(
     )
 
 
+def _fades(levels: list[np.ndarray], seconds: list[float]) -> list[bool]:
+    """Which of these neighbouring stretches (person and room per sample) belong to a fade from or to black: it is not
+    always one straight line, so what goes on changing beside such a stretch belongs to it."""
+    ends = [(x[0].max(), x[-1].max()) for x in levels]
+    # The last bit of one can be too short to change. A part that stays dark for longer is no fade.
+    out = [min(e) < BLACK and (abs(e[0] - e[1]) > MOVING or t < 1) for e, t in zip(ends, seconds, strict=True)]
+    dark = [max(e) < BLACK and not fade for e, fade in zip(ends, out, strict=True)]
+    out = [fade and not (seconds[k] < 1 and any(dark[max(0, k - 1) : k + 2])) for k, fade in enumerate(out)]
+    for k in range(1, len(out)):  # out of black: brighter and brighter
+        out[k] |= out[k - 1] and ends[k - 1][0] <= ends[k - 1][1] < ends[k][1] - TOLERANCE[0]
+    for k in range(len(out) - 2, -1, -1):  # into black
+        out[k] |= out[k + 1] and ends[k][0] - TOLERANCE[0] > ends[k + 1][0] >= ends[k + 1][1]
+    return [bool(x) for x in out]
+
+
 def _plan_setup(
     points: list,
     weights: list,
@@ -714,14 +731,12 @@ def _plan_setup(
                     start=start,
                     end=end,
                     before=_stats(before),
-                    moving=bool(
-                        np.any(
-                            abs(np.median(raw[max(a, b - 3) : b, :2] - raw[a : a + 3][: b - max(a, b - 3), :2], axis=0)) > MOVING
-                        )
-                    ),
                     after={key: round(float(np.median([s[key] for s in corrected if key in s])), 3) for key in corrected[0]},
                 )
             )
+        parts = [raw[a:b, :2] for a, b in zip(boundaries, boundaries[1:])]
+        for stretch, moving in zip(stretches, _fades(parts, [s["src1"] - s["src0"] for s in stretches]), strict=True):
+            stretch["moving"] = moving
         results.append(stretches)
     reference = dict(setup=setup, reference=_stats(ref), reference_reason=reason, sustained=sustained) if ref is not None else {}
     return reference, results
@@ -747,7 +762,7 @@ def _steps(stretches: list[dict], setups: list[dict]) -> list[dict]:
     out: list[dict] = []
     for view in (r for r in setups if r.get("sustained")):
         spans = [s for s in stretches if s["setup"] == view["setup"]]
-        # A light that is on its way (a fade, a sunset) has no place where two lights meet.
+        # A fade from or to black is meant.
         differs = [{} if s["moving"] else _differs(s["after"], view["reference"]) for s in spans]
         length = [s["src1"] - s["src0"] for s in spans]
         apart = [t for t, d in zip(length, differs, strict=True) if d]
@@ -871,24 +886,27 @@ def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
         size = f"{'iw' if sub == '444' else 'ceil(iw/2)'}:{'ceil(ih/2)' if sub == '420' else 'ih'}"
         # One range in and out, or ffmpeg stretches the lone grey plane of a tagged frame; and square pixels, or the
         # narrow copy of 4:2:2 is refused beside the whole one.
-        small = f"scale={size}:flags=neighbor:in_range=pc:out_range=pc,setsar=1"
-        copy = f"extractplanes=y,setsar=1,split{c}{d};{d}{small}{e};{c}{e}mergeplanes=0x001010:{pix}"
+        # Eight bits of brightness are enough, and keep the table of a 10-bit picture small (it is made for every graph).
+        same = "flags=neighbor:in_range=pc:out_range=pc"
+        gray = f"scale={same},format=gray," if known[2] else ""
+        copy = f"extractplanes=y,{gray}setsar=1,split{c}{d};{d}scale={size}:{same},setsar=1{e};"
+        copy += f"{c}{e}mergeplanes=0x001010:yuv{sub}p"
     else:
         copy = "pseudocolor=c0=val:c1=val:c2=val:i=0"
     unit = "pow(2,bdx-8)"
     lo, hi = (16 + 219 * f for f in FADE)
-    q = f"st(0,clip((y/{unit}-{lo:.3f})/{hi - lo:.3f},0,1))"
+    q = f"st(0,clip((y/pow(2,bdy-8)-{lo:.3f})/{hi - lo:.3f},0,1))"
     weak = f"clip(({PALE[1]}-abs(x-ld(1))/{unit})/{PALE[1] - PALE[0]},0,1)"
     masks = [f"[{name}m{k}]" for k in range(len(amounts))]
     spread = f",split={len(masks)}{''.join(masks)}" if len(masks) > 1 else masks[0]
     out = f",format={pix if known else TABLE_FORMATS},split{a}{b};{b}{copy}{spread}"
-    last = a
+    last, depth = a, "d=10:" if known and known[2] else ""
     for k, (mask, (amount, enable)) in enumerate(zip(masks, amounts.items(), strict=True)):
         keep = []
         for cool in COOL:
             lost = f"{amount}*{q}*ld(0)*(3-2*ld(0))*if(gt({cool}*(x-ld(1)),0),1,{weak})"
             keep.append(f"st(1,128*{unit});ld(1)+floor((x-ld(1))*(1-{lost})+0.5)")
-        out += f";{last}{mask}lut2=c0=x:c1='{keep[0]}':c2='{keep[1]}'{enable}"
+        out += f";{last}{mask}lut2={depth}c0=x:c1='{keep[0]}':c2='{keep[1]}'{enable}"
         if k + 1 < len(masks):
             last = f"[{name}s{k}]"
             out += last
