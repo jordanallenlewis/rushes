@@ -116,11 +116,8 @@ class Shorts:
 
         out, state = ctx.outdir / "out", load_state(ctx)
         done = (state["stages"].get("shorts") or {}).get("status") == "done"
-        try:
-            names = [clip_name(item) for item in read_artifact(out / "shorts.json", "shorts")]
-        except (OSError, ValueError, TypeError, AttributeError, RushesError):
-            names = None
-        if done and names == []:
+        items = self.items()
+        if done and items == []:
             return None
         if (
             "shorts" in (ctx.p("stages.skip") or [])
@@ -142,10 +139,21 @@ class Shorts:
             why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
             first = "look at the storyboard and approve it, then " if waits else ""  # a run stops there
             return {"why": why, "fix": first + self.command}
-        if names is None or not all(_as_made(ctx, state, f"out/{name}") for name in ["shorts.json", *names]):
+        if items is None or not all(
+            _as_made(ctx, state, f) for f in ["out/shorts.json", *(f"out/{clip_name(i)}" for i in items)]
+        ):
             why = "the files of the Shorts are not the ones the last run made"
             return {"why": why, "fix": f"{self.command} --only shorts --force"}  # the runner looks at the step's key only
         return None
+
+    def items(self) -> list[dict] | None:
+        """out/shorts.json, each ``file`` in this run's own out/ (a copied project names the first one's); None when it
+        cannot be read."""
+        out = self.run / "out"
+        try:
+            return [{**item, "file": str(out / clip_name(item))} for item in read_artifact(out / "shorts.json", "shorts")]
+        except (OSError, ValueError, TypeError, AttributeError, RushesError):
+            return None
 
     def outdated_files(self, names: list[str]) -> dict[str, str]:
         """``file name -> why`` for the Shorts among ``names`` (files in out/) that are not current, and for the ones left
@@ -156,10 +164,7 @@ class Shorts:
         if said := self.outdated():
             do = "Run again to make them new." if said["fix"] == self.command else f"To make it right: {said['fix']}"
             return dict.fromkeys(clips, f"{said['why']}." if _working(self.run) else f"{said['why']}. {do}")
-        try:
-            made = {clip_name(item) for item in read_artifact(self.run / "out" / "shorts.json", "shorts")}
-        except (OSError, ValueError, TypeError, AttributeError, RushesError):  # a run writes it at this moment
-            return dict.fromkeys(clips, "the list of the Shorts cannot be read.")
+        made = {clip_name(item) for item in self.items() or []}
         return {
             n: "this Short is left over from an earlier run, and the last one did not make it." for n in clips if n not in made
         }
@@ -175,15 +180,13 @@ class Shorts:
                 file="out/shorts.json",
                 fix=said["fix"],
             )
-        p = self.run / "out" / "shorts.json"
-        items = read_artifact(p, "shorts") if p.is_file() else []
-        if not items:
+        if not (items := self.items()):
             fix = f"drop --short, or switch them on (shorts.enabled, shorts.count), then {self.command}"
             raise RushesError("usage", "there are no Shorts in this run", fix=fix)
         if not 1 <= n <= len(items):
             have = "only --short 1" if len(items) == 1 else f"--short 1 to {len(items)}"
             raise RushesError("usage", f"there is no Short {n} in this run", fix=f"this run has {have}")
-        return {**items[n - 1], "file": str(self.run / "out" / clip_name(items[n - 1]))}
+        return items[n - 1]
 
 
 def newest_run(run: Path) -> tuple[list[str], str | None]:
