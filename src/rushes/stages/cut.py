@@ -1750,6 +1750,17 @@ def taken_out_by_hand(
     return [(math.floor(a * fps + 1e-6) / fps, math.ceil(b * fps - 1e-6) / fps) for a, b in spans]
 
 
+def says_word_lost(warning: str, held: dict) -> bool:
+    """Whether a warning says that a word loses its end which it now keeps (``held``: a row of ``word_over_scene.mend``). The
+    same word can end another sentence and really lose something there, so the time has to be this word's."""
+    word = re.escape(held["word"])
+    at = re.match(rf"short release the release of '{word}' at ([\d.]+)s ", warning) or re.match(
+        rf"{re.escape(CUT_REPAIR)}ended '{word}' at the scene cut at [\d.]+s before its aligned end at ([\d.]+)s ", warning
+    )
+    t0, t1 = held["said"]
+    return at is not None and t0 <= float(at[1]) <= t1 + word_over_scene.MOST_S
+
+
 def intro_clip_frames(file: str, out_fps: float) -> int:
     """How many frames the intro clip of ``render.intro`` takes in the video."""
     ip = Path(file).expanduser()
@@ -2592,12 +2603,7 @@ def build_edl(
         warn.append("chapters dropped: " + "; ".join(ch_probs))
     if eng == "words" and env is not None:
         held_ends += word_over_scene.mend(pieces, words, plays, **ends, final=True)
-        told = tuple(
-            t
-            for e in held_ends
-            for t in (f"short release the release of '{e['word']}' at ", f"{CUT_REPAIR}ended '{e['word']}' at the scene")
-        )
-        warn = [w for w in warn if not (told and w.startswith(told))]
+        warn = [w for w in warn if not any(says_word_lost(w, e) for e in held_ends)]
         for e in held_ends:
             warn.append(f"{CUT_REPAIR}{e['why']}")
             did = decision_key("split", ["word", ms(e["t"])])

@@ -84,7 +84,7 @@ def mend(
     sound: Sound | None = None,
 ) -> list[dict]:
     """Give every word its end that sounds on over a scene cut its piece ends on. ``pieces`` are changed in place;
-    returns ``{piece, word, t, over_s, frames, how, why}`` per word, ``how``: ``under`` (its sound runs on under the next
+    returns ``{piece, word, said, t, over_s, frames, how, why}`` per word (``said``: when it is written), ``how``: ``under`` (its sound runs on under the next
     picture) or ``held`` (the piece runs on with a held picture).
 
     ``final`` False: the pieces are not in their last places yet, so only what needs a longer piece is done. True: the rest,
@@ -92,12 +92,12 @@ def mend(
     seconds) nobody may hear; ``apart``: the pieces something is put behind later (an intro clip), so that no sound of theirs
     can run on under the next one; ``sound``: the recording's own, to tell the word from a noise that starts on the cut."""
     cuts, done = sorted(float(s) for s in scenes), []
-    keep_out, apart, starts = list(keep_out), set(apart), _starts(words)
+    keep_out, apart, starts = list(keep_out), set(apart), word_starts(words)
     for k, p in enumerate(pieces):
         end = float(p["src1"])
         if p.get("loud"):
             continue
-        word = _said(words, starts, p, playing, last=True) if _near_a_cut(end, cuts, fps) else None
+        word = said(words, starts, p, playing, last=True) if _near_a_cut(end, cuts, fps) else None
         if word is None:
             continue
         hi = _limit(words, starts, word, end, duration, keep_out)
@@ -110,7 +110,8 @@ def mend(
         q = pieces[k + 1] if k + 1 < len(pieces) else None
         if q is not None and 0 <= float(q["src0"]) - end <= 0.5 / fps:
             continue  # the next piece goes on in the same sound
-        row = {"piece": k, "word": str(word["w"]), "t": round(end, 3), "over_s": round(stop - end, 3), "frames": n}
+        row = {"piece": k, "word": str(word["w"]), "t": round(end, 3), "over_s": round(stop - end, 3), "frames": n,
+               "said": [round(float(word["t0"]), 3), round(float(word["t1"]), 3)]}  # fmt: skip
         if (
             q is not None
             and k not in apart
@@ -156,14 +157,14 @@ def lost(
     """The words of a finished edit that a cut in the recording takes the end of, ``{word, t, out, missing_s}``: what the
     last check goes by (qa ``word_endings``). ``pieces``: the EDL's rows. What a new cut could not give back is no fault of the
     edit: less than one frame of room before what must stay out, or before a piece that plays that moment itself."""
-    cuts, out, keep_out, starts = sorted(float(s) for s in scenes), [], list(keep_out), _starts(words)
+    cuts, out, keep_out, starts = sorted(float(s) for s in scenes), [], list(keep_out), word_starts(words)
     for k, (p, h) in enumerate(zip(pieces, heard_pieces(pieces))):
         if p.get("loud"):
             continue
         end = float(h["src1"])
         if k + 1 < len(pieces) and 0 <= float(pieces[k + 1]["src0"]) - float(p["src1"]) <= 0.5 / fps:
             continue
-        word = _said(words, starts, p, playing, last=True) if _near_a_cut(float(p["src1"]), cuts, fps) else None
+        word = said(words, starts, p, playing, last=True) if _near_a_cut(float(p["src1"]), cuts, fps) else None
         if word is None:
             continue
         hi = _limit(words, starts, word, end, duration, keep_out)
@@ -186,12 +187,13 @@ def _near_a_cut(end: float, cuts: list[float], fps: float) -> bool:
     return _over_a_cut(end, end + MOST_S, cuts, fps)
 
 
-def _starts(words: list[dict]) -> list[float]:
+def word_starts(words: list[dict]) -> list[float]:
+    """Where the words start, for ``said``."""
     return list(accumulate((float(w["t0"]) for w in words), max))  # in order also where two overlap
 
 
-def _said(words: list[dict], starts: list[float], p: dict, playing: Callable[[dict], bool], *, last: bool) -> dict | None:
-    """The first or the last word piece ``p`` plays. ``starts``: ``_starts(words)``."""
+def said(words: list[dict], starts: list[float], p: dict, playing: Callable[[dict], bool], *, last: bool) -> dict | None:
+    """The first or the last word piece ``p`` plays. ``starts``: ``word_starts(words)``."""
     a, b = bisect_left(starts, float(p["src0"]) - 0.03), bisect_left(starts, float(p["src1"]))
     return next((words[i] for i in (range(b - 1, a - 1, -1) if last else range(a, b)) if playing(words[i])), None)
 
@@ -244,7 +246,7 @@ def _quiet_frames(
     out_fps: float,
 ) -> int:
     """How many output frames of piece ``q`` play before its first word may be heard."""
-    first = _said(words, starts, q, playing, last=False)
+    first = said(words, starts, q, playing, last=False)
     if first is None:
         return 0
     onset = edges.onset_back(env, float(first["t0"]), floor, lo=float(q["src0"]))

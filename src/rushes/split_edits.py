@@ -24,6 +24,7 @@ Invariants:
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 
@@ -35,6 +36,7 @@ from .decision_id import decision_key, ms
 from .timeline import sound_shift
 from .trims import norm
 from .voice_lead import SAME_S, frames
+from .word_over_scene import said, word_starts
 
 LEAST_S, LEAST_FRAMES = 0.1, 3  # a smaller offset is not seen as one: straight
 CLEAR_S = 0.03  # the offset keeps this far from the words on both sides
@@ -52,14 +54,19 @@ class Sight:
     faces: list[list[dict] | None] = field(default_factory=list)
     mouth: Callable[[float, float], float | None] = lambda a, b: None  # noqa: E731
 
+    def __post_init__(self) -> None:
+        self.faces = [None if track is None else sorted(track, key=lambda s: float(s["t"])) for track in self.faces]
+        self._at = [[float(s["t"]) for s in track or []] for track in self.faces]
+
     def face(self, t0: float, t1: float) -> bool:
         """Whether a face may show there. A camera nobody looked at may show one."""
-        for track in self.faces or [None]:
+        for track, at in zip(self.faces or [None], self._at or [[]]):
             if track is None:
                 return True
-            near = [s for s in track if t0 - 1e-6 <= float(s["t"]) <= t1 + 1e-6]
+            near = track[bisect_left(at, t0 - 1e-6) : bisect_right(at, t1 + 1e-6)]
             if not near and track:
-                near = [min(track, key=lambda s: abs(float(s["t"]) - (t0 + t1) / 2))]
+                k, middle = bisect_left(at, (t0 + t1) / 2), (t0 + t1) / 2
+                near = [min(track[max(0, k - 1) : k + 1], key=lambda s: abs(float(s["t"]) - middle))]
             if 2 * sum(bool(s.get("box")) for s in near) >= max(1, len(near)):
                 return True
         return False
@@ -102,16 +109,13 @@ def plan(
         return []
     cuts, blocked = sorted(float(s) for s in scenes), [(float(a), float(b)) for a, b in blocked]
     sent_of = {i: s for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
-    least = max(LEAST_FRAMES, round(LEAST_S * fps))
+    least, starts = max(LEAST_FRAMES, round(LEAST_S * fps)), word_starts(words)
     rows = []
     for k in range(1, len(pieces)):
         p, q = pieces[k - 1], pieces[k]
         row = {"piece": k, "out": round(float(q["out0"]), 3), "kind": "straight", "frames": 0}
         rows.append(row)
-        last = next(
-            (w for w in reversed(words) if float(p["src0"]) - 0.03 <= float(w["t0"]) < float(p["src1"]) and playing(w)), None
-        )
-        first = next((w for w in words if float(q["src0"]) - 0.03 <= float(w["t0"]) < float(q["src1"]) and playing(w)), None)
+        last, first = said(words, starts, p, playing, last=True), said(words, starts, q, playing, last=False)
         why = _no_place(p, q, last, first, sent_of, fps)
         if why or last is None or first is None:
             row["reason"] = why or "there are no words on one side"

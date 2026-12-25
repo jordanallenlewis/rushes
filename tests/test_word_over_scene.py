@@ -429,6 +429,34 @@ def test_sound_a_person_took_out_does_not_come_back(tmp_path, monkeypatch, by):
     assert any(a <= inside[0] and b >= inside[1] for a, b in seen[0]) and rate == [FPS]
 
 
+def test_only_the_warning_about_this_word_goes(tmp_path, monkeypatch):
+    """Two sentences end with the same word: one keeps its end now, the other still loses some of its release."""
+    from rushes.stages import cut
+    from rushes.stages.cut import CUT_REPAIR, says_word_lost
+
+    held = {"word": "there.", "said": [1.9, 2.4]}
+    release = "short release the release of 'there.' at {}s keeps 0.02s of 0.12s (discarded speech or a scene cut follows)"
+    ended = CUT_REPAIR + "ended 'there.' at the scene cut at {}s before its aligned end at {}s because the voice had stopped"
+    assert says_word_lost(release.format("2.42"), held) and says_word_lost(ended.format("2.416", "2.40"), held)
+    assert not says_word_lost(release.format("8.42"), held) and not says_word_lost(ended.format("8.416", "8.40"), held)
+    assert not says_word_lost(release.format("2.42").replace("there", "where"), held)
+    # through the cut: the second one runs straight into a sentence that is taken out
+    spec = [
+        *SAID,
+        ("over", 8.0, 8.4),
+        ("there.", 8.5, 9.0),
+        ("Never", 9.02, 9.4),
+        ("mind.", 9.5, 10.0),
+        ("End", 12, 12.4),
+        ("now.", 12.5, 13),
+    ]
+    ctx = _cut_ctx(tmp_path, spec, [(1.0, 2.62), (6.0, 7.2), (8.0, 10.0), (12.0, 13.0)], 15.0, scenes=[SCENE], edits={"cut": [3]})
+    before = [w for w in build_edl(ctx)["warnings"] if "'there.' at 9.0" in w]
+    monkeypatch.setattr(cut.word_over_scene, "mend", lambda *a, **k: [])
+    plain = [w for w in build_edl(ctx)["warnings"] if "'there.' at 9.0" in w]
+    assert plain and before == plain
+
+
 def test_the_check_asks_for_no_more_than_a_frame_of_the_video_holds():
     """37 ms before a word that stays out: a frame of the recording at 30 a second, but not one of a video at 24."""
     env = env_of(4.0, [(1.0, 2.44)])
