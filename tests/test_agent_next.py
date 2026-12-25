@@ -278,9 +278,45 @@ def test_a_run_of_somebody_else_is_not_waited_for_without_end(ways, monkeypatch)
     from rushes import project_desk
 
     monkeypatch.setattr(project_desk, "show", lambda *a: _state(step="wait"))
+    monkeypatch.setattr(next_step, "PATIENCE_S", -1)
     it, show = ways(), ("rushes_project", {"take": "harbour", "action": "show"}, envelope("x", True, {}))
     seen = [it.after(*show)[0] for _ in range(next_step.PATIENCE + 1)]
     assert "tool" in seen[0] and "ask_person" in seen[-1]
+
+
+def test_a_check_that_is_not_there_leads_to_a_run(ways, monkeypatch):
+    from rushes import project_desk
+
+    crashed = _state(step="fix", stopped={"stage": "qa", "state": "failed", "interrupted": False}, outputs=[])
+    monkeypatch.setattr(project_desk, "show", lambda *a: crashed)
+    missing = envelope("qa", False, {}, RushesError("usage", "no QA result yet"))
+    assert ways().after("rushes_qa_result", {"take": "harbour"}, missing)[0]["tool"] == "rushes_run"
+    assert (
+        ways().after("rushes_project", {"take": "harbour", "action": "show"}, envelope("x", True, {}))[0]["tool"] == "rushes_run"
+    )
+
+
+def test_a_value_of_set_that_does_not_fit_is_asked_for_again(ways):
+    no = RushesError(
+        "profile_invalid", "profile 'talking-head' is invalid:\n  cut.max_pause: 'nope' is not of type 'number' (in --set)"
+    )
+    (again, *_) = ways().after("rushes_run", {"take": "harbour", "set": ["cut.max_pause=nope"]}, envelope("run", False, {}, no))
+    assert again["tool"] == "rushes_run" and again["fill"] == ["set"]
+
+
+@pytest.mark.parametrize(
+    ("said", "own", "want"),
+    [
+        ("or `rushes storyboard make /v/p --profile a --out /v/p/alt`, then approve it", {"take": "p"},
+         'or rushes_storyboard_make {"take": "p", "profile": "a"}, then approve it'),
+        ("make your own: rushes profile new my-vlog --extends vlog, then change that", {"name": "vlog"},
+         'make your own: rushes_style_new {"extends": "vlog", "name": "my-vlog"}, then change that'),
+        ('rushes project rename <take> -p talking-head --name "..."', {"take": "p"},
+         'rushes_project {"take": "p", "action": "rename", "profile": "talking-head", "name": "<name>"}'),
+    ],
+)  # fmt: skip
+def test_awkward_fixes(said, own, want):
+    assert tool_words.plain(said, own, "/v/p") == want
 
 
 def test_a_path_with_spaces_and_a_traceback(tmp_path):

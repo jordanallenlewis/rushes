@@ -37,6 +37,8 @@ CAPTION_CHARS_TALL = 18  # and of short-vertical
 BRIEF_MOST = 2000
 PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
+LARGE = "type@"  # beats/<id>/type@<ms>: a change to the words shown large
+PART_KINDS = (*PART_FIELDS, LARGE)  # everything that can be changed about one part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound")
 
 
@@ -163,7 +165,10 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
             continue
-        if what.startswith("type@") and what[5:].isdigit():
+        kind = LARGE if what.startswith(LARGE) and what[len(LARGE) :].isdigit() else what
+        if kind not in PART_KINDS:
+            raise _no("This change does not belong to the storyboard.")
+        if kind == LARGE:
             from .large_type import check as fits  # noqa: PLC0415
 
             if value is not None and not (set(value) == {"type"} and fits(value["type"])):

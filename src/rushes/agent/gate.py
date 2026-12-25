@@ -61,6 +61,7 @@ FIX = (
 # Two reasons that go away by reading the recording to its end. ``OF_BOARD``: it was the storyboard's reading that stopped.
 HALF_READ = "transcribe did not finish, so the words it left are unchecked"
 UNREAD = "there is no work/sentences.json yet, so the take text in this result is unchecked"
+NO_CHECK = "a file or a name of this project cannot be read: tell the person, who can look into its folder"
 OF_BOARD = " (of the storyboard)"
 READ_FIRST = {
     HALF_READ: "the recording is not read to its end: a run still reads it, or was stopped. Wait for it or run the video again, then ask again",
@@ -316,5 +317,9 @@ def _sidecar_refusal(ctx: Any) -> str | None:
 
 def withheld(env: dict, why: str) -> dict:
     """The envelope the agent gets instead: whether the command worked, why its result stays here, what to do."""
-    err = RushesError("gate_failed", f"result withheld from the agent: {why}", fix=READ_FIRST.get(why, FIX))
+    err = RushesError(
+        "gate_failed",
+        f"result withheld from the agent: {why}",
+        fix=NO_CHECK if "check could not run" in why else READ_FIRST.get(why, FIX),
+    )
     return envelope(str(env.get("command")), False, {"withheld": True, "command_ok": bool(env.get("ok"))}, err)

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from .tools import BACKGROUND, GUIDE_TASKS, required_guide, tool_table
 
 WAIT_S = 50  # the longest rushes_progress may hold an answer
 PATIENCE = 10  # so often a run of somebody else is waited for before the person is asked
+PATIENCE_S = 180  # and at least so long, unless it asks without waiting at all
 TIRED = 3  # so often the same call may fail the same way before the person is asked
 RUN_ARGS = ("take", "profile", "hardware", "set", "out", "hands_on")
 CHANGE_WAYS = "To change something, ask in plain words, or read every decision with its id and judge it."
@@ -67,6 +69,7 @@ class Memory:
     blind: set[str] = field(default_factory=set)  # projects whose draft came without its pictures
     answered: set[tuple[str, str]] = field(default_factory=set)  # (project, question): offered once is enough
     broken: list[str] = field(default_factory=list)  # answers this module could not read (a fault of its own; the tests look)
+    since: dict[str, float] = field(default_factory=dict)  # project -> when it was found busy
     waits: Counter = field(default_factory=Counter)  # project -> how often it was busy with somebody else's run
     failures: Counter = field(default_factory=Counter)
 
@@ -195,9 +198,12 @@ class Guide:
         may = d["agent_may_sign"] is not False
         if now != "wait":
             self.memory.waits.pop(self._key(args), None)
+            self.memory.since.pop(self._key(args), None)
         if now == "wait":
             self.memory.waits[self._key(args)] += 1
-            if self.memory.waits[self._key(args)] > PATIENCE:
+            since = time.monotonic() - self.memory.since.setdefault(self._key(args), time.monotonic())
+            looks = self.memory.waits[self._key(args)]
+            if looks > PATIENCE and (since > PATIENCE_S or looks > 4 * PATIENCE):
                 return [
                     ask(
                         "A run that this connection did not start still holds the project. It may be paused: ask the person to look in the studio."
@@ -276,12 +282,13 @@ class Guide:
     def _repair(self, args: dict, d: dict, *, shown: bool = False) -> list[dict]:
         """After a step that failed. ``shown``: the agent has just read why."""
         own, stop = self._own(args), d["stopped"]
-        if stop["stage"] == "qa" and self._tool != "rushes_qa_result":
+        checked = any(o["path"] == "out/qa.json" for o in d.get("outputs", []))
+        if stop["stage"] == "qa" and checked and self._tool != "rushes_qa_result":
             return [
                 step("rushes_qa_result", own, "The check of the finished video found something. Read what, and how to repair it.")
             ]
         again = self._run(args, "Do what the fix says first. Then run again: the finished steps are kept.")
-        if shown:
+        if shown or self._tool == "rushes_qa_result":
             return [
                 again,
                 ask(
@@ -705,7 +712,7 @@ class Guide:
         if not self._valid(tool, args):
             tired = [ask("The same call was refused again and again. Tell the person what you wanted to do.")]
             return [*(tired if self.memory.failures[same] >= TIRED else []), *self.wrong_call(tool, args)]
-        if "is outside the session folder" in said and "out" in args:
+        if "is outside the session folder" in said and "out" in args and said.startswith("out "):
             return [
                 step(
                     tool,
@@ -756,7 +763,7 @@ class Guide:
         if kind == "bad_input" and not err.get("stage"):
             return [
                 ask("Something on this computer is in the way: error.message says what. Tell the person."),
-                *self._stand(args),
+                *self._somewhere(),
             ]
         if kind == "profile_invalid" and args.get("hardware") and str(args["hardware"]) in said:
             return [
@@ -766,7 +773,7 @@ class Guide:
                     "The same without `hardware`: Rushes chooses by itself.",
                 )
             ]
-        if kind == "profile_invalid" and args.get("set") and str(args.get("profile", "talking-head")) not in said:
+        if kind == "profile_invalid" and args.get("set") and "--set" in said:
             return [
                 step(
                     tool,

@@ -187,20 +187,25 @@ def _put_back(ctx: Any) -> bool:
     src = next((t.get("version") for t in turns if back is not None and t["n"] == back), None)
     if not src:
         return False
+    if str(projects._read_json(ctx.outdir / "storyboard.json").get("at") or "") > str(turns[-1].get("at") or ""):  # noqa: SLF001
+        return False  # a storyboard approved since then is not in it
     now, then = (projects._read_json(p) for p in (ctx.take / "edits.json", ctx.outdir / src / "edits.json"))  # noqa: SLF001
     return now == then
 
 
-def _newer(take: Path, stages: dict[str, Any]) -> bool:
-    """Whether the edits were changed after the last run ended: what waits for a sign-off is then an older edit."""
+def _newer(take: Path, stages: dict[str, Any], approved: str) -> bool:
+    """Whether the edits were changed, or a storyboard ``approved``, after the last run ended: what waits for a sign-off
+    is then an older edit."""
     import datetime  # noqa: PLC0415
 
     try:
-        changed = datetime.datetime.fromtimestamp((take / "edits.json").stat().st_mtime, datetime.UTC)
+        changed = datetime.datetime.fromtimestamp((take / "edits.json").stat().st_mtime, datetime.UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
     except OSError:
-        return False
+        changed = ""
     last = max((str(s.get("at") or "") for s in stages.values()), default="")
-    return bool(last) and changed.strftime("%Y-%m-%dT%H:%M:%SZ") > last
+    return bool(last) and max(changed, approved) > last
 
 
 def _waiting(ctx: Any) -> dict | None:
@@ -258,7 +263,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
     out["draft"] = _draft(run, stages)
     out["changes_waiting"] = _waiting(ctx) if any(o["path"] == "out/master.mp4" for o in out["outputs"]) else None
-    out["edits_newer"] = _newer(take, stages)
+    out["edits_newer"] = _newer(take, stages, str(out["storyboard"].get("at") or ""))
     out["step"], out["next"] = _next(out)
     return out
 

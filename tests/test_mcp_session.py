@@ -50,6 +50,8 @@ async def _look_and_sign(call: Client, run: dict) -> None:
     held = await call.job("rushes_run", **run)
     assert not held["ok"] and held["data"]["stages"]["render"] == "held", held["error"]
     assert "sign it off" in (await call("rushes_project", action="show", **take))["next"]
+    drawn = await call("rushes_look", of="storyboard", **take)
+    assert drawn["pictures"] and all(p["id"] for p in drawn["pictures"])
     draft = await call.job("rushes_run", tier="draft", **run)
     assert draft["ok"], draft["error"]
     seen = await call("rushes_look", of="draft", **take)

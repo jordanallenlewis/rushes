@@ -164,7 +164,7 @@ def build_server(root: Path | None = None) -> Any:
             t.join(procs.GRACE_S + 5)
             stopping.discard(t)
 
-    def work(name: str, args: dict, ways: Any, on_start: Any, shown: list) -> tuple[dict, str]:
+    def work(name: str, args: dict, ways: Any, on_start: Any, gone: threading.Event, shown: list) -> tuple[dict, str]:
         if name in studio_tools.SERVER_TOOLS:
             data, text = jobs.call(name, args)
             env = envelope(name, True, data)
@@ -174,6 +174,8 @@ def build_server(root: Path | None = None) -> Any:
                 data["result"] = tool_words.outgoing(data["result"], own, path_of(own))
             return env, text
         settled()
+        if gone.is_set():  # cancelled while it waited: nothing starts
+            return envelope(name, False, {}), ""
         if name in BACKGROUND and args.get("background") is True:
             return envelope(name, True, jobs.start(name, args)), ""
         env = call_tool(name, args, root=root, on_start=on_start)
@@ -214,7 +216,7 @@ def build_server(root: Path | None = None) -> Any:
                 env["next"] = ways.reading(params.name, args)
             else:
                 env, again = await anyio.to_thread.run_sync(
-                    work, params.name, args, ways, on_start, shown, abandon_on_cancel=True
+                    work, params.name, args, ways, on_start, gone, shown, abandon_on_cancel=True
                 )
         except RushesError as exc:
             env = envelope(params.name, False, {}, exc)

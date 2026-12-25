@@ -200,6 +200,9 @@ def test_every_choice_of_an_action_is_one_of_the_tools():
 
     steps = set(body("/api/takes/{take}/edits")["action"]["enum"])
     assert steps == set(schemas["rushes_edits"]["action"]["enum"]) - {"list", "compare"}
+    from rushes import signoff
+
+    assert set(signoff.ORDER) == set(schemas["rushes_signoff"]["action"]["enum"]) - {"status"}  # {group} in the route
     run = body("/api/takes/{take}/run")
     assert set(run["tier"]["enum"]) == set(schemas["rushes_run"]["tier"]["enum"])
     assert run["storyboard"]["enum"] == ["ask", "auto"]  # hands_on is ask; an agent never asks for auto
@@ -207,6 +210,9 @@ def test_every_choice_of_an_action_is_one_of_the_tools():
     assert set(body("/api/takes/{take}/feedback/apply")["action"]["enum"]) == {"apply", "undo"}
     verdicts = json.loads((SCHEMA_DIR / "feedback.json").read_text(encoding="utf-8"))
     one = verdicts["properties"]["decisions"]["items"]["properties"]["action"]["enum"]
+    said = body("/api/takes/{take}/feedback")["decisions"]["items"]
+    said = doc["components"]["schemas"][said["$ref"].rpartition("/")[2]] if "$ref" in said else said
+    assert set(one) == set(said.get("properties", {}).get("action", {}).get("enum", one))
     assert set(one) == set(schemas["rushes_feedback"]["decisions"]["items"]["properties"]["action"]["enum"])
 
 
@@ -246,8 +252,10 @@ def test_the_address_of_a_device_stays_here(monkeypatch, capsys):
 def test_every_change_the_page_makes_on_a_storyboard_is_one_of_the_tools():
     from rushes.storyboard import edits, steer
 
-    page = {*edits.PART_FIELDS, "type@", *edits.SECTIONS} - {"beats"}
+    page = {*edits.PART_KINDS, *edits.SECTIONS} - {"beats"}
     assert page == set(BOARD) and {c for cs in BOARD.values() for c in cs} == set(steer.CHANGES)
+    # what can lie over a part: a file of either kind, which `picture` takes; a screen is only proposed, never chosen
+    assert set(edits.PICTURES) == {"clip", "still", "screen"}
 
 
 def test_a_shared_style_needs_the_persons_leave(fake_hub, monkeypatch, tmp_path):  # noqa: F811

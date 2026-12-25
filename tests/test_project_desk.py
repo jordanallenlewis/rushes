@@ -143,6 +143,9 @@ def test_a_change_after_the_last_run_comes_before_the_sign_off(tmp_path, monkeyp
     assert _stand(monkeypatch, run, held, **ready)[0] == "run"
     os.utime(take / "edits.json", (time.time(), 1_700_000_000))
     assert _stand(monkeypatch, run, held, **ready)[0] == "sign"
+    stages, before = {"cut": {"at": "2026-01-01T00:00:00Z"}}, "2025-12-31T00:00:00Z"
+    assert project_desk._newer(take, stages, "2026-01-02T00:00:00Z")  # a storyboard approved since; edits.json is as it was
+    assert not project_desk._newer(take, stages, before)
 
 
 def test_one_damaged_project_hides_no_other(tmp_path, capsys):
@@ -163,10 +166,17 @@ def test_a_version_put_back_waits_for_nothing(tmp_path, monkeypatch):
     (run / "versions" / "1").mkdir(parents=True)
     for p in (tmp_path / "edits.json", run / "versions" / "1" / "edits.json"):
         p.write_text('{"cut": [3]}')
-    turns = [{"n": 1, "version": "versions/1"}, {"n": 2, "version": "versions/2"}, {"n": 3, "reverted_to": 1}]
+    turns = [
+        {"n": 1, "version": "versions/1"},
+        {"n": 2, "version": "versions/2"},
+        {"n": 3, "reverted_to": 1, "at": "2026-01-01T00:00:00Z"},
+    ]
     monkeypatch.setattr(history, "load", lambda run: {"turns": turns})
     monkeypatch.setattr(edit_effects, "waiting", lambda *a: {"say": "Makes 14 steps again.", "approve": False})
     ctx = SimpleNamespace(take=tmp_path, outdir=run)
     assert project_desk._waiting(ctx) is None
+    (run / "storyboard.json").write_text('{"at": "2026-01-02T00:00:00Z"}')  # approved after it was put back
+    assert project_desk._waiting(ctx)["say"]
+    (run / "storyboard.json").unlink()
     (tmp_path / "edits.json").write_text('{"cut": [4]}')
     assert project_desk._waiting(ctx)["say"]

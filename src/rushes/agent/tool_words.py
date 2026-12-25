@@ -67,13 +67,20 @@ _PAGE = (
     (re.compile(r"Reload the (?:page|conversation)[^.]*\."), "Read it again: it changed, or the id is not one of these."),
     (re.compile(r"re-run without --json to see the traceback, or report a bug"), _FAULT),
     (re.compile(r"read the traceback in state\.json, then report a bug"), _FAULT),
+    (re.compile(r" or --clear\b[^,;.]*"), ""),
+    (re.compile(r"see docs/profile-reference\.md"), "see rushes_styles explain"),
+    (re.compile(r"docs/profile-reference\.md"), "rushes_styles explain"),
+    (
+        re.compile(r"send the rows of the proposal: \[.*?\]"),
+        'give `settings` as {"cut.max_pause": 0.5}; rushes_styles explain lists them',
+    ),
     (re.compile(r" ?\(docs/[^)]+\)|,? (?:see|as in) docs/\S+"), ""),
     (re.compile(r"Open the latest review\."), "Read rushes_review_pack again."),
     (re.compile(r" \(GET review-pack, or (rushes review-pack[^)]*)\)"), r": \1"),
     (re.compile(r",? or pass --no-signoff"), ""),  # nothing an agent does goes round a sign-off
     (re.compile(r",? or drop --[a-z-]+"), ""),
 )
-_ARG = r"(?:<[^>]*>|\[[^\]]*\]|\"[^\"]*\"|'[^']*'|\{[^}]*\}|/[^\s,;)`]+|\d+(?![\w.])|\.\.\.)"
+_ARG = r"(?:<[^>]*>|\[[^\]]*\]|\"[^\"]*\"|'[^']*'|\{[^}]*\}|/[^\s,;)`]+|\d+(?![\w.])|\.\.\.|my-[\w<>-]+)"
 _FETCH = r"rushes (?:tools install|models fetch) (?!or\b)[\w-]+(?: --[a-z-]+)*|pip install (?:'[^']+'|\"[^\"]+\"|[\w\[\]-]+)"  # what a computer lacks
 _OPTION = rf"--?[a-zA-Z][\w-]*(?:[= ](?:{_ARG}|[\w@][\w./=@-]*))?"
 
@@ -154,6 +161,13 @@ def _call(words: list[str], own: dict) -> tuple[str, dict] | None:
         if not eq:
             value, k = (rest[k], k + 1) if k < len(rest) else ("", k)
         got = _value(value, prop)
+        if (
+            got is None
+            and prop.get("type") == "string"
+            and "enum" not in prop
+            and name not in ("take", "profile", "out", "extends")
+        ):
+            got = f"<{name}>"  # what goes here is for the agent to say
         if got is not None:
             args[name] = [*args.get(name, []), *got] if isinstance(got, list) else got
     if tool == "rushes_run" and len(args.get("only") or []) == 1:
@@ -171,6 +185,10 @@ def _call(words: list[str], own: dict) -> tuple[str, dict] | None:
         args |= {k: own[k] for k in ("hands_on", "hardware") if k in own}
     if "name" in props and tool != "rushes_project" and free and not free[0].startswith(("<", "[")):
         args.setdefault("name", free[0].partition("@")[0])
+    if tool == "rushes_style_new":
+        args.setdefault("name", "my-style")
+        if "name" in own and "extends" not in args:
+            args["extends"] = own["name"]
     if "name" in own and "name" in props and not own.get("take"):
         args.setdefault("name", own["name"])
     first = {k: args[k] for k in ("take", "action") if k in args}
@@ -206,7 +224,7 @@ def plain(text: str, own: dict | None = None, take: str = "") -> str:
     text = text.partition("\nTraceback (most recent call last)")[0]
     if take:  # its path may hold spaces, which would end the word it is
         text = re.sub(rf"(rushes [a-z-]+(?: [a-z-]+)?) {re.escape(take)}(?![\w/])", r"\1 <take>", text)
-        text = re.sub(rf"--out {re.escape(take)}\S*", "--out <out>", text)
+        text = re.sub(rf"--out {re.escape(take)}[^\s`,;)]*", "--out <out>", text)
     for was, to in _PAGE:
         text = was.sub(to, text)
     asked = "ask the person" in text.lower()
