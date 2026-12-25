@@ -222,7 +222,8 @@
           <label class="field"><span class="label">What is measured</span><input class="input" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
           <label class="field"><span class="label">Source</span><input class="input" maxlength="80" bind:value={doc.source} oninput={() => change()} placeholder="Who measured it" /></label>
           <div class="field"><span class="label" id="numbers-x">{onMap(doc.kind) ? 'Runs through' : 'One row for each'}</span>
-            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, numberNames.filter((c) => c !== found.lat && c !== found.lon)))}>
+            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, numberNames.filter((c) => c !== found.lat && c !== found.lon && !found.places?.includes(c))))}>
+              {#if !x}<option value="">Choose a column</option>{/if}
               {#each columns as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
             </Select></div>
           {#if onMap(doc.kind)}

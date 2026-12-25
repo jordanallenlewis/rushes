@@ -278,6 +278,7 @@ describe('the document', () => {
     expect(blank(places)).not.toHaveProperty('y');
     expect(ofKind({ ...doc, y: undefined, kind: 'map' }, 'bars', places).y).toBeUndefined();
     expect(firstOf({ ...places, columns: [...places.columns, { name: 'wind', kind: 'number' }] })).toBe('wind');
+    expect(ofKind({ ...doc, y: undefined, kind: 'map' }, 'bars', { ...places, found: { x: 'time', places: ['lat', 'lon'] } }).y).toBeUndefined();
     expect(ofKind({ ...doc, kind: 'map', y: undefined, x: 'wind' }, 'bars', table as never, { ...doc, y: ['wind'] }).y).toEqual(['hour']);
   });
   it('keeps the title of a column with its column', () => {

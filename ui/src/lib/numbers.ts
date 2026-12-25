@@ -14,7 +14,7 @@ export interface Asks { line: number; text: string; cell: string; point: string;
 export interface Column { name: string; kind: 'number' | 'date' | 'text'; least?: number; most?: number; unit?: string; asks?: Asks }
 export interface TableInfo { file: string; problem?: string; rows?: number; columns?: Column[]; first?: string[][]; letters?: Record<string, string>; found?: Found }
 /** The columns a picture takes when nobody names them. */
-export interface Found { x?: string; y?: string; lat?: string; lon?: string }
+export interface Found { x?: string; y?: string; lat?: string; lon?: string; places?: string[] }
 export interface NumbersRow { file: string; t: number; until: number; scene: { data: NumbersDoc } }
 export interface NumbersAnswer { tables: TableInfo[]; parts: Record<string, { entry: string; t: number; until?: number; data: NumbersDoc; problem: string }[]> }
 export interface NumbersTry {
@@ -45,8 +45,8 @@ export async function bytes(file: Blob): Promise<string> {
 
 /** The column rows are drawn from when nobody names one, as the server takes it: never the place on a map. */
 export function firstOf(table?: TableInfo, x = table?.found?.x ?? table?.columns?.[0]?.name): string | undefined {
-  const { lat, lon } = table?.found ?? {};
-  return table?.columns?.find((c) => c.kind === 'number' && ![x, lat, lon].includes(c.name))?.name;
+  const { lat, lon, places = [] } = table?.found ?? {};
+  return table?.columns?.find((c) => c.kind === 'number' && ![x, lat, lon, ...places].includes(c.name))?.name;
 }
 
 /** A first document for somebody who fills in the fields instead of asking in words. */
