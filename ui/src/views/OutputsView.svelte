@@ -19,9 +19,10 @@
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
+  import ShortsChooser from '../components/ShortsChooser.svelte';
   import Transport from '../components/Transport.svelte';
 
-  let { s, runs, onrepeat }: { s: Session; runs: TakeRuns; onrepeat?: () => void } = $props();
+  let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
@@ -63,7 +64,7 @@
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
-  const items = $derived(outputItems(out?.files ?? [], draftOk));
+  const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts));
   const GROUPS: ItemGroup[] = ['Video', 'Package', 'Files'];
   let pick = $state<string | null>(null);
   let sub = $state(0); // which file of a row with several: the thumbnail, the caption format, the words file
@@ -261,6 +262,8 @@
           {#if line}<p class="gate" class:bad={line.bad}>{line.text}</p>{/if}
           {#each thumbInfo[file.path]?.needs_a_look_reasons ?? [] as why (why)}<p class="hint">{why}</p>{/each}
         {/if}
+      {:else if current.kind === 'choose'}
+        <p class="dim">Each Short runs from its first to its last sentence in the finished video.</p>
       {:else}
         <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
       {/if}
@@ -297,7 +300,7 @@
               {#each rows as it (it.id)}
                 <li>
                   <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
-                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
+                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
                     <span class="size num">{itemSize(it)}</span>
                   </button>
@@ -353,7 +356,9 @@
         {/if}
       </header>
 
-      {#if !current}
+      {#if current?.kind === 'choose'}
+        <ShortsChooser {s} {readOnly} {onbuild} />
+      {:else if !current}
         <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
         <div class="stage">
