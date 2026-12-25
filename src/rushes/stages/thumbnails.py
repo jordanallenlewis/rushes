@@ -2046,7 +2046,7 @@ def thumbnails(ctx: Ctx) -> None:
     key, machine = _set_key(ctx, edit, asked)
     kept = None if "thumbnails" in ctx._shared.get("forced", ()) else load_set(work, key)
     if kept is None or not still_stands(work, key, kept["machines"], machine, changes):
-        before = _finished_before(ctx, work, key, edit) if kept is None else {}
+        before = _finished_before(ctx, work, key, edit, bool(changes)) if kept is None else {}
         _clear(ctx, work)
         doc, parts = _make(ctx, edit, asked)
         _take_over(ctx, work, doc, parts, before)
@@ -2175,17 +2175,18 @@ def _say(card: dict, reasons: list[str]) -> None:
         card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], *reasons]))
 
 
-def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict) -> dict[int, tuple[dict, bytes, bytes]]:
+def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict, single: bool) -> dict[int, tuple[dict, bytes, bytes]]:
     """The finished thumbnails, with their files, of a project whose kept set is damaged, or that has none because an older
     version made it: the ones that nobody changed must not be made again because of a change to another one. None when they
-    are of an earlier recording or edit, or when a person asks something else of all of them now. They are copied to
+    are of an earlier recording or edit, or when a person asks something else of all of them now: without a set only a
+    change to ``single`` ones speaks for the others, and only when they are what the settings ask for. They are copied to
     ``before`` first, so a stop while the set is made loses none."""
     sets, here, safe = work / SET, ctx.o("thumbnails.json"), work / "before"
     if "thumbnails" in ctx._shared.get("forced", ()) or "frame" in edit:
         return {}
-    if not (sets / key).exists() and any(path.suffix != ".part" for path in sets.glob("*")):
+    if not (sets / key).exists() and (not single or any(path.suffix != ".part" for path in sets.glob("*"))):
         return {}  # sets are kept, and none for this: something else is asked now
-    folder = safe if (safe / "whole").is_file() else here.parent
+    folder = safe if (safe / "whole").is_file() and (safe / "whole").read_text() == key else here.parent
     listed = folder / "thumbnails.json"
     ours = (ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP))
     if not listed.is_file():
@@ -2196,9 +2197,17 @@ def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict) -> dict[int, tu
     found = {}
     try:
         cards = read_artifact(listed, "thumbnails")
+        style, size = ctx.p("thumbnails.style"), (int(ctx.p("thumbnails.width")), int(ctx.p("thumbnails.height")))
+        if len(cards) > int(ctx.p("thumbnails.count")):
+            return {}
+        if style in ("band", "poster") and any(card["layout"] != style for card in cards):
+            return {}
         for number, card in enumerate(cards, 1):
             files = [folder / Path(card[name]).name if folder == safe else Path(card[name]) for name in ("file", "brief")]
-            Image.open(files[0]).verify()
+            with Image.open(files[0]) as picture:
+                if picture.size != size:
+                    return {}
+                picture.load()
             if card.get("own") or not edit.get("text") or card.get("text") == edit["text"]:
                 found[number] = card, files[0].read_bytes(), files[1].read_bytes()
         if folder != safe:
@@ -2206,7 +2215,7 @@ def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict) -> dict[int, tu
             safe.mkdir(parents=True, exist_ok=True)
             for path in [listed, *(Path(card[name]) for card in cards for name in ("file", "brief"))]:
                 shutil.copy2(path, safe / path.name)
-            (safe / "whole").touch()
+            (safe / "whole").write_text(key)
     except (RushesError, OSError, KeyError, TypeError, ValueError, SyntaxError):
         return {}
     return found

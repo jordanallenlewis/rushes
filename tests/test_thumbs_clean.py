@@ -194,6 +194,23 @@ def test_a_cut_away_and_back_is_clean(tmp_path, kind):
 
 
 @ffmpeg_only
+def test_plain_backgrounds_and_a_page_that_scrolls_are_clean(tmp_path):
+    """Nothing is missing where a picture is plain: something only moved away from there. (A page that rushes past can still
+    count as an effect.)"""
+    from rushes.thumbs.clean import BLOCKS_WRONG, frame_fault
+
+    sample = Path(__file__).parents[1] / "examples" / "sample-take" / "take.mp4"
+    assert [t for t in (2.5, 8.5, 21.5, 29.5, 35.5, 36.5, 45.5, 46.5) if frame_fault(sample, t)] == []
+    page, rng = np.full((3 * H, W, 3), 250, np.uint8), np.random.default_rng(2)
+    for y in range(40, 3 * H - 40, 44):
+        if y % 308 < 220:  # paragraphs with room between them
+            for x in range(80, int(rng.integers(W // 2, W - 80)), 22):
+                page[y : y + 18, x : x + int(rng.integers(8, 18))] = 30
+    path = _film(tmp_path / "page.mp4", [page[6 * i : 6 * i + H] for i in range(150)])
+    assert [t for t in (1.0, 2.0, 3.0, 4.0, 5.0) if frame_fault(path, t) == BLOCKS_WRONG] == []
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("next_scene", ["the same shot", "another scene"])
 @pytest.mark.parametrize("kind", ["grey", "green", "shuffled"])
 def test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused(tmp_path, kind, next_scene):

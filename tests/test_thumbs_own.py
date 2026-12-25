@@ -444,6 +444,29 @@ def test_another_style_makes_all_of_them_again(ctx_factory, tmp_path, monkeypatc
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("asked", ["style", "count", "size", "text taken back"])
+def test_a_project_without_a_set_follows_what_is_asked_of_all(ctx_factory, tmp_path, monkeypatch, asked):
+    import shutil
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    if asked == "text taken back":
+        _edit(ctx, {"text": "Old words"})
+        stage.thumbnails(ctx)
+    first = _files(ctx)
+    values = {"style": {"style": "band"}, "count": {"count": 1}, "size": {"width": 640, "height": 360}}.get(asked, {})
+    ctx.profile.values.update({f"thumbnails.{name}": value for name, value in values.items()})
+    for changes in (None, {"candidates": [{"candidate": 1, "text": "Ice melts"}]}):
+        if asked == "text taken back" and changes:
+            break
+        shutil.rmtree(ctx.w("thumbs") / "set")
+        _edit(ctx, changes)
+        stage.thumbnails(ctx)
+        cards = _doc(ctx)["items"]
+        assert not {content for content, _brief in first} & {content for content, _brief in _files(ctx)}
+        assert len(cards) == (1 if asked == "count" else 3) and "Old words" not in {card["text"] for card in cards}
+
+
+@ffmpeg_only
 def test_a_change_taken_back_on_a_damaged_set_keeps_the_others(ctx_factory, tmp_path, monkeypatch):
     ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
     first = _files(ctx)

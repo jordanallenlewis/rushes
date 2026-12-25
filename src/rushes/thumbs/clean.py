@@ -54,6 +54,7 @@ GRIDS, ON_GRID = (8.0, 16 / 3, 32 / 3), 0.8  # pixels between the lines of a cod
 BLACK_EDGE = 60  # pixels of straight edges around black blocks
 RETURNS = (0.32, 0.64, 0.96, 1.6, 2.4)  # seconds away at which the pictures around a broken one are looked at
 STILL = 0.5  # of the blocks beside empty rows that must be the picture of a neighbour
+FULL = 0.7  # of the blocks of a neighbour that have a picture where this one is empty
 HOLE = 0.15  # of the picture: empty rows
 EMPTY = 0.6  # grey levels within a block without any picture: even a plain wall has more grain
 CUT_OUT, CUT_RUN = 25.0, 15  # grey levels between a black block and what is beside it, and rows or columns of such an edge
@@ -202,8 +203,16 @@ def _hard_black(frame: np.ndarray) -> bool:
 
 
 def _empty_rows(frame: np.ndarray) -> np.ndarray:
-    """The rows of blocks without any picture from one side to the other: what a decoder leaves where data is missing."""
-    return (_cells(frame).std(axis=(2, 3)) < EMPTY).all(axis=1)
+    """The rows of blocks in one colour from one side to the other, at least three together: what a decoder leaves where
+    data is missing."""
+    cells = _cells(frame)
+    plain = (cells.std(axis=(2, 3)) < EMPTY).all(axis=1) & (np.ptp(cells.mean(axis=(2, 3)), axis=1) < 2 * EMPTY)
+    return cv2.morphologyEx(plain.astype(np.uint8)[:, None], cv2.MORPH_OPEN, np.ones((3, 1), np.uint8))[:, 0].astype(bool)
+
+
+def _full(frame: np.ndarray, rows: np.ndarray) -> bool:
+    """Whether there is a picture nearly everywhere in these ``rows``, and no plain background."""
+    return float((_cells(frame)[rows].std(axis=(2, 3)) > 2 * EMPTY).mean()) >= FULL
 
 
 def _grid_blocks(frame: np.ndarray, refs: list[np.ndarray]) -> bool:
@@ -255,8 +264,12 @@ def _wrong_blocks(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> b
     for refs in itertools.product(*near):
         if min((_apart(frame, ref) > APART).mean() for ref in refs) < BLOCKS:
             continue  # the same broken picture still
-        hole = empty & ~_empty_rows(refs[0]) & ~_empty_rows(refs[1])
-        if hole.mean() >= HOLE and any((_apart(frame, ref)[~hole] < APART).mean() >= STILL for ref in refs if not hole.all()):
+        hole = empty
+        if (
+            hole.mean() >= HOLE
+            and all(_full(ref, hole) for ref in refs)
+            and any((_apart(frame, ref)[~hole] < APART).mean() >= STILL for ref in refs if not hole.all())
+        ):
             return True
         if _grid_blocks(frame, list(refs)):
             return True
