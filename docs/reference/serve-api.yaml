@@ -1764,7 +1764,7 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy}"
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy, pictures, offers}"
       description: |
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
@@ -1783,6 +1783,10 @@ paths:
         loses, show, hear}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
         send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
         the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
+        pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the style}].
+        offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
+        style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
+        .../edits, empty where it has no part yet or no time to be seen; offers/<id> {left: true} leaves it out.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1799,7 +1803,8 @@ paths:
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
-        beats/<id>/camera {camera: push-in|still}, brief (text), strategy/<decision> {choice, by: person|rushes} and
+        beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, more: [the
+        pictures after it]} or {kind: filmed}}, offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
         unchanged. Body at most 64 KiB (413).
