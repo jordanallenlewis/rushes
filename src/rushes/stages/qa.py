@@ -3212,6 +3212,14 @@ def interior_alpha_family(r: QARun) -> None:
     stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
     readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
     clear = _screened(r.ctx, stored, visible.crops)
+    edl = (r.art("work/edl.json", "edl", {}) or {}) if (matte.get("role") or "main") == "main" else {}
+
+    def camera(path: Path, rec: dict):  # noqa: ANN202 - iterator of HxWx3 uint8 arrays
+        """The piece's camera pictures as the edit shows them: a held stretch is its still, as in the matte (#992)."""
+        pieces, k = edl.get("pieces") or [], int(rec.get("piece", -1))
+        hold = pieces[k].get("hold") if 0 <= k < len(pieces) else None
+        pictures = _alpha_health_pictures(path)
+        return holdslib.shown(pictures, holdslib.donors(int(rec.get("frames") or 0), hold)) if hold else pictures
 
     def check(item: tuple[str, dict]) -> list[dict]:
         key, rec = item
@@ -3221,7 +3229,7 @@ def interior_alpha_family(r: QARun) -> None:
             path.name,
             read_alpha(path, raw=True, threads_=workers),
             int(rec.get("frames") or 0),
-            _alpha_health_pictures(picture_path) if picture_path.exists() else None,
+            camera(picture_path, rec) if picture_path.exists() else None,
             visible=functools.partial(visible, rec),
             source_start=(rec.get("src") or [0])[0],
             workers=workers,

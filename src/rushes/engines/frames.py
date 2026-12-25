@@ -105,6 +105,7 @@ class BokehReq(_PlainFmt):
     static: list
     tail_clone: int
     damaged: list = field(default_factory=list)  # [k0, k1) offsets in the piece: no plate, grain or flicker sample there
+    hold: list = field(default_factory=list)  # [k0, k1) offsets in the piece that show a still (``rushes.holds``)
 
 
 @dataclass(frozen=True)
@@ -207,7 +208,7 @@ def bokeh_piece(req: BokehReq, ctx: EngineCtx) -> PieceRes:
             raise EngineError("unavailable", "bokeh/torch: PyTorch sees no GPU")
     dst, frames = ctx.scratch / "piece.mkv", req.f1 - req.f0
     info = {"static": req.static, "track": None, "damaged": req.damaged, "s0": req.f0, "t0": 0.0, "threads": ctx.threads}
-    info |= {"tail_clone": req.tail_clone, "device": device}
+    info |= {"tail_clone": req.tail_clone, "device": device, "hold": req.hold}
     rec = stage._bokeh_piece(
         req.base, req.b0, frames, req.fps, req.alpha, None, dst, req.settings, _wire_fmt(req.fmt), info
     )  # fmt: skip

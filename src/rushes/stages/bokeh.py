@@ -58,12 +58,13 @@ import json
 import os
 import shutil
 from collections import deque
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
-from .. import hardware, mezzanine
+from .. import hardware, holds, mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
@@ -271,6 +272,28 @@ def _planes(
             proc.stop()  # the consumer stopped early (the piece needed fewer frames) or an error: kill quietly
 
 
+def _shown_planes(
+    base: Path,
+    b0: int,
+    frames: int,
+    fps: float,
+    lay: Layout,
+    size: tuple[int, int],
+    threads_: int = 1,
+    *,
+    tail_clone: int = TAIL_CLONE,
+    hold: Sequence[Sequence[int]] = (),
+):  # noqa: ANN202
+    """The planes of a piece's ``frames`` frames as the picture shows them: a held stretch (``rushes.holds``) repeats its
+    still, so no frame of another shot is read into the blur."""
+    if not hold:
+        return _planes(base, b0, b0 + frames, fps, lay, size, threads_, tail_clone=tail_clone)
+    order = holds.donors(frames, hold)
+    first, last = order[0], order[-1] + 1
+    planes = _planes(base, b0 + first, b0 + last, fps, lay, size, threads_, tail_clone=tail_clone)
+    return holds.shown(planes, [k - first for k in order])
+
+
 def _encoder(
     dst: Path, size: tuple[int, int], fps: float, colour, lay: Layout, out_pix: str, kind: str, threads_: int = 1
 ) -> Pipe:  # noqa: ANN001
@@ -451,6 +474,7 @@ def _bokeh_piece(
     grow = grow_for(work[0])
     static, track, s0, t0 = ctx_info["static"], ctx_info["track"], ctx_info["s0"], ctx_info["t0"]
     tail_clone = int(ctx_info.get("tail_clone", TAIL_CLONE))
+    hold = ctx_info.get("hold") or ()
     # damaged source frames show no background: no plate, grain or flicker sample comes from one
     broken = {k for a, b in ctx_info.get("damaged") or () for k in range(a, b)}
     good = [i for i in range(frames) if i not in broken] or list(range(frames))
@@ -483,7 +507,7 @@ def _bokeh_piece(
         y = y_of(pl[0]) * 255.0 if grain_y else None
         return i, small, a_s, ~hole_mask(a_s, grow), y, a if p["grain"] and i in gpicks else None
 
-    base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+    base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
     source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
     for i, small, a_s, background, now_y, a in ordered_frame_pool(
         source, analyse, workers=workers, max_pending=pending, thread_name_prefix="rushes-bokeh-scan"
@@ -520,6 +544,9 @@ def _bokeh_piece(
     focus = None
     n = 0
     maps = read_depth(depth, threads_=depth_threads) if depth is not None else None
+    if maps is not None and hold:  # the depth covers the frames the picture shows
+        order = holds.donors(frames, hold)
+        maps = holds.shown(maps, [k - order[0] for k in order])
     static_blurred = layered_blur(plate, None, max_coc) if plate is not None and maps is None else None
     static_backgrounds = (
         composite_yuv_backgrounds(static_blurred, plate, size, colour.matrix, colour.src_range, lay)
@@ -615,7 +642,7 @@ def _bokeh_piece(
                 bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
                 return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
 
-            base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+            base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
             source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
             for i, planes, seen, counts, halo, blurred in ordered_frame_pool(
                 source,
@@ -638,7 +665,7 @@ def _bokeh_piece(
                 proc.stdin.write(join_planes(*planes))
                 n += 1
 
-        base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+        base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
         source = [] if pooled else enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
         for i, (pl, a) in source:
             a_s = resize(a, work)
@@ -770,7 +797,7 @@ def _bokeh_piece(
             reportable=True,
         )
     put_in_place(tmp, dst)
-    changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone)
+    changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone, hold)
     return {
         "plate": "median" if plate is not None else "fill",
         "grain_sigma": round(sigma, 4),
@@ -810,6 +837,7 @@ def _subject_changed(
     t0: float,
     threads_: int = 1,
     tail_clone: int = TAIL_CLONE,
+    hold: Sequence[Sequence[int]] = (),
 ) -> int | None:  # noqa: ANN001
     """Stored samples of alpha-1 pixels (outside the face-sharpen ellipse) that differ between the **written** file and
     the base: luma per pixel, chroma per block holding one. 0 means the subject is bit-exact; ``None`` for a ProRes
@@ -819,7 +847,7 @@ def _subject_changed(
         return None
     _, io, alpha_io, _, _ = _thread_plan(threads_, False, decode_bound=True)
     out = _planes(dst, 0, frames, fps, lay, size, io)
-    src = _planes(base, b0, b0 + frames, fps, lay, size, io, tail_clone=tail_clone)
+    src = _shown_planes(base, b0, frames, fps, lay, size, io, tail_clone=tail_clone, hold=hold)
 
     def count(item) -> int:  # noqa: ANN001
         i, (po, pb, a) = item
@@ -1099,6 +1127,7 @@ def bokeh(ctx: Ctx) -> None:
             "alpha": _sha(job["alpha"]),
             "depth": [bound.manifest.id, _sha(job["depth"]) if job["depth"] is not None else None],
             **({"damaged": job["damaged"]} if job["damaged"] else {}),
+            **({"hold": job["hold"]} if job["hold"] else {}),
             **({"frames_on": on} if on is not None else {}),  # grain draws differ by device
             **{k_: str(v) for k_, v in fmt.items()},
         }
@@ -1133,6 +1162,7 @@ def bokeh(ctx: Ctx) -> None:
             static,
             tail_clone,
             job["damaged"],
+            job["hold"],
         )
         return req, job["dst"], piece_events(job)
 
@@ -1176,6 +1206,7 @@ def bokeh(ctx: Ctx) -> None:
                     "static": _frame_flags(track, s0, p.frames, out_fps, offset)[0],
                     "track": track,
                     "damaged": job["damaged"],
+                    "hold": job["hold"],
                     "s0": s0,
                     "threads": ctx.compute_threads(),
                     "tail_clone": tail_clone,
@@ -1272,10 +1303,13 @@ def bokeh(ctx: Ctx) -> None:
                 bound = ctx.engines.select("depth")
                 rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
             assert alpha is not None
-            dres = bound.run(DepthReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, tail_clone=tail_clone), ctx)
-            if int(dres.frames) != p.frames:
+            hold = [list(run) for run in p.hold] if role == "main" else []  # the render holds only the main picture
+            order = holds.donors(p.frames, hold)
+            d0, d1 = s0 + order[0], s0 + order[-1] + 1
+            dres = bound.run(DepthReq(rush=rush_path, f0=d0, f1=d1, fps=out_fps, tail_clone=tail_clone), ctx)
+            if int(dres.frames) != d1 - d0:
                 raise StageFailed(
-                    f"bokeh: depth of piece {key} has {dres.frames} frames; the piece has {p.frames}",
+                    f"bokeh: depth of piece {key} has {dres.frames} frames; the piece shows {d1 - d0}",
                     detail="A processed clip no longer matches the length of the original.",
                     reportable=True,
                 )
@@ -1283,6 +1317,7 @@ def bokeh(ctx: Ctx) -> None:
             base, b0 = (skin_file, 0) if skin_file is not None else (rush_path, s0)
             job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "shown": shown, "alpha": alpha, "depth": depth}
             job |= {"base": base, "b0": b0, "skin": skin_file is not None, "damaged": piece_offsets(damaged, s0, p.frames)}
+            job["hold"] = hold
             if remote is None:
                 look_up(job)
                 finish(job)

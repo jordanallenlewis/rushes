@@ -1267,9 +1267,16 @@ def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24):  # noqa: ANN001
 
 
 @ffmpeg_only
-def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path):
-    """#991: a black chair behind dark clothes, about 1 % and more of it stored under legal black. Nothing is visible."""
+@pytest.mark.parametrize("torch_device", [False, True])
+def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path, monkeypatch, torch_device):
+    """#991: a black chair behind dark clothes, about 1 % and more of it stored under legal black. Nothing is visible.
+    Made by numpy or by the graphics-card code (here on PyTorch's processor device)."""
+    from rushes.stages import bokeh as stage_module
     from rushes.stages.bokeh import bokeh_gates
+
+    if torch_device:
+        torch = pytest.importorskip("torch")
+        monkeypatch.setattr(stage_module, "_planned_device", lambda _ctx: torch.device("cpu"))
 
     luma = np.stack([_dark_edge_frame(i)[:H, 98:] for i in range(24)])
     assert (luma < 16).mean() > 0.01

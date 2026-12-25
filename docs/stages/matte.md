@@ -115,6 +115,10 @@ records `refine` per refined piece, and `state.json` the refine cache hits and m
 over any engine but MediaPipe) BiRefNet's alphas, range-cache keys and stage keys are what they were before the key
 existed.
 
+Where the edit holds the picture over another shot (a title card under the first or last frames of a piece, a
+transition under speech), the cut-out is the one of the still the picture shows, and the engine is not asked about the
+other shot at the piece's start or end. Depth and background blur work on the same still.
+
 A piece where the analyze face track has no face at any sample (a screen-only piece, the camera pointed away) is
 **skipped** with a reason in `matte.json`; it never gets an empty subject. Without a face track (analyze skipped, or no
 face engine installed) every piece is matted.

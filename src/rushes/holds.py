@@ -17,7 +17,8 @@ recording, never holds; two camera angles of the presenter are both "own" shots 
 The cut stage stores each foreign stretch as a hold (``edl.json`` piece ``hold``: ``[k0, k1]`` frame offsets inside the
 piece) and logs it in ``work/decisions.json``. Every picture reader (render window path, fast path, Shorts) shows the
 last frame before the stretch in its place (the first frame after it when the stretch opens the piece), so the
-voice carries on over a still of the presenter and no frame of the other shot reaches the picture. B-roll placed over
+voice carries on over a still of the presenter and no frame of the other shot reaches the picture. The matte and bokeh
+stages work on the same still (`donors`, #992): the other shot reaches neither the cut-out nor the blur. B-roll placed over
 the span still covers it as before. qa ``scene_cut_in_piece`` fails a piece that crosses into a foreign stretch
 without a hold.
 
@@ -27,11 +28,14 @@ The cut keeps longer damage out of the pieces, so these are normally a few frame
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from typing import TypeVar
 
 import numpy as np
 
 from .damage import piece_offsets
+
+T = TypeVar("T")
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
@@ -120,6 +124,32 @@ def split(start: int, frames: int, hold: Sequence[Sequence[int]]) -> list[tuple[
     if k < frames:
         out.append((k, start + k, frames - k, False))
     return out
+
+
+def donors(frames: int, hold: Sequence[Sequence[int]]) -> list[int]:
+    """For each frame of a piece, the frame of the piece the picture shows there (`split`): itself, or the still of the
+    held stretch it lies in. What is computed from the picture (the cut-out, depth, blur) must come from that frame."""
+    return [a if held else a + j for _k, a, n, held in split(0, frames, hold) for j in range(n)]
+
+
+def shown(items: Iterable[T], order: Sequence[int]) -> Iterator[T]:
+    """``items[k]`` for each ``k`` of ``order`` (never falling, as `donors` gives it), reading each item once."""
+    source = iter(items)
+    at = -1
+    item: T | None = None
+    try:
+        for k in order:
+            while at < k:
+                try:
+                    item = next(source)
+                except StopIteration:
+                    return
+                at += 1
+            yield item  # type: ignore[misc]
+    finally:
+        close = getattr(source, "close", None)
+        if callable(close):
+            close()
 
 
 def mark_holds(

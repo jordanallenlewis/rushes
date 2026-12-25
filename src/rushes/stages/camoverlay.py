@@ -53,13 +53,14 @@ from ..captions_place import SIDE as CAPTION_SIDE
 from ..engines.face import display_size, proxy_size
 from ..exposure_match import grade
 from ..ffpipe import Pipe
+from ..holds import split as split_holds
 from ..media import fps_rational, output_colour, probe, video_stream
 from ..picture import camoverlay as C
 from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
 from ..render.camera import cover_region
 from ..render.moves_io import load_segments, moves_input
-from ..timeline import TAIL_CLONE, load_pieces, output_fps, video_tail_clone_frames
+from ..timeline import TAIL_CLONE, Piece, load_pieces, output_fps, video_tail_clone_frames
 from ..util import log
 from .broll import broll_input, load_spans
 from .layout import layout_input
@@ -1013,6 +1014,16 @@ def _card_text(bspans: list[dict], top: float) -> tuple[dict[str, list], str]:
     return {str(bspans[k]["id"]): v for k, v in got.items()}, "tesseract"
 
 
+def _held_runs(p: Piece, a: int, z: int) -> list[tuple[int, int, int, bool]]:
+    """``(offset, first frame, frames, held)`` runs of frames ``[a, z)`` of a piece (``rushes.holds.split``)."""
+    runs = []
+    for at, first, n, held in split_holds(0, p.frames, p.hold):
+        lo, hi = max(a, at), min(z, at + n)
+        if lo < hi:
+            runs.append((lo, first if held else first + lo - at, hi - lo, held))
+    return runs
+
+
 def trim_sources(srcs: list[dict], head: int, tail: int) -> list[dict]:
     """The card's source runs without their first ``head`` and last ``tail`` frames (copies): each run's start moves on
     by what is dropped from it, its matte start with it, and a run that now starts the card loses its cut-cover flag."""
@@ -1025,7 +1036,7 @@ def trim_sources(srcs: list[dict], head: int, tail: int) -> list[dict]:
             continue
         run = dict(src)
         if skip:
-            run["f0"], run["frames"] = int(src["f0"]) + skip, n - skip
+            run["f0"], run["frames"] = int(src["f0"]) + (0 if src.get("hold") else skip), n - skip
             if "alpha_f0" in src:
                 run["alpha_f0"] = int(src["alpha_f0"]) + skip
         skip = 0
@@ -1101,19 +1112,23 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             from .skin import skinned_piece  # noqa: PLC0415
 
             retouched = skinned_piece(ctx, role, key)
-            src = {
-                "path": str(retouched or main_path),
-                "grade_offset": s0 if retouched else 0,
-                "f0": (a - p.f0) if retouched is not None else s0 + (a - p.f0),
-                "frames": z - a,
-                "matrix": col.matrix,
-                "range": col.src_range,
-                "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
-            }
-            if a in cut_cards.get(str(b["id"]), ()) and srcs:  # a covered cut: the card dissolves it like the base would
-                src["dissolve"] = True
-            srcs.append(src)
-            src_ranges.append((k, a, z, p))
+            covered = a in cut_cards.get(str(b["id"]), ()) and bool(srcs)
+            for at, k0, n, held in _held_runs(p, a - p.f0, z - p.f0):  # a held stretch shows its still, as the picture does
+                src = {
+                    "path": str(retouched or main_path),
+                    "grade_offset": s0 if retouched else 0,
+                    "f0": k0 if retouched is not None else s0 + k0,
+                    "frames": n,
+                    "matrix": col.matrix,
+                    "range": col.src_range,
+                    "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
+                }
+                if held:
+                    src["hold"] = True
+                if covered:  # a covered cut: the card dissolves it like the base would
+                    src["dissolve"], covered = True, False
+                srcs.append(src)
+                src_ranges.append((k, p.f0 + at, p.f0 + at + n, p))
             ks.append(k)
             src_t.append((p.src0 + (a - p.f0) / fps, p.src0 + (z - p.f0) / fps))
         rec = {"frames": f1 - f0, "broll": b["id"]}
