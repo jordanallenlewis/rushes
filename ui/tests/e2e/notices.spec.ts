@@ -461,3 +461,44 @@ test('the presence question goes to the paired devices only', async ({ page }) =
   await page.waitForTimeout(500);
   expect(asked.every((q) => q.includes('only=paired'))).toBe(true);
 });
+
+const LOSING = { say: 'Updating now makes 3 finished steps of “Harbour walk” again: person cut-out, blur, captions.', edits: [{ take: 'walk', profile: 'talking-head', name: 'Harbour walk', running: false, again: ['matte', 'bokeh', 'captions'], names: ['Person cut-out', 'Blur', 'Captions'] }] };
+test('an update that would lose finished work waits for the edit, unless the person says now', async ({ page }, info) => {
+  const app = await shellBridge(page);
+  await set(page, 'losing', LOSING);
+  await page.goto('');
+  await expect.poll(() => app.asked).toContain('hello');
+  await app.tell(READY);
+  const c = card(page, 'Rushes 0.5.0 is ready');
+  await expect(c).toContainText(LOSING.say);
+  await page.screenshot({ path: info.outputPath('card.png') });
+  await c.getByRole('button', { name: 'Update after this edit' }).click();
+  await expect.poll(() => app.asked.at(-1)).toBe('install');
+  await app.tell({ phase: 'waiting', asked: true });
+  await expect(card(page, 'The update waits for your open edit')).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/settings/updates'; });
+  const state = page.locator('.state');
+  await expect(state).toContainText('The update waits for your open edit');
+  await state.getByRole('button', { name: 'Do not wait' }).click();
+  await expect.poll(() => app.asked.at(-1)).toBe('stop');
+  await app.tell(READY);
+  await expect(state).toContainText(LOSING.say);
+  await expect(state.getByRole('button', { name: 'Update after this edit' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings.png') });
+  await state.getByRole('button', { name: 'Update now' }).click();
+  await expect.poll(() => app.asked.at(-1)).toBe('install');
+  await expect(state).toContainText('Installing Rushes 0.5.0');
+  await set(page, 'losing', { edits: [], say: null });
+});
+
+test('an installation updated by hand says the edit comes first, then the command when asked', async ({ page }) => {
+  await set(page, 'losing', LOSING);
+  await set(page, 'updates', { newest: '0.5.0', newer: true, checked: 1 });
+  await page.goto('#/settings/updates');
+  const state = page.locator('.state');
+  await expect(state).toContainText(`${LOSING.say} Finish the edit first, then update.`);
+  await expect(state.locator('code')).toHaveCount(0);
+  await state.getByRole('button', { name: 'Update now' }).click();
+  await expect(state.locator('code')).toHaveText('pipx upgrade rushes');
+  await set(page, 'losing', { edits: [], say: null });
+});

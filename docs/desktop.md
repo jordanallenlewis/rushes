@@ -178,6 +178,9 @@ Then a card in the studio says **Rushes X is ready**, with a line about what is 
   interrupts an edit, a storyboard that is being made, files you are adding, feedback that is being applied, a download or a
   paired device that uses this one: it waits, then says that it restarts in ten seconds, and you can still say **Not now**.
   In the last moment before the restart the studio takes no new work, so nothing you start then is lost halfway.
+- An edit you have not finished keeps its finished steps through an update. When the new version really has to make some of
+  them again, the card names the edit and the steps, and its button is **Update after this edit**: the update waits until that
+  video is finished. **Update now** is in Settings, Updates.
 - Right before it installs, the app looks at the release once more. A release that was called back is not installed, and
   without an answer from GitHub nothing is.
 - The engine from before is deleted once the new one has shown the studio, but never while something still runs from it, such
@@ -185,14 +188,16 @@ Then a card in the studio says **Rushes X is ready**, with a line about what is 
 - **Later** leaves you alone about this version for three days. A newer version is offered at once.
 - If something goes wrong, the card says what, and Rushes goes on as before.
 
-When no page of the studio is open, the app asks in a window of its own.
+When no page of the studio is open, the app asks in a window of its own. It installs nothing there while an open edit would
+lose finished steps.
 
 **Settings, Updates** shows the version that runs and whether there is a newer one, with **Check for updates** and the
 switch **Look for updates automatically**. The menu has the same two, and they stay in step. The version is also at the
 foot of the sidebar; click it to get there. **Copy** puts the versions and the system on the clipboard for a bug report.
 
 A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
-the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
+the check only tells you that there is a newer version. While an open edit would lose finished steps it names them first,
+and shows how to update once you press **Update now**. `rushes update` says the same in a terminal. See [What can use the network](../SECURITY.md).
 
 If paired computers run different versions, **Hardware** says which one to update. A paired computer cannot update this app,
 and neither can a web page: the app hears only its own window.

@@ -1,0 +1,1 @@
+An update of Rushes no longer starts an unfinished edit over: every finished step is kept. When a new version really has to make some again, Rushes names the edit and the steps before the update and offers **Update after this edit**, in the desktop app, the studio and the new `rushes update`.

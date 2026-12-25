@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONF = ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
+STEPS = ROOT / "src" / "rushes" / "data" / "steps.json"  # so an app can say what an update makes again (rushes.open_edit)
 DOWNLOADS = "https://github.com/jordanallenlewis/rushes/releases/download"
 
 # triple: the name in our files, and the updater's name for it
@@ -105,7 +106,9 @@ def _pep440(version: str) -> str:
     return re.sub(r"-?(alpha|beta|rc)\.?(\d+)$", lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2], version)
 
 
-def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None = None, news: str = "") -> dict:
+def make(
+    files: Path, tag: str, percent: int, pubkey: str, now: datetime | None = None, news: str = "", steps: dict | None = None
+) -> dict:
     if not pubkey:
         raise Refused("tauri.conf.json has no updater public key (docs/desktop.md, Signing setup)")
     version = tag.removeprefix("v")
@@ -127,6 +130,7 @@ def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None 
         "pub_date": (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "rollout": {"percent": percent},
         "platforms": platforms,
+        **({"steps": steps} if steps else {}),
     }
 
 
@@ -155,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.do == "make":
             pubkey = json.loads(CONF.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
             news = summary(args.tag, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
-            write(args.files / "latest.json", make(args.files, args.tag, args.percent, pubkey, news=news))
+            steps = json.loads(STEPS.read_text(encoding="utf-8"))
+            write(args.files / "latest.json", make(args.files, args.tag, args.percent, pubkey, news=news, steps=steps))
         else:
             manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
             before = manifest.get("rollout", {}).get("percent", 100)

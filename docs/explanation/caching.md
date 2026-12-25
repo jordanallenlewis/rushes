@@ -53,6 +53,22 @@ The same holds in the other direction: a result made on the CPU stays when a wor
 `--force` to redo it. The exception is a fallback from a busy worker or GPU, which is redone once the device is free
 (see [remote workers](../remote-workers.md)).
 
+### An open edit survives an update
+
+The code of a stage is in its key, so an update of Rushes changes every key. For the next edit that is right. An edit that
+runs or waits for you is different: an hour of finished work would be made again because of code that changes nothing
+about it. So while an edit is open, `<run>/open-edit.json` remembers the code of every Rushes that worked on it and the
+built-in defaults it began with. A finished step made by one of them stands as long as its inputs, your settings, its
+engine and the `version` of the stage are the same. A new default counts from the next edit on.
+
+The edit ends when the video is finished. It also ends when a step fails: the fault may lie in any step before that one,
+and the update may be there to repair it. `--force` makes a step again in any case.
+
+This puts a duty on whoever changes a stage. **When the results of the code before are wrong, raise `version` in
+`@stage(...)`** and run `uv run python scripts/gen_steps.py`. It writes `src/rushes/data/steps.json`, which says per step
+what its results are made from. Every release carries it (`latest.json` for the desktop app), so the Rushes that is
+installed can compare the two before an update and name the finished steps the new one would make again.
+
 ## The take store: "has another profile of this take made it already?"
 
 Run folders are per profile (`<take>/_rushes/<profile>/`), but some results depend only on the take and the stage's

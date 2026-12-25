@@ -623,6 +623,36 @@ def _plan_lines(sched: dict) -> list[str]:
     return ["", "plan", *(f"  {line}" for line in found)] if found else []
 
 
+def cmd_update(args: argparse.Namespace) -> int:
+    from . import newest, open_edit  # noqa: PLC0415
+
+    folder = Path(args.folder).resolve()
+    if not folder.is_dir():
+        raise RushesError("usage", f"folder not found: {folder}", fix="pass the folder that holds your projects")
+    state = newest.check()
+    lost = open_edit.before_update(folder, newest.steps()) if state["newer"] else {"edits": [], "say": None}
+    first = bool(lost["edits"]) and not args.now
+    lines = [f"Rushes {state['version']} runs here."]
+    if state["why"]:
+        lines.append(f"Could not check: {state['why']}")
+    elif not state["newer"]:
+        lines.append("It updates itself." if state["method"] == "menu" else "It is the newest version.")
+    else:
+        lines.append(f"Rushes {state['newest']} is out. {state['summary']}".strip())
+        if first:
+            lines += [lost["say"], "Update after this edit: finish it, then run `rushes update` again.",
+                      "To update now all the same: rushes update --now"]  # fmt: skip
+        else:
+            lines += [
+                *([lost["say"]] if lost["say"] else []),
+                state["how"],
+                *([f"  {state['command']}"] if state["command"] else []),
+            ]
+    keep = ("version", "newest", "newer", "method", "how", "command", "url", "why")
+    _out(args, {**{k: state[k] for k in keep}, **lost, "after_this_edit": first}, "\n".join(lines))
+    return 1 if state["why"] else 0
+
+
 def cmd_stages(args: argparse.Namespace) -> int:
     from .pipeline import LAYERS, load_stages  # noqa: PLC0415
 
@@ -3067,6 +3097,12 @@ def build_parser() -> argparse.ArgumentParser:
     common(p)
     p.add_argument("--out")
     p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("update", help="look for a newer Rushes, how to get it, and whether an open edit would lose steps")
+    p.add_argument("folder", nargs="?", default=".", help="the folder that holds your projects (default: this one)")
+    p.add_argument("--now", action="store_true", help="show how to update although an open edit loses finished steps")
+    common(p, profile=False)
+    p.set_defaults(fn=cmd_update)
 
     p = sub.add_parser("stages", help="list stages")
     common(p, profile=False)

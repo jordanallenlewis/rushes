@@ -199,11 +199,14 @@ def stage_key(
     tool_fp: str | None,
     profile_subset: dict,
     input_fps: list[str],
+    *,
+    code: str | None = None,
 ) -> str:
+    """The hash of all this. ``code``: this fingerprint instead of the one ``module`` has now."""
     blob = {
         "stage": name,
         "version": version,
-        "code": code_fingerprint(module),
+        "code": code or code_fingerprint(module),
         "engine": engine_fp,
         "tool": tool_fp,
         "profile": profile_subset,

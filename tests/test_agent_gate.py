@@ -374,6 +374,7 @@ def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
     made = {
         "cuts": [{"id": "cut:2125551234", "ref": "music:2125551234"}],
         "stages": {"cut": {"asked_key": digest, "inputs": {"work/sentences.json": f"sentences.json:{digest}"}}},
+        "made": {"made_of": {"code": digest, "own": {"llm.guidance": {"plan": digest}}}},
     }
     assert "2125551234" not in gate.outgoing_text({"data": made})
     for text in ("cut:2125551234", "call 2125551234", f"sentences.json:{digest}"):

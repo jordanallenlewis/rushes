@@ -12,7 +12,7 @@
   const icon = $derived(s.tone === 'ok' ? 'check' : s.tone === 'bad' ? 'warn' : s.tone === 'news' ? 'download' : null);
   const checking = $derived(updates.checking || updates.told?.phase === 'checking');
   function act(id: UpdateAct) {
-    if (id === 'check') void updates.check(); else updates[id]();
+    void updates[id]();
   }
   async function copy(text: string, said: string) {
     try { await navigator.clipboard.writeText(text); app.toast('ok', said); } catch { app.toast('error', 'The browser did not allow copying.', 'Select the text and copy it yourself.'); }
@@ -34,6 +34,7 @@
     {#if s.link}<a class="link" href={s.link.href} target="_blank" rel="noopener noreferrer">{s.link.label}<Icon name="external" size={12} /></a>{/if}
   </div>
   {#if s.act}<button class="btn" class:primary={s.act.main} disabled={checking} onclick={() => act(s.act!.id)}>{s.act.label}</button>{/if}
+  {#if s.other}<button class="btn ghost" disabled={checking} onclick={() => act(s.other!.id)}>{s.other.label}</button>{/if}
 </div>
 
 {#if v}

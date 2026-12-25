@@ -12,7 +12,7 @@ import { ofBytes } from './noticeModel';
 import { readJsonPref, readPref, writeJsonPref, writePref } from './prefs';
 import { ago } from './runs';
 import { shell } from './shell.svelte';
-import { failure, notesOf, pageScript, plainVersion, standing, versionLine, workWords, type ShellAsk, type Told, type VersionState } from './updateModel';
+import { AFTER, failure, notesOf, pageScript, plainVersion, standing, versionLine, workWords, type Losing, type ShellAsk, type Told, type VersionState } from './updateModel';
 import { whileVisible } from './whileVisible';
 
 const SEEN = 'rushes.version.seen';
@@ -46,10 +46,17 @@ export class Updates {
   /** The kinds of work a restart would end, by the engine's one answer. */
   work = $state.raw<readonly string[]>([]);
   get busy(): boolean { return this.work.length > 0; }
+  /** What an update would make again of the edits that are open. */
+  losing = $state.raw<Losing | null>(null);
+  /** The version the person takes all the same. */
+  private anyway = $state('');
+  private get next(): string { return (this.byApp ? this.told!.next : this.here?.newest) ?? ''; }
+  /** That in a sentence, while there is something to choose. */
+  get loses(): string | null { return this.anyway && this.anyway === this.next ? null : this.losing?.say ?? null; }
   get auto(): boolean { return this.byApp ? this.told!.auto : !!this.here?.auto; }
   /** Whether this page can look for updates, or the person has to go to the device or the app. */
   get able(): boolean { return this.byApp || (!!this.here?.here && this.here.method !== 'menu'); }
-  get standing() { return standing(this.here, this.told, { checking: this.checking, oldPage: this.oldPage, work: this.work, ago }); }
+  get standing() { return standing(this.here, this.told, { checking: this.checking, oldPage: this.oldPage, work: this.work, loses: this.loses, ago }); }
   get line() { return this.here && versionLine(this.here, this.told, this.oldPage); }
 
   start(): () => void {
@@ -74,6 +81,13 @@ export class Updates {
 
   async look(): Promise<void> {
     try { this.here = { ...(await app.client.engine()), why: this.here?.why ?? null }; } catch { /* an engine from before this, or one that restarts now */ }
+    await this.lookAtEdits();
+  }
+  /** Which finished work the newer version would make again. `wait`: the update waits for those edits, or no longer. */
+  async lookAtEdits(wait?: boolean): Promise<void> {
+    if (!this.waits && !(this.here?.newer && this.here.here && !this.byApp)) return void (this.losing = null);
+    const body = { ...(this.byApp ? { steps: this.told!.steps ?? null } : {}), ...(wait === undefined ? {} : { wait }) };
+    try { this.losing = await app.client.updateLoses(body); } catch { /* the next look asks again */ }
   }
   /** Whether it matters what goes on: only while an update could be installed. */
   get waits(): boolean { return this.byApp && ['available', 'downloading', 'ready', 'waiting', 'soon', 'failed'].includes(this.told!.phase); }
@@ -102,7 +116,23 @@ export class Updates {
     this.ask('install');
     this.expect();
   }
-  stop(): void { this.ask('stop'); }
+  /** The default when finished work would be lost: the app waits, as it waits for anything that goes on. */
+  async after(): Promise<void> {
+    await this.lookAtEdits(true);
+    if (this.losing?.waits) this.work = [...new Set([...this.work, 'person'])];
+    this.install();
+  }
+  async now(): Promise<void> {
+    this.anyway = this.next;
+    if (!this.byApp) return;
+    await this.lookAtEdits(false);
+    this.work = this.work.filter((k) => k !== 'person');
+    if (this.told!.phase !== 'waiting') this.install(); // an app that waits sees that there is nothing left to wait for
+  }
+  stop(): void {
+    this.ask('stop');
+    if (this.losing?.waits) void this.lookAtEdits(false);
+  }
   reload(): void { window.location.reload(); }
   later(): void {
     if (this.byApp) {
@@ -137,7 +167,7 @@ export class Updates {
     clearTimeout(this.waiting);
     const news = told.phase !== this.told?.phase;
     this.told = told;
-    if (news && this.waits) void this.lookAtWork();
+    if (news && this.waits) { void this.lookAtWork(); void this.lookAtEdits(); }
   }
   /** Never "Installing" for ever: when the app says nothing, say so. */
   private expect(): void {
@@ -162,7 +192,7 @@ export class Updates {
     const t = this.told; const v = this.here; const work = this.work;
     // the settings page says all of this itself: there it only goes to the list
     const quiet = app.route.view === 'settings' && app.route.section === 'updates';
-    const once = `${this.oldPage}/${t?.phase}/${t?.next}/${t?.later}/${t?.asked}/${work}/${t?.why}/${t?.done}/${t?.total}/${t?.seconds}/${v?.newest}/${v?.newer}/${v?.auto}`;
+    const once = `${this.oldPage}/${t?.phase}/${t?.next}/${t?.later}/${t?.asked}/${work}/${t?.why}/${t?.done}/${t?.total}/${t?.seconds}/${v?.newest}/${v?.newer}/${v?.auto}/${this.loses}`;
     // going to that page takes the card along into the list, and leaving it brings the card back; nothing new is said
     const moved = once === this.said;
     if (moved && quiet === this.quiet) return;
@@ -177,7 +207,7 @@ export class Updates {
     const later = readJsonPref<{ version?: string; until?: number }>(LATER, {});
     if (later.version === v.newest && (later.until ?? 0) > Date.now() / 1000) return;
     notices.post({
-      key: 'update', weight: 'card', topic: 'updates', quiet, title: `Rushes ${v.newest} is out`, text: v.summary || 'Settings says how to update this installation.',
+      key: 'update', weight: 'card', topic: 'updates', quiet, title: `Rushes ${v.newest} is out`, text: this.loses ? `${this.loses} Finish the edit first.` : v.summary || 'Settings says how to update this installation.',
       link: { label: "What's new", href: v.url }, main: { label: 'How to update', run: () => app.go({ view: 'settings', section: 'updates' }) }, later: { label: 'Later', run: () => this.later() },
     });
   }
@@ -188,16 +218,18 @@ export class Updates {
     const next = t.next ? plainVersion(t.next) : '';
     const base = { key: 'update', topic: 'updates' as const, quiet };
     const link = next ? { label: "What's new", href: notesOf(next) } : undefined;
-    const main = { label: busy ? `Update when ${words.when}` : 'Update and restart', run: () => this.install() };
+    const lost = this.loses;
+    const main = lost ? { label: AFTER, run: () => void this.after() } : { label: busy ? `Update when ${words.when}` : 'Update and restart', run: () => this.install() };
+    const fix = lost ? 'To update now all the same: Settings, Updates.' : undefined;
     const later = { label: 'Later', run: () => this.later() };
     if (t.phase !== 'soon') notices.withdraw('update-soon');
     switch (t.phase) {
       case 'ready':
         if (t.later) return notices.withdraw('update');
-        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: t.summary ?? (busy ? after : 'Restarting takes a moment.'), link, main, later });
+        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: lost ?? t.summary ?? (busy ? after : 'Restarting takes a moment.'), fix, link, main, later });
       case 'available':
         if (t.later || !t.asked) return notices.withdraw('update');
-        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is available`, text: t.summary ?? 'It downloads, then Rushes restarts.', link, main, later });
+        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is available`, text: lost ?? t.summary ?? 'It downloads, then Rushes restarts.', fix, link, main, later });
       case 'downloading':
         if (!t.asked) return;
         return void notices.post({ ...base, weight: 'progress', title: `Downloading Rushes ${next}`, text: busy ? after : 'Then Rushes restarts.', progress: { done: t.done, total: t.total, text: ofBytes(t.done, t.total) } });

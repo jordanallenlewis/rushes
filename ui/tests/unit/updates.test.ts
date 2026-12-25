@@ -83,6 +83,32 @@ describe('with the desktop app', () => {
     hear({ phase: 'soon', seconds: 9, asked: true });
     expect(notices.list.find((n) => n.key === 'update-soon')!.text).toContain('9 s');
   });
+  it('an edit that would lose finished steps comes first, unless the person says now', async () => {
+    const edits = [{ take: 'trip', profile: 'p', name: 'My trip', running: false, again: ['bokeh'], names: ['Blur'] }];
+    const say = 'Updating now makes 1 finished step of “My trip” again: blur.';
+    const sent: unknown[] = [];
+    const losing = vi.spyOn(app.client, 'updateLoses').mockImplementation(async (b) => { sent.push(b); return { edits, say, waits: !!b.wait }; });
+    const going = vi.spyOn(app.client, 'going').mockResolvedValue({ busy: false, closed: false, work: [] });
+    hear({ steps: { bokeh: 1 } });
+    await vi.advanceTimersByTimeAsync(0);
+    u.tell();
+    expect(sent).toEqual([{ steps: { bokeh: 1 } }]);
+    expect(card()).toMatchObject({ text: say, main: { label: 'Update after this edit' } });
+    expect(u.standing).toMatchObject({ text: say, act: { id: 'after', main: true }, other: { id: 'now', label: 'Update now' } });
+
+    await u.after();
+    expect(sent.at(-1)).toEqual({ steps: { bokeh: 1 }, wait: true });
+    expect(asked).toEqual(['/desktop/updates/install?key=k3y']);
+    expect(u.standing).toMatchObject({ title: 'The update waits for your open edit', other: { id: 'now' } });
+
+    await u.now();
+    vi.advanceTimersByTime(500);
+    expect(sent.at(-1)).toEqual({ steps: { bokeh: 1 }, wait: false });
+    expect([u.loses, asked.length]).toEqual([null, 1]); // the app that waits goes on by itself
+    hear({ steps: { bokeh: 1 }, next: '0.5.0' });
+    expect(u.standing.act).toMatchObject({ id: 'install', label: 'Update and restart' });
+    losing.mockRestore(); going.mockRestore();
+  });
   it('Later goes to the app, and the card stays away until it says so', () => {
     hear({});
     notices.dismiss(card()!.id);
@@ -121,4 +147,17 @@ it('without the app nothing is asked of it', async () => {
   expect(u.go).not.toHaveBeenCalled();
   expect(u.standing.title).toBe('Rushes 0.5.0 is out');
   check.mockRestore();
+});
+
+it('an installation updated by hand hears of it before the command', async () => {
+  const u = new Updates();
+  u.here = { ...here, newest: '0.5.0', newer: true };
+  const losing = vi.spyOn(app.client, 'updateLoses').mockResolvedValue({ edits: [], say: 'Updating now makes 2 finished steps of “My trip” again: blur, render.', waits: false });
+  await u.lookAtEdits();
+  expect(losing).toHaveBeenCalledWith({});
+  expect(u.standing).toMatchObject({ text: expect.stringContaining('Finish the edit first'), other: { id: 'now' } });
+  expect(u.standing.command).toBeUndefined();
+  await u.now();
+  expect(u.standing.command).toBe('pip install -U rushes');
+  losing.mockRestore();
 });

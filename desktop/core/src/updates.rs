@@ -240,6 +240,8 @@ pub struct Told {
     pub auto: bool,
     /// The user said "Later" to `next`, and it still rests.
     pub later: bool,
+    /// What the steps of `next` are made from, for the page to ask the engine which finished work it would lose.
+    pub steps: Option<Value>,
 }
 
 /// The call that tells the page. It runs in the page, which gets data and no way back.
@@ -267,6 +269,18 @@ pub fn summary(manifest: &Value) -> Option<String> {
         .chars()
         .any(|c| c.is_control() || "<>`[]*#".contains(c));
     (plain && (1..=240).contains(&text.chars().count())).then(|| text.to_string())
+}
+
+/// What the steps of a version are made from (rushes.open_edit), as its manifest has them. The engine checks it.
+pub fn steps(manifest: &Value) -> Option<Value> {
+    manifest.get("steps").filter(|s| s.is_object()).cloned()
+}
+
+/// What the engine says a person has to know before an update, from its answer to `/api/updates/edits`: which finished
+/// steps of which edit are made again. `None` when nothing is, or when it is no such answer (an older engine).
+pub fn loses(body: &str) -> Option<String> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    answer.get("data")?.get("say")?.as_str().map(str::to_string)
 }
 
 /// Why something did not work, in words for the person. The log keeps the original.
@@ -302,6 +316,26 @@ pub fn plain(why: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn what_an_update_makes_again_goes_from_the_manifest_to_the_page_and_back_from_the_engine() {
+        let manifest = json!({"steps": {"matte": {"is": "a"}}});
+        assert_eq!(steps(&manifest), Some(json!({"matte": {"is": "a"}})));
+        assert_eq!(steps(&json!({})), None);
+        assert_eq!(steps(&json!({"steps": "all"})), None);
+        let told = Told {
+            steps: steps(&manifest),
+            ..Told::default()
+        };
+        assert!(tell(&told).contains(r#""steps":{"matte":{"is":"a"}}"#));
+        let said = r#"{"ok": true, "data": {"edits": [{}], "say": "Updating now makes 2 finished steps again."}}"#;
+        assert_eq!(
+            loses(said).as_deref(),
+            Some("Updating now makes 2 finished steps again.")
+        );
+        assert_eq!(loses(r#"{"ok": true, "data": {"say": null}}"#), None);
+        assert_eq!(loses("not found"), None);
+    }
 
     #[test]
     fn a_rollout_reaches_about_its_share_and_only_grows() {

@@ -22,9 +22,12 @@ CLOSED_S = 60.0
 # files are sent one by one: with the next one on its way, nothing is in between
 UPLOAD_AFTER_S = 5.0
 # asking and looking: nothing is lost when one of these is cut off, and they work while the engine is closed
-FREE = frozenset({"/api/going", "/api/updates", "/api/updates/check", "/api/studio/shown", "/api/workers/search"})
+FREE = frozenset(
+    {"/api/going", "/api/updates", "/api/updates/check", "/api/updates/edits", "/api/studio/shown", "/api/workers/search"}
+)
 RESTARTS = "Rushes restarts in a moment to update."
-KINDS = ("edit", "storyboard", "upload", "feedback", "download", "device", "other")
+# "person": edits an update waits for, because it would make their finished steps again (rushes.serve.updates)
+KINDS = ("edit", "storyboard", "upload", "feedback", "download", "device", "person", "other")
 _UPLOAD = re.compile(r"/api/takes/[^/]+/upload/")
 _FEEDBACK = re.compile(r"/api/takes/[^/]+/(feedback|thread)(/|$)")
 

@@ -3,7 +3,7 @@
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
 import type { LiveAnswer, LiveUrls } from './livePlan';
-import type { Going, VersionState } from './updateModel';
+import type { Going, Losing, VersionState } from './updateModel';
 import type {
   Capabilities,
   Readiness,
@@ -248,6 +248,8 @@ export class Client {
   /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
   checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }
   autoUpdates(auto: boolean): Promise<VersionState> { return this.post<VersionState>('api/updates', { auto }); }
+  /** The edits that would lose finished steps to an update; `wait`: whether the update waits until they are finished. */
+  updateLoses(body: { steps?: unknown; wait?: boolean }): Promise<Losing> { return this.post<Losing>('api/updates/edits', body); }
   /** The space left where a project is kept. */
   room(take: string): Promise<{ free: number; low: boolean }> { return this.get(`api/takes/${enc(take)}/room`); }
   runs(): Promise<Run[]> {
