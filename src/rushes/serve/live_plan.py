@@ -46,6 +46,7 @@ EARLY = "early"  # work/early: the captions step run before the slow picture ste
 CLIP = "clip.json"  # marks a light copy folder of an overlay or a finished piece, which nobody else uses
 CLIP_KEEP_S = 7 * 86400
 CLIP_SIDE = 1280
+SILENT = 1e-4  # peak of a bus nothing was put on
 RAMP = 17  # grey steps the colour of the plan is read on
 PATCH = 16
 COLOURS = ((180, 90, 90), (90, 160, 90), (90, 100, 180), (190, 150, 110))
@@ -127,6 +128,23 @@ def make_clip(src: Path, what: dict) -> None:
         r = subprocess.run([*cmd, "-threads", str(_threads()), *enc, str(tmp)], capture_output=True, check=False)
         if r.returncode or not tmp.is_file() or not tmp.stat().st_size:
             raise OSError(r.stderr.decode(errors="replace")[-200:])
+
+
+def make_beats(bus: Path, dst: Path) -> None:
+    """The beats of the music under the edit, in seconds of the edit: what a dragged edge holds on to. Read from the
+    music-and-effects bus the mix is made of; none when nothing steady is heard."""
+    import soundfile as sf  # noqa: PLC0415
+
+    from ..audio import beats  # noqa: PLC0415
+    from ..cache import atomic_write  # noqa: PLC0415
+
+    y, sr = sf.read(bus, dtype="float32", always_2d=True)
+    y = y.mean(axis=1)
+    got = beats.track(y, sr) if abs(y).max(initial=0) > SILENT else None
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    (dst.parent / CLIP).write_text(json.dumps({"of": bus.name}), encoding="utf-8")
+    with atomic_write(dst) as tmp:
+        tmp.write_text(json.dumps([round(float(t), 3) for t in got.times] if got and got.reliable else []), encoding="utf-8")
 
 
 def _tidy(look: Path, used: set[str]) -> None:
@@ -530,6 +548,7 @@ class Plans:
             stand_ins.append({"id": "cam", "say": "The camera picture is added when it is cut out.", "ready": False})
 
         # -- sound: the mix once it is there, else the voice as it was recorded
+        looks["film"] = step("render", "out/master.mp4")
         looks["sound"] = step("audio", "work/audio.json") and (work / "mix.wav").is_file()
         sound = "mix"
         if looks["sound"] and fresh("work/sfx.json") and (work / "mix_sfx.wav").is_file():
@@ -539,6 +558,15 @@ class Plans:
             jobs.insert(0, (voice["file"], lambda: read.voice_files(voice["row"])))
         if not looks["sound"]:
             stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
+
+        beats: list[float] = []
+        if looks["sound"] and (bus := work / "fx_bus.wav").is_file():
+            used.add(key := clip_key(bus))
+            heard = take / "_rushes" / read.LOOK_DIR / key / "beats.json"
+            if heard.is_file():
+                beats = json.loads(heard.read_text(encoding="utf-8"))
+            else:
+                jobs.append((heard, lambda: make_beats(bus, heard)))
 
         spot = f"{run}|plan"
         missing = [j for j in jobs if not j[0].is_file()]
@@ -569,12 +597,13 @@ class Plans:
                 "stamp": _stamp(run, (f"work/{sound}.wav",)),
             },
             "fade_in": float(edl.get("fade_in_s") or 0), "fade_out": float(edl.get("fade_out_s") or 0),
-            "intro": list(intro) if intro else None, "pip": pip,
+            "intro": list(intro) if intro else None, "pip": pip, "beats": beats,
             "stamps": {
                 "cut": _stamp(run, ("work/edl.json",)), "moves": _stamp(run, ("work/moves.json",)),
                 "captions": _stamp(run, ("work/captions.ass",)), "graphics": _stamp(run, ("work/graphics.json",)),
                 "broll": _stamp(run, ("work/broll.json",)), "camoverlay": _stamp(run, ("work/camoverlay.json",)),
-                "audio": _stamp(run, ("work/audio.json",)),
+                "audio": _stamp(run, ("work/audio.json",)), "cards": _stamp(run, ("work/cards.json",)),
+                "layout": _stamp(run, ("work/layout.json",)),
             },
             "ready": looks, "stand_ins": stand_ins,
             "making": len([j for j in missing if not self.copies.failed(j[0])]),

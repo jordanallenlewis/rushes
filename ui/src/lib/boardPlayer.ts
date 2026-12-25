@@ -1,5 +1,6 @@
-// The storyboard player (#849): an unrendered sketch of a video, played from the light copies. The views only know
-// load, play, pause, seek, on and destroy, so another way of drawing the picture can replace this one.
+// The player of what is not rendered (#849, #1050): the sketch of a storyboard, and the planned edit (lib/livePlan.ts),
+// both played from the light copies. The views only know load, play, pause, seek, on and destroy, so another way of
+// drawing the picture can replace this one.
 //
 // Invariants:
 // - Sound is the clock. The voice is fetched in 2 s byte ranges of its WAV file, at most AHEAD s ahead, and placed in
@@ -8,6 +9,8 @@
 //   A video is shown only while it is within MAX_DRIFT frames of the clock; until the still has loaded, the last
 //   picture of the same shot stays under it, so a pause or a seek never flashes black.
 // - The video elements are muted and reused; the next shot is placed PREROLL s early and runs hidden.
+// - An exact board (the planned edit) is drawn on its own frames only: what is on screen belongs to one frame number,
+//   the one the finished film shows at that time, and the picture is asked for in the middle of that frame.
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
 import { paintScene, type Score } from './scenePlayer';
@@ -28,8 +31,23 @@ export interface Join { style: 'cut' | 'dissolve' | 'dip' | 'slide' | 'zoom' | '
 export interface Camera { from: [number, number, number]; to: [number, number, number] }
 /** x, y, width, height as shares of the picture. */
 export type Box = [number, number, number, number];
-export interface Shot { at: number; dur: number; picture: Picture; voice?: { source: string; from: number }; join?: Join; camera?: Camera }
-export interface Insert { at: number; dur: number; picture: Picture; box?: Box; join?: Join; leave?: Join; camera?: Camera }
+/** How an exact board draws a picture; every function is asked with the time of the frame being drawn. */
+export interface Draw {
+  fit?: 'cover' | 'contain' | 'fill';
+  /** A CSS transform about the top left corner. */
+  transform?: (t: number) => string;
+  filter?: (t: number) => string;
+  opacity?: (t: number) => number;
+  clip?: string;
+  /** One picture held for the whole time. */
+  held?: boolean;
+  /** Its place in the pile, over the edit's own picture (1, 2, ...). */
+  over?: number;
+  /** Left out until it is ready, without a stand-in. */
+  optional?: boolean;
+}
+export interface Shot { draw?: Draw; at: number; dur: number; picture: Picture; voice?: { source: string; from: number }; join?: Join; camera?: Camera }
+export interface Insert { draw?: Draw; at: number; dur: number; picture: Picture; box?: Box; join?: Join; leave?: Join; camera?: Camera }
 export interface Source {
   /** The light copies in order, each `chunk` seconds long. */
   light?: string[];
@@ -52,6 +70,14 @@ export interface PlayBoard {
   scenes?: { at: number; dur: number; score: Score }[];
   /** y: the baseline's share of the height; size: the text's share of the height; starts: when each word is said. */
   captions?: { at: number; dur: number; lines: string[]; starts?: number[]; y: number; size: number }[];
+  /** The label on the picture; without one it says Sketch, '' shows none. */
+  label?: string;
+  /** Drawn on whole frames (see the invariants). */
+  exact?: boolean;
+  /** The sound in output time, instead of the shots' own voices. */
+  sound?: SoundPiece[];
+  /** What else is drawn in the stage; `draw` is asked with every frame. */
+  layer?: (stage: HTMLElement) => { draw(t: number): void; destroy(): void };
   /** gain: the level alone; under: what is left of it under speech. */
   music?: { url: string; from?: number; gain: number; under: number };
 }
@@ -96,6 +122,7 @@ export interface Cue {
   join?: Join;
   leave?: Join;
   camera?: Camera & { at0: number; at1: number };
+  draw?: Draw;
 }
 
 export const boardDuration = (b: PlayBoard): number => b.shots.reduce((end, s) => Math.max(end, s.at + s.dur), 0);
@@ -105,9 +132,13 @@ const overlaps = (j?: Join) => (j && j.s > 0 && j.style !== 'cut' && j.style !==
 function place(b: PlayBoard, shot: Shot | Insert, z: number): Cue[] {
   const p = shot.picture;
   const camera = shot.camera && { ...shot.camera, at0: shot.at, at1: shot.at + shot.dur };
-  const base = { kind: p.kind, at0: shot.at, at1: shot.at + shot.dur, hold: 0, z, media: 0, camera };
+  const base = { kind: p.kind, at0: shot.at, at1: shot.at + shot.dur, hold: 0, z, media: 0, camera, draw: shot.draw };
   if (p.kind !== 'video') return [{ ...base, url: p.url, say: p.say }];
   const source = b.sources[p.source!];
+  if (shot.draw?.held) {
+    const i = Math.floor(((p.from ?? 0) + EPS) / (source?.chunk ?? 30));
+    return [{ ...base, url: source?.light?.[i], media: Math.max(0, (p.from ?? 0) - i * (source?.chunk ?? 30)), still: p.still }];
+  }
   const chunk = source?.chunk ?? 30;
   const out: Cue[] = [];
   for (let at = shot.at, from = p.from ?? 0; at < base.at1 - EPS; ) {
@@ -120,7 +151,7 @@ function place(b: PlayBoard, shot: Shot | Insert, z: number): Cue[] {
   return out;
 }
 
-const runsOn = (a: Cue, b: Cue) => a.kind === 'video' && b.kind === 'video' && a.url === b.url && !b.join && !a.camera && !b.camera
+const runsOn = (a: Cue, b: Cue) => a.kind === 'video' && b.kind === 'video' && a.url === b.url && !b.join && !a.camera && !b.camera && a.draw === b.draw && !a.draw?.held
   && Math.abs(a.at1 - b.at0) < 1e-3 && Math.abs(a.media + a.at1 - a.at0 - b.media) < 1e-3;
 
 /** The pictures of a board, in order of appearance. */
@@ -142,7 +173,7 @@ export function cuesOf(b: PlayBoard): Cue[] {
     cues[0].join = insert.join;
     cues[cues.length - 1].leave = insert.leave;
     inserts.push(...cues);
-    if (insert.box) continue;
+    if (insert.box || insert.draw) continue;
     // the speaker is not needed while the insert covers the whole picture
     const from = insert.at + (insert.join && insert.join.style !== 'cut' ? insert.join.s : 0);
     const to = insert.at + insert.dur - (insert.leave && insert.leave.style !== 'cut' ? insert.leave.s : 0);
@@ -165,6 +196,7 @@ export interface SoundPiece { url: string; at: number; dur: number; from: number
 
 /** The voice in output time; what runs on in the same recording is one piece. */
 export function soundPieces(b: PlayBoard): SoundPiece[] {
+  if (b.sound) return b.sound;
   const out: SoundPiece[] = [];
   for (const s of b.shots) {
     const url = s.voice && b.sources[s.voice.source]?.voice;
@@ -184,24 +216,37 @@ export function rateFor(error: number, fps: number): number | null {
   return Math.min(1.1, Math.max(0.9, 1 - error * 1.5));
 }
 
-export interface WavLayout { rate: number; channels: number; start: number; bytes: number }
+export interface WavLayout { rate: number; channels: number; start: number; bytes: number; size: 2 | 3 | 4; float: boolean }
 
-/** Where the 16-bit samples of a WAV file are, read from its first bytes. */
+/** Where the samples (16 or 24 bits, or 32-bit float) of a WAV file are, read from its first bytes. */
 export function wavLayout(head: ArrayBuffer): WavLayout {
   const v = new DataView(head);
   const tag = (at: number) => String.fromCharCode(...new Uint8Array(head, at, 4));
   let rate = 0;
   let channels = 0;
+  let size: WavLayout['size'] = 2;
+  let float = false;
   if (head.byteLength >= 12 && tag(0) === 'RIFF' && tag(8) === 'WAVE') {
     for (let at = 12; at + 8 <= head.byteLength; at += 8 + v.getUint32(at + 4, true) + (v.getUint32(at + 4, true) & 1)) {
       if (tag(at) === 'fmt ') {
         channels = v.getUint16(at + 10, true);
         rate = v.getUint32(at + 12, true);
-        if (v.getUint16(at + 22, true) !== 16) break;
-      } else if (tag(at) === 'data' && rate) return { rate, channels, start: at + 8, bytes: v.getUint32(at + 4, true) };
+        const bits = v.getUint16(at + 22, true);
+        const kind = v.getUint16(at + 8, true) === 0xfffe ? v.getUint16(at + 32, true) : v.getUint16(at + 8, true);
+        if (!(kind === 1 && (bits === 16 || bits === 24)) && !(kind === 3 && bits === 32)) break;
+        size = (bits / 8) as WavLayout['size'];
+        float = kind === 3;
+      } else if (tag(at) === 'data' && rate) return { rate, channels, start: at + 8, bytes: v.getUint32(at + 4, true), size, float };
     }
   }
-  throw new Error('not a 16-bit WAV file');
+  throw new Error('not a WAV file this player reads');
+}
+
+/** One sample as -1..1. */
+export function sampleOf(v: DataView, at: number, w: Pick<WavLayout, 'size' | 'float'>): number {
+  if (w.float) return v.getFloat32(at, true);
+  if (w.size === 2) return v.getInt16(at, true) / 32768;
+  return ((v.getUint8(at) | (v.getUint8(at + 1) << 8) | (v.getInt8(at + 2) << 16)) / 8388608);
 }
 
 interface Block { abort: AbortController; buffer?: AudioBuffer | null }
@@ -228,17 +273,23 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function createBoardPlayer(container: HTMLElement, options: { videos?: number } = {}): BoardPlayer {
   const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
-  let pool = Math.max(1, Math.min(3, options.videos ?? (phone ? 2 : 3)));
+  let pool = Math.max(1, Math.min(6, options.videos ?? (phone ? 2 : 3)));
 
   const stage = div(container, { position: 'relative', width: '100%', overflow: 'hidden', background: 'black', containerType: 'size' });
   stage.setAttribute('role', 'group');
   stage.setAttribute('aria-label', 'Video sketch');
+  let extra: { draw(t: number): void; destroy(): void } | null = null;
   const dip = div(stage, { ...FILL, background: 'black', opacity: '0', zIndex: '4000', pointerEvents: 'none' });
   dip.dataset.dip = '';
   const overlays = div(stage, { ...FILL, zIndex: '5000' });
   const label = div(stage, { ...CHIP, top: 'var(--s-3)', left: 'var(--s-3)', zIndex: '6000' });
-  const name = () => (label.textContent = pool === 1 ? 'Sketch · simple playback' : 'Sketch');
+  const name = () => {
+    const own = board?.label;
+    label.textContent = own ?? (pool === 1 ? 'Sketch · simple playback' : 'Sketch');
+    label.style.display = own === '' ? 'none' : '';
+  };
 
+  let board: PlayBoard | null = null;
   const slots: Slot[] = Array.from({ length: pool }, () => {
     const wrap = div(stage, { ...FILL, opacity: HIDDEN });
     wrap.dataset.layer = '';
@@ -254,7 +305,6 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   });
   name();
 
-  let board: PlayBoard | null = null;
   let cues: Cue[] = [];
   let pieces: SoundPiece[] = [];
   let duration = 0;
@@ -312,15 +362,18 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     blocks.set(key, (b = made));
     void header(url)
       .then(async (w) => {
-        const size = w ? 2 * w.channels : 0;
+        const size = w ? w.size * w.channels : 0;
         const from = w ? Math.round(start * w.rate) * size : 0;
         const to = w ? Math.min(w.bytes, from + Math.round(dur * w.rate) * size) : 0;
         if (!w || to <= from || !ctx) return (made.buffer = null);
         const data = new DataView(await range(url, w.start + from, w.start + to - 1, made.abort.signal));
         if (!ctx || made.abort.signal.aborted) return;
-        const buffer = ctx.createBuffer(1, Math.floor(data.byteLength / size), w.rate);
-        const out = buffer.getChannelData(0);
-        for (let n = 0; n < out.length; n++) out[n] = data.getInt16(n * size, true) / 32768;
+        const heardOf = Math.min(2, w.channels);
+        const buffer = ctx.createBuffer(heardOf, Math.floor(data.byteLength / size), w.rate);
+        for (let c = 0; c < heardOf; c++) {
+          const out = buffer.getChannelData(c);
+          for (let n = 0; n < out.length; n++) out[n] = sampleOf(data, n * size + c * w.size, w);
+        }
         made.buffer = buffer;
         feed();
       })
@@ -464,13 +517,14 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     if (!board || !cue || el.readyState < 1) return;
     const fps = board.fps;
     const pre = Math.min(PREROLL, cue.media);
-    const moving = rolling() && t >= cue.at0 - pre && t < cue.at1 + cue.hold;
-    let want = cue.media + Math.max(t, cue.at0 - pre) - cue.at0;
+    const moving = !cue.draw?.held && rolling() && t >= cue.at0 - pre && t < cue.at1 + cue.hold;
+    const mid = board.exact ? 0.5 / fps : 0;
+    let want = cue.media + mid + (cue.draw?.held ? 0 : Math.max(t, cue.at0 - pre) - cue.at0);
     want = Math.max(0, Math.min(want, (el.duration || Infinity) - 0.5 / fps));
     if (!moving) {
       if (!el.paused) el.pause();
       // the middle of the frame: exactly on its edge a browser may show the one before
-      const still = (Math.floor(want * fps + 1e-4) + 0.5) / fps;
+      const still = board.exact ? want : (Math.floor(want * fps + 1e-4) + 0.5) / fps;
       // after playing, the picture drawn can be a frame behind the element's time: always ask again
       if (!el.seeking && (slot.moved || Math.abs(el.currentTime - still) > 0.25 / fps)) {
         slot.moved = false;
@@ -501,12 +555,27 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   function ready(slot: Slot, t: number): boolean {
     const { el, cue } = slot;
     if (!board || !cue || el.readyState < 2 || el.seeking) return false;
-    const want = Math.min(cue.media + t - cue.at0, el.duration - 0.5 / board.fps);
+    const at = cue.media + (board.exact ? 0.5 / board.fps : 0) + (cue.draw?.held ? 0 : t - cue.at0);
+    const want = Math.min(at, el.duration - 0.5 / board.fps);
+    if (board.exact && !playing) return Math.abs(el.currentTime - want) <= 0.5 / board.fps + 1e-3;
     return Math.abs(el.currentTime - want) <= (playing ? MAX_DRIFT : 1) / board.fps + EPS;
   }
 
+  /** The place in the pile: later cues over earlier ones, and what an exact board lays over the edit above all of them. */
+  const pile = (cue: Cue) => String(cue.draw?.over ? 1000 + cue.draw.over * 2 : cue.z * 1000 + (cues.indexOf(cue) % 1000));
+
+  function dress(wrap: HTMLElement, inner: HTMLElement, cue: Cue, t: number): void {
+    const d = cue.draw;
+    inner.style.objectFit = d?.fit ?? 'cover';
+    inner.style.transformOrigin = d ? '0 0' : '';
+    inner.style.transform = d ? d.transform?.(t) ?? '' : camera(cue, t);
+    const filter = d?.filter?.(t) ?? '';
+    if (inner.style.filter !== filter) inner.style.filter = filter;
+    wrap.style.clipPath = d?.clip ?? '';
+  }
+
   function look(cue: Cue, t: number): { opacity: number; transform: string; note: boolean } {
-    let opacity = 1;
+    let opacity = cue.draw?.opacity ? round(cue.draw.opacity(t)) : 1;
     let transform = '';
     let note = false;
     const join = (j: Join | undefined, p: number) => {
@@ -585,12 +654,13 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
         visible.add(wrap);
         video.seen = true;
       } else {
+        if (cue.draw?.optional) continue;
         const f = flat(cue);
         if (slot?.seen && usable(cue)) {
           visible.add(slot.wrap);
           boxed(slot.wrap, cue.box);
-          Object.assign(slot.wrap.style, { opacity: String(opacity), transform, zIndex: String(cue.z * 1000 + cues.indexOf(cue) % 1000) });
-          slot.el.style.transform = camera(cue, t);
+          Object.assign(slot.wrap.style, { opacity: String(opacity), transform, zIndex: pile(cue) });
+          dress(slot.wrap, slot.el, cue, t);
         }
         kept.add(cue);
         ({ wrap, inner } = f);
@@ -605,8 +675,8 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       boxed(wrap, cue.box);
       wrap.style.opacity = String(opacity);
       wrap.style.transform = transform;
-      wrap.style.zIndex = String(cue.z * 1000 + cues.indexOf(cue) % 1000);
-      inner.style.transform = camera(cue, t);
+      wrap.style.zIndex = pile(cue);
+      dress(wrap, cue.draw && !video ? ((inner.firstElementChild as HTMLElement | null) ?? inner) : inner, cue, t);
     }
     // the waiting ones lie on top, unseen: under an opaque picture a browser would not draw them
     for (const s of slots) if (!visible.has(s.wrap)) {
@@ -715,9 +785,11 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       stop();
       position = t = duration;
     }
-    const seen = Math.max(0, Math.min(t, duration - 0.5 / board.fps));
+    let seen = Math.max(0, Math.min(t, duration - 0.5 / board.fps));
+    if (board.exact) seen = Math.floor(seen * board.fps + 1e-3) / board.fps;
     paint(seen);
     words(seen);
+    extra?.draw(seen);
     mix(t);
     emit();
     if (playing) wake();
@@ -747,13 +819,19 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   return {
     load(next) {
       if (dead) return;
+      const same = !!next.exact && !!board?.exact; // the plan it had, changed: what is loaded stays
       board = next;
+      name();
+      extra?.destroy();
+      extra = next.layer?.(stage) ?? null;
       cues = cuesOf(next);
       pieces = soundPieces(next);
       duration = boardDuration(next);
       stage.style.aspectRatio = `${next.width} / ${next.height}`;
-      bad.clear();
-      headers.clear();
+      if (!same) {
+        bad.clear();
+        headers.clear();
+      }
       for (const f of flats.values()) f.wrap.remove();
       flats.clear();
       for (const e of shown.values()) e.remove();
@@ -823,6 +901,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       if (dead) return;
       stop();
       dead = true;
+      extra?.destroy();
       cancelAnimationFrame(frame);
       clearTimeout(later);
       closing.abort();
