@@ -2122,7 +2122,7 @@ def build_app(cfg: Config) -> Starlette:
             if body in ({"stop": True}, {"remove": readiness.filters.ID}):
                 if wid != "local":
                     raise RushesError("usage", "Do this on that computer.", fix="Open Hardware there.")
-                if "remove" in body and any(w["kind"] != "other" for w in going.view()["work"]):
+                if "remove" in body and any(w["kind"] not in ("other", "person") for w in going.view()["work"]):
                     raise RushesError("usage", "Rushes is working now and may use them.", fix="Try again when it is done.")
                 try:
                     await anyio.to_thread.run_sync(local_parts.cancel if "stop" in body else local_parts.remove)

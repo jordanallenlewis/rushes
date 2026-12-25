@@ -47,7 +47,8 @@ HOW = {
     "pipx": ("This copy was installed with pipx. Close Rushes, then run this in a terminal:", "pipx upgrade rushes"),
     "uv": ("This copy was installed with uv. Close Rushes, then run this in a terminal:", "uv tool upgrade rushes"),
     "docker": (
-        "This copy runs in a container. Get the newer image, then start the container again:",
+        "This copy runs in a container. Get the newer image, then start the container again. "
+        "When it brings another FFmpeg, an open edit makes its picture and sound steps again:",
         "docker pull ghcr.io/jordanallenlewis/rushes",
     ),
     "source": ("This copy runs from its source code. Get the newer code, then build the studio again:", "git pull"),

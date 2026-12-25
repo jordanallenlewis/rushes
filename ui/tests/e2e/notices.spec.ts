@@ -501,7 +501,7 @@ test('an update that could not be made to wait is not installed', async ({ page 
   await expect(c).toContainText(LOSING.say);
   await page.route('**/api/updates/edits', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":{"kind":"internal","message":"The disk is full."}}' }));
   await c.getByRole('button', { name: 'Update after this edit' }).click();
-  await expect(page.getByText('The update could not be made to wait, so nothing was installed')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Notices' })).toContainText('The update could not be made to wait, so nothing was installed');
   await page.waitForTimeout(600);
   expect(app.asked).not.toContain('install');
   await page.unroute('**/api/updates/edits');

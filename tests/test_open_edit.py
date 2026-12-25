@@ -19,6 +19,7 @@ from .conftest import SAMPLE_ARGS, has_ffmpeg
 STAGES = list(pipeline.STAGE_NAMES)
 NAMES = ["cut", "matte", "captions", "render"]
 BASE = str(BUILTIN / "base.toml")
+STYLE = str(BUILTIN / "talking-head.toml")
 
 
 class Desk:
@@ -30,6 +31,7 @@ class Desk:
         self.fail: set[str] = set()
         self.values = {"cut.fade_ms": 5, "matte.enabled": True, "captions.max_chars": 30, "review.signoff": True}
         self.own: set[str] = set()  # what the person set
+        self.styled: dict = {}  # what another built-in style sets
         self.stages = {
             "cut": self.step("cut", ["cut"], []),
             "matte": self.step("matte", ["matte"], ["work/cut.json"]),
@@ -53,8 +55,8 @@ class Desk:
         return Stage(name, fn, reads, inputs, [f"work/{name}.json"], "", module="rushes.pipeline", **more)
 
     def ctx(self) -> Ctx:
-        source = {k: "mine.toml" if k in self.own else BASE for k in self.values}
-        prof = Profile(name="t", path=Path(BASE), values=dict(self.values), source=source, chain=[Path(BASE)])
+        source = {k: "mine.toml" if k in self.own else BASE for k in self.values} | dict.fromkeys(self.styled, STYLE)
+        prof = Profile("t", Path(BASE), {**self.values, **self.styled}, source, [Path(BASE)])
         return Ctx(take=self.take, outdir=self.take / "_rushes" / "t", profile=prof)
 
     def go(self, **how) -> list[str]:
@@ -310,7 +312,7 @@ def test_a_project_of_an_unknown_version_says_that_it_starts_over(desk, monkeypa
     desk.forget()
     desk.update("newer")
     assert desk.go() == ["captions", "cut", "matte"]
-    said = "An earlier version of Rushes made this step. This version cannot take it over, so it is made again."
+    said = open_edit.OLDER
     assert [m for _, m in desk.notices()] == [said], "once, not for every step"
 
 
@@ -322,12 +324,52 @@ def test_a_finished_edit_says_that_it_takes_the_new_code(desk):
     assert ["earlier version of Rushes" in m for _, m in desk.notices()] == [True]
 
 
+@pytest.mark.parametrize("how", [{"start": "captions"}, {"only": ["captions", "render"]}])
+def test_a_finished_video_stays_finished_after_a_part_was_made_again(desk, how):
+    desk.values["review.signoff"] = False
+    desk.go()
+    desk.update()
+    assert desk.go(**how) == ["captions", "render"] and desk.ok
+    assert not open_edit.read(desk.take / "_rushes/t") and open_edit.open_edits(desk.take.parent) == []
+
+
+def test_a_part_that_leaves_the_rest_behind_opens_the_edit(desk):
+    desk.values["review.signoff"] = False
+    desk.go()
+    desk.update()
+    for _ in "ab":
+        run(desk.ctx(), stop="cut")
+        assert open_edit.read(desk.take / "_rushes/t"), "matte and captions still follow the cut from before"
+
+
+def test_a_setting_taken_back_finds_the_default_the_edit_began_with(desk):
+    desk.begin()
+    desk.update()
+    desk.values["matte.enabled"] = "a new default"
+    edits = desk.take / "edits.json"
+    edits.write_text('{"schema": "rushes.edits/2", "profile": {"matte.enabled": false}}')
+    assert desk.go() == ["matte"]
+    edits.unlink()
+    assert desk.ctx().p("matte.enabled") is True and desk.go() == []
+
+
+def test_a_style_chosen_after_the_update_counts(desk):
+    """Its value for a setting the version before did not have is a choice, not a default."""
+    desk.begin()
+    desk.update()
+    desk.values["captions.new"] = False
+    assert desk.go() == []
+    desk.styled = {"captions.new": True}
+    assert desk.go() == ["captions"]
+
+
 # ------------------------------------------------------------------------------------------------------- damaged records
 @pytest.mark.parametrize(
     "bad",
     [
         {"defaults": [1]}, {"defaults": {"base.toml": [1]}}, {"builds": [{}]}, {"builds": {}}, {"builds": [3]}, {"builds": [{"codes": [], "settings": 1}]},
         {"builds": [{"codes": {}, "settings": [1]}]}, {"deps": [1], "chosen": 3}, {"deps": {"matte": 4}}, {"chosen": [1]}, {"builds": [{"released": 1, "settings": []}]},
+        {"builds": [{"released": "x", "codes": [1], "settings": []}]}, {"builds": [{"codes": {"cut": "a"}, "layers": 3, "settings": []}]},
     ],
 )  # fmt: skip
 def test_a_damaged_record_stops_nothing(desk, bad):
@@ -424,6 +466,61 @@ def test_a_project_nobody_opened_since_is_named(desk, monkeypatch):
     (edit,) = open_edit.open_edits(desk.take.parent)
     assert edit["done"] == ["cut", "matte", "captions"]
     assert open_edit.redone(edit, published(desk, matte={"is": "matte 2"}), published(desk)) == ["matte"]
+
+
+def test_what_follows_a_changed_step_is_named_in_an_old_project_too(desk, monkeypatch):
+    desk.own.add("captions.max_chars")
+    desk.values["captions.max_chars"] = 21
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    desk.update()
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    ours = published(desk)
+    assert open_edit.redone(edit, published(desk, cut={"is": "cut 2"}), ours) == ["cut", "matte", "captions"]
+    assert open_edit.redone(edit, published(desk, matte={"reads": ["matte", "captions"]}), ours) == ["matte"]
+
+
+def test_footage_that_is_away_hides_nothing_for_long(desk, monkeypatch):
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    desk.update()
+    real = pipeline.finished_key
+
+    def away(*a, **k):
+        raise FileNotFoundError("the drive")
+
+    monkeypatch.setattr(pipeline, "finished_key", away)
+    assert open_edit.open_edits(desk.take.parent)[0]["done"] == ["cut", "matte", "captions"], "not known, so not left out"
+    monkeypatch.setattr(pipeline, "finished_key", real)
+    desk.values["matte.enabled"] = "other"
+    assert open_edit.open_edits(desk.take.parent)[0]["done"] == ["cut", "matte", "captions"]
+
+
+def test_a_record_that_cannot_be_read_is_not_nothing(desk):
+    desk.begin()
+    (desk.take / "_rushes/t" / open_edit.FILE).write_text("{")
+    got = open_edit.before_update(desk.take.parent, published(desk))
+    assert got["say"] == "This update may make the finished steps of “take” again."
+
+
+def test_the_edits_of_an_edit_kept_elsewhere_count(desk, tmp_path):
+    out = tmp_path / "elsewhere" / "t"
+    prof = desk.ctx().profile
+    run(Ctx(take=desk.take, outdir=out, profile=prof), stop="matte")
+    (desk.take / "edits.json").write_text('{"moves": [{"id": "x"}]}')
+    (edit,) = open_edit.open_edits(out)
+    assert open_edit.redone(edit, published(desk, matte={"edits": ["moves"]}), published(desk)) == ["matte"]
+
+
+def test_what_another_ffmpeg_makes_again_anyway_is_no_loss(desk, monkeypatch):
+    monkeypatch.setattr(pipeline, "tool_fingerprint", lambda tool: tool and f"{tool} {desk.tool}")
+    desk.tool = "7.0"
+    desk.stages["matte"].tool = "ffmpeg"
+    desk.begin()
+    desk.tool = "8.0"
+    assert open_edit.open_edits(desk.take.parent)[0]["done"] == ["cut", "captions"]
 
 
 def test_the_folder_may_be_the_project_or_the_edit_itself(desk):

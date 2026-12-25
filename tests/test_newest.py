@@ -153,7 +153,11 @@ def held(root):  # noqa: F811
     run = root / "take1" / "_rushes" / "talking-head"
     run.mkdir(parents=True, exist_ok=True)
     now = pipeline.load_stages()
-    made = lambda n: {"status": "done", "key": n, "made_of": open_edit.made_of(now[n], None, {})}  # noqa: E731
+    made = lambda n: {
+        "status": "done",
+        "key": n,
+        "made_of": open_edit.made_of(now[n], pipeline.tool_fingerprint(now[n].tool), {}),
+    }  # noqa: E731
     stages = {n: made(n) for n in ("ingest", "transcribe", "cut", "matte", "bokeh")} | {"render": {"status": "held"}}
     (run / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "stages": stages, "history": []}))
     deps = {"cut": ["transcribe"], "matte": ["cut"], "bokeh": ["matte"]}

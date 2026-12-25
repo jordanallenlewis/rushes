@@ -141,6 +141,8 @@ export class Updates {
       throw new Error('The engine did not note it.');
     } catch (e) {
       app.error(e, on ? 'The update could not be made to wait, so nothing was installed' : 'Nothing was installed');
+      this.said = ''; // the button took the card away: it comes back, to choose again
+      this.tell();
       return false;
     }
   }

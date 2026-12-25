@@ -1,5 +1,6 @@
 //! What every part of the app shares: where things are, the saved state, and the running engine.
 
+use rushes_desktop_core::background::Phase;
 use rushes_desktop_core::background::{Work, SYSTEM_GRACE};
 use rushes_desktop_core::engine::{Engine, Invocation, Ready, STOP_GRACE};
 use rushes_desktop_core::environment::{self, Os};
@@ -282,7 +283,11 @@ impl Shared {
     /// those edits from now on; the engine keeps that on disk. `None`: the engine did not say.
     pub fn edits(&self, steps: Option<serde_json::Value>, wait: Option<bool>) -> Option<Edits> {
         let Some(ready) = self.ready() else {
-            // no engine, no question: an update may be what makes it start again
+            // it starts or stops now: ask again later. One that does not start has nobody to ask, and an update may be
+            // what repairs it
+            if crate::boot::phase(self) != Phase::NeedsYou {
+                return None;
+            }
             return Some(Edits {
                 say: None,
                 waits: true,

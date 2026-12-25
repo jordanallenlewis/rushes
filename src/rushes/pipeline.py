@@ -1415,9 +1415,10 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("qa_heal", None)
             ctx._shared.pop("said_older", None)
             ctx._shared["ran"] = set()
+            was_finished = _open_edit().ended(ctx.outdir)
             _open_edit().begin(ctx, load_stages())
             ok = _run_and_repair(ctx, start, stop, force, only, names)
-            if ok and _edit_is_over(ctx, names):
+            if ok and _edit_is_over(ctx, names, was_finished):
                 _open_edit().end(ctx)
             return ok
     finally:
@@ -1426,10 +1427,15 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
 
 
-def _edit_is_over(ctx: Ctx, names: list[str]) -> bool:
-    """The video is finished: this run did every step, or those it left out stand as well."""
+def _edit_is_over(ctx: Ctx, names: list[str], was_finished: bool) -> bool:
+    """The video is finished: this run did every step, or those it left out stand as well. A finished video stays so when
+    a part of it was made again and nothing outside the run uses that part, whatever version made the rest."""
     kept, skip = importlib.import_module(".kept", __package__), ctx.p("stages.skip") or []
-    return all(n in names or n in skip or kept.finished(ctx, st) for n, st in load_stages().items())
+    stages = load_stages()
+    if was_finished:
+        ran, graph = ctx._shared["ran"], stage_graph(ctx.profile, stages)
+        return not any(graph.get(n, set()) & ran for n in stages if n not in names and n not in skip)
+    return all(n in names or n in skip or kept.finished(ctx, st) for n, st in stages.items())
 
 
 def _run_and_repair(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None, names: list[str]) -> bool:
