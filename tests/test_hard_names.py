@@ -80,3 +80,19 @@ def test_a_folder_name_in_an_old_encoding_is_named_in_plain_words(tmp_path, vide
 
 def test_only_such_a_name_is_an_error():
     assert name_error("/a/caf\u00e9 \U0001f3ac.mp4") is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows few of these names")
+def test_clips_with_every_kind_of_name_are_joined(tmp_path, video):
+    take = tmp_path / "two\nlines"
+    take.mkdir()
+    names = ["clip1 it's.mp4", "clip2\nx.mp4", "clip3 %d \U0001f3ac.mp4", "clip4 \\ 'a' .mp4"]
+    for name in names:
+        shutil.copy(video, take / name)
+    ctx = Ctx(take=take, outdir=take / "_rushes" / "p", profile=load("talking-head", hardware="cpu"))
+    ctx.profile.values["ingest.clips"] = "clip*"
+    ctx.stage = "ingest"
+    ingest(ctx)
+    info = read_artifact(ctx.w("ingest.json"), "ingest")
+    assert [c["file"] for c in info["clips"]] == names
+    assert info["duration"] == pytest.approx(8.0, abs=0.3)

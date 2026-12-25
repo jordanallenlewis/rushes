@@ -559,6 +559,18 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     return lengths
 
 
+def _listed(clip: Path, k: int, folder: Path) -> str:
+    """How ``clip`` stands in ffmpeg's list of files, inside single quotes. The list ends a name at a line break, whatever
+    is around it, so a clip with one in its path goes in under a link without."""
+    path = clip.resolve()
+    if any(c in str(path) for c in "\r\n"):
+        link = folder / f"clip-{k}{clip.suffix.lower()}"
+        link.unlink(missing_ok=True)
+        link.symlink_to(path)
+        path = Path(link.name)  # beside the list: the folder's own path can hold a line break too
+    return str(path).replace("'", "'\\''")
+
+
 def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
     """``clips`` one after the other in one file, and where each lies in it (``{file, t0, t1}``). Clips of one format
     are joined with their streams copied; when any differs (size, frame rate, codecs, sound format, no sound) they are
@@ -578,7 +590,7 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
         lengths = conform_clips(clips, probes, dst)
         return dst, clip_spans(clips, lengths)
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
-    listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
+    listing.write_text("".join(f"file '{_listed(c, k, out_dir)}'\n" for k, c in enumerate(clips)), encoding="utf-8")
     run(
         [
             "ffmpeg",
