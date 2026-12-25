@@ -638,12 +638,21 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
         part = [int(w.get("i", k)) for k, w in enumerate(words) if int(w.get("i", k)) not in skipped and not w.get("unheard")]
         part = [i for i in part if words_in_pieces([by_i[i]], ps)]
         placed, shown = words_in_pieces([by_i[i] for i in part], ps), set(part)
-        for token, i in zip(placed, part):
-            if i - 1 in by_i and i - 1 not in shown and _same_word_again(by_i[i - 1]["w"], token[2]):
+        for k, (token, i) in enumerate(zip(placed, part)):
+            again = i - 1 in by_i and i - 1 not in shown and _same_word_again(by_i[i - 1]["w"], token[2])
+            if again and not _in_a_name(placed, k):
                 token[2] = token[2][:1].lower() + token[2][1:]
         starts |= _cover_restarts(placed, part, ps, by_i, edl, items)
         ow, src = ow + placed, src + part
     return _punctuate(ow), src, starts
+
+
+def _in_a_name(ow: list[list], k: int) -> bool:
+    """Whether word ``k`` stands beside another capital in the same phrase: "Fifth Avenue", "Apollo Eleven" (as in
+    ``settle_capitals``). A function word is no such neighbour ("A Fifth", "Fifth I think")."""
+    name = lambda j: ow[j][2][:1].isupper() and not is_function(bare(ow[j][2]))  # noqa: E731
+    joined = lambda j: bool(re.search(r"\w$", ow[j][2]))  # noqa: E731 - no comma or full stop between j and the next
+    return (k + 1 < len(ow) and joined(k) and name(k + 1)) or (k > 0 and joined(k - 1) and name(k - 1))
 
 
 def _same_word_again(broken: str, word: str) -> bool:

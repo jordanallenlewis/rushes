@@ -217,8 +217,26 @@ def test_a_fragment_in_the_very_sound_of_the_word_before_stays():
     x, lp, at = recording(held_s=0.3)
     said = heard_by_recogniser(at, real=False)
     k = SAID.index("fifth")
-    out, _n = align.align_words(x, [*said[:k], said[k] | {"w": "a-"}, *said[k + 1 :]], lambda _x: lp)
+    out, _n = align.align_words(x, [*said[:k], said[k] | {"w": "ab-"}, *said[k + 1 :]], lambda _x: lp)
     assert not any(w.get("unheard") for w in out)
+
+
+@pytest.mark.parametrize("word", ["of—", "a—", "I—", "of–", "of--", "he—,", "of-", "a-", "I-"])
+def test_a_short_word_before_a_break_is_no_fragment(tmp_path, word):
+    """ "this is of— big fifth": the dash is the recogniser's mark for a break after a whole word, and 0.08 s of voice
+    without a letter is how a short word sounds that was swallowed. It is a word somebody said."""
+    x, lp, at = recording("of", letters=False, broken_s=0.08)
+    said = heard_by_recogniser(at, real=True)
+    k = SAID.index("fifth")
+    out, _n = align.align_words(x, [*said[:k], said[k] | {"w": word}, *said[k + 1 :]], lambda _x: lp)
+    assert not any(w.get("unheard") for w in out)
+    assert f"about a {word} Fifth" in captions(tmp_path, x, out, **{"cut.false_starts": "keep"})[0]
+
+
+def test_a_whole_word_that_begins_the_next_one_can_be_a_fragment():
+    """ "in- into": the start of the next word, so nobody has to have said it."""
+    words = [{"w": w} for w in ["we", "in-", "into", "in-", "in-", "in-", "it"]]
+    assert [align._fragment(words, k) for k in range(len(words))] == [False, True, False, False, False, False, False]
 
 
 @pytest.mark.parametrize("first", ["w-", "th-"])
@@ -307,6 +325,30 @@ def test_only_a_number_loses_the_capital_of_the_new_start():
     assert not _same_word_again("wash-", "Washington")  # a name keeps its capital
     assert not _same_word_again("Fi-", "Fifth") and not _same_word_again("fi-", "FIFTH")
     assert not _same_word_again("a", "Fifth") and not _same_word_again("si-", "Fifth")
+
+
+@pytest.mark.parametrize(
+    ("before", "broken", "after", "shown"),
+    [
+        ("down", "fi-", "Fifth Avenue", "Down Fifth Avenue"),
+        ("the", "se-", "Seven Eleven", "The Seven Eleven"),
+        ("on Apollo", "ele-", "Eleven they", "On Apollo Eleven they"),
+        ("a", "fi-", "Fifth of an ice age", "A fifth of an ice age"),
+        ("A", "fi-", "Fifth of it", "A fifth of it"),
+        ("a", "fi-", "Fifth I think", "A fifth I think"),
+        ("a", "fi-", "Fifth. The rest", "A fifth. The rest"),
+    ],
+)
+def test_a_name_that_begins_or_ends_with_a_number_keeps_its_capital(before, broken, after, shown):
+    said = f"{before} {broken} {after}".split()
+    words = [{"i": i, "w": w, "t0": i * 0.5, "t1": i * 0.5 + 0.4} for i, w in enumerate(said)]
+    words[len(before.split())]["unheard"] = True
+    end = len(said) * 0.5
+    edl = {
+        "fps": 30.0,
+        "pieces": [{"rush": "main", "src0": 0.0, "src1": end, "out0": 0.0, "out1": end, "f0": 0, "f1": 15 * len(said)}],
+    }
+    assert " ".join(w[2] for w in caption_stream(words, edl, [])[0]).rstrip(".") == shown
 
 
 @pytest.mark.slow

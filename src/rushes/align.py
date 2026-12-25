@@ -47,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .phrases import is_function
 from .trims import ALIGN_LANGS
 
 MODEL_ID = "wav2vec2-base-960h-onnx"
@@ -69,7 +70,7 @@ MAX_GAP_LETTERS = 0  # frames whose best guess is a letter allowed where unheard
 MAX_UNHEARD_LETTER_P = 0.05  # above this letter probability in a word's own ASR interval, keep it (low-SNR speech)
 MAX_UNHEARD_ENERGY_RATIO = 1.05  # interval must stay within 5 % of the take's quiet-frame RMS floor
 ENERGY_EPS = 1e-7  # float-audio tolerance above that floor
-BROKEN = re.compile(r"\W*[^\W\d_]+[-‐‑–—]+[,.…]*")  # "fi-": the recogniser's mark for a word the speaker broke off
+BROKEN = re.compile(r"\W*[^\W\d_]+[-‐‑][,.…]*")  # "fi-": the recogniser's mark for a word broken off (a long dash is a pause)
 FRAGMENT_ROOM_S = 0.12  # voiced time between the letters of the words around it that a broken-off word needs at least
 SLACK_WORD_S = 0.12  # more, when the short word before it ("a") was itself not heard surely and its place is a guess
 HELD_DB = 5.0  # a frame's bands lie this near (rms) to those of a sound that is held; the next sound is 7 dB away or more
@@ -536,13 +537,25 @@ def _not_said(
     return not any(first < run[0] and run[1] < last and run[3] not in own for run in now)
 
 
+def _fragment(words: list[dict], k: int) -> bool:
+    """Whether word ``k`` is written as broken off ("fi-") and is no whole word: a short everyday word before a hyphen
+    ("of- big") was said, unless the word that follows begins with it ("in- into")."""
+    word, toks = str(words[k]["w"]), tokens_of(words[k]["w"])
+    if not BROKEN.fullmatch(word) or not toks:
+        return False
+    if not is_function(re.sub(r"[^\w']", "", word)):
+        return True
+    after = tokens_of(words[k + 1]["w"]) if k + 1 < len(words) else []
+    return len(after) > len(toks) and after[: len(toks)] == toks
+
+
 def _never_said(
     logp: np.ndarray, words: list[dict], idx: list[int], voiced: np.ndarray, samples: np.ndarray | None = None
 ) -> list[int]:
     """The broken-off words of ``idx`` that nobody said (`_not_said`): neighbours are judged together first, then alone."""
     runs: list[list[int]] = []
     for k in idx:
-        if BROKEN.fullmatch(str(words[k]["w"])) and tokens_of(words[k]["w"]):
+        if _fragment(words, k):
             if runs and runs[-1][-1] == k - 1:
                 runs[-1].append(k)
             else:
