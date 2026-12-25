@@ -18,6 +18,8 @@ Invariants:
 - Keys are section/id (singletons use the section alone). Values replace whole
   entries. A drop removes one. Dependencies name entries at the time of replay.
 - Validate the whole transaction before repairing or writing.
+- Half a character (an emoji cut in two) is refused, and read as a whole one where it is there already: no answer could
+  hold it. Test: tests/test_edit_log.py::test_half_a_character_is_refused
 - Everything undone leaves the starting document, order included. Test: tests/test_edit_history.py::test_everything_undone_is_the_start
 - A crash at any write ends in the recorded state. Test: tests/test_edit_history.py::test_a_crash_at_any_write_is_finished_later
 """
@@ -27,10 +29,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from . import cut_spans, word_cuts
@@ -50,6 +54,22 @@ def _error(message: str) -> RushesError:
 
 def _number(value: object) -> bool:
     return (type(value) is int and abs(value) <= 2**53 - 1) or (isinstance(value, float) and math.isfinite(value))
+
+
+_HALF = re.compile("[\ud800-\udfff]")  # half of a character that takes two places in a page's own text
+
+
+def _whole(value: object, *, mend: bool) -> Any:
+    """``value`` without half characters: replaced (``mend``), or refused."""
+    if isinstance(value, str):
+        if not _HALF.search(value):
+            return value
+        if not mend:
+            raise _error("The edit has half a character in it, such as an emoji that was cut in two.")
+        return _HALF.sub("\ufffd", value)
+    if isinstance(value, dict):
+        return {_whole(k, mend=mend): _whole(v, mend=mend) for k, v in value.items()}
+    return [_whole(v, mend=mend) for v in value] if isinstance(value, list) else value
 
 
 PICTURES_MOST = 20  # on one part
@@ -331,6 +351,10 @@ def _entries(doc: dict) -> dict:
     return entries
 
 
+def _in_file(edits: Path) -> dict:
+    return _entries(_whole(read_artifact(edits, "edits"), mend=True)) if edits.exists() else {}
+
+
 def _file_changes(observed: dict, current: dict) -> list[dict]:
     changes = []
     for key in sorted(observed.keys() | current.keys()):
@@ -417,7 +441,8 @@ def _read(raw: bytes) -> tuple[list[dict], int, bytes]:
     tail = lines.pop()
 
     def parse(line: bytes) -> dict:
-        return json.loads(line.decode(), object_pairs_hook=_unique_fields, parse_constant=_finite, parse_float=_finite)
+        row = json.loads(line.decode(), object_pairs_hook=_unique_fields, parse_constant=_finite, parse_float=_finite)
+        return _whole(row, mend=True) if b"\\ud" in line.lower() else row
 
     try:
         rows = [parse(line) for line in lines]
@@ -452,7 +477,7 @@ def _update(
         edits = take / "edits.json"
         if edits.is_symlink():
             raise _error("The edits file cannot be a link.")
-        current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+        current = _in_file(edits)
         count = len(rows)
         if not rows:
             rows.append({"schema": SCHEMA, "start": current})
@@ -563,6 +588,7 @@ def _refuse_foreign(operations: list[dict]) -> None:
             raise _error("Expected an edit.")
         if operation.get("by") == "file" or "op" not in operation:
             raise _error("Only changes read from edits.json can be recorded as file edits.")
+        _whole(operation, mend=False)
 
 
 def write(
@@ -601,7 +627,7 @@ def settle(take: Path) -> bool:
         return True
     state, _ = _update(take, read_only=True)
     edits = take / "edits.json"
-    current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+    current = _in_file(edits)
     if difference(current, _entries(document(state["entries"]))).get("set"):
         return write(take, [])[2]
     if stamp() == before:
