@@ -257,8 +257,9 @@ def act(
     raise _usage("The edits keep changing.", "Try again in a moment.")
 
 
-def _stays(before: dict, state: dict, operations: list[dict], op: str) -> list[str]:
-    """What became of the later changes that lean on ``op`` once it alone was undone."""
+def _stays(start: dict, operations: list[dict], new: dict, op: str) -> list[str]:
+    """What became of the later changes that lean on ``op`` once it alone was undone by ``new``."""
+    before, state = edit_log.add_up(start, operations), edit_log.add_up(start, [*operations, new])
     by_op = {r["op"]: r for r in operations}
     waits = [r["op"] for r in operations if r["op"] in state["waiting"] and r["op"] not in before["waiting"]]
     named = "; ".join(said(by_op[k]) for k in waits[:3]) + (f" and {len(waits) - 3} more" if len(waits) > 3 else "")
@@ -273,8 +274,10 @@ def _again_later(state: dict, operations: list[dict], op: str) -> bool:
     """Whether later changes in force decided everything ``op`` did, the order of a list included."""
     at = next(n for n, r in enumerate(operations) if r["op"] == op)
     off = {*state["undone"], *state["waiting"]}
-    later = {k for r in operations[at + 1 :] if r["op"] not in off for k in r.get("lists", {})}
-    return _keys(operations[at]) == state["changed"].get(op, {}).keys() and later.issuperset(operations[at].get("lists", {}))
+    later = {k for r in operations[at + 1 :] if r["op"] not in off for k, order in r.get("lists", {}).items() if order}
+    return _keys(operations[at]) == state["changed"].get(op, {}).keys() and later.issuperset(
+        k for k, order in operations[at].get("lists", {}).items() if order
+    )
 
 
 def _what(rows: list[dict]) -> str:
@@ -317,15 +320,16 @@ def _work_out(
         also = with_it(start, operations, op)
         if alone:
             new = row(by, undo=op)
-            was, state = edit_log.add_up(start, operations), edit_log.add_up(start, [*operations, new])
-            return [new], {"say": " ".join([f"Undone: {said(target)}.", *_stays(was, state, operations, op)]), "ask": []}
+            return [new], {"say": " ".join([f"Undone: {said(target)}.", *_stays(start, operations, new, op)]), "ask": []}
         if set(also) - agreed:
             count = "one later change" if len(also) == 1 else f"{len(also)} later changes"
             ask = [{"op": k, "say": said(by_op[k]), "why": " ".join(v)} for k, v in also.items()]
             return [], {"say": f"{said(target)}: {count} {'goes' if len(also) == 1 else 'go'} with it.", "ask": ask}
         both = [r["op"] for r in operations if r["op"] == op or r["op"] in also]
         more = f" and {len(also)} later" if also else ""
-        return [row(by, undo=both if also else op)], {"say": f"Undone: {said(target)}{more}.", "ask": []}
+        new = row(by, undo=both if also else op)
+        stays = [] if also else _stays(start, operations, new, op)
+        return [new], {"say": " ".join([f"Undone: {said(target)}{more}.", *stays]), "ask": []}
     if action == "redo":
         op = op or last_redo
         if op is None:

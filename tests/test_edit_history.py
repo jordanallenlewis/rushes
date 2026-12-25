@@ -306,6 +306,42 @@ def test_going_back_brings_the_order_back(tmp_path, by):
     assert read(tmp_path)["shorts"] == SHORTS[::-1]
 
 
+@pytest.mark.parametrize("then", [[(5, 6), (9, 11)], [(5, 6), (9, 10), (12, 13)], [(9, 10)]], ids=["change", "add", "remove"])
+def test_a_later_hand_edit_that_moves_nothing_keeps_no_order(tmp_path, then):
+    """The first one is taken out by hand, then something else in the list changes: undone, it is the first one again."""
+    shorts = lambda *rows: [{"from": a, "to": b} for a, b in rows]  # noqa: E731
+    write(tmp_path, shorts=shorts((1, 2), (5, 6), (9, 10)))
+    edit_log.load(tmp_path)
+    write(tmp_path, shorts=shorts((5, 6), (9, 10)))
+    out = edit_log.load(tmp_path)["operations"][-1]["op"]
+    write(tmp_path, shorts=shorts(*then))
+    undo(tmp_path, out)
+    assert read(tmp_path)["shorts"] == shorts((1, 2), *then)
+
+
+def test_an_undone_order_that_was_changed_again_says_so(tmp_path):
+    write(tmp_path, shorts=SHORTS)
+    more = [*SHORTS, {"from": 9, "to": 10}]
+    first = None
+    for order in (SHORTS[::-1], more[::-1]):
+        (row,) = eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": order}, [], "person", [])
+        edit_log.write(tmp_path, [row])
+        first = first or row["op"]
+    before = read(tmp_path)
+    assert undo(tmp_path, first)["say"].endswith("You see no difference: it was changed again later, and that stays.")
+    assert read(tmp_path) == before
+
+
+def test_many_new_things_after_a_long_history_are_quick(tmp_path):
+    import time
+
+    rows = [{"sid": n % 300, "kind": "callout", "params": {"text": str(n)}} for n in range(4000)]
+    past = [(f"overlays/{n}", v) for n, v in enumerate(rows)]
+    t0 = time.process_time()
+    assert len(edit_log._entries({"overlays": [r | {"new": 1} for r in rows[:300]]}, {}, past)) == 300
+    assert time.process_time() - t0 < 1.0
+
+
 def test_an_order_taken_back_during_a_run_reaches_the_file(tmp_path):
     write(tmp_path, shorts=SHORTS)
     edit_log.write(tmp_path, eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": SHORTS[::-1]}, [], "person", []))

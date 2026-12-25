@@ -365,35 +365,44 @@ def _entries(doc: dict, like: dict | None = None, past: list[tuple[str, object]]
 
 
 def _keys_of(section: str, items: list, known: dict[str, list[str]], like: dict, past: list[tuple[str, object]]) -> list[str]:
+    text = [json.dumps(item, sort_keys=True) for item in items]
     places: dict[str, list[int]] = {}
     for n, item in enumerate(items):
         places.setdefault(_base(section, item), []).append(n)
     out: dict[int, str] = {}
     for base, mine in places.items():
-        left = list(known.get(base, ()))
+        left = {k: json.dumps(like[k], sort_keys=True) for k in known.get(base, ())}
+        by_text: dict[str, list[str]] = {}
+        for k, held in left.items():
+            by_text.setdefault(held, []).append(k)
         for n in mine:  # the same thing as before
-            if (key := next((k for k in left if _same(like[k], items[n])), None)) is not None:
-                out[n] = key
-                left.remove(key)
-        for n in mine:  # changed
-            if n not in out and left:
-                out[n] = left.pop(0)
-        if all(n in out for n in mine):
-            continue
-        had = [(k, v) for k, v in past if k.partition("/")[0] == section and based_on(k, v) == base]
+            if by_text.get(text[n]):
+                out[n] = by_text[text[n]].pop(0)
+                del left[out[n]]
+        for n, key in zip([n for n in mine if n not in out], left, strict=False):  # changed
+            out[n] = key
+    if len(out) == len(items):
+        return [out[n] for n in range(len(items))]
+    had: dict[str, dict[str, str]] = {}  # place -> key -> what it held last
+    for key, value in past:
+        if key.partition("/")[0] == section:
+            had.setdefault(based_on(key, value), {})[key] = json.dumps(value, sort_keys=True)
+    taken = {k for k in like if k.partition("/")[0] == section}
+    for base, mine in places.items():
+        before = had.get(base, {})
         apart = section in _TWINS or len(mine) > 1
+        count = 0
         for n in mine:  # there once, or new
             if n in out:
                 continue
-            taken = {*out.values(), *(k for k in like if k.partition("/")[0] == section)}
-            key = next((k for k, v in reversed(had) if k not in taken and _same(v, items[n])), None)
-            if key is None:
-                taken |= {k for k, _ in had} if apart else set()
-                key, count = base, 1
-                while key in taken or key in places and key != base:
-                    count += 1
-                    key = f"{base}#{count}"
+            key = next((k for k, held in before.items() if held == text[n] and k not in taken), None)
+            while key is None:
+                count += 1
+                key = base if count == 1 else f"{base}#{count}"
+                if key in taken or apart and key in before or count > 1 and key in places:
+                    key = None
             out[n] = key
+            taken.add(key)
     return [out[n] for n in range(len(items))]
 
 
@@ -581,19 +590,17 @@ def _hand_edit(start: dict, rows: list, in_file: dict, *, ordered: bool) -> list
     if not differ(document(observed), in_file):
         return []
     past = told({"start": start, "operations": done})
-    here = _entries(in_file, observed, past)
-    changes = difference(observed, here)
+    changes = difference(observed, _entries(in_file, observed, past))
     knows = _keeps_order(rows)
     if not changes["set"] and not knows:
         # nobody moved anything: an old log hears the order, before the file is written from it
-        return [{k: v for k, v in _hand_row(changes, here).items() if k != "say"}] if ordered else []
+        return [{k: v for k, v in _hand_row(changes).items() if k != "say"}] if ordered else []
     state = file_part(add_up(start, done)["entries"])
-    there = _entries(in_file, state, past)
-    since = difference(state, there)
+    since = difference(state, _entries(in_file, state, past))
     if _size(since) < _size(changes):  # settled, and stopped before it could say so
         settled = {"schema": SCHEMA, "wrote": True}
-        return [settled, _hand_row(since, there)] if since else [settled]
-    return [_hand_row(changes, here)]
+        return [settled, _hand_row(since)] if since else [settled]
+    return [_hand_row(changes)]
 
 
 def _size(changes: dict) -> int:
@@ -618,10 +625,10 @@ def _ordered_sections(changes: dict) -> set[str]:
     return {c["entry"].partition("/")[0] for c in changes.get("set", [])} & _ANCHORS.keys()
 
 
-def _hand_row(changes: dict, now_: dict) -> dict:
-    """The row of a change made by hand that led to the entries ``now_``: a list it touched is noted with its order."""
-    have = _listed(now_)
-    if lists := {s: have.get(s, []) for s in sorted(_ordered_sections(changes) | changes.get("lists", {}).keys())}:
+def _hand_row(changes: dict) -> dict:
+    """The row of a change made by hand. A list it touched without moving anything has an empty order, which says that
+    much and moves nothing."""
+    if lists := dict.fromkeys(sorted(_ordered_sections(changes)), []) | changes.get("lists", {}):
         changes = changes | {"lists": lists}
     return {"schema": SCHEMA, "op": uuid4().hex, "by": "file", "at": now(), "say": "Changed edits.json", **changes}
 
