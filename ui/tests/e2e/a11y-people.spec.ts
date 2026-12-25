@@ -291,6 +291,10 @@ test.describe('by keyboard alone', () => {
     await page.keyboard.press('Enter');
     for (let i = 0; i < 15; i++) await page.keyboard.press('Shift+ArrowLeft');
     await expect(page.getByTestId('mark-said')).toHaveText('arrow, from 40 % across and 40 % down, to 30 % across and 60 % down');
+    // and never at nothing
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+    for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowUp');
+    await expect(page.getByTestId('mark-said')).not.toHaveText('arrow, from 40 % across and 40 % down, to 40 % across and 40 % down');
   });
 
   test('a graphic on the timeline is moved and made longer with the arrow keys', async ({ page }) => {
@@ -381,6 +385,21 @@ test.describe('keyboard and mouse together', () => {
     await expect(page.locator('.handle.moved')).toHaveCount(1); // still where the keys carried it
     await page.mouse.click(lane.x + 90, lane.y + 12); // going on puts it down
     await expect(page.getByRole('button', { name: /^Apply 1 change/ })).toBeEnabled();
+  });
+
+  test('an edge the keys carry can still be put down or taken back after a press on the camera', async ({ page }) => {
+    await review(page);
+    await page.getByRole('button', { name: 'Arrange' }).click();
+    await page.getByRole('button', { name: 'Edit cuts' }).click();
+    await page.getByRole('button', { name: 'Drag the end of piece 1' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect(page.getByTestId('cut-said')).toHaveText(/Enter puts it here$/);
+    await page.getByRole('button', { name: /^Resize camera/ }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('cut-said')).not.toHaveText(/Enter puts it here$/);
+    await expect(page.locator('.handle.moved')).toHaveCount(0);
   });
 
   test('the menu of a fresh review takes the focus, keeps it after Undo, and Space presses in it', async ({ page }) => {
@@ -499,8 +518,11 @@ test.describe('keyboard and mouse together', () => {
     await expect(page.getByRole('combobox', { name: /command/i })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('dialog', { name: 'Command palette' }).locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Escape'); // the palette first, then the note
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Left out of the video' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Left out of the video' })).toHaveCount(0);
     before = await current(page);
     await page.getByRole('group', { name: 'The whole take' }).getByRole('button', { name: /^Left out: / }).nth(1).click();
     await page.keyboard.press('Escape');
