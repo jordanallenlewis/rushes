@@ -37,8 +37,15 @@ def rest(words: int) -> float:
 def problems(score: dict, s: Series, again: Series, text_px: float = 30.0) -> list[str]:
     """What is wrong with ``score``, in words. ``again``: the rows of the file, read once more."""
     play.ready(score)
-    found = values(score, s, again)
-    found += [f"there is no value on frame {f}" for f in (0, score["frames"] - 1) if not _values_there(score, f)]
+    try:
+        found = values(score, s, again)
+    finally:
+        for n in score["nodes"]:
+            n.pop("_formed", None)
+    if not _values_there(score, score["frames"] - 1):
+        found.append("there is no value on the last frame")
+    elif not _values_there(score, 0):
+        found.append("the first values cannot be seen beside the largest one. Begin with a later row (from)")
     found += C.frames(score, text_px)
     found += _texts(score, text_px)
     found += _covered(score)
@@ -148,6 +155,27 @@ def _left_out(score: dict, s: Series) -> str:
     return f"{s.names[gone[0][0]]} is not drawn" if gone else ""
 
 
+def _place(s: Series, row: int) -> int:
+    """Which of the rows that are drawn a row of the file is."""
+    if s.places is None:
+        s.places = {r: k for k, r in enumerate(s.rows)}
+    return s.places[row]
+
+
+def _most(s: Series) -> float:
+    if s.most_value is None:
+        s.most_value = max(s.value(k) or 0.0 for k in range(len(s.rows)))
+    return s.most_value
+
+
+def _formed(n: dict, f: float) -> np.ndarray:
+    """The dots on a frame, worked out once for all of them."""
+    kept = n.setdefault("_formed", {})
+    if f not in kept:
+        kept[f] = play.formation(n, f)
+    return kept[f]
+
+
 def _bar(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
     ring = np.asarray(n["pairs"][0][1], float).reshape(-1, 2)
     y = ring[:, 1] * play.value(n["s"], last) + play.value(n["y"], last)
@@ -180,11 +208,11 @@ def _mean(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
 
 
 def _dot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
-    x, y, size, _ = play.formation(n, last)[d["copy"]]
+    x, y, size, _ = _formed(n, last)[d["copy"]]
     ax = score["_scale"]
     if size <= 0 or want is None:
         return "no dot"
-    left = ax["x0"] + (s.at[s.rows.index(d["row"])] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
+    left = ax["x0"] + (s.at[_place(s, d["row"])] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
     if abs(x - left) > OFF:
         return "a dot in another place"
     got = (ax["zero"] - y) / ax["one"]
@@ -194,7 +222,7 @@ def _dot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series
 def _line(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
     """A line goes through the value of every row of its stretch, in their order, and through no gap."""
     points, ax = play.way(n, last), score["_scale"]
-    first = s.rows.index(d["rows"][0])
+    first = _place(s, d["rows"][0])
     have = list(range(first, first + len(d["rows"])))
     if any(s.value(k, d["column"]) is None for k in have):
         return "a line through a gap"
@@ -210,7 +238,7 @@ def _line(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
 def _point(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
     """A value between two gaps."""
     x, y, ax = play.value(n["x"], last), play.value(n["y"], last), score["_scale"]
-    left = ax["x0"] + (s.at[s.rows.index(d["row"])] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
+    left = ax["x0"] + (s.at[_place(s, d["row"])] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
     if want is None or abs(x - left) > OFF or abs((ax["zero"] - y) - want * ax["one"]) > OFF:
         return "a point in another place"
     return None
@@ -220,7 +248,7 @@ def _spot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
     """A dot lies where its row says, as large as its value says, from its year on and no longer than it should."""
     from .places import LARGEST, PLAIN, east_of, equal_earth  # noqa: PLC0415
 
-    x, y, size, _ = play.formation(n, d["frame"])[d["copy"]]
+    x, y, size, _ = _formed(n, d["frame"])[d["copy"]]
     lat, lon = want, s.table.number(d["row"], s.lon)
     if lat is None or lon is None:
         return "a place it does not name"
@@ -230,16 +258,14 @@ def _spot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
         return "a dot in another place"
     wide = PLAIN
     if s.y:
-        most = max(s.value(k) or 0.0 for k in range(len(s.rows)))
+        most = _most(s)
         wide = LARGEST * math.sqrt((s.table.number(d["row"], s.y[0]) or 0.0) / most)
     if d["gone"] > d["frame"] and abs(size - wide) > OFF:
         return f"a dot {size:.1f} wide, not {wide:.1f}"
-    if d["come"] > 3 and play.formation(n, d["come"] - 2)[d["copy"]][2] > 0.5:
-        return "a dot that is there before its time"
     for f in range(0, int(d["come"]) - 2, 7) if d["come"] > 3 else ():
-        if play.formation(n, f)[d["copy"]][2] > 0.5:
+        if _formed(n, f)[d["copy"]][2] > 0.5:
             return "a dot that is there before its time"
-    *_, end, back = play.formation(n, last)[d["copy"]]
+    *_, end, back = _formed(n, last)[d["copy"]]
     left = back < 0.3 if d["fades"] else end > 0.5 * wide
     if math.isfinite(d["gone"]) and d["gone"] + score["fps"] < last and left:
         return "a dot that does not go"
@@ -257,7 +283,7 @@ def _ball(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
         return f"a reach of {spots['reach'][k]:g} km"
     wide = PLAIN
     if s.y:
-        wide = LARGEST * math.sqrt((s.table.number(d["row"], s.y[0]) or 0.0) / max(s.value(j) or 0.0 for j in range(len(s.rows))))
+        wide = LARGEST * math.sqrt((s.table.number(d["row"], s.y[0]) or 0.0) / _most(s))
     return None if abs(spots["size"][k] - 0.8 * wide) <= OFF else f"a dot {spots['size'][k]:.1f} wide"
 
 
@@ -277,7 +303,8 @@ def _stairs(score: dict, n: dict, d: dict, want: float | None, last: int, s: Ser
     for a, high in zip(s.at, _highest(s)):
         x = ax["x0"] + (a - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
         there = points[np.abs(points[:, 0] - x) < OFF, 1]
-        if not len(there) or abs((ax["zero"] - there.min()) / ax["one"] - high) * ax["one"] > OFF:
+        y = ax["zero"] - high * ax["one"]  # rows that lie close share a stretch of the line
+        if not len(there) or not there.min() - OFF <= y <= there.max() + OFF:
             return "another step of the stairs"
     return None
 

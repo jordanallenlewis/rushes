@@ -136,6 +136,20 @@ def test_reaches(change, says):
     assert says in "; ".join(wrong("globe", **change))
 
 
+@pytest.mark.parametrize(
+    "raw, says",
+    [
+        ("year,lat,lon,reach\n2001,1,1,200 mi\n2002,2,2,300 mi\n", "has mi"),
+        ("year,lat,lon,radius (nm)\n2001,1,1,200\n2002,2,2,300\n", "another unit"),
+        ("year,Breite,lon,km\n2001,1S,1,200\n2002,2S,2,300\n", "'S' beside it"),
+    ],
+)
+def test_a_reach_in_miles_and_a_side_that_is_not_understood(raw, says):
+    t = T.parse("a.csv", raw.encode())
+    doc = {"kind": "globe", "file": "a.csv", "title": "Far", "source": "nobody", "reach": t.columns[3], "lat": t.columns[1]}
+    assert says in "; ".join(D.problems(doc, t))
+
+
 def test_a_reach_is_a_distance_on_the_earth():
     t = T.parse("a.csv", b"year,lat,lon,km\n2001,1,1,20\n2002,2,2,20000\n")
     doc = {"kind": "globe", "file": "a.csv", "title": "Far", "source": "nobody", "reach": "km"}
@@ -173,3 +187,47 @@ def test_the_start_is_part_of_the_document():
     words, data = case("bars", start={"word": "decades"})
     assert D.problems(data, table("temperature.csv"), words) == []
     assert "word" in D.problems({**data, "start": {}}, table("temperature.csv"), words)[0]
+
+
+QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia\n1960,-38,-74,9.5,Concepcion\n1964,61,-147,9.2,Alaska\n"
+
+
+def test_a_mark_that_can_be_two_rows_is_asked():
+    t = T.parse("a.csv", QUAKES)
+    doc = {"kind": "map", "file": "a.csv", "title": "x", "source": "nobody", "y": ["mag"], "marks": [{"x": 1960}]}
+    assert "2 rows are called 1960: Valdivia, Concepcion" in D.problems(doc, t)[0]
+    doc |= {"name": "place", "marks": [{"x": 1960, "name": "Concep"}]}
+    assert D.problems(doc, t) == [] and D.resolve(doc, t).value(D.resolve(doc, t).marks[0]["k"]) == 9.5
+
+
+def test_rows_from_new_to_old_are_no_record():
+    t = T.parse("a.csv", b"when,v\nFY2024,9\nFY2023,7\nFY2022,5\n")
+    doc = {"kind": "record", "file": "a.csv", "title": "x", "source": "nobody"}
+    assert "from new to old" in D.problems(doc, t)[0] and D.problems({**doc, "kind": "bars"}, t) == []
+
+
+@pytest.mark.parametrize(
+    "change", [{"marks": [{"x": 10**400}]}, {"from": 10**400}, {"title": "   "}, {"note": " "}, {"decimals": 1.0}]
+)
+def test_odd_values_are_answered_in_words(change):
+    t = T.parse("a.csv", b"year,v\n2001,1.5\n2002,2.5\n")
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody", **change}
+    assert bool(D.problems(doc, t)) == ("decimals" not in change)
+
+
+def test_a_column_called_after_a_year_can_be_the_title():
+    t = T.parse("a.csv", b"country,GDP 2019,GDP 2020\nPeru,1.5,2.5\nChad,3.5,4.5\n")
+    doc = {"kind": "bars", "file": "a.csv", "title": "GDP 2020", "source": "nobody", "y": ["GDP 2020"]}
+    assert D.problems(doc, t) == [] and D.problems({**doc, "title": "GDP 2019"}, t)
+
+
+def test_the_average_of_three_and_four_tenths():
+    t = T.parse("a.csv", b"year,v\n1,1.1\n2,2.2\n3,0.3\n4,0.4\n")
+    doc = {
+        "kind": "averages",
+        "file": "a.csv",
+        "title": "x",
+        "source": "nobody",
+        "groups": [{"from": 1, "to": 2}, {"from": 3, "to": 4}],
+    }
+    assert [g["mean"] for g in D.resolve(doc, t).groups] == [1.65, 0.35]

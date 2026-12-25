@@ -110,6 +110,8 @@ def sizes(p: Page) -> list[float]:
     have = [p.s.value(k) or 0.0 for k in range(len(p.s.rows))]
     if min(have) < 0:
         raise ValueError(f"{p.s.y[0]!r} has values below zero, which a dot cannot show")
+    if not max(have):
+        raise ValueError(f"every value of {p.s.y[0]!r} is zero: there is no dot to show")
     return [LARGEST * math.sqrt(v / max(have)) if v else 0.0 for v in have]
 
 
@@ -320,7 +322,9 @@ def turning(lon: np.ndarray, lat: np.ndarray, end: tuple[float, float]) -> tuple
     if _mean(lon, lat)[2] > 0.6:
         away = (first[0] - end[0] + 540) % 360 - 180
         return (end[0] + away - 12, tilt(first[1])), (end[0], tilt(end[1]))
-    return (end[0] - 220, tilt(end[1]) / 3), (end[0], tilt(end[1]))
+    # it sets off where the first place can be seen, and turns eastwards to the last one
+    way = (end[0] - float(lon[0])) % 360
+    return (end[0] - (way if way > 60 else way + 360), tilt(float(lat[0]))), (end[0], tilt(end[1]))
 
 
 def _lift(p: Page) -> float:

@@ -24,6 +24,7 @@ KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
 MARKS = 3
 LINES = 4
+MOST_DRAWN = {"bars": 5000, "averages": 5000, "record": 5000, "lines": 5000, "map": 2000, "globe": 2000}
 REACH_MOST = 9000  # km: a little less than to where the other half of the globe begins
 TITLE, NOTE, LABEL, SOURCE = 60, 90, 40, 80
 _COLUMN = {"type": "string", "minLength": 1, "maxLength": 90}
@@ -35,7 +36,7 @@ _WHEN: dict[str, Any] = {
 
 
 def _text(most: int, about: str, least: int = 1) -> dict:
-    return {"type": "string", "minLength": least, "maxLength": most, "description": about}
+    return {"type": "string", "minLength": least, "maxLength": most, "pattern": r"\S", "description": about}
 
 
 SCHEMA: dict[str, Any] = {
@@ -64,6 +65,7 @@ SCHEMA: dict[str, Any] = {
         "source": _text(SOURCE, "where the numbers come from; always shown", 3),
         "decimals": {"type": "integer", "minimum": 0, "maximum": MOST_DECIMALS, "description": "fewer than the file has (default: as many; an average has one more)"},
         "decimal": {"enum": [".", ","], "description": "the mark before the decimals in the file; only when it can be read in two ways, such as 1,234"},
+        "letters": {"type": "string", "maxLength": 20, "description": "in which letters an old file is written; only when its names can be read in several ways"},
         "start": {
             "type": "object", "additionalProperties": False, "required": ["word"], "properties": _WHEN,
             "description": "the word on which the numbers begin to come in; without it, at once",
@@ -105,6 +107,8 @@ class Series:
     lon: str = ""
     reach: str = ""
     marks: list[dict] = field(default_factory=list)  # {k: which of the rows, label, word, t}
+    places: dict[int, int] | None = None  # row of the table: which of the rows, once it was asked for
+    most_value: float | None = None
     groups: list[dict] = field(default_factory=list)  # {rows: which of the rows, names: first and last, mean, label}
 
     def value(self, k: int, column: str = "") -> float | None:
@@ -139,6 +143,9 @@ def _whereabouts(doc: dict, table: Table) -> tuple[str, str]:
     return find("lat", WHERE["latitude"]), find("lon", WHERE["longitude"])
 
 
+_NO_KM = re.compile(r"(?<![a-z])(?:mi|miles?|nm|nmi|nautical|m|met(?:re|er)s?|ft|feet|yards?|kn|knots)(?![a-z])", re.IGNORECASE)
+
+
 def _wrong_places(doc: dict, table: Table) -> list[str]:
     if doc["kind"] not in PLACES:
         extra = [k for k in ("lat", "lon", "name", "reach", "stay", "trail") if k in doc]
@@ -147,6 +154,8 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
     for name, c, most in zip(("latitude", "longitude"), _whereabouts(doc, table), (90, 180)):
         if not c or c not in table.columns:
             found.append(f"{table.name} has no column of the {name}" + (f" called {c!r}" if c else ". Name it"))
+        elif unit := table.column(c).unit.strip(" \u00b0"):  # a letter for the side of the globe that was not understood
+            found.append(f"the {name} in {table.name} has {unit!r} beside it. Write places south and west of zero with a minus")
         elif bad := [r for r in range(len(table.rows)) if (v := table.number(r, c)) is not None and abs(v) > most]:
             found.append(f"the {name} {table.text(bad[0], c)} is not on the globe")
     if doc["kind"] == "globe" and len(doc.get("marks", [])) > 1:
@@ -156,6 +165,8 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
             found.append("only a globe shows how far something reaches")
         elif c not in table.columns or table.kind(c) != "number":
             found.append(f"{table.name} has no column of numbers called {c!r}")
+        elif (unit := table.column(c).unit.strip().lower()) not in ("", "km") or (not unit and _NO_KM.search(c)):
+            found.append(f"a reach is counted in km, and the column {c!r} has {unit or 'another unit'}. Work it out in km first")
         elif any(not 0 <= (table.number(r, c) or 0.0) <= REACH_MOST for r in range(len(table.rows))):
             found.append(f"a reach is a distance from 0 to {REACH_MOST:,} km")
     if "name" in doc and doc["name"] not in table.columns:
@@ -172,7 +183,7 @@ def same(table: Table, row: int, column: str, x: Any) -> bool:
         return str(x).strip().lower() == table.column(column).names[row].lower() or cell.startswith(str(x).strip() + " ")
     try:
         return table.number(row, column) == float(x)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
 
 
@@ -235,7 +246,7 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         return ["the file cannot be read"]
     if doc.get("sha256") not in (None, table.sha256):
         return [f"{doc['file']} was changed after this picture was made. Look at it again and save it"]
-    table = table.told(doc.get("decimal"))
+    table = table.told(doc.get("decimal"), doc.get("letters"))
     x, y = _columns(doc, table)
     if missing := [c for c in (x, *y) if c not in table.columns]:
         return [f"{table.name} has no column {c!r}. It has {', '.join(table.columns[:12])}" for c in missing]
@@ -246,6 +257,8 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     ]
     if asks := [q for c in used if (q := question(table, c))]:
         return asks[:1]
+    if ask := spelling(doc, table, x, y):
+        return [ask]
     if found := _wrong_places(doc, table):
         return found
     if not y and doc["kind"] not in PLACES:
@@ -277,7 +290,11 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         found.append(f"the file has only {max((table.decimals(c) for c in y), default=0)} decimals")
     if len(s.groups) == 2 and set(s.groups[0]["rows"]) & set(s.groups[1]["rows"]):
         found.append("the two groups share rows")
-    known = spoken(words) | in_file(table, {x, *y, *([doc["name"]] if "name" in doc else [])})
+    known = (
+        spoken(words)
+        | _all((x, *y, doc.get("name", ""), doc.get("reach", "")))
+        | in_file(table, {x, *y, *([doc["name"]] if "name" in doc else [])})
+    )
     texts = [
         ("title", doc["title"]),
         ("note", doc.get("note", "")),
@@ -289,9 +306,20 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     return found[:8]
 
 
+def spelling(doc: dict, table: Table, x: str, y: list[str]) -> str:
+    """The question which letters an old file has, when a name that is shown depends on it."""
+    shown = [c for c in (x, doc.get("name", "")) if c in table.columns and table.kind(c) == "text"]
+    if not (ways := table.spelled([*shown, *(y if doc["kind"] == "lines" else [])])):
+        return ""
+    each = ", ".join(f'"letters": "{page}" reads {word!r}' for page, word in ways.items())
+    return (
+        f"An old kind of letters is used in {table.name}, and a name can be read in several ways. Say which one is right: {each}"
+    )
+
+
 def resolve(doc: dict, table: Table) -> Series:
     """The rows the document names. ``ValueError`` says which one is not there, or cannot be read."""
-    table = table.told(doc.get("decimal"))
+    table = table.told(doc.get("decimal"), doc.get("letters"))
     x, y = _columns(doc, table)
     col, spots = table.column(x), doc["kind"] in PLACES
     kind = col.kind
@@ -328,19 +356,38 @@ def resolve(doc: dict, table: Table) -> Series:
         raise ValueError(wrong)
     full = [(all if spots else any)(table.number(r, c) is not None for c in needed) for _, r in rows]
     kept = [k for k in range(first, last + 1) if full[k]]
+    if kind == "text" and doc["kind"] in ("record", "lines") and backwards([table.text(rows[k][1], x) for k in kept]):
+        raise ValueError(f"the rows of {table.name} run from new to old. Sort them, or write dates as 2012-10-29")
+    if len(kept) > MOST_DRAWN[doc["kind"]]:
+        raise ValueError(
+            f"{len(kept):,} rows are too many for one picture. Show a part of them (from, to), at most {MOST_DRAWN[doc['kind']]:,}"
+        )
     if not kept:
         raise ValueError("there is no value in these rows")
     if doc["kind"] == "lines":  # a line stays open where nothing was measured
         kept = list(range(kept[0], kept[-1] + 1))
     s = Series(
         table, x, y, [rows[k][1] for k in kept], [rows[k][0] for k in kept], [col.names[rows[k][1]] for k in kept],
-        doc.get("decimals"), lat, lon, doc.get("reach", ""),
+        None if doc.get("decimals") is None else int(doc["decimals"]), lat, lon, doc.get("reach", ""),
     )  # fmt: skip
+    if kind == "date" and not spots and len(set(s.names)) < len(s.names):  # several in a day: with their hour
+        s.names = [f"{n}, {round(a % 1 * 1440) // 60:02d}:{round(a % 1 * 1440) % 60:02d}" for n, a in zip(s.names, s.at)]
     for m in doc.get("marks", []):
         got = called_so(m["x"], "marks", m.get("name", ""))
         if not (there := [kept.index(k) for k in got if k in kept]):
             shown = any(first <= k <= last for k in got)
             raise ValueError(f"marks: {m['x']} {'has no value' if shown else 'is not among the rows that are shown'}")
+        if len(there) > 1:  # which of them is meant is for somebody to say
+            by = doc.get("name") or next((c for c in table.columns if c != x and table.kind(c) == "text"), "")
+            rows_ = ", ".join(table.text(s.rows[k], by) if by else str(s.value(k, y[0] if y else lat)) for k in there[:4])
+            how = (
+                "a part of its name"
+                if doc.get("name")
+                else f"the column of the names as name ({by!r}), and a part of the one"
+                if by
+                else "its full date"
+            )
+            raise ValueError(f"marks: {len(there)} rows are called {m['x']}: {rows_}. Say which one with {how}")
         s.marks.append({**m, "k": there[0]})
     for g in doc.get("groups", []):
         a, b = called_so(g["from"], "groups")[0], called_so(g["to"], "groups")[-1]
@@ -350,6 +397,12 @@ def resolve(doc: dict, table: Table) -> Series:
         names = (col.names[rows[a][1]], col.names[rows[b][1]])
         s.groups.append({"rows": mine, "names": names, "mean": average(s, mine), "label": g.get("label", "")})
     return s
+
+
+def backwards(cells: Sequence[str]) -> bool:
+    """Whether rows without a date Rushes knows run from new to old, by the numbers in them (FY2024, FY2023)."""
+    at = [tuple(int(v) for v in re.findall(r"\d+", c)) for c in cells]
+    return len(at) > 1 and all(at) and at == sorted(at, reverse=True) and at[0] > at[-1]
 
 
 def average(s: Series, rows: Sequence[int]) -> float:

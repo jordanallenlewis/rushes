@@ -277,7 +277,7 @@ class Page:
 
     def ticker(self, names: list[str], frames: Sequence[float], size: float, x: float, y: float, f: float) -> dict[str, Any]:
         """The name of the row that is reached (a year, a day): ``names[k]`` from ``frames[k]`` on."""
-        if all(n.isdigit() for n in names):
+        if all(n.isdigit() and str(int(n)) == n for n in names):
             fmt = {"before": "", "after": "", "decimals": 0, "group": False}
             return self.number([[a, int(n), "hold"] for a, n in zip(frames, names)], fmt, size, x, y, [int(n) for n in names], f)
         runs: list[tuple[str, float]] = []

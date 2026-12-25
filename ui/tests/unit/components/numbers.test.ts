@@ -78,6 +78,16 @@ describe('numbers on a part', () => {
     await fireEvent.click(screen.getByText('Make the picture'));
     await waitFor(() => expect(asked).toEqual([{ part: 'b1', file: 'tide.csv', text: 'bars, source me', decimal: ',' }]));
   });
+  it('asks which letters an old file has', async () => {
+    const old = { ...table, letters: { cp1252: 'Genève', cp1250: 'Genčve' } };
+    const { asked } = open(false, () => ({ tables: [old], entry: ENTRY, row, drop: [], scene: { score } }), '', [old]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    expect((screen.getByText('Fill in the fields') as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByLabelText('Genève'));
+    await fireEvent.input(screen.getByLabelText('What should it show?'), { target: { value: 'bars, source me' } });
+    await fireEvent.click(screen.getByText('Make the picture'));
+    await waitFor(() => expect(asked).toEqual([{ part: 'b1', file: 'tide.csv', text: 'bars, source me', letters: 'cp1252' }]));
+  });
   it('keeps the words of a picture that is changed, and can wait for one', async () => {
     const { asked } = open(true, () => ({ tables: [table], entry: ENTRY, row, drop: [], scene: { score } }));
     await fireEvent.click(screen.getByText('Change'));

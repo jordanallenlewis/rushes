@@ -7,12 +7,12 @@ export interface NumbersDoc {
   kind: string; file: string; title: string; source: string; sha256?: string;
   x?: string; y?: string[]; lat?: string; lon?: string; name?: string; reach?: string; from?: string | number; to?: string | number;
   note?: string; unit?: string; decimals?: number; marks?: Mark[]; groups?: Group[]; stay?: number; trail?: boolean;
-  start?: { word?: string; t?: number }; decimal?: string;
+  start?: { word?: string; t?: number }; decimal?: string; letters?: string;
 }
 /** A number that can be read in two ways: where it stands, and what it is with a decimal point and with a decimal comma. */
 export interface Asks { line: number; text: string; cell: string; point: string; comma: string }
 export interface Column { name: string; kind: 'number' | 'date' | 'text'; least?: number; most?: number; unit?: string; asks?: Asks }
-export interface TableInfo { file: string; problem?: string; rows?: number; columns?: Column[]; first?: string[][] }
+export interface TableInfo { file: string; problem?: string; rows?: number; columns?: Column[]; first?: string[][]; letters?: Record<string, string> }
 export interface NumbersRow { file: string; t: number; until: number; scene: { data: NumbersDoc } }
 export interface NumbersAnswer { tables: TableInfo[]; parts: Record<string, { entry: string; t: number; until?: number; data: NumbersDoc; problem: string }[]> }
 export interface NumbersTry {

@@ -36,6 +36,12 @@ _KINDS = (
 _ONE = r"(\d{4}(?:-\d{2}(?:-\d{2})?)?|\d+)"
 _RANGE = re.compile(rf"\b(?:{_ONE}\s*(?:to|until|through|-|\u2013)|(?<=between ){_ONE}\s+and)\s*{_ONE}\b", re.IGNORECASE)
 _SINCE = re.compile(rf"\b(?:since|from|after)\s+{_ONE}\b(?!\s*(?:to|until|through|and|-|\u2013)\s*\d)", re.IGNORECASE)
+_UNTIL = re.compile(rf"\b(?:until|till|up\s+to|before)\s+{_ONE}\b", re.IGNORECASE)
+_COUNTS = "one two three four five six seven eight nine ten eleven twelve".split()
+_LATEST = re.compile(
+    rf"\b(?:last|latest|past)\s+(\d+|{'|'.join(_COUNTS)})\s+(years?|months?|days?|seasons?|quarters?|weeks?|rows?|values?)\b",
+    re.IGNORECASE,
+)
 _POINT = r"mark(?:ed|ing|s)?|point(?:ing)?\s+(?:out|at)|highlight(?:ing)?|emphasi[sz]e"
 # what follows a source in the same breath and is no part of its name
 _NEXT = (
@@ -54,14 +60,24 @@ SYSTEM = (
 
 
 def _norm(text: str) -> set[str]:
-    return {w for w in re.findall(r"[^\W\d_]{3,}", text.lower())}
+    return set(re.findall(r"\d+|[^\W\d_]{3,}", text.lower()))
+
+
+def _alike(a: str, want: set[str]) -> bool:
+    return any(min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)) for b in want)
 
 
 def _columns(text: str, table: Table) -> list[str]:
-    """The columns of numbers the request names, the best match first."""
-    want = _norm(text)
-    rows = [(len(_norm(c) & want), -k, c) for k, c in enumerate(table.columns) if table.kind(c) == "number"]
-    return [c for n, _, c in sorted(rows, reverse=True) if n]
+    """The columns of numbers the request names, the best match first. "rainfall" names a column called rain, and a number
+    tells GDP 2019 from GDP 2020."""
+    want, rows = _norm(text), []
+    for k, c in enumerate(table.columns):
+        mine = _norm(c)
+        words = {w for w in mine if not w.isdigit()}
+        same = len(words & want) + 0.5 * sum(_alike(w, want) for w in words - want)
+        if table.kind(c) == "number" and (same or (mine and not words and mine <= want)):
+            rows.append((same + len((mine - words) & want), -k, c))
+    return [c for _, _, c in sorted(rows, reverse=True)]
 
 
 def source_of(text: str, raw: str = "") -> str:
@@ -94,8 +110,13 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
     kinds = {c: table.kind(c) for c in table.columns}
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
     x, first = D._columns({"kind": "bars"}, table)  # noqa: SLF001
-    named = [c for c in _columns(asked, table) if c not in (x, lat, lon)]
-    kind = next((k for k, pattern in _KINDS if re.search(pattern, asked, re.IGNORECASE)), "")
+    quoted = re.search(r"[\"\u201c]([^\"\u201d]{2,60})[\"\u201d]", asked)
+    bare = asked.replace(quoted[0], " ") if quoted else asked  # what stands in the title is no wish
+    named = [c for c in _columns(bare, table) if c not in (x, lat, lon)]
+    kinds_said = [k for k, pattern in _KINDS if re.search(pattern, bare, re.IGNORECASE)]
+    kind = next(iter(kinds_said), "")
+    if kind == "averages" and len(kinds_said) > 1 and len(_RANGE.findall(bare)) < 2:
+        kind = kinds_said[1]  # "the average change of each year as bars"
     far = next((c for c in table.columns if kinds[c] == "number" and re.search(r"\bkm\b|reach|radius", c, re.IGNORECASE)), "")
     if kind in D.PLACES and not (lat and lon) or (not kind and lat and lon):
         kind = ("globe" if far else "map") if lat and lon else ""
@@ -113,14 +134,17 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
             doc["y"] = size
     else:
         y = named or [c for c in first if c not in (lat, lon)]
+        others = [c for c, k in kinds.items() if k == "number" and c not in (x, lat, lon)]
+        if not named and len(others) > 1:
+            raise ValueError(f"{table.name} has several columns of numbers. Say which one to show: {', '.join(others[:8])}")
         if not y:
             raise ValueError(f"{table.name} has no column of numbers")
         doc["y"] = y[: D.LINES] if kind == "lines" else y[:1]
     doc["x"] = x
     if ask := next((q for c in dict.fromkeys((x, *(doc.get("y") or []))) if (q := D.question(table, c))), ""):
         raise ValueError(f'{ask}. In words: "with a decimal comma" or "with a decimal point"')
-    pointed, rest = _parted(asked)
-    spans = [(a or b, c) for a, b, c in _RANGE.findall(rest) if _there(table, x, a or b) and _there(table, x, c)]
+    pointed, rest = _parted(bare)
+    spans = [_stretch(table, x, a or b, c) for a, b, c in _RANGE.findall(rest)]
     if kind == "averages":
         if len(spans) < 2:
             raise ValueError(
@@ -131,15 +155,15 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
         if spans:
             doc |= {"from": spans[0][0], "to": spans[0][1]}
             rest = _RANGE.sub(" ", rest, count=1)
-        elif (m := _SINCE.search(rest)) and _there(table, x, m[1]):
-            doc["from"] = m[1]
-            rest = _SINCE.sub(" ", rest, count=1)
-        marks = [v for v in re.findall(rf"\b{_ONE}\b", pointed or rest) if _there(table, x, v)]
+        else:
+            rest = _open_end(rest, table, x, doc)
+        marks = [(v, "") for v in re.findall(rf"\b{_ONE}\b", pointed or rest) if _there(table, x, v)]
         marks += _extremes(pointed or rest, table, doc)
+        if pointed:
+            marks += _named(pointed, table, doc, bool(marks))
         if marks := list(dict.fromkeys(marks))[: 1 if kind == "globe" else D.MARKS]:
-            doc["marks"] = [_on(words, v) for v in marks]
+            doc["marks"] = [{**_on(words, v), **({"name": name[:80]} if name else {})} for v, name in marks]
             doc["marks"].sort(key=lambda m: m.get("t", 0.0))
-    quoted = re.search(r"[\"\u201c]([^\"\u201d]{2,60})[\"\u201d]", asked)
     what = " and ".join(doc.get("y") or [re.sub(r"\.\w+$", "", table.name).replace("-", " ").replace("_", " ")])
     doc["title"] = quoted[1].strip() if quoted else (what[:1].upper() + what[1:])[: D.TITLE]
     if not source:
@@ -154,12 +178,81 @@ def _parted(text: str) -> tuple[str, str]:
     return " ; ".join(pointed), rest
 
 
+def _stretch(table: Table, x: str, a: str, b: str) -> tuple[str, str]:
+    """The first and the last row from ``a`` to ``b``: a table that begins later begins there, and nothing outside is shown."""
+    if _there(table, x, a) and _there(table, x, b):
+        return a, b
+    col = table.column(x)
+    if col.kind != "number":
+        raise ValueError(f"there is no row {a if not _there(table, x, a) else b!r} in the column {x!r}")
+    inside = sorted((v, r) for r, v in enumerate(col.values) if v is not None and float(a) <= v <= float(b))
+    if not inside:
+        raise ValueError(f"there are no rows from {a} to {b} in the column {x!r}")
+    return table.text(inside[0][1], x), table.text(inside[-1][1], x)
+
+
+def _open_end(rest: str, table: Table, x: str, doc: dict) -> str:
+    """Reads "since 1950", "until 1990" and "the last 10 years"; what is left of the request without them."""
+    col = table.column(x)
+    rows = sorted((p, r) for r, p in enumerate(col.places) if p is not None)
+    for pattern, key in ((_SINCE, "from"), (_UNTIL, "to")):
+        if m := pattern.search(rest):
+            if _there(table, x, m[1]):
+                doc[key] = m[1]
+            elif col.kind == "number":
+                first, last = (m[1], f"{rows[-1][0]:.0f}") if key == "from" else (f"{rows[0][0]:.0f}", m[1])
+                doc[key] = _stretch(table, x, first, last)[key == "to"]
+            else:
+                raise ValueError(f"there is no row {m[1]!r} in the column {x!r}")
+            rest = pattern.sub(" ", rest, count=1)
+    if m := _LATEST.search(rest):
+        n = int(m[1]) if m[1].isdigit() else _COUNTS.index(m[1].lower()) + 1
+        years = m[2].lower().startswith("year")
+        if years and col.kind == "date":  # rows are days or months, and years were asked for
+            raise ValueError(
+                f"say from which row on, as the column {x!r} writes it, for example: since {table.text(rows[0][1], x)}"
+            )
+        late = [r for p, r in rows if p > rows[-1][0] - n] if years and col.kind == "number" else [r for _, r in rows[-n:]]
+        doc["from"] = table.text(late[0], x)
+        rest = _LATEST.sub(" ", rest, count=1)
+    return rest
+
+
+def _named(pointed: str, table: Table, doc: dict, some: bool) -> list[tuple[str, str]]:
+    """The rows that are pointed out by their names ("mark Germany"); one that is not there is said."""
+    x, by = doc["x"], doc.get("name", "")
+    out: list[tuple[str, str]] = []
+    left = pointed
+    names = [(n, r, "") for r, n in enumerate(table.column(x).names)] if table.kind(x) != "number" else []
+    names += [(table.text(r, by), r, table.text(r, by)) for r in range(len(table.rows))] if by else []
+    for name, r, called in names:
+        if len(name) > 1 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", pointed, re.IGNORECASE):
+            out.append((table.text(r, x), called))
+            left = re.sub(re.escape(name), " ", left, flags=re.IGNORECASE)
+    if by and not out:  # a part of a name: "Chile" of "1960 Great Chilean Earthquake"
+        for w in re.findall(r"(?<!\w)[A-Z][^\W\d_]{3,}", pointed):
+            rows = [r for r in range(len(table.rows)) if w.lower()[:5] in table.text(r, by).lower()]
+            said = re.findall(r"\d{4}", pointed)
+            rows = [r for r in rows if any(D.same(table, r, x, v) for v in said)] or rows
+            if len(rows) == 1:
+                out.append((table.text(rows[0], x), table.text(rows[0], by)))
+                left = left.replace(w, " ")
+    gone = [v for v in re.findall(rf"\b{_ONE}\b", left) if len(v) >= 4 and not _there(table, x, v)]
+    gone += re.findall(r"(?<![\w-])[A-Z][^\W\d_]{2,}", left)
+    if gone or not (out or some):
+        what = gone[0] if gone else " ".join(pointed.split())[:60]
+        raise ValueError(
+            f'"{what}" is no row that can be marked. Name it as the column {x!r} does, for example {table.text(0, x)}'
+        )
+    return out
+
+
 def _there(table: Table, x: str, value: str) -> bool:
     return any(D.same(table, r, x, value) for r in range(len(table.rows)))
 
 
-def _extremes(text: str, table: Table, doc: dict) -> list[str]:
-    """The rows "the highest" and "the lowest" and "the last" name."""
+def _extremes(text: str, table: Table, doc: dict) -> list[tuple[str, str]]:
+    """The rows "the highest", "the second lowest" and "the last" name: their x, and on a map what they are called."""
     if not (y := doc.get("y") or []) or doc["kind"] == "record":
         return []
     try:  # of the rows that are shown, in their order
@@ -167,16 +260,21 @@ def _extremes(text: str, table: Table, doc: dict) -> list[str]:
     except ValueError:
         return []
     rows = [(v, r) for r in s.rows if (v := table.number(r, y[0])) is not None]
-    out = []
-    for words, pick in (
-        (r"highest|warmest|hottest|largest|strongest|most|maximum|peak", max),
-        (r"lowest|coldest|smallest|least|minimum", min),
+    ranks, picked = {"second": 1, "2nd": 1, "third": 2, "3rd": 2}, []
+    for words, down in (
+        (r"highest|warmest|hottest|largest|biggest|strongest|most|maximum|peak", True),
+        (r"lowest|coldest|smallest|weakest|least|minimum", False),
     ):
-        if re.search(rf"\b(?:{words})\b", text, re.IGNORECASE):
-            out.append(table.text(pick(rows, key=lambda q: q[0])[1], doc["x"]))
+        if m := re.search(rf"\b(?:(second|2nd|third|3rd|\w+th)[ -]+)?(?:{words})\b", text, re.IGNORECASE):
+            rank = (m[1] or "").lower()
+            if rank and rank not in ranks:
+                raise ValueError(f"{m[0]!r} cannot be marked in words. Name the row")
+            order = sorted(rows, key=lambda q: -q[0] if down else q[0])
+            if (n := ranks.get(rank, 0)) < len(order):
+                picked.append(order[n][1])
     if re.search(r"\b(?:last|latest|today|now)\b", text, re.IGNORECASE):
-        out.append(table.text(rows[-1][1], doc["x"]))
-    return out
+        picked.append(rows[-1][1])
+    return [(table.text(r, doc["x"]), table.text(r, doc["name"]) if doc.get("name") else "") for r in picked]
 
 
 def _at(words: Sequence[Y.Word], word: str) -> int:

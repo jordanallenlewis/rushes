@@ -92,9 +92,9 @@ SCHEMA: dict[str, Any] = {
             },
             "data": {
                 "type": "object",
-                "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, decimal, start, marks}. "
+                "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, decimal, letters, start, marks}. "
                 f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. y: the column (lines: up to four). map, globe: also lat, lon, name, stay, trail; globe: reach. marks: "
-                "[{x, label, word}], a row by its x and the word it is pointed out on. start: {word}, when the numbers begin. groups (averages): two of {from, to, label, word}. decimal: '.' or ',', only when a table's column says `asks` (1,234 can be two numbers): ask the person, never guess. Values come from the file, never from you. "
+                "[{x, label, word}], a row by its x and the word it is pointed out on. start: {word}, when the numbers begin. groups (averages): two of {from, to, label, word}. decimal: '.' or ',', only when a table's column says `asks` (1,234 can be two numbers); letters: one of the table's `letters`, when a name can be read in two ways: ask the person, never guess. Values come from the file, never from you. "
                 "Full description: docs/stages/data-pictures.md.",
             },
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
@@ -343,6 +343,28 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     }  # fmt: skip
 
 
+def _tables_in_words(tables: list[dict]) -> list[str]:
+    """What was read in each table, to look at before anything is drawn from it."""
+    out: list[str] = []
+    for t in tables:
+        if t.get("problem"):
+            out.append(f"  #  {t['problem']}")
+            continue
+        out.append(f"  #  {t['file']}, {t['rows']} rows")
+        for c in t["columns"]:
+            unit = f" {c['unit']}" if c.get("unit") else ""
+            out.append(f"       {c['name']}: " + (f"{c['least']:.12g} to {c['most']:.12g}{unit}" if "least" in c else c["kind"]))
+            if a := c.get("asks"):
+                out.append(
+                    f'       ? line {a["line"]} says "{a["text"]}": is {a["cell"]} {a["point"]} (decimal ".") or {a["comma"]} (decimal ",")'
+                )
+            if c.get("problem"):
+                out.append(f"       ! {c['problem']}")
+        if t.get("letters"):
+            out.append("       ? a name can read " + " or ".join(f'{w} (letters "{k}")' for k, w in t["letters"].items()))
+    return [""] + out if out else []
+
+
 def text_of(d: dict) -> str:
     """``view`` for a terminal."""
     from .board import clock_text  # noqa: PLC0415
@@ -356,6 +378,7 @@ def text_of(d: dict) -> str:
         ]
         lines += [f"       {r['data']['kind']} from {r['data']['file']}: {r['data']['title']}" for r in p.get("numbers", [])]
     lines += [f"  -  {p['id']}  left out: {strategy.clip(p['text'] or p['title'], 60)}" for p in d["left_out"]]
+    lines += _tables_in_words(d.get("tables") or [])
     lines += [""] + [f"? {q['id']}: {q['ask']}" for q in d["questions"]] + [f"! {n}" for n in d["notices"]]
     return "\n".join([*lines, f"version {d['approval']['seen']}"])
 
@@ -466,8 +489,8 @@ def plan_numbers(t: Table, c: dict, row: dict) -> dict:
         tries.append((data, {"by": origin.who(), "why": ""}))
     else:
         cfg = None if origin.who() == origin.AGENT else {**t.prof.section("llm"), "job": "ideas"}  # an agent is the model
-        mark = {",": " ; with a decimal comma", ".": " ; with a decimal point"}.get(c.get("decimal", ""), "")
-        tries = numbers.asked(t.take, c["text"] + mark, c.get("file"), words, cfg)
+        told = {k: c[k] for k in ("decimal", "letters") if c.get(k)}
+        tries = numbers.asked(t.take, c["text"], c.get("file"), words, cfg, told)
     for n, (data, who) in enumerate(tries):
         try:
             entry, value = numbers.compose(t.take, file, words, data)

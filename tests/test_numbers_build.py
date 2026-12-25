@@ -104,11 +104,11 @@ def test_a_part_of_the_world_is_shown_large(tmp_path):
     assert near > 2 * far
 
 
-def small(tmp_path, raw, name="bars", size=(1920, 1080), floor=0.8, **change):
+def small(tmp_path, raw, kind="bars", /, size=(1920, 1080), floor=0.8, **change):
     (tmp_path / "data").mkdir(exist_ok=True)
     (tmp_path / "data" / "small.csv").write_text(raw, encoding="utf-8")
     change = {"file": "small.csv", "title": "A small table", "note": None, "unit": None, "marks": None} | change
-    return made(tmp_path, name, size, floor, **change).score
+    return made(tmp_path, kind, size, floor, **change).score
 
 
 def texts(score):
@@ -187,8 +187,10 @@ def test_letters_of_europe_are_there(tmp_path, title):
 
 def test_ten_thousand_rows_are_shown_in_part(tmp_path):
     raw = "n,v\n" + "".join(f"{n},{n % 97 + 0.5}\n" for n in range(10_000))
-    with pytest.raises(M.Refused, match="too many for bars"):
+    with pytest.raises(AssertionError, match="10,000 rows are too many"):  # left out before anything is drawn
         small(tmp_path, raw)
+    with pytest.raises(M.Refused, match="too many for bars"):
+        small(tmp_path, raw, to=1500)
     assert len([d for d in small(tmp_path, raw, **{"from": 100, "to": 300})["_drawn"] if d["how"] == "bar"]) == 201
 
 
@@ -229,3 +231,52 @@ def test_a_figure_on_a_map_says_what_it_is(tmp_path):
     assert {"9.5", "magnitude, Chile, 1960", "1905 to 2021"} <= set(texts(made(tmp_path, "map").score))
     said = " ".join(texts(made(tmp_path, "globe").score))
     assert "907 km" in said and "reach from its" in said and "22 October to 30 October 2012" in said
+
+
+def test_the_example_places_on_a_globe(tmp_path):
+    """The first place is in sight on the first frame, wherever the last one is."""
+    data = {"file": "earthquakes.csv", "reach": None, "to": None, "trail": None, "stay": None, "marks": None, "title": "Quakes"}
+    assert made(tmp_path, "globe", **data).score["frames"] > 100
+    far = "year,lat,lon\n" + "".join(f"{2000 + k},{(-1) ** k * 10},{(k * 77 + 100) % 360 - 180}\n" for k in range(9))
+    small(tmp_path, far, "globe", reach=None, to=None, trail=None, stay=None)
+
+
+def test_no_size_at_all_is_said_in_words(tmp_path):
+    with pytest.raises(M.Refused, match="every value of 'v' is zero"):
+        small(tmp_path, "year,lat,lon,v\n2001,1,1,0\n2002,2,2,0\n", "map", y=["v"], name=None)
+
+
+def test_many_days_that_lie_close_are_a_record(tmp_path):
+    import datetime as dt
+
+    day = dt.date(2018, 1, 1)
+    raw = "day,v\n" + "".join(f"{day + dt.timedelta(k)},{(k * k) % 977 / 10}\n" for k in range(1500))
+    assert len(small(tmp_path, raw, "record")["_drawn"]) > 1500
+    small(tmp_path, "year,v\n1,5\n1000,6\n1001,7\n2020,8\n", "record")
+
+
+def test_too_many_places_are_said(tmp_path):
+    raw = "year,lat,lon\n" + "".join(f"{1900 + k // 50},{k % 80},{k % 170}\n" for k in range(5000))
+    with pytest.raises(AssertionError, match="5,000 rows are too many"):
+        small(tmp_path, raw, "map", y=None, name=None, stay=None, trail=None)
+
+
+def test_hours_of_a_day_are_told_apart(tmp_path):
+    raw = "time,v\n" + "".join(f"2020-01-01 {h:02d}:00,{h + 1}\n" for h in range(6))
+    assert "1 January 2020, 05:00" in " ".join(texts(small(tmp_path, raw)))
+
+
+def test_an_average_is_never_written_as_a_zero_it_is_not(tmp_path):
+    groups = [{"from": 1, "to": 2, "word": "1900"}, {"from": 3, "to": 4, "word": "thirty"}]
+    with pytest.raises(M.Refused, match="would read as 0"):
+        small(tmp_path, "year,v\n1,0.1\n2,-0.02\n3,1\n4,2\n", "averages", groups=groups, decimals=1)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_every_kind_is_painted_in_4k(tmp_path, name):
+    score = made(tmp_path, name, (3840, 2160)).score
+    frame = draw.Painter(score, 3840, 2160).frame(score["frames"] - 1)
+    assert (
+        frame.shape == (2160, 3840, 3)
+        and (np.abs(frame.astype(int) - draw.rgb(score["palette"]["paper"])).max(2) > 24).mean() > 0.01
+    )

@@ -12,7 +12,6 @@ Invariants:
 
 from __future__ import annotations
 
-import binascii
 import json
 import os
 import re
@@ -343,9 +342,9 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
     from ..scenes.numbers import T  # noqa: PLC0415
     from ..storyboard import steer  # noqa: PLC0415
 
-    known = {"profile", "part", "file", "text", "data", "word", "until", "table", "entry", "decimal"}
+    known = {"profile", "part", "file", "text", "data", "word", "until", "table", "entry", "decimal", "letters"}
     if set(body) - known or not all(
-        isinstance(body.get(k, ""), str) for k in ("part", "file", "text", "word", "until", "entry", "decimal")
+        isinstance(body.get(k, ""), str) for k in ("part", "file", "text", "word", "until", "entry", "decimal", "letters")
     ):
         raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
     try:
@@ -366,10 +365,10 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
                 kept = T.keep(take, new.get("name", ""), base64.b64decode(new["base64"], validate=True))
             else:
                 kept = T.keep(take, new["name"], new["text"].encode("utf-8")) if new.get("name") else T.pasted(take, new["text"])
-        except binascii.Error:
-            raise RushesError("usage", "This is not a table.", fix="Reload the page and try again.") from None
         except T.BadTable as e:
             raise RushesError("usage", f"{e}.", fix="Choose another file, or correct this one.") from None
+        except ValueError:  # no base64
+            raise RushesError("usage", "This is not a table.", fix="Reload the page and try again.") from None
         out["file"] = kept.name
     if "part" in body and ("text" in body or "data" in body):
         p = _profile(prof, dirs)
@@ -378,7 +377,7 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
         if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
             raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
         t = steer.Table(take, run, p)
-        c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until", "entry", "decimal")}
+        c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until", "entry", "decimal", "letters")}
         with origin.acting(origin.at_page()):
             out |= steer.plan_numbers(t, c, t.part(body["part"]))
     return out | {"tables": numbers.tables(take)}

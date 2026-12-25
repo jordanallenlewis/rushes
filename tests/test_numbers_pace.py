@@ -62,6 +62,11 @@ def test_an_axis_alone_is_found(tmp_path):
         if n["id"] in stands:
             n["on"][0] = max(5, n["on"][0])
     assert not check._values_there(play.ready(score), 0) and check._values_there(score, score["frames"] - 1)
+    from rushes.scenes.numbers import D, T
+    from tests.number_scenes import TABLES, case
+
+    rows = D.resolve(case("bars")[1], T.parse("temperature.csv", (TABLES / "temperature.csv").read_bytes()))
+    assert "the first values cannot be seen" in " ".join(check.problems(score, rows, rows))
 
 
 @pytest.mark.parametrize("name", ["lines", "record", "bars", "map", "globe"])
@@ -75,7 +80,7 @@ def test_the_drawing_takes_as_long_as_the_words(tmp_path, name, seconds):
     words = speech(seconds)
     score = told(tmp_path, name, words)
     done, said = check.last_change(score) / 30, words[-1].t0 - words[0].t0
-    assert done > 0.7 * min(said, score["frames"] / 30 - 2.4)  # not in the first seconds, and then nothing
+    assert done > 0.85 * min(said, score["frames"] / 30 - 2.4)  # not in the first seconds, and then nothing
     assert score["frames"] / 30 - done >= 1.2  # and the last value stands
 
 
@@ -145,7 +150,7 @@ def test_somebody_who_speaks_fast(tmp_path):
     (s,), _ = M.plans(fast, [w.t0 for w in fast], [row(fast, data)], [], False, 3, 20, tmp_path)
     assert s.doc["on"] == [k]
     # heard again, everything a little earlier: still its own word, by what it is
-    moved = [w.t0 - 0.1 for w in fast]
+    moved = [w.t0 - 0.12 for w in fast]  # by then the word after it stands nearer
     (s,), _ = M.plans(fast, moved, [row(fast, data)], [], False, 3, 20, tmp_path)
     assert fast[s.i0 + s.doc["on"][0]].text == fast[k].text
     # and the picture begins on its own first word, not on the one before it

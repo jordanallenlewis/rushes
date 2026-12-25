@@ -50,6 +50,7 @@ It stands in a row of `scenes` in `edits.json`:
 | `title`, `note`, `source` | the one idea, what is measured, and where it comes from (`source` is required) |
 | `unit`, `decimals` | written after a value (without it, the unit the cells of the file have); fewer decimals than the file has. An average has one more |
 | `decimal` | `.` or `,`: the mark before the decimals in the file, only when nothing in the file settles it |
+| `letters` | the kind of letters an old file is written in, only when one of its names can be read in several ways |
 | `marks` | what is pointed out: a row by its `x`, a label, and when |
 | `start` | the moment the rest of the numbers begins to come in; without it, at once. The first ones are there from the start |
 | `groups` | `averages`: two stretches `from` .. `to`, each with a label and when |
@@ -61,7 +62,7 @@ moment is the next word that is still there. The row's `t` and `until` are the f
 `file` (of the row) names the recording those times belong to; without it they are the take's.
 
 **What may be written.** A value is never written into the document. It says which row; the figure is read from the file.
-A number inside the title, the note or a label must be in the file or be said in the words the picture covers. The checksum has to match: a file that was changed is a
+A number inside the title, the note or a label must be in the columns that are shown or be said in the words the picture covers. The checksum has to match: a file that was changed is a
 picture somebody has to look at again.
 
 **What was read.** `1,234` is a thousand in one country and a little more than one in another. A column is read by what its

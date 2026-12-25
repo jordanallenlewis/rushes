@@ -337,8 +337,10 @@ def record(p: Page) -> None:
     plane = Plane(p, box, s.y)
     at, p.spans = p.when.arrive(len(values), [m["k"] for m in s.marks])
     f0 = p.spans[0][0] if p.spans else 0.0
-    tops = [k for k, v in enumerate(values) if k == 0 or v > max(values[:k])]
-    if rest := [k for k in range(len(values)) if k not in tops]:
+    highest = list(itertools.accumulate(values, max))
+    tops = [k for k, v in enumerate(values) if k == 0 or v > highest[k - 1]]
+    rest = sorted(set(range(len(values))) - set(tops))
+    if rest:
         plane.dots(rest, at[rest], 9.0, "rest")
     # the stairs: level until a row goes higher, then up
     points, shares, high = [(plane.x[0], plane.y(values[0]))], [0.0], values[0]
@@ -423,6 +425,7 @@ def averages(p: Page) -> None:
         line = p.hair([left, y, right, y], f, SETTLE_S, "ink", 7.0)
         p.stands_for(line, "level", g["rows"][0], rows=[s.rows[k] for k in g["rows"]])
         name = f"average {g['names'][0]} to {g['names'][1]}"
+        p.shown(g["mean"], fmt)
         made = p.callout(
             digits({"format": fmt}, g["mean"]), f"{g['label']}, {name}" if g.get("label") else name, ((left + right) / 2, y),
             (x0, y0, x1, p.foot - NOTE), [*b.boxes(), (left, y - 8, right, y + 8)], f + p.when.fr(0.1),

@@ -7,7 +7,7 @@ import codecs
 
 import pytest
 
-from rushes.scenes.numbers import T
+from rushes.scenes.numbers import D, T
 
 NB, NN, TH = "\u00a0", "\u202f", "\u2009"
 MINUS, DASH = "\u2212", "\u2013"
@@ -75,6 +75,10 @@ READ = {
     "gaps": ("year,v\n2001,\n2002,n/a\n2003,-\n2004,..\n2005,0\n2006,3\n", "v", [None, None, None, None, 0, 3]),
     "gaps of a spreadsheet": ("Jahr;v\n2001;#NV\n2002;#N/A\n2003;1,5\n2004;0\n", "v", [None, None, 1.5, 0]),
     "gaps of a statistics office": ("year;v\n2001;:\n2002;…\n2003;–\n2004;1,5\n", "v", [None, None, None, 1.5]),
+    "west and south": ("place,lat,lon\nA,13.1N,78.6W\nB,38.2 S,12.5° E\n", "lon", [-78.6, 12.5]),
+    "south alone": ("place,lat,lon\nA,13.1S,1\nB,38.2S,2\n", "lat", [-13.1, -38.2]),
+    "watts are no west": ("year,power\n2001,13.5 W\n2002,38.2 W\n", "power", [13.5, 38.2]),
+    "years before Christ": ("when,v\n500 BC,1.5\n400 BC,2.5\n", "v", [1.5, 2.5]),
     "rows that end early": ("year,a,b\n2001,1,5\n2002,2\n2003,3,7\n", "b", [5, None, 7]),
     # negative
     "minus": ("year,v\n2001,-1.5\n2002,+2.5\n", "v", [-1.5, 2.5]),
@@ -128,6 +132,8 @@ ASKED = {
     "german thousands or decimals": ("Jahr;v\n2001;1.234\n2002;2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
     "a point and commas": ("year,v\n2001,1.234\n2002,12.345\n", "v", 2, "1.234", [1.234, 12.345], [1234, 12345]),
     "a point elsewhere in a semicolon file": ("Jahr;Note;v\n2001;1.5;1.234\n2002;2.5;2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
+    "places in a comma file prove nothing": ("name,lat,lon,v\nA,52.52,13.4,1.234\nB,48.1,11.5,2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
+    "months prove nothing": ("month\tv\n01.2020\t1.234\n02.2020\t2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
     "places prove nothing": ("name;lat;lon;v\nA;52.52;13.4;1.234\nB;48.1;11.5;2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
     "with a unit": ("Jahr;v\n2001;1.234 km\n2002;2.345 km\n", "v", 2, "1.234 km", [1.234, 2.345], [1234, 2345]),
     "negative": ('year,v\n2001,"-1,234"\n2002,5\n', "v", 2, "-1,234", [-1234, 5], [-1.234, 5]),
@@ -155,6 +161,8 @@ def test_an_answer_never_changes_what_was_clear():
 
 REFUSED = {
     "a number split by its own comma": ("year,v\n2021,1,234\n2022,5\n", "Line 2 .*3 cells.*in quotes"),
+    "split, with an empty cell at the end": ("year,people,note\n2020,950,\n2021,1,234,\n2022,1,310,\n", "Line 3 .*4 cells"),
+    "a first row of numbers without names": ("2001,1500,ok\n2002,1600,ok\n", "has to name the columns"),
     "all of them split": ("Land,Wert\nBerlin,1,5\nBonn,2,5\n", "Line 2 .*3 cells"),
     "a quote mark without an end": ('year,v\n2001,"1.5\n2002,2.5\n', "quote mark"),
     "a quote mark that takes in lines": ('year,v\n"2001,1.5\n2002",2.5\n2003,4\n', "Line 2 .*quote mark"),
@@ -176,7 +184,7 @@ def test_what_cannot_be_a_table_is_refused_with_its_line(name):
     [
         ("(12.5)", "-12.5"), ("12.5-", "-12.5"), ("12.5*", "no number"), ("about 12", "no number"), ("1.2.3", "no number"),
         ("12,5", "decimal mark"), ("12.5 km", "one unit"), ("12%", "one unit"), ("#DIV/0!", "no number"), ("inf", "no number"),
-        ("-999", "nothing was measured"), ("-99.99", "nothing was measured"), ("1e300", "too large"), ("12345678901234567", "too large"),
+        ("-999", "nothing was measured"), ("9999", "nothing was measured"), ("999.9", "nothing was measured"), ("-99.99", "nothing was measured"), ("1e300", "too large"), ("12345678901234567", "too large"),
         ("1e-320", "too small"), ("0x12", "no number"),
     ],
 )  # fmt: skip
@@ -206,8 +214,16 @@ TIMES = {
     "british days": (["31/12/2020", "02/01/2021"], "date", [0, 2], ["31 December 2020", "2 January 2021"]),
     "american days": (["12/31/2020", "01/02/2021"], "date", [0, 2], ["31 December 2020", "2 January 2021"]),
     "days nobody can tell": (["03/04/2021", "05/06/2021"], "text", [0, 1], ["03/04/2021", "05/06/2021"]),
+    "months with a point": (["01.2019", "02.2019", "01.2020"], "date", [0, 31, 365], ["January 2019", "February 2019", "January 2020"]),
+    "months by name, newest first": (["Mar 2021", "Feb 2021", "Nov 2020"], "date", [0, -28, -120], ["March 2021", "February 2021", "November 2020"]),
+    "days by name": (["3 March 2021", "14 Sept 2021"], "date", [0, 195], ["3 March 2021", "14 September 2021"]),
+    "american days by name": (["Mar 3, 2021", "Mar 14, 2021"], "date", [0, 11], ["3 March 2021", "14 March 2021"]),
+    "days with one figure": (["2021-3-1", "2021-3-12"], "date", [0, 11], ["1 March 2021", "12 March 2021"]),
+    "months in one number": (["202011", "202012", "202101"], "date", [0, 30, 61], ["November 2020", "December 2020", "January 2021"]),
+    "six figures that are no months": (["201512", "350111"], "number", [0, 148599], ["201512", "350111"]),
+    "before Christ": (["500 BC", "400 BC"], "number", [0, 100], ["500 BC", "400 BC"]),
     "years": (["2001", "2003"], "number", [0, 2], ["2001", "2003"]),
-    "quarters": (["2020 Q1", "2020 Q2"], "text", [0, 1], ["2020 Q1", "2020 Q2"]),
+    "quarters": (["2020 Q1", "2020 Q2", "2020 Q4"], "date", [0, 1, 3], ["2020 Q1", "2020 Q2", "2020 Q4"]),
 }  # fmt: skip
 
 
@@ -229,6 +245,42 @@ def test_when_a_row_is(name):
 def test_as_many_decimals_as_are_written(cells, many, unit):
     t = parse("x\tv\n" + "".join(f"a{n}\t{c}\n" for n, c in enumerate(cells)))
     assert (t.decimals("v"), t.column("v").unit) == (many, unit)
+
+
+# the bytes, how the name can read, and with each answer
+@pytest.mark.parametrize(
+    "name, page, others",
+    [
+        ("Wałbrzych", "cp1250", {"cp1257"}), ("Gdańsk", "cp1250", {"cp1257"}), ("Plzeň", "cp1250", {"cp1252"}), ("Győr", "cp1250", set()),
+        ("Genève", "cp1252", {"cp1250"}), ("Köln", "mac_roman", {"cp1250"}), ("Rīga", "cp1257", {"cp1252"}), ("Málaga", "cp1252", set()),
+    ],
+)  # fmt: skip
+def test_a_name_in_old_letters_is_sure_or_asked(name, page, others):
+    """Never a wrong name in silence: when more than one reading fits, the right one is among the ones that are offered."""
+    t = parse(f"Ort;v\r\n{name};1,5\r\nBonn;2,5\r\n".encode(page))
+    ways = t.spelled(["Ort"])
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody"}
+    if ways:
+        assert name in ways.values()
+        assert "read in several ways" in D.problems(doc, t)[0]
+        right = next(k for k, v in ways.items() if v == name)
+        assert D.resolve({**doc, "letters": right}, t).names[0] == name
+    else:
+        assert t.text(0, "Ort") == name
+    assert t.number(0, "v") == 1.5  # the numbers do not wait for it
+
+
+@pytest.mark.parametrize(
+    "page, text",
+    [("shift_jis", "都市;v\n東京;1\n大阪;2\n"), ("gbk", "城市;v\n北京;1\n上海;2\n"), ("euc-kr", "도시;v\n서울;1\n부산;2\n")],
+)
+def test_letters_of_asia_in_an_old_file_are_never_shown_wrong(page, text):
+    try:
+        t = parse(text.encode(page))
+    except T.BadTable as e:
+        assert "UTF-8" in str(e)
+    else:
+        assert t.spelled(list(t.columns))
 
 
 def test_ten_thousand_rows_are_read():

@@ -15,6 +15,7 @@
   let file = $state(untrack(() => now?.data.file ?? b.answer?.numbers?.tables.find((t) => !t.problem)?.file ?? ''));
   let text = $state('');
   let decimal = $state(untrack(() => now?.data.decimal ?? ''));
+  let letters = $state(untrack(() => now?.data.letters ?? ''));
   let pasting = $state(false);
   let pasted = $state('');
   let got = $state.raw<NumbersTry | null>(null);
@@ -29,7 +30,9 @@
   const columns = $derived(table?.columns ?? []);
   const numbers = $derived(columns.filter((c) => c.kind === 'number' && c.name !== doc?.x));
   const asks = $derived(columns.find((c) => c.asks)?.asks ?? null);
-  const open = $derived(!!asks && !decimal); // nothing is drawn before the question is answered
+  const spelled = $derived(Object.entries(table?.letters ?? {})); // an old file: how one of its names can read
+  const open = $derived((!!asks && !decimal) || (spelled.length > 0 && !letters)); // nothing is drawn before that is answered
+  const told = $derived({ ...(decimal ? { decimal } : {}), ...(letters ? { letters } : {}) });
   // a picture that is changed keeps the words it stands on
   const same = $derived(now ? { entry: now.entry } : {});
   const score = $derived(got?.scene?.score ?? null);
@@ -56,7 +59,7 @@
     file = answer.file;
     doc = null;
     got = null;
-    decimal = '';
+    decimal = letters = '';
     pasting = false;
     pasted = '';
   }
@@ -68,12 +71,12 @@
     picker.value = '';
   }
   async function ask(): Promise<void> {
-    const answer = await send({ part: id, file, text, ...same, ...(decimal ? { decimal } : {}) });
+    const answer = await send({ part: id, file, text, ...same, ...told });
     if (answer?.row) { got = answer; doc = JSON.parse(JSON.stringify(answer.row.scene.data)); }
   }
   async function attempt(): Promise<void> {
     if (!doc) return;
-    if (open) { got = null; problem = 'Say first how the numbers in this table are written.'; return; }
+    if (open) { got = null; problem = 'Say first how this table is written.'; return; }
     if (!doc.source.trim()) { got = null; problem = 'Say where the numbers come from. It is shown under the picture.'; return; }
     const answer = await send({ part: id, ...same, data: tidy($state.snapshot(doc) as NumbersDoc) });
     got = answer?.row ? answer : null;
@@ -86,10 +89,11 @@
     got = null;
     timer = setTimeout(() => void attempt(), WAIT);
   }
-  function answer(mark: string): void {
-    decimal = mark;
+  function answer(to: { decimal?: string; letters?: string }): void {
+    if (to.decimal) decimal = to.decimal;
+    if (to.letters) letters = to.letters;
     problem = '';
-    if (doc) change({ decimal: mark });
+    if (doc) change(to);
   }
   function setStart(at: string): void {
     const start: { word?: string; t?: number } = {};
@@ -153,7 +157,7 @@
         <div class="field"><span class="label" id="numbers-table">Table</span>
           <div class="row">
             {#if tables.length}
-              <Select class="grow" aria-labelledby="numbers-table" value={file} onchange={(e) => { file = e.currentTarget.value; doc = null; got = null; problem = ''; decimal = ''; }}>
+              <Select class="grow" aria-labelledby="numbers-table" value={file} onchange={(e) => { file = e.currentTarget.value; doc = null; got = null; problem = ''; decimal = letters = ''; }}>
                 {#each tables as t (t.file)}<option value={t.file} disabled={!!t.problem}>{t.file}</option>{/each}
               </Select>
             {/if}
@@ -170,8 +174,16 @@
         {#if asks}
           <fieldset class="ask"><legend class="label">What is {asks.cell}?</legend>
             <p class="small">Line {asks.line} says “{asks.text}”. It can be read in two ways, and nothing else in the file settles it.</p>
-            <label><input type="radio" name="decimal" checked={decimal === ','} onchange={() => answer(',')} />{asks.comma} (a comma has the decimals)</label>
-            <label><input type="radio" name="decimal" checked={decimal === '.'} onchange={() => answer('.')} />{asks.point} (a point has the decimals)</label>
+            <label><input type="radio" name="decimal" checked={decimal === ','} onchange={() => answer({ decimal: ',' })} />{asks.comma} (a comma has the decimals)</label>
+            <label><input type="radio" name="decimal" checked={decimal === '.'} onchange={() => answer({ decimal: '.' })} />{asks.point} (a point has the decimals)</label>
+          </fieldset>
+        {/if}
+        {#if spelled.length}
+          <fieldset class="ask"><legend class="label">Which name is right?</legend>
+            <p class="small">This file is written in an old kind of letters.</p>
+            {#each spelled as [page, word] (page)}
+              <label><input type="radio" name="letters" checked={letters === page} onchange={() => answer({ letters: page })} />{word}</label>
+            {/each}
           </fieldset>
         {/if}
         {#if table && !table.problem}
@@ -179,7 +191,7 @@
             <textarea rows="2" maxlength="2000" bind:value={text} placeholder="The yearly change as bars, mark 2024, source NASA"></textarea></label>
           <div class="row">
             <button class="btn" class:primary={!doc} disabled={!text.trim() || busy || open} onclick={() => void ask()}>Make the picture</button>
-            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...(decimal ? { decimal } : {}) }; void attempt(); }}>Fill in the fields</button>{/if}
+            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...told }; void attempt(); }}>Fill in the fields</button>{/if}
           </div>
         {/if}
         {#if doc}

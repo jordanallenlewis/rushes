@@ -281,6 +281,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 125,
+                      "pattern": "\\S",
                       "description": "a table in the project's data folder"
                     },
                     "sha256": {
@@ -369,24 +370,28 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 60,
+                      "pattern": "\\S",
                       "description": "the one idea, in a few words"
                     },
                     "note": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 90,
+                      "pattern": "\\S",
                       "description": "what is measured"
                     },
                     "unit": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 12,
+                      "pattern": "\\S",
                       "description": "written after a value, with its space, such as ' °C'"
                     },
                     "source": {
                       "type": "string",
                       "minLength": 3,
                       "maxLength": 80,
+                      "pattern": "\\S",
                       "description": "where the numbers come from; always shown"
                     },
                     "decimals": {
@@ -401,6 +406,11 @@
                         ","
                       ],
                       "description": "the mark before the decimals in the file; only when it can be read in two ways, such as 1,234"
+                    },
+                    "letters": {
+                      "type": "string",
+                      "maxLength": 20,
+                      "description": "in which letters an old file is written; only when its names can be read in several ways"
                     },
                     "start": {
                       "type": "object",
@@ -450,12 +460,14 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 40,
+                            "pattern": "\\S",
                             "description": "words beside the value"
                           },
                           "name": {
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 80,
+                            "pattern": "\\S",
                             "description": "map: which row of that x, by a part of its name"
                           },
                           "word": {
@@ -514,6 +526,7 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 40,
+                            "pattern": "\\S",
                             "description": "words beside the average"
                           },
                           "word": {

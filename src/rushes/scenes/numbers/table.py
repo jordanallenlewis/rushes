@@ -52,6 +52,9 @@ _CELL = re.compile(
 _ISO = re.compile(r"(\d{4})-(\d{2})(?:-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?)?)?")
 _SEASON = re.compile(r"(\d{4})\s?[-/\u2013]\s?(\d{2}|\d{4})")
 _LOCAL = re.compile(r"(\d{1,2})([./])(\d{1,2})\2(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?")
+_MONTH = re.compile(r"(0?[1-9]|1[0-2])[./]((?:1[5-9]|20)\d\d)")
+_NAMED = re.compile(r"(?:(\d{1,2})\.?[ -])?([A-Za-z]{3,9})\.?[ -](?:(\d{1,2}),? )?(\d{4})")
+_QUARTER = re.compile(r"(\d{4})[ -]?Q([1-4])|Q([1-4])[ -]?(\d{4})", re.IGNORECASE)
 _REMARK = re.compile(r"#(?!\s*(?:$|[,;\t|\"])|\d|n/a|nv\b|null!|div/0!|ref!|value!|name\?|num!)", re.IGNORECASE)
 
 
@@ -99,10 +102,16 @@ class Table:
     lines: tuple[int, ...] = ()  # where each row stands in the file
     mark: str = ","  # between the cells
     decimal: str = ""  # what somebody answered: "." or ","
+    texts: dict[str, str] = field(default_factory=dict, compare=False, repr=False)  # what an old file can say: letters -> text
     _kept: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
-    def told(self, decimal: str | None) -> Table:
-        """The table when somebody has said which mark its decimals have. Only what is unclear is read by it."""
+    def told(self, decimal: str | None, letters: str | None = None) -> Table:
+        """The table when somebody has said which mark its decimals have, and in which letters it is written. Only what is
+        unclear is read by it."""
+        if letters and letters in self.texts:
+            if (key := f"letters {letters}") not in self._kept:
+                self._kept[key] = _table(self.name, self.texts[letters], self.sha256)
+            return self._kept[key].told(decimal or self.decimal)
         if not decimal or decimal == self.decimal:
             return self
         if (key := f"told {decimal}") not in self._kept:
@@ -129,6 +138,20 @@ class Table:
         """The most decimals a cell of the column is written with, as far as they can be shown."""
         return self.column(column).decimals
 
+    def spelled(self, columns: Sequence[str]) -> dict[str, str]:
+        """How a word in these columns, or one of their names, reads in each kind of letters; empty when that is sure."""
+        if not self.texts:
+            return {}
+        if (key := f"spelled {sorted(columns)}") not in self._kept:
+            each = {n: self.told(None, n) for n in self.texts}
+            self._kept[key] = {}
+            for k in [self.columns.index(c) for c in columns]:
+                for cells in zip(*([t.columns[k], *(row[k] for row in t.rows)] for t in each.values())):
+                    if len(set(cells)) > 1:
+                        self._kept[key] = dict(zip(each, cells))
+                        return self._kept[key]
+        return self._kept[key]
+
     def line(self, row: int) -> str:
         """A row as it stands in the file, for a message."""
         n = self.lines[row] if self.lines else row + 2
@@ -150,8 +173,9 @@ class Table:
             if col.kind != "text" and col.bad:
                 row["problem"] = next(iter(col.bad.values()))
             out.append(row)
+        told = self.spelled([c for c in self.columns if self.column(c).kind == "text"] or self.columns[:1])
         self._kept["about"] = {
-            "file": self.name, "sha256": self.sha256, "rows": len(self.rows), "columns": out,
+            "file": self.name, "sha256": self.sha256, **({"letters": told} if told else {}), "rows": len(self.rows), "columns": out,
             "first": [list(r) for r in self.rows[:5]],
         }  # fmt: skip
         return self._kept["about"]
@@ -249,6 +273,10 @@ def _column(t: Table, name: str) -> Column:
             names=tuple(called.get(r, c) for r, c in enumerate(cells)), months=months,
         )  # fmt: skip
     got = {r: c for r in full if (c := cell(cells[r]))}
+    units = {_points(c) for c in got.values()}
+    where = name.strip().lower().startswith(("lat", "lon", "lng"))
+    if got and (units <= {"N", "S"} or units <= {"E", "W"}) and (where or len(units) == 2):  # 78.6W lies west of Greenwich
+        got = {r: _side(c) for r, c in got.items()}
     round_it = Counter((c.before, c.unit.strip()) for c in got.values())
     usual, many = round_it.most_common(1)[0] if round_it else (("", ""), 0)
     if many < 0.5 * len(full):
@@ -257,6 +285,15 @@ def _column(t: Table, name: str) -> Column:
             bad={r: f"{t.line(r)} says {cells[r]!r}" for r in full if r not in got or (got[r].before, got[r].unit.strip()) != usual} if got else {},
         )  # fmt: skip
     return _numbers(t, name, cells, full, got, usual)
+
+
+def _points(c: Cell) -> str:
+    return c.unit.strip("\u00b0 \u00a0").upper()
+
+
+def _side(c: Cell) -> Cell:
+    back = -1 if _points(c) in ("S", "W") else 1
+    return replace(c, point=back * abs(c.point), comma=back * abs(c.comma), unit="")
 
 
 def _numbers(t: Table, name: str, cells: list[str], full: list[int], got: dict[int, Cell], usual: tuple[str, str]) -> Column:
@@ -307,18 +344,20 @@ def _numbers(t: Table, name: str, cells: list[str], full: list[int], got: dict[i
     room = min(MOST_DECIMALS, max(6, 2 - math.floor(math.log10(small))))
     most = max((max(0, -int(v.as_tuple().exponent)) for r, v in exact.items() if values[r] is not None), default=0)
     unit = next((c.unit for c in sure.values()), "")
+    way = -1 if usual[1].upper() in ("BC", "BCE") else 1  # 500 BC comes before 300 BC
     return Column(
-        "number", tuple(values), tuple(values), tuple(cells), min(most, room), usual[0], unit.replace("\u00a0", " "), ask, bad
+        "number", tuple(values), tuple(None if v is None else v * way for v in values), tuple(cells), min(most, room), usual[0], unit.replace("\u00a0", " "), ask, bad
     )  # fmt: skip
 
 
 def _missing(t: Table, name: str, cells: list[str], values: list[float | None], bad: dict[int, str]) -> None:
-    """-999 among small numbers is how many offices write "not measured": it is asked, never drawn."""
-    marks = {r for r, c in enumerate(cells) if values[r] is not None and re.fullmatch(r"[-\u2212]99+(?:[.,]9+)?", c.strip())}
+    """-999 or 9999 among small numbers is how many offices write "not measured": it is asked, never drawn."""
+    nines = re.compile(r"[-\u2212]99+(?:[.,]9+)?|999+(?:[.,]9+)?")
+    marks = {r for r, c in enumerate(cells) if values[r] is not None and nines.fullmatch(c.strip())}
     rest = [v for r, v in enumerate(values) if v is not None and r not in marks]
     for r in marks:
         v = values[r]
-        if v is not None and rest and min(rest) > v / 2:
+        if v is not None and rest and (min(rest) > v / 2 if v < 0 else max(rest) < v / 5):
             values[r] = None
             bad[r] = (
                 f"{t.line(r)} says {cells[r]!r} in the column {name!r}, which often means that nothing was measured. "
@@ -353,8 +392,19 @@ def _dates(cells: Sequence[str]) -> tuple[list[float], list[str], bool] | None:
     if all(m and str(int(m[1]) + 1).endswith(m[2]) for m in seasons) and len(cells) > 1:
         return [float(m[1]) for m in seasons if m], list(cells), False  # 2008-09 is no September
     iso = list(cells)
-    if all(re.fullmatch(r"\d{4}/\d{2}(?:/\d{2}.*)?", c) for c in cells):
-        iso = [c.replace("/", "-") for c in cells]
+    if all(quarters := [_QUARTER.fullmatch(c) for c in cells]):
+        return [int(m[1] or m[4]) * 4.0 + int(m[2] or m[3]) for m in quarters if m], list(cells), False
+    if all(re.fullmatch(r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2}(?:[T ].*)?)?", c) for c in cells):
+        iso = [re.sub(r"^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?", _padded, c) for c in cells]
+    elif all(months := [_MONTH.fullmatch(c) for c in cells]) and len(cells) > 1:  # 01.2020 is January, and no number
+        iso = [f"{m[2]}-{int(m[1]):02d}" for m in months if m]
+    elif all(named := [_NAMED.fullmatch(c) for c in cells]) and all(_month(m[2]) for m in named if m):
+        iso = [f"{m[4]}-{_month(m[2]):02d}" + (f"-{int(m[1] or m[3]):02d}" if m[1] or m[3] else "") for m in named if m]
+    elif all(re.fullmatch(r"[12]\d{3}(?:0[1-9]|1[0-2])", c) for c in cells) and len(cells) > 1:
+        steps = [int(c[:4]) * 12 + int(c[4:]) for c in cells]
+        if {b - a for a, b in zip(steps, steps[1:])} not in ({1}, {-1}):
+            return None  # 202012 and 202101 follow one another; 201512 and 350111 are numbers
+        iso = [f"{c[:4]}-{c[4:]}" for c in cells]
     elif all(local := [_LOCAL.fullmatch(c) for c in cells]):
         rows = [m for m in local if m]
         day = 1 if all(m[2] == "." for m in rows) or any(int(m[1]) > 12 for m in rows) else 0
@@ -369,6 +419,18 @@ def _dates(cells: Sequence[str]) -> tuple[list[float], list[str], bool] | None:
     if any(v is None for v in at):
         return None
     return [v for v in at if v is not None], [day_of(c) for c in iso], all(len(c) == 7 for c in iso)
+
+
+def _padded(m: re.Match[str]) -> str:
+    return f"{m[1]}-{int(m[2]):02d}" + (f"-{int(m[3]):02d}" if m[3] else "")
+
+
+def _month(said: str) -> int:
+    """March and Mar are the third month, and Sept the ninth."""
+    said = said.lower()
+    return next(
+        (k for k, n in enumerate(MONTHS, 1) if n.lower() == said or (len(said) in (3, 4) and n.lower().startswith(said))), 0
+    )
 
 
 def moment(cell: str) -> float | None:
@@ -392,60 +454,93 @@ def day_of(cell: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------------- the file
-_LETTERS = {  # the letters beyond a to z of the languages a page of Windows letters was made for
+_LETTERS = {  # the letters beyond a to z of the languages a page of Windows (or Macintosh) letters was made for
     "cp1252": ("äöüß", "àâçèéêëîïôùûüÿœæ", "áéíñóúüïç", "áàãâçéêíóôõúü", "àèéìíîòóù", "äåæøöéüá", "éëïöüáè"),
     "cp1254": ("çğıöşüâîûi̇",),
+    "windows-1252": ("áéíóúýþæöð",),  # Icelandic: the letters of cp1252, but Turkish has more people
     "cp1250": ("ąćęłńóśźż", "áčďéěíňóřšťúůýžäôĺľŕ", "áéíóöőúüű", "čćđšž", "ăâîşţ"),
+    "cp1257": ("āčēģīķļņšūž", "ąčęėįšųūž", "äõöüšž"),
+    "mac_roman": ("äöüß", "àâçèéêëîïôùûüÿœæ", "áéíñóúüïç", "áàãâçéêíóôõúü", "àèéìíîòóù", "äåæøöéüá"),
     "cp1251": ("абвгдежзийклмнопрстуфхцчшщъыьэюяёіїєґў",),
     "cp1253": ("αβγδεζηθικλμνξοπρστυφχψωάέήίόύώϊϋΐΰς",),
-    "cp1252 ": ("áéíóúýþæöð",),
+    "cp1255": ("אבגדהוזחטיךכלםמןנסעףפץצקרשת",),
 }
-
-
+_OTHER = {"cp1251", "cp1253", "cp1255"}  # every letter of these is beyond a to z
+_VOWELS = set("аеиоуыэюяёіїєαεηιουωάέήίόύώϊϋΐΰאהוי")
+_SIGNS = (
+    "\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u2039\u2022\u02dc\u2122\u203a\u00a1-\u00a9\u00ab-\u00b4\u00b6-\u00b9\u00bb-\u00bf"
+    "\u00d7\u00f7"
+)
+_HIGH = "[^\\W\\d_a-zA-Z]"
 _ODD = re.compile(
-    r"[^\W\d_][\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u2039\u2022\u02dc\u2122\u203a\u00ac\u00a4\u00a6\u00a8\u00af\u00b8\u00d7\u00f7][^\W\d_]"
+    rf"[^\W\d_][{_SIGNS}][^\W\d_]|{_HIGH}[\u00a1-\u00a9\u00ac\u00ae-\u00b1\u00b4\u00b6\u00b8]|[\u00a1-\u00a6\u00a8\u00a9\u00ac\u00ae\u00b1\u00b6\u00b8]{_HIGH}"
 )
 
 
-def decode(raw: bytes, name: str = "the file") -> str:
-    """The text of a file: UTF-8, UTF-16 as Excel writes "Unicode text", or one of the older Windows pages, told apart
-    by which language its letters make."""
+def _fits(text: str, page: str) -> bool:
+    """Whether a text could be one of the languages of a page: its letters, and how they stand together."""
+    letters = [c for c in text if c.isalpha() and c not in "µºª"]
+    beyond = [c for c in letters if ord(c) > 127]
+    high = {c.lower() for c in beyond}
+    if _ODD.search(text) or not any(high <= set(x) for x in _LETTERS[page]):
+        return False
+    if any(a.islower() and b.isupper() and ord(b) > 127 for a, b in zip(text, text[1:])):
+        return False  # a capital in the middle of a word
+    if page in ("cp1252", "windows-1252", "mac_roman") and re.search(r"[ñõ](?![aeiouáéíóú])", text, re.IGNORECASE):
+        return False  # they stand before a vowel (Estonian has a page of its own)
+    if page not in _OTHER:
+        return len(beyond) <= 0.4 * len(letters)
+    return 0.2 <= sum(c.lower() in _VOWELS for c in beyond) / max(1, len(beyond)) <= 0.75
+
+
+def readings(raw: bytes) -> dict[str, str]:
+    """Every text an old file can be: page -> text, the likeliest first. Pages that give the same text count once."""
+    pages, out = list(_LETTERS), {}
+    if b"\r" in raw and b"\n" not in raw:  # line ends of an old Macintosh
+        pages.sort(key=lambda p: p != "mac_roman")
+    for page in pages:
+        try:
+            text = raw.decode(page)
+        except UnicodeDecodeError:
+            continue
+        if _fits(text, page) and text not in out.values():
+            out[page] = text
+    return out
+
+
+def decode(raw: bytes, name: str = "the file") -> tuple[str, dict[str, str]]:
+    """The text of a file, and every text it can be when that is not sure: UTF-8, UTF-16 as Excel writes "Unicode text", or
+    one of the older pages, told apart by which language its letters make."""
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         try:
-            return raw.decode("utf-16")
+            return raw.decode("utf-16"), {}
         except UnicodeDecodeError:
             raise BadTable(f"{name} is damaged: its text ends in the middle of a letter") from None
     if b"\0" in raw:
         raise BadTable(f"{name} is not a table in plain text. Save it as CSV")
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig"), {}
     except UnicodeDecodeError:
         pass
-    if b"\r" in raw and b"\n" not in raw:  # as a spreadsheet saves it for an old Macintosh
-        return raw.decode("mac_roman")
-    for page, languages in _LETTERS.items():
-        try:
-            text = raw.decode(page.strip())
-        except UnicodeDecodeError:
-            continue
-        high = {c.lower() for c in text if ord(c) > 127 and c.isalpha()} - {"µ", "º", "ª"}
-        if any(a.islower() and b.isupper() and ord(b) > 127 for a, b in zip(text, text[1:])):
-            continue  # a capital in the middle of a word: another page
-        if not _ODD.search(text) and any(high <= set(x) for x in languages):
-            return text
-    raise BadTable(f'The letters of {name} cannot be read for sure. Save it again as "CSV UTF-8"')
+    found = readings(raw)
+    if not found:
+        raise BadTable(f'The letters of {name} cannot be read for sure. Save it again as "CSV UTF-8"')
+    return next(iter(found.values())), found if len(found) > 1 else {}
 
 
-def _records(text: str, mark: str) -> list[tuple[int, list[str]]]:
+def _records(text: str, mark: str) -> tuple[list[tuple[int, list[str]]], dict[int, int]]:
+    """The records without the empty cells at their end, each with its line, and how many cells each line had."""
     reader, out, before = csv.reader(io.StringIO(text), delimiter=mark, skipinitialspace=True, strict=True), [], 0
+    wide: dict[int, int] = {}
     for r in reader:
         row = [c.strip() for c in r]
         while row and not row[-1]:
             row.pop()
         if row and not (row[0].startswith("#") and _REMARK.match(row[0]) and len(row) == 1):
             out.append((before + 1, row))
+            wide[before + 1] = len(r)
         before = reader.line_num
-    return out
+    return out, wide
 
 
 def _header(rows: list[tuple[int, list[str]]]) -> int:
@@ -457,8 +552,8 @@ def _header(rows: list[tuple[int, list[str]]]) -> int:
     return next(k for k, (_, r) in enumerate(rows) if len(r) >= usual and not _REMARK.match(r[0]))
 
 
-def _split(name: str, text: str) -> tuple[str, list[tuple[int, list[str]]], int]:
-    """(what stands between the cells, the records with their lines, which one names the columns)"""
+def _split(name: str, text: str) -> tuple[str, list[tuple[int, list[str]]], int, dict[int, int]]:
+    """(what stands between the cells, the records with their lines, which one names the columns, the cells of each line)"""
     marks = ",;\t|"
     first, _, rest = text.partition("\n")
     if m := re.fullmatch(r'"?sep=([,;\t|])"?', first.strip(" ")):  # how a spreadsheet is told
@@ -466,7 +561,7 @@ def _split(name: str, text: str) -> tuple[str, list[tuple[int, list[str]]], int]
     found, why = [], None
     for mark in marks:
         try:
-            rows = _records(text, mark)
+            rows, cells = _records(text, mark)
         except csv.Error as e:
             why = why or e
             continue
@@ -478,22 +573,27 @@ def _split(name: str, text: str) -> tuple[str, list[tuple[int, list[str]]], int]
         width = max(set(below), key=lambda n: (below.count(n), n))
         share = below.count(width) / len(rows)
         # a comma also stands in numbers and in names; the others hardly ever stand in every line for nothing
-        found.append((mark != "," and share >= 0.7 and len(rows[head][1]) >= width, share, width, mark, rows, head))
+        found.append((mark != "," and share >= 0.7 and len(rows[head][1]) >= width, share, width, mark, rows, head, cells))
     if not found:
         if why is not None:
             raise BadTable(f"{name} cannot be read as a table: a quote mark that begins a cell has no end ({why})")
         if len([x for x in text.splitlines() if x.strip()]) < 2:
             raise BadTable(f"{name} has no rows under its first line")
         raise BadTable(f"{name} has only one column. A picture needs at least two")
-    *_, mark, rows, head = max(found, key=lambda f: f[:3])
-    return mark, rows, head
+    *_, mark, rows, head, cells = max(found, key=lambda f: f[:3])
+    return mark, rows, head, cells
 
 
 def parse(name: str, raw: bytes) -> Table:
     """The table in a file's bytes: with commas, semicolons, tabs or bars; lines above the header are passed over."""
     if len(raw) > MOST_BYTES:
         raise BadTable(f"{name} is larger than {MOST_BYTES >> 20} MB")
-    text = decode(raw, name).replace("\r\n", "\n").replace("\r", "\n")
+    text, texts = decode(raw, name)
+    return replace(_table(name, text, hashlib.sha256(raw).hexdigest()), texts=texts)
+
+
+def _table(name: str, text: str, sha256: str) -> Table:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     if "\0" in text:
         raise BadTable(f"{name} is not a table in plain text. Save it as CSV")
     lines = text.split("\n")
@@ -504,7 +604,7 @@ def parse(name: str, raw: bytes) -> Table:
     text = "\n".join(lines)
     if len([x for x in lines if x.strip() and not _REMARK.match(x.strip())]) < 2:
         raise BadTable(f"{name} has no rows under its first line")
-    mark, rows, k = _split(name, text)
+    mark, rows, k, wide = _split(name, text)
     (at, head), above, body = rows[k], rows[:k], rows[k + 1 :]
     said = functools.partial(_said, name, mark)
     if not body:
@@ -513,9 +613,10 @@ def parse(name: str, raw: bytes) -> Table:
         raise BadTable(_too_wide(name, mark, at, head, len(above[-1][1]), above[-1][0]))
     if len(head) > MOST_COLUMNS or len(body) > MOST_ROWS:
         raise BadTable(f"{name} has more than {MOST_ROWS:,} rows or {MOST_COLUMNS} columns. Keep what the picture needs")
+    spare = {wide[line] for line, _ in body}  # an empty cell at the end of every line alike means nothing
     for line, r in body:
-        if len(r) > len(head):
-            raise BadTable(_too_wide(name, mark, line, r, len(head), at))
+        if len(r) > len(head) or (wide[line] > wide[at] and len(spare) > 1):
+            raise BadTable(_too_wide(name, mark, line, r + [""] * (wide[line] - len(r)), len(head), at))
         if _REMARK.match(r[0]) and len(r) == len(head):
             raise BadTable(f"{said(line, r)}. Is that a row or a remark? Take the # away, or the line")
         if any("\n" in c for c in r):
@@ -524,7 +625,7 @@ def parse(name: str, raw: bytes) -> Table:
     if all(cell(c) for c in head):
         raise BadTable(f"The first line of {name} has to name the columns")
     for c in head:
-        if cell(c) and not _year(c):
+        if cell(c) and (not _year(c) or c is head[0]):
             raise BadTable(f"{said(at, head)}, and has to name the columns. Is {c!r} a value? Then write the names above it")
     names: list[str] = []
     for n, c in enumerate(head):
@@ -535,7 +636,7 @@ def parse(name: str, raw: bytes) -> Table:
             one = f"{base} ({i})"
         names.append(one)
     full = tuple(tuple(r + [""] * (len(head) - len(r))) for _, r in body)
-    return Table(name, hashlib.sha256(raw).hexdigest(), tuple(names), full, tuple(line for line, _ in body), mark)
+    return Table(name, sha256, tuple(names), full, tuple(line for line, _ in body), mark)
 
 
 def _year(text: str) -> bool:

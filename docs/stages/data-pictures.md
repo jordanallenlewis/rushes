@@ -12,7 +12,7 @@ style, on the word that says it. It needs no other program, no AI service and no
 | `bars` | a bar for each row, above and below a zero line |
 | `record` | the highest value so far: stairs that climb when a row is higher than all before it, with a large counter |
 | `averages` | two stretches of rows compared: every row as a quiet bar, and the average of each stretch as a level line with its value |
-| `lines` | up to four columns as lines, each named at its end, on one scale |
+| `lines` | up to four columns as lines on one scale; two and more are named at their ends |
 | `map` | a dot for every row with a latitude and a longitude; they come and go while the year (or the day) runs |
 | `globe` | the same on a globe that turns with them, and the area each one reaches |
 
@@ -31,13 +31,14 @@ The rest of this page does the same on the command line. An agent has the same c
 ## Give Rushes the file
 
 A table in plain text (`.csv` or `.tsv`): the first line names the columns, every other line is a row. Commas, semicolons, tabs and
-bars work between the cells, and so does what a spreadsheet saves on Windows in another language. At most 2 MB, 20,000 rows and 60 columns.
+bars work between the cells, and so does what a spreadsheet saves on Windows in another language (when a name can be read in two ways, Rushes asks; "CSV UTF-8" is always sure). At most 2 MB, 20,000 rows and 60 columns.
 
 - **Numbers** may have a decimal point or a decimal comma, thousands with a comma, a point, a space or an apostrophe, an exponent
   (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown.
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
-- **Dates** like `2012-10-29`, `2012-10` or `29.10.2012`, years, and seasons like `2008-09`.
+- **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`.
+- **Places** as `-78.6` or `78.6W`; a reach in km.
 - **Empty cells**, `n/a` and `#N/A` are gaps, not zeros. A cell that is no number among numbers is refused with its line.
 - The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
 
@@ -75,7 +76,7 @@ rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "file":
 ```
 
 Rules read the request: the kind of picture, the columns it names, the rows to point out (also "the highest" and "the last"), a stretch
-such as "1950 to 2025", a title in quotes and the source. With an AI service in `[llm]` (a local model, an API or a signed-in
+such as "1950 to 2025", "since 1950" or "the last 10 years", a title in quotes and the source. What it cannot find in the table it says. With an AI service in `[llm]` (a local model, an API or a signed-in
 program) it writes a better document, which passes the same check; it can never name a source or a value. Without one, or
 with an answer that does not hold, the rules' document is used. The source has to be in your request, or in the file as a line `# source: ...`.
 
@@ -92,6 +93,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file), fewer decimals than the file has. An average has one more than the file |
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
+| `letters` | which kind of letters an old file has. Only needed when Rushes asks which of two names is right |
 | `marks` | up to three rows that are pointed out (`globe`: one): `x`, `label`, and the `word` it happens on; on a map also a part of the `name`, when an `x` has several rows |
 | `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out |
 | `lat`, `lon`, `name` | `map`, `globe`: the columns of the place and of what it is called. `lat` and `lon` are found by their names |
@@ -106,14 +108,14 @@ undone and the picture can be made again.
 
 The first frame has values on it already. The others come in for as long as you talk: until the word of the first row that is pointed
 out, then on to the next. With nothing pointed out the last value comes with your last words. It stays long enough to read, and
-something always moves a little while you speak. Bars with names are all named; a year without a value keeps its empty place.
+something always moves a little while you speak. Bars with names are all named, or the picture is refused when there is no room for them; a year without a value keeps its empty place.
 
 ## What is checked
 
 A picture that breaks a rule is refused where you ask for it, with the reason:
 
 - every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file;
-- a number in a title, a note or a label is in the file, or it was said. The `unit` and the `source` are yours;
+- a number in a title, a note or a label is in the columns that are shown, or it was said. The `unit` and the `source` are yours;
 - the file is the one you looked at. When it was changed, look at the picture again;
 - text is readable (4.5 : 1, at least `qa.min_text_px`), stays in the frame, keeps clear of other text and of the captions;
 - the source is on every frame, and the finished picture stands long enough to read.

@@ -69,6 +69,57 @@ def test_where_the_source_ends_and_what_is_marked(text, source, marks, stretch):
     assert (doc.get("from"), doc.get("to")) == stretch
 
 
+COUNTRY = b"country,GDP 2019,GDP 2020\nPeru,1.5,2.5\nGermany,3.5,4.5\nChad,0.5,0.2\n"
+SMALL = b"year,change,rain\n" + b"".join(b"%d,%d,%d\n" % (y, y % 7 + 1, (y * 5) % 11 + 1) for y in range(1960, 2025))
+QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia\n1960,-38,-74,9.5,Concepcion\n1964,61,-147,9.2,Alaska\n"
+
+
+@pytest.mark.parametrize(
+    "raw, text, want",
+    [
+        (COUNTRY, 'show the GDP 2020 as bars, title "Rich and poor", source World Bank', {"y": ["GDP 2020"], "title": "Rich and poor"}),
+        (COUNTRY, "GDP 2020 as bars, mark Germany, source World Bank", {"marks": ["Germany"]}),
+        (SMALL, "show rainfall, source the town", {"y": ["rain"]}),
+        (SMALL, "rain from 1950 to 1980, source the town", {"from": "1960", "to": "1980", "marks": []}),
+        (SMALL, "rain until 1990, source the town", {"to": "1990", "marks": []}),
+        (SMALL, "rain of the last 10 years, source the town", {"from": "2015", "marks": []}),
+        (SMALL, "the average change per year as bars, source the town", {"kind": "bars", "y": ["change"]}),
+        (QUAKES, "show a map of the mag and mark the strongest, source the town", {"marks": ["1960"], "names": ["Concepcion"]}),
+        (QUAKES, "a map of the mag, mark the second strongest, source the town", {"marks": ["1964"], "names": ["Alaska"]}),
+        (QUAKES, "a map of the mag, mark Valdivia, source the town", {"marks": ["1960"], "names": ["Valdivia"]}),
+    ],
+)  # fmt: skip
+def test_what_is_asked_for_is_what_is_shown(raw, text, want):
+    t, said = T.parse("a.csv", raw), timed(CASES["bars"]["text"])
+    doc = write.by_rule(text, t, said)
+    assert D.problems(doc, t, said) == [], doc
+    got = {**doc, "marks": [m["x"] for m in doc.get("marks", [])], "names": [m.get("name") for m in doc.get("marks", [])]}
+    assert {k: got.get(k) for k in want} == want
+
+
+@pytest.mark.parametrize(
+    "raw, text, says",
+    [
+        (SMALL, "bars, source the town", "several columns of numbers.*change, rain"),
+        (SMALL, "rain as bars, mark 2026, source the town", '"2026" is no row'),
+        (COUNTRY, "GDP 2020 as bars, mark Atlantis, source the town", '"Atlantis" is no row'),
+        (SMALL, "rain as bars, mark June, source the town", '"June" is no row'),
+        (SMALL, "rain from 1900 to 1950, source the town", "no rows from 1900 to 1950"),
+        (SMALL, "rain as bars, mark the fifth highest, source the town", "cannot be marked in words"),
+    ],
+)
+def test_what_cannot_be_found_is_said(raw, text, says):
+    with pytest.raises(ValueError, match=says):
+        write.by_rule(text, T.parse("a.csv", raw), timed(CASES["bars"]["text"]))
+
+
+def test_a_model_cannot_say_how_a_number_is_written(monkeypatch):
+    words = timed(CASES["bars"]["text"])
+    _answers(monkeypatch, {**write.by_rule(ASK, table("temperature.csv"), words), "decimal": ","})
+    doc, who = write.write({}, ASK, table("temperature.csv"), words)
+    assert who["by"] == "model" and "decimal" not in doc
+
+
 def test_the_highest_of_seasons():
     raw = "season,goals\n2008-09,68\n2009-10,103\n2010-11,69\n2011-12,89\n2012-13,75\n2013-14,71\n"
     t = T.parse("a.csv", raw.encode())
