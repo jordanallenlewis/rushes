@@ -28,7 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, films, large_type, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, in_time, large_type, offers, read, strategy
 from ..util import jsonable, log, now
 from . import guard
 
@@ -136,6 +136,8 @@ class Boards:
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
+            if run := in_time.kept_counter(folder):
+                out[name]["run"] = run
         return out
 
     @staticmethod
@@ -171,7 +173,8 @@ class Boards:
         return out
 
     def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
-        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``."""
+        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``, and as ``fit``
+        what decides which part of a clip shows and whether the speaker stays over it (``in_time.facts``), if anything."""
         there = self._there(take, run, prof)
         out = [
             {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
@@ -186,6 +189,9 @@ class Boards:
             seconds = 0.0 if still else self._seconds(path)
             if seconds is not None:
                 out.append({"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose})
+        for row in out:
+            if fit := in_time.facts(row["file"], prof, (files.get(row["file"]) or {}).get("run")):
+                row["fit"] = fit
         return out
 
     def _seconds(self, path: Path) -> float | None:
@@ -200,28 +206,38 @@ class Boards:
                 self._length[key] = None
         return self._length[key]
 
-    def prepare(self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict]) -> None:
-        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background."""
-        there = self._there(take, run, prof) if wanted - set(files) else {}
+    def prepare(
+        self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict], plays: dict[str, set[int]] | None = None
+    ) -> None:
+        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background.
+        ``plays``: file -> the half minutes of it that are shown; without it the first."""
+        need = {n: (plays or {}).get(n) or {0} for n in wanted}
+        light = {n: (files.get(n) or {}).get("light") for n in wanted}
+        lacks = {n: {k for k in ks if light[n] is None or (k < len(light[n]) and not light[n][k])} for n, ks in need.items()}
+        missing = {n: ks for n, ks in lacks.items() if n not in files or (ks and light[n] is not None)}
+        there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
-            todo = [there[n][0] for n in sorted(wanted - set(files)) if n in there]
-            todo = [p for p in todo if (spot, _ident(p)) not in self._tried]
+            todo = [(there[n][0], ks) for n, ks in sorted(missing.items()) if n in there]
+            todo = [(p, left) for p, ks in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
             if not todo or spot in self._busy:
                 return
             self._busy.add(spot)
-            self._tried |= {(spot, _ident(p)) for p in todo}
+            self._tried |= {(spot, _ident(p), k) for p, ks in todo for k in ks}
         threading.Thread(target=self._prepare, args=(take, spot, todo), daemon=True).start()
 
-    def _prepare(self, take: Path, spot: tuple[str, str], todo: list[Path]) -> None:
+    def _prepare(self, take: Path, spot: tuple[str, str], todo: list[tuple[Path, set[int]]]) -> None:
         rushes = take / "_rushes"
-        for p in todo:
+        for p, wanted in todo:
             try:
                 row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
-                    read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
+                    pieces = read.pieces_of(row)
+                    for k in sorted(k for k in wanted if k < len(pieces)):
+                        read.light_copy(row, pieces[k], 2)
                     if p.parent != take:
                         self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+                    in_time.counter(p, Path(row["dir"]), float(row["duration"]))  # does it run through years?
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
         self._busy.discard(spot)
@@ -274,8 +290,13 @@ def view(
     doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
     said = boards.said(take, doc, shown, files)
     offered = offers.find(doc, entries, said, p, have)
-    laid = {s["file"] for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")}
-    boards.prepare(take, run, p, laid | {o["file"] for o in offered}, files)
+    plays: dict[str, set[int]] = {}
+    for s in [*(s for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")), *offered]:
+        a = float(s.get("from") or 0.0)
+        plays.setdefault(s["file"], set()).update(
+            range(int(a // read.PIECE_S), int((a + float(s.get("hold") or 0.0)) // read.PIECE_S) + 1)
+        )
+    boards.prepare(take, run, p, set(plays), files, plays)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
     return {
@@ -293,11 +314,23 @@ def view(
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
         "files": files,
         "pictures": have,
+        "speaker": speaker_over(run, p),
         "offers": offered,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
         "strategy": strategy.view(doc, said, history, p),
     }
+
+
+def speaker_over(run: Path, prof: Any) -> bool:
+    """Whether the speaker can stay over a clip in this video: the style puts them there, and no second camera already
+    shows them all the time (then a clip has no say in it)."""
+    if prof is None or not prof.get("camoverlay.enabled", False):
+        return False
+    try:
+        return not json.loads(read_text_shared(run / "work" / "ingest.json")).get("cam")
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 def _tall(doc: dict, files: dict[str, dict]) -> bool:

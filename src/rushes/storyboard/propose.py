@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import broll, edit_log, job_report, loud_moments
+from .. import broll, clip_time, edit_log, job_report, loud_moments
 from ..cache import read_text_shared
 from ..contract import RushesError
 from ..llm import ask_tiers, halves
@@ -180,16 +180,18 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
             start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
-                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said'}
+                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said',
+                 **({"layout": cfg["layout"]} if cfg.get("layout") else {})}
             )  # fmt: skip
     return out
 
 
 def insert_window(cfg: dict, seconds: float | None) -> tuple[float, float]:
-    """Where in the file an insert of the profile starts, and how long it stays."""
-    hold = min(float(cfg.get("max_s") or 6.0), seconds or 6.0)
-    start = max(0.0, (seconds or 0.0) - hold) if cfg.get("window") == "end" or cfg.get("cumulative") else 0.0
-    return round(start, 2), round(hold, 2)
+    """Where in the file an insert of the profile starts, and how long it stays, before it is known what is said over it and
+    how long it really shows (``in_time``)."""
+    hold = min(max(float(cfg.get("max_s") or 6.0), float(cfg.get("min_s") or 0.0)), seconds or 6.0)
+    how = {k: cfg[k] for k in ("at_s", "window", "cumulative") if cfg.get(k) is not None}
+    return clip_time.fit(seconds or 0.0, hold, [], [], **how) or 0.0, round(hold, 2)
 
 
 def phrases_in(words: list[str], phrases: list[str]) -> Iterator[tuple[int, str]]:
@@ -1345,6 +1347,8 @@ class Maker:
         self.mark("sketch_with_pictures")
         self.tell("sketch", board=self.write(doc), complete=True)
         self._for_disclosure(look)
+        look["counter"] = self._counter(look)
+        doc = self.document(look, units, plan)
         if model:
             doc = self._story(look, units, plan, story, doc, improve)
         self._scenes(doc, look)
@@ -1352,6 +1356,26 @@ class Maker:
         self.mark("done")
         self.tell("done", board=self.write(doc))
         return doc
+
+    def _counter(self, look: dict) -> Callable[[str], Any]:
+        """The years a clip runs through by the counter in its picture, looked for in the clips that are shown."""
+        from . import in_time, read  # noqa: PLC0415
+
+        rows = {r["name"]: r for r in [*look.get("library", []), *look["files"]]}
+        known: dict[str, Any] = {}
+
+        def of(name: str) -> Any:
+            if name not in known:
+                path = Path(rows[name].get("path") or name)
+                known[name] = None
+                if path.is_file():
+                    row = read.look_at_file(
+                        path, self.reader.take, self.reader.take / "_rushes" / "hashes.json", self.reader.root
+                    )
+                    known[name] = in_time.counter(path, Path(row["dir"]), float(row["duration"])) if row.get("dir") else None
+            return known[name]
+
+        return of
 
     def _scenes(self, doc: dict, look: dict) -> None:
         """The pictures of its made scenes, so that the player can show them (``scenes.style``)."""

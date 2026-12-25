@@ -20,10 +20,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .. import edit_log, origin
-from ..broll import norm, phrase_tokens
+from .. import clip_time, edit_log, origin
+from ..broll import INSERT_DEFAULTS, norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, offers, strategy
+from . import approve, edits, in_time, offers, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
@@ -72,7 +72,8 @@ SCHEMA: dict[str, Any] = {
                 "end_at: `part` and `word`, a word or phrase said in the part it then starts or ends with. camera: `part` and "
                 "`to` push-in|still|auto. picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`; it takes "
                 "the place of every picture there, with `also` true it is added, with `which` it changes that one of the "
-                "part's pictures (1 is the first; then `file` can be left out). no_picture with `which` removes that one. "
+                "part's pictures (1 is the first; then `file` can be left out); `speaker` false hides the speaker while it "
+                "shows. no_picture with `which` removes that one. "
                 "take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
                 "`to` up|down|auto. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
@@ -89,8 +90,13 @@ SCHEMA: dict[str, Any] = {
             "file": {"type": "string", "minLength": 1, "maxLength": 255, "description": "A name from `pictures`."},
             "which": {"type": "integer", "minimum": 1, "description": "The number of a picture in its part."},
             "also": {"type": "boolean", "description": "Keep the pictures that are there."},
+            "speaker": {"type": "boolean", "description": "Whether the speaker stays over the picture (default: the style's)."},
             "offer": {"type": "string", "minLength": 1, "maxLength": 40},
-            "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
+            "from": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Second of the clip to start at (default: the part that fits the words, else 0).",
+            },
             "seconds": {
                 "type": "number",
                 "exclusiveMinimum": 0,
@@ -194,27 +200,30 @@ class Table:
         raise _no(f"{phrase!r} is said {len(found)} times in this part.", "name it with the words next to it")
 
 
-def _before(spans: list[list[float]], t: float) -> float:
-    """How much of these stretches has played when second ``t`` of the recording is heard."""
-    return sum(max(0.0, min(b, t) - a) for a, b in spans)
-
-
-def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
-    """The pictures over a part as the video will show them: where each lands, how long, and what does not fit."""
+def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dict]:
+    """The pictures over a part as the video will show them: where each lands, how long, which part of the clip, and what
+    does not fit. ``speaker``: the speaker can stay over them."""
     from .bind import _shown  # noqa: PLC0415 - the same pictures the build is asked for
 
     shown, out = _shown({"seen": b.get("seen") or {"kind": "speaker"}}), []
-    starts = [_before(row["spans"], s["start"]["t"]) if s.get("start") else 0.0 for s in shown]
+    starts = [in_time.played(row["spans"], s["start"]["t"]) if s.get("start") else 0.0 for s in shown]
     for k, (s, at) in enumerate(zip(shown, starts)):
         room = max(0.0, min([row["s"], *starts[k + 1 : k + 2]]) - at)
         wanted = min(float(s.get("hold") or row["s"]), room)
-        clip = None if s["kind"] == "still" else length.get(s["file"])
+        known = clips.get(s["file"]) or {}
+        clip = known.get("seconds") if s["kind"] == "clip" and known.get("kind") == "clip" else None
         left = None if clip is None else max(0.0, clip - float(s.get("from") or 0.0))
         plays = wanted if left is None else min(wanted, left)
         pic = {
             "file": s["file"], "kind": s["kind"], "from": s.get("from") or 0.0, "at": edits.r3(row["from"] + at),
             "seconds": edits.r3(plays), "word": (s.get("start") or {}).get("word", ""), "clip_seconds": clip,
         }  # fmt: skip
+        if clip is not None:
+            pic["to"] = edits.r3(pic["from"] + plays)
+            if run := (known.get("fit") or {}).get("run"):
+                pic["years"] = [clip_time.year_at(run, t / clip) for t in (pic["from"], pic["to"])]
+        if speaker:
+            pic["speaker"] = _layout(s, known) == "screen+cam"
         if plays < PICTURE_MIN_S:
             pic["note"] = "there is no time to show it: it starts too late in the part or in the clip"
         elif left is not None and left < wanted - 0.05:
@@ -225,7 +234,12 @@ def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
     return out
 
 
-def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
+def _layout(pic: dict, clip: dict) -> str:
+    """Whether the speaker stays over a picture: as decided on the storyboard, else as the profile has it for this clip."""
+    return pic.get("layout") or (clip.get("fit") or {}).get("layout") or INSERT_DEFAULTS["layout"]
+
+
+def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool) -> dict:
     from .board import seen_text  # noqa: PLC0415
 
     b = t.beats[row["id"]]
@@ -236,7 +250,7 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
         "source": {"file": b["at"]["file"], "from": row["t0"], "to": row["t1"]},
     }  # fmt: skip
     if row["keep"]:
-        out |= {"shows": seen_text(seen), "pictures": _laid(b, row, length), "join": row["join"]}
+        out |= {"shows": seen_text(seen), "pictures": _laid(b, row, clips, speaker), "join": row["join"]}
         if seen["kind"] == "missing":
             out["shot_needed"] = seen["say"]
         if cards := [{"kind": c["kind"], "text": c["text"]} for c in b.get("cards") or []]:
@@ -258,13 +272,14 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     """The storyboard as it stands: its parts in order, what each shows and why, what waits for an answer, where the
     approval is, and what to know before the slow steps start."""
     from ..pipeline import Ctx  # noqa: PLC0415
+    from ..serve.storyboard import speaker_over  # noqa: PLC0415
 
     t = Table(take, run, prof)
     playing = {p["id"]: p["text"] for p in approve.parts_of(t.doc, t.entries, t.said)}
     pictures = t.pictures()
-    length = {p["file"]: p["seconds"] for p in pictures if p["kind"] == "clip"}
+    clips, speaker = {p["file"]: p for p in pictures}, speaker_over(t.run, t.prof)
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
-    parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
+    parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said)
     used: dict[str, list[int]] = {}
@@ -295,7 +310,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "made": {"by": t.doc["made"]["by"], **({"note": note} if note else {})},
         "parts": [p for p in parts if p["n"] is not None],
         "left_out": [p for p in parts if p["n"] is None],
-        "pictures": [{**p, "parts": used.get(p["file"], [])} for p in pictures],
+        "pictures": [{**{k: v for k, v in p.items() if k != "fit"}, "parts": used.get(p["file"], [])} for p in pictures],
         "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered],
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [
@@ -306,6 +321,13 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     }  # fmt: skip
 
 
+def _which_part(s: dict) -> str:
+    """ ", second 16.0 to 20.0 of the clip, 1994 to 2023, without the speaker" """
+    out = f", second {s['from']:.1f} to {s['to']:.1f} of the clip" if "to" in s else ""
+    out += ", {} to {}".format(*s["years"]) if "years" in s else ""
+    return out + (", without the speaker" if s.get("speaker") is False else "")
+
+
 def text_of(d: dict) -> str:
     """``view`` for a terminal."""
     from .board import clock_text  # noqa: PLC0415
@@ -314,7 +336,8 @@ def text_of(d: dict) -> str:
     for p in d["parts"]:
         lines.append(f"{p['n']:>3}  {clock_text(p['at'])}  {p['seconds']:.1f} s  {p['title'] or strategy.clip(p['text'], 60)}")
         lines += [
-            f"       {s['file']} at {clock_text(s['at'])} for {s['seconds']:.1f} s" + (f" ({s['note']})" if s.get("note") else "")
+            f"       {s['file']} at {clock_text(s['at'])} for {s['seconds']:.1f} s{_which_part(s)}"
+            + (f" ({s['note']})" if s.get("note") else "")
             for s in p["pictures"]
         ]
     lines += [f"  -  {p['id']}  left out: {strategy.clip(p['text'] or p['title'], 60)}" for p in d["left_out"]]
@@ -385,6 +408,7 @@ def _which(t: Table, c: dict, row: dict) -> tuple[list[dict], int]:
 def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if "which" in c and c.get("also"):
         raise _no("A picture is changed or added, not both.", "give which or also")
+    asked, old = c, None
     there, k = _which(t, c, row) if "which" in c else (offers.pictures(t.beats[row["id"]]) if c.get("also") else [], None)
     if k is None:
         _need(c, "file")
@@ -405,14 +429,31 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     elif k is not None and old.get("start"):
         seen["start"] = old["start"]
     if "start" in seen:
-        left -= _before(row["spans"], seen["start"]["t"])
+        left -= in_time.played(row["spans"], seen["start"]["t"])
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
+        secs = min(left, clip["seconds"], float(c.get("seconds", left)))
+        if "from" not in asked and (old is None or old["file"] != clip["file"] or _fits(t, row, clip, old) == old["from"]):
+            fits = _fits(t, row, clip, {**seen, "hold": secs})  # nobody chose the part by hand: the one the words ask for
+            seen["from"] = seen["from"] if fits is None else fits
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
+    if "speaker" in asked:
+        seen["layout"] = "screen+cam" if asked["speaker"] else "screen"
+    elif old is not None and old.get("layout") and old["file"] == clip["file"]:
+        seen["layout"] = old["layout"]
     if seen["hold"] < PICTURE_MIN_S:
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
     return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
+
+
+def _fits(t: Table, row: dict, clip: dict, pic: dict) -> float | None:
+    """The second of the clip that fits what is said over this picture, or None where nothing says it."""
+    at = pic["start"]["t"] if pic.get("start") else row["t0"]
+    begins = in_time.played(row["spans"], at) if pic.get("start") else 0.0
+    shown = min(float(pic["hold"]), row["s"] - begins)
+    until = in_time.moment(row["spans"], begins + shown)
+    return in_time.part_of(clip.get("fit") or {}, clip["seconds"], shown, t.said[row["id"]].get("times") or [], at, until)
 
 
 def _offer(t: Table, c: dict) -> tuple[list[dict], str]:

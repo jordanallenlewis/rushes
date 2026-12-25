@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown> }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; fits?: Record<string, unknown>; words?: unknown }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -50,9 +50,9 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: data.words, captions: data.captions,
+      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: s.words ?? data.words, speaker: !!s.fits, captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
-      pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style' })),
+      pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}) })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
@@ -626,6 +626,45 @@ test('every picture of a part can be changed, moved, shown longer and removed', 
   await expect(box.locator('.row')).toHaveCount(2);
   await page.locator('[data-command="board.undo"]').first().click();
   await expect(box.locator('.row')).toHaveCount(3);
+});
+
+test('a clip that runs through years shows its first and last picture, and the speaker can be hidden', async ({ page }) => {
+  const words = structuredClone(data.words);
+  words[A].times = [[said[4][1], said[0][1], said[8][2], 9999, 9999]]; // "today"
+  const fits = { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } };
+  const s = await open(page, { words, fits });
+  await part(page, TITLES[0]).click();
+  const box = page.getByTestId('pictures');
+  await box.getByRole('button', { name: 'Add a picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /low water/ }).click();
+  const row = box.locator('.row');
+  const shown = () => { const [x] = chosen(s) as unknown as { from: number; hold: number; layout?: string }[]; return x; };
+  await expect.poll(() => shown().from + shown().hold).toBeCloseTo(25, 1); // the end, not the beginning
+  await expect(row).toContainText('to 2023');
+  await expect(row.getByTestId('part-shown').locator('.thumb')).toHaveCount(2);
+  const at = await row.getByTestId('part-shown').locator('img').evaluateAll((all) => all.map((i) => (i as HTMLImageElement).alt));
+  expect(at[1]).toBe('Last picture, 2023');
+  await row.click();
+  await box.getByRole('button', { name: 'Shorter' }).click();
+  await expect.poll(() => shown().from + shown().hold).toBeCloseTo(25, 1); // still up to the end
+  await shot(page, 'clip-years');
+  await box.getByRole('button', { name: 'Earlier part' }).click();
+  await expect(row).not.toContainText('2023');
+  const from = shown().from;
+  await box.getByRole('button', { name: 'Longer' }).click();
+  await expect.poll(() => shown().from).toBe(from); // chosen by hand: it stays
+  await expect(box.getByRole('button', { name: 'In front' })).toHaveAttribute('aria-pressed', 'true');
+  await box.getByRole('button', { name: 'Hidden' }).click();
+  await expect(row).toContainText('The speaker is hidden');
+  await expect.poll(() => shown().layout).toBe('screen');
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.getByRole('button', { name: new RegExp(TITLES[0]) }).first().click();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toHaveAttribute('aria-expanded', 'false'); // the narrow page is laid out anew
+  await row.click();
+  await box.getByRole('button', { name: 'Remove' }).scrollIntoViewIfNeeded();
+  await shot(page, 'clip-years-phone');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('pictures of the style and new files are offered, to take or to leave', async ({ page }) => {

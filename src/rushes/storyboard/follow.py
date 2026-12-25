@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..broll import FLASH_S, VETO_TOL
+from ..broll import FLASH_S, VETO_TOL, insert_cfg
 from ..decision_id import decision_key, ms
 
 HARD = ("none", "cut", "end", "")
@@ -70,11 +70,12 @@ class Clock:
 
 def pictures(
     asks: list[dict], clock: Clock, frames: dict[str, int], vetoes: list[dict], gaps: list[tuple[int, int]], *, layout: str,
-    floor_s: float,
+    floor_s: float, settings: Callable[[dict], dict | None] = lambda s: None,
 ) -> tuple[list[dict], dict[str, tuple[str, str]]]:  # fmt: skip
     """The spans of the approved pictures as ``rushes.broll.plan`` makes them, and per ask what is not as approved
     (key -> (state, reason)). ``frames``: file -> its length in output frames (a still: any). ``vetoes``: what was
-    changed in Review (edits.json ``broll``), which comes before the storyboard."""
+    changed in Review (edits.json ``broll``), which comes before the storyboard. ``settings``: what the profile says about a
+    clip (``broll.insert_for``); what was decided on the storyboard itself comes before it."""
     fps, spans, odd = clock.fps, [], {}
     stills = {s["file"] for ask in asks for s in ask["shows"] if s["still"]}
 
@@ -110,6 +111,8 @@ def pictures(
                 say(ask, "not_possible", f"{s['file']} is not in the project folder")
                 continue
             clip_f0 = 0 if s["still"] else round(float(s["from"]) * fps)
+            if not s["still"] and 0 < (over := clip_f0 + f1 - f0 - n) <= min(clip_f0, round(HOLD_SLACK_S * fps)):
+                clip_f0 -= over  # it was chosen to end with its file: it still does where the part plays a moment longer
             room = f1 - f0 if s["still"] else n - clip_f0
             if room < f1 - f0 - 1:
                 if room < round(MIN_S * fps):
@@ -128,11 +131,16 @@ def pictures(
                 continue
             key = [s["file"], ms(anchor)]
             why = "the approved storyboard shows it here"
+            raw = settings(s)
+            own = insert_cfg(raw) if raw is not None else None
+            least = max(floor_s, own["min_s"]) if own else floor_s
             spans.append(
                 {"id": decision_key("broll", key), "key": key, "insert": s["file"], "phrase": "", "src": round(anchor, 6),
                  "word_out": round(f0 / fps, 6), "f0": f0, "f1": f1, "out0": round(f0 / fps, 6), "out1": round(f1 / fps, 6),
-                 "layout": layout, "playback": "restart", "overrun": "hold", "kind": "footage", "transition_s": None,
-                 "ease": "linear", "length": why, "min_on_screen_s": round(min(floor_s, (f1 - f0) / fps), 3), "clip_f0": clip_f0,
+                 "layout": s.get("layout") or (raw or {}).get("layout") or layout, "playback": "restart", "overrun": "hold",
+                 "kind": own["kind"] if own else "footage", "transition_s": own["transition_s"] if own else None,
+                 "ease": own["ease"] if own else "linear", "length": why,
+                 "min_on_screen_s": round(min(least, (f1 - f0) / fps), 3), "clip_f0": clip_f0,
                  "clip_f1": n, "window": {"mode": "at_s", "reason": why, "clip_f0": clip_f0, "speed": 1.0, "clip_f1": n},
                  "reason": why, "ask": ask["key"], "part": ask["id"],
                  "joins": {"in": ask["in"] if k == 0 else None, "out": ask["out"] if k == len(shown) - 1 else None}}

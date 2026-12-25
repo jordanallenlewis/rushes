@@ -24,6 +24,7 @@ from typing import Any
 from .. import broll, loud_moments, trims
 from ..decision_id import decision_key, ms, rev_of
 from ..phrases import is_function
+from . import in_time
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
 BEAT_LONG_S = 6.5  # from here on two beats are better than one, where the words allow a break
@@ -460,6 +461,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
     _run_on(beats, [*look["files"], *look.get("library", [])])
     _joins(beats, groups, by_n, plan, prof)
     _ranks(beats, groups, by_n)
+    in_time.settle(beats, look, prof)
     for b in beats:
         if b.get("again"):
             b["why"] = f"{b['why']} It plays first here and again in its own place.".strip()

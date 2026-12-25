@@ -1,0 +1,400 @@
+"""Clips over the voice keep what the profile says about them (#1003) and show the part that fits the words (#999)."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from rushes import broll as B
+from rushes import clip_time as CT
+from rushes import edit_log
+from rushes.artifacts import read_artifact
+from rushes.pipeline import load_stages, run_stage
+from rushes.storyboard import approve, bind, board, check, edits, follow, in_time, offers, pins, propose, steer
+
+from .conftest import has_ffmpeg
+from .storyboard_look import row, shot, spoken
+from .test_storyboard_follow import _ctx_of, _validate, ask, clock, shows  # noqa: F401 - a fixture
+from .test_storyboard_propose import story
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+NOW = CT.NOW
+CASES = json.loads((Path(__file__).parent / "data/clip-time.json").read_text(encoding="utf-8"))
+
+
+def named(text):
+    words = text.split()
+    return [(words[int(m[0])], *m[3:]) for m in CT.times([(w, i) for i, w in enumerate(words)])]
+
+
+# ------------------------------------------------------------------------------------------------ the times that are named
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_the_page_and_the_build_choose_the_same_part(case):
+    how = {k: v for k, v in case["clip"].items() if k != "run"}
+    run = case["clip"].get("run") or []
+    got = CT.fit(case["seconds"], case["shown"], run, CT.heard(case["marks"], case["t0"], case["t1"]), **how)
+    assert got == case["from"]
+    if case["years"]:
+        ends = (got, got + min(case["shown"], case["seconds"]))
+        assert [CT.year_at(run, t / case["seconds"]) for t in ends] == case["years"]
+
+
+@pytest.mark.parametrize("text", [
+    "This decade is the warmest.", "It is warmer today.", "It is now warmer.", "These days it is hot.", "At the moment it melts.",
+    "The latest data is clear.", "Over the last ten years it rose.", "In recent years it rose.", "It is hotter than ever.", "Last year was hot.",
+])  # fmt: skip
+def test_words_about_now(text):
+    assert [m[2] for m in named(text)] == [NOW]
+
+
+@pytest.mark.parametrize(("text", "years"), [
+    ("In 1950, it was cool.", (1950, 1950)), ("The 1950s were cool.", (1950, 1959)), ("In the '80s it rose.", (1980, 1989)),
+    ("In nineteen fifty three it rose.", (1953, 1953)), ("The nineteen fifties were cool.", (1950, 1959)),
+    ("In two thousand and ten it rose.", (2010, 2010)), ("In twenty twenty three it rose.", (2023, 2023)),
+    ("The 1951–1980 mean.", (1951, 1980)), ("Forty years ago it was cool.", (NOW - 40, NOW - 40)),
+    ("Half a century ago it was cool.", (NOW - 50, NOW - 50)), ("Twenty five years ago.", (NOW - 25, NOW - 25)),
+])  # fmt: skip
+def test_a_year_is_heard_however_it_is_said(text, years):
+    assert [m[1:] for m in named(text)] == [years]
+
+
+@pytest.mark.parametrize("text", [
+    "The ocean current flows north.", "2000 people came.", "By 2,000 stations.", "Now, let us start.", "Temperatures in the 80s.",
+    "It rose 2.5 degrees.", "Give me a moment.", "One at a time.", "It lasted a long time.",
+])  # fmt: skip
+def test_words_that_name_no_time(text):
+    assert named(text) == []
+
+
+@pytest.mark.parametrize(("name", "run"), [
+    ("warming_1880-2023.mp4", [1880, 2023]), ("sea ice 1979 to 2024.mov", [1979, 2024]), ("trip 2019-2020.mp4", None),
+    ("IMG_20230101_120000.mp4", None), ("clip_1920x1080.mp4", None), ("2023-1880.mp4", None),
+])  # fmt: skip
+def test_the_years_in_a_file_name(name, run):
+    assert [p[1] for p in CT.named_run(name)] == (run or [])
+
+
+def test_a_counter_in_the_picture_is_read():
+    seen = [(k / 5, ["Global map", "baseline 1951-1980", str(1880 + round(143 * k / 5))]) for k in range(6)]
+    assert [p[1] for p in CT.counter(seen)][:: len(CT.counter(seen)) - 1] == [1880, 2023]
+    assert CT.counter([(k / 5, ["Founded 1951"]) for k in range(6)]) == []  # a title stands still
+    assert CT.counter([(k / 5, [str(y)]) for k, y in enumerate((1990, 1950, 2010, 1890, 2000, 1970))]) == []
+
+
+# --------------------------------------------------------------------------------------------------------- the storyboard
+MAP = {"file": "map.mp4", "phrases": ["the map"], "years": [1880, 2023], "max_s": 4.0}
+
+
+def told(tmp_path, sentence, insert=None, name="map.mp4", before=("Hello and welcome back to the workshop .",), **more):
+    """The clip of the storyboard over ``sentence``: ``(picture, seconds it shows)``."""
+    texts = [*before, sentence, "And that is all we have for you here ."]
+    look = spoken(texts, [row(name, "footage", shots=[shot(0, 20, None)], duration=20.0)])
+    st, plan = story(tmp_path, look, **{"broll.inserts": {"map": insert} if insert else {}, **more})
+    plan = st.apply_house(st.settle(plan))
+    return st, plan
+
+
+def pic_of(st, plan):
+    doc = board.lay_out(st.look, st.units, plan, st.prof)
+    said = edits.words_of(doc, {r["name"]: r["words"] for r in st.look["files"]})
+    parts = {r["id"]: r for r in edits.resolve(doc, said, {})["parts"]}
+    for b in doc["beats"]:
+        for s in bind._shown(b):
+            at = in_time.played(parts[b["id"]]["spans"], s["start"]["t"]) if s.get("start") else 0.0
+            return s, min(s["hold"], parts[b["id"]]["s"] - at), parts[b["id"]]
+    raise AssertionError("no clip is shown")
+
+
+def years(s, secs, seconds=20.0, run=((0, 1880), (1, 2023))):
+    return [CT.year_at([list(p) for p in run], t / seconds) for t in (s["from"], s["from"] + secs)]
+
+
+def test_the_storyboard_shows_the_year_that_is_said(tmp_path):
+    st, plan = told(tmp_path, "Look at the map , because in the 1950s all of this was still a very cold place .", MAP)
+    s, secs, _ = pic_of(st, plan)
+    assert years(s, secs)[1] == 1959, "the last picture is the last year that is meant"
+
+
+def test_over_words_about_now_it_shows_the_end(tmp_path):
+    st, plan = told(tmp_path, "Look at the map , because this decade is the warmest one that anybody has seen .", MAP)
+    s, secs, _ = pic_of(st, plan)
+    assert s["from"] + secs == pytest.approx(20.0, abs=0.02) and years(s, secs)[1] == 2023
+
+
+def test_the_end_is_reached_where_the_part_is_shorter_than_the_clip_may_show(tmp_path):
+    """``max_s`` 14 in a part of 5 s: starting 14 s before the end showed the middle."""
+    st, plan = told(
+        tmp_path, "Look at the map , because this decade is the warmest .", {**MAP, "max_s": 14.0, "cumulative": True}
+    )
+    s, secs, part = pic_of(st, plan)
+    assert secs < 6 and s["from"] + secs == pytest.approx(20.0, abs=0.02)
+
+
+def test_a_clip_the_storyboard_chose_by_itself_fits_too(tmp_path):
+    st, plan = told(tmp_path, "In this decade it is warmer than in any other that we know .", name="warming_1880-2023.mp4")
+    part = next(g for g in board.group(st.by_n, plan) if any("decade" in st.by_n[n]["text"] for n in g))
+    assert st.set_picture(plan, part, next(iter(st.options())), "", "", st.options(), st.source())
+    s, secs, _ = pic_of(st, plan)
+    assert s["from"] + secs == pytest.approx(20.0, abs=0.02) and "layout" not in s
+
+
+def test_a_counter_found_in_the_picture_counts_like_the_profiles_years(tmp_path):
+    st, plan = told(
+        tmp_path, "Look at the map , because this decade is the warmest .", {k: v for k, v in MAP.items() if k != "years"}
+    )
+    assert pic_of(st, plan)[0]["from"] == 0.0
+    st.look["counter"] = lambda name: [[0.0, 1880], [1.0, 2023]]
+    s, secs, _ = pic_of(st, plan)
+    assert s["from"] + secs == pytest.approx(20.0, abs=0.02)
+
+
+def test_other_clips_stay_where_they_were(tmp_path):
+    for insert, text in (
+        (MAP, "Look at the map and the many places on it ."),
+        ({**MAP, "years": []}, "Look at the map of today ."),
+    ):
+        st, plan = told(tmp_path, text, insert)
+        assert pic_of(st, plan)[0]["from"] == 0.0
+
+
+def test_without_a_storyboard_the_words_choose_the_part_too():
+    from .test_broll import DATA, _one
+
+    ins = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
+    sp = _one(ins, "the warming of this decade is clear . " + " ".join(["x"] * 30) + " .")
+    assert sp["clip_f1"] == 900 and sp["clip_f0"] == 900 - (sp["f1"] - sp["f0"]) and sp["window"]["mode"] == "end"
+    before = _one(ins, "today we see warming . " + " ".join(["x"] * 30) + " .")
+    assert before["window"]["mode"] == "end", "said earlier in the same sentence"
+
+
+# ------------------------------------------------------------------------------------------- what the profile says of a clip
+def test_the_least_time_of_the_profile_is_kept(tmp_path):
+    text = "All of this we can read very well and quite easily from the map here ."
+    st, plan = told(tmp_path, text, {**MAP, "years": []})
+    late, short, _ = pic_of(st, plan)
+    assert short < 3.0
+    st, plan = told(tmp_path, text, {**MAP, "years": [], "min_s": 3.0})
+    s, secs, part = pic_of(st, plan)
+    assert secs >= 3.0 and s["start"]["t"] < late["start"]["t"] and part["t0"] <= s["start"]["t"]
+
+
+def test_the_part_the_profile_chose_is_kept(tmp_path):
+    st, plan = told(tmp_path, "Look at the map , because this decade is the warmest .", {**MAP, "at_s": 7.5, "layout": "screen"})
+    s, _, _ = pic_of(st, plan)
+    assert s["from"] == 7.5 and s["layout"] == "screen"
+
+
+def spans_of(s, inserts, start=0.0, hold=2.0, frames=600):
+    one = {**shows("map.mp4", at=1.0, hold=hold, start=start), "word": "the map", **s}
+    mine = lambda x: B.insert_for(inserts, x["file"], x.get("word", ""))  # noqa: E731
+    return follow.pictures(
+        [ask(one)], clock((0.0, 5.0)), {"map.mp4": frames}, [], [], layout="screen+cam", floor_s=2.5, settings=mine
+    )
+
+
+def test_an_approval_keeps_the_settings_of_the_profiles_clip():
+    ins = {"map": {**MAP, "layout": "screen", "transition_s": 0.6, "min_s": 1.0}}
+    (sp,), odd = spans_of({}, ins)  # an old approval: nothing was written down about the speaker
+    assert not odd and (sp["layout"], sp["transition_s"], sp["kind"], sp["ease"]) == ("screen", 0.6, "data", "smooth")
+    assert spans_of({"layout": "screen+cam"}, ins)[0][0]["layout"] == "screen+cam", (
+        "what was decided on the storyboard comes first"
+    )
+    two = {**ins, "other": {"file": "map.mp4", "phrases": ["the ice"], "layout": "screen+cam", "kind": "footage"}}
+    assert spans_of({"word": "the ice"}, two)[0][0]["layout"] == "screen+cam", "two inserts of one file: the one that is said"
+
+
+def test_a_clip_of_the_storyboard_keeps_the_default():
+    (sp,), _ = spans_of({}, {"other": {"file": "chart*", "phrases": ["the map"], "layout": "screen"}})
+    assert (sp["layout"], sp["transition_s"], sp["kind"]) == ("screen+cam", None, "footage")
+
+
+def test_a_clip_that_ends_with_its_file_never_runs_out():
+    """The full words make the part a few tenths longer than the storyboard thought: it starts that much earlier."""
+    (sp,), odd = spans_of({}, {}, start=16.0, hold=3.8)
+    assert sp["f1"] - sp["f0"] == 120 and sp["clip_f0"] + 120 == 600 and not odd
+    want = {"from": 16.2, "still": False}
+    assert check._starts(sp, want, 30.0) == pytest.approx(16.0)
+    assert check._starts({**sp, "clip_f0": 300}, want, 30.0) == 16.2, "another part of the clip is no such thing"
+
+
+def test_the_ask_carries_the_word_and_what_was_decided():
+    from .test_storyboard_bind import ING, approved, full, part, script
+
+    spec, at = script(["look at the map"])
+    pic = {
+        "kind": "clip",
+        "file": "map.mp4",
+        "from": 0.0,
+        "hold": 1.0,
+        "layout": "screen",
+        "start": {"word": "the", "t": spec[2][1]},
+    }
+    p = part(1, *at[0], words=spec, seen={**pic, "otherwise": {"kind": "speaker"}})
+    doc = approved([p], spec)
+    rows = bind.pins_of(doc, bind.fit(doc, full(spec), ING), ING)["broll"]
+    assert rows[1]["shows"][0]["word"] == "the"
+    assert rows[1]["shows"][0]["layout"] == "screen"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("layout", ["screen", "screen+cam"])
+def test_the_finished_film_shows_the_clip_without_the_speaker(tmp_path, layout):
+    """The profile says ``layout = "screen"``, the storyboard is approved: the clip has the whole frame. With the other
+    setting the speaker (blue) stands over the red clip, as before."""
+    from .test_broll_stage import _frames, _run, _take
+
+    folder = _take(tmp_path, layout=layout)
+    sets = ("camoverlay.enabled=true", "camoverlay.style=rounded")
+    out = _run(tmp_path, folder, *sets, "cut.max_pause=5")
+    ctx = _ctx_of(out, folder, tmp_path)
+    ctx.profile.values.update({"camoverlay.enabled": True, "camoverlay.style": "rounded"})
+    pins.write(
+        ctx.work, {"broll": [{"key": "only", "id": ""}, ask(shows("screen-map.mp4", at=3.0, hold=1.9), spans=((2.0, 6.0),))]}
+    )
+    for name in ("broll", "camoverlay", "render"):
+        assert run_stage(ctx, load_stages()[name]), name
+    (sp,) = read_artifact(ctx.w("broll.json"), "broll")["spans"]
+    frame = _frames(out / "out" / "master.mp4")[(sp["f0"] + sp["f1"]) // 2]
+    blue = float(np.mean((frame[..., 2] > 180) & (frame[..., 0] < 80)))
+    assert sp["layout"] == layout and (blue == 0.0 if layout == "screen" else blue > 0.02)
+
+
+@needs_ffmpeg
+def test_the_film_plays_the_end_of_the_clip(tmp_path):
+    """A clip that turns from red to green: over "this decade" the finished film ends on green."""
+    from .test_broll_stage import _ff, _frames, _run, _take
+
+    folder = _take(tmp_path)
+    halves = "color=c=red:s=640x360:r=30:d=6[a];color=c=lime:s=640x360:r=30:d=2[b];[a][b]concat=n=2:v=1"
+    _ff("-f", "lavfi", "-i", halves, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", folder / "screen-map.mp4")
+    out = _run(tmp_path, folder, "cut.max_pause=5")
+    ctx = _ctx_of(out, folder, tmp_path)
+    start = CT.fit(8.0, 2.0, [[0, 1880], [1, 2023]], [(NOW, NOW)])
+    pins.write(
+        ctx.work,
+        {"broll": [{"key": "only", "id": ""}, ask(shows("screen-map.mp4", at=3.0, hold=2.0, start=start), spans=((2.0, 5.2),))]},
+    )
+    for name in ("broll", "render"):
+        assert run_stage(ctx, load_stages()[name]), name
+    (sp,) = read_artifact(ctx.w("broll.json"), "broll")["spans"]
+    assert sp["clip_f0"] + sp["f1"] - sp["f0"] == 240, "the last picture is the clip's last"
+    mid = _frames(out / "out" / "master.mp4")[sp["f1"] - 10].reshape(-1, 3).mean(0)
+    assert mid[1] > 180 and mid[0] < 80
+
+
+# ------------------------------------------------------------------------------------------------ to see and to change
+pytest.importorskip("starlette")
+from .test_serve_storyboard import A, take  # noqa: E402, F401 - the fixture
+from .test_storyboard_offers import it  # noqa: E402, F401 - the fixture
+
+
+@pytest.fixture
+def dated(it, monkeypatch):  # noqa: F811
+    """The harbour storyboard whose first part says "this decade" at 4.4 s, and a map of the style."""
+    monkeypatch.setattr("rushes.serve.storyboard.speaker_over", lambda *a: True)
+    real = edits.words_of
+
+    def words_of(doc, files):
+        out = real(doc, files)
+        out[A]["times"] = [[4.4, 2.0, 5.5, NOW, NOW]]
+        return out
+
+    monkeypatch.setattr(edits, "words_of", words_of)
+    it.style(map={"file": "map.mp4", "phrases": ["the harbour"], "years": [1880, 2023], "max_s": 2.0, "layout": "screen"})
+    it.view = lambda: steer.view(it.take, it.run, it.prof)
+    it.first = lambda: it.view()["parts"][0]["pictures"][0]
+    return it
+
+
+def test_the_view_says_which_part_shows_first_and_last(dated):
+    (offer,) = dated.page()["offers"]
+    dated.do({"do": "take_offer", "offer": offer["id"]})
+    got = dated.first()
+    assert got["to"] == pytest.approx(9.0) and got["years"][1] == 2023 and got["speaker"] is False
+    assert "to 9.0 of the clip" in steer.text_of(dated.view()) and "without the speaker" in steer.text_of(dated.view())
+    row_ = next(p for p in dated.page()["pictures"] if p["file"] == "map.mp4")
+    assert row_["fit"] == {"run": [[0.0, 1880], [1.0, 2023]], "layout": "screen"}
+
+
+def test_whether_the_speaker_stays_is_changed_on_the_storyboard(dated):
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 1.0})
+    assert dated.first()["speaker"] is False, "as the profile has it"
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    assert dated.first()["speaker"] is True and dated.first()["to"] == pytest.approx(9.0)
+    part = approve.approve(dated.take, dated.run, "talking-head")["parts"][0]
+    assert part["seen"]["layout"] == "screen+cam"
+    dated.do({"do": "picture", "part": 1, "which": 1, "file": "boat.mp4"})
+    assert "layout" not in offers.pictures({"seen": edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"] | {"more": []}})[0]
+
+
+def test_a_picture_added_by_hand_fits_and_a_part_chosen_by_hand_stays(dated):
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 1.0})
+    assert dated.first()["from"] == 8.0
+    dated.do({"do": "picture", "part": 1, "which": 1, "seconds": 0.6})
+    assert dated.first()["from"] == 8.4 and dated.first()["to"] == 9.0
+    dated.do({"do": "picture", "part": 1, "which": 1, "from": 3.0})
+    dated.do({"do": "picture", "part": 1, "which": 1, "seconds": 1.0})
+    assert dated.first()["from"] == 3.0
+
+
+def test_an_old_approval_is_still_the_approved_one(dated):
+    """The profile's layout reaches the page and the build without a change of the storyboard itself."""
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    pic = {"kind": "clip", "file": "map.mp4", "from": 0.0, "hold": 1.0, "start": {"word": "harbour", "t": 4.0}}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    dated.style()
+    approve.approve(dated.take, dated.run, "talking-head")
+    dated.style(map={**MAP, "layout": "screen"})
+    assert dated.page()["approval"]["state"] == "approved" and dated.first()["speaker"] is False
+
+
+def test_the_speaker_is_only_spoken_of_where_there_is_one(tmp_path):
+    from rushes.serve.storyboard import speaker_over
+
+    style = lambda on: SimpleNamespace(get=lambda k, d=None: on)  # noqa: E731
+    assert speaker_over(tmp_path, style(True)) and not speaker_over(tmp_path, style(False)) and not speaker_over(tmp_path, None)
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work/ingest.json").write_text('{"cam": "face.mp4"}')
+    assert not speaker_over(tmp_path, style(True)), "a second camera shows them all the time"
+
+
+@pytest.mark.parametrize("bad", ["cam", None, 1])
+def test_a_wrong_layout_is_refused(bad):
+    pic = {"kind": "clip", "file": "a.mp4", "from": 0, "hold": 1}
+    edit_log._check_value("beats/x/seen", {"seen": {**pic, "layout": "screen"}})
+    with pytest.raises(Exception, match="Invalid value"):
+        edit_log._check_value("beats/x/seen", {"seen": {**pic, "layout": bad}})
+
+
+@needs_ffmpeg
+def test_the_part_that_shows_gets_its_light_copy(tmp_path, monkeypatch):
+    """The end of a long clip lies after its first half minute: the page needs a copy of that part to show it."""
+    from rushes.serve.storyboard import Boards
+    from rushes.storyboard import read
+
+    made = []
+    take_ = tmp_path / "t"
+    take_.mkdir()
+    (take_ / "map.mp4").write_bytes(b"x")
+    monkeypatch.setattr(
+        read, "look_at_file", lambda p, *a: {"kind": "video", "picture_s": 75.0, "duration": 75.0, "dir": str(tmp_path)}
+    )
+    monkeypatch.setattr(read, "light_copy", lambda r, piece, n: made.append(piece[0]))
+    monkeypatch.setattr(in_time, "counter", lambda *a: [])
+    monkeypatch.setattr("threading.Thread.start", lambda self: self.run())
+    files = {"map.mp4": {"light": [True, False, False]}}
+    for _ in range(2):
+        Boards().prepare(take_, tmp_path, None, {"map.mp4"}, files, {"map.mp4": {2}})
+    assert made == [2, 2]
+    Boards().prepare(take_, tmp_path, None, {"map.mp4"}, files, {"map.mp4": {0}})
+    assert made == [2, 2]
+
+
+def test_insert_window_keeps_a_time_hint():
+    assert propose.insert_window({"at_s": 3.0, "max_s": 4.0}, 20.0) == (3.0, 4.0)
+    assert propose.insert_window({"cumulative": True, "max_s": 4.0}, 20.0) == (16.0, 4.0)
+    assert propose.insert_window({}, None) == (0.0, 6.0)

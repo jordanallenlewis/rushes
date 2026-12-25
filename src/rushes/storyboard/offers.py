@@ -18,7 +18,7 @@ import re
 from typing import Any
 
 from ..decision_id import rev_of
-from . import edits
+from . import edits, in_time
 from .bind import _shown
 
 NEAR_S = 0.35  # a picture that starts this close to a word starts on it
@@ -27,7 +27,7 @@ MOST = 40
 
 def pictures(beat: dict) -> list[dict]:
     """The pictures laid over a part, each as an edit can hold it."""
-    own = ("kind", "file", "from", "hold", "start", "shows", "why")
+    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout")
     rows = _shown({"seen": beat.get("seen") or {"kind": "speaker"}})
     return [{"from": 0.0, "hold": 6.0, **{k: s[k] for k in own if k in s}} for s in rows]
 
@@ -48,7 +48,7 @@ class _Finder:
         from .approve import said_in  # noqa: PLC0415
 
         beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
-        self.entries, self.prof, self.have, self.made = entries, prof, have, doc["made"]
+        self.entries, self.prof, self.have, self.made, self.said = entries, prof, have, doc["made"], said
         self.was = (self.made.get("style") or {}).get("broll.inserts") or {}
         self.rows = [r for r in edits.resolve(doc, said, entries)["parts"] if r["keep"]]
         self.words = {r["id"]: said_in(r, said.get(r["id"]), beats[r["id"]]["heard"]["trims"]) for r in self.rows}
@@ -71,6 +71,11 @@ class _Finder:
     def at(self, row: dict, pic: dict) -> float:
         return (pic.get("start") or {"t": row["t0"]})["t"]
 
+    def covers(self, row: dict, pic: dict, t: float) -> bool:
+        """Whether the picture comes in on this word, or came in a little earlier to stay up long enough and still shows."""
+        a, b = (in_time.played(row["spans"], x) for x in (self.at(row, pic), t))
+        return abs(self.at(row, pic) - t) < NEAR_S or a < b < a + pic["hold"]
+
     def offer(self, of: str, clip: dict, row: dict | None, word: str = "", t: float = 0.0, **more: Any) -> None:
         """``set``: what taking it changes; empty where it has no place yet (``part`` is None) or no time to be seen."""
         hold, start, gone = more["hold"], more.get("start", 0.0), more.get("gone")
@@ -89,6 +94,9 @@ class _Finder:
             before = lambda x: sum(max(0.0, min(b, x) - a) for a, b in row["spans"])  # noqa: E731
             ends = [before(self.at(row, p)) for p in rest if self.at(row, p) > t]
             out["seconds"] = edits.r3(max(0.0, min([hold, row["s"] - before(t), *(e - before(t) for e in ends)])))
+            pic["from"] = out["from"] = self.starts(clip, row, word, t, out["seconds"], start)
+            if clip.get("fit", {}).get("layout"):
+                pic["layout"] = clip["fit"]["layout"]
             if out["seconds"] >= edits.PART_MIN_S:
                 out["instead"] = old["file"] if old and old["file"] != clip["file"] else ""
                 out["set"] = [{"entry": f"beats/{row['id']}/seen", "to": laid([*rest, pic])}]
@@ -96,6 +104,15 @@ class _Finder:
                     left = [p for p in self.shown[home["id"]] if p is not gone]
                     out["set"].append({"entry": f"beats/{home['id']}/seen", "to": laid(left)})
         self.out.append(out)
+
+    def starts(self, clip: dict, row: dict, word: str, t: float, shown: float, start: float) -> float:
+        """The part of the clip that fits what is said over it."""
+        if clip["kind"] != "clip":
+            return start
+        how = in_time.facts(clip["file"], self.prof, (clip.get("fit") or {}).get("run"), word)
+        until = in_time.moment(row["spans"], in_time.played(row["spans"], t) + shown)
+        got = in_time.part_of(how, clip["seconds"], shown, self.said.get(row["id"], {}).get("times") or [], t, until)
+        return start if got is None else got
 
     def style(self) -> None:
         """The pictures of the style (``broll.inserts``) whose words are said in the video and that do not show there."""
@@ -113,7 +130,7 @@ class _Finder:
             start, hold = insert_window(cfg, clip["seconds"])
             same = {k: cfg.get(k) for k in ("file", "phrases")} == {k: was.get(k) for k in ("file", "phrases")}
             mine = [(r, p) for r in self.rows for p in self.shown[r["id"]] if p["file"] == clip["file"]]
-            on = next(((r, p, w, t) for r, p in mine for s, w, t in spots if s is r and abs(self.at(r, p) - t) < NEAR_S), None)
+            on = next(((r, p, w, t) for r, p in mine for s, w, t in spots if s is r and self.covers(r, p, t)), None)
             if on is not None:
                 r, p, w, t = on
                 longer = cfg.get("max_s") != was.get("max_s") and abs(p["hold"] - hold) > 0.05

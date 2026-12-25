@@ -2,7 +2,7 @@
   // The pictures over one part: each can be changed, moved, shown longer or removed on its own. Below them the pictures
   // Rushes offers, from the style or new in the footage folder. Nothing changes until one is taken.
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { addPicture, fileName, holdPicture, laidOver, lay, nameOf, seconds, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
+  import { addPicture, fileName, holdPicture, inTime, laidOver, lay, nameOf, partShown, seconds, shiftPicture, speakerStays, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
   import Icon from './Icon.svelte';
 
   let { b, id }: { b: BoardSession; id: string } = $props();
@@ -23,34 +23,49 @@
   const called = (file?: string) => `“${fileName(file ?? '')}”`;
   const still = (file: string, from = 0) => {
     const f = b.answer!.files[file];
-    return f && (f.kind === 'still' || f.light[Math.floor(from / 30)]) ? b.media.still(f.key, f.kind === 'still' ? 0 : Math.min(from + 1, Math.max(0, f.duration - 0.2))) : null;
+    const at = f && f.kind !== 'still' ? Math.max(0, Math.min(from, f.duration - 0.2)) : 0;
+    return f && (f.kind === 'still' || f.light[Math.floor(at / 30)]) ? b.media.still(f.key, at) : null;
   };
-  function change(say: string, to: Seen[] | null) {
+  /** `k`: which picture it is about, `was`: which one it was before; then the part of the clip follows the words. */
+  function change(say: string, to: Seen[] | null, k?: number, was?: number) {
+    if (to && k !== undefined) to = inTime(beat, part, said, files, to, k, was);
     if (to) b.edit(`${say} on “${nameOf(beat)}”`, lay(id, to));
   }
   function choose(f: PictureFile) {
     const k = choosing;
     choosing = null;
-    if (k === 'new') change(`Added ${called(f.file)}`, addPicture(beat, part, said, f));
-    else if (k !== null) change(`${called(f.file)} instead of ${called(rows[k].seen.file)}`, swapPicture(beat, part, k, f));
+    if (k === 'new') change(`Added ${called(f.file)}`, addPicture(beat, part, said, f), rows.length);
+    else if (k !== null) change(`${called(f.file)} instead of ${called(rows[k].seen.file)}`, swapPicture(beat, part, k, f), k);
   }
   function remove(k: number) {
     open = null;
     change(`Removed ${called(rows[k].seen.file)}`, rows.filter((_, i) => i !== k).map((x) => x.seen));
   }
+  function speaker(k: number, layout: 'screen+cam' | 'screen') {
+    if (speakerStays(rows[k].seen, files) === (layout === 'screen+cam')) return;
+    change(layout === 'screen' ? `Hid the speaker during ${called(rows[k].seen.file)}` : `Kept the speaker in front of ${called(rows[k].seen.file)}`, rows.map((x, i) => (i === k ? { ...x.seen, layout } : x.seen)));
+  }
   const here = (o: Offer) => addPicture(beat, part, said, { file: o.file, kind: o.kind, seconds: o.hold, of: '' });
   const fits = (o: Offer) => (o.part ? o.set.length > 0 : here(o) !== null);
   function take(o: Offer) {
     if (o.part) b.edit(`Added ${called(o.file)} on “${nameOf(beat)}”`, Object.fromEntries(o.set.map((c) => [c.entry, 'to' in c ? c.to : undefined])));
-    else change(`Added ${called(o.file)}`, here(o));
+    else change(`Added ${called(o.file)}`, here(o), rows.length);
   }
   const leave = (o: Offer) => b.edit(`Left ${called(o.file)} out`, { [`offers/${o.id}`]: { left: true } });
   const spare = $derived(files.some((f) => addPicture(beat, part, said, f) !== null));
 </script>
 
 {#snippet thumb(file: string, kind: string | undefined, from = 0)}
-  {@const url = still(file, from)}
+  {@const url = still(file, from + 1)}
   <span class="thumb">{#if url}<img src={url} alt="" />{:else}<Icon name={kind === 'still' ? 'image' : 'film'} />{/if}</span>
+{/snippet}
+{#snippet ends(file: string, first: number, last: number, years: [number, number] | null)}
+  <span class="ends" data-testid="part-shown">
+    {#each [first, last] as at, i (i)}
+      {@const url = still(file, at)}
+      <span class="thumb">{#if url}<img src={url} alt="{i ? 'Last' : 'First'} picture{years ? `, ${years[i]}` : ''}" />{:else}<Icon name="film" />{/if}</span>
+    {/each}
+  </span>
 {/snippet}
 {#snippet chooser()}
   <ul class="choose" aria-label="Your pictures">
@@ -80,25 +95,39 @@
 
 <div class="pictures" data-testid="pictures">
   {#each rows as { seen, at, end }, k (k)}
+    {@const shows = partShown(rows[k], files)}
+    {@const stays = speakerStays(seen, files)}
     <div class="one">
       <button class="row" aria-expanded={open === k} onclick={() => { open = open === k ? null : k; choosing = null; }}>
-        {@render thumb(seen.file ?? '', seen.kind, seen.from)}
+        {#if shows}{@render ends(seen.file ?? '', shows.first, shows.last, shows.years)}{:else}{@render thumb(seen.file ?? '', seen.kind, seen.from)}{/if}
         <span class="text"><b>{seen.shows?.replace(/\.$/, '') ?? fileName(seen.file ?? '')}</b>
-          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}</small></span>
+          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}{#if shows?.years}. Shows {shows.years[0] === shows.years[1] ? shows.years[0] : `${shows.years[0]} to ${shows.years[1]}`}{/if}{#if b.answer!.speaker && !stays}. The speaker is hidden{/if}</small></span>
         <Icon name={open === k ? 'chevron-down' : 'chevron-right'} size={14} />
       </button>
       {#if open === k}
         {@const earlier = startPicture(beat, part, said, k, -1)}
         {@const later = startPicture(beat, part, said, k, 1)}
         {@const shorter = holdPicture(beat, part, files, k, -0.5)}
-        {@const longer = holdPicture(beat, part, files, k, 0.5)}
+        {@const longer = holdPicture(beat, part, files, k, 0.5, said)}
+        {@const back = shiftPicture(beat, part, files, k, -1)}
+        {@const on = shiftPicture(beat, part, files, k, 1)}
         <div class="edit">
           <div class="line" role="group" aria-label="When it starts"><span>Starts</span>
-            <button class="btn" disabled={!earlier} title="One word earlier" onclick={() => change(`Started ${called(seen.file)} earlier`, earlier)}>Earlier</button>
-            <button class="btn" disabled={!later} title="One word later" onclick={() => change(`Started ${called(seen.file)} later`, later)}>Later</button></div>
+            <button class="btn" disabled={!earlier} title="One word earlier" onclick={() => change(`Started ${called(seen.file)} earlier`, earlier, k, k)}>Earlier</button>
+            <button class="btn" disabled={!later} title="One word later" onclick={() => change(`Started ${called(seen.file)} later`, later, k, k)}>Later</button></div>
           <div class="line" role="group" aria-label="How long it shows"><span>Shows</span>
-            <button class="btn" disabled={!shorter} title="Half a second less" onclick={() => change(`Showed ${called(seen.file)} shorter`, shorter)}>Shorter</button>
-            <button class="btn" disabled={!longer} title="Half a second more" onclick={() => change(`Showed ${called(seen.file)} longer`, longer)}>Longer</button></div>
+            <button class="btn" disabled={!shorter} title="Half a second less" onclick={() => change(`Showed ${called(seen.file)} shorter`, shorter, k, k)}>Shorter</button>
+            <button class="btn" disabled={!longer} title="Half a second more" onclick={() => change(`Showed ${called(seen.file)} longer`, longer, k, k)}>Longer</button></div>
+          {#if back || on}
+            <div class="line" role="group" aria-label="Part of the clip"><span>Clip</span>
+              <button class="btn" disabled={!back} title="An earlier part of the clip" onclick={() => change(`An earlier part of ${called(seen.file)}`, back)}>Earlier part</button>
+              <button class="btn" disabled={!on} title="A later part of the clip" onclick={() => change(`A later part of ${called(seen.file)}`, on)}>Later part</button></div>
+          {/if}
+          {#if b.answer!.speaker}
+            <div class="line" role="group" aria-label="The speaker over this picture"><span>Speaker</span>
+              <button class="btn" aria-pressed={stays} onclick={() => speaker(k, 'screen+cam')}>In front</button>
+              <button class="btn" aria-pressed={!stays} onclick={() => speaker(k, 'screen')}>Hidden</button></div>
+          {/if}
           <div class="line"><span></span>
             <button class="btn" aria-expanded={choosing === k} disabled={!files.length} onclick={() => (choosing = choosing === k ? null : k)}>Change picture</button>
             <button class="btn" onclick={() => remove(k)}>Remove</button></div>
@@ -126,6 +155,10 @@
   .row > :global(svg) { flex: none; color: var(--c-faint); }
   .thumb { flex: none; display: grid; place-items: center; width: 64px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-faint); }
   .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .ends { flex: none; display: flex; gap: 2px; }
+  .ends .thumb:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+  .ends .thumb:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+  .btn[aria-pressed='true'] { box-shadow: inset 0 0 0 1px var(--c-text); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .text b { overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-md); }
   small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }

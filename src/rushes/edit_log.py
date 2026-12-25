@@ -70,13 +70,17 @@ def _picture(seen: object) -> bool:
     """One picture, by the bare name of its file."""
     if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
         return False
-    if seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why"} or not {"file", "from", "hold"} <= seen.keys():
+    if (
+        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout"}
+        or not {"file", "from", "hold"} <= seen.keys()
+    ):
         return False
     file, start = seen["file"], seen.get("start")
     named = isinstance(file, str) and bool(file) and not file.startswith(".") and not set(file) & set("/\\\0")
     timed = _number(seen["from"]) and seen["from"] >= 0 and _number(seen["hold"]) and seen["hold"] > 0
     said = start is None or (isinstance(start, dict) and isinstance(start.get("word"), str) and _number(start.get("t")))
-    return named and timed and said and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why"))
+    over = seen.get("layout", "screen") in ("screen+cam", "screen")  # whether the speaker stays over it
+    return named and timed and said and over and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why"))
 
 
 def _check_value(entry: str, value: object) -> None:

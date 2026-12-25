@@ -116,11 +116,12 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
-   - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest year or
-     decade spoken in the span ("2023", "the 1950s") sets where the window ends (`clip_f1`); with two years spoken
-     ("from 1880 to 1950"), the earlier one is where it starts at the latest. An early year bounds the window: the
-     clip plays up to it and then holds (or slows), never past it. Only a bare four-digit word counts ("2,000" and
-     "2.5" do not).
+   - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest
+     time spoken in the span, or else in the same sentence, sets where the window ends (`clip_f1`): a year ("2023",
+     "nineteen fifty"), a decade ("the 1950s"), a time counted back ("forty years ago"), or the clip's end for words
+     about now ("today", "this decade", "in recent years"). With two years spoken ("from 1880 to 1950"), the earlier
+     one is where it starts at the latest. An early year bounds the window: the clip plays up to it and then holds (or
+     slows), never past it. "2,000", "2.5" and "2000 people" are no years (`rushes.clip_time`).
    - `window = "end"`, or `"auto"` with `cumulative = true` (an animation that builds up, such as a map of warming
      over time): the window ends at the clip's end, where the data is latest.
    - Otherwise the clip plays from its `playback` position.
@@ -128,6 +129,17 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    A window shorter than the span holds its last frame (`overrun = "hold"`), slows down to fill the span
    (`"slow"`, never below half speed, then holds) or loops (`"loop"`). The span records `window`
    (`mode`, `clip_f0`, `speed`, `reason`), and its reason ends with the window choice.
+
+### With an approved storyboard
+
+An approved storyboard says where each picture shows, for how long and which part of the clip. A clip that an insert
+names (its `file` matches) keeps the insert's other settings: `layout`, `transition_s`, `min_s`, `kind`, `focus` and
+`screen`. Whether the speaker stays over a clip can be changed on the storyboard, and that comes before the insert.
+Every other clip is shown `screen+cam`.
+
+The storyboard picks the part of a clip by the same rule as above. It knows the years a clip runs through from the
+insert (`years`), from a year counter in the picture (this needs the `ocr` extra) or from the file name
+("warming_1880-2023.mp4").
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either

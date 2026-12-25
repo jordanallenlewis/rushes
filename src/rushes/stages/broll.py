@@ -125,6 +125,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
+        own = path
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +140,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path)}
+        out[name] = {"file": str(path), "duration": format_duration(pr, path), "of": str(own)}
     return out
 
 
@@ -542,7 +543,7 @@ def matched_seams(
     "broll",
     pins=["broll"],
     edits=("broll",),
-    version=5,
+    version=6,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
@@ -577,7 +578,12 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
     if board:
         found = _board_found(ctx, fps)
-        inserts = {n: {"kind": "footage", "min_read_s": 0.0, "repeat": True} for n in found}
+        mine = lambda s: B.insert_for(
+            ctx.p("broll.inserts") if ctx.p("broll.enabled", True) else {}, s["file"], s.get("word", "")
+        )  # noqa: E731
+        shown = {s["file"]: s for a in reversed(wanted) for s in reversed(a["shows"])}  # of one file its first showing
+        # what the profile says about its own clip stays; where, how long and which part is the storyboard's
+        inserts = {n: {"kind": "footage", **(mine(shown[n]) or {}), "min_read_s": 0.0, "repeat": True} for n in found}
     else:
         found = insert_files(ctx, ing)
     usable = {k: (B.generated_insert(v) if found[k].get("generated") else v) for k, v in inserts.items() if k in found}
@@ -611,6 +617,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         p.spans, odd = follow.pictures(
             wanted, follow.Clock(edl["pieces"], words, fps), clip_frames, vetoes or [], gaps,
             layout=B.INSERT_DEFAULTS["layout"], floor_s=float(cfg["min_on_screen_s"] or B.DEFAULTS["min_on_screen_s"]),
+            settings=mine,
         )  # fmt: skip
         p.considered = [
             B._record(f"B-roll {x['insert']} at {x['out0']:.2f} s", {"insert": x["insert"]}, x["reason"], x["id"], x)
@@ -681,8 +688,9 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     fills: dict[tuple, dict] = {}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
-        if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
-            sp["generated"] = found[sp["insert"]]["generated"]
+        rec = found[sp["insert"]]
+        if made := rec.get("generated"):
+            sp["generated"] = made  # provenance: this span shows generated media (rushes#259)
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
@@ -731,7 +739,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         own, styles = sp.get("transition_s"), follow.styles(sp, house)
         want_in, want_out = (x_in, x_out) if own is None else (float(own), float(own))
-        if sp.get("joins"):  # approved: it has a length whatever the profile joins with
+        if sp.get("joins") and own is None:  # approved: it has a length whatever the profile joins with
             want_in, want_out = want_in or JOIN_S, want_out or JOIN_S
         fade_in = 0.0 if styles["in"] in ("none", "cut") else min(want_in, dur / 3)
         fade_out = 0.0 if styles["out"] in ("none", "cut") else min(want_out, dur / 3)

@@ -252,7 +252,8 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
         if shown:
             rows_ = [
                 {"file": s["file"], "still": s["kind"] == "still", "from": s.get("from") or 0.0, "hold": s.get("hold") or p["seconds"],
-                 "at": r["at"][s["start"]["t"]] if s.get("start") else None}
+                 "at": r["at"][s["start"]["t"]] if s.get("start") else None, "word": (s.get("start") or {}).get("word", ""),
+                 **({"layout": s["layout"]} if s.get("layout") else {})}
                 for s in shown
             ]  # fmt: skip
             joins = {"in": parts[k - 1]["join"] if k else None, "out": p["join"] if after else None}

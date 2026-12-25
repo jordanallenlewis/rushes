@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..clip_time import times
 from ..contract import RushesError
 from .board import STUMBLE_GAP_S, spell
 
@@ -217,8 +218,11 @@ def check_result(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> 
 
 # ------------------------------------------------------------------------------------------------- words and captions
 def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
-    """``words`` for ``resolve``: per part what is said in it and how close the next voice is. ``files``: file -> words."""
-    out = {}
+    """``words`` for ``resolve``: per part what is said in it and how close the next voice is, and the ``times`` that are
+    named there (``clip_time.times``), where there are any. ``files``: file -> words."""
+    out: dict[str, dict] = {}
+    named = {n: times([(w["w"], w["t0"]) for w in files.get(n) or []]) for n in {b["at"]["file"] for b in doc["beats"]}}
+    playing = [(b["at"], b["heard"]["trims"]) for b in doc["beats"]]
     for b in [*doc["beats"], *doc["left_out"]]:
         at, rows = b["at"], files.get(b["at"]["file"]) or []
         inside = [w for w in rows if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
@@ -227,7 +231,20 @@ def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
             "before": max((r3(w["t1"]) for w in rows if w["t1"] <= at["t0"] + 0.02), default=None),
             "after": min((r3(w["t0"]) for w in rows if w["t0"] >= at["t1"] - 0.02), default=None),
         }
+        # the times that are named in its sentences, also just outside it, as long as the words are in the video
+        own = [
+            [r3(x) for x in m]
+            for m in named.get(at["file"], [])
+            if m[1] <= at["t1"] and m[2] >= at["t0"]
+            and any(p["file"] == at["file"] and p["t0"] - 0.02 <= m[0] <= p["t1"] and not _cut_out(m[0], t) for p, t in [*playing, (at, b["heard"]["trims"])])
+        ]  # fmt: skip
+        if own:
+            out[b["id"]]["times"] = own
     return out
+
+
+def _cut_out(t: float, trims: list[list[float]]) -> bool:
+    return any(a <= t < b for a, b in trims)
 
 
 def taken_out(t0: float, t1: float, trims: list[list[float]]) -> bool:

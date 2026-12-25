@@ -4,6 +4,7 @@
 import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { Score } from './scenePlayer';
+import { fit, heard as named, yearAt, type ClipFit, type Layout, type Mark, type Run } from './clipTime';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -11,6 +12,8 @@ export interface Seen {
   kind: 'speaker' | 'scene' | 'sound' | 'clip' | 'still' | 'screen' | 'missing';
   file?: string; from?: number; hold?: number; shows?: string; say?: string; why?: string; shot?: number;
   start?: { word: string; t: number };
+  /** Whether the speaker stays over it, where somebody or the style decided it. */
+  layout?: Layout;
   more?: Seen[]; otherwise?: Seen; until_then?: Seen; then?: string[];
 }
 export interface BeatCard { kind: 'title-card' | 'end-card' | 'callout'; text: string; sub?: string; t?: number }
@@ -31,9 +34,9 @@ export interface BoardDoc {
   alternative_titles?: string[];
   thumbnail?: { file: string; time: number; idea: string } | null;
 }
-export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
+export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[]; /** The times that are named. */ times?: Mark[] }
 export type Words = Record<string, Said>;
-export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[] }
+export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[]; run?: Run }
 export interface Making {
   state: 'running' | 'done' | 'failed' | 'stopped';
   step: 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
@@ -53,10 +56,12 @@ export interface BoardAnswer {
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
   pictures?: PictureFile[]; offers?: Offer[];
+  /** The speaker can stay over a clip in this video. */
+  speaker?: boolean;
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
-export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string }
+export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string; /** What decides which part of it shows. */ fit?: ClipFit }
 export interface Offer {
   id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
   /** null: a new file that has no place yet; it is shown on the part the person chooses. */
@@ -359,7 +364,7 @@ const JOINS: Record<string, Join> = {
   zoom: { style: 'zoom', s: 0.4 }, slide: { style: 'slide', s: 0.4 },
 };
 
-interface Shown { seen: Seen; at: number; end: number }
+export interface Shown { seen: Seen; at: number; end: number }
 /** The clips over the voice of a part, in seconds from its start. */
 const shownOver = (b: Beat, p: Part): Shown[] => laidOver(b, p).filter((x) => x.end - x.at > 0.2);
 /** Every picture laid over a part, also one that has no time to be seen. */
@@ -385,8 +390,8 @@ export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
 /** A picture as an edit holds it. */
-function bare({ kind, file, from, hold, start, shows, why }: Seen): Seen {
-  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }) };
+function bare({ kind, file, from, hold, start, shows, why, layout }: Seen): Seen {
+  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }), ...(layout && { layout }) };
 }
 /** The entry that lays these pictures over a part, in the order they start. */
 export function lay(id: string, rows: Seen[]): Record<string, unknown> {
@@ -410,10 +415,12 @@ export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number
   return put(all, i, { ...one.seen, start: { word, t } });
 }
 /** The pictures with one of them shown longer or shorter; null when it cannot be. */
-export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: number): Seen[] | null {
+export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: number, said?: Said): Seen[] | null {
   const all = laidOver(b, p), one = all[i];
   if (!one) return null;
-  const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, one.seen));
+  // a part that was chosen to fit the words starts earlier when it shows longer, so all of the clip is there to show
+  const free = said && byItself(b, p, said, files, i) ? { ...one.seen, from: 0 } : one.seen;
+  const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, free));
   const now = one.end - one.at, to = r3(Math.min(room, Math.max(PICTURE_MIN_S, now + by)));
   return Math.abs(to - now) < 0.05 || to < PICTURE_MIN_S ? null : put(all, i, { ...one.seen, hold: to });
 }
@@ -434,6 +441,44 @@ export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureF
     return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
   }
   return null;
+}
+
+/** The second of its clip that fits what is said over a picture; null: nothing says which part. */
+function fits(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number): number | null {
+  const one = laidOver(b, p)[i], f = files.find((x) => x.file === one?.seen.file);
+  if (!one || one.seen.kind !== 'clip' || !f?.fit) return null;
+  let left = one.end, t1 = p.t1;
+  for (const [a, c] of p.spans) { if (left <= c - a + 1e-6) { t1 = a + left; break; } left -= c - a; }
+  return fit(f.seconds, one.end - one.at, f.fit, named(said?.times ?? [], one.seen.start?.t ?? p.t0, t1));
+}
+const byItself = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number) => {
+  const to = fits(b, p, said, files, i);
+  return to !== null && Math.abs(to - (laidOver(b, p)[i].seen.from ?? 0)) < 0.06;
+};
+/** `rows` after picture `i` was added or changed, with the part of its clip that fits the words now. A part somebody chose by
+ *  hand stays (`was`: which picture of `b` it was before). */
+export function inTime(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], rows: Seen[], i: number, was?: number): Seen[] {
+  if (was !== undefined && laidOver(b, p)[was]?.seen.file === rows[i].file && !byItself(b, p, said, files, was)) return rows;
+  const order = [...rows].sort((x, y) => (x.start?.t ?? -1) - (y.start?.t ?? -1));
+  const [first, ...more] = order;
+  const to = fits({ ...b, seen: { ...first, more, otherwise: b.seen?.otherwise ?? b.seen } }, p, said, files, order.indexOf(rows[i]));
+  return to === null ? rows : rows.map((s, k) => (k === i ? { ...s, from: to } : s));
+}
+/** The pictures with one of them showing an earlier or a later part of its clip; null when there is no more of it. */
+export function shiftPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: -1 | 1): Seen[] | null {
+  const all = laidOver(b, p), one = all[i], f = files.find((x) => x.file === one?.seen.file);
+  if (!one || one.seen.kind !== 'clip' || !f?.seconds) return null;
+  const from = one.seen.from ?? 0, to = r3(Math.max(0, Math.min(f.seconds - (one.end - one.at), from + by * Math.max(0.5, f.seconds / 20))));
+  return (to - from) * by < 0.05 ? null : put(all, i, { ...one.seen, from: to });
+}
+/** Whether the speaker stays over a picture: as decided here, else as the style has it for this clip. */
+export const speakerStays = (s: Seen, files: PictureFile[]): boolean => (s.layout ?? files.find((f) => f.file === s.file)?.fit?.layout ?? 'screen+cam') === 'screen+cam';
+/** The first and the last moment of its clip that shows, and the years there when it runs through some. */
+export function partShown(x: Shown, files: PictureFile[]): { first: number; last: number; years: [number, number] | null } | null {
+  if (x.seen.kind !== 'clip' || x.end - x.at < 0.2) return null;
+  const f = files.find((y) => y.file === x.seen.file), first = x.seen.from ?? 0, end = first + x.end - x.at;
+  const run = f?.fit?.run, all = f?.seconds || end;
+  return { first, last: Math.max(first, Math.min(end, all) - 0.1), years: run?.length ? [yearAt(run, first / all), yearAt(run, end / all)] : null };
 }
 
 /** The still that stands for a part on its card. */
