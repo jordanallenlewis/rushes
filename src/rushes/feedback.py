@@ -305,6 +305,15 @@ def _same_join(x: dict, where: dict) -> bool:
     )
 
 
+def _join_holds(change: dict, ed: dict, asked: dict) -> bool:
+    """Whether the edits still hold what an answer wrote. ``asked``: the feedback file's ``profile``, which is written after
+    the answers, so a value of its own stands."""
+    if change["path"] == "transitions":
+        return change["value"] in (ed.get("transitions") or [])
+    key = change["path"].removeprefix("profile.")
+    return key in asked or (ed.get("profile") or {}).get(key) == change["value"]
+
+
 def _join_now(e: dict, ed: dict | None) -> dict:
     """``{style, duration_s}`` of a transition as it was answered last: the pack shows that only once it is drawn again."""
     if e["join"] == "bumper":
@@ -816,15 +825,22 @@ def _near(pack: dict, t: float) -> list[str]:
 
 def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
     """A done decision is not re-applied when this same file holds a decision applied after it (by the applied-log) on
-    the same edit path: the file itself records that it was undone on purpose (drag in, then back out)."""
+    the same edit path: the file itself records that it was undone on purpose (drag in, then back out). A transition's path
+    is its own join, not the list all of them are in."""
+
+    def place(c: dict) -> str:
+        if c["path"] != "transitions":
+            return c["path"]
+        return canon([c["value"].get(k) for k in ("join", "t", "rush", "insert", "cold_open")])
+
     order = {r["entry"]: n for n, r in enumerate((log or {}).get("applied") or [])}
     if fp not in order:
         return False
-    paths = {c["path"] for c in (log["applied"][order[fp]].get("changes") or [])}
+    paths = {place(c) for c in (log["applied"][order[fp]].get("changes") or [])}
     for other in decisions:
         ofp = entry_fp(other)
         if ofp != fp and order.get(ofp, -1) > order[fp]:
-            if paths & {c["path"] for c in log["applied"][order[ofp]].get("changes") or []}:
+            if paths & {place(c) for c in log["applied"][order[ofp]].get("changes") or []}:
                 return True
     return False
 
@@ -1030,9 +1046,15 @@ def apply(
         fp = entry_fp(entry)
         if fp in done:
             # A reverse drag can have a different piece id after a recut. Check the actual set edits.
-            if not entry.keys() & {"edges", "words"} or i not in index or _superseded(fp, decisions, log):
+            join = _section(i) == "transitions"
+            if not (join or entry.keys() & {"edges", "words"}) or i not in index or _superseded(fp, decisions, log):
                 continue
             for change in done[fp].get("changes") or []:
+                if join:  # answered otherwise since, and now the same again
+                    if _join_holds(change, edits or {}, feedback.get("profile") or {}):
+                        continue
+                    del done[fp]
+                    break
                 current = set((edits or {}).get(change["path"]) or [])
                 items = set(change["value"])
                 if (change["op"] == "add" and not items <= current) or (change["op"] == "remove" and items & current):

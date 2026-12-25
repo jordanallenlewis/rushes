@@ -1,1 +1,1 @@
-`[transitions]` now also sets the look of cuts and of chapter starts (`cut`, `chapter`), and every transition of a video is listed in Review with an id, so you can change one or make it a straight cut.
+`[transitions]` now also sets the look of cuts and of chapter starts (`cut`, `chapter`), and every transition of a video is listed in Review with an id, so you can change one or make it a straight cut. An answer you gave before counts again when you give it again: dissolve, straight cut, and the same dissolve once more.

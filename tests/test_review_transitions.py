@@ -190,6 +190,55 @@ def test_two_answers_in_a_row_both_count() -> None:
     assert out["edits"]["profile"] == {"transitions.bumper": {"style": "dissolve", "duration_s": 0.6}}
 
 
+def _file(pack: dict, edits: dict, log: dict, *entries: dict, profile: dict | None = None) -> dict:
+    """One Apply of the feedback file, as ``apply_to_run`` does it: the next edits and the log go into ``edits``, ``log``."""
+    got = fb.apply(pack, {"schema": "rushes.feedback/1", "decisions": list(entries), "profile": profile or {}}, edits, log=log)
+    log.setdefault("applied", []).extend(got["applied"] + got["approved"])
+    edits.clear(), edits.update(got["edits"])
+    return got
+
+
+@pytest.mark.parametrize("join", ["cut", "chapter", "broll_out", "layout_in", "bumper"])
+def test_an_answer_given_again_counts_again(join: str) -> None:
+    """Dissolve, taken out, the same dissolve once more: the last answer is the one that is drawn."""
+    pack, edits, log = _pack(), {}, {}
+    dissolve = {"id": _of(pack, join)["id"], "action": "change", "style": "dissolve", "duration_s": 0.5}
+    out = {"id": dissolve["id"], "action": "reject"}
+
+    def style() -> str:
+        return (edits["profile"]["transitions.bumper"] if join == "bumper" else edits["transitions"][0])["style"]
+
+    for entry, looks in ((dissolve, "dissolve"), (out, "none"), (dissolve, "dissolve"), (out, "none")):
+        assert not _file(pack, edits, log, entry)["already"] and style() == looks
+        assert _file(pack, edits, log, entry)["already"] and style() == looks  # the same file once more changes nothing
+
+
+def test_an_answer_of_another_join_does_not_hide_one_given_again() -> None:
+    pack, edits, log = _pack(), {}, {}
+    cut, clip = _of(pack, "cut")["id"], _of(pack, "broll_in")["id"]
+    first = {"id": cut, "action": "change", "style": "dissolve", "duration_s": 0.5}
+    whip = {"id": clip, "action": "change", "style": "whip"}
+    for entries in ((first,), ({"id": cut, "action": "reject"}, whip), (first, whip)):
+        got = _file(pack, edits, log, *entries)
+    assert [a["id"] for a in got["applied"]] == [cut] and [a["id"] for a in got["already"]] == [clip]
+    assert [x["style"] for x in edits["transitions"]] == ["dissolve", "whip"]
+
+
+def test_a_file_that_says_two_things_about_one_join_settles() -> None:
+    """The later one stands, however often the file is applied: two decisions at one place, or a value of the video."""
+    pack = _pack()
+    cut = _of(pack, "cut")
+    pack["transitions"].append({**cut, "id": cut["id"] + "-2"})
+    both = ({"id": cut["id"], "action": "change", "style": "dissolve"}, {"id": cut["id"] + "-2", "action": "reject"})
+    ends = {"id": _of(pack, "bumper")["id"], "action": "change", "style": "dissolve"}
+    edits, log, value = {}, {}, {"transitions.bumper": {"style": "none"}}
+    _file(pack, edits, log, *both, ends, profile=value)
+    before = json.dumps(edits)
+    got = _file(pack, edits, log, *both, ends, profile=value)
+    assert not got["applied"] and not got["changes"] and json.dumps(edits) == before
+    assert edits["transitions"][0]["style"] == "none" and edits["profile"] == value
+
+
 def _cold() -> dict:
     """An edit that opens with a copy of sentence 3 and 4, played again in their place: the cut between them is there twice."""
     body = _pieces()
