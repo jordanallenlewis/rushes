@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from rushes import history, pipeline
+from rushes.agent import tools
 from rushes.cli import build_parser, main
 from rushes.profiles import load
 from rushes.publish.in_step import OTHER, before_publishing
@@ -196,6 +197,28 @@ def test_thumbnails_with_the_title_from_before(publish, project):
     refused(publish(), "the thumbnails", "were made before the title")
 
 
+@pytest.mark.parametrize("rel", ["work/plan.json", "work/pins/package.json"])
+def test_what_the_video_does_not_read_itself(publish, project, rel):
+    """The topic, and the title an approved storyboard asks for: the video stays as it is, the text does not."""
+    (project.run / rel).parent.mkdir(parents=True, exist_ok=True)
+    (project.run / rel).write_text('{"topic": "Something else"}')
+    refused(publish(), "the title, the description and the chapters")
+    project.make("package", "thumbnails")
+    assert publish() is None
+    (project.run / rel).write_text('{"topic": "A third thing"}')
+    project.edits(cut=[3])
+    project.make("cut", "scan")
+    if "pins" in rel:  # it can be of the edit that waits
+        assert publish() is None
+
+
+def test_the_video_counts_and_not_a_later_check(publish, project):
+    """A check that ran again after another cut has read that cut; the video is still the one from before."""
+    project.edits(cut=[3])
+    project.make("cut", "scan", "qa")
+    assert publish() is None
+
+
 def test_text_newer_than_the_video(publish, project):
     """The other way round: the text was made again for an edit that has no video yet. Only a whole run helps."""
     project.edits(cut=[3])
@@ -276,6 +299,8 @@ def test_still_right_after_a_change_by_hand(publish, project):
     doc = json.loads(meta.read_text())
     doc["snippet"]["title"] = "A title of my own"
     meta.write_text(json.dumps(doc))
+    assert publish() is None
+    project.make("thumbnails", force=True)  # with that title on them
     assert publish() is None
 
 
@@ -361,7 +386,11 @@ def test_a_version_kept_without_records(publish, project, versions):
     for f in project.run.glob("versions/*/state.json"):
         f.unlink()
     versions.back(1)
+    film = project.run / "out/master.json"
+    film.write_text(json.dumps({"runtime": 60.2}))  # a file is some frames longer or shorter than the edit
     assert publish() is None
+    film.write_text(json.dumps({"runtime": 60.3}))
+    assert publish()["kind"] == "gate_failed"
     versions.back(2)
     error = refused(publish(), "the title, the description and the chapters")
     assert "--only" not in error["fix"]
@@ -488,6 +517,11 @@ def test_the_studio_and_the_agent_tools_say_it_before(project, capsys):
     said = status()
     assert said["why"] == f"{WORDS} {OTHER}" and said["fix"].startswith("rushes run")
     assert said["run"] == {"only": ["package", "thumbnails"]}
+    for name, doc in {"scan": {"policy": "fail", "hits": []}, "sentences": [], "words": []}.items():
+        (project.run / f"work/{name}.json").write_text(json.dumps(doc))  # an agent gets nothing that was not looked through
+    env = tools.call_tool("rushes_status", {"take": str(project.take), "profile": P}, root=project.take.parent)
+    assert env["ok"], env["error"]
+    assert env["data"]["publish_outdated"]["why"] == said["why"]  # what an agent gets
     project.state(lambda d: d["stages"]["package"].update(status="running"))
     assert status() is None  # it is being made
     project.state(lambda d: d["stages"]["package"].update(status="done"))
