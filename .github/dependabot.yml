@@ -22,6 +22,10 @@ updates:
     ignore:
       # mediapipe 0.10.34 and later send usage data to Google with no off switch (see pyproject.toml).
       - {dependency-name: mediapipe}
+      # cuBLAS 13.4.3.11 and cu12 12.9.3.13 exist for Linux only, and the app needs one version for Linux and Windows.
+      # Take both lines out when a newer version has a Windows file again (see pyproject.toml).
+      - {dependency-name: nvidia-cublas}
+      - {dependency-name: nvidia-cublas-cu12}
   - package-ecosystem: npm  # the web UI (ui/package.json + package-lock.json)
     directory: /ui
     schedule: {interval: weekly}
