@@ -30,6 +30,7 @@ Maps the transcript words onto output time, groups them into readable caption ch
 Burned captions use bundled Inter (Regular or Bold) by default. A brand font takes precedence.
 For characters outside the bundled Latin subset, libass uses the system’s fallback fonts.
 Install a font covering the script or supply it in the brand’s `font_dir` when the machine lacks one.
+Lines in Hebrew, Arabic, Persian or Urdu are read from right to left, also when they hold other words or numbers.
 
 ## Status
 

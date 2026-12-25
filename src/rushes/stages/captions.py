@@ -430,13 +430,16 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
     return _punctuate(words_in_pieces(kept, from_dicts(pieces)))
 
 
+_CLOSED = re.compile(r"[.?!…。！？؟۔।॥][\"'”’»)\]」』]*$")  # a sentence's end in any script, also inside a closing quote
+
+
 def _punctuate(ow: list[list]) -> list[list]:
     """Infer sentence breaks only after accounting for the sound of repeated words."""
     for i, w in enumerate(ow[:-1]):  # a word before a long break (cut tail) closes the sentence
         if ow[i + 1][0] - w[1] > 1.0 and not re.search(r"[.?!,;:…]$", w[2]) and ow[i + 1][2][:1].isupper():
             w[2] += "."
-    if ow and not re.search(r"[.?!…]$", ow[-1][2]):
-        ow[-1][2] = re.sub(r"[,;:]+$", "", ow[-1][2]) + "."  # "Well," at the end reads "Well."
+    if ow and not _CLOSED.search(ow[-1][2]):
+        ow[-1][2] = re.sub(r"[,;:،؛，、；：]+$", "", ow[-1][2]) + "."  # "Well," at the end reads "Well."
     for i, w in enumerate(ow):  # sentence-initial capital after a cut
         if (i == 0 or _BARE_END.search(ow[i - 1][2])) and w[2][:1].islower():
             w[2] = w[2][:1].upper() + w[2][1:]

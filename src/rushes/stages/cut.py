@@ -706,6 +706,19 @@ def snap(pieces: list[dict], fps: float, duration: float) -> None:
         p["src0"], p["src1"] = round(p["src0"], 4), round(p["src1"], 4)
 
 
+def end_before_cut_speech(pieces: list[dict], cut: list[dict], info: dict, fps: float) -> None:
+    """The last piece ends on the frame before the next, removed sentence starts. `snap` rounds an end up so that no word
+    is eaten; the tail beat after the last word has nothing to lose, and one more picture (42 ms at 24 a second) could
+    let the first sound of that sentence in."""
+    spoken = float(info["last_word_t1"])
+    after = min((float(w["t0"]) for w in cut if float(w["t0"]) >= spoken - 1e-6), default=None)
+    if after is None or not pieces or pieces[-1]["src1"] <= after - 1e-6:
+        return
+    down = round(math.floor((after - 1e-6) * fps) / fps, 4)
+    if down >= max(spoken, float(info["voice_end"]), pieces[-1]["src0"] + 0.12):
+        pieces[-1]["src1"] = down
+
+
 SRC_ROUND = 0.00005  # piece times are stored rounded to 0.1 ms
 
 
@@ -2184,6 +2197,8 @@ def build_edl(
         pieces = long or pieces
     pieces = merge_small(pieces, E, forbidden, joins)
     snap(pieces, ing["fps"], ing["duration"])
+    if eng == "words" and edge_info and not reorder:
+        end_before_cut_speech(pieces, [w for w in words if sent_of.get(w["i"]) not in kept], edge_info, float(ing["fps"]))
     pieces = privacy.without_spans(pieces, frame_drops)
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)

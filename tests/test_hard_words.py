@@ -50,7 +50,20 @@ def test_an_edit_cut_by_its_sound_writes_no_filler(tmp_path):
     assert _written(ctx, build_edl(ctx)) == ["We", "um,", "start."]
 
 
-@pytest.mark.parametrize(("said", "written"), [("Well,", "Well."), ("Now:", "Now."), ("Why?", "Why?"), ("Yes", "Yes.")])
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("Well,", "Well."),
+        ("Now:", "Now."),
+        ("Why?", "Why?"),
+        ("Yes", "Yes."),
+        ('"Yes."', '"Yes."'),
+        ("(yes.)", "(yes.)"),
+        ("\u4f60\u597d\u3002", "\u4f60\u597d\u3002"),
+        ("\u0634\u0643\u0631\u0627\u061f", "\u0634\u0643\u0631\u0627\u061f"),
+        ("\u0634\u0643\u0631\u0627\u060c", "\u0634\u0643\u0631\u0627."),
+    ],
+)
 def test_the_last_caption_ends_on_one_mark(said, written):
     piece = {"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "sids": [0]}
     assert [w[2] for w in output_words([{"w": said, "t0": 0.5, "t1": 1.0, "i": 0}], [piece])] == [written]
@@ -180,3 +193,26 @@ def test_captions_are_read_in_the_direction_of_their_language(tmp_path, words, f
 def test_a_caption_file_without_such_text_is_what_it_was(tmp_path):
     _caption_strip(tmp_path, ["Welcome", "to", "this."], 0, "line.ass")
     assert ",10,10,10,-1" not in (tmp_path / "line.ass").read_text() and "0,0,0,-1\n" not in (tmp_path / "line.ass").read_text()
+
+
+@pytest.mark.parametrize("fps", [15.0, 18.4358, 23.976, 24.0, 25.0, 30.0, 60.0])
+@pytest.mark.parametrize("starts", [2.0, 2.02, 2.05, 2.07])
+def test_the_end_of_the_edit_never_reaches_into_the_next_removed_sentence(tmp_path, fps, starts):
+    """The end was rounded up to a whole picture, into the first sound of what the person cut."""
+    import json
+
+    ctx = _cut_ctx(tmp_path, [("Hello", 0.5, 0.9), ("there.", 0.9, 1.4), ("Not", starts, 2.7), ("this.", 2.7, 3.2)],
+                   [(0.5, 1.4), (starts, 3.2)], 6.0, edits={"cut": [1]})  # fmt: skip
+    ing = json.loads(ctx.w("ingest.json").read_text())
+    ctx.w("ingest.json").write_text(json.dumps(ing | {"fps": fps}))
+    edl = build_edl(ctx)
+    assert edl["pieces"][-1]["src1"] <= starts and not edl.get("stray_words")
+    assert edl["edges"]["tail_s"] >= 0.45
+
+
+def test_sentences_end_in_every_script():
+    from rushes.stages.transcribe import sentences_from_words
+
+    said = ["\u4f60\u597d\u3002", "\u4e16\u754c\uff01", "\u0634\u0643\u0631\u0627\u061f", "\u0917\u092f\u093e\u0964", "Yes."]
+    words = [{"w": w, "t0": k * 0.5, "t1": k * 0.5 + 0.4, "i": k} for k, w in enumerate(said)]
+    assert [s["text"] for s in sentences_from_words(words)] == said
