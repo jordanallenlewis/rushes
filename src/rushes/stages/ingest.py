@@ -820,9 +820,9 @@ HOLE_S = 0.015  # less than one packet of any codec
 
 
 def sound_holes(src: Path, track: int) -> list[tuple[float, float]]:
-    """Where the decoder left sound out of ``src``, as ``(second of the whole sound, seconds missing)``: from there on
-    every packet stands later on the file's clock than the samples before it reach. A clock that shakes or drifts is no
-    hole, so such a step has to stay for a second and to stand out from the shaking."""
+    """Where the decoder left sound out of ``src``, as ``(second of the whole sound, seconds missing)``. A hole moves the
+    file's clock away from the samples for good. A packet that comes late, or a clock that shakes, is caught up with, so
+    only what is still there at every later packet counts, and never more is found than that adds up to."""
     cmd = [
         "ffmpeg",
         "-hide_banner",
@@ -839,24 +839,24 @@ def sound_holes(src: Path, track: int) -> list[tuple[float, float]]:
         "-",
     ]
     rows = re.findall(r" pts_time:(\S+) .*? rate:(\d+) nb_samples:(\d+)", stderr_of(cmd))
-    if len(rows) < 2:
+    if len(rows) < 4:
         return []
     pts, rate, n = (np.array(c, np.float64) for c in zip(*rows))
     played = np.concatenate([[0.0], np.cumsum(n / rate)[:-1]])  # when each packet comes in the samples alone
     behind = pts - pts[0] - played
-    steps = np.diff(behind)
-    shake = float(np.median(np.abs(steps - np.median(steps))))
+    lag = min(12, len(behind) // 2)
+    apart = behind[lag:] - behind[:-lag]  # its low values: stretches without a hole in them
+    low, mid, high = np.quantile(apart, (0.02, 0.05, 0.1))
+    shake = float(high - low)
+    drift = float(mid) / lag if shake < 0.002 and abs(mid) / lag < 0.002 * float(np.median(n / rate)) else 0.0
+    behind = behind - drift * np.arange(len(behind))
+    rise = np.diff(np.minimum.accumulate(behind[::-1])[::-1])
+    if shake >= 0.002:
+        rise[-48:] = 0  # too close to the end to tell
     found, filled = [], 0.0
-    for k in np.flatnonzero(steps >= max(HOLE_S, 3 * shake)) + 1:
-        # a packet that is only late is followed by some at the old time: so nearly all of the next second has to be later
-        was, then = behind[max(0, k - 50) : k], behind[k : k + 50]
-        if shake < 0.002:
-            size, stays = float(steps[k - 1]), float(np.quantile(then, 0.1) - was[-1])
-        else:
-            size, stays = float(np.median(then) - np.median(was)), float(np.quantile(then, 0.1) - np.quantile(was, 0.1))
-        if min(size, stays) >= max(HOLE_S, 3 * shake):
-            found.append((float(played[k]) + filled, size))
-            filled += size
+    for k in np.flatnonzero(rise >= max(HOLE_S, 2 * shake)):
+        found.append((float(played[k + 1]) + filled, float(rise[k])))
+        filled += float(rise[k])
     return found
 
 

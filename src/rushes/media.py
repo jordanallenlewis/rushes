@@ -87,6 +87,7 @@ def lone_channel(blocks: Iterable[Any]) -> int | None:
     power = np.zeros(3)
     for x in blocks:
         x = np.asarray(x, np.float64)
+        x = np.where(np.abs(x) <= 4, x, 0)  # louder than a recording can be: a damaged packet, not a voice
         power += [np.square(x[:, 0]).sum(), np.square(x[:, 1]).sum(), np.square(x.mean(axis=1)).sum()]
     left, right, mixed = np.sqrt(np.nan_to_num(power))
     if mixed >= CANCELS * max(left, right):

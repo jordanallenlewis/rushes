@@ -292,6 +292,24 @@ def test_sound_behind_a_roar_keeps_its_time_when_it_starts_late(tmp_path, monkey
     np.testing.assert_allclose(after[6 * 48000 :], before[6 * 48000 :], atol=0.02)
 
 
+def test_joined_clips_whose_sound_is_short_stay_in_step(tmp_path):
+    """Cameras often write a little less sound than picture; from clip to clip the voice came earlier."""
+    take = tmp_path / "take"
+    take.mkdir()
+    beep = "aevalsrc='0.5*sin(2*PI*900*t)*between(t,1,1.05)':s=48000:d=3.7"
+    for k in range(4):
+        argv = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=4", "-f", "lavfi", "-i", beep]
+        subprocess.run([*argv, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", take / f"clip{k}.mp4"], check=True)
+    ctx = Ctx(take=take, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    ctx.profile.values["ingest.clips"] = "clip*"
+    ctx.stage = "ingest"
+    loud = np.flatnonzero(np.abs(_heard(ctx)) > 0.1) / 48000
+    starts = loud[np.concatenate([[True], np.diff(loud) > 1])]
+    spans = [c["t0"] for c in jload(ctx.w("ingest.json"))["clips"]]
+    np.testing.assert_allclose(starts, np.array(spans) + 1, atol=0.03)
+    assert not any("damaged" in w for w in jload(ctx.w("ingest.json"))["warnings"])
+
+
 def _retimed(tmp_path, when: str, *more: str) -> Path:
     """Eight seconds of the sample's voice whose packets carry other times (``when``, in seconds), as recorders write them."""
     argv = ["ffmpeg", "-v", "error", "-y", "-t", "8", "-i", SAMPLE / "take.mp4", "-vn", "-c:a", "aac", tmp_path / "steady.m4a"]
@@ -318,8 +336,15 @@ DAMAGED = "noise=amount=2*eq(n\\,150):drop=0"  # one packet
 @pytest.mark.parametrize("damage", [(), (DAMAGED,)])
 @pytest.mark.parametrize(
     "when",
-    ["TS*1.02", "TS*0.98", "TS+(random(0)*2-1)*0.03/TB", "TS+if(lt(mod(N+60\\,120)\\,20)\\,0.15\\,0)/TB"],
-    ids=["drifts slow", "drifts fast", "shakes", "late for a while"],
+    [
+        "TS*1.02",
+        "TS*0.98",
+        "TS+(random(0)*2-1)*0.03/TB",
+        "TS+if(lt(mod(N+60\\,120)\\,20)\\,0.15\\,0)/TB",
+        "TS+(random(0)*2-1)*0.12/TB",
+        "TS+if(lt(mod(N+150\\,200)\\,60)\\,0.15\\,0)/TB",
+    ],
+    ids=["drifts slow", "drifts fast", "shakes", "late for a while", "shakes hard", "late for long"],
 )
 def test_no_word_is_cut_where_only_the_clock_of_a_recorder_shakes(tmp_path, when, damage):
     voice, _ = _voice_of(tmp_path, _retimed(tmp_path, when, *damage))
@@ -410,6 +435,28 @@ def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at,
     for k in at:
         far[max(0, k - 2400) : k + 48000] = False
     assert (y[far] == 0.5).all()
+
+
+@settings(max_examples=60, deadline=None)
+@given(seed=st.integers(0, 999), shake=st.floats(0, 0.2), late=st.floats(0, 0.5))
+def test_never_more_silence_is_put_in_than_the_clock_has_gained(seed, shake, late):
+    from rushes.stages import ingest as I
+
+    size, dice = 1024 / 48000, np.random.default_rng(seed)
+    times = np.arange(400) * size + shake * dice.uniform(-1, 1, 400) + late * (np.arange(400) % 150 > 90)
+    text = "\n".join(f"[x] n:0 pts:0 pts_time:{t:.7g} fmt:fltp channels:1 rate:48000 nb_samples:1024 x" for t in times)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(I, "stderr_of", lambda _cmd: text)
+        holes = I.sound_holes(Path("x.mp4"), 0)
+    gained = (times - times[0] - np.arange(400) * size)[-1]
+    assert sum(s for _, s in holes) <= max(0.0, gained) + 2 * shake + 0.02
+
+
+def test_a_damaged_packet_does_not_choose_the_channel():
+    v = voice(1.0)
+    left = np.stack([v, 0 * v], axis=1)
+    left[500:900, 0], left[500:900, 1] = 30.0, -30.0
+    assert media.lone_channel([left]) is None
 
 
 def test_every_other_listener_hears_a_voice_whose_channels_cancel(tmp_path, monkeypatch):
