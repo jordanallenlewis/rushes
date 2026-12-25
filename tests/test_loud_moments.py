@@ -964,6 +964,16 @@ def test_nothing_loud_beside_a_line_the_scan_dropped_comes_back_with_the_last_no
     assert not any("silence_db" in w for w in edl["warnings"])
 
 
+def test_a_take_that_is_loud_all_over_beside_a_private_line_does_not_come_back(tmp_path, monkeypatch):
+    from rushes.pipeline import StageFailed
+
+    words = [*_said("Thanks for watching.", 16.0, 0.4, 0.35), *_said("Call Bob again.", 17.2, 0.4, 0.35)]
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, words, count=[], heard=[], loud=((0.0, 34.0),))
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [0]}), encoding="utf-8")
+    with pytest.raises(StageFailed, match="the edit is empty"):
+        build_edl(ctx, prohibit={1})
+
+
 def test_a_line_that_is_out_goes_with_the_soft_ends_of_its_words(tmp_path, monkeypatch):
     _, _, after = _before_and_after(tmp_path, monkeypatch, LINE, [3])
     assert _played(after, 16.0 - loud_moments.CLEAR_S, 18.28 + loud_moments.CLEAR_S) == 0
@@ -977,3 +987,40 @@ def test_no_to_a_line_that_is_all_the_sound_there_is(tmp_path, monkeypatch):
         tmp_path, monkeypatch, line, count=[], heard=[], loud=((12.0, 16.4),), edits={"schema": "rushes.edits/2", "cut": [0]}
     )
     assert _played(edl, 12.0, 16.45) == 0 and edl["runtime"] > 25
+
+
+@pytest.mark.parametrize("gap", [0.16, 0.25, 0.4])
+def test_the_opening_copy_of_a_line_does_not_play_what_is_out_either(tmp_path, monkeypatch, gap):
+    _heard_everywhere(monkeypatch, [])
+    ready = _line("We are ready now.", 4.0)
+    out = _line("Call five five five.", ready[-1][2] + gap)
+    spec = [*_line("Hello there everyone.", 1.0), *ready, *out, *_line("That is all.", out[-1][2] + 1.5)]
+    edits = {"schema": "rushes.edits/2", "cut": [2], "cold_open": 1}
+    _, edl = _with_made_up(tmp_path, monkeypatch, spec, count=[], heard=[], loud=((3.8, 16.0),), edits=edits)
+    assert edl["cold_open"]["sids"] == [1] and edl["pieces"][0].get("cold_open")
+    assert _played(edl, out[0][1], out[-1][2]) == 0
+    assert _played(edl, 4.0, ready[-1][2]) == pytest.approx(2 * 1.95, abs=0.03)  # the line itself plays whole, twice
+
+
+def test_a_word_the_cut_took_between_them_does_not_let_a_line_back_in(tmp_path, monkeypatch):
+    _heard_everywhere(monkeypatch, [(1.0, 5.24)])
+    spec = [*_line("We are ready now.", 1.0), ("Right.", 3.12, 3.24), *_line("Call five five five.", 3.29)]
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, spec, count=[], heard=[("", 1.0, 5.24)], loud=((1.5, 14.0),))
+    ctx.w("flags.json").write_text(json.dumps({"schema": "rushes.flags/1", "flags": {"1": ["retake"]}}), encoding="utf-8")
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [2]}), encoding="utf-8")
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0] and _played(edl, 3.29, 5.24) <= 1 / 30 + 1e-6  # a piece ends on a frame
+
+
+def test_a_filler_that_goes_with_a_no_is_named(tmp_path, monkeypatch):
+    """Nobody is heard and nothing is loud: the short word beside the line goes as beside any cut, and that is said."""
+    _heard_everywhere(monkeypatch, [])
+    spec = [
+        *_line("We are ready now.", 1.0),
+        *_line("Thanks for watching.", 6.0),
+        ("So.", 8.0, 8.3),
+        *_line("That is all.", 10.0),
+    ]
+    _, before, after = _before_and_after(tmp_path, monkeypatch, [], [1], count=spec, heard=[], loud=())
+    assert before["kept_sentences"] == [0, 1, 2, 3] and after["kept_sentences"] == [0, 3]
+    assert any(w.startswith("dropped sentence 2 ('So.')") and "keep: [2]" in w for w in after["warnings"])

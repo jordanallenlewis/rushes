@@ -1239,12 +1239,14 @@ def without_private(p: dict, edl: dict, sentences: list[dict]) -> dict:
             c = c | {"title": PRIVATE}
         chapters.append(c)
 
+    lines = [t for s in sentences if int(s["id"]) in ids and (t := " ".join(str(s.get("text", "")).split())[:60])]
+
     def made_of_it(e: dict) -> bool:
         src, said = e.get("src"), [str(e.get("reason", "")), *map(str, (e.get("params") or {}).values())]
         return (
             (e["out0"] is not None and any(e["out0"] < y and (e["out1"] or e["out0"]) >= x for x, y in plays))
             or (src is not None and any(x <= src < y for x, y in spans))
-            or any(t in v for t in titles for v in said)
+            or any(t in v for t in [*titles, *lines] for v in said)
         )
 
     hide = lambda e: {"params": {"text": PRIVATE}} if e.get("params") else {}  # noqa: E731

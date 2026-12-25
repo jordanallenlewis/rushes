@@ -340,7 +340,8 @@ def test_every_note_about_a_private_moment_is_hidden(tmp_path):
     base = {"n": 1, "id": "x:1", "stale": False}
     seen, early = {"out0": at + 1.0, "out1": at + 1.5}, {"out0": 0.0, "out1": 0.2}
     rows = {
-        "sound": [base | seen | {"kind": "sfx", "choice": "drum", "reason": "punchline: SECRET"},
+        "sound": [base | {"out0": 9.0, "out1": None, "kind": "sfx", "choice": "pop", "reason": "punchline: Here is the second point."},
+                  base | seen | {"kind": "sfx", "choice": "drum", "reason": "punchline: SECRET"},
                   base | {"out0": None, "out1": None, "kind": "music", "choice": "none", "reason": "music is off"}],
         "layout": [base | seen | {"reason": "face for direct address: 'SECRET'"}, base | early | {"reason": f"section '{TITLE}'"}],
         "moves": [base | seen | {"kind": "push-in", "scale0": 1.0, "scale1": 1.1, "reason": "SECRET"}],
@@ -352,6 +353,7 @@ def test_every_note_about_a_private_moment_is_hidden(tmp_path):
     sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
     assert "SECRET" in review_pack.markdown(pack | rows) and TITLE in review_pack.markdown(pack | rows)
     text = review_pack.markdown(review_pack.without_private(pack | rows, edl, sents))
+    assert "second point" not in text  # its sound comes after the sentence
     assert "SECRET" not in text and TITLE not in text and "music is off" in text
 
 
@@ -365,3 +367,12 @@ def test_a_title_without_a_sentence_or_over_a_private_moment_is_hidden(tmp_path)
     moved = [row | {"plan_sid": 2, "sid": 2, "t": 0.0}]  # a storyboard plays the private sentence in the last one's chapter
     for rows in (unknown, moved):
         assert review_pack.without_private(pack | {"chapters": rows}, edl, sents)["chapters"][0]["title"] == review_pack.PRIVATE
+
+
+def test_a_chapter_too_short_hides_a_private_sentence_later_in_it(tmp_path, monkeypatch):
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0)
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": "warn"})
+    monkeypatch.setattr("rushes.stages.cut.lint_chapters", lambda chs, *_: [f"chapter '{c['title']}' is short" for c in chs])
+    edl, _, _ = _chapters(ctx, [(0, TITLE), (2, "The end of it")])
+    (said,) = [w for w in edl["warnings"] if w.startswith("chapters dropped")]
+    assert TITLE not in said and "The end of it" in said

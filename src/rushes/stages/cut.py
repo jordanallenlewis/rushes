@@ -1874,7 +1874,7 @@ def _copy_in_front(
         copies, words, set(ids), sents, env, floor, duration=duration, scene_starts=scenes,
         lead_in=max(float(ctx.p("cut.lead_in", 0.0)), float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD))), tail=0.0,
         post_roll=E["post_roll"], forbidden=forbidden, min_lead_s=float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD)),
-        face_samples=edge_face_samples(ctx), fps=fps,
+        face_samples=edge_face_samples(ctx), by_hand=E.get("by_hand") or (), fps=fps,
     )  # fmt: skip
     snap(copies, fps, duration)
     for c in copies:
@@ -2191,6 +2191,11 @@ def build_edl(
                     continue
                 tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
                 if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
+                    if s["id"] not in cut | keep_ids and any(other["id"] in turned_down for other in adjacent):
+                        warn_edges.append(
+                            f"dropped sentence {s['id']} ({quotes.sentence(s['id'])}): it is left over from a removed "
+                            f"sentence; keep it with edits.json keep: [{s['id']}]"
+                        )
                     cut.add(s["id"])
         cut -= keep_ids
         cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
@@ -2280,6 +2285,7 @@ def build_edl(
         pieces = []
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
+        held: list[tuple[float, float]] = []
         if turned_down:  # as in an edit by words, nothing loud beside a private sentence plays
             shy = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in prohibit]
             held = [(p["src0"], p["src1"]) for p in pieces if any(near_private((p["src0"], p["src1"]), d) for d in shy)]
@@ -2292,7 +2298,7 @@ def build_edl(
             left = privacy.without_spans(pieces, drops)
             if not prohibit and sum(p["src1"] - p["src0"] for p in left) < loud_moments.LEAST_S:
                 pieces = []  # what they took out was all the sound there is
-        if not pieces:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
+        if not pieces and not held:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
             pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
             warn_edges.append(
                 f"silence engine: nothing in the take is louder than cut.silence_db ({db:g} dB), so the whole take is "

@@ -652,8 +652,11 @@ def fit_edges(
     wl = next((w for w in reversed(kw) if w["t0"] < pn["src1"]), kw[-1])
     ve = voice_end(env, wl["t1"], floor, hi=duration, hop=hop)
     nx = next((w for w in words[wl["i"] + 1 :] if sent_of.get(w["i"]) not in kept), None)
-    if nx is not None and (nx["t0"] - wl["t1"] < 0.15 or nx["i"] in by_hand) and nx["t0"] < ve:
+    if nx is not None and nx["t0"] - wl["t1"] < 0.15 and nx["t0"] < ve:
         ve = max(wl["t1"], nx["t0"] - 0.02)  # speech the cut removes runs straight on: the last word's voice ends where it began
+    hx = next((w for w in words[wl["i"] + 1 :] if w["i"] in by_hand), None)  # also behind a word the cut took itself
+    if hx is not None and hx["t0"] < ve:
+        ve = max(wl["t1"], hx["t0"] - 0.02)
     # cut speech after the last word starts where the voice does (its word time can run late): walk back to it, but
     # never into the voice that ends the last word (a time that overlaps the last word starts with its end)
     later = [max(a, wl["t1"]) for a, b in forbidden if a >= wl["t1"] - 1e-6 or (b > wl["t1"] and (a, b) in hand)]
