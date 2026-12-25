@@ -10,10 +10,42 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from rushes.artifacts import read_artifact
+from rushes.stages.captions import caption_skip, output_words
 from rushes.stages.cut import build_edl
 from rushes.stages.transcribe import in_order
 
 from .test_edges import _cut_ctx
+
+
+def _written(ctx, edl) -> list[str]:
+    return [w[2] for w in output_words(read_artifact(ctx.w("words.json"), "words"), edl["pieces"], caption_skip(edl))]
+
+
+@pytest.mark.parametrize("word", ["Um.", "So", "and"])
+def test_a_recording_with_one_filler_is_cut_by_its_sound(tmp_path, word):
+    ctx = _cut_ctx(tmp_path, [(word, 1.0, 1.5)], [(1.0, 1.5), (4.0, 9.0)], 10.0)
+    ctx.w("flags.json").write_text('{"schema": "rushes.flags/1", "flags": {"0": ["filler"]}}')
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and any("only fillers are said" in w for w in edl["warnings"])
+    kept = [(p["src0"], p["src1"]) for p in edl["pieces"]]
+    assert any(a <= 4.1 and b >= 8.9 for a, b in kept)  # the sound that is no word stays
+
+
+def test_a_filler_somebody_cut_does_not_come_back(tmp_path):
+    from rushes.pipeline import StageFailed
+
+    ctx = _cut_ctx(tmp_path, [("Hello.", 1.0, 1.5)], [(1.0, 1.5)], 10.0, edits={"cut": [0]})
+    with pytest.raises(StageFailed, match="edit is empty"):
+        build_edl(ctx)
+
+
+def test_an_edit_cut_by_its_sound_writes_no_filler(tmp_path):
+    ctx = _cut_ctx(tmp_path, [("We", 1.0, 1.4), ("um,", 1.5, 1.9), ("start.", 2.0, 2.6)], [(1.0, 2.6)], 5.0)
+    ctx.profile.values["cut.engine"] = "silence"
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and _written(ctx, edl) == ["We", "start."]
+    ctx.profile.values["cut.fillers"] = "keep"
+    assert _written(ctx, build_edl(ctx)) == ["We", "um,", "start."]
 
 
 @pytest.mark.parametrize(

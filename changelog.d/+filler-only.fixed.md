@@ -1,0 +1,1 @@
+A recording in which only an "um" or "so" is said (or heard into music) is cut by its sound instead of stopping with "the edit is empty". An edit cut by sound or picture no longer fails its final check over a filler or a repeated word: fillers are left out of its captions.

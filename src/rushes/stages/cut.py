@@ -23,6 +23,7 @@ Invariants:
 - Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
 - A loud moment without words stays in an edit by words, in its place, and says so. Test: tests/test_loud_moments.py::test_a_loud_moment_stays_and_quiet_waits_are_closed
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
+- A recording in which only a filler is said is cut by its sound, never to nothing. Test: tests/test_hard_words.py::test_a_recording_with_one_filler_is_cut_by_its_sound
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
@@ -2052,6 +2053,12 @@ def build_edl(
     else:
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
     cut |= prohibit & sids  # and after the selector: a selection never brings one back
+    if eng == "words" and board is None and not script and sids <= cut:
+        by_choice = {k for k, v in flags.items() if (CUT_FLAGS - {"filler"}) & set(v)} | {int(x) for x in ed.get("cut", [])}
+        if not sids & (by_choice | prohibit | on_damage | set(extra_cut or ())):
+            log("cut: nothing but fillers is said; using the silence engine")
+            warn_edges.append("only fillers are said in this recording, so it is cut by its sound, as one without words")
+            eng = "silence"
     every = sents
     if board is not None:  # from here on a row is what a sentence is without a storyboard
         sents, keep_ids = board.rows, {r["id"] for r in board.rows if board.real[r["id"]] in keep_ids}
@@ -2582,6 +2589,9 @@ def build_edl(
     dropped = trimlib.caption_only(
         found, words, clean_repeats=clean, protected=protected, lang=str(ctx.p("transcribe.language", "en"))
     )
+    if eng != "words" and ctx.p("cut.fillers", "keep") == "remove":  # no engine but words takes them out of the sound
+        lang, extra = str(ctx.p("transcribe.language", "en")), list(ctx.p("cut.filler_words") or [])
+        dropped |= {w["i"] for w in words if trimlib.is_filler(w["w"], lang, extra)} - protected
     if clean:
         veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
         dropped |= trimlib.broken_words(words) - protected - veto

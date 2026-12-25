@@ -2392,7 +2392,8 @@ def disfluency_family(r: QARun) -> None:
     Words an edits.json ``keep_trims`` veto keeps are allowed. So are the ones the cut found and refused to take out
     (trims.json ``action: keep`` with a ``why`` of ``trims.NO_ROOM``): no setting or second run removes them, so they
     are a notice with that reason (``info.disfluency.kept``), not a failure. ``unaligned`` counts only where the aligner
-    ran: without it the times can still be had. A take with no trim key on has none of these gates."""
+    ran: without it the times can still be had. A take with no trim key on has none of these gates. In an edit cut by its
+    sound or picture (``cut.engine``) repeats are a warning: only the words engine takes them out."""
     ctx, ow = r.ctx, r.words_out
     kinds = {k for k, key in (("filler", "fillers"), ("repeat", "repeats"), ("false_start", "false_starts"))
              if ctx.p(f"cut.{key}", "keep") == "remove"}  # fmt: skip
@@ -2430,6 +2431,8 @@ def disfluency_family(r: QARun) -> None:
     r.gates["edit_no_doubles"] = not left["doubles"]
     if "repeat" not in kinds:
         r.warn_only.add("edit_no_doubles")
+    if r.edl.get("engine", "words") != "words":  # cut by its sound or picture: nothing took words out, no setting would
+        r.warn_only |= {"edit_no_repeats", "edit_no_doubles"}
     kept = _refused_trims(r, heard, trimmed, kinds, refused)
     r.info["disfluency"] = {"kinds": sorted(kinds), **{k: v[:20] for k, v in left.items()}, "allowed": len(allowed)}
     if rep_ or left["doubles"]:
