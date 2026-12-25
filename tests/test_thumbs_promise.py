@@ -76,6 +76,7 @@ def test_scraps_of_a_sentence_are_refused(scrap):
         "RIVER ROSE 2 METERS",
         "PRICES FELL",
         "IT NEVER STOPPED",
+        "Without water we die",
         "Germany bans cars",
         "Glaciers retreat",
         "Cut your bills",  # an order may start with any plain verb

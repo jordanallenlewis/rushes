@@ -126,9 +126,8 @@ or optional OCR support also degrades without aborting the stage; the item expla
   two pictures at once (a cross-fade, a wipe, blocks that froze), the middle of an effect between two steady scenes, has
   black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame that gives reason for
   doubt is held against the 4 seconds on each side too: a broken picture can stand still for a second, and a cross-fade
-  can take five. That finds black blocks and strips, also at the start and the end of the recording, and blocks of any colour
-  in a shot that goes on afterwards. A glitch that only shifts the colours, or that runs into a cut without black blocks or
-  strips, can still pass. A frame beside a cut, a moving camera, somebody who walks past and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
+  can take five. That finds black blocks, also at the start and the end of the recording, empty rows and a grid of wrong
+  blocks. A glitch that stands still and only shifts the colours, or has nothing but strips, can still pass. A frame beside a cut, a moving camera, somebody who walks past, a cut to another picture and back, and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
 - **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.

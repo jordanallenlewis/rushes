@@ -151,7 +151,7 @@ def says_nothing(line: str) -> str | None:
         return None
     if low[-1] in _COMPARED and len(low) > 1 and low[-2] in ("was", "were") and not re.search(r"\d", line):
         return f"'{low[-1]}' compares with something nobody named"
-    if low[0] in _HALF and not line.rstrip().endswith("?"):
+    if low[0] in _HALF and not (low[0] == "without" and len(low) > 3) and not line.rstrip().endswith("?"):
         return f"'{low[0]}' starts the second half of a sentence"
     if low[0] in _BARE and _is_object(low[1:]):
         return None

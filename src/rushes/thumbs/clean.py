@@ -18,11 +18,12 @@ nothing around the frame is steady.
 `head_fault` checks a cut-out, before and after it is put into the thumbnail: the whole head, in one part, not cut straight.
 
 Invariants:
-- No frame of a glitch or a cross-fade passes. Test: tests/test_thumbs_clean.py::test_a_made_glitch_is_refused_all_the_way_through
+- A made glitch with black blocks and a cross-fade are refused from the first frame to the last. Test: tests/test_thumbs_clean.py::test_a_made_glitch_is_refused_all_the_way_through
 - A cut, a moving camera and a dark scene pass. Test: tests/test_thumbs_clean.py::test_clean_frames_pass_also_right_beside_a_cut
 - A broken picture that stands still for a while is no scene, also at the start and the end. Test: tests/test_thumbs_clean.py::test_a_broken_picture_that_stands_still_is_refused
-- Wrong blocks of any colour that stand in one shot for a moment are refused. Test: tests/test_thumbs_clean.py::test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused
+- Empty rows and a grid of wrong blocks are refused, in one shot and between two. Test: tests/test_thumbs_clean.py::test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused
 - Somebody who walks past is no effect, and a short dark shot is no broken one. Test: tests/test_thumbs_clean.py::test_somebody_who_walks_past_and_a_short_dark_shot_are_clean
+- A cut to another picture and back is clean, with all its straight lines. Test: tests/test_thumbs_clean.py::test_a_cut_away_and_back_is_clean
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
 """
 
@@ -47,12 +48,13 @@ APART = 12.0  # mean grey levels between two pictures, or two blocks, that show 
 SAME = 5.0  # and between two that show the same
 MIXED, EXPLAINED = 0.15, 0.75  # of the blocks that changed: from each side, and from both together
 FAR_S, FAR_STEP_S = 4.0, 0.16  # the second look: how far, and between two pictures
-SHORT_S = 1.8  # a picture at the start or the end of a recording that stands no longer than this may be broken
 DRIFT = 3.0  # mean grey levels between a second before and a second after, from which a picture may be slowly fading
-LINE_STEP, LINES = 14.0, 400  # grey levels across a new straight edge, and how long all of them are in a picture with blocks
-RETURNS = (0.32, 0.64, 0.96, 1.6, 2.4)  # seconds away at which a shot is looked for that goes on after a broken picture
-STILL = 0.7  # of its blocks that must be the same before and after
-HOLE = 0.15  # of the picture: empty blocks where the shot has a picture
+LINE_STEP, LINES = 14.0, 200  # grey levels across a new straight edge, and how long all of them are, across and down
+GRIDS, ON_GRID = (8.0, 16 / 3, 32 / 3), 0.8  # pixels between the lines of a codec's grid, and the share of edges on it
+BLACK_EDGE = 60  # pixels of straight edges around black blocks
+RETURNS = (0.32, 0.64, 0.96, 1.6, 2.4)  # seconds away at which the pictures around a broken one are looked at
+STILL = 0.5  # of the blocks beside empty rows that must be the picture of a neighbour
+HOLE = 0.15  # of the picture: empty rows
 EMPTY = 0.6  # grey levels within a block without any picture: even a plain wall has more grain
 CUT_OUT, CUT_RUN = 25.0, 15  # grey levels between a black block and what is beside it, and rows or columns of such an edge
 BLACK, FLAT = 14.0, 3.0  # a block this dark without any grain
@@ -182,43 +184,55 @@ def fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | Non
     return None
 
 
+def _runs(marks: np.ndarray, length: int = CUT_RUN) -> np.ndarray:
+    """Only the marks that stand in a column of at least ``length``."""
+    run = np.ones((length, 1), np.uint8)
+    return cv2.morphologyEx(marks.astype(np.uint8), cv2.MORPH_OPEN, run, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+
+
 def _hard_black(frame: np.ndarray) -> bool:
-    """Whether black in the frame ends in a long straight edge, as a missing block does and a dark room does not. A bar
-    along the whole picture is no block."""
-    grey = frame.astype(np.float32)
-    for picture in (grey, grey.T):
+    """Whether black in the frame ends in long straight edges, as missing blocks do and a dark room does not. A bar along
+    the whole picture is no block."""
+    long = 0
+    for picture in (frame.astype(np.float32), frame.astype(np.float32).T):
         step = picture[:, 2:] - picture[:, :-2]
         edge = ((picture[:, :-2] < BLACK) & (step > CUT_OUT)) | ((picture[:, 2:] < BLACK) & (step < -CUT_OUT))
-        long = cv2.erode(edge.astype(np.uint8), np.ones((CUT_RUN, 1), np.uint8), borderValue=0)
-        for column in np.flatnonzero(long.any(axis=0)):
-            if edge[:, column].mean() < 0.95:
-                return True
-    return False
+        long += int(_runs(edge & (edge.mean(axis=0) < 0.95)).any(axis=1).sum())
+    return long >= BLACK_EDGE
 
 
-def _new_lines(frame: np.ndarray, refs: list[np.ndarray]) -> int:
-    """How long all the straight edges of the frame are, in pixels, where none of ``refs`` has even half such an edge: the
-    borders of blocks that do not belong there."""
-    total, run = 0, np.ones((CUT_RUN, 1), np.uint8)
-    for turn in (np.asarray, np.transpose):
+def _empty_rows(frame: np.ndarray) -> np.ndarray:
+    """The rows of blocks without any picture from one side to the other: what a decoder leaves where data is missing."""
+    return (_cells(frame).std(axis=(2, 3)) < EMPTY).all(axis=1)
+
+
+def _grid_blocks(frame: np.ndarray, refs: list[np.ndarray]) -> bool:
+    """Whether the frame is full of straight edges that none of ``refs`` has, and nearly all of them lie on the grid in
+    which a codec stores its blocks. The lines of a house or a page lie anywhere."""
+    found: list[tuple[np.ndarray, np.ndarray]] = []
+    # the compared picture is narrower than the real one: the same block is about 8 pixels wide and 16 tall in it
+    for turn, length in ((np.asarray, CUT_RUN), (np.transpose, CUT_RUN // 2)):
         step, *old = (np.abs(np.diff(turn(x).astype(np.float32), axis=1)) for x in (frame, *refs))
-        known = np.logical_or.reduce([cv2.dilate(x, np.ones((5, 5), np.uint8)) > LINE_STEP / 2 for x in old])
-        new = ((step > LINE_STEP) & ~known).astype(np.uint8)
-        total += int(cv2.morphologyEx(new, cv2.MORPH_OPEN, run, borderType=cv2.BORDER_CONSTANT, borderValue=0).sum())
-    return total
+        known = np.logical_or.reduce([step < 0, *(cv2.dilate(x, np.ones((5, 5), np.uint8)) > LINE_STEP / 2 for x in old)])
+        lines = _runs((step > LINE_STEP) & ~known, length).sum(axis=0)
+        found.append((np.arange(1, len(lines) + 1), lines))
+    if min(int(lines.sum()) for _at, lines in found) < LINES:
+        return False
+    fits = [
+        [lines[np.abs(at / pitch - np.round(at / pitch)) * pitch < 0.8].sum() >= ON_GRID * lines.sum() for at, lines in found]
+        for pitch in GRIDS
+    ]
+    # without the pictures beside it the scene's own lines count as well: then one direction is reason enough for doubt
+    return any(all(both) if refs else any(both) for both in fits)
 
 
 def _doubtful(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
-    """Whether a frame that looks clean beside the second around it needs a look further away: it has black blocks or
-    strips of its own, or the picture changes evenly through it."""
+    """Whether a frame that looks clean beside the second around it needs a look further away: it has black blocks,
+    empty rows or a grid of its own, or the picture changes evenly through it."""
     if _black(frame) >= BLOCKS and _hard_black(frame):
         return True
-    if _strips(frame, [np.full_like(frame, int(frame.mean()))]):
+    if _empty_rows(frame).mean() >= HOLE or _grid_blocks(frame, []):
         return True
-    if any(
-        (_apart(frame, side[at]) > APART).mean() >= BLOCKS for side in (before, after) for at in {0, len(side) - 1} if len(side)
-    ):
-        return True  # something else is shown less than a second away
     reach = min(len(before), len(after)) - 1
     if reach < 0:
         return False
@@ -232,23 +246,21 @@ def _apart(one: np.ndarray, other: np.ndarray) -> np.ndarray:
     return np.abs(_cells(one) - _cells(other)).mean(axis=(2, 3))
 
 
-def _wrong_blocks(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | None:
-    """What is wrong with a frame that stands in a shot which is the same before and after it: blocks that the shot does not
-    have, empty ones or ones with long straight borders. A moving camera has no such shot."""
+def _wrong_blocks(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
+    """Whether a frame has blocks that the pictures on both sides do not have: a grid of them, or empty rows in what is
+    otherwise the picture beside it."""
     steps = [round(reach / FAR_STEP_S) - 1 for reach in RETURNS]
-    differ = [[(side[i], _apart(frame, side[i]) > APART) for i in steps if i < len(side)] for side in (before, after)]
-    for (one, away), (other, too) in itertools.product(*differ):
-        changed = away & too
-        if changed.mean() < BLOCKS or (_apart(one, other) < APART).mean() < STILL:
-            continue
-        refs = [one, other]
-        if _black(frame) >= max(map(_black, refs)) + BLOCKS and _hard_black(frame):
-            return BLACK_BLOCKS
-        empty = _cells(frame).std(axis=(2, 3)) < EMPTY
-        gone = empty & np.logical_and.reduce([_cells(ref).std(axis=(2, 3)) > 2 * EMPTY for ref in refs])
-        if gone.mean() >= HOLE or _new_lines(frame, refs) >= LINES:
-            return BLOCKS_WRONG
-    return None
+    near = [[side[i] for i in steps if i < len(side)] for side in (before, after)]
+    empty = _empty_rows(frame)
+    for refs in itertools.product(*near):
+        if min((_apart(frame, ref) > APART).mean() for ref in refs) < BLOCKS:
+            continue  # the same broken picture still
+        hole = empty & ~_empty_rows(refs[0]) & ~_empty_rows(refs[1])
+        if hole.mean() >= HOLE and any((_apart(frame, ref)[~hole] < APART).mean() >= STILL for ref in refs if not hole.all()):
+            return True
+        if _grid_blocks(frame, list(refs)):
+            return True
+    return False
 
 
 def _far_fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | None:
@@ -257,19 +269,18 @@ def _far_fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str 
         _views(frame[None])[0],
         [_views(side) if len(side) else np.zeros((0, 96), np.float32) for side in (before, after)],
     )
+    same = False
     if len(before) and len(after):
-        if why := _wrong_blocks(frame, before, after):
-            return why
-        if damage._same_view(views[0][-1:], views[1][-1])[0]:  # the same shot goes on: only something passed through it
-            return None
-        for reach in (1.6, 2.4, FAR_S):  # a slow fade: each picture of it looks like the ones before and after it
+        if _wrong_blocks(frame, before, after):
+            return BLOCKS_WRONG
+        same = bool(damage._same_view(views[0][-1:], views[1][-1])[0])  # what differs only passes through the shot
+        for reach in () if same else (1.6, 2.4, FAR_S):  # a slow fade: each picture looks like the ones beside it
             if _is_mix(frame, *(side[min(round(reach / FAR_STEP_S), len(side)) - 1] for side in (before, after))):
                 return TWO_PICTURES
     need, whole = round(HOLD_S / FAR_STEP_S) + 1, round(FAR_S / FAR_STEP_S) - 1
-    refs, held = [], 0
+    refs = []
     for side, seen in zip((before, after), views, strict=True):
         gone = _held(view, seen)
-        held += gone
         at = _steady(seen[gone:], need) if gone < len(seen) else None
         if at is not None:
             refs.append(side[gone + at])
@@ -277,13 +288,11 @@ def _far_fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str 
             return None
     if not refs:
         return None
-    if len(refs) == 2 and _is_mix(frame, *refs):
+    if len(refs) == 2 and not same and _is_mix(frame, *refs):
         return TWO_PICTURES
     if _black(frame) >= max(map(_black, refs)) + BLOCKS and _hard_black(frame):
         return BLACK_BLOCKS
-    # at the start or the end of a recording one side tells less: a page of text there is no broken picture
-    short = len(refs) == 2 or held * FAR_STEP_S < SHORT_S
-    return BROKEN if short and _strips(frame, refs) else None
+    return None  # strips alone tell nothing here: a page or a horizon has them as well
 
 
 def frame_fault(src: Path | str, t: float, face: list[float] | None = None) -> str | None:

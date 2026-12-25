@@ -170,8 +170,33 @@ def test_a_finished_card_with_a_cut_head_or_a_halo_is_broken(gate):
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("kind", ["boat", "machine", "page", "paper", "window"])
+def test_a_cut_away_and_back_is_clean(tmp_path, kind):
+    """Two cameras in turn, a page or a sheet of paper that is held up: straight lines alone are no fault."""
+    from rushes.thumbs.clean import frame_fault
+
+    shot, n = _moving(mountains(), 125), 35
+    if kind in ("boat", "machine"):
+        shot[50 : 50 + n] = _moving({"boat": boat, "machine": machine}[kind](), n)
+    for frame in shot[50 : 50 + n]:
+        if kind == "page":
+            frame[:] = 245
+            for y in range(60, H - 60, 36):
+                frame[y : y + 14, 90 : W - 200] = 40
+        if kind == "paper":
+            frame[180:600, 400:760] = 236
+            frame[240:250, 440:700] = 60
+        if kind == "window":
+            frame[100:560, 240:1040] = 28
+            frame[100:130, 240:1040] = 200
+    path = _film(tmp_path / "away.mp4", shot)
+    assert [frame_fault(path, 2 + t) for t in (0.2, 0.7, 1.2)] == [None] * 3
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("next_scene", ["the same shot", "another scene"])
 @pytest.mark.parametrize("kind", ["grey", "green", "shuffled"])
-def test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused(tmp_path, kind):
+def test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused(tmp_path, kind, next_scene):
     """They are neither black nor strips, and half a second made them a scene of their own."""
     from rushes.thumbs.clean import frame_fault
 
@@ -184,6 +209,8 @@ def test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused(tmp_path, ki
                 frame[y : y + 64, x : x + 64] = other[v : v + 64, u : u + 64]
         else:
             frame[H // 2 :] = 128 if kind == "grey" else (0, 135, 0)
+    if next_scene == "another scene":
+        shot[73:] = _moving(mountains(), 52)
     path = _film(tmp_path / "blocks.mp4", shot)
     assert [t for t in (2.44, 2.6, 2.76, 2.84) if not frame_fault(path, t)] == []
     assert [frame_fault(path, t) for t in (1.0, 2.2, 3.1, 4.2)] == [None] * 4
@@ -205,19 +232,20 @@ def test_a_slow_cross_fade_is_refused_too(tmp_path, seconds):
 def test_somebody_who_walks_past_and_a_short_dark_shot_are_clean(tmp_path):
     from rushes.thumbs.clean import frame_fault
 
-    walk, rng = _moving(mountains(), 100), np.random.default_rng(4)
-    for i in range(35, 60):  # somebody close to the camera crosses it in one second
+    for kind in ("a flat shape", "a coat"):  # somebody close to the camera crosses it in one second
+        walk, rng = _moving(mountains(), 100), np.random.default_rng(4)
         ys, xs = np.mgrid[0:H, 0:W]
-        x = round((i - 35) / 25 * (W + 400)) - 200
-        folds = (80 + 40 * np.sin((xs - x) / 45 + ys / 90))[..., None] * np.array([1.2, 0.9, 0.8])  # a coat, in light and shade
-        body = ((xs - x) / 200) ** 2 + ((ys - H) / 500) ** 2 <= 1
-        walk[i][body | (((xs - x) / 90) ** 2 + ((ys - 170) / 120) ** 2 <= 1)] = (
-            (folds + rng.normal(0, 6, folds.shape))
-            .clip(0, 255)
-            .astype(np.uint8)[body | (((xs - x) / 90) ** 2 + ((ys - 170) / 120) ** 2 <= 1)]
-        )
-    path = _film(tmp_path / "walk.mp4", walk)
-    assert [frame_fault(path, t / FPS) for t in (38, 47, 55)] == [None] * 3
+        for i in range(35, 60):
+            left = round((i - 35) / 25 * (W + 400)) - 400
+            if kind == "a flat shape":
+                walk[i][100:, max(0, left) : max(0, left + 400)] = (96, 70, 60)
+                continue
+            x = left + 200
+            folds = (80 + 40 * np.sin((xs - x) / 45 + ys / 90))[..., None] * np.array([1.2, 0.9, 0.8])
+            body = (((xs - x) / 200) ** 2 + ((ys - H) / 500) ** 2 <= 1) | (((xs - x) / 90) ** 2 + ((ys - 170) / 120) ** 2 <= 1)
+            walk[i][body] = (folds + rng.normal(0, 6, folds.shape)).clip(0, 255).astype(np.uint8)[body]
+        path = _film(tmp_path / "walk.mp4", walk)
+        assert [frame_fault(path, t / FPS) for t in (38, 47, 55)] == [None] * 3, kind
     y, x = np.mgrid[0:H, 0:W]
     glow = np.clip(1.15 - np.hypot((x - W / 2) / (W / 2.2), (y - H / 2) / (H / 1.7)), 0, 1)[..., None]
     night = Image.fromarray((np.asarray(person(), np.float32) * glow).astype(np.uint8))
@@ -385,7 +413,8 @@ def test_a_much_better_frame_outside_the_edit_is_only_offered(ctx_factory, tmp_p
 
 
 @ffmpeg_only
-def test_a_card_whose_head_is_cut_takes_the_next_best_frame(ctx_factory, tmp_path, monkeypatch):
+@pytest.mark.parametrize("seen", ["in the cut-out", "in the finished picture"])
+def test_a_card_whose_head_is_cut_takes_the_next_best_frame(ctx_factory, tmp_path, monkeypatch, seen):
     """The finished picture is checked again: a matte that lost half of the head is never shown."""
     from rushes.engines.matte import MATTE, fake_engine
 
@@ -402,12 +431,20 @@ def test_a_card_whose_head_is_cut_takes_the_next_best_frame(ctx_factory, tmp_pat
             head = ((cols - x - w / 2) / (0.62 * w)) ** 2 + ((rows - y - 0.4 * h) / (0.72 * h)) ** 2 <= 1
             body = (((cols - x - w / 2) / (1.6 * w)) ** 2 + ((rows - y - 2.2 * h) / h) ** 2) <= 1
             rgba[..., 3] = 255 * (head | body | (rows > y + 2.2 * h) & (abs(cols - x - w / 2) < 1.6 * w))
-            if "-1.000" in frame.name:
+            if "-1.000" in frame.name and seen == "in the cut-out":
                 rgba[:, int(x + 0.6 * w) :, 3] = 0
             Image.fromarray(rgba).save(png)
         return out
 
     monkeypatch.setattr(stage, "cached_cutouts", half_a_head)
+    if seen == "in the finished picture":
+        checked, finished = stage._gate_results, []  # noqa: SLF001
+
+        def halo_once(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            finished.append(1)
+            return {**checked(*args, **kwargs), **({"edge_halo": False} if len(finished) == 1 else {})}
+
+        monkeypatch.setattr(stage, "_gate_results", halo_once)
     try:
         ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-clean", "thumbnails.count": 1})
         stage.thumbnails(ctx)

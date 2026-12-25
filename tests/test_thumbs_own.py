@@ -398,6 +398,10 @@ def test_a_project_without_a_kept_set_keeps_the_others(ctx_factory, tmp_path, mo
     first, texts = _files(ctx), [card["text"] for card in _doc(ctx)["items"]]
     shutil.rmtree(ctx.w("thumbs") / "set")
     _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    with monkeypatch.context() as stopped:
+        stopped.setattr(stage, "save_set", _stop)
+        with pytest.raises(KeyboardInterrupt):
+            stage.thumbnails(ctx)
     stage.thumbnails(ctx)
     now = _files(ctx)
     assert len(now) == 3 and now[0] == first[0] and now[2] == first[2] and _doc(ctx)["items"][1]["text"] == "Ice melts"
@@ -429,6 +433,41 @@ def test_a_damaged_set_never_goes_over_good_files(ctx_factory, tmp_path, monkeyp
 
 
 @ffmpeg_only
+def test_another_style_makes_all_of_them_again(ctx_factory, tmp_path, monkeypatch):
+    """What was there before is kept only while the same is asked."""
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    first = _files(ctx)
+    ctx.profile.values["thumbnails.poster.look"] = "outline"
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    assert all(a != b for a, b in zip(_files(ctx), first, strict=True))
+
+
+@ffmpeg_only
+def test_a_change_taken_back_on_a_damaged_set_keeps_the_others(ctx_factory, tmp_path, monkeypatch):
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    first = _files(ctx)
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    (folder,) = (ctx.w("thumbs") / "set").iterdir()
+    (folder / "thumbnail_1.jpg").write_bytes(b"")
+    (folder / "used.json").write_text('{"machines": 5}')
+    second = _files(ctx)[1]
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}, {"candidate": 3, "text": "Trees burn"}]})
+    stage.thumbnails(ctx)
+    assert _files(ctx)[:2] == [first[0], second], "the second keeps its change and its picture"
+    for damaged in (ctx.w("thumbs") / "set").glob("*/thumbnail_1.jpg"):
+        damaged.write_bytes(b"")
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    for damaged in (ctx.w("thumbs") / "set").glob("*/thumbnail_1.jpg"):
+        damaged.write_bytes(b"")
+    _edit(ctx, None)
+    stage.thumbnails(ctx)
+    assert _files(ctx)[0] == first[0]
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("changed", ["remote", "accel", "timeout", "copied"])
 def test_a_worker_a_model_or_a_copied_recording_makes_nothing_again(ctx_factory, tmp_path, monkeypatch, changed):
     import os
@@ -457,7 +496,13 @@ def test_signs_nobody_can_see_or_draw_are_never_dropped_in_silence(monkeypatch):
     monkeypatch.setattr(fonts, "_candidates", lambda *_a: ())
     own._choice.cache_clear()  # noqa: SLF001
     fonts.covering_font.cache_clear()
-    for text, sign in (("Buy \uf8ff now", "U+F8FF"), ("ice \ud83d", "U+D83D"), ("سورة \u06dd", "U+06DD"), ("v\u20dd", "U+20DD")):
+    for text, sign in (
+        ("Buy \uf8ff now", "U+F8FF"),
+        ("ice \ud83d", "U+D83D"),
+        ("سورة \u06dd", "U+06DD"),
+        ("a \u0378", "U+0378"),
+        ("v\u20dd", "U+20DD"),
+    ):
         assert sign in (own.words_fault(text) or ""), text
     for text in ("\u200d", "\u3164", "\u2800", "\u200b"):
         assert "can be seen" in (own.words_fault(text) or "")

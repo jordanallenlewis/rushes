@@ -205,7 +205,8 @@ def still_stands(work: Path, key: str, machines: list[str], machine: str, change
     asks for it. What it was used for is kept with it."""
     path = work / SET / key / "used.json"
     used = _read(path) or {}
-    seen = {*machines, *(used.get("machines") or [])}
+    more = used.get("machines")
+    seen = {*machines, *(str(name) for name in (more if isinstance(more, list) else []))}
     now = digest(changes)
     if machine not in seen and used.get("changes", digest([])) == now:
         return False

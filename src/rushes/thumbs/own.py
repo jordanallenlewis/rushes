@@ -31,7 +31,7 @@ SHAPED += ("KANNADA", "MALAYALAM", "SINHALA", "THAI", "LAO", "TIBETAN", "MYANMAR
 
 
 UNSEEN = frozenset(
-    "\u00ad\u200b\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    map(chr, (0xAD, 0x61C, 0x200B, 0x200E, 0x200F, 0xFE0E, 0xFE0F, 0xFEFF, *range(0x202A, 0x202F), *range(0x2060, 0x206A)))
 )
 JOINERS = "\u200c\u200d"  # they never show, and some alphabets need them
 BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")  # letters by their name, and empty
@@ -91,7 +91,7 @@ def _choice(text: str, first: Path) -> tuple[Path, tuple[str, ...]]:
     for find in (lambda: first, lambda: inter, lambda: ANTON, lambda: fonts.covering_font(inter, text)):
         path = find()
         try:
-            lacks = tuple(c for c in signs if unicodedata.category(c) == "Cs" or not fonts.supports(path, c))
+            lacks = tuple(c for c in signs if unicodedata.category(c) in ("Cs", "Co", "Cn") or not fonts.supports(path, c))
         except (OSError, UnicodeError):  # a font file that cannot be read
             continue
         if best is None or len(lacks) < len(best[1]):

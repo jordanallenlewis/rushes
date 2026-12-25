@@ -22,7 +22,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
-import io
 import itertools
 import json
 import shutil
@@ -79,6 +78,7 @@ from ..thumbs.cutout import cached_cutouts, cutout_lane, detect_faces, picture_m
 from ..thumbs.judge import judge as judge_candidates
 from ..thumbs.judge import judge_promises
 from ..thumbs.keep import (
+    SET,
     Measured,
     claim,
     digest,
@@ -2046,11 +2046,12 @@ def thumbnails(ctx: Ctx) -> None:
     key, machine = _set_key(ctx, edit, asked)
     kept = None if "thumbnails" in ctx._shared.get("forced", ()) else load_set(work, key)
     if kept is None or not still_stands(work, key, kept["machines"], machine, changes):
-        before = _finished_before(ctx, work, edit) if kept is None and changes else {}
+        before = _finished_before(ctx, work, key, edit) if kept is None else {}
         _clear(ctx, work)
         doc, parts = _make(ctx, edit, asked)
         _take_over(ctx, work, doc, parts, before)
         save_set(work, ctx.outdir, key, machine, doc, parts)
+        drop(work / "before")
         kept = load_set(work, key)
         still_stands(work, key, [machine], machine, changes)
     if kept is None:
@@ -2162,7 +2163,7 @@ def _possible(ctx: Ctx, change: dict, card: dict | None = None) -> tuple[dict, l
     text, at = typed.clean(change.get("text")), change.get("frame")
     faults = [words_fault(ctx, text) if str(change.get("text") or "").strip() else None, None]
     if at is not None:
-        faults[1] = NO_PICTURE if shows_no_frame(card) else moment_fault(ctx, float(at))
+        faults[1] = moment_fault(ctx, float(at)) or (NO_PICTURE if shows_no_frame(card) else None)
     use = {} if not text or faults[0] else {"text": text}
     use |= {} if at is None or faults[1] else {"frame": float(at)}
     return use, [why for why in faults if why]
@@ -2174,25 +2175,38 @@ def _say(card: dict, reasons: list[str]) -> None:
         card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], *reasons]))
 
 
-def _finished_before(ctx: Ctx, work: Path, edit: dict) -> dict[int, tuple[dict, bytes, bytes]]:
-    """The finished thumbnails, with their files, of a project that has no kept set (an older version made it, or the set
-    is damaged): the ones that nobody changed must not be made again because of a change to another one. None when they are
-    of an earlier recording, edit or profile, or when a person asked something of all of them."""
-    path = ctx.o("thumbnails.json")
-    if edit or "thumbnails" in ctx._shared.get("forced", ()) or not path.is_file():
+def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict) -> dict[int, tuple[dict, bytes, bytes]]:
+    """The finished thumbnails, with their files, of a project whose kept set is damaged, or that has none because an older
+    version made it: the ones that nobody changed must not be made again because of a change to another one. None when they
+    are of an earlier recording or edit, or when a person asks something else of all of them now. They are copied to
+    ``before`` first, so a stop while the set is made loses none."""
+    sets, here, safe = work / SET, ctx.o("thumbnails.json"), work / "before"
+    if "thumbnails" in ctx._shared.get("forced", ()) or "frame" in edit:
         return {}
+    if not (sets / key).exists() and any(path.suffix != ".part" for path in sets.glob("*")):
+        return {}  # sets are kept, and none for this: something else is asked now
+    folder = safe if (safe / "whole").is_file() else here.parent
+    listed = folder / "thumbnails.json"
     ours = (ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP))
-    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
-    asked = [*_inputs(ctx), *(Path(ingest[role]) for role in ("main", "cam") if ingest.get(role)), Path(ctx.profile.path)]
-    if any(p.is_file() and p.stat().st_mtime_ns > path.stat().st_mtime_ns for p in asked if p not in ours):
+    if not listed.is_file():
+        return {}
+    since = listed.stat().st_mtime_ns
+    if any(p.is_file() and p.stat().st_mtime_ns > since for p in [*_inputs(ctx), ctx.w("ingest.json")] if p not in ours):
         return {}
     found = {}
     try:
-        for number, card in enumerate(read_artifact(path, "thumbnails"), 1):
-            picture = Path(card["file"]).read_bytes()
-            Image.open(io.BytesIO(picture)).verify()
-            if not card.get("own"):
-                found[number] = card, picture, Path(card["brief"]).read_bytes()
+        cards = read_artifact(listed, "thumbnails")
+        for number, card in enumerate(cards, 1):
+            files = [folder / Path(card[name]).name if folder == safe else Path(card[name]) for name in ("file", "brief")]
+            Image.open(files[0]).verify()
+            if card.get("own") or not edit.get("text") or card.get("text") == edit["text"]:
+                found[number] = card, files[0].read_bytes(), files[1].read_bytes()
+        if folder != safe:
+            drop(safe)
+            safe.mkdir(parents=True, exist_ok=True)
+            for path in [listed, *(Path(card[name]) for card in cards for name in ("file", "brief"))]:
+                shutil.copy2(path, safe / path.name)
+            (safe / "whole").touch()
     except (RushesError, OSError, KeyError, TypeError, ValueError, SyntaxError):
         return {}
     return found
@@ -2207,6 +2221,11 @@ def _take_over(ctx: Ctx, work: Path, doc: dict, parts: dict, before: dict[int, t
         if number > made + 1 and len(cards) < number - 1:
             break
         place = (number - 1) % made
+        if card.get("own"):  # changed by a person: it stays for as long as that change stays
+            if number <= made:
+                files = [work / "before" / Path(card[name]).name for name in ("file", "brief")]
+                recipes[place] = {**recipes[place], "changed": {"card": card, "files": files}}
+            continue
         stands = recipes[place].get("card") or cards[place]
         recipe = {**recipes[place], "card": stands, "old_text": card.get("text") or ""}
         if card.get("source_t") is not None and not shows_no_frame(stands):
@@ -2225,6 +2244,22 @@ def _take_over(ctx: Ctx, work: Path, doc: dict, parts: dict, before: dict[int, t
         doc["summary"] = doc.get("summary", "") if doc["missing"] else ""
 
 
+def _still_changed(changed: dict | None, use: dict, work: Path, number: int) -> dict | None:
+    """The thumbnail with this very change as it was made before the set was lost, put back; None when there is none."""
+    if not changed or not use:
+        return None
+    card = dict(changed["card"])
+    own, at = card["own"], card.get("take_t")
+    words = ("text" in own) == ("text" in use) and use.get("text", card["text"]) == card["text"]
+    picture = ("frame" in own) == ("frame" in use) and ("frame" not in use or abs(use["frame"] - (at or 0)) < 0.002)
+    if not words or not picture:
+        return None
+    brief = work / f"{Path(card['brief']).name.partition('_')[0]}_{number}.json"
+    for kept, place in zip(changed["files"], (Path(card["file"]), brief), strict=True):
+        shutil.copyfile(kept, place)
+    return {**card, "brief": str(brief)}
+
+
 def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict]) -> dict:
     """The set with the words and the frame a person gave to single thumbnails. All others are the kept files."""
     doc, cards = kept["doc"], kept["doc"]["items"]
@@ -2235,8 +2270,8 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
     for number, (card, recipe) in enumerate(zip(cards, kept["recipes"], strict=True), 1):
         base = recipe.get("card") or card  # one that was here before the set: what stands in the set for it
         use, said = _possible(ctx, wanted.get(number, {}), base)
-        made = None
-        if use:
+        made = _still_changed(recipe.get("changed"), use, work, number)
+        if use and made is None:
             only = SimpleNamespace(number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"])
             try:
                 made = _make(ctx, {"text": use.get("text") or recipe.get("old_text", "")}, None, only)[0]["items"][0]
