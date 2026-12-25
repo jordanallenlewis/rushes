@@ -9,6 +9,9 @@ import pytest
 from rushes import project_desk
 from rushes.cli import main
 from rushes.contract import RushesError
+from rushes.footage import owed, sources
+from rushes.footage.terms import of
+from rushes.util import jsave
 
 
 def _run(capsys, *argv: str) -> dict:
@@ -44,6 +47,44 @@ def test_footage_is_copied_and_never_replaces(tmp_path):
             project_desk.add(take, files)
         assert e.value.kind == "usage"
     assert (take / "a.mp4").read_text() == "mine" and sorted(p.name for p in take.iterdir()) == ["a.mp4", "b.wav"]
+
+
+def test_a_copy_keeps_whom_it_owes(tmp_path):
+    """A found file, a reel and a Short of another project: each copy says whom to credit, as the original does."""
+    found, reel, run = tmp_path / "found", tmp_path / "reel", tmp_path / "old" / "_rushes" / "x"
+    for d in (found, reel, run / "out", run / "work"):
+        d.mkdir(parents=True)
+    clip, wall, short = found / "walk.mkv", reel / "wall.mp4", run / "out" / "short_1.mp4"
+    for p in (clip, wall, short):
+        p.write_bytes(p.name.encode())
+    doc = {"title": "Walk", "maker": "Jane Doe", "page": "https://commons.wikimedia.org/wiki/File:Walk.webm"}
+    doc |= {"kind": "video", "licence": of("CC BY 4.0")[0], "sha256": sources.sha256(clip)}
+    sources.write(clip, doc)
+    jsave(wall.with_suffix(".json"), {"file": "wall.mp4", "sources_shown": {"walk": doc}})
+    jsave(
+        run / "out" / "shorts.json",
+        {"schema": "rushes.shorts/2", "items": [{"file": str(short), "t0": 0.0, "t1": 1.0, "shown": {"walk": doc}}]},
+    )
+    take = tmp_path / "take"
+    take.mkdir()
+    got = project_desk.add(take, [str(p) for p in (clip, wall, short)])
+    assert [s["name"] for s in got["sources"]] == ["short_1.mp4", "walk.mkv", "wall.mp4"]
+    for p in (clip, wall, short):
+        (whose,) = owed.of_file(take / p.name).values()
+        assert whose and whose["maker"] == "Jane Doe", p.name
+    assert sources.read(take / "walk.mkv")["sha256"] == doc["sha256"]
+
+
+def test_a_source_file_is_never_replaced(tmp_path):
+    clip, take = tmp_path / "walk.mkv", tmp_path / "take"
+    take.mkdir()
+    clip.write_bytes(b"x")
+    sources.beside(clip).write_text("{}")
+    sources.beside(take / "walk.mkv").write_text("mine")
+    with pytest.raises(RushesError, match="nothing was copied|already in"):
+        project_desk.add(take, [str(clip)])
+    assert [p.name for p in take.iterdir()] == ["walk.mkv.source.json"]
+    assert sources.beside(take / "walk.mkv").read_text() == "mine"
 
 
 def test_all_files_are_looked_at_before_one_is_copied(tmp_path):

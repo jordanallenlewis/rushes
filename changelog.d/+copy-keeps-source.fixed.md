@@ -1,0 +1,1 @@
+`rushes project add` copies the files that say whom a recording owes a credit along with it: the source of a found clip, the list of a reel or a wall, and what a Short or a video of another project shows.

@@ -7,11 +7,14 @@ no text of the recordings.
 
 Invariants:
 - Footage is copied, never moved, and never replaces a file. Test: tests/test_project_desk.py::test_footage_is_copied_and_never_replaces
+- A copy says whom it owes a credit, as the original does. Test: tests/test_project_desk.py::test_a_copy_keeps_whom_it_owes
 - A new project never uses a folder that is there already. Test: tests/test_project_desk.py::test_new_and_example
 """
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -71,6 +74,17 @@ def new(folder: Path, *, example: bool = False) -> dict:
     return {"take": folder.name, "sources": sources(folder)}
 
 
+def _notes(p: Path, given: Path) -> dict[str, Path | bytes]:
+    """The files that say whom a recording owes a credit, by name; for an output of a run they are made."""
+    from .footage import owed  # noqa: PLC0415
+
+    if there := owed.notes_of(p):
+        return {n.name: n for n in there}
+    shown = owed.of_file(given)
+    said = json.dumps({"file": p.name, "sources_shown": shown}, ensure_ascii=False, indent=2) + "\n"
+    return {p.with_suffix(".json").name: said.encode()} if shown else {}
+
+
 def add(take: Path, files: list[str]) -> dict:
     """Copy recordings into a take. All are looked at before the first one is copied."""
     from .serve import home  # noqa: PLC0415
@@ -90,10 +104,22 @@ def add(take: Path, files: list[str]) -> dict:
             raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
     if len({p.name for p in found}) < len(found):
         raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
+    notes = [(p, _notes(p, Path(f).expanduser())) for p, f in zip(found, files, strict=True)]
+    names = [n for _, ns in notes for n in ns]
+    if taken := [n for n in names if (take / n).exists() or names.count(n) > 1]:
+        raise RushesError("usage", f"{taken[0]} is already in {take.name}, or two files need it", fix="nothing was copied")
     if shutil.disk_usage(take).free < sum(p.stat().st_size for p in found) + ROOM_LEFT:
         raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
     with home.Folder(take.parent, take.name) as into:
-        for p in found:
+        for p, ns in notes:
+            for name, note in ns.items():  # first: a copy never lies there without them
+                if isinstance(note, Path):
+                    home.copy_new(into, note, name)
+                else:
+                    temp, fd = into.create_temp(name)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(note)
+                    into.publish(temp, name)
             home.copy_new(into, p, p.name)
     return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
 
