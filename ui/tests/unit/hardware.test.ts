@@ -196,6 +196,10 @@ describe('the parts of the settings', () => {
     expect(sectionOf('ai', { ai_services: false, setup: true })).toBe('general');
     expect(sectionShown('models', { ai_services: true, setup: false })).toBe(false);
     expect(sectionShown('appearance', {})).toBe(true);
+    expect(sectionShown('updates', {})).toBe(true);
+    // a server that does not tell versions (a hosted studio) has no such part, also for its address
+    expect(sectionShown('updates', {}, false)).toBe(false);
+    expect(sectionOf('updates', {}, false)).toBe('general');
   });
 
   it('has an address per part, and one for the Hardware screen', () => {
