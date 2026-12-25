@@ -403,7 +403,7 @@ def entrance_of(v: Video, p: Phrase, size: tuple[int, int]) -> str | None:
     whole = np.median(here, axis=0)
     first = int(np.argmax(whole > 0.12))
     last = int(np.argmax(whole > 0.85))
-    if last - first <= 1 and not _elsewhere(pics, max(0, first - 3), last, rows, min(size)):
+    if last - first <= 1 and not _elsewhere(pics, max(0, first - round(0.32 * fps)), last, rows, min(size)):
         return "none"
     return _elsewhere(pics, max(0, first - round(0.25 * fps)), last, rows, min(size)) or "fade"
 
@@ -564,7 +564,7 @@ def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video) -> No
 
 # how thick strokes have to be, in widths of their own edge, to be half and fully sure of a value
 NEEDS = {
-    "text.bold": (1.2, 2.2), "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (0.8, 1.6), "text.outline": (2.0, 3.4),
+    "text.bold": (1.2, 2.2), "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (1.2, 2.4), "text.outline": (2.0, 3.4),
     "colour.ink": (1.5, 2.5), "colour.accent": (1.5, 2.5), "colour.job": (1.0, 2.0), "text.entrance": (1.2, 2.4),
 }  # fmt: skip
 
