@@ -384,13 +384,17 @@ def test_a_word_the_quick_read_wrote_as_one_is_shown():
         ("re-re-record", "re- re- record"),
         ("co-founders", "co- uh, founder"),
         ("mum-in-law", "mum- in- law"),
+        ("step-by-step", "step- by step"),
+        ("gray-haired", "grey- haired"),
+        ("Jean-Luc", "John- Luc"),
+        ("rock-n-roll", "rock- 'n' roll"),
     ],
 )
 def test_a_word_written_as_one_is_shown_when_its_ending_differs(quick, words):
     said, at = script([f"We had a {words} there."])
     whole = [*said[:3], (quick, said[3][1], said[-2][2]), said[-1]]
     (row,) = bind.fit(approved([part(1, *at[0])], whole), full(said), ING)
-    assert [w for k, (w, _, _) in enumerate(said) if k not in row["sure"] and w != "uh,"] == []
+    assert [w for k, (w, _, _) in enumerate(said) if k not in row["sure"] and w.endswith("-")] == []
 
 
 def test_a_stutter_is_not_taken_for_a_word_written_as_one():

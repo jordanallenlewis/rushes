@@ -146,7 +146,7 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         agreed = {j for j, (_, like) in pairs.items() if like}
         agree = {pairs[j][0] for j in agreed}
         text = [" ".join(norm(w) for w in ws) for ws in ([light[i][0] for i in sorted(own)], [full[j][0] for j in row["words"]])]
-        whole = _written_apart(row["words"], pairs, light, full)
+        whole = _written_apart(row["words"], pairs, light, full, add[p["file"]])
         row["sure"] = [j for j in row["words"] if j in agreed | whole or (j in pairs and not is_filler(full[j][0]))]
         if sum(i in agree for i in said) < SUPPORT * len(said) and SequenceMatcher(None, *text).ratio() < SUPPORT:
             theirs = " ".join(full[j][0] for j in row["words"])
@@ -159,8 +159,9 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
     return out
 
 
-def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: list, full: list) -> set[int]:
-    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test" or "t-tests"."""
+def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: list, full: list, add: float) -> set[int]:
+    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test" or "t-tests".
+    Also a piece said while the quick read heard a word with a hyphen that has a half like it ("grey-" of "gray-haired")."""
     said = [j for j in mine if not is_filler(full[j][0])]
     out: set[int] = set()
     for n, b in enumerate(said):
@@ -172,6 +173,13 @@ def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: l
                 rest = one.removeprefix(front)
                 if rest != one and rest[:2] == last[:2] and alike(rest, last):
                     out |= set(said[a : n + 1])
+    for one, t0, t1 in light:
+        halves = [norm(h) for h in one.split("-")[:-1]]
+        for j in said if any(halves) else []:
+            piece, at = norm(full[j][0]), (full[j][1] + full[j][2]) / 2
+            if full[j][0].endswith("-") and t0 + add - 0.2 <= at <= t1 + add + 0.2:
+                if any(h[:1] == piece[:1] and 2 * len(piece) >= len(h) for h in halves):
+                    out.add(j)
     return out
 
 

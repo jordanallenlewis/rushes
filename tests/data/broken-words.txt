@@ -265,6 +265,12 @@ de|Er [e-] äh, ging heim.
 en|He is a [C-] canadian.
 en|The [A-] apple fell.
 de|Die [St-] äh, Leute kamen.
+en|We had two [g-] uh, cars.
+en|The second [s-] uh, trip was long.
+de|Wir sahen drei [s-] äh, Hunde.
+en|In Berlin [st-] uh, people wait.
+en|She [a-] uh, went home.
+en|Say hi [fi-] uh, everyone.
 
 # --- real words: nothing goes
 en|I got a C- in chemistry class.
@@ -351,7 +357,6 @@ en|The state- uh, of the art plan.
 en|The third- uh, party tool.
 en|A real- uh, time view.
 en|It has e- uh, commerce in it.
-en|It was a- uh, big house.
 en|It is 24 h- uh, it runs all day.
 en|She has twenty- uh, they said.
 en|He has a PhD- uh, he studied.
@@ -368,6 +373,8 @@ de|Die x- Achse und die y- Achse.
 en|I love sci fi- It's the final film.
 en|We need wi fi- It's the fifth floor.
 en|She lives on Main st- It is still there.
+en|He lives on 5th st- It is still there.
+en|He lives on elm st- It is still there.
 
 # --- captions only, with captions.clean_repeats: the speaker went back before the piece was said whole
 captions en|He is [in] [the] [scho-] in the school.

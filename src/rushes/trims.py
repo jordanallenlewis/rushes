@@ -443,7 +443,7 @@ def _half_a_word(words: list[dict], nw: list[str], k: int, *, unsure: bool = Fal
     before = words[k - 1]["w"] if k else ""
     if nw[k] != norm(before) and (nw[k - 1 : k] and nw[k - 1] in _NUMBER_WORDS or re.search(r"\d\W*$|[^\W\d_]-$", before)):
         return False  # a unit ("24 h-") or the end of a longer word ("wi- fi-")
-    if _name_end(words, nw, k):
+    if _name_end(nw, k):
         return False
     return nw[k] not in _NUMBER_WORDS and (unsure or (len(nw[k]) > 1 and nw[k] not in _WHOLE_FRONTS))
 
@@ -473,7 +473,7 @@ def _written_apart(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
         return _shared_half(words, nw, k, nxt)
     if nw[nxt] in _DOUBLED.get(piece, ()) or nw[nxt] in _DOUBLED.get(nw[k], ()):
         return True
-    if nw[k] == "fi" and _name_end(words, nw, k):
+    if nw[k] == "fi" and _name_end(nw, k):
         return True
     return (
         len(piece) == 1
@@ -484,37 +484,28 @@ def _written_apart(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
     )
 
 
-def _name_end(words: list[dict], nw: list[str], k: int) -> bool:
-    """ "sci fi-" and "Main st-": the piece ``k`` ends a name of two words."""
-    before = words[k - 1]["w"] if k else ""
-    if nw[k] == "fi":
-        return norm(before) in {"sci", "wi", "hi", "lo", "semper"}
-    inside = k > 1 and not re.search(r"[.?!]\W*$", words[k - 2]["w"])  # a first word has its capital anyway
-    return nw[k] == "st" and inside and before[:1].isupper() and before.isalpha() and nw[k - 1] not in FUNCTION_WORDS
+def _name_end(nw: list[str], k: int) -> bool:
+    """ "sci fi-", "wi fi-": the piece ``k`` ends a name of two words."""
+    return nw[k] == "fi" and k > 0 and nw[k - 1] in {"sci", "wi", "hi", "lo", "semper"}
 
 
 def _first_half(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
     """The piece ``k`` before an "uh" is a word, or the first half of the one after it: "well- uh, known", "Wi- uh, Fi",
     "forty- uh, two". Any other one ("pro- uh, plan") was broken off."""
-    if _counts(words, nw, k, nxt) or nw[k] in _FIRST_HALVES or nw[nxt] in _AFTER_UH.get(nw[k], ()) or _name_end(words, nw, k):
+    if _counts(words, nw, k, nxt) or nw[k] in _FIRST_HALVES or nw[nxt] in _AFTER_UH.get(nw[k], ()):
         return True
     piece, before = _piece(words[k]["w"]), nw[k - 1] if k else ""
     if sum(c.isupper() for c in piece) > 1:  # "AI- uh, powered"
         return True
     if nw[nxt] in _STARTS_CLAUSE:
         return False
-    return (
-        (nw[k] == "a" and before not in _BEFORE_A_LETTER)
-        or piece == "I"
-        or (  # the words "a" and "I"
-            len(piece) == 1 and piece.isupper() and before in _BEFORE_A_LETTER and nw[nxt] in FUNCTION_WORDS
-        )
-    )  # "a C- uh, in chemistry"
+    grade = len(piece) == 1 and piece.isupper() and before in _BEFORE_A_LETTER
+    return piece == "I" or (grade and nw[nxt] in {"in", "at", "on", "for", "but", "because"})  # "a C- uh, in chemistry"
 
 
 def _counts(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
     """The piece ``k`` is a number, a unit after one, or shares the second half of a later word: nothing says it was broken off."""
-    after_number = k > 0 and (nw[k - 1] in _NUMBER_WORDS or bool(re.search(r"\d\W*$", words[k - 1]["w"])))
+    after_number = k > 0 and re.search(r"\d\W*$", words[k - 1]["w"]) is not None
     return nw[k] in _NUMBER_WORDS or (nw[k] in _UNITS and after_number) or _shared_half(words, nw, k, nxt)
 
 
@@ -768,6 +759,8 @@ def broken_words(
             return range(back, k + 1)
         plain = piece.islower() and len(piece) > 1 and nw[k] not in _WHOLE_FRONTS
         if n >= _BROKEN_REACH or not (unsure or plain or _no_word(words[k]["w"], lang)):
+            return None
+        if nw[k] == "st" and not unsure:  # "He lives on Main st- It is ..."
             return None
         article = k > 0 and nw[k - 1] in articles and not re.search(r"\W$", words[k - 1]["w"])
         new = _new_sentence(words[after[0]]["w"], lang)
