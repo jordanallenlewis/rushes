@@ -127,6 +127,42 @@ def _write_private(f: Path, data: bytes) -> None:
         raise
 
 
+BODY_S, BODY_BYTES_S = 20.0, 64 << 10  # a request's body gets this long, and the time it takes at this rate
+
+
+def read_body(h: Any, n: int) -> bytes:
+    """The ``n`` bytes of the body of ``h`` (an http.server handler), fewer when the connection ends. TimeoutError when all
+    of it takes too long: a device that sends a byte now and then would hold back an update of this one."""
+    end, out = time.monotonic() + BODY_S + n / BODY_BYTES_S, bytearray()
+    each = h.connection.gettimeout()
+    try:
+        while len(out) < n:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the body of a request took too long")
+            h.connection.settimeout(left if each is None else min(left, each))
+            if not (part := h.rfile.read1(min(n - len(out), 1 << 20))):
+                break
+            out += part
+    finally:
+        with contextlib.suppress(OSError):
+            h.connection.settimeout(each)
+    return bytes(out)
+
+
+def parse(raw: bytes | str) -> Any:
+    """JSON another device sent. ValueError for whatever is none: also for nesting without end, and for the numbers JSON
+    does not have (NaN), which a page could not read."""
+
+    def none(what: str) -> Any:
+        raise ValueError(f"{what} is not JSON")
+
+    try:
+        return json.loads(raw, parse_constant=none)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+
+
 def _read_json(f: Path) -> Any:
     from .cache import read_text_shared  # noqa: PLC0415
 
@@ -454,6 +490,9 @@ class Pairing:
             "added": p.get("added"),
             "used": p.get("used"),
             "both": bool(p.get("link")),
+            # what this owner said about it (`rushes.mesh.Files.say`); None: not asked yet, so no
+            "own": p["own"] if isinstance(p.get("own"), bool) else None,
+            "projects": p["projects"] if isinstance(p.get("projects"), bool) else None,
         }
 
     def pairs(self) -> list[dict[str, Any]]:
@@ -461,6 +500,10 @@ class Pairing:
         until the first request after pairing), and ``both``: this one may use it too. Never the token's hash. A pair that
         is not finished is none."""
         return [self._row(p) for p in self._entries() if "pending" not in p]
+
+    def pair(self, pair_id: str) -> dict[str, Any] | None:
+        """The row of one pair as the file says now, or None: it was removed."""
+        return next((p for p in self.pairs() if p["id"] == pair_id), None)
 
     def check(self, token: str) -> str | None:
         """The pair id ``token`` belongs to, or None. Notes the pair as used now (written at most every minute)."""

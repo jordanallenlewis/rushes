@@ -222,7 +222,11 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
     if not probe and where != "auto":
         from ..hardware import where_problem  # noqa: PLC0415
 
-        why = where_problem(where, ctx.profile.get("hardware.remote", "auto"), tuple(backends))
+        chosen = ctx.profile.get("hardware.remote", "auto")
+        why = where_problem(where, chosen, tuple(backends))
+        if where == "remote" and remote == "off" and chosen != "off":
+            stays = importlib.import_module("rushes.stays_here")
+            why = f"another device was chosen for it, but {stays.WHY}"
         if why is not None:  # the device chosen for this stage cannot run it: said, never a quiet move (#84)
             n = {"kind": "device_unsupported", "engine": eng.manifest.id, "to": backends[0] if backends else None}
             n["message"] = f"{ctx.stage}: {why}; it runs on {backends[0] if backends else 'nothing'} instead"

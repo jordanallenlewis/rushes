@@ -5,6 +5,7 @@
 import type { Going, VersionState } from './updateModel';
 import type {
   Capabilities,
+  MeshState,
   Readiness,
   CopilotDecision,
   Edl,
@@ -116,6 +117,8 @@ export interface ClientOptions {
   base: string;
   token?: string | null;
   fetch?: Fetch;
+  /** A paired device: every address goes to the same one there, through this studio (ADR 0027). */
+  device?: string;
 }
 
 const enc = encodeURIComponent;
@@ -132,9 +135,12 @@ export function tokenFrom(href: string): string | null {
 export class Client {
   readonly base: string;
   readonly token: string | null;
+  /** The device whose projects this client is for; empty for this one. */
+  readonly device: string;
   private readonly f: Fetch;
 
   constructor(opts: ClientOptions) {
+    this.device = opts.device ?? '';
     this.base = opts.base;
     this.token = opts.token ?? tokenFrom(opts.base);
     this.f = opts.fetch ?? ((...a) => fetch(...a));
@@ -142,7 +148,7 @@ export class Client {
 
   /** A same-origin URL for a relative path (no leading slash), with query parameters. */
   url(path: string, query: Record<string, string | number | undefined | null> = {}, withToken = false): string {
-    const u = new URL(path, this.base);
+    const u = new URL(this.device ? `mesh/${this.device}/${path}` : path, this.base);
     u.hash = '';
     u.search = '';
     for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) u.searchParams.set(k, String(v));
@@ -188,43 +194,7 @@ export class Client {
   // ---- endpoints
   async capabilities(): Promise<Capabilities> {
     const c = await this.get<{ serve?: { capabilities?: Partial<Capabilities> } }>('api/contract');
-    const caps = c.serve?.capabilities ?? {};
-    return {
-      feedback: !!caps.feedback,
-      draft: !!caps.draft,
-      pause: caps.pause !== false,
-      open_folder: !!caps.open_folder,
-      frame_history: !!caps.frame_history,
-      thread: caps.thread === true,
-      versions: caps.versions === true,
-      edits: caps.edits === true,
-      outputs: !!caps.outputs,
-      cam_corner: !!caps.cam_corner,
-      signoff: caps.signoff === true,
-      new_take: caps.new_take === true,
-      upload: caps.upload === true,
-      upload_resume: caps.upload_resume === true,
-      doctor: caps.doctor === true,
-      example: caps.example === true,
-      source_media: caps.source_media === true,
-      projects: caps.projects === true,
-      copilot: caps.copilot === true,
-      ai_services: caps.ai_services === true,
-      setup: caps.setup === true,
-      telemetry: caps.telemetry === true,
-      stage_devices: caps.stage_devices === true,
-      hardware_live: caps.hardware_live === true,
-      workers: caps.workers === true,
-      readiness: caps.readiness === true,
-      sharing: caps.sharing === true,
-      profile_keys: caps.profile_keys === true,
-      profile_preview: caps.profile_preview === true,
-      style: caps.style === true,
-      keep: caps.keep === true,
-      storyboard: caps.storyboard === true,
-      storyboard_approval: caps.storyboard_approval === true,
-      hub: caps.hub === true,
-    };
+    return capabilitiesOf(c.serve?.capabilities ?? {});
   }
   takes(): Promise<Take[]> {
     return this.get<Take[]>('api/takes');
@@ -403,6 +373,18 @@ export class Client {
   }
   decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
     return this.post<Sharing>('api/sharing/preparation', body);
+  }
+  /** The projects of paired devices, as last known. */
+  mesh(): Promise<MeshState> {
+    return this.get<MeshState>('api/mesh');
+  }
+  /** What this owner says about a paired device: it is theirs too, and whether it may open the projects here. */
+  sayPair(id: string, said: { own?: boolean; allow?: boolean }): Promise<Sharing> {
+    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/projects`, said);
+  }
+  /** Keep a project off the device mesh (no paired device sees it or helps with its edits), or show it there again. */
+  shareTake(take: string, shown: boolean): Promise<{ take: string; kept: boolean }> {
+    return this.post(`api/takes/${enc(take)}/mesh`, { shown });
   }
   sharing(): Promise<Sharing> {
     return this.get<Sharing>('api/sharing');
@@ -614,4 +596,45 @@ export class Client {
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
     return u.toString();
   }
+}
+
+/** What a studio said it can do, every part of it a plain yes or no. */
+export function capabilitiesOf(caps: Partial<Capabilities>): Capabilities {
+  return {
+    feedback: !!caps.feedback,
+    draft: !!caps.draft,
+    pause: caps.pause !== false,
+    open_folder: !!caps.open_folder,
+    frame_history: !!caps.frame_history,
+    thread: caps.thread === true,
+    versions: caps.versions === true,
+    edits: caps.edits === true,
+    outputs: !!caps.outputs,
+    cam_corner: !!caps.cam_corner,
+    signoff: caps.signoff === true,
+    new_take: caps.new_take === true,
+    upload: caps.upload === true,
+    upload_resume: caps.upload_resume === true,
+    doctor: caps.doctor === true,
+    example: caps.example === true,
+    source_media: caps.source_media === true,
+    projects: caps.projects === true,
+    copilot: caps.copilot === true,
+    ai_services: caps.ai_services === true,
+    setup: caps.setup === true,
+    telemetry: caps.telemetry === true,
+    stage_devices: caps.stage_devices === true,
+    hardware_live: caps.hardware_live === true,
+    workers: caps.workers === true,
+    readiness: caps.readiness === true,
+    sharing: caps.sharing === true,
+    mesh_projects: caps.mesh_projects === true,
+    profile_keys: caps.profile_keys === true,
+    profile_preview: caps.profile_preview === true,
+    style: caps.style === true,
+    keep: caps.keep === true,
+    storyboard: caps.storyboard === true,
+    storyboard_approval: caps.storyboard_approval === true,
+    hub: caps.hub === true,
+  };
 }

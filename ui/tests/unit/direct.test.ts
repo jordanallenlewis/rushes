@@ -3,7 +3,7 @@ import { app } from '../../src/lib/app.svelte';
 import { proposeDirection } from '../../src/lib/direct';
 import type { Session } from '../../src/lib/session.svelte';
 
-const session = () => ({ take: 'take', profile: 'p', fbAvailable: true, edit: vi.fn() }) as unknown as Session;
+const session = () => ({ client: app.client, take: 'take', profile: 'p', fbAvailable: true, edit: vi.fn() }) as unknown as Session;
 const answer = (refused: boolean) => ({ understood: false, refused, via: null, changes: [], message: 'NOT applied: that covers a face.' }) as const;
 
 afterEach(() => vi.restoreAllMocks());

@@ -13,6 +13,8 @@ import { insertFrame, type KeptFrame } from './frameStrip';
 const FRESH_S = 8;
 
 export class FrameHistory {
+  /** Of the device this project is on, also when the page has moved on meanwhile. */
+  readonly client = app.client;
   byStage = $state<Record<string, KeptFrame[]>>({});
   private run: string | null = null;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -45,7 +47,7 @@ export class FrameHistory {
 
   private async capture(stage: string, seq: number, t_out: number): Promise<void> {
     try {
-      const r = await fetch(app.client.live(this.take, this.profile, stage, seq));
+      const r = await fetch(this.client.live(this.take, this.profile, stage, seq));
       if (!r.ok) return;
       const src = URL.createObjectURL(await r.blob());
       this.add(stage, { seq, t_out, src, blob: true });
@@ -68,10 +70,10 @@ export class FrameHistory {
       setTimeout(
         async () => {
           try {
-            const idx = await app.client.frameIndex(this.take, this.profile, stage);
+            const idx = await this.client.frameIndex(this.take, this.profile, stage);
             const list: KeptFrame[] = idx.frames
               .filter((x) => typeof x.t_out === 'number')
-              .map((x) => ({ seq: x.seq, t_out: x.t_out as number, src: app.client.keptFrame(this.take, this.profile, stage, x.k), blob: false }))
+              .map((x) => ({ seq: x.seq, t_out: x.t_out as number, src: this.client.keptFrame(this.take, this.profile, stage, x.k), blob: false }))
               .sort((a, b) => a.t_out - b.t_out || a.seq - b.seq);
             this.byStage = { ...this.byStage, [stage]: list };
           } catch {

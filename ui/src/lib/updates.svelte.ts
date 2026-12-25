@@ -73,18 +73,18 @@ export class Updates {
   }
 
   async look(): Promise<void> {
-    try { this.here = { ...(await app.client.engine()), why: this.here?.why ?? null }; } catch { /* an engine from before this, or one that restarts now */ }
+    try { this.here = { ...(await app.here.engine()), why: this.here?.why ?? null }; } catch { /* an engine from before this, or one that restarts now */ }
   }
   /** Whether it matters what goes on: only while an update could be installed. */
   get waits(): boolean { return this.byApp && ['available', 'downloading', 'ready', 'waiting', 'soon', 'failed'].includes(this.told!.phase); }
   async lookAtWork(): Promise<void> {
     let kinds: string[];
-    try { kinds = (await app.client.going()).work.map((w) => w.kind); } catch { return; }
+    try { kinds = (await app.here.going()).work.map((w) => w.kind); } catch { return; }
     if (kinds.join() !== this.work.join()) this.work = kinds;
   }
   private async lookByItself(): Promise<void> {
     if (this.byApp || !this.here?.auto || !this.able) return;
-    try { this.here = await app.client.checkUpdates(true); } catch { /* the next look */ }
+    try { this.here = await app.here.checkUpdates(true); } catch { /* the next look */ }
   }
 
   // ---- what the person asks for
@@ -92,7 +92,7 @@ export class Updates {
     if (this.byApp) return this.ask('check');
     if (this.checking || !this.able) return;
     this.checking = true;
-    try { this.here = await app.client.checkUpdates(); } catch (e) { app.error(e, 'Could not check for updates'); } finally { this.checking = false; }
+    try { this.here = await app.here.checkUpdates(); } catch (e) { app.error(e, 'Could not check for updates'); } finally { this.checking = false; }
   }
   install(): void {
     const t = this.told;
@@ -116,7 +116,7 @@ export class Updates {
       this.told = { ...this.told!, auto: on };
       return this.ask(on ? 'auto-on' : 'auto-off');
     }
-    try { this.here = await app.client.autoUpdates(on); } catch (e) { return app.error(e, 'Could not change that'); }
+    try { this.here = await app.here.autoUpdates(on); } catch (e) { return app.error(e, 'Could not change that'); }
     if (on) void this.lookByItself();
   }
 

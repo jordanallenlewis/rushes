@@ -8,13 +8,15 @@ import tempfile
 import time
 from pathlib import Path
 
-from .. import procs
+from .. import hosted, procs
 from ..llm import LLMError, ProviderUnavailable
 from . import claude_code, codex, detect
 
 
 def complete(provider: str, prompt: str, timeout: float, model: str = "") -> tuple[str, str]:
     cli = detect.TEXT_PROGRAMS[provider]
+    if hosted.off():
+        raise ProviderUnavailable(hosted.WHY)
     if reason := detect.off():
         raise ProviderUnavailable(reason)
     if not (exe := shutil.which(cli.exe)):

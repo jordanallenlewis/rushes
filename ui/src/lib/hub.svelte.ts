@@ -71,7 +71,7 @@ class Hub {
 
   async load(): Promise<void> {
     if (!app.caps.hub) return;
-    try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ return; }
+    try { this.state = await app.here.hub(); } catch { /* the list says what is wrong */ return; }
     if (this.open && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
   }
   /** A sign-in is under way: the code is out, or the person is asked whether the account is theirs. */
@@ -79,7 +79,7 @@ class Hub {
   /** Ask the site whether the sign-in still counts. Only when the person opens their account. */
   async look(): Promise<void> {
     if (!this.handle || !this.state?.enabled) return;
-    try { this.about = await app.client.hubAccount(); } catch (e) {
+    try { this.about = await app.here.hubAccount(); } catch (e) {
       if (codeOf(e) !== 'signed_out') { this.about = 'offline'; return; }
       await this.load(); this.about = null; this.signProblem = saySignIn('signed_out', '', this.site);
     }
@@ -91,7 +91,7 @@ class Hub {
     this.loading = true;
     if (!next) this.scroll = 0;
     try {
-      const d = await app.client.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, sort: this.sort, page }, this.abort.signal);
+      const d = await app.here.sharedStyles({ q: this.q.trim() || undefined, kind: this.kind || undefined, pace: this.pace || undefined, sort: this.sort, page }, this.abort.signal);
       if (n !== this.asked) return;
       const known = new Set(next ? this.styles?.map((s) => s.id) : []);
       this.styles = next ? [...(this.styles ?? []), ...d.styles.filter((s) => !known.has(s.id))] : d.styles;
@@ -105,7 +105,7 @@ class Hub {
   async check(): Promise<void> {
     if (this.checking) return;
     this.checking = true;
-    try { this.have = (await app.client.styleUpdates()).profiles; this.checked = true; this.tellNews(); } finally { this.checking = false; }
+    try { this.have = (await app.here.styleUpdates()).profiles; this.checked = true; this.tellNews(); } finally { this.checking = false; }
   }
   /** In the bell's list, not on screen: the person is looking at the styles already. */
   private tellNews(): void {
@@ -122,7 +122,7 @@ class Hub {
   }
   clear(): void { this.q = ''; this.kind = ''; this.pace = ''; void this.search(); }
   async turn(on: boolean): Promise<void> {
-    try { this.state = await app.client.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
+    try { this.state = await app.here.hubSwitch(on); this.styles = null; this.trouble = null; await this.search(); } catch (e) { app.error(e, 'Could not switch shared styles'); }
   }
 
   /** What the menus of the shared styles say of the account; nothing on another device. */
@@ -135,7 +135,7 @@ class Hub {
     if (this.signing) return;
     this.signing = true; this.signProblem = ''; this.signNote = ''; this.came = false;
     try {
-      const signin = await app.client.hubSignIn();
+      const signin = await app.here.hubSignIn();
       if (this.state) this.state = { ...this.state, signin };
       else await this.load();
       this.wait();
@@ -169,7 +169,7 @@ class Hub {
   async answer(yes: boolean): Promise<void> {
     const box = this.box(); const who = this.state?.signin?.handle ?? '';
     clearTimeout(this.timer);
-    try { this.state = await app.client.hubSignInAnswer(yes, who); } catch (e) { await this.load(); if (this.open) this.wait(); else { this.signing = false; this.signProblem = this.why(e); } return; }
+    try { this.state = await app.here.hubSignInAnswer(yes, who); } catch (e) { await this.load(); if (this.open) this.wait(); else { this.signing = false; this.signProblem = this.why(e); } return; }
     if (yes) { this.over(box); return; }
     this.signing = false; this.signNote = `Nothing was saved, and ${this.site} was told to end this sign-in.`;
     if (this.state.ending) this.signNote = `Nothing was saved. ${this.site} could not be told yet to end this sign-in; Rushes tells it the next time.`;
@@ -177,10 +177,10 @@ class Hub {
   /** Leave the code alone: nothing is signed in, and the server stops waiting. */
   async cancelSignIn(): Promise<void> {
     clearTimeout(this.timer); this.signing = false; this.signProblem = '';
-    try { this.state = await app.client.hubSignInAnswer(false); } catch { await this.load(); }
+    try { this.state = await app.here.hubSignInAnswer(false); } catch { await this.load(); }
   }
   async signOut(): Promise<void> {
-    try { await app.client.hubSignOut(); this.untold = true; await this.load(); this.about = null; this.signProblem = ''; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
+    try { await app.here.hubSignOut(); this.untold = true; await this.load(); this.about = null; this.signProblem = ''; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }
 export const hub = new Hub();

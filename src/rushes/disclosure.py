@@ -18,6 +18,7 @@ import json
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
+from . import hosted
 from .artifacts import read_artifact
 from .privacy import _scan, restricted, transcript_digest
 
@@ -85,6 +86,7 @@ OUTBOUND = {
     "rushes.readiness:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.workers:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",
+    "rushes.serve.mesh_member:<module>": "to a paired device over its pinned certificate: what this person does with a project there",
     "rushes.workers:_post": "no take data: pairing messages (code proof, names, token) to a computer the user typed in",
 }
 
@@ -171,6 +173,8 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
     not only the transcript it came from); a payload holding pictures (``FRAMES_KEY``) also needs complete OCR
     coverage."""
+    if hosted.off():
+        return hosted.WHY
     ctx = ctx or current()
     if ctx is None:
         return f"no take is bound to this call, so nothing can be checked before it goes to the {target}"

@@ -42,6 +42,8 @@
   import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { s }: { s: Session } = $props();
 
   let dismissed = $state<DraftFinding[]>([]);
@@ -77,7 +79,7 @@
     const profile = s.profile;
     void s.active?.run_id;
     let dead = false;
-    app.client.compareStages(take, profile).then(
+    client.compareStages(take, profile).then(
       (r) => !dead && (baStages = r.stages),
       () => !dead && (baStages = null), // an older server: every stage, and its own reason when a picture is missing
     );
@@ -86,7 +88,7 @@
   async function keepStages(run: RunRequest) {
     keeping = true;
     try {
-      await app.client.run(s.take, { ...run, profile: s.profile });
+      await client.run(s.take, { ...run, profile: s.profile });
       app.toast('ok', `Re-running ${(run.only ?? []).join(' and ')} and keeping their pictures for Before / after`);
       await s.refreshRun();
     } catch (e) {
@@ -117,7 +119,7 @@
   const worth = $derived(worthIds(joined));
   // a piece without words is told by its picture
   const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
-  const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
+  const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
@@ -130,12 +132,12 @@
   // Until the video has loaded (or where it cannot), the first frame the render kept stands in. Not the newest live
   // frame: that is the end of the video.
   let loaded = $state(false);
-  const poster = $derived(!loaded && app.caps.frame_history ? app.client.keptFrame(s.take, s.profile, 'render', 0) : undefined);
+  const poster = $derived(!loaded && app.caps.frame_history ? client.keptFrame(s.take, s.profile, 'render', 0) : undefined);
   const duration = $derived(pack?.runtime ?? s.duration);
   const fps = $derived(pack?.out_fps ?? 30);
   // The player shows the master, which can start with a held lead-in picture or an intro: every time here is edit time.
   const off = $derived(pack?.master_offset_s ?? 0);
-  const src = $derived(source === 'draft' && draftOk ? app.client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : app.client.media(s.take, s.profile, 'master'));
+  const src = $derived(source === 'draft' && draftOk ? client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : client.media(s.take, s.profile, 'master'));
   const boxes = $derived(
     pack
       ? [
@@ -165,7 +167,7 @@
     let current = true;
     // as fine as the waveform of the edit; without it the opened part is drawn plain
     const n = Math.min(20000, Math.max(100, Math.round((edit.peaks.length * pack.source_duration) / Math.max(1, edit.duration))));
-    app.client.sourcePeaks(s.take, s.profile, n).then((p) => { if (current) recWave = p.from === 'source' ? p : null; }, () => {});
+    client.sourcePeaks(s.take, s.profile, n).then((p) => { if (current) recWave = p.from === 'source' ? p : null; }, () => {});
     return () => { current = false; };
   });
   const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
@@ -183,7 +185,7 @@
     if (of !== packOf) pack = null;
     packOf = of;
     packError = null;
-    app.client.reviewPack(s.take, s.profile).then(
+    client.reviewPack(s.take, s.profile).then(
       (value) => { if (current) pack = value; },
       (error) => { if (!current) return; pack = null; packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
@@ -192,11 +194,11 @@
 
   // asked once the server has said that it has sign-off
   $effect(() => {
-    if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
+    if (app.capsLoaded && app.caps.signoff) client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
   });
 
   function load() {
-    const c = app.client;
+    const c = client;
     if (app.caps.draft) {
       // Probe the draft: play it when there is one (R1), else the master.
       fetch(c.media(s.take, s.profile, 'draft'), { method: 'GET', headers: { Range: 'bytes=0-0' } })
@@ -416,7 +418,7 @@
     if (!app.caps.edits || !pending || activeId || saving) return void (remakes = null); // otherwise the line stays until the new answer
     let dead = false;
     const timer = setTimeout(() => {
-      asking = app.client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) remakes = r.effect ?? null; }, () => undefined);
+      asking = client.previewFeedback(s.take, s.profile, untrack(() => s.feedbackFile())).then((r) => { if (!dead) remakes = r.effect ?? null; }, () => undefined);
     }, 600);
     return () => { dead = true; clearTimeout(timer); };
   });
@@ -427,7 +429,7 @@
     try {
       await asking; // it reads the same files
       if (s.fb.dirty && !(await s.saveFeedback())) return;
-      const r = await app.client.applyFeedback(s.take, s.profile);
+      const r = await client.applyFeedback(s.take, s.profile);
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
@@ -437,7 +439,7 @@
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
-        await app.client.run(s.take, { profile: s.profile });
+        await client.run(s.take, { profile: s.profile });
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
@@ -795,10 +797,10 @@
 </script>
 
 {#snippet actions()}
-  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
+  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={s.readOnly} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || !!s.profileMissing} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <button class="btn primary" disabled={saving || !pending || s.readOnly} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
   {:else}
     <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}
@@ -838,8 +840,8 @@
       <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
     </div>
   {:else}
-    <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
-    {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
+    <StoryboardMatch load={() => client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
+    {#if learnAsk && s.profile}<StyleOffer profile={s.profile} {client} ask={learnAsk} />{/if}
     {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">
         <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>
@@ -942,7 +944,7 @@
                 </div>
               {/each}
               {#if moment && recording && !arrange && !marking}
-                <SourcePicture src={app.client.source(s.take, recording.file)} still={app.client.poster(s.take, recording.file, moment.take)} at={moment.take} label={moment.label} />
+                <SourcePicture src={client.source(s.take, recording.file)} still={client.poster(s.take, recording.file, moment.take)} at={moment.take} label={moment.label} />
               {/if}
             </div>
             {/if}

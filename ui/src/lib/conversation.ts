@@ -343,20 +343,20 @@ export function plain(text: string) {
 // Messages that wait in line are kept in the tab's own storage, so a reload keeps them and a second tab never sends
 // them too. Not in a cookie: other local servers can read those (lib/prefs.ts).
 export interface Waiting { queue: Pending[]; undecided: { text: string; point: Point | null } | null }
-const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${profile}`;
-export function readWaiting(take: string, profile: string): Waiting {
+const waitingKey = (take: string, profile: string, device: string) => `rushes.waiting.${device && `${device}/`}${take}/${profile}`;
+export function readWaiting(take: string, profile: string, device = ''): Waiting {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
+    const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile, device)) ?? 'null') as Partial<Waiting> | null;
     const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
     return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
   } catch {
     return { queue: [], undecided: null };
   }
 }
-export function keepWaiting(take: string, profile: string, { queue, undecided }: Waiting): void {
+export function keepWaiting(take: string, profile: string, { queue, undecided }: Waiting, device = ''): void {
   try {
-    if (queue.length || undecided) sessionStorage.setItem(waitingKey(take, profile), JSON.stringify({ queue, undecided }));
-    else sessionStorage.removeItem(waitingKey(take, profile));
+    if (queue.length || undecided) sessionStorage.setItem(waitingKey(take, profile, device), JSON.stringify({ queue, undecided }));
+    else sessionStorage.removeItem(waitingKey(take, profile, device));
   } catch {
     /* private mode: they last until the page closes */
   }

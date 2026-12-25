@@ -15,6 +15,7 @@ import { WebSocketServer } from 'ws';
 import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
 import { statusProfile } from './status-profile.mjs';
 import { hub } from './hub.mjs';
+import { mesh } from './mesh.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
@@ -639,7 +640,8 @@ route('GET', '/api/contract', (req, res) => {
   const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   send(res, 200, env('contract', { rushes_json: 1, serve: { capabilities: { ...CAPS, open_folder: CAPS.open_folder && loop } }, commands: {} }));
 });
-route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listTakes())));
+const keptHere = new Set(); // projects kept on this device (--mesh PORT, mesh.mjs)
+route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listTakes().map((t) => ({ ...t, kept: keptHere.has(t.take) })))));
 
 // Like serve: the AI services screen (GET /api/ai, POST /api/ai/test). One of each state, with stand-in agent programs
 // and a pretend local server; the test answers from here and sends nothing anywhere. `--no-ai-services`: an older serve.
@@ -1723,6 +1725,8 @@ function preview(req, res, take, profile, rel) {
 // The same policy serve sends (rushes.serve.app.CSP; tests/test_serve_csp.py checks the text), so the suite runs the
 // built UI under it.
 const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+CAPS.mesh_projects = argv.includes('--mesh');
+const other = CAPS.mesh_projects ? mesh({ port: Number(opt('--mesh')), token: TOKEN, sharing, paired, kept: keptHere, route, send, env, fail, body }) : null;
 const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', CSP);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1740,6 +1744,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(303, { 'Set-Cookie': `${COOKIE}=${encodeURIComponent(TOKEN)}; HttpOnly; SameSite=Lax; Path=/`, Location: url.pathname + url.search, 'Cache-Control': 'no-store' });
     return res.end();
   }
+  if (other?.http(req, res)) return;
   if (req.method === 'POST' && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
     return fail(res, 415, 'serve', 'usage', 'POST bodies must be application/json', 'send Content-Type: application/json');
   }
@@ -1773,6 +1778,7 @@ const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   if (guardHostOrigin(req)) return socket.destroy();
   const url = new URL(req.url, `http://${req.headers.host}`);
+  if (authed(req, url) && other?.upgrade(req, socket)) return;
   const m = /^\/api\/events\/([^/]+)$/.exec(url.pathname);
   if (!m || !authed(req, url)) return socket.destroy();
   const take = decodeURIComponent(m[1]);

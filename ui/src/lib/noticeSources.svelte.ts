@@ -23,8 +23,8 @@ function runsChanged(runs: Run[]): void {
   for (const n of endedSince(before, runs)) {
     const { take, profile } = n.run;
     const row = shell.takes.find((t) => t.take === take)?.runs.find((r) => r.profile === profile) as RunRow | undefined;
-    const here = app.route.take === take && app.route.profile === profile && !document.hidden;
-    notices.post({ ...runNotice(n, projectName(take, row).name, (view) => app.go({ view, take, profile })), quiet: here });
+    const here = !app.route.device && app.route.take === take && app.route.profile === profile && !document.hidden;
+    notices.post({ ...runNotice(n, projectName(take, row).name, (view) => app.go({ view, take, profile, device: undefined })), quiet: here });
   }
   before = runs;
 }
@@ -32,9 +32,9 @@ function runsChanged(runs: Run[]): void {
 // ---- devices
 let seen: Seen = {};
 async function lookAtDevices(): Promise<void> {
-  if (!app.caps.workers) return;
+  if (!app.hereCaps.workers) return;
   let rows;
-  try { rows = (await app.client.pairedWorkers()).workers; } catch { return; }
+  try { rows = (await app.here.pairedWorkers()).workers; } catch { return; }
   const d = devicesSince(seen, rows.filter((w) => w.source === 'paired'));
   seen = d.seen;
   for (const name of d.came) notices.post({ key: `device:${name}`, topic: 'devices', text: `${name} is back and can help.` });
@@ -45,7 +45,7 @@ async function lookAtDevices(): Promise<void> {
 async function lookAtRoom(take: string): Promise<void> {
   if (now() - readJsonPref<number>(ROOM, 0) < 24 * 3600) return;
   let room;
-  try { room = await app.client.room(take); } catch { return; }
+  try { room = await app.here.room(take); } catch { return; }
   if (!room.low) return;
   writeJsonPref(ROOM, Math.round(now()));
   notices.post({ key: 'room', weight: 'card', topic: 'storage', title: 'Little space is left', text: `${bytes(room.free)} is free where this project is kept. An edit can stop halfway when it runs out.`, later: { label: 'All right', run: () => undefined } });
@@ -58,10 +58,10 @@ class Suggestions {
   /** `wanted`: the models that were missing, or that what comes next would use. */
   async offer(wanted: readonly string[]): Promise<void> {
     const key = wanted.join();
-    if (!app.caps.readiness || !wanted.length || this.busy || this.asked === key || notices.off.includes('models') || notices.find('model')?.live) return;
+    if (!app.hereCaps.readiness || !wanted.length || this.busy || this.asked === key || notices.off.includes('models') || notices.find('model')?.live) return;
     this.asked = key;
     try {
-      const s = suggestion(await app.client.readiness('local'), wanted, readJsonPref<Hushed>(HUSHED, {}), now());
+      const s = suggestion(await app.here.readiness('local'), wanted, readJsonPref<Hushed>(HUSHED, {}), now());
       if (s) this.show(s);
     } catch { /* it was only a suggestion */ }
   }
@@ -77,13 +77,13 @@ class Suggestions {
     const going = (j?: Preparation) => notices.post({ key: 'model', weight: 'progress', topic: 'app', title: 'Downloading', text: s.title, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
     going();
     try {
-      let job = (await app.client.readiness('local', s.ids)).job;
+      let job = (await app.here.readiness('local', s.ids)).job;
       let missed = 0;
       while (job && (job.state === 'downloading' || job.state === 'waiting')) {
         going(job);
         await new Promise((r) => setTimeout(r, 1000));
         // one answer that does not come is not a failed download
-        try { job = (await app.client.readiness('local')).job; missed = 0; } catch (e) { if (++missed > 5) throw e; }
+        try { job = (await app.here.readiness('local')).job; missed = 0; } catch (e) { if (++missed > 5) throw e; }
       }
       if (job && job.state !== 'done') throw new Error(job.message || 'It stopped before the end.');
       notices.post({ key: 'model', tone: 'ok', topic: 'app', text: `Downloaded: ${s.title[0].toLowerCase()}${s.title.slice(1)}.`, fix: 'The next edit uses it.' });
@@ -101,11 +101,11 @@ export function watchHappenings(): void {
   $effect(() => updates.tell());
   $effect(() => { runsChanged(shell.runs); });
   $effect(() => {
-    if (!app.caps.workers) return;
+    if (!app.hereCaps.workers) return;
     void lookAtDevices();
     return whileVisible(() => { if (Object.keys(seen).length) void lookAtDevices(); }, 60_000);
   });
-  $effect(() => { if (app.route.take && app.route.view !== 'new') void lookAtRoom(app.route.take); });
+  $effect(() => { if (app.route.take && !app.route.device && app.route.view !== 'new') void lookAtRoom(app.route.take); });
 }
 /** A project with no edit going: what its last edit missed, else the one model that every edit with speech uses. */
-export const forTheNextEdit = (missed: string[]): Promise<void> => suggestions.offer([...new Set([...missed, ...BEFORE_AN_EDIT])]);
+export const forTheNextEdit = (missed: string[]): Promise<void> => app.route.device ? Promise.resolve() : suggestions.offer([...new Set([...missed, ...BEFORE_AN_EDIT])]);

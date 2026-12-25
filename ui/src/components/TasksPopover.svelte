@@ -44,12 +44,12 @@
   }
   function go(t: TaskRow, view: 'run' | 'review' | 'outputs') {
     close();
-    app.go({ view, take: t.take, profile: t.profile });
+    app.go({ view, take: t.take, profile: t.profile, device: undefined });
   }
   async function control(t: TaskRow, action: 'pause' | 'resume' | 'cancel') {
     busy = t.id;
     try {
-      await app.client.control(t.id, action);
+      await app.here.control(t.id, action);
       if (action === 'cancel') app.toast('info', `Cancelled the run of ${t.name}`);
       confirming = null;
       await shell.refresh();

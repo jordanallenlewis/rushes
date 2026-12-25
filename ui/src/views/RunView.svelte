@@ -17,10 +17,12 @@
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
-    if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
+    if (app.caps.workers) void client.workers().then((result) => { names = result; }).catch(() => {});
   });
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   const lastTurn = $derived(s.status?.turns?.at(-1) ?? null);
@@ -113,7 +115,7 @@
     if (!group) return;
     busy = true;
     try {
-      s.signoff = await app.client.sign(s.take, s.profile, group, '');
+      s.signoff = await client.sign(s.take, s.profile, group, '');
       app.toast('ok', `Signed off the ${group}`);
       await startRun();
     } catch (error) { app.error(error, `Could not sign off the ${group}`); }
@@ -121,7 +123,7 @@
   }
   async function rerun() {
     if (!selected) return;
-    try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
+    try { await client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
     catch (error) { app.error(error, `Could not restart this step`); }
   }
 </script>
@@ -140,6 +142,7 @@
         ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
       />
+      {#if s.active?.started_by}<p class="by" data-testid="started-by">Started by {s.active.started_by}</p>{/if}
     {/if}
     {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}
     {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
@@ -157,6 +160,7 @@
 </div>
 
 <style>
+  .by { margin: var(--s-2) 0 0; color: var(--c-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   h1 { font-size: var(--fs-xl); }
   .next { margin: var(--s-2) 0 var(--s-5); color: var(--c-muted); }
   .sources { max-width: 44rem; }

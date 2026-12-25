@@ -61,6 +61,10 @@ describe('background tasks', () => {
     expect(active[0].progress).toBeCloseTo(0.4, 5);
     expect(active[0].left).toBeGreaterThan(30);
   });
+  it('says which device started a run', () => {
+    expect(taskRows([run({ started_by: 'Notebook' })], takes, {}, {}, now).active[0].phase).toMatch(/ · started by Notebook$/);
+    expect(taskRows([run({ started_by: null })], takes, {}, {}, now).active[0].phase).not.toContain('started by');
+  });
   it('names the step of the last event before the stream has answered, and never trusts the stream of an older run', () => {
     const old = fold([started(), event('run_end', null, { ok: true, failed: null, secs: 3 })]);
     const row = taskRows([run({ last_event: { stage: 'retakes' } as never })], takes, { 'kitchen/talking-head': old }, {}, now).active[0];

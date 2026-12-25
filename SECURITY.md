@@ -37,6 +37,7 @@ each of them off:
 |---|---|---|
 | A hosted AI service | you name one in the profile (`[llm]`, `[generate]`, `thumbnails.creative`) | parts of the transcript, checked for secrets and private passages first; frames only with `send_frames` |
 | A remote worker | you set `RUSHES_REMOTE_URL`, or you pair a computer | the engine's inputs, **whole rush files** included (see below) |
+| A device of your mesh opens a project here | you allow it for that device ([two computers](docs/how-to/two-computers.md#open-the-projects-of-the-other-device)) | what its pages show: the project's edits, words, pictures and videos, only over the pair's encrypted connection |
 | Source cards | you turn on `[cards]` | a request to the page you list, or whose address is spoken in the recording |
 | An AI agent you connect (`rushes agent`, `rushes mcp`) | you start it | what the Rushes tools return, after the same check; files the agent opens by itself are not covered |
 | Publishing | you run `rushes publish` | the finished video and its text |
@@ -67,3 +68,17 @@ connection to its pinned certificate. The worker named by `RUSHES_REMOTE_URL` is
 a bearer header over **plain HTTP** unless you put a TLS proxy in front of it. Run that one only on your own machine on
 a trusted local network: bind a LAN address, restrict `--allow-ip`, scope a firewall rule to the client, never forward the port.
 `hardware.remote = "off"` in a profile overrides the variable. See docs/remote-workers.md.
+
+**A project kept off the device mesh** (its menu, or `rushes worker projects --keep FOLDER`) is not shown to paired devices,
+and its runs send nothing to any other device, a worker named by `RUSHES_REMOTE_URL` included.
+
+**Projects of a device mesh.** A paired device may open the projects here only after you allow it for that device; no
+pair gets this by itself. It reaches a fixed list of the studio's addresses (`src/rushes/serve/mesh_table.py`): what
+shows, changes and runs a project. Settings, accounts, keys, sign-ins, tools, updates, folders, deleting and publishing
+are not on it. The permission is read again for every request, and only
+a request from this computer itself can give it. A proxy here that removes its `Forwarded`, `X-Forwarded-*` or `Via` headers
+looks like the person at this device: do not open the studio through one to people you would not let decide. Notes that
+change a style for all videos are the owner's only. Somebody you allow can use this device's processor, and
+can start runs and add files to your projects folder: allow it only for people you trust with the projects.
+[The decision](docs/design/adr/0027-projects-stay-with-their-holder.md) and
+[its threats](docs/design/plans/mesh-projects.md#4-threats-and-answers).

@@ -27,6 +27,8 @@
   import { startsLower } from '../lib/autonomy-text';
   import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { s, summary, readOnly = false, onclose, tabbed = false, copilot = $bindable('off'), count = $bindable(0), blocking = $bindable(false) }: {
     s: Session; summary: RunSummary; readOnly?: boolean; onclose?: () => void; tabbed?: boolean; copilot?: CopilotLevel; count?: number; blocking?: boolean;
   } = $props();
@@ -249,7 +251,7 @@
     if (!o || keeping) return;
     keeping = true;
     try {
-      const got = await app.client.profileLearnAnswer(s.profile, yes ? { accept: o.keys, ...(o.own ? {} : { name: o.name }) } : { reject: o.keys });
+      const got = await client.profileLearnAnswer(s.profile, yes ? { accept: o.keys, ...(o.own ? {} : { name: o.name }) } : { reject: o.keys });
       s.answers.count++;
       if (yes) kept = { about: o.about, chosen: o.chosen, profile: got.profile ?? o.name, undo: got.undo ?? null, keys: o.keys, own: o.own, undone: false };
       await s.board!.again();
@@ -262,8 +264,8 @@
     if (!kept?.undo || keeping) return;
     keeping = true;
     try {
-      await app.client.restoreProfile(kept.profile, kept.undo);
-      await app.client.profileLearnAnswer(s.profile, { reject: kept.keys }); // taking it back is a no: it is not offered again
+      await client.restoreProfile(kept.profile, kept.undo);
+      await client.profileLearnAnswer(s.profile, { reject: kept.keys }); // taking it back is a no: it is not offered again
       kept.undone = true;
       await s.board!.again();
     } catch (e) { app.error(e, 'Could not take it back'); } finally { keeping = false; }
@@ -311,7 +313,7 @@
   }
   let confirmReject = $state<{ id: string; name: string; count: number } | null>(null);
   const toggle = (key: string) => (open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]);
-  const preview = (p?: string) => (p ? app.client.preview(s.take, s.profile, p) : null);
+  const preview = (p?: string) => (p ? client.preview(s.take, s.profile, p) : null);
   const ago = (t: number) => (r.started ? fmtTime(Math.max(0, t - r.started)) : '');
   /** The kept frame nearest to a moment of the video, for the small picture of an unsure choice. */
   function frameAt(t: number | undefined): string | null {
@@ -397,7 +399,7 @@
           <video aria-label="Preview at {fmtTime(at)}" src={s.review.src} controls playsinline preload="metadata"
             onloadedmetadata={e => e.currentTarget.currentTime = at + (s.review?.off ?? 0)} onerror={() => unavailable = true}></video>
         {:else}
-          <img class="preview" src={app.client.beforeAfter(s.take, s.profile, 'render', at, 'after')} alt="Preview at {fmtTime(at)}"
+          <img class="preview" src={client.beforeAfter(s.take, s.profile, 'render', at, 'after')} alt="Preview at {fmtTime(at)}"
             onload={() => thread?.reveal()} onerror={e => {
               if (frame && e.currentTarget.getAttribute('src') !== frame) e.currentTarget.setAttribute('src', frame);
               else unavailable = true;
@@ -475,7 +477,7 @@
           </button>
           {#if playing === playId}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={player} controls playsinline aria-label={name} src={app.client.source(s.take, cand.source)}
+            <video bind:this={player} controls playsinline aria-label={name} src={client.source(s.take, cand.source)}
               ontimeupdate={e => { if (e.currentTarget.currentTime >= end) { e.currentTarget.pause(); e.currentTarget.currentTime = start; } }}></video>
           {/if}
         {/if}

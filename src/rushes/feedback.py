@@ -64,11 +64,12 @@ import os
 import re
 import threading
 import time
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import cut_spans, notes
+from . import cut_spans, hosted, notes
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -1312,6 +1313,9 @@ def apply_to_run(
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
+    outsider = agent or hosted.guest()
+    if hosted.guest() and _always_notes(doc):
+        raise _owners_own()
     edit_log.settle(take)  # an edit made while a run was reading the file comes first
     with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
 
@@ -1436,9 +1440,9 @@ def apply_to_run(
             if n["status"] == "applied"
         ]
         np_ = notes_log_path(base_profile.name)
-        writes_notes = bool(doc.get("notes")) and not dry_run and not agent
+        writes_notes = bool(doc.get("notes")) and not dry_run and not outsider
         with file_lock(np_.with_suffix(".lock")) if writes_notes else nullcontext():
-            nlog = read_artifact(np_, "notes_log") if not agent and np_.exists() else {"videos": {}}
+            nlog = read_artifact(np_, "notes_log") if not outsider and np_.exists() else {"videos": {}}
             nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
             written = res["always"]
             if not dry_run:
@@ -1459,7 +1463,7 @@ def apply_to_run(
                     if log.get("undone"):
                         new_log["undone"] = log["undone"]
                     write_artifact(lp, "feedback_log", new_log)
-                if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
+                if not outsider and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                     np_.parent.mkdir(parents=True, exist_ok=True)
                     write_artifact(np_, "notes_log", nlog_new)
                 # a note drawn on the frame (#601) reaches the agent with a still of that frame, its shape drawn on it
@@ -1590,6 +1594,19 @@ def _bounds(key: str) -> tuple[float | None, float | None]:
     return extra.get("minimum"), extra.get("maximum")
 
 
+def _always_notes(doc: dict) -> list[dict]:
+    return [n for n in doc.get("notes") or [] if n.get("scope") == "always"]
+
+
+def _owners_own() -> RushesError:
+    """A person on somebody else's device changes the video, not the style that person makes all videos with."""
+    return RushesError(
+        "usage",
+        "Only the owner of that device can change a style for all their videos.",
+        fix="say it for this video only, or ask them to apply it there",
+    )
+
+
 def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict]:
     """Write each "always" note's key into the profile file as a locked key with provenance. The value is checked
     against the schema first; a built-in profile is never edited (the creator makes their own: rushes profile new)."""
@@ -1632,6 +1649,7 @@ def rev(take: Path) -> str:
         return "none"
 
 
+CHANGE_TRIES = 20
 _SAVING = threading.Lock()  # two pages of one studio, or a paired device: look and write are one step
 
 
@@ -1662,7 +1680,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     unknown id, a change the decision does not take, an overlay or move value that is not allowed; an entry the
     applied-log already holds is skipped, as apply skips it: a re-run gives the pieces it touched new ids), and ``profile``
     keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here. ``since`` is the
-    `rev` the page read: when another one was saved since, `Changed` and nothing is written."""
+    `rev` the page read: when another one was saved since, `Changed` and nothing is written. The answer's ``rev`` names what
+    this call wrote."""
     import json  # noqa: PLC0415
 
     from .artifacts import _check, write_artifact  # noqa: PLC0415
@@ -1710,8 +1729,37 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key; a take may set only SAFE_SET_KEYS", where=where)
         with_take_values(base_profile, doc["profile"], where)  # a value the schema refuses is a usage error now
     with _SAVING:
+        if hosted.guest() and any(n not in _always_notes(read_doc(take)) for n in _always_notes(doc)):
+            raise _owners_own()
         if since is not None and since != rev(take):
             raise Changed(where)
         write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
         write_artifact(path(take), "feedback", doc)
-    return {"path": where, **doc}
+        saved = rev(take)  # this one: once the lock is free it can be somebody else's
+    return {"path": where, **doc, "rev": saved}
+
+
+@contextmanager
+def saving(take: Path) -> Iterator[dict]:
+    """``feedback.json`` to change in place, written back at the end while nobody else can save."""
+    from .artifacts import write_artifact  # noqa: PLC0415
+
+    with _SAVING:
+        doc = read_doc(take)
+        yield doc
+        write_artifact(path(take), "feedback", doc)
+
+
+def change(take: Path, run: Path, merge: Any, base_profile: Any) -> dict:
+    """Save ``merge(the feedback as it is now)`` and return what it was merged into. What somebody else saves in between
+    is read and merged again, never written over."""
+    for left in range(CHANGE_TRIES, -1, -1):
+        seen = rev(take)  # first: a save after this line is refused below
+        before = read_doc(take)
+        try:
+            save(take, run, merge(before), base_profile, seen)
+            return before
+        except Changed:
+            if not left:
+                raise
+    raise AssertionError

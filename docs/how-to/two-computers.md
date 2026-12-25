@@ -12,6 +12,9 @@ Pairing checks that the computer at the address you typed is the one showing the
 after that, footage and the token always travel encrypted, and only to that computer. Rushes lists and accepts only
 addresses on your own network (private, link-local, loopback or an overlay VPN range).
 
+The devices of a mesh can also open each other's projects, when their owners allow it:
+[open the projects of the other device](#open-the-projects-of-the-other-device).
+
 ## 1. Install Rushes on both computers
 
 Install the **same Rushes version** on both ([install.md](install.md)), with the `lan` extra on both (the certificate,
@@ -166,6 +169,50 @@ is off learns it when it is back. In a terminal:
 ```bash
 rushes worker pairs                 # id, name, added, last used
 rushes worker pairs --remove ID
+```
+
+## Open the projects of the other device
+
+A paired device can open the projects on this one, like on a server: they stand in its list beside its own, with the name
+of the device that holds them, and open on the same pages. The project and its footage stay on the device that holds it.
+Runs happen there too.
+
+**You are asked once**, on each device, after you pair (and once for pairs made before): is the other one your own
+device, and may it open the projects here. Until you answer, it sees nothing. The answer is under **Hardware**, beside
+the device, where you can change it any time. Only a studio open on this device itself can say it, not one you opened from
+another computer or through a proxy.
+
+- **It can** see, play, change, rename and run every project here, make a new one and add footage.
+- **It cannot** delete anything, open your other files, or reach your settings, accounts, keys, tools and styles. It
+  cannot publish, and somebody else's device cannot change your styles for all videos. It cannot go on through this device
+  to a third one.
+- **To keep one project to this device**, choose **Keep off your device mesh** in its menu in the list. Paired devices then
+  do not see it, and its edits send them nothing: every step runs here, also when another device is chosen for it, and also
+  in a run that has already begun (a piece that is there already is finished). It stays so when its folder gets another
+  name. Only when you rename the folder and also delete the `_rushes` folder in it before Rushes has seen the new name,
+  choose it again. What was sent to a helper before stays among [the copies that device keeps](#the-copies-this-device-keeps) until
+  it is cleared there. The choice is about your devices only: AI services and publishing work as you set them.
+- **AI services** you signed in to, or set a key for, work on a project opened from another device only when both owners
+  said **Yes, it is mine**. For anybody else's device they stay off and the project says so. Local models work.
+
+**A device that is off** keeps its projects in the list, marked **Offline**. They open again when it is back. Rushes has to
+be open there (the desktop app, or `rushes serve`) with **Others may use this device** on.
+
+**Different releases.** With another release (0.4 and 0.5), you can look at a project but not change it. The project
+says so at the top, and which device to update.
+
+**Two people in one project** see each other's changes. If somebody saved review choices while you made yours, nothing is
+replaced: Rushes tells you, and you can load theirs.
+
+**Taking it back** works at once for everything that is asked from then on, and within a few seconds for a page that is
+open. A run says which device started it (**Started by ...**). It stops when you remove that device, and when you say that it is
+not yours while the run uses your AI services. Otherwise it goes on, and you can stop it. In a terminal:
+
+```bash
+rushes worker projects                      # who may open the projects here, and what is kept
+rushes worker projects ID --allow --mine    # ID from: rushes worker pairs
+rushes worker projects ID --refuse
+rushes worker projects --keep FOLDER        # and --show FOLDER
 ```
 
 ## The copies this device keeps

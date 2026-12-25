@@ -58,6 +58,13 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/sharing/copies/clear", "worker copies"),
     ("POST", "/api/sharing/pairs/{pair}/remove", None),
     ("POST", "/api/sharing/pairs/{pair}/answer", None),
+    ("POST", "/api/sharing/pairs/{pair}/projects", "worker projects"),
+    ("GET", "/api/mesh", None),
+    ("GET", "/mesh/{device}/{path}", None),
+    ("POST", "/mesh/{device}/{path}", None),
+    ("PUT", "/mesh/{device}/{path}", None),
+    ("WS", "/mesh/{device}/api/events/{take}", None),
+    ("POST", "/api/takes/{take}/mesh", None),
     ("GET", "/api/takes", None),
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
@@ -203,6 +210,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "readiness": True,
+        # GET /api/mesh, /mesh/{device}/…, POST /api/sharing/pairs/{pair}/projects and /api/takes/{take}/mesh (ADR 0027)
+        "mesh_projects": True,
         "going": True,  # GET/POST /api/going: everything that stopping this server would end
         "updates": True,  # GET/POST /api/updates and POST .../check; per request: true only for a loopback client
         "sharing": True,

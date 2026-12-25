@@ -63,6 +63,8 @@ export interface Capabilities {
   readiness?: boolean;
   /** GET/POST /api/sharing: share this computer on the local network. */
   sharing?: boolean;
+  /** GET /api/mesh and /mesh/{device}/...: the projects of paired devices. */
+  mesh_projects?: boolean;
   /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */
   profile_keys?: boolean;
   /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
@@ -161,7 +163,17 @@ export type PairAnswer = { worker: PairedWorker; workers: PairedWorker[]; pair?:
 /** A device paired in one direction whose owner offers the other one (POST /api/sharing/pairs/{id}/answer). */
 export interface SharingAsk { id: string; name: string; address: string; number: string; left_s: number; }
 /** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
-export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; }
+/** `own`: this owner's own device too. `projects`: it may open the projects here. Null: not said yet, which means no. */
+export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; own?: boolean | null; projects?: boolean | null; }
+export interface MeshPair { id: string; name: string; }
+/** One device of GET /api/mesh. `level` look: another release, so nothing can be changed there. `takes` stay while it is off. */
+export interface MeshDevice {
+  device: string; worker: string; name: string;
+  state: 'checking' | 'ready' | 'offline' | 'not_shared' | 'not_allowed' | 'closed' | 'update' | 'bad_answer';
+  level: 'full' | 'look' | 'none'; version: string; update: string | null; hosted_ai: boolean; own: boolean; seen: number | null;
+  capabilities: Partial<Capabilities>; takes: Take[];
+}
+export interface MeshState { devices: MeshDevice[]; ask: MeshPair[]; opened?: boolean; /** False: the studio is open on another computer, where nothing is allowed for this one. */ here?: boolean }
 /** `reached` (a new pair): whether this device could reach that one just then. Null: that one is not shared. */
 export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
@@ -288,6 +300,8 @@ export interface Take {
   runs: TakeRun[];
   /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
   hidden?: boolean;
+  /** Kept off the device mesh: paired devices do not see it and get nothing of it. */
+  kept?: boolean;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';
@@ -322,6 +336,8 @@ export interface Run {
   last_event?: RushesEvent | null;
   /** Seconds until it ends, by the rule of `runEta` (runModel.ts); null while unknown. */
   left_s?: number | null;
+  /** The paired device it was started from; null: this one. */
+  started_by?: string | null;
   envelope?: Envelope | null;
   stderr_tail?: string;
 }

@@ -28,7 +28,6 @@ Invariants:
 
 from __future__ import annotations
 
-import ipaddress
 import re
 import threading
 import time
@@ -46,7 +45,7 @@ from ..contract import RushesError, envelope
 from ..hub import HubError
 from ..profiles import list_profiles
 from .going import Going
-from .guard import passed_on
+from .guard import here
 from .media import _LRU
 
 STATUS = {
@@ -70,18 +69,6 @@ def view(state: str, message: str = "", why: str = "", **more: Any) -> dict[str,
     """What the page sees of a sign-in. ``why`` is a word that does not change; ``handle`` is whose account it is, while the
     person is asked whether it is theirs."""
     return {"state": state, "code": "", "link": "", "handle": "", "message": message, "why": why, "offline": False} | more
-
-
-def here(request: Request) -> bool:
-    """Whether the request comes from this computer: from loopback, or from the very address it was sent to, and not
-    passed on by a proxy (``guard.passed_on``: nginx and HAProxy have to be told to say so)."""
-    if request.client is None or passed_on(request.headers):
-        return False
-    try:
-        ip = ipaddress.ip_address(request.client.host)
-        return ip.is_loopback or ip == ipaddress.ip_address((request.scope.get("server") or ("", 0))[0])
-    except ValueError:
-        return False
 
 
 class SignIn:

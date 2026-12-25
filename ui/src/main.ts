@@ -11,8 +11,8 @@ import { profileStore } from './lib/profiles.svelte';
 appearance.init();
 
 // The saved choices come first, so the first screen shows them; a server that does not answer never leaves it blank.
-const choices = Promise.all([stageDevices.connect(app.client), profileStore.connect(app.client)]);
+const choices = Promise.all([stageDevices.connect(app.here), profileStore.connect(app.here)]);
 void Promise.race([choices, new Promise((done) => setTimeout(done, 3000))]).then(() => {
   mount(App, { target: document.getElementById('app')! });
-  void sayShown(app.client);
+  void sayShown(app.here);
 });

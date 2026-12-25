@@ -5,6 +5,8 @@
   import type { Turn, TurnOutput } from '../lib/types';
   import Icon from './Icon.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   // What the last turn made (#42): its summary in the past tense and a card per output with the duration and aspect
   // the stages measured. A card opens its output in the Outputs preview; each names the run and the decisions it
   // came from, and a decision opens on Review.
@@ -18,7 +20,7 @@
     openRequest.decision = id;
     app.go({ view: 'review' });
   }
-  const thumb = (o: TurnOutput) => (o.kind === 'thumbnail' ? app.client.preview(take, profile, o.path) : null);
+  const thumb = (o: TurnOutput) => (o.kind === 'thumbnail' ? client.preview(take, profile, o.path) : null);
   const figures = (o: TurnOutput) => [o.duration_s != null ? fmtTime(o.duration_s) : null, o.aspect].filter(Boolean).join(' · ');
 </script>
 

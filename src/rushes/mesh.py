@@ -23,6 +23,7 @@ Invariants:
 - A paired device changes only its own link: its address, shared or not. Test: tests/test_mesh.py::test_a_paired_device_cannot_widen_its_rights
 - A pair in one direction gets the other one only with a click on each device. Test: tests/test_mesh.py::test_an_old_pair_gets_the_other_direction_with_a_click_on_each_device
 - Removing a link on one device ends it on the other, also when that one was off. Test: tests/test_mesh.py::test_a_removed_pair_reaches_a_device_that_was_off
+- Only this device's owner opens its projects to a paired one, and says it is their own. Test: tests/test_mesh_projects.py::test_a_pair_never_opens_projects_by_itself
 - Two devices paired with a third are not paired with each other. Test: tests/test_mesh.py::test_three_devices_are_paired_by_people_only
 """
 
@@ -303,6 +304,18 @@ class Files:
             d.access = [w for w in d.access if w.get("for") != pair_id]
             row = {"id": uuid.uuid4().hex[:12], "name": "", "off": [], "for": pair_id, "pending": 0}
             d.access.append(row | {k: ask[k] for k in ("url", "token", "pin", "link", "peer", "sharing")})
+
+    # ---- what this owner said about a paired device
+    def say(self, pair_id: str, *, own: bool | None = None, projects: bool | None = None) -> dict[str, Any] | None:
+        """This device's owner says about the device of ``pair_id``: it is their ``own`` too, and it may open the
+        ``projects`` here (ADR 0027). Kept in its grant; a field that is missing there was never asked. The new row, or
+        None for no such pair. Never called for a request from the network."""
+        with self.change() as d:
+            g = next((g for g in d.grants if g["id"] == pair_id and "pending" not in g), None)
+            if g is None:
+                return None
+            g |= {k: v for k, v in (("own", own), ("projects", projects)) if v is not None}
+            return dict(g)
 
     # ---- the end of a pair
     def forget(self, *, link: str = "", pair: str = "", worker: str = "", tell: bool) -> tuple[bool, list[str]]:

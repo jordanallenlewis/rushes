@@ -121,7 +121,7 @@ class Shell {
 
   /** The sidebar's lists, kept fresh while something shows them. */
   async refresh(): Promise<void> {
-    const [takes, runs] = await Promise.allSettled([app.client.takes(), app.client.runs()]);
+    const [takes, runs] = await Promise.allSettled([app.here.takes(), app.here.runs()]);
     if (takes.status === 'fulfilled') this.takes = takes.value;
     if (runs.status === 'fulfilled') {
       this.runs = runs.value;

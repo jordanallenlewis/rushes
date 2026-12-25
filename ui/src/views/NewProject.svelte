@@ -16,11 +16,19 @@
   import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import ModeChip from '../components/ModeChip.svelte';
+
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
 
   let { take = null }: { take?: string | null } = $props();
   // the storyboard of this project asked for a shot: add it and go back there (#849)
   const forBoard = app.route.section === 'footage' && !!app.caps.storyboard;
+  // A project can be made on a paired device (ADR 0027): the footage then goes there, so the page says how much first.
+  let dest = $state('');
+  const holder = $derived(app.on?.name ?? '');
+  let asking = $state<File[] | null>(null);
+  const sizeOf = (files: File[]) => fmtBytes(files.reduce((n, f) => n + f.size, 0));
   type Step = 'name' | 'footage' | 'profile' | 'start';
   const STEPS: { id: Step; label: string }[] = [{ id: 'name', label: 'Name' }, { id: 'footage', label: 'Footage' }, { id: 'profile', label: 'Choices' }, { id: 'start', label: 'Start' }];
   // These seed a keyed instance; App remounts the view when the route's take changes.
@@ -51,12 +59,12 @@
   let firstStep = true;
   $effect(() => { const current = step; if (firstStep) { firstStep = false; return; } announce = `Step ${idx + 1} of ${STEPS.length}: ${STEPS[idx].label}`; void focusStep(current); });
 
-  async function create(existOk = false) { touched = true; if (problem) return; if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await app.client.newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take }); } catch (e) { if (e instanceof ApiError && e.status === 409) exists = true; else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
+  async function create(existOk = false) { touched = true; if (problem) return; if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await (take ? client : app.clientOf(dest)).newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take, device: take ? client.device : dest }); } catch (e) { if (e instanceof ApiError && e.status === 409) exists = true; else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
   let last = new Map<string, string>();
   async function poll() {
     if (!take) return;
     try {
-      const r = await app.client.files(take); fileError = false; folder = r.path; title = r.title ?? ''; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
+      const r = await client.files(take); fileError = false; folder = r.path; title = r.title ?? ''; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`; for (const f of r.files) if (!ours.has(f.name) && last.get(f.name) !== sig(f)) nextGrowing.add(f.name);
       last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
       if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) step = 'profile'; loadedFiles = true;
@@ -69,12 +77,18 @@
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
     void focusStep(step);
     const waiting = dropped.take(); // footage dropped on the project list or the first-run sheet
-    if (waiting.length) { step = 'footage'; void send(waiting); }
+    if (waiting.length) { step = 'footage'; send(waiting); }
     let timer: ReturnType<typeof setTimeout> | undefined; let stopped = false; const loop = async () => { await poll(); if (!stopped) timer = setTimeout(loop, 2000); }; void loop();
     return () => { stopped = true; clearTimeout(timer); };
   });
   const MEDIA = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
-  async function send(list: FileList | File[]) {
+  /** Footage for a project on another device leaves this one: asked once each time, with where and how much. */
+  function send(list: FileList | File[]) {
+    const files = [...list];
+    if (client.device && files.length) asking = files;
+    else void upload(files);
+  }
+  async function upload(list: File[]) {
     if (!take || !app.caps.upload) return;
     const queue: File[] = [];
     for (const file of list) {
@@ -90,7 +104,7 @@
       const row = uploads.find((u) => u.name === file.name)!;
       row.state = 'sending';
       try {
-        await app.client.upload(take, file, (sent) => (row.sent = sent));
+        await client.upload(take, file, (sent) => (row.sent = sent));
         row.sent = row.size;
         row.state = 'done';
         announce = `${row.name} uploaded`;
@@ -102,11 +116,11 @@
       await poll();
     }
   }
-  function drop(e: DragEvent) { e.preventDefault(); dragging = false; if (e.dataTransfer?.files.length) void send(e.dataTransfer.files); }
+  function drop(e: DragEvent) { e.preventDefault(); dragging = false; if (e.dataTransfer?.files.length) send(e.dataTransfer.files); }
   async function copyPath() { try { await navigator.clipboard.writeText(folder); copied = true; setTimeout(() => (copied = false), 1600); } catch { const el = document.getElementById('folder-path'); if (el) getSelection()?.selectAllChildren(el); app.toast('info', 'Path selected: press Ctrl+C or Cmd+C to copy it'); } }
   async function loadProfiles() {
     try {
-      const rows = await app.client.profiles();
+      const rows = await client.profiles();
       autonomy.know(rows);
       profiles = rows.filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
       if (!profiles.some((p) => p.name === profile)) profile = profiles[0]?.name ?? '';
@@ -115,8 +129,8 @@
   $effect(() => { if (step === 'profile' && profiles === null && !profileError) void loadProfiles(); });
   // the person approves the storyboard before anything is rendered: a run started here would only wait for it
   const boardFirst = $derived(!!app.caps.storyboard && !!app.caps.storyboard_approval && autonomy.level !== 'hands-off');
-  async function makeBoard() { if (!take) return; startingRun = true; try { await app.client.storyboardMake(take, profile); app.go({ view: 'storyboard', take, profile, section: undefined }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
-  async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
+  async function makeBoard() { if (!take) return; startingRun = true; try { await client.storyboardMake(take, profile); app.go({ view: 'storyboard', take, profile, section: undefined }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
+  async function startRun() { if (!take) return; startingRun = true; try { await client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot, app.caps.storyboard_approval)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
   const profileDescriptions: Record<string, string> = {
     'talking-head': 'One person to camera with clean cuts and captions.',
     'screen-tutorial': 'Screen recording, voice and optional camera.',
@@ -142,10 +156,14 @@
   {#if app.capsLoaded && !app.caps.new_take}
     <div class="unavailable panel"><EmptyState icon="folder" title="New projects are not available"><p>This server can show existing projects, but it cannot create project folders from Studio.</p><a class="btn" href="#/">Back to projects</a></EmptyState></div>
   {:else}
-    <div class="wrap"><div class="top"><a class="btn ghost" href="#/"><Icon name="back" />All projects</a><h1>New project {#if take}<span>{called}</span>{/if}</h1></div>
+    <div class="wrap"><div class="top"><a class="btn ghost" href="#/"><Icon name="back" />All projects</a><h1>New project {#if take}<span>{called}</span>{/if}{#if holder}<span class="on" data-testid="project-device"><Icon name="monitor" size={14} />on {holder}</span>{/if}</h1></div>
       <ol class="stepper" aria-label="Steps">{#each STEPS as item, i (item.id)}<li class:done={i < idx} class:current={i === idx} aria-current={i === idx ? 'step' : undefined}><span class="dot">{#if i < idx}<Icon name="check" />{:else}{i + 1}{/if}</span><span>{item.label}</span></li>{/each}</ol>
       {#if step === 'name'}
         <section class="panel step" aria-labelledby="h-name"><h2 id="h-name" tabindex="-1">Name your project</h2><p class="help">{take ? `Another name makes a new, empty folder. The footage stays in ${called}.` : 'This becomes the folder for your footage and everything the edit produces.'}</p>
+          {#if !take && app.mesh.ready.length}
+            <label class="dest">Where it is kept<select class="input" bind:value={dest} data-testid="new-device"><option value="">This device</option>{#each app.mesh.ready as d (d.device)}<option value={d.device}>{d.name}</option>{/each}</select></label>
+            {#if dest}<p class="help">The footage goes there, and its runs are made there.</p>{/if}
+          {/if}
           <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : take && name.trim() === take ? 'Keep this name' : 'Create folder'}<Icon name="next" /></button></form>
           <p id="name-msg" class="message" class:error={touched && !!problem}>{touched && problem ? problem : 'Letters, digits, spaces, dots, dashes and underscores.'}</p>
           {#if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
@@ -154,7 +172,7 @@
         <section class="panel step" aria-labelledby="h-footage"><h2 id="h-footage" tabindex="-1">Add footage</h2><p class="help">Use one recording, or camera, screen and audio files from the same take.</p>
           <div class="footage-grid">
             {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} hidden type="file" aria-label="Footage files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) void send([...f]); e.currentTarget.value = ''; }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
-            {#if folder || !loadedFiles}<div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>{/if}
+            {#if !client.device && (folder || !loadedFiles)}<div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>{/if}
           </div>
           <div class="file-list"><h3>In this project</h3>{#each uploads.filter((u) => u.state !== 'done') as u (u.name)}<div class="file"><span>{u.name}</span>{#if u.state === 'failed'}<span class="error" role="alert">{u.error} Choose the file again to retry.</span>{:else}<span>{fmtBytes(u.sent)} of {fmtBytes(u.size)}</span><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
             {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
@@ -185,7 +203,10 @@
   {/if}
 </main>
 
+{#if asking}<ConfirmDialog title="Send {asking.length === 1 ? asking[0].name : `${asking.length} files`} to {holder || 'that device'}?" message="{sizeOf(asking)} go over your network and stay on {holder || 'that device'}, in this project. The files here are not changed." confirmLabel="Send" cancelLabel="Not now" oncancel={() => (asking = null)} onconfirm={() => { const files = asking!; asking = null; void upload(files); }} />{/if}
+
 <style>
+  .dest { max-width: 320px; }.dest select { min-height: 40px; }.top h1 span.on { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); }
   .new-project { flex: 1; min-width: 0; overflow: auto; padding: var(--s-8) var(--s-9) var(--s-11); }.wrap { width: 100%; max-width: 960px; min-width: 0; margin: 0 auto; }.unavailable { max-width: 680px; min-height: 360px; margin: var(--s-11) auto; }
   .top { min-width: 0; margin-bottom: var(--s-6); }.top .btn { margin-left: calc(var(--s-4) * -1); }.top h1 { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-4); min-width: 0; font-size: var(--fs-2xl); }.top h1 span { min-width: 0; overflow-wrap: anywhere; color: var(--c-muted); font-size: var(--fs-lg); font-weight: 500; }
   .stepper { display: grid; grid-template-columns: repeat(4,1fr); gap: var(--s-4); list-style: none; padding: 0; margin: 0 0 var(--s-6); }.stepper li { display: flex; align-items: center; gap: var(--s-4); color: var(--c-faint); }.stepper .dot { width: 28px; height: 28px; display: grid; place-items: center; background: transparent; border: 1px solid var(--c-line); border-radius: var(--r-xs); }.stepper .current { color: var(--c-text); }.stepper .current .dot { color: var(--c-accent-text); background: var(--c-accent); }.stepper .done { color: var(--c-muted); }

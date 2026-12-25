@@ -6,6 +6,8 @@ import type { EditStep, EditStepDone, EditsView } from './types';
 export interface Asking { op: string; say: string; ask: EditStepDone['ask'] }
 
 export class EditHistory {
+  /** Of the device this project is on, also when the page has moved on meanwhile. */
+  readonly client = app.client;
   view = $state.raw<EditsView | null>(null);
   /** Later changes that go along with an undo: the page asks before it does anything. */
   asking = $state.raw<Asking | null>(null);
@@ -26,7 +28,7 @@ export class EditHistory {
     if (!app.caps.edits || this.busy) return;
     const mine = ++this.asked;
     try {
-      const got = await app.client.edits(this.take, this.profile);
+      const got = await this.client.edits(this.take, this.profile);
       if (mine !== this.asked) return; // a step taken meanwhile brought a newer list
       if (JSON.stringify(got) !== JSON.stringify(this.view)) this.view = got;
       this.failed = null;
@@ -55,7 +57,7 @@ export class EditHistory {
     this.busy = true;
     this.asked++;
     try {
-      const done = await app.client.editStep(this.take, this.profile, step);
+      const done = await this.client.editStep(this.take, this.profile, step);
       this.view = done.edits;
       if (!done.ask.length) this.said = done.say;
       else if (step.op) this.asking = { op: step.op, say: done.say, ask: done.ask };

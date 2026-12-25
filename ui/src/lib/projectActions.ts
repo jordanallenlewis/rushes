@@ -28,7 +28,7 @@ export async function deleteProjects(targets: DeleteTarget[], after: () => void 
   for (const t of targets) {
     if (!t.profiles.length) continue;
     try {
-      done.push(await app.client.deleteProjects(t.take, t.profiles, hide ? { hide: true } : {}));
+      done.push(await app.here.deleteProjects(t.take, t.profiles, hide ? { hide: true } : {}));
     } catch (e) {
       app.error(e, `Could not delete ${t.take}`);
     }
@@ -42,11 +42,11 @@ export async function deleteProjects(targets: DeleteTarget[], after: () => void 
 export async function restoreProjects(results: DeleteResult[], after: () => void = () => undefined): Promise<void> {
   let n = 0;
   for (const d of results) {
-    if (d.hidden) await app.client.hideTake(d.take, false).catch((e) => app.error(e, `Could not bring ${d.take} back to the list`));
+    if (d.hidden) await app.here.hideTake(d.take, false).catch((e) => app.error(e, `Could not bring ${d.take} back to the list`));
     for (const p of d.projects) {
       if (!p.trash_id) continue;
       try {
-        await app.client.restore(d.take, p.trash_id);
+        await app.here.restore(d.take, p.trash_id);
         n++;
       } catch (e) {
         app.error(e, `Could not restore ${p.name}`);
@@ -60,7 +60,7 @@ export async function restoreProjects(results: DeleteResult[], after: () => void
 /** Remove a take's card from the project list, or bring it back. Footage and runs stay as they are; Undo reverses it. */
 export async function hideTake(take: string, name: string, hidden: boolean, after: () => void = () => undefined): Promise<void> {
   try {
-    await app.client.hideTake(take, hidden);
+    await app.here.hideTake(take, hidden);
   } catch (e) {
     app.error(e, hidden ? `Could not remove ${name} from the list` : `Could not bring ${name} back`);
     return;

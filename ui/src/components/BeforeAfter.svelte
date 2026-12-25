@@ -7,6 +7,8 @@
   import { fmtTime } from '../lib/runModel';
   import { stepInSentence, stepName } from '../lib/stepNames';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let {
     take, profile, stage, at, compact = false, onstage,
   }: { take: string; profile: string; stage: string; at: number; compact?: boolean; onstage?: (stage: string) => void } = $props();
@@ -22,8 +24,8 @@
   let loaded = $state(0);
   let failed = $state<{ message: string; fix: string } | null>(null);
   const h = $derived(compact ? 360 : 720);
-  const before = $derived(app.client.beforeAfter(take, profile, stage, t, 'before', h));
-  const after = $derived(app.client.beforeAfter(take, profile, stage, t, 'after', h));
+  const before = $derived(client.beforeAfter(take, profile, stage, t, 'before', h));
+  const after = $derived(client.beforeAfter(take, profile, stage, t, 'after', h));
   // Both pictures are fetched (not <img src>), so a failure on either side carries the server's reason and fix
   // in its error envelope, without asking ffmpeg for the same frame again (on a real run the stage pictures are
   // removed once the master passes, and the server says how to keep them).

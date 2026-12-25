@@ -11,6 +11,8 @@
   import type { EditDifference } from '../lib/types';
   import Icon from './Icon.svelte';
 
+  const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
+
   let { s, readOnly = false, onupdate, onclose }: { s: Session; readOnly?: boolean; onupdate?: () => void; onclose?: () => void } = $props();
   const PAGE = 60;
 
@@ -44,7 +46,7 @@
   async function compare(op: string, other = '') {
     compared = { op, other, rows: null };
     try {
-      const got = await app.client.compareEdits(s.take, op, other || undefined);
+      const got = await client.compareEdits(s.take, op, other || undefined);
       if (compared?.op === op && compared.other === other) compared = { op, other, rows: got.differences };
     } catch (e) {
       compared = null;

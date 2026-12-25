@@ -277,7 +277,7 @@ def test_the_sharing_computer_lists_and_removes_its_pairs(share):
     assert any("Pairing code:" in t for t in said)
     assert any(t.startswith("Paired with laptop") for t in said)  # announced on the sharing computer
     (row,) = s.pairs()
-    assert row["name"] == "laptop" and row["added"] and set(row) == {"id", "name", "added", "used", "both"}
+    assert row["name"] == "laptop" and row["added"] and set(row) == {"id", "name", "added", "used", "both", "own", "projects"}
     _health(entry)
     assert share_pairs(s.pairing.store.parent).pairs()[0]["used"]  # last used, also for another process
     assert share_pairs(s.pairing.store.parent).remove(row["id"])  # `rushes worker pairs --remove`

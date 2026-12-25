@@ -26,7 +26,7 @@
 
   async function load() {
     loading = true;
-    try { data = await app.client.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
+    try { data = await app.here.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
   }
   onMount(() => { void load(); });
 
@@ -36,7 +36,7 @@
     signing = r.id;
     open = null;
     try {
-      await app.client.aiSignin(r.step.signin, device);
+      await app.here.aiSignin(r.step.signin, device);
       await load();
       if (groups?.agents.find((a) => a.id === r.id)?.step.kind === 'signin') open = r.id;
     } catch (e) {
@@ -48,13 +48,13 @@
   async function test(r: ServiceRow) {
     if (!r.test || testing) return;
     testing = r.id;
-    try { results = { ...results, [r.id]: await app.client.aiTest(r.test, profile) }; } catch (e) { app.error(e, `Could not test ${r.name}`); } finally { testing = null; }
+    try { results = { ...results, [r.id]: await app.here.aiTest(r.test, profile) }; } catch (e) { app.error(e, `Could not test ${r.name}`); } finally { testing = null; }
   }
   async function choose(r: ServiceRow) {
     if (!r.step.choose || saving) return;
     saving = true;
     try {
-      await app.client.aiChoose(r.step.choose, r.step.kind === 'model' ? (models[r.id] ?? '').trim() : undefined);
+      await app.here.aiChoose(r.step.choose, r.step.kind === 'model' ? (models[r.id] ?? '').trim() : undefined);
       open = null; said = `${r.name} is now in use.`;
       await load();
       document.getElementById(`name-${dom(r.id)}`)?.focus(); // the pressed button is gone: stay on its row
@@ -73,7 +73,7 @@
     if (r.step.kind === 'choose') return void choose(r);
     saving = true; // the one in use: off is "No AI"
     try {
-      await app.client.aiChoose('none');
+      await app.here.aiChoose('none');
       said = 'AI is off. Every step uses its own rules.';
       await load();
     } catch (e) { app.error(e, 'Could not turn AI off'); } finally { saving = false; }

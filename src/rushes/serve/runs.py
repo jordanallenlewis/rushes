@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from .. import procs
+from .. import hosted, procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
 from ..lease import STUDIO_ENV
@@ -56,6 +56,9 @@ class Run:
     envelope: dict | None = None
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
+    # the paired device it was started from ({"id", "name"}) and whether it may use the owner's AI services
+    by: dict[str, Any] | None = None
+    hosted: bool = True
     done: threading.Event = field(default_factory=threading.Event)
     # Signals and state changes happen under ``lock``. ``exited`` is set (under the lock) once the process has exited
     # but before it is reaped, so its pid and process group cannot have been reused while ``exited`` is false.
@@ -90,6 +93,7 @@ class Run:
             "events_run": self.events_run,
             "last_event": self.last_event,
             "left_s": self.left_s(),
+            "started_by": (self.by or {}).get("name"),
             "envelope": self.envelope,
             "stderr_tail": self.stderr_tail(),
         }
@@ -272,7 +276,7 @@ class Runs:
                     raise err
             r_fd = w_fd = None
             try:
-                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv))
+                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv), by=hosted.FOR.get(), hosted=not hosted.off())
                 run.log = tempfile.TemporaryFile()  # noqa: SIM115 (lives as long as the run record)
                 cmd = [*self.prefix, *argv, "--json"]
                 startup = None
@@ -283,7 +287,11 @@ class Runs:
                     else:
                         target, startup = _handed_on(w_fd)
                         cmd += ["--events", target]
-                env = {**os.environ, STUDIO_ENV: str(os.getpid())}  # a GPU this studio reserves is open to its runs
+                env = {
+                    **os.environ,
+                    STUDIO_ENV: str(os.getpid()),
+                    **hosted.env(),
+                }  # a GPU this studio reserves is open to its runs
                 if lock is not None:
                     env[INHERITED_LOCK_ENV] = str(lock.transfer())
                 run.proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)

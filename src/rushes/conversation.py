@@ -196,6 +196,10 @@ def _undo(ctx: Any, reply: dict) -> None:
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
             raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
+        if docs.pop("feedback", None) is not None:  # first, and read again: a page or a paired device can save meanwhile
+            with feedback.saving(ctx.take) as doc:
+                _restore(doc, changes["delta"]["feedback"])
+                _check("feedback", doc, files["feedback"].name)
         for kind, doc in docs.items():
             if kind == "edits":
                 edit_history.become(ctx.take, doc, "Took back a change from the chat", origin.who(), undo=changes.get("history"))
@@ -270,7 +274,7 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                before["feedback"] = feedback.change(take, ctx.outdir, lambda doc: thread._merge(doc, parsed, note), profile)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None

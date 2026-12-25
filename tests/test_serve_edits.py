@@ -238,3 +238,31 @@ def test_two_pages_never_replace_each_others_review_choices(tmp_path):
     assert now["rev"] == mine.json()["data"]["rev"] and now["notes"][0]["text"] == "mine"
     assert note("theirs", now["rev"]).status_code == 200
     assert note("a page of an older studio", None).status_code == 200  # it sends no rev: as before
+
+
+def test_a_save_names_its_own_version(tmp_path, monkeypatch):
+    """Somebody else saves right after it: the answer still names what this page wrote, so its next save is refused."""
+    from rushes import feedback
+
+    from .test_serve_api import AUTH, make_client
+
+    take = tmp_path / "root" / "take1"
+    take.mkdir(parents=True)
+    c = make_client(tmp_path / "root")
+    real, theirs = feedback._SAVING, b'{"schema": "rushes.feedback/1", "notes": [{"t": 2, "text": "theirs"}]}'
+
+    class Busy:
+        def __enter__(self):  # noqa: ANN204
+            return real.__enter__()
+
+        def __exit__(self, *a):  # noqa: ANN002, ANN204
+            real.__exit__(*a)
+            feedback.path(take).write_bytes(theirs)  # the moment the lock is free
+
+    monkeypatch.setattr(feedback, "_SAVING", Busy())
+    body = {"schema": "rushes.feedback/1", "decisions": [], "notes": [{"t": 1, "text": "mine"}]}
+    mine = c.post("/api/takes/take1/feedback", json=body, headers=AUTH).json()["data"]
+    monkeypatch.setattr(feedback, "_SAVING", real)
+    assert mine["rev"] != feedback.rev(take)
+    again = c.post("/api/takes/take1/feedback", params={"rev": mine["rev"]}, json=body, headers=AUTH)
+    assert again.status_code == 409 and feedback.path(take).read_bytes() == theirs

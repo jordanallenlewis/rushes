@@ -1557,6 +1557,10 @@ class _TinyCall:
     error: BaseException | None = None
 
 
+class StaysHere(EngineError):
+    """The owner keeps this project off the device mesh: the step runs on this device."""
+
+
 class LeaseExpired(EngineError):
     """The worker ended a job because its lease expired (no heartbeat in time) although this client did not cancel it:
     `RemoteEngine` leases the request again instead of failing the stage."""
@@ -1808,7 +1812,12 @@ class RemoteEngine:
             done = True
         except EngineError as e:
             e.at = client  # type: ignore[attr-defined]  # which worker it was: another may have made the piece before
-            if e.kind in ("unavailable", "oom") and not stop.is_set() and not self._cancelled.is_set():
+            if (
+                e.kind in ("unavailable", "oom")
+                and not isinstance(e, StaysHere)
+                and not stop.is_set()
+                and not self._cancelled.is_set()
+            ):
                 board.lose(str(id(client)))  # before its place is free, so no waiting piece goes there (`_lose` says it)
             raise
         finally:
@@ -1938,6 +1947,20 @@ class RemoteEngine:
             stop.set()
             thread.join(timeout=4)
 
+    def _leaves(self, ctx: EngineCtx, blobs: Mapping[str, Path], stop: threading.Event | None = None) -> None:
+        """Before anything of a request is sent: it is not cancelled, and its project may go to another device."""
+        self._check_cancelled(ctx, stop)
+        self._stays(ctx, blobs)
+
+    @staticmethod
+    def _stays(ctx: EngineCtx, blobs: Mapping[str, Path]) -> None:
+        """Refuse what belongs to a project kept off the device mesh. Asked for every piece: its owner can say so while the
+        run goes on."""
+        from .. import stays_here  # noqa: PLC0415
+
+        if stays_here.holds((ctx.take, ctx.scratch, *blobs.values())):
+            raise StaysHere("unavailable", stays_here.WHY)
+
     def _check_cancelled(self, ctx: EngineCtx, stop: threading.Event | None = None) -> None:
         if stop is not None and stop.is_set():
             raise self.client._cancelled_here(stop, "another device finished this piece first")
@@ -2017,6 +2040,7 @@ class RemoteEngine:
     def run(self, req: Any, ctx: EngineCtx) -> Any:
         if not ctx.backend.startswith(PREFIX):
             return self.inner.run(req, ctx)
+        self._stays(ctx, {})
         try:
             return self.client.while_busy(lambda w: self._run_remote(req, ctx, w), self.policy, self._on_wait, self.resume)
         except WorkerBusy as e:
@@ -2131,6 +2155,8 @@ class RemoteEngine:
                     return res
             except EngineError as e:
                 # Several workers: one that stops answering, is busy or refuses gives its piece to the others at once.
+                if isinstance(e, StaysHere):  # no other device gets it either
+                    raise
                 client = getattr(e, "at", client)
                 lost = e.kind in ("unavailable", "oom") and not self._cancelled.is_set() and not ctx.cancelled()
                 pooled = len(self.members) > 1
@@ -2186,6 +2212,7 @@ class RemoteEngine:
         silence_s = POOL_SILENCE_S if len(self.members) > 1 else 300.0  # another worker can take the piece
         blobs: dict[str, Path] = {}
         wire = encode_value(req, blobs)
+        leaves = functools.partial(self._leaves, ctx, blobs, stop)
 
         def upload(recheck: bool) -> None:
             """Every input on the worker. ``recheck`` (a re-lease): ask the worker again instead of trusting the memo,
@@ -2194,9 +2221,10 @@ class RemoteEngine:
             for sha, path in blobs.items():
                 if recheck:
                     client.forget_blob(sha)
+                leaves()
                 if not client.has_blob(sha):
                     ctx.log(redact_url(f"uploading {path.name} ({path.stat().st_size / 1e6:.1f} MB) to the remote worker"))
-                    client.put_blob(sha, path, silence_s=silence_s, check=functools.partial(self._check_cancelled, ctx, stop))
+                    client.put_blob(sha, path, silence_s=silence_s, check=leaves)
                     amount += path.stat().st_size
                 self._check_cancelled(ctx, stop)
             took = time.perf_counter() - t0
@@ -2250,6 +2278,7 @@ class RemoteEngine:
         while True:
             requested_job = uuid.uuid4().hex
             msg |= {"job": requested_job, "lease_s": client.cfg.lease_s}
+            leaves()
             try:
                 r = client.run(msg, on_log, **run_kw)
                 break

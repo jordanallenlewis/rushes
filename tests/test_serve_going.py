@@ -100,6 +100,10 @@ def test_an_upload_and_the_moment_before_the_next_file(c, monkeypatch):
 def test_feedback_that_is_applied(c):
     g = c.app.state.going
     assert going_mod.kind_of("/api/takes/a b/feedback/apply") == "feedback" == going_mod.kind_of("/api/takes/a/thread")
+    there = "/mesh/0123456789abcdef"  # a project of a paired device, passed on by this studio
+    assert going_mod.kind_of(f"{there}/api/takes/a/feedback") == "feedback"
+    assert going_mod.kind_of(f"{there}/api/takes/a/upload/b.mp4") == "upload"
+    assert going_mod.kind_of(f"{there}/api/takes/a/run") == going_mod.kind_of("/mesh/api/takes") == "other"
     assert g.enter("feedback")
     assert work(c) == {"feedback": 1}
     g.leave("feedback")

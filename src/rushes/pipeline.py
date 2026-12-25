@@ -496,6 +496,9 @@ class Ctx:
 
     def p(self, key: str, default: Any = None) -> Any:
         value = self.profile.get(key, default)
+        if key == "hardware.remote" and value != "off":  # the owner keeps this project off the other devices
+            if importlib.import_module(".stays_here", __package__).holds((self.take, self.outdir)):
+                return "off"
         if key in ("hardware.accel", "hardware.remote") and self.stage:
             where = str(self.profile.get(f"hardware.where.{self.stage}", "auto") or "auto")
             if where != "auto":  # the device chosen for this stage (#93): every reader of the two keys follows it
