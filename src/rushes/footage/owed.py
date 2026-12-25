@@ -105,8 +105,10 @@ def _in_a_run(path: Path, seen: frozenset[Path]) -> Shown:
     # a Short no list names: from a build that was killed, or of an earlier build that made more of them
     if item is None and re.fullmatch(r"short_\d+(\.part)*\.mp4", path.name):
         made = _json(folder / "master.json")
-        owes = path.with_suffix(".txt").is_file() or _found_for(run) or (isinstance(made, dict) and made.get("shown"))
-        return {path.name: None} if owes or _broll(run).get("sources") else {}
+        text = path.with_suffix(".txt")
+        owes = text.is_file() and HEAD.encode() in text.read_bytes().splitlines()
+        owes = owes or _found_for(run) or (isinstance(made, dict) and made.get("shown"))
+        return {path.name: None} if owes or of_run(run, recorded(run), seen) else {}
     if run in seen:  # what was written down when the file was made counts; to ask the plan again would never end
         made = item if item else _json(folder / "master.json") if path.name == "master.mp4" else None
         return dict(made["shown"]) if isinstance(made, dict) and isinstance(made.get("shown"), dict) else {}
@@ -212,7 +214,11 @@ def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     now = of_run(run, get, seen)
     if isinstance(made, dict) and isinstance(made.get("shown"), dict):
         clips = {d["sha256"]: d for d in now.values() if d and d.get("sha256")}
-        return {n: clips.get(d.get("sha256"), d) if d else None for n, d in made["shown"].items()}
+        said = {n: clips.get(d.get("sha256"), d) if d else None for n, d in made["shown"].items()}
+        state = _json(Path(run) / "state.json")
+        if isinstance(state, dict) and ((state.get("stages") or {}).get("render") or {}).get("status") in ("running", "failed"):
+            join(said, now)  # the new video can lie there already, beside the note of the old one
+        return said
     if not (Path(run) / "work" / "broll.json").is_file() and _found_for(run):
         return {**now, "a found picture (work/broll.json is gone)": None}
     return now
@@ -304,7 +310,7 @@ def refuse_unknown(shown: Shown) -> None:
     if gone := lost(shown):
         raise RushesError(
             "gate_failed", f"nobody knows where {', '.join(gone)} is from, so nobody can say what its terms ask for",
-            fix="find the picture again (rushes footage), or leave it out",
+            fix="find the picture again (rushes footage), make a Short again, or leave it out",
         )  # fmt: skip
 
 

@@ -52,6 +52,7 @@ from .. import exposure_match, mezzanine, roles
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..cache import atomic_write
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
 from ..footage import owed
@@ -410,12 +411,13 @@ def _put(ctx: Ctx, k: int, item: dict, others: list[dict]) -> None:
     said.unlink(missing_ok=True)
     try:
         put_in_place(_new(ctx, k), video)
-    except BaseException:  # the old one is still there
-        if was is not None:
+    except BaseException:
+        if was is not None and _new(ctx, k).exists():  # the old one is still there
             said.write_bytes(was)
         raise
     if "description" in item:
-        said.write_text(f"{item['title']}\n\n{item['description']}\n", encoding="utf-8")
+        with atomic_write(said) as tmp:
+            tmp.write_text(f"{item['title']}\n\n{item['description']}\n", encoding="utf-8")
 
 
 def _new(ctx: Ctx, k: int) -> Path:

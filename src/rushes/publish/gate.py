@@ -32,7 +32,7 @@ def check_publishable(outdir: Path, short: bool = False) -> None:
         why = f"render is {r.get('status', 'not run')} and qa is {q.get('status', 'not run')} (both must be done)"
     elif str(q.get("at", "")) < str(r.get("at", "")):
         why = "qa ran before the latest render: the master on disk was never gated"
-    elif short and (s := stages.get("shorts", {}).get("status", "not run")) != "done":
+    elif short and (s := stages.get("shorts", {}).get("status", "not run")) not in ("done", "skipped"):
         why = f"the Shorts were not finished (the step shorts is {s}), so what they show and whom they credit is not sure"
     if why:
         raise RushesError(

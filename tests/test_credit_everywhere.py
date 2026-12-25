@@ -298,6 +298,52 @@ def test_a_short_left_from_an_earlier_build_keeps_its_text(count, tmp_path):
 
 
 @needs_ffmpeg
+def test_a_stop_right_after_the_new_short_is_in_place_leaves_no_old_text(tmp_path, monkeypatch):
+    from rushes.stages import shorts
+
+    ctx = _two_shorts(tmp_path)
+    real = shorts.put_in_place
+
+    def stops(new, video):  # noqa: ANN001, ANN202
+        real(new, video)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(shorts, "put_in_place", stops)
+    with pytest.raises(KeyboardInterrupt):
+        load_stages()["shorts"].fn(ctx)
+    assert not ctx.o("short_1.txt").exists()
+    with pytest.raises(RushesError, match="nobody knows where short_1.mp4"):
+        _wall(ctx, "short_1.mp4")
+
+
+@needs_ffmpeg
+def test_a_skipped_step_still_publishes_the_shorts_that_are_there(tmp_path, capsys):
+    ctx = _two_shorts(tmp_path)
+    _package(ctx)
+    _pass(ctx)
+    state = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))
+    state["stages"]["shorts"] = {"status": "skipped"}
+    jsave(ctx.outdir / "state.json", state)
+    assert "Footage" in _published(ctx, capsys, "--short", 1)
+    items = read_artifact(ctx.o("shorts.json"), "shorts")
+    write_artifact(ctx.o("shorts.json"), "shorts", items[1:])  # killed while Short 1 was replaced, then skipped
+    assert _cli(capsys, "publish", ctx.take, "--dry-run", "--short", 1)[0] != 0
+
+
+@pytest.mark.parametrize("status", ["running", "failed"])
+def test_a_video_whose_render_failed_names_the_makers_of_both_plans(status, tmp_path):
+    """The new video can lie there already, beside the list of the old one."""
+    run = tmp_path / "run"
+    video = _run_with(run, walk=_doc("walk.mkv"))
+    write_artifact(
+        run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}, "sources": {"boat": _doc("boat.mkv")}}
+    )
+    assert list(owed.of_file(video)) == ["walk"]
+    jsave(run / "state.json", {"stages": {"render": {"status": status}}})
+    assert sorted(owed.of_file(video)) == ["boat", "walk"]
+
+
+@needs_ffmpeg
 def test_a_new_short_that_owes_nothing_drops_the_old_text(tmp_path):
     ctx = _finished(tmp_path)
     _run_shorts(ctx)
@@ -314,9 +360,27 @@ def test_a_short_no_list_names_is_only_unknown_where_somebody_may_be_owed(tmp_pa
     short = run / "out" / "short_1.mp4"
     short.write_bytes(b"x")
     assert owed.of_file(short) == {}  # a project without pictures of others: as before
-    short.with_suffix(".txt").write_text("Footage", encoding="utf-8")
+    short.with_suffix(".txt").write_text("Title\n\nWords.\n\nMy own credit line\n", encoding="utf-8")
+    assert owed.of_file(short) == {}
+    short.with_suffix(".txt").write_text("Title\n\nWords.\n\nFootage\n“Walk” by Jane Doe\n", encoding="utf-8")
     assert owed.of_file(short) == {"short_1.mp4": None}
     short.with_suffix(".txt").unlink()
+    recording = _with_source(tmp_path / "take" / "1.mp4")
+    jsave(run / "work" / "ingest.json", {"main": str(recording)})
+    assert owed.of_file(short) == {"short_1.mp4": None}
+    jsave(run / "work" / "ingest.json", {})
+    write_artifact(
+        run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}, "sources": {"w": _doc("walk.mkv")}}
+    )
+    assert owed.of_file(short) == {"short_1.mp4": None}
+    (run / "work" / "broll.json").unlink()
+    brought = sources.folder(tmp_path / "take") / "commons-walk-0a0a0a0a.mkv"
+    brought.parent.mkdir()
+    brought.write_bytes(b"x")
+    short.rename(short.with_name("short_1.part.mp4"))  # what a killed build leaves
+    assert owed.of_file(short.with_name("short_1.part.mp4")) == {"short_1.part.mp4": None}
+    short.with_name("short_1.part.mp4").rename(short)
+    brought.unlink()
     jsave(run / "out" / "master.json", {"shown": {"walk": _doc("walk.mkv")}})
     assert owed.of_file(short)["short_1.mp4"] is None
 

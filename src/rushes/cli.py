@@ -2057,6 +2057,9 @@ def cmd_publish(args: argparse.Namespace) -> int:
         if not 1 <= args.short <= len(sh):
             raise RushesError("usage", f"there is no Short {args.short}", fix=f"this run has {len(sh)}")
         s = sh[args.short - 1]
+        if Path(s["file"]).stem != f"short_{args.short}":  # its own entry went when a build was stopped, others moved up
+            fix = f"rushes run {args.take} --profile {prof.name} --from shorts"
+            raise RushesError("gate_failed", f"nobody knows what Short {args.short} shows", fix=fix)
         shown = owed.of_short(outdir, s, prof.get)
         text = s["description"] if s.get("credits") else owed.short_text(s, shown)
         owed.check(text, shown, f"rushes run {args.take} --profile {prof.name} --from shorts")
