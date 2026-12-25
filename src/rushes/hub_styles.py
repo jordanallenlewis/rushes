@@ -132,8 +132,9 @@ def _newest(ref: str) -> int:
         raise
 
 
-def bring(text: str) -> Here:
-    """The style ``text`` names, on this computer: the newest version the hub offers, or the one asked for."""
+def _wanted(text: str) -> tuple[str, list[str], hub.Index | None]:
+    """The version ``text`` names, once the signed list allows it: its full name, what to say about it, and the list to
+    take it from. No list: the one on this computer is the one to use."""
     ref, version = split(text)
     full = f"{ref}@{_newest(ref) if version is None else version}"
     there = share.hub_file(P.HUB + full).is_file()
@@ -144,7 +145,7 @@ def bring(text: str) -> Here:
             raise
         if (why := _why_blocked(full)) is not None:
             raise blocked(full, why) from None
-        return _open(full, [f"This version was here already ({e.message})."])
+        return full, [f"This version was here already ({e.message})."], None
     notes = [f"This is from the copy of {listed.created_at[:10]}: {listed.copy_because}."] if listed.copy_because else []
     if listed.old():
         notes.append(f"{hub.say_old(listed.created_at)}.")
@@ -166,11 +167,37 @@ def bring(text: str) -> Here:
             "if it was published just now, try again in five minutes; otherwise it is gone",
             "usage",
         )
-    if there and _origin(full)[1] == file_sha:
+    return full, notes, None if there and _origin(full)[1] == file_sha else listed
+
+
+def peek(text: str) -> Here:
+    """The style ``text`` names, checked as ``bring`` does, but only looked at: nothing of it is written on this computer.
+    A page that somebody opened, perhaps by a link, gets no further than this."""
+    full, notes, listed = _wanted(text)
+    if listed is None:
+        return _open(full, notes)
+    key = (listed.hub, full, listed.files[full][0])
+    if key not in _peeked:
+        pair = hub.download(full, listed)
+        while len(_peeked) >= PEEKED:
+            _peeked.pop(next(iter(_peeked), key), None)
+        _peeked[key] = pair
+    raw, lock = _peeked[key]
+    return Here(full, *share.checked(raw, P.HUB + full, lock), notes)
+
+
+PEEKED = 8  # the last few, in memory, for comparing one with several profiles
+_peeked: dict[tuple[str, str, str], tuple[bytes, bytes]] = {}
+
+
+def bring(text: str) -> Here:
+    """The style ``text`` names, on this computer: the newest version the hub offers, or the one asked for."""
+    full, notes, listed = _wanted(text)
+    if listed is None:
         return _open(full, notes)
     raw, lock = hub.download(full, listed)
     share.store(raw, P.HUB + full, lock)
-    _write(_receipt(full), json.dumps({"hub": listed.hub, "file_sha256": file_sha, "list": listed.sequence}) + "\n")
+    _write(_receipt(full), json.dumps({"hub": listed.hub, "file_sha256": listed.files[full][0], "list": listed.sequence}) + "\n")
     hub.keep_copy()
     return _open(full, notes)
 
@@ -254,15 +281,18 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
 
 
 def compare(text: str, profile: str, paths: list[str] | None = None) -> dict[str, Any]:
-    """What the style does differently from a profile of this computer: only settings a style can carry, in words."""
+    """What the style does differently from a profile of this computer: only settings a style can carry, in words. And
+    ``settings``, all it sets differently from the built-in one it builds on. Nothing is written here."""
     from .style_notes import about, label  # noqa: PLC0415
 
     old = P.load(profile, paths)
-    here = bring(text)
+    here = peek(text)
     data, _ = _facts(here)
-    rows = [(k, a, b) for k, a, b in P.diff(old, P.load(P.HUB + here.name)) if k in here.lock.shared]
+    new = share.load_text(here.shared.installed(here.lock))
+    rows = [(k, a, b) for k, a, b in P.diff(old, new) if k in here.lock.shared]
     keep = ("style", "version", "works_best_with", "not_carried", "gone", "notes")
     return {k: data[k] for k in keep} | {
+        "settings": data["changes"],
         "with": profile,
         "changes": [{"key": k, "label": label(k), "about": about(k), "from": a, "to": b} for k, a, b in rows],
     }
@@ -758,15 +788,50 @@ def withdraw(text: str) -> Plan:
     )
 
 
+def describe(text: str, good_for: str | None = None, not_for: str | None = None, videos: list | None = None) -> dict[str, Any]:
+    """Change what people read about a style of yours, without a new version. Public, like the style. ``None`` leaves a
+    text as it is. ``videos``: ``[{title, url}]``, all of them, and only where the hub keeps such links."""
+    hub.person_only("change a style on the hub")
+    ref, _ = _own_name(text)
+    body: dict[str, Any] = {
+        k: _my_words(f"--{k.replace('_', '-')}", v, hub.MAX_ABOUT)
+        for k, v in (("good_for", good_for), ("not_for", not_for))
+        if v is not None
+    }
+    if videos is not None:
+        if not hub.takes()["videos"]:
+            raise RushesError("usage", "this hub keeps no links to videos", fix="leave them out")
+        body["videos"] = [_my_video(x) for x in videos]
+        if len(videos) > hub.VIDEOS:
+            raise RushesError("usage", f"there can be {hub.VIDEOS} videos at most", fix="choose the best ones")
+    if not body:
+        raise RushesError("usage", "nothing to change", fix="give a text")
+    hub.as_person("PATCH", f"/hub/v1/profiles/{ref}", body)
+    return {"style": ref, "done": True}
+
+
+def _my_video(v: Any) -> dict[str, str]:
+    """A link as everybody would read it here: a page on the public internet, and a title without anything private."""
+    url = str(v.get("url", "")).strip() if isinstance(v, dict) else ""
+    if not hub._videos([{"title": "", "url": url}]):  # noqa: SLF001
+        raise RushesError("usage", "that is not the public address of a video", fix="it starts with https:// and has no spaces")
+    bad = share.text_problem(url.partition("://")[2].partition("/")[2].replace("/", " "), share.local_names())
+    if bad and bad[0] in ("secret", "email", "name"):
+        raise RushesError("usage", f"the address {bad[1]}", fix="copy the plain address of the video's page")
+    return {"title": _my_words("the title of a video", str(v.get("title", "")), 100), "url": url}
+
+
 def rate(*a: Any, **kw: Any) -> dict:
     """``rating``, sent."""
     return rating(*a, **kw).do()
 
 
 def rating(
-    text: str, stars: Any, aspects: dict[str, Any] | None = None, good: str | None = None, better: str | None = None
-) -> Plan:
-    """Your rating of a style, or a new one in place of the old. Public, with your handle."""
+    text: str, stars: Any, aspects: dict[str, Any] | None = None, good: str | None = None, better: str | None = None,
+    used_for: str | None = None,
+) -> Plan:  # fmt: skip
+    """Your rating of a style, or a new one in place of the old. Public, with your handle. ``used_for``: the kind of
+    video, only where the hub keeps it (``rating_kind`` in what it says of itself)."""
     hub.person_only("rate a style")
     hub.handle()  # signed in, or said so before anybody is asked for a yes
     ref, version = split(text)
@@ -778,8 +843,12 @@ def rating(
             "usage", "an aspect is not one of the known ones",
             fix=f"--aspect pacing=well; aspects: {', '.join(hub.ASPECTS)}; each {', '.join(hub.VERDICTS)}",
         )  # fmt: skip
+    if used_for and used_for not in hub.KINDS:
+        raise RushesError("usage", "that is not a kind of video", fix=f"one of: {', '.join(hub.KINDS)}")
     if ref.partition("/")[0] == hub.account():
         raise HubError("own_style", "you cannot rate your own style", "", "usage")
+    if used_for and not hub.takes()["rating_kind"]:
+        raise RushesError("usage", "this hub does not keep what kind of video a style was used for", fix="leave it out")
     if version is None:
         used = [int(v.rpartition("@")[2]) for v in mine().values() if v.rpartition("@")[0] == ref]
         version = max(used) if used else hub.style(ref)["version"]
@@ -789,9 +858,11 @@ def rating(
         "aspects": aspects,
         "good": _my_words("--good", good, hub.MAX_RATING),
         "better": _my_words("--better", better, hub.MAX_RATING),
+        **({"kind": used_for} if used_for else {}),
     }
     lines = [
         f"This becomes public at {hub.address()} with your handle: {stars} of 5 for {ref}, version {version}.",
+        *([f"  used for: {used_for}"] if used_for else []),
         *(f"  {k}: {v}" for k, v in aspects.items()),
         *(f"  {label}: {body[k]}" for k, label in (("good", "does well"), ("better", "could be better")) if body[k]),
     ]

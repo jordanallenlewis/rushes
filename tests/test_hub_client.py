@@ -5,11 +5,12 @@ import io
 import json
 import re
 import time
+import urllib.parse
 
 import pytest
 from PIL import Image
 
-from rushes import hub, settings, share
+from rushes import hub, hub_kept, settings, share
 from rushes.cache import fingerprint_modules
 from rushes.contract import RushesError
 from rushes.pipeline import load_stages
@@ -334,3 +335,101 @@ def test_before_the_site_is_open_nothing_is_asked(fake_hub, monkeypatch):
     assert fake_hub.asked == []
     monkeypatch.setattr(hub, "OPEN", True)
     assert hub.search()["styles"]
+
+
+# ---- what people watch on: the hub has no such filter
+def _pages(fake_hub, pages):
+    """A hub with ``pages`` lists of cards."""
+
+    def go(h):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query))
+        n = int(q.get("page", 1))
+        h.say(200, {"styles": pages[n - 1] if n <= len(pages) else [], "page": n, "more": n < len(pages)})
+
+    fake_hub.answers["/hub/v1/profiles"] = go
+
+
+def _style(n, w=None, h=None, **more):
+    facts = {"render.width": w, "render.height": h} if w else {}
+    return {"id": f"example/s{n}", "version": 1, "kind": "camera", "extends": "talking-head", "facts": facts} | more
+
+
+def test_a_search_for_a_screen_reads_on_until_some_fit(fake_hub):
+    tall = lambda n: _style(n, 1080, 1920)  # noqa: E731
+    pages = [
+        [_style(i, 1920, 1080) for i in range(24)],
+        [_style(30, 1920, 1080), tall(31)],
+        [tall(40 + i) for i in range(15)],
+        [tall(90)],
+    ]
+    _pages(fake_hub, pages)
+    d = hub.search(screen="upright")
+    assert len(d["styles"]) == 16 and d["page"] == 3 and d["more"] is True
+    d = hub.search(screen="upright", page=d["page"] + 1)
+    assert [c["id"] for c in d["styles"]] == ["example/s90"] and d["more"] is False
+    _pages(fake_hub, [[_style(i, 1920, 1080)] for i in range(40)])
+    fake_hub.asked.clear()
+    d = hub.search(screen="square")
+    asked = [p for _m, p, *_ in fake_hub.asked if p.startswith("/hub/v1/profiles?")]
+    assert d["styles"] == [] and d["more"] and d["page"] == hub.WALK == len(asked)  # never without an end
+    assert not [p for p in asked if "screen" in p]  # only what a hub knows
+
+
+@pytest.mark.parametrize(
+    "card, screen",
+    [
+        (_style(1, 1920, 1080), "wide"),
+        (_style(1, 2560, 1080), "wide"),
+        (_style(1, 1080, 1350), "upright"),
+        (_style(1, 1080, 1080), "square"),
+        (_style(1, extends="short-vertical"), "upright"),
+        (_style(1, extends="talking-head"), "wide"),
+        (_style(1, extends="nothing", kind="vertical"), "upright"),
+        (_style(1, 0, -5), "wide"),
+        (_style(1, True, "9"), "wide"),
+    ],
+)
+def test_the_screen_a_style_is_made_for(card, screen):
+    assert hub.screen_of(hub._card(card)) == screen
+
+
+def test_without_the_site_the_copy_knows_the_screen_too(fake_hub):
+    fake_hub.add("example/tall@1", "[render]\nwidth = 1080\nheight = 1920\n")
+    hub.search()  # keeps the copy
+    fake_hub.close()
+    d = hub.search(screen="upright")
+    assert d["copy_of"] and [c["id"] for c in d["styles"]] == ["example/tall"]
+    assert [c["id"] for c in hub.search(screen="wide")["styles"]] == ["example/quick-cuts"]
+
+
+def test_a_damaged_list_of_saved_styles_is_empty(fake_hub):
+    f = hub_kept._file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    good = hub.search()["styles"][0]
+    for text in ("", "[]", "{", '{"x": 1}', json.dumps({hub.address(): {"saved": [1], "tried": {"example/a": {"version": "x"}}}}),
+                 json.dumps({hub.address(): {"saved": {"../x": {"card": good}, "example/a": {"card": 5}, "example/b": 7}}})):  # fmt: skip
+        f.write_text(text)
+        assert hub_kept.saved() == [] and hub_kept.tried("example/a") == 0, text
+        hub_kept.save(good)
+        assert hub_kept.saved() == [good] and hub_kept.tried(good["id"]) == 0
+    hub_kept.note_tried(good["id"], 3)
+    assert hub_kept.tried(good["id"]) == 3 and hub_kept.saved() == [good]
+    evil = json.loads(f.read_text())
+    evil[hub.address()]["saved"][good["id"]]["card"] |= {"description": "a\x1b[2Jb", "poster": "https://x", "facts": {"evil": 1}}
+    f.write_text(json.dumps(evil))
+    card = hub_kept.saved()[0]
+    assert "\x1b" not in card["description"] and card["poster"] is False and card["facts"] == {}
+
+
+def test_there_is_an_end_to_what_is_remembered(fake_hub, monkeypatch):
+    monkeypatch.setattr(hub_kept, "MOST", 2)
+    card = hub.search()["styles"][0]
+    for n in range(3):
+        hub_kept.note_tried(f"example/a{n}", 1)
+    assert [hub_kept.tried(f"example/a{n}") for n in range(3)] == [0, 1, 1]
+    for n in range(2):
+        hub_kept.save(card | {"id": f"example/a{n}"})
+    with pytest.raises(RushesError, match="saved 2 styles"):
+        hub_kept.save(card)
+    hub_kept.save(card | {"id": "example/a0"})  # one that is there already takes no more room
+    assert [c["id"] for c in hub_kept.saved()] == ["example/a0", "example/a1"]

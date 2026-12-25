@@ -1408,17 +1408,24 @@ def hub_file(name: str) -> Path:
     return P.hub_dir() / handle / slug / f"{version}.toml"
 
 
-def store(raw: bytes, name: str, lock: bytes) -> Path:
-    """Put one version of a shared style, and its lock, into this computer's own folder: checked, rewritten from its
-    values, read-only, with its hash beside it. A version never changes: other values under the same number are refused."""
-    from .cache import atomic_write  # noqa: PLC0415
-
+def checked(raw: bytes, name: str, lock: bytes) -> tuple[Shared, Lock]:
+    """One version of a shared style and its lock, by every rule, and really the one ``name`` says. Writes nothing."""
     handle, slug, version = split_hub(name)
     shared, made = read(raw), read_lock(lock)
     if (shared.share["id"], shared.share["version"]) != (f"{handle}/{slug}", version):
         raise _refuse("share", f"is another style than {handle}/{slug}@{version}", "share.id")
     match_lock(shared, made)
     resolved(shared, made)
+    return shared, made
+
+
+def store(raw: bytes, name: str, lock: bytes) -> Path:
+    """Put one version of a shared style, and its lock, into this computer's own folder: checked, rewritten from its
+    values, read-only, with its hash beside it. A version never changes: other values under the same number are refused."""
+    from .cache import atomic_write  # noqa: PLC0415
+
+    handle, slug, version = split_hub(name)
+    shared, made = checked(raw, name, lock)
     dest = hub_file(name)
     body = shared.text().encode()
     files = {

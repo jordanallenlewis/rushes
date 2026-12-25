@@ -68,6 +68,7 @@ CONTEXT = b"rushes-hub-index-v1\n"
 KINDS = ("camera", "screen", "narrated", "vertical")
 PACES = ("tight", "natural", "loose")
 SORTS = ("best", "new", "name")
+SCREENS = ("wide", "upright", "square")  # what people watch on, by the shape of the picture. The hub has no such filter
 ASPECTS = ("pacing", "captions", "picture", "movement", "graphics", "sound", "shorts", "easy")
 VERDICTS = ("well", "so-so", "badly")
 WHY = {"blocked": "they stopped this version", "removed": "they took the whole style down"}  # the hub's two words for it
@@ -81,7 +82,7 @@ MAX_COMMENT = 1000
 MAX_LINES = 20  # of a comment
 # The settings a card may carry, so that a page can say in words what a style does. Others are dropped.
 FACTS = (
-    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.burn", "captions.style",
+    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.mode", "captions.burn", "captions.style",
     "captions.max_chars", "captions.lines", "captions.size", "captions.position", "captions.animate", "render.width",
     "render.height", "render.fps", "moves.style", "sound.music", "shorts.enabled", "shorts.count",
 )  # fmt: skip
@@ -99,6 +100,9 @@ FIRST_DAYS = 3  # the first list a computer takes from a key is at most this old
 OLD_DAYS = 3  # a list older than this is used, and said to be old: a new one is made whenever something changes, and every day
 VERSIONS = 200
 CARDS = 100
+PAGE = 24  # styles on one page of the copy here
+WALK = 6  # pages of the hub that one search for a screen reads at most, until it has HALF a page
+HALF = 12
 COMMENTS = 500
 VIDEOS = 6  # an author's videos on one page
 POSTER_BYTES = 512 << 10
@@ -542,6 +546,12 @@ def _card(d: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def kept_card(d: Any) -> dict[str, Any] | None:
+    """A card this computer wrote down, by the same rules as one from the hub."""
+    card = _card(d) if isinstance(d, dict) else None
+    return card and card | {"poster": d.get("poster") is True, "clip": d.get("clip") is True}
+
+
 def _facts_of_lock(d: dict[str, Any]) -> dict[str, Any]:
     """The same from the lock of a style in the file of all styles, which has no facts of its own."""
     try:
@@ -960,32 +970,62 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
     return kept, [r for r in rows if r.get("file_sha256") not in kept.blocked]
 
 
-def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", page: int = 1) -> dict[str, Any]:
-    """``{styles, page, more, copy_of, copy_because}``: the date of the copy when the hub could not be asked, and why."""
+def screen_of(card: dict[str, Any], row: dict[str, Any] | None = None) -> str:
+    """What a style's picture is made for: one of ``SCREENS``. From its own size, else from the built-in it builds on.
+    ``row``: the style in the file of all styles, whose lock has the size."""
+    facts = card["facts"]
+    if row and "render.width" not in facts:
+        try:
+            made = json.loads(str(row.get("lock")))["shared"]
+            facts = made if isinstance(made, dict) else {}
+        except (ValueError, KeyError, TypeError, RecursionError):
+            facts = {}
+    size = [facts.get(k) for k in ("render.width", "render.height")]
+    if not all(isinstance(x, int | float) and not isinstance(x, bool) and x > 0 for x in size):
+        usual = share._builtin_flat(share.P.BUILTIN, card["extends"]) if card["extends"] else {}  # noqa: SLF001
+        size = [usual.get(k) or 0 for k in ("render.width", "render.height")]
+    w, h = size
+    if not w or not h:
+        return "upright" if card["kind"] == "vertical" else "wide"
+    return "square" if abs(w - h) <= 0.05 * h else "upright" if h > w else "wide"
+
+
+def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", page: int = 1, screen: str = "") -> dict[str, Any]:
+    """``{styles, page, more, copy_of, copy_because}``: the date of the copy when the hub could not be asked, and why.
+
+    ``screen`` is sorted out here, since a hub has no such filter: it reads on until there are some that fit, and ``page``
+    is the last one it read. The next one to ask for is the one after it."""
     q = " ".join(share.clean(q[:200]).split())[:40]
-    ask = {"q": q, "kind": kind, "pace": pace, "sort": sort, "page": str(page)}
+    ask = {"q": q, "kind": kind, "pace": pace, "sort": sort}
     try:
-        d = _call("GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in ask.items() if v}))
-        cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x))]
-        out = {"styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None, "copy_because": ""}
+        cards, more, last = [], True, page
+        for last in range(page, min(page + (WALK if screen else 1), 51)):
+            d = _call("GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in (ask | {"page": last}).items() if v}))
+            got = [c for x in _rows(d, "styles", CARDS) if (c := _card(x))]
+            cards += [c for c in got if not screen or screen_of(c) == screen]
+            more = d.get("more") is True
+            if not more or len(cards) >= HALF:
+                break
+        out = {"styles": cards, "page": last, "more": more, "copy_of": None, "copy_because": ""}
     except HubError as e:
         kept, rows = _offline(e)
         by_id = {str(x.get("id")): x for x in rows}
         cards = [_about(x, c) for x in rows if (c := _card(x))]
         hit = lambda c: all(w in f"{c['id']} {c['description']} {c['good_for']}".lower() for w in q.lower().split())  # noqa: E731
         cards = [c for c in cards if hit(c) and (not kind or c["kind"] == kind) and (not pace or c["pace"] == pace)]
+        cards = [c for c in cards if not screen or screen_of(c, by_id[c["id"]]) == screen]
         order = {
             "best": lambda c: (-(c["rating"]["average"] or 0), -c["rating"]["count"], c["id"]),
             "new": lambda c: ([-ord(x) for x in c["published_at"]], c["id"]),
             "name": lambda c: (c["name"], c["handle"]),
         }[sort]
         cards.sort(key=order)
-        at = (page - 1) * 24
-        shown = [c | {"facts": c["facts"] or _facts_of_lock(by_id[c["id"]])} for c in cards[at : at + 24]]
+        at = (page - 1) * PAGE
+        shown = [c | {"facts": c["facts"] or _facts_of_lock(by_id[c["id"]])} for c in cards[at : at + PAGE]]
         return {
             "styles": shown,
             "page": page,
-            "more": len(cards) > at + 24,
+            "more": len(cards) > at + PAGE,
             "copy_of": kept.created_at,
             "copy_because": e.message,
             "list_old": old_list(),
@@ -1082,6 +1122,7 @@ def ratings(ref: str) -> dict[str, Any]:
                 "aspects": _aspects(r.get("aspects")),
                 "good": words(r.get("good"), MAX_RATING),
                 "better": words(r.get("better"), MAX_RATING),
+                "kind": _one_of(r.get("kind"), KINDS),
                 "rated_at": _match(r.get("rated_at"), _TIME),
             }
         )
@@ -1415,6 +1456,34 @@ def whose() -> dict[str, Any]:
 def account_page() -> str:
     """The person's own page at the hub: their handle, their styles and the apps that are signed in. "" without a hub."""
     return f"{address()}/account" if address() else ""
+
+
+TAKES_S = 60.0
+TAKES_NOTHING_NEW = {"writing": True, "publishing": True, "rating_kind": False, "videos": False}  # of a hub that does not say
+_takes: dict[str, tuple[float, dict[str, bool]]] = {}  # address -> when, and what it said
+
+
+def takes() -> dict[str, bool]:
+    """What the hub takes now, by what it says of itself: ``writing`` (ratings, comments, styles), ``publishing``,
+    ``rating_kind`` (a rating may say for which kind of video) and ``videos`` (authors can link theirs). A hub that gives no answer to this is asked all the
+    same, and says no then. Remembered for a minute."""
+    when, said = _takes.get(address(), (0.0, {}))
+    if said and time.monotonic() - when < TAKES_S:
+        return said
+    try:
+        a = _ask("GET", "/hub/v1", total=COPY_S)
+        d = _json(a.body) if a.status == 200 else {}
+    except HubError:
+        return TAKES_NOTHING_NEW
+    writing = d.get("writing") is not False
+    said = {
+        "writing": writing,
+        "publishing": writing and d.get("publishing") is not False,
+        "rating_kind": d.get("rating_kind") is True,
+        "videos": d.get("videos") is True,
+    }
+    _takes[address()] = (time.monotonic(), said)
+    return said
 
 
 def takes_versions() -> None:
