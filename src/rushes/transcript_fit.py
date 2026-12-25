@@ -189,13 +189,18 @@ def without_echo(words: list[dict], new: list[dict], a: float, b: float, lead: l
 
 
 def repair(
-    words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict]]
+    words: list[dict],
+    speech: list[Span],
+    duration: float,
+    decode: Callable[[float, float], list[dict]],
+    timing: bool = True,
 ) -> tuple[list[dict], list[Problem]]:
-    """One attempt per suspect region. Compare both versions on the same audio, retaining ties."""
+    """One attempt per suspect region. Compare both versions on the same audio, retaining ties. ``timing`` off: only
+    where words are missing, not where their times are impossible."""
     issues = problems(words, speech)
     if not issues:
         return words, []
-    for a, b in windows(words, speech, issues, duration):
+    for a, b in windows(words, speech, [p for p in issues if timing or p.missing], duration):
         # Never split a word at a splice or silently lose the rest of a boundary word.
         a = min((w["t0"] for w in words if w["t0"] < a < w["t1"]), default=a)
         b = max((w["t1"] for w in words if w["t0"] < b < w["t1"]), default=b)

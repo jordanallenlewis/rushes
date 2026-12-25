@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 LOOK_DIR = ".look"
+VOICE = "heard16.wav"  # the sound the storyboard listens to; "voice16.wav" was mixed quieter, before both heard one sound
 RECIPE = 3  # raise it when anything the light read keeps of a file changes its meaning (``storyboard.read``)
 RATE = 16000
 SHIFT_MAX_S = 0.2  # a joined file can start a clip this much earlier or later than the clips before it say
@@ -229,41 +230,62 @@ def _heard(own: Path, key: str) -> dict | None:
     doc = transcript(own / f"words-{key}.json")
     if doc is not None and "heard" in doc:
         return doc
+    return SILENT if _silent(own) else None
+
+
+def _silent(own: Path) -> bool:
+    """A recording without a sound track."""
     try:
         about = json.loads(read_text_shared(own / "file.json"))
     except (OSError, ValueError):
-        return None
-    return SILENT if isinstance(about, dict) and about.get("sound") is False else None
+        return False
+    return isinstance(about, dict) and about.get("sound") is False
+
+
+def _starts(rows: list[tuple[Path, float, float | None]], wav16: Path) -> list[float] | None:
+    """Where the sound of each recording starts in the take's (s), or None when one of them is not found. Clips joined
+    without encoding them again lie sound to sound, however much shorter it is than their picture; others lie at their
+    places, moved by what the ones before them were moved."""
+    import soundfile as sf  # noqa: PLC0415
+
+    out: list[float] = []
+    by = after = 0.0  # how much the last clip was moved, and where its sound ended
+    for own, at, end in rows:
+        if _silent(own):
+            out.append(max(0.0, at + by))
+            after = out[-1] if end is None else end + by
+            continue
+        for place in dict.fromkeys((at + by, after)):
+            got = shift_of(wav16, own / VOICE, place, None if end is None else place + end - at)
+            if got is not None:
+                break
+        else:
+            return None
+        start = place + got
+        by, after = start - at, start + sf.info(own / VOICE).duration
+        out.append(max(0.0, start))
+    return out
 
 
 def kept(ctx: Ctx, wav16: Path, key: str, listen: Callable[[float, float | None], dict]) -> dict | None:
     """The transcript the storyboard kept of this take's sound (``stages.transcribe.hear``), on the take's clock, or None:
     no storyboard, another sound track or other settings. Clips of a joined take without one are listened to by
-    ``listen(from, to)``; ``again`` holds their numbers."""
+    ``listen(from, to)``, but only when it is known where every clip lies; ``again`` holds their numbers."""
     rows = _looked(ctx)
-    found: list[dict | None] = []
-    starts: list[float] = []
-    by = 0.0  # each clip moves the ones after it
-    for own, at, end in rows:
-        doc = _heard(own, key)
-        got = None
-        if doc is SILENT:
-            got = 0.0
-        elif doc is not None:  # else not listened to, or too little voice in it for the storyboard
-            got = shift_of(wav16, own / "voice16.wav", at + by, None if end is None else end + by)
-        by += got or 0.0
-        starts.append(max(0.0, at + by))
-        found.append(None if got is None or doc is None else _placed(doc, at + by, None if end is None else end + by))
-    if not any(one and one["words"] for one in found):
+    docs = [_heard(own, key) for own, _, _ in rows]
+    if not any(doc["heard"].get("words", doc["words"]) for doc in docs if doc):
         return None  # a take in which the storyboard heard nobody is listened to as if there were none
+    starts = _starts(rows, wav16)
+    if starts is None:
+        return None
     out: dict[str, Any] = {"words": [], "gaps": [], "left": [], "record": {}, "ran": {}, "again": []}
-    for n, (one, start) in enumerate(zip(found, starts)):
-        if one is None:
+    for n, (doc, start) in enumerate(zip(docs, starts)):
+        end = starts[n + 1] if n + 1 < len(starts) else None
+        if doc is None:
             out["again"].append(n)
-            one = listen(start, starts[n + 1] if n + 1 < len(starts) else None)
-        out["words"] += one["words"]
-        out["gaps"] += one["gaps"]
-        out["left"] += one["left"]
+        one = listen(start, end) if doc is None else _placed(doc, start, end)
+        for k in ("words", "gaps", "left"):
+            out[k] += one[k]
         out["record"], out["ran"] = one["record"] or out["record"], one["ran"] or out["ran"]
     return out
 

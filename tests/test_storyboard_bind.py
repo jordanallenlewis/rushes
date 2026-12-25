@@ -181,6 +181,33 @@ def test_the_cut_plays_the_approved_words_in_the_approved_order(tmp_path):
     assert edl["kept_sentences"] == [0, 2, 3] and edl["cut_sentences"] == [1, 4]
 
 
+def test_the_cut_knows_what_the_approved_storyboard_showed_without_words(tmp_path, monkeypatch):
+    """Speech nobody understood that was shown was left out knowingly; the approval keeps it and the cut asks for it."""
+    from rushes.stages import cut
+    from rushes.storyboard import approve
+    from tests.test_storyboard_board import _laid, spoken
+
+    look = spoken(["We measured it in the morning", "and the numbers were right."])
+    look["files"][0] |= {"unclear": [[30.0, 36.5]], "duration": 40.0}
+    doc = _laid(look)[1]
+    name = look["files"][0]["name"]
+    frozen = approve._frozen((doc, "0" * 16, {}, {}, {}), None, "talking-head", "person")
+    assert frozen["without_words"] == {name: [[30.0, 36.5]]}
+
+    ctx, _, _ = cut_of(tmp_path, [{"line": 0}, {"line": 3}])
+    gap = {"t0": 30.0, "t1": 36.5, "speech_s": 6.0}
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "faster-whisper", "speech_gaps": [gap]})
+    asked = []
+    monkeypatch.setattr(cut, "check_missing_speech", lambda gaps, pieces, words, seen=(): asked.append((gaps, list(seen))))
+    write_artifact(
+        pins.run_folder(ctx) / pins.FILE, "storyboard_approved", ctx.approved | {"without_words": {"take.mp4": [[30.0, 36.5]]}}
+    )
+    build_edl(ctx)
+    write_artifact(pins.run_folder(ctx) / pins.FILE, "storyboard_approved", ctx.approved | {"by": "profile"})
+    build_edl(ctx)
+    assert asked == [([gap], [(30.0, 36.5)]), ([gap], [])]
+
+
 def test_part_of_a_sentence_and_a_word_taken_out(tmp_path):
     spec, at = script()
     half = (spec[4][1], at[1][1])  # "is the second point."

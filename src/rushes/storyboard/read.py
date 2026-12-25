@@ -31,7 +31,7 @@ import numpy as np
 
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
-from ..hearing import LOOK_DIR, RECIPE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
+from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
@@ -154,7 +154,7 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
 def voice_files(row: dict) -> tuple[Path, Path]:
     """(24 kHz mono for playing, 16 kHz mono for the recogniser)."""
     folder = Path(row["dir"])
-    play, hear = folder / "voice24.wav", folder / "voice16.wav"
+    play, hear = folder / "voice24.wav", folder / VOICE
     if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:

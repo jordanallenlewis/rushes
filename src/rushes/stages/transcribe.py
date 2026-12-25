@@ -821,8 +821,8 @@ def _check_transcript(
         return with_edges(result, new, start, end, lead, trail)
 
     result, issues = words, []
-    for around in tries:
-        result, issues = repair(result, speech, duration, partial(decode, around))
+    for around in tries:  # words with impossible times are heard again once, on their own: nothing is missing there
+        result, issues = repair(result, speech, duration, partial(decode, around), timing=not any(around))
         if not issues:
             break
     for issue in issues[:5]:

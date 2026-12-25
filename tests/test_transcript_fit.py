@@ -207,6 +207,18 @@ def test_a_retry_makes_up_no_words_where_nobody_speaks(ctx_factory, monkeypatch)
     assert [w["w"] for w in found] == ["word", "hello"]
 
 
+def test_only_missing_words_are_listened_to_twice(ctx_factory, monkeypatch):
+    """A word with an impossible time is heard again once; the try with the sound around it is for missing speech."""
+    ctx = ctx_factory()
+    wav = ctx.w("voice16.wav")
+    sf.write(wav, np.zeros(16000 * 14), 16000)
+    monkeypatch.setattr(fit, "speech_spans", lambda _: [(1, 4)])
+    asked = []
+    monkeypatch.setattr(transcribe, "faster_whisper", lambda _ctx, clip, context: asked.append(clip) or [])
+    transcribe._check_transcript(ctx, wav, [word(1, 4)], "faster-whisper", False, [], transcribe.TRIES)
+    assert len(asked) == 1
+
+
 def test_silence_and_isolated_short_words_do_not_trigger_a_retry():
     words = [word(0.2, 0.22, "I"), word(10, 10.5)]
     assert fit.repair(words, [(0, 0.3), (10, 10.5)], 20, lambda *_: pytest.fail("retried")) == (words, [])

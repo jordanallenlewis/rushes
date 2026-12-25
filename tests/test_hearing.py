@@ -121,14 +121,14 @@ def test_joined_clips_take_each_clips_transcript_at_its_place(take):
 
 
 # ---------------------------------------------------------------------------------- the sound as the real ingest makes it
-def _film(path, seconds, seed, layout="stereo", rate=48000, codec="aac"):
-    """A recording with a picture, its channels unlike each other."""
+def _film(path, seconds, seed, layout="stereo", rate=48000, codec="aac", picture=0.0):
+    """A recording with a picture (as long as its sound, or ``picture`` s), its channels unlike each other."""
     channels = {"mono": 1, "stereo": 2, "5.1": 6}[layout]
     common = _voice(seconds, seed)
     rows = [common + 0.3 * _voice(seconds, 1000 * seed + c) for c in range(channels)]
     sf.write(path.with_suffix(".tmp.wav"), np.stack(rows, 1)[: int(seconds * RATE)], RATE, subtype="FLOAT")
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-i", str(path.with_suffix(".tmp.wav")), "-f", "lavfi", "-t", str(seconds)]
+        ["ffmpeg", "-v", "error", "-y", "-i", str(path.with_suffix(".tmp.wav")), "-f", "lavfi", "-t", str(picture or seconds)]
         + ["-i", "color=c=gray:s=64x36:r=30000/1001", "-map", "1:v", "-map", "0:a", "-af", f"aformat=channel_layouts={layout}"]
         + ["-ar", str(rate), "-c:a", codec, "-c:v", "libx264", "-preset", "ultrafast", str(path)],
         check=True,
@@ -156,7 +156,7 @@ def test_the_real_ingest_gives_a_sound_that_is_recognised(take, layout, rate):
     _film(ctx.take / "a.mp4", 7, 1, layout, rate)
     words, record = _look_and_edit(ctx, [ctx.take / "a.mp4"])
     assert record.get("from") == "storyboard" and len(asked) == 1 and [w["w"] for w in words] == SAID
-    (own,) = (ctx.take / "_rushes" / read.LOOK_DIR).glob("*/voice16.wav")
+    (own,) = (ctx.take / "_rushes" / read.LOOK_DIR).glob("*/heard16.wav")
     ours, theirs = sf.read(own, dtype="int16")[0], sf.read(ctx.w("voice16.wav"), dtype="int16")[0]
     assert np.array_equal(ours, theirs)  # not only alike: the storyboard listens to what the edit listens to
 
@@ -165,6 +165,9 @@ JOINS = {
     "one format": [(6.13, "stereo", 44100), (5.77, "stereo", 44100), (7.01, "stereo", 44100)],
     "48 kHz": [(6.13, "stereo", 48000), (5.77, "stereo", 48000)],
     "three formats": [(6.13, "stereo", 48000), (5.77, "mono", 44100), (5.31, "5.1", 48000), (5.5, "stereo", 44100)],
+    "sound shorter than the picture": [(6.8, "stereo", 48000, 7.3), (6.5, "stereo", 48000, 7.8), (6.8, "stereo", 48000, 7.3)],
+    "much shorter": [(6.0, "stereo", 44100, 9.0), (6.4, "stereo", 44100, 9.0), (6.2, "stereo", 44100, 9.0)],
+    "shorter, of two formats": [(6.0, "stereo", 48000, 7.5), (6.4, "mono", 44100, 7.0), (6.2, "stereo", 48000, 7.0)],
     "many": [(5.0 + 0.137 * k, "stereo", 44100) for k in range(12)],
 }
 
@@ -176,8 +179,8 @@ def test_clips_joined_by_the_real_ingest_are_recognised(take, name):
     ctx, asked, _ = take
     ctx.profile.values["ingest.clips"] = "line*"
     films = [ctx.take / f"line{k + 1}.mp4" for k in range(len(JOINS[name]))]
-    for k, (path, (seconds, layout, rate)) in enumerate(zip(films, JOINS[name])):
-        _film(path, seconds, k + 1, layout, rate)
+    for k, (path, (seconds, layout, rate, *picture)) in enumerate(zip(films, JOINS[name])):
+        _film(path, seconds, k + 1, layout, rate, picture=sum(picture))
     words, record = _look_and_edit(ctx, films)
     assert record.get("from") == "storyboard" and "listened_to" not in record and "heard_more" not in record
     assert len(asked) == len(films) and [w["w"] for w in words] == SAID * len(films)
@@ -186,7 +189,7 @@ def test_clips_joined_by_the_real_ingest_are_recognised(take, name):
         at = words[k * len(SAID)]["t0"]
         own, _, _ = hearing._looked(ctx)[k]
         soft = lambda s: np.convolve(s, np.ones(16), "same")  # noqa: E731 - words are kept to a tenth of a millisecond
-        x = sf.read(own / "voice16.wav", dtype="float32")[0][8000 : 8000 + 32000]
+        x = sf.read(own / "heard16.wav", dtype="float32")[0][8000 : 8000 + 32000]
         y = voice[round(at * RATE) : round(at * RATE) + 32000]
         assert np.corrcoef(soft(x), soft(y))[0, 1] > 0.95
 
@@ -203,6 +206,18 @@ def test_a_sound_that_lies_between_two_samples_is_found_to_a_hundredth(tmp_path)
         assert got * RATE == pytest.approx(shift, abs=0.03)
     sf.write(tmp_path / "take.wav", np.concatenate([np.zeros(2000, "float32"), x + 0.2 * _voice(8, 4)[: len(x)]]), RATE)
     assert hearing.shift_of(tmp_path / "take.wav", tmp_path / "own.wav", 2000 / RATE) is None  # another microphone
+
+
+def test_a_clip_that_is_not_found_is_never_cut_out_of_the_take(take):
+    """Nothing says where the clips lie then: listening to one alone would cut into its neighbours."""
+    ctx, asked, _ = take
+    a, b, c = _voice(6, 1), _voice(6, 2), _voice(6, 3)
+    clips = _clips(ctx, a, b, c)
+    _look(ctx)
+    asked.clear()
+    _, record = _edit(ctx, np.concatenate([a, _voice(6, 9), c]), clips=clips)
+    assert len(asked) == 1 and "from" not in record
+    assert sf.info(ctx.w("voice16.wav")).duration == pytest.approx(18.0)
 
 
 # ------------------------------------------------------------------------------------------ clips that are not like others
@@ -292,6 +307,22 @@ def test_a_take_the_storyboard_heard_nobody_in_is_listened_to(take):
     assert asked and "from" not in record and record["no_voice"]
 
 
+def test_a_last_word_never_runs_into_the_next_clip():
+    word = {"w": "end", "t0": 5.5, "t1": 6.4}
+    doc = {"words": [word], "heard": HEARD}
+    assert hearing._placed(doc, 10.0, 16.1)["words"] == [{"w": "end", "t0": 15.5, "t1": 16.1}]
+    assert hearing._placed(doc, 10.0, None)["words"][0]["t1"] == 16.4
+
+
+def test_the_aligners_letters_of_a_part_are_those_of_its_place(tmp_path, monkeypatch):
+    monkeypatch.setattr(align, "onnx_emitter", lambda model, **k: lambda x: np.arange(len(x) // align.HOP)[:, None])
+    monkeypatch.setattr("rushes.models.model_path", lambda name: tmp_path / name)
+    sf.write(tmp_path / "a.wav", np.zeros(RATE * 4, "float32"), RATE)
+    with T._Letters(tmp_path / "a.wav") as letters:
+        assert letters.part(0, np.zeros(RATE * 4))[:, 0].tolist() == list(range(200))
+        assert letters.part(100 * align.HOP, np.zeros(RATE))[:, 0].tolist() == list(range(100, 150))
+
+
 def test_a_word_the_recogniser_repeats_in_no_time_is_not_heard_twice():
     row = [("and", 1.0, 1.2), ("The,", 1.3, 1.4), ("the,", 1.4, 1.5), ("the,", 1.5, 1.5), ("the.", 1.5, 1.5), ("end", 1.5, 1.5)]
     words = [{"w": w, "t0": a, "t1": b} for w, a, b in row]
@@ -342,9 +373,9 @@ def test_a_damaged_kept_file_is_heard_again(take, how):
     _look(ctx)
     (doc,) = (ctx.take / "_rushes" / read.LOOK_DIR).glob("*/words-*.json")
     if how == "the sound":
-        (doc.parent / "voice16.wav").write_bytes(b"RIFF nothing")
+        (doc.parent / "heard16.wav").write_bytes(b"RIFF nothing")
     elif how == "the sound cut off":
-        (doc.parent / "voice16.wav").write_bytes((doc.parent / "voice16.wav").read_bytes()[:60000])
+        (doc.parent / "heard16.wav").write_bytes((doc.parent / "heard16.wav").read_bytes()[:60000])
     else:
         bad = DAMAGED[how]
         doc.write_bytes(bad if isinstance(bad, bytes) else (bad if isinstance(bad, str) else json.dumps(bad)).encode())
@@ -428,7 +459,7 @@ def test_a_clip_without_a_sound_track_is_not_listened_to(take):
     (own / "file.json").write_text(json.dumps({"kind": "video", "sound": False}))
     for p in own.glob("w*"):
         p.unlink()
-    (own / "voice16.wav").unlink()
+    (own / "heard16.wav").unlink()
     asked.clear()
     words, record = _edit(ctx, np.concatenate([a, np.zeros(5 * RATE, "float32"), c]), clips=clips)
     assert not asked and "listened_to" not in record and len(words) == 2 * len(SAID)

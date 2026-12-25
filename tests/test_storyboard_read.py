@@ -142,7 +142,7 @@ def test_speech_nobody_understood_is_told(tmp_path, monkeypatch, heard):
     monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.0)])
     first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
     monkeypatch.setattr(
-        "rushes.stages.transcribe.faster_whisper", lambda ctx, wav, *a, **k: first if wav.stem == "voice16" else []
+        "rushes.stages.transcribe.faster_whisper", lambda ctx, wav, *a, **k: first if wav.stem == "heard16" else []
     )
     reader, told = _reader(ctx, monkeypatch)
     look = reader.read()
@@ -329,9 +329,12 @@ def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
             return iter([]), types.SimpleNamespace(language="en")
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    seeds = []
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=seeds.append))
     wav = tmp_path / "a.wav"
     sf.write(wav, np.zeros(16000, "float32"), 16000)
     for every in (False, True):
         asr.faster_whisper.fn(asr.AsrReq(wav, "small.en", all_threads=every), EngineCtx("cpu", tmp_path, {}, lambda m: None))
+    assert seeds == [42, 42]  # its random guesses are the same every time
     (load, ask), (load_all, ask_all) = seen[:2], seen[2:]
     assert ask == ask_all and load_all == load | {"cpu_threads": 1}
