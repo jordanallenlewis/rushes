@@ -177,7 +177,7 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
     "package",
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
     inputs=_inputs,
-    needs=[*INPUTS, "work/broll.json"],
+    needs=[*INPUTS, "work/broll.json", "work/ingest.json"],
     outputs=["out/meta.json"],
     writes=["work/followed/package.json", "work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
