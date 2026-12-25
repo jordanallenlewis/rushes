@@ -30,7 +30,7 @@ class Sound:
 
     @property
     def music(self) -> bool:
-        return self.bed in ("pad", "pluck", "beat", "piano")
+        return self.bed in ("pad", "pluck", "beat", "piano", "calm-pad", "warm-keys", "upbeat-pulse", "focus-drone")
 
     @property
     def cuts(self) -> list[float]:
@@ -69,6 +69,12 @@ def _bed(s: Sound, n: int) -> np.ndarray:
         return low(noise, 90) * 9 * slow + 0.25 * noise
     if s.bed == "hum":
         return sum(np.sin(2 * np.pi * 50 * k * t) / k for k in (1, 2, 3)) * 0.4 + 0.5 * low(noise, 4)
+    if "-" in s.bed:  # made by Rushes' own sound pack
+        from rushes.audio import soundpack
+
+        got = np.asarray(soundpack.render(s.bed), dtype=np.float64)
+        got = got.mean(axis=1) if got.ndim > 1 else got
+        return np.tile(got, n // len(got) + 1)[:n]
     chords = [(220, 277.2, 329.6), (174.6, 220, 261.6), (196, 246.9, 293.7), (164.8, 207.7, 246.9)]
     out = np.zeros(n)
     beat = 0.5
@@ -170,22 +176,7 @@ TUNE = _set(
         ("beat", 26),
     ],
 )
-FRESH = _set(
-    "fresh",
-    5,
-    [
-        ("", 0),
-        ("room", 22),
-        ("room", 34),
-        ("street", 30),
-        ("hum", 24),
-        ("pad", 20),
-        ("piano", 16),
-        ("piano", 24),
-        ("pluck", 24),
-        ("beat", 21),
-    ],
-)
+FRESH = _set("fresh", 5, [("", 0), ("room", 22), ("room", 34), ("room-air", 28), ("street", 30), ("hum", 24), ("pad", 20), ("piano", 16), ("piano", 24), ("pluck", 24), ("beat", 21), ("calm-pad", 18), ("warm-keys", 22), ("upbeat-pulse", 15), ("focus-drone", 20)])  # fmt: skip
 
 
 def judge(s: Sound) -> dict[str, tuple[bool, float, object, object]]:
