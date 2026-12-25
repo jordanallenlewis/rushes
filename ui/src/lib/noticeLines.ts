@@ -134,9 +134,9 @@ const RULES: Rule[] = [
   // the storyboard and the checks
   { on: /^storyboard: part (\d+) does not fit the recording/, say: (m) => `Part ${m[1]} of the storyboard doesn’t fit the recording.` },
   { on: /^(\d+) pictures? of your style (is|are) not in the approved storyboard: (.*)$/s, say: (m) => {
-    const parts = [...new Set([...m[3].matchAll(/ \(part (\d+)\)(?=, | and \d+ more$|$)/g)].map((x) => x[1]))];
+    const parts = [...new Set([...m[3].matchAll(/ \(part (\d+)\)(?=, | and \d+ more$|$)/g)].map((x) => x[1]))].sort((a, b) => Number(a) - Number(b));
     if (/ and \d+ more$/.test(m[3])) parts.push('the rest');
-    return `${many(m[1], 'picture')} of your style ${m[2]} not in the storyboard you approved.${parts.length ? ` Look at ${parts.length === 1 ? 'part' : 'parts'} ${and(parts)}.` : ''}`;
+    return `${many(m[1], 'picture')} of your style ${m[2]} not in the storyboard you approved.${parts.length ? ` Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : ''}`;
   } },
   { on: /^Storyboard: (\d+) of (\d+) parts as approved\.(.*)$/s, check: 'storyboard_match', say: (m) => {
     const text = m[3].replace(/"[^"]*"/g, '""'); // a card's title may read like a line of its own

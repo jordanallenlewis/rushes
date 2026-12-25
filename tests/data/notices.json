@@ -788,8 +788,8 @@
     "say": "1 picture of your style is not in the storyboard you approved. Look at part 2."
    },
    {
-    "message": "8 pictures of your style are not in the approved storyboard: a.png (part 2), b.png (part 2), c.png (part 4), d.png (part 5), e.png (part 6), f.png (part 7) and 2 more",
-    "say": "8 pictures of your style are not in the storyboard you approved. Look at parts 2, 4, 5, 6, 7 and the rest."
+    "message": "8 pictures of your style are not in the approved storyboard: a.png (part 10), b.png (part 2), c.png (part 4), d.png (part 5), e.png (part 2), f.png (part 7) and 2 more",
+    "say": "8 pictures of your style are not in the storyboard you approved. Look at parts 2, 4, 5, 7, 10 and the rest."
    }
   ],
   "storyboard/approve.py::Gate._bind": [
