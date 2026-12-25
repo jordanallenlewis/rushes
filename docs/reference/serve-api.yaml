@@ -366,7 +366,7 @@ paths:
   /api/going:
     get:
       tags: [serve]
-      summary: "Everything that stopping this server would end now: {busy, closed, work: [{kind: edit|storyboard|upload|feedback|download|device|other, count}]}. An upload counts for five seconds after it, for the next file"
+      summary: "Everything that stopping this server would end now: {busy, closed, work: [{kind: edit|storyboard|upload|feedback|download|device|person|other, count}]}. An upload counts for five seconds after it, for the next file"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

@@ -104,7 +104,7 @@ describe('with the desktop app', () => {
     await u.now();
     vi.advanceTimersByTime(500);
     expect(sent.at(-1)).toEqual({ steps: { bokeh: 1 }, wait: false });
-    expect([u.loses, asked.length]).toEqual([null, 1]); // the app that waits goes on by itself
+    expect([u.loses, asked.slice(1)]).toEqual([null, ['/desktop/updates/install-now?key=k3y']]); // also for an edit that begins now
     hear({ steps: { bokeh: 1 }, next: '0.5.0' });
     expect(u.standing.act).toMatchObject({ id: 'install', label: 'Update and restart' });
     losing.mockRestore(); going.mockRestore();

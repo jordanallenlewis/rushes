@@ -269,6 +269,26 @@ def test_undo_after_an_update_brings_the_earlier_result_back(desk):
     assert desk.go() == []
 
 
+def test_undo_finds_a_step_that_writes_over_its_own_input(desk):
+    """As the scan does with the cut plan: its result is found by the plan as it was handed over."""
+    plain = desk.stages["captions"].fn
+
+    def rewrites(ctx):
+        plain(ctx)
+        ctx.w("cut.json").write_text(json.dumps({"by": "captions", "n": len(desk.ran)}))
+
+    desk.stages["captions"].fn, desk.stages["captions"].writes = rewrites, ["work/cut.json"]
+    run(desk.ctx(), only=["cut"])
+    run(desk.ctx(), only=["captions"])
+    assert load_state(desk.ctx())["stages"]["captions"]["asked_key"]
+    edits = desk.take / "edits.json"
+    edits.write_text('{"captions": [{"t": 0, "text": "x"}]}')
+    assert desk.go(only=["cut", "captions"]) == ["captions"]
+    desk.update()
+    edits.unlink()
+    assert desk.go(only=["cut", "captions"]) == []
+
+
 def test_an_edit_stopped_for_the_update_goes_on_where_it_was(desk):
     """After "Stop it and update", what was finished until then is finished."""
     desk.values["review.signoff"] = False
@@ -399,6 +419,15 @@ def test_a_damaged_step_is_made_again(desk, bad):
     file.write_text(json.dumps(state))
     desk.update()
     assert desk.go() == ["matte"]
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "[]", '{"schema": "rushes.state/2", "stages": []}', '{"schema": "rushes.state/2", "stages": {"cut": 1}}']
+)
+def test_a_run_goes_on_from_a_damaged_state(desk, bad):
+    desk.begin()
+    (desk.take / "_rushes/t/state.json").write_text(bad)
+    assert desk.go() == ["captions", "cut", "matte"]
 
 
 BAD_STATES = ["", "[]", '{"stages": []}', '{"stages": {"cut": 1}}', '{"stages": {"cut": {"status": "done", "engines": 4}}}', "{}"]

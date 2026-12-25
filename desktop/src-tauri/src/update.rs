@@ -46,6 +46,8 @@ pub struct Updates {
     page: AtomicU64,
     installing: AtomicBool,
     stop: AtomicBool,
+    /// "Update now": the update does not wait for edits that lose finished steps.
+    anyway: AtomicBool,
 }
 
 impl Updates {
@@ -71,6 +73,7 @@ impl Updates {
             page: AtomicU64::new(0),
             installing: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            anyway: AtomicBool::new(false),
         }
     }
 }
@@ -148,8 +151,13 @@ pub fn asked(app: &AppHandle, url: &Url) {
                     look(&app, Asked::User);
                 }
             }
-            Ask::Install => install_when_idle(&app, false),
-            Ask::InstallNow => install_when_idle(&app, true),
+            Ask::Install | Ask::InstallNow => {
+                // an update that waits already hears it too
+                updates
+                    .anyway
+                    .store(ask == Ask::InstallNow, Ordering::SeqCst);
+                install_when_idle(&app);
+            }
             Ask::Stop | Ask::Later => {
                 let next = lock(&updates.told).next.clone();
                 if let Some(next) = next {
@@ -306,7 +314,8 @@ fn wait_no_longer(app: &AppHandle) {
 
 /// Let the update wait for the edits that would lose finished steps, or, when the user said so (`anyway`), for none. The
 /// page asks the same, but it may be from before an edit that began since. Without an answer nothing is installed.
-fn edits_first(app: &AppHandle, anyway: bool) -> bool {
+fn edits_first(app: &AppHandle) -> bool {
+    let anyway = app.state::<Updates>().anyway.load(Ordering::SeqCst);
     let said = app.state::<Shared>().edits(steps_found(app), Some(!anyway));
     let settled = said.is_some_and(|e| anyway || e.waits);
     if !settled {
@@ -317,7 +326,7 @@ fn edits_first(app: &AppHandle, anyway: bool) -> bool {
 
 /// "Update and restart" on the page. An edit that is going is never stopped for it: the update waits until none is, and
 /// until none would lose finished steps, unless the user takes that (`anyway`).
-fn install_when_idle(app: &AppHandle, mut anyway: bool) {
+fn install_when_idle(app: &AppHandle) {
     let updates = app.state::<Updates>();
     if updates.installing.swap(true, Ordering::SeqCst) {
         return;
@@ -330,11 +339,11 @@ fn install_when_idle(app: &AppHandle, mut anyway: bool) {
         let known = lock(&updates.found).is_some(); // not in the next line: `look` takes the same lock
         let mut there = known || look(app, Asked::User);
         tell(app, |t| t.asked = true);
-        while there && fetch(app) && edits_first(app, anyway) && wait_until_idle(app) {
+        while there && fetch(app) && edits_first(app) && wait_until_idle(app) {
             match still_offered(app) {
                 Still::Gone => break,
                 Still::Other => {
-                    anyway = false; // it was said of the version before
+                    updates.anyway.store(false, Ordering::SeqCst); // it was said of the version before
                     there = look(app, Asked::User);
                     continue;
                 }

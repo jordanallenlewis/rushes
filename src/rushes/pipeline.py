@@ -1060,7 +1060,13 @@ def load_state(ctx: Ctx) -> dict:
     with STATE_LOCK:
         if not p.exists():
             return fresh
-        st = jload(p)
+        try:
+            st = jload(p)
+        except ValueError:
+            st = None
+        good = isinstance(st, dict) and isinstance(st.get("stages", {}), dict)
+        if not good or not all(isinstance(r, dict) for r in st.get("stages", {}).values()):
+            return {**fresh, "notes": ["state.json was damaged: every stage re-runs"]}
     # integer 2 was written by the first v0.2 builds (same layout); anything else: cache keys changed, every stage
     # re-runs (DESIGN 19, old run folders)
     if st.get("schema") not in (STATE_SCHEMA, 2):

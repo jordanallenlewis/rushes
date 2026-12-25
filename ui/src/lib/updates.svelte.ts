@@ -131,7 +131,9 @@ export class Updates {
       this.work = this.work.filter((k) => k !== 'person');
     }
     this.anyway = this.next;
-    if (this.byApp && this.told!.phase !== 'waiting') this.install(true); // an app that waits sees that there is nothing left to wait for
+    if (!this.byApp) return;
+    if (this.told!.phase === 'waiting') this.ask('install-now'); // an app that waits already goes on, and waits for no edit that begins now
+    else this.install(true);
   }
   /** Whether the engine noted that the update waits for the open edits, or no longer. Nothing is installed without it. */
   private async wait(on: boolean): Promise<boolean> {
