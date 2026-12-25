@@ -72,6 +72,7 @@ from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutouts, cutout_lane, detect_faces, picture_map, picture_workers
 from ..thumbs.judge import judge as judge_candidates
+from ..thumbs.judge import judge_promises
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
     LIMITS,
@@ -87,6 +88,7 @@ from ..thumbs.pick import (
 )
 from ..thumbs.pictures import FULL_FACE, PLACES, SMALL_FACE, alike
 from ..thumbs.pictures import phash as _phash
+from ..thumbs.promise import nobody_does_it, says_nothing
 from ..thumbs.score import Layout, expression_value, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
 from ..thumbs.screen_part import screen_part
@@ -248,7 +250,7 @@ def _title_needs_context(ctx: Ctx, title: str) -> str | None:
     source = copy.get("title_source") or {}
     if not title or source.get("tier", "profile") in ("profile", "storyboard"):
         return None
-    return needs_context(title)
+    return needs_context(title) or nobody_does_it(title)
 
 
 PEAK_OVER = 2.0  # times the usual movement of the edit's pictures
@@ -1336,6 +1338,9 @@ def _band_thumbnails(
         if series or (creative.brief and creative.source != "fallback"):
             lines = list((creative.brief or {}).get("lines") or [])
             line_words, accent = headline_words(lines, series, title, max_words)
+            said = [word for line in lines for word in str(line.get("text") or "").split()]
+            if not series and len(line_words) < len(said) and says_nothing(" ".join(line_words)):
+                line_words, accent = [], set()  # a good line that had to be shortened to a scrap
         elif pictures and index > len(fallbacks):  # each line once: the other pictures stand alone
             line_words, accent = [], set()
         else:
@@ -1814,12 +1819,26 @@ def _record_scores(ctx: Ctx, cards: list[dict], verdict: dict) -> None:
     )
 
 
-def _judged(cards: list[dict], cfg: dict, timings: dict[str, float], pictures: bool = False) -> dict:
+def _promised(cards: list[dict], title: str, cfg: dict) -> dict:
+    """Words, picture and title of every card, judged together once (#1046): gate ``one_promise``."""
+    verdict = judge_promises(cards, title, cfg)
+    for card, row in zip(cards, verdict["candidates"], strict=True):
+        card["gates"]["one_promise"] = row["one_promise"]
+        if not row["one_promise"]:
+            card["pass"] = False
+            card["needs_a_look"] = True
+            said = f"words, picture and title do not promise the same: {row['why']}"
+            card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], said]))
+    return verdict
+
+
+def _judged(cards: list[dict], cfg: dict, timings: dict[str, float], title: str, pictures: bool = False) -> dict:
     """The pairwise judge's verdict (#117): mark the judged best card and flag it when it needs a look. Its wall-clock
     time counts as scoring in ``timings``, never in the verdict: the artifact holds results, which repeat run to run.
     ``pictures``: they come best first, and two that are equally good are no fault."""
     started = time.monotonic()
-    verdict = judge_candidates(cards, cfg)
+    promise = _promised(cards, title, cfg)
+    verdict = {**judge_candidates(cards, cfg), "promise": promise}
     timings["score"] = timings.get("score", 0.0) + time.monotonic() - started
     for index, card in enumerate(cards):
         card["judged_best"] = index == verdict["best"]
@@ -1843,7 +1862,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=19,
+    version=20,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -2150,7 +2169,7 @@ def thumbnails(ctx: Ctx) -> None:
         }
         if pictures_only and manual is None:
             _readable_first(cards)
-        verdict = _judged(cards, ctx.profile.tree(), timings, pictures_only)
+        verdict = _judged(cards, ctx.profile.tree(), timings, title, pictures_only)
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
@@ -2748,7 +2767,7 @@ def thumbnails(ctx: Ctx) -> None:
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
     judge_timing = {"score": 0.0}
-    verdict = _judged(cards, cfg, judge_timing)
+    verdict = _judged(cards, cfg, judge_timing, title)
     _record_scores(ctx, cards, verdict)
     if staged_cards:
         lanes.append("gpu (scene)")

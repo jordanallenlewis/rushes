@@ -142,6 +142,11 @@ _TALK = frozenset(
     "so and but or then also well okay ok yeah yes no right now like because plus anyway alright roger copy hello hi hey "
     "thanks thank welcome please let let's".split()
 )
+# A line that opens with one of these compares with something, and it has to say with what.
+_COMPARES = frozenset(
+    "higher lower bigger smaller larger greater warmer colder cooler hotter faster slower longer shorter better worse stronger "
+    "weaker older newer earlier later cheaper safer deeper wider taller more less fewer".split()
+)
 _KNOWN_SHORT = frozenset(
     "TV DIY USA US UK EU NASA AI PC GPS VR AR DJ CEO CIA FBI UFO DNA LED USB HD UHD RC BMX MTB NBA NFL MMA UFC F1 VIP FAQ API "
     "OK AM PM CO2 V8 V6 3D 2D 4K 8K SUV BBQ LA NYC".split()
@@ -160,6 +165,8 @@ def needs_context(line: str) -> str | None:
     counted = {i for i, (w, then) in enumerate(zip(low, low[1:])) if w == "one" and not is_function(then)}  # "one wave"
     if pointer := next((w for i, w in enumerate(low) if w.removesuffix("'s") in _POINTERS and i not in counted), None):
         return f"'{pointer}' points at something said before"
+    if low[0] in _COMPARES and len(low) <= 3 and "than" not in low and not any(c.isdigit() for w in low for c in w):
+        return f"'{low[0]}' compares with something nobody named"
     shouted = len(spoken) > 1 and all(w == w.upper() for w in spoken)
     for word in spoken:
         core = word.removesuffix("s").removesuffix("'")

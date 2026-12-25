@@ -24,7 +24,8 @@ def request_():
         title="Two degrees of warming and what it means",
         transcript_excerpt=(
             "2023 was the year of finding out. We have warmed the planet by over 2 degrees since the 1800s. "
-            "The last ice age was only about 10 degrees colder. Heat waves are already here. It is fine, they say."
+            "The last ice age was only about 10 degrees colder. Heat waves are already here. It is fine, they say. "
+            "Seas rise now. Ice melts. Nobody stopped it. Forests burn. That is why it matters."
         ),
         onscreen_text=["NASA Goddard"],
         frame_notes="",
@@ -40,7 +41,7 @@ def _concept(**changes):
         "scene": "a melting ice cream cone whose scoop is a globe with oceans and clouds, plain hot orange background",
         "before": "",
         "person": "left",
-        "words": "already here",
+        "words": "seas rise now",
     }
     value.update(changes)
     return value
@@ -125,7 +126,7 @@ def _six():
         _concept(scene=f"a huge {hero} against a bright yellow wall", words=words)
         for hero, words in zip(
             ["globe", "bear", "thermometer", "fan", "iceberg", "clock"],
-            ["already here", "heat waves", "10 degrees colder", "ice age", "fine", "finding out"],
+            ["seas rise now", "ice melts", "10 degrees colder", "nobody stopped", "forests burn", "why it matters"],
             strict=True,
         )
     ]
@@ -155,7 +156,7 @@ def test_collects_six_in_order_with_only_the_needed_calls(monkeypatch, request_,
 
 def test_rewording_a_hero_or_reordering_words_cannot_evade_taken_list(monkeypatch, request_):
     first, other = _six()[:2]
-    copies = [dict(other, words="HERE already!"), dict(other, scene="Two tiny blue globes on a desk")]
+    copies = [dict(other, words="NOW seas rise!"), dict(other, scene="Two tiny blue globes on a desk")]
     prompts = []
 
     def fake(cfg, system, user, schema, **kwargs):

@@ -512,7 +512,7 @@ _CONCEPTS = [
         "scene": "a big blue ball on a plain hot orange background",
         "before": "",
         "person": "left",
-        "words": "honest fallback",
+        "words": "thumbnail uses fallback",
     },
     {
         "idea": "raw frames become finished thumbnails",
@@ -521,11 +521,11 @@ _CONCEPTS = [
         "scene": "a finished glossy blue vase on a plain orange background",
         "before": "a rough grey clay vase on a plain orange background",
         "person": "none",
-        "words": "real frames",
+        "words": "thumbnail uses frames",
     },
 ]
 
-_CONCEPTS.append({**_CONCEPTS[0], "scene": "a clock on a bright red wall", "words": "distinct layouts"})
+_CONCEPTS.append({**_CONCEPTS[0], "scene": "a clock on a bright red wall", "words": "thumbnail uses layouts"})
 
 
 class _FixedScene:
@@ -764,9 +764,9 @@ def test_only_cleared_headline_sources(ctx_factory, tmp_path, monkeypatch, style
 
 @ffmpeg_only
 def test_staged_headline_is_rechecked_after_selection(ctx_factory, tmp_path, monkeypatch):
-    cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^honest fallback$"]})
+    cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^thumbnail uses fallback$"]})
     assert any(card["layout"] == "scene" and not card["text"] for card in cards)
-    assert all(card["text"].lower() != "honest fallback" for card in cards)
+    assert all(card["text"].lower() != "thumbnail uses fallback" for card in cards)
 
 
 @ffmpeg_only

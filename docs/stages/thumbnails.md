@@ -92,6 +92,13 @@ also goes to the tier as on-screen grounding. When no creative model answers, ca
 order (wrapping; without a person on camera each line once), set in reading order, so a take with a stat card gets its first headline from it and a take
 without one falls back to its title card or title.
 
+**Words that say something.** Words from a model or from the talk must make sense to somebody who has seen neither the
+video nor its title (`rushes.thumbs.promise.says_nothing`): a question (`WHY ICE MELTS`), a claim in which something happens
+(`MISSION WORKS`), or a number with its meaning (`ONLY 10 DEGREES`). Two words cut out of a sentence (`OTHER DIRECTION`,
+`HIGHER BASELINE`) are refused with the reason; the writer tries again, and without a good line there are no words. The
+rules know common English verbs and refuse in doubt. The video's title, the edit's own cards and words a person wrote are
+not judged by this rule.
+
 **No title.** When nobody speaks and `package.title` is empty, the package stage calls the video `Untitled video`. That
 name never goes on a cover: without a title, a card or words of your own the cover is a whole frame without words, in
 every style, and the stage says how to set a title. The same holds for a title that the privacy check stops.
@@ -358,6 +365,14 @@ judge chose it in `work/thumbs/decisions.json` under id `thumbnails:scores`.
 
 Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
 outrank the stage's own outputs on the same takes, concept families as a generation rule, typography presets and fonts, capture help, and text behind the subject.
+
+### One promise
+
+When all candidates are drawn, one model call sees the title, and for each candidate its words and what its picture
+shows, and says whether the three are one promise (`rushes.thumb-promise/1`, in `judge.promise`). It uses the settings of the
+pairwise judge below: `provider = "none"` skips it, and pictures are sent only with `send_frames`. A candidate that is refused
+fails the gate `one_promise`, needs a look with the reason, and never beats one that passed. Without a model nothing is
+refused here: the words passed the rules when they were written.
 
 ### Pairwise judge
 

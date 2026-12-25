@@ -337,7 +337,8 @@ def test_topic_label_and_conservative_word_salad_checks(creative_request):
         ],
         claim="winter garden",
     )
-    assert not validate_creative(_response(noun_phrase), creative_request)
+    problems = validate_creative(_response(noun_phrase), creative_request)
+    assert any("says nothing alone" in problem for problem in problems), "it names a thing and promises nothing (#1046)"
 
 
 def test_one_bad_option_does_not_discard_valid_options_and_all_bad_options_are_reported(creative_request):
@@ -354,11 +355,11 @@ def test_one_bad_option_does_not_discard_valid_options_and_all_bad_options_are_r
 
 
 def test_emphasis_is_corrected_to_the_meaning_bearing_line(creative_request):
-    creative_request.transcript_excerpt += " At moon mission control."
+    creative_request.transcript_excerpt += " The moon is mission control."
     option = _option(
         lines=[
             {"text": "MOON", "emphasis": False, "color": "white"},
-            {"text": "AT", "emphasis": True, "color": "hot"},
+            {"text": "IS", "emphasis": True, "color": "hot"},
             {"text": "MISSION", "emphasis": False, "color": "white"},
         ],
         claim="moon mission works",

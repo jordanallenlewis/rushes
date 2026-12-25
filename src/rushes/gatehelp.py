@@ -1164,6 +1164,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "A bright fringe from the source background rims the subject cut-out.",
         "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
     ),
+    "one_promise": GateHelp(
+        "The words, the picture and the title of the thumbnail do not promise the same.",
+        "thumbnails.creative.provider",
+        "Judged together once: the words make no sense alone, or words, picture and title speak of different things.",
+        "Change the words or the frame of this thumbnail in Outputs, or re-run for other words; "
+        "thumbnails.creative.provider chooses the model that writes them.",
+    ),
     "head_whole": GateHelp(
         "A part of the head is missing in the thumbnail.",
         "matte.engine",

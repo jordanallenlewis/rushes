@@ -114,6 +114,10 @@
         "method": {"type": "string"},
         "pairs": {"type": "array", "items": {"type": "object"}},
         "flags": {"type": "array", "items": {"type": "string"}},
+        "promise": {
+          "description": "Whether words, picture and title of each candidate are one promise, judged together in one call.",
+          "type": "object"
+        },
         "best": {"type": ["integer", "null"], "minimum": 0}
       },
       "additionalProperties": false

@@ -1,0 +1,1 @@
+The words on a thumbnail make sense to somebody who has seen neither the video nor its title: a question, a claim or a number with its meaning. Two words cut out of a sentence are refused. Words, picture and title of every thumbnail are judged together, and one that promises something else says so and is never the best one.
