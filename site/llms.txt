@@ -17,7 +17,7 @@ Key facts:
 - One TOML profile per video type (talking-head, screen-tutorial, vlog, short-vertical, podcast-2cam, gameplay,
   news-explainer, voiceover-essay), plus platform presets (YouTube, Shorts, TikTok, Reels, Vimeo, LinkedIn).
 - Exports an editable timeline (OTIO or EDL) for DaVinci Resolve, Premiere Pro or Kdenlive.
-- Status: pre-alpha (0.x); breaking changes between minor releases are possible.
+- Status: beta (0.x); breaking changes between minor releases are possible.
 
 ## Start
 
