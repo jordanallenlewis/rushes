@@ -675,7 +675,8 @@ def repairs(rows: list[dict], sound: Sound, planned: list[dict], removed: list[d
 
 def line(row: dict, offset: float = 0.0, done: bool = False) -> str:
     """A finding in plain words, with its time in the finished video. ``done``: a repair that was made."""
-    words = " ".join(str(row["words"]).split()[:8])
+    said_words = str(row["words"]).split()
+    words = " ".join(said_words[:8]) + (" ..." if len(said_words) > 8 else "")
     be, can = ("was", "could") if done else ("is", "can")
     ms = row.get("ms", 0)
     said = {

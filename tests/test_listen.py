@@ -284,6 +284,7 @@ def test_a_silent_part_under_music_is_one_finding():
     _, alone, _ = L.doubts(found, c.sound, c.planned, [((0.0, c.end), c.said())])
     (row,) = c.judge(found, c.said(drop=("after", "then", "we", "go", "home")), alone=[(s, []) for s in alone])
     assert row["words"] == "after then we go home"
+    assert L.line(row | {"words": "a b c d e f g h i"}).endswith('"a b c d e f g h ..." cannot be heard.')
 
 
 def test_sound_that_stops_before_the_video_ends_is_found():
@@ -312,7 +313,7 @@ def test_a_silent_part_beside_speech_is_not_called_late():
 
 
 @pytest.mark.parametrize("short", [0, 1, 3])
-@pytest.mark.parametrize("frames", range(60, 90, 3))
+@pytest.mark.parametrize("frames", range(60, 90))
 def test_the_last_word_cut_off_is_reported_for_every_length(frames, short):
     """The end of the video lies between two steps of 10 ms, and its sound may be a moment shorter than its picture."""
     end = 0.8 + frames / 30  # 2.8 .. 3.77: always inside the last word

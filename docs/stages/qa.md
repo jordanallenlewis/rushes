@@ -243,7 +243,7 @@ is not found (0 of 4) and 20 of 28 faults were. A word of up to three letters ("
 `qa.retranscribe`: recognisers drop "and" and "the" at random. A slip is measured for pieces of at least one second, a long one in
 parts of up to 8 s, not for single words; sound more than 5 s out of place is not recognised as a slip.
 
-Time added: 0.2 to 0.5 s when nothing is marked (0.7 s of measuring for an hour of video), 3 to 5 s when places are read,
+Time added: 0.2 to 0.5 s when nothing is marked (about 9 s for an hour of video), 3 to 5 s when places are read,
 up to 18 s when words have to be read again on their own; a video with much of its voice gone takes longer. No GPU needed.
 
 How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
