@@ -2100,8 +2100,21 @@ def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
     this machine and of the program, which no change of theirs touches."""
     values = _key_values(ctx, ctx.profile.subset(READS))
     edits, matte = ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP)
-    files = {path: hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None for path in _inputs(ctx)}
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    # a copied project still has files that name the folder it came from: the one of the recording
+    folders = (ctx.outdir, ctx.take, Path(ingest["main"]).parent)
+    places = [json.dumps(str(folder))[1:-1].encode() for folder in folders]  # as JSON writes them
+
+    def content(path: Path) -> str | None:
+        """The file without the name of this project's folder: a renamed or copied project is the same one."""
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+        for place in places:
+            data = data.replace(place, b"<project>")
+        return hashlib.sha256(data).hexdigest()
+
+    files = {path: content(path) for path in _inputs(ctx)}
     footage = [file_id(ingest[role]) for role in ("main", "cam") if ingest.get(role)]
     of_machine = {name: values.pop(name) for name in sorted(values) if name.startswith(MACHINE)}
     machine = [code_fingerprint(__name__), files.pop(matte, None), of_machine]

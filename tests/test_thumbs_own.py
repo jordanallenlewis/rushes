@@ -610,6 +610,23 @@ def test_a_set_put_in_another_order_keeps_every_brief_through_a_change(ctx_facto
 
 
 @ffmpeg_only
+def test_a_renamed_project_finds_its_set_again(ctx_factory, tmp_path, monkeypatch):
+    from rushes.pipeline import Ctx
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    first, old, new = _files(ctx), ctx.take, tmp_path / "renamed"
+    old.rename(new)
+    here = Ctx(take=new, outdir=new / "_rushes" / "t", profile=ctx.profile)
+    for name in ("ingest.json", "edl.json"):  # a run writes the new place of the recording into its files
+        path = here.w(name)
+        path.write_text(path.read_text(encoding="utf-8").replace(json.dumps(str(old))[1:-1], json.dumps(str(new))[1:-1]))
+    _edit(here, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(here)
+    now = _files(here)
+    assert now[0] == first[0] and now[2] == first[2] and now[1] != first[1]
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("kept", [True, False])
 def test_a_copied_project_never_writes_into_the_one_it_came_from(ctx_factory, tmp_path, monkeypatch, kept):
     import shutil
