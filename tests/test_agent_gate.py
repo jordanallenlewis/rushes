@@ -139,7 +139,11 @@ def test_tools_without_a_take_need_none(tmp_path):
     calls = {"rushes_styles": {"action": "list"}, "rushes_projects": {}}
     calls |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor", "rushes_devices"), {})
     calls |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {})
-    assert set(calls) == (gate.NO_TAKE | gate.NAMES) - {"rushes_style_new", "rushes_style_change"}  # these two write
+    assert set(calls) == (gate.NO_TAKE | gate.NAMES) - {
+        "rushes_style_new",
+        "rushes_style_change",
+        "rushes_style_get",
+    }  # these write
     for tool, args in calls.items():
         env = tools.call_tool(tool, args, root=tmp_path)
         assert env["ok"], env["error"]
@@ -381,6 +385,38 @@ def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
     assert "2125551234" in gate.outgoing_text({"data": {"id": "call me: 2125551234"}})
 
 
+def test_a_busy_project_is_said_while_its_words_are_unchecked(tmp_path, monkeypatch):
+    work = _take(tmp_path) / "_rushes" / "talking-head" / "work"
+    work.mkdir(parents=True)
+    (work / "words.json").write_text("[]")  # a run is hearing them now
+    busy = {"rushes_json": 1, "command": "run", "ok": False, "data": {}, "warnings": []}
+    busy["error"] = {
+        "kind": "locked",
+        "message": "another rushes run (pid 7) holds it",
+        "fix": "wait",
+        "stage": None,
+        "file": None,
+    }
+    monkeypatch.setattr(tools, "_run_child", lambda *a: busy)
+    assert _call(tmp_path, "rushes_run")["error"]["kind"] == "locked"
+    monkeypatch.setattr(tools, "_run_child", lambda *a: busy | {"error": busy["error"] | {"message": f"held {SECRET}"}})
+    assert _withheld(_call(tmp_path, "rushes_run"))
+    monkeypatch.setattr(tools, "_run_child", lambda *a: busy | {"data": {"text": "words"}})
+    assert _withheld(_call(tmp_path, "rushes_run"), "did not finish")
+
+
+def test_an_id_the_agent_named_may_come_back_and_a_number_may_not(tmp_path, monkeypatch):
+    take = _take(tmp_path, "Nothing private here.")
+    sent = {"decisions": [{"id": "cut:4155550123", "action": "reject"}]}
+    _answers(monkeypatch, {"said": "unknown decision id 'cut:4155550123'"}, ok=False)
+    assert "withheld" not in _call(tmp_path, "rushes_feedback", **sent, action="save")["data"]
+    assert _withheld(_call(tmp_path, "rushes_feedback_apply"), "phone")  # nobody named it here
+    (take / "feedback.json").write_text(json.dumps(sent))
+    assert "withheld" not in _call(tmp_path, "rushes_feedback_apply")["data"]
+    _answers(monkeypatch, {"said": "call 415-555-0123"}, ok=False)
+    assert _withheld(_call(tmp_path, "rushes_feedback", **sent, action="save"), "phone")
+
+
 def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
     """About one part in a hundred has a name of digits only; the undo of its change was withheld from the agent."""
     from rushes.detect import scan_text
@@ -410,9 +446,13 @@ def test_no_name_rushes_makes_reads_as_personal_data():
         "applied": [{"entry": digest, "id": cut}],
         "ops": [digest * 2],
         "history": [digest * 2],
+        "listed": [{"op": digest * 2, "say": "Left out a part"}],  # the history as rushes edits lists it
+        "undo": digest * 2,
+        "redo": digest * 2,
+        "conflicts": [{"id": cut, "message": f"{cut}: changed since you reviewed it"}],
     }
     assert not scan_text(gate.outgoing_text({"data": env}), True, True, [])
-    for field in ("source", "decisions", "entry", "ops", "history", "text"):
+    for field in ("source", "decisions", "entry", "ops", "history", "op", "undo", "text"):
         for said in ("212-555-1234", "call 2125551234", "2125551234"):
             for value in (said, [said], [{"text": said}]):
                 assert scan_text(gate.outgoing_text({"data": {field: value}}), True, True, []), (field, value)

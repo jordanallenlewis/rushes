@@ -77,14 +77,21 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
             bare(a[k], k)
     if tool in ("rushes_style_new", "rushes_style_change"):
         bare(a["name"], "name")
+    if tool == "rushes_style_get":
+        if "name" in a:
+            bare(a["name"], "name")
+        if not _SHARED.fullmatch(a["style"].partition("@")[0]):
+            raise _not_shared(a["style"])
     if tool == "rushes_styles" and "name" in a:
         if a["action"] in ("explain", "history"):
             bare(a["name"], "name")
         elif a["action"] == "look" and not _SHARED.fullmatch(a["name"]):
-            raise RushesError(
-                "usage", f"{a['name']!r} is not the name of a shared style", fix="use person/name, as search shows it"
-            )
+            raise _not_shared(a["name"])
     return a
+
+
+def _not_shared(name: str) -> RushesError:
+    return RushesError("usage", f"{name!r} is not the name of a shared style", fix="use person/name, as search shows it")
 
 
 @dataclass(frozen=True)
@@ -299,13 +306,14 @@ _ALL = [
     StudioTool(
         "rushes_look",
         "Look at the video. Without `at` one sheet of evenly spaced frames; with it those moments. of: video (default), draft, "
-        "storyboard (its pictures, or all of one part) or recording (a `file` of the project). version: an older video. The "
+        "storyboard (its pictures, or all of one part), recording (a `file` of the project), thumbnails, or vertical (a "
+        "vertical cut, by `part`). version: an older video. The "
         "pictures come with the answer when the person allowed it (rushes mcp --pictures); else it only says where they are.",
         "look",
         {
-            "of": _pick("What to look at.", "video", "draft", "storyboard", "recording"),
+            "of": _pick("What to look at.", "video", "draft", "storyboard", "recording", "thumbnails", "vertical"),
             "at": {"type": "array", "maxItems": 12, "items": {"type": "number", "minimum": 0}, "description": "Seconds."},
-            "part": _text("storyboard: the part's number or id.", pattern="^[^-]"),
+            "part": _text("storyboard: the part's number or id. thumbnails, vertical: its number.", pattern="^[^-]"),
             "file": _text("recording: its name.", pattern="^[^-]"),
             "version": {"type": "integer", "minimum": 1, "description": "A number from rushes_versions."},
             "frames": {"type": "integer", "minimum": 1, "maximum": 24, "description": "Frames on the sheet (default 12)."},
@@ -338,7 +346,7 @@ _ALL = [
     StudioTool(
         "rushes_styles",
         "The styles (profiles). list: those on this computer. explain: what each setting of one is, its value and where it comes "
-        "from (keys: only these). history: its earlier versions. search and look: styles other people share; the person adds one.",
+        "from (keys: only these). history: its earlier versions. search and look: styles other people share; rushes_style_get gets one.",
         "profile",
         {
             "action": _pick("What to do.", "list", "explain", "history", "search", "look"),
@@ -384,6 +392,20 @@ _ALL = [
         },
         _change_style,
         ("name",),
+        of_take=False,
+    ),
+    StudioTool(
+        "rushes_style_get",
+        "Get a style somebody shares (find it with rushes_styles search), as a style of the person's own that builds on it. The "
+        "file is checked against the signed list, and carries settings only. Refused unless the person allowed it (rushes mcp "
+        "--shared-styles).",
+        "profile",
+        {
+            "style": _text("person/name, or person/name@version.", 140, pattern="^[^-]"),
+            "name": _text("Its name here (default: the same name).", 64, pattern="^[^-]"),
+        },
+        lambda a: ["get", a["style"], *([a["name"]] if "name" in a else []), "--yes"],
+        ("style",),
         of_take=False,
     ),
     StudioTool(
@@ -502,10 +524,107 @@ COVERS: dict[str, str] = {
     "GET /api/contract": "rushes_contract",
     "GET /api/hub/styles": "rushes_styles",
     "GET /api/hub/styles/{handle}/{name}": "rushes_styles",
-    "POST /api/hub/styles/{handle}/{name}/get": "only the person installs, copies or tries a style of somebody else",
+    "POST /api/hub/styles/{handle}/{name}/get": "rushes_style_get",
     "GET /api/doctor": "rushes_doctor",
     "GET /api/workers": "rushes_devices",
 }
+
+
+_HUB = {
+    "GET /api/hub": "whether shared styles are switched on; rushes_styles says so when they are not",
+    "POST /api/hub": "only the person switches shared styles on or off",
+    "POST /api/hub/styles/{handle}/{name}/compare": "rushes_styles",
+    "POST /api/hub/styles/{handle}/{name}/fork": "only the person copies a style for good; rushes_style_get builds on it",
+    "POST /api/hub/styles/{handle}/{name}/try": "get it with rushes_style_get, then make a draft with it: the same picture in the project itself",
+    "GET /api/hub/updates": "only the person moves a style they got to somebody's newer version",
+    "GET /api/hub/styles/{handle}/{name}/poster.jpg": _PAGE,
+    "GET /api/hub/styles/{handle}/{name}/clip.mp4": _PAGE,
+    "GET /api/hub/styles/{handle}/{name}/comments": "what strangers wrote never goes to an agent",
+    "GET /api/hub/people/{handle}": "what strangers wrote never goes to an agent",
+}
+COVERS |= _HUB | dict.fromkeys(
+    (
+        *(f"POST /api/hub/styles/{{handle}}/{{name}}/{a}" for a in ("comments", "rating", "rating/remove", "report", "withdraw")),
+        "POST /api/hub/comments/{id}/remove", "GET /api/hub/account", "POST /api/hub/signin", "POST /api/hub/signin/answer",
+        "POST /api/hub/signout",
+    ),
+    _ACCOUNT,
+)  # fmt: skip
+
+_ONE_AT_A_TIME = "an agent waits for its run or stops it: a busy project says so"
+_ASKS_ITSELF = "a language model would read the words a second time; the agent is one"
+# Per action a tool does: every field of its request (docs/reference/serve-api.yaml) -> the argument, as ``tool:argument``,
+# or why an agent has none. ``profile`` is the argument of the same name everywhere.
+FIELDS: dict[str, dict[str, str]] = {
+    "POST /api/profile/draft": {"answers": "rushes_style_change:text", "set": "rushes_style_change:settings"},
+    "POST /api/profile/save": {
+        "answers": "rushes_style_change:text", "set": "rushes_style_change:settings",
+        "overwrite": "an agent changes a style of the person, with its history, and never replaces one",
+    },
+    "POST /api/takes": {"name": "rushes_project:take", "exist_ok": "a project that is there already is opened with show"},
+    "POST /api/profiles/{profile}/restore": {"n": "rushes_style_change:restore"},
+    "POST /api/profiles/{profile}/notes": {
+        "text": "rushes_style_change:text", "write": "rushes_style_change:save", "accept": "rushes_style_change:settings",
+        "rows": "rushes_style_change:settings",
+    },
+    "POST /api/hub/styles/{handle}/{name}/compare": {"with": "rushes_styles look names the settings; explain shows the own values"},
+    "POST /api/hub/styles/{handle}/{name}/get": {
+        "version": "rushes_style_get:style", "name": "rushes_style_get:name",
+        "yes": "the person said yes for the session: rushes mcp --shared-styles",
+    },
+    "POST /api/takes/{take}/name": {"name": "rushes_project:name"},
+    "POST /api/takes/{take}/delete": {
+        "profiles": "rushes_project:profile", "dry_run": "it goes to the trash and comes back from there",
+        "permanent": "only the person deletes for good", "hide": "rushes_project:action",
+    },
+    "POST /api/takes/{take}/hide": {"hidden": "rushes_project:action"},
+    "POST /api/takes/{take}/restore": {"id": "rushes_project:id"},
+    "POST /api/takes/{take}/run": {
+        **{k: f"rushes_run:{k}" for k in ("tier", "height", "from", "to", "only", "set", "force")},
+        "signoff": "rushes_run:hands_on", "storyboard": "rushes_run:hands_on",
+        "copilot": "a second model would look at the video; the agent looks itself with rushes_look",
+        "retry_model": "rushes_run_stage with force makes a step again",
+        "no_signoff": "nothing an agent does goes round a sign-off",
+    },
+    "POST /api/takes/{take}/rerun": {
+        "stage": "rushes_run:from", "set": "rushes_run:set", "signoff": "rushes_run:hands_on", "storyboard": "rushes_run:hands_on",
+        "no_signoff": "nothing an agent does goes round a sign-off",
+    },
+    "POST /api/takes/{take}/feedback": {
+        "schema": "the tool writes it itself", "decisions": "rushes_feedback:decisions", "notes": "rushes_feedback:notes",
+    },
+    "POST /api/takes/{take}/feedback/apply": {
+        "force": "rushes_feedback_apply:force", "dry_run": "rushes_feedback_apply:dry_run", "feedback": "rushes_feedback:decisions",
+        "during": _ONE_AT_A_TIME, "copilot": "the suggestions of the second model are for the person",
+        "action": "rushes_edits:action",
+    },
+    "POST /api/takes/{take}/feedback/parse": {
+        "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "propose": _ASKS_ITSELF,
+    },
+    "POST /api/takes/{take}/storyboard/edits": {
+        "seen": "the changes of a call are checked against the storyboard as it is", "operations": "rushes_storyboard_edit:changes",
+    },
+    "POST /api/takes/{take}/storyboard/make": {"stop": "rushes_job:do"},
+    "POST /api/takes/{take}/storyboard/approve": {"seen": "rushes_storyboard_approve:seen", "withdraw": "rushes_storyboard_approve:action"},
+    "POST /api/takes/{take}/thread": {
+        "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "undo": "rushes_edits:what",
+        "words": "rushes_feedback:decisions", "mode": "the agent answers questions about the edit itself, from the review pack",
+        "propose": _ASKS_ITSELF, "signoff": "rushes_run:hands_on", "no_signoff": "nothing an agent does goes round a sign-off",
+        "run": "the agent starts the run that makes the change", "during": _ONE_AT_A_TIME,
+    },
+    "POST /api/takes/{take}/edits": {
+        "action": "rushes_edits:action", "op": "rushes_edits:what", "name": "rushes_edits:what", "agreed": "rushes_edits:together",
+        "dry": "rushes_edits:dry_run",
+    },
+    "POST /api/takes/{take}/signoff/{group}": {"note": "rushes_signoff:note", "sample": "what was looked at goes into the note"},
+}  # fmt: skip
+# What the page can change on a storyboard (``storyboard.edits``: a section, or a field of a part) -> the changes of
+# rushes_storyboard_edit that do it.
+BOARD: dict[str, tuple[str, ...]] = {
+    "keep": ("leave_out", "bring_back"), "start": ("start_at", "whole"), "end": ("end_at", "whole"), "camera": ("camera",),
+    "seen": ("picture", "no_picture", "proposed_picture"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
+    "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest"), "sound": ("music", "place"),
+}  # fmt: skip
 
 
 def coverage(method: str, path: str) -> str | None:
@@ -521,7 +640,6 @@ def coverage(method: str, path: str) -> str | None:
 # What a person has to do themselves, and what only serves the page, by the beginning of the path.
 _REASONS = (
     ("/api/ai", _SIGN_IN),
-    ("/api/hub", _ACCOUNT),
     ("/api/sharing", _PAIR),
     ("/api/workers", _PAIR),
     ("/api/going", _HOUSE),

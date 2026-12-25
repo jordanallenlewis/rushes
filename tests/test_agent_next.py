@@ -1,0 +1,302 @@
+"""Every answer of `rushes mcp` says what to do now, in calls the agent can make (rushes.agent.next_step, tool_words)."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+from rushes.agent import gate, next_step, tool_words, tools
+from rushes.contract import RushesError, envelope
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "rushes"
+SCHEMAS = {t["name"]: t["inputSchema"] for t in tools.tool_table()}
+
+
+@pytest.fixture
+def ways(tmp_path):
+    """``ways(jobs, unread)``: the steps of a connection on a folder with one project, ``harbour``."""
+    (tmp_path / "harbour").mkdir()
+    (tmp_path / "harbour" / "a.mp4").write_bytes(b"x")
+
+    def make(jobs=(), unread=None):  # noqa: ANN001
+        return next_step.Guide(tmp_path, next_step.Memory(), lambda task: unread, lambda: list(jobs))
+
+    return make
+
+
+def _can_be_called(steps: list[dict]) -> None:
+    assert steps
+    for s in steps:
+        if "ask_person" in s:
+            assert s["ask_person"].strip()
+            continue
+        schema, fill = SCHEMAS[s["tool"]], s.get("fill", [])
+        assert s["why"].strip() and set(fill) <= set(schema["properties"]) and not set(fill) & set(s["args"])
+        need = [k for k in schema.get("required", []) if k not in fill]
+        jsonschema.validate(s["args"], {**schema, "required": need})
+
+
+def _no_command(text: str) -> None:
+    """No terminal command that is not marked as the person's, and no option of one."""
+    for m in re.finditer(r"`?rushes (?:[a-z][a-z-]*)[^`]*`?", text):
+        after = text[m.end() :]
+        names = {c for c, _ in tool_words.TOOL_OF}
+        if m.group().strip("`").split()[1] in names | set(tools._commands()):
+            assert after.startswith(f" ({tool_words.ONLY_THE_PERSON}") or "ask the person" in text.lower(), text
+
+
+# ------------------------------------------------------------------------------------------------- the words of a fix
+def _fixes() -> dict[str, str]:
+    """Every ``fix`` and message in the code -> where it is; what is put in at run time is a placeholder."""
+
+    def text(n: ast.AST) -> str:
+        if isinstance(n, ast.Constant):
+            return n.value if isinstance(n.value, str) else ""
+        if isinstance(n, ast.JoinedStr):
+            return "".join(v.value if isinstance(v, ast.Constant) else "<x>" for v in n.values)
+        if isinstance(n, ast.BinOp):
+            return text(n.left) + text(n.right)
+        return " ".join((text(n.body), text(n.orelse))) if isinstance(n, ast.IfExp) else ""
+
+    out = {}
+    for f in SRC.rglob("*.py"):
+        if "vendor" in f.parts:
+            continue
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call):
+                rows = [k.value for k in n.keywords if k.arg in ("fix", "message")]
+                if isinstance(n.func, ast.Name) and n.func.id.endswith("Error"):
+                    rows += n.args[1:]
+                out |= {t: f"{f.name}:{n.lineno}" for r in rows if (t := text(r))}
+    return out
+
+
+def test_every_fix_of_the_code_is_said_in_tools():
+    found = _fixes()
+    assert len(found) > 500
+    for said, where in found.items():
+        new = tool_words.plain(said, {"take": "harbour"})
+        _no_command(new)
+        assert "eload the page" not in new and "--no-signoff" not in new, where
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("rushes version list <take> (kept: 1, 2)", 'rushes_versions {"take": "harbour", "action": "list"} (kept: 1, 2)'),
+        ("rushes run /x/harbour --profile vlog --to look, then sign", 'rushes_run {"take": "harbour", "profile": "vlog", "to": "look"}, then sign'),
+        ("rushes run <take> --only qa", 'rushes_run_stage {"take": "harbour", "stage": "qa"}'),
+        ("--seen, from `rushes storyboard view`", '`seen`, from rushes_storyboard {"take": "harbour"}'),
+        ("rushes version compare <take> 2 3", 'rushes_versions {"take": "harbour", "action": "compare", "versions": [2, 3]}'),
+        ("rushes models fetch yunet", "`rushes models fetch yunet` (only the person can run this: ask them)"),
+        ('pip install "rushes[ocr]"', '`pip install "rushes[ocr]"` (only the person can run this: ask them)'),
+        ("ask the person to start `rushes mcp --sign-off all`", "ask the person to start `rushes mcp --sign-off all`"),
+        ("review, then `rushes signoff cut /x`, or pass --no-signoff", 'review, then rushes_signoff {"take": "harbour", "action": "cut"}'),
+        ("Reload the page.", "Read it again: it changed, or the id is not one of these."),
+        ("nothing to change in rushes itself", "nothing to change in rushes itself"),
+    ],
+)  # fmt: skip
+def test_a_command_is_said_as_a_tool(said, want):
+    assert tool_words.plain(said, {"take": "harbour"}) == want
+
+
+def test_every_tool_named_for_a_command_is_there():
+    from rushes.cli import build_parser
+
+    subs = next(a for a in build_parser()._actions if hasattr(a, "_name_parser_map")).choices
+    for (command, action), (tool, fixed) in tool_words.TOOL_OF.items():
+        if not tool:
+            continue
+        assert set(fixed) <= set(SCHEMAS[tool]["properties"]), (command, action)
+        acts = next((a.choices for a in subs[command]._actions if not a.option_strings and a.choices), None) or ()
+        assert action is None or action in acts, (command, action)
+    used = {t for t, _ in tool_words.TOOL_OF.values() if t}
+    assert set(tools.TOOLS) - used <= {"rushes_run_stage", "rushes_export"}  # reached by --only
+
+
+def test_only_what_rushes_says_is_reworded():
+    env = envelope("run", False, {"text": "say rushes run <take>", "next": "rushes run <take>", "error": "rushes run <take>"},
+                   RushesError("usage", "no", fix="rushes run <take>"), ["rushes doctor"])  # fmt: skip
+    got = tool_words.outgoing(env, {"take": "harbour"})
+    assert got["data"]["text"] == "say rushes run <take>"  # what somebody said in a recording stays as it is
+    assert got["error"]["fix"] == got["data"]["next"] == 'rushes_run {"take": "harbour"}' and got["warnings"] == ["rushes_doctor"]
+
+
+# ------------------------------------------------------------------------------------------------------ the next step
+KINDS = ("usage", "bad_input", "profile_invalid", "missing_tool", "stage_failed", "gate_failed", "engine_unavailable", "locked",
+         "internal", "interrupted", "licence_blocked")  # fmt: skip
+ARGS = {
+    "rushes_project": [{"take": "harbour", "action": a} for a in ("show", "new", "example", "add", "rename", "delete", "trash", "restore", "hide", "unhide")],
+    "rushes_storyboard_edit": [{"take": "harbour", "changes": [{"do": "title", "text": "x"}]}],
+    "rushes_signoff": [{"take": "harbour", "action": a} for a in ("cut", "look", "package", "status")],
+    "rushes_edits": [{"take": "harbour", "action": a} for a in ("list", "undo", "back")],
+    "rushes_versions": [{"take": "harbour", "action": "list"}, {"take": "harbour", "action": "compare", "versions": [1, 2]}],
+    "rushes_say": [{"take": "harbour", "text": "x"}, {"take": "harbour", "action": "show"}],
+    "rushes_look": [{"take": "harbour"}, {"take": "harbour", "version": 2}, {"take": "harbour", "of": "storyboard", "part": "1"},
+                    {"take": "harbour", "file": "a"}, {"take": "harbour", "at": [1.0]}, {"take": "harbour", "of": "thumbnails"}],
+    "rushes_run": [{"take": "harbour"}, {"take": "harbour", "tier": "draft"}, {"take": "harbour", "set": ["cut.max_pause=1"]}],
+    "rushes_run_stage": [{"take": "harbour", "stage": "cut"}],
+    "rushes_styles": [{"action": "list"}, {"action": "explain", "name": "vlog"}, {"action": "look", "name": "a/b"}, {"action": "search"}],
+    "rushes_style_new": [{"name": "mine"}],
+    "rushes_style_change": [{"name": "mine", "text": "calm"}, {"name": "mine", "restore": 1}],
+    "rushes_style_get": [{"style": "a/b"}],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", sorted(tools.TOOLS))
+def test_every_answer_has_a_next_step_that_can_be_called(ways, tool):
+    """Whatever a tool answers, also something nobody expected."""
+    takes = "take" in SCHEMAS[tool]["properties"]
+    calls = ARGS.get(tool, [{"take": "harbour"} if takes else {}])
+    for args in [*calls, *([{**calls[0], "take": "harbor"}] if takes else [])]:
+        for unread in (None, "rushes"):
+            answers = [envelope(tool, True, {})] + [
+                envelope(tool, False, {}, RushesError(k, "no", stage=s)) for k in KINDS for s in (None, "cut")
+            ]
+            answers.append(gate.withheld(envelope(tool, True, {}), "a phone number"))
+            for env in answers:
+                _can_be_called(ways(unread=unread).after(tool, args, env))
+    for wrong in ({}, {"take": 5}, {"tak": "harbour", "action": "sho"}, {"nonsense": True}):
+        if not next_step.Guide._valid(tool, wrong):
+            _can_be_called(ways().after(tool, wrong, envelope(tool, False, {}, RushesError("usage", "no"))))
+
+
+def test_unknown_tools_and_mistyped_arguments_are_put_right(ways):
+    no = envelope("x", False, {}, RushesError("usage", "no"))
+    assert ways().after("rushes_storybord", {}, no)[0]["tool"] == "rushes_storyboard"
+    assert ways().after("storyboard", {}, no)[0]["tool"] == "rushes_storyboard"
+    _can_be_called(ways().after("delete_everything", {}, no))
+    (fixed,) = ways().after("rushes_status", {"tak": "harbour"}, no)
+    assert fixed["args"] == {"take": "harbour"} and "fill" not in fixed
+    first = ways().after("rushes_status", {"take": "harbor"}, no)[0]
+    assert first["args"] == {"take": "harbour"} and "Did you mean" in first["why"]
+
+
+def test_a_withheld_answer_says_only_what_the_agent_knows(ways, tmp_path):
+    (tmp_path / "harbour" / "private name.mp4").write_bytes(b"x")
+    for tool in sorted(set(tools.TOOLS) - gate.NO_TAKE - gate.NAMES):
+        env = gate.withheld(envelope(tool, True, {"text": "secret"}), "local discovery found personal data")
+        args = ARGS.get(tool, [{"take": "harbour"}])[0]
+        got = json.dumps(ways().after(tool, args, env))
+        assert "ask_person" in got and "private name" not in got and "secret" not in got
+    for why, first in ((gate.UNREAD, "make"), (gate.HALF_READ + gate.OF_BOARD, "make"), (gate.HALF_READ, "run")):
+        env = gate.withheld(envelope("project show", True, {}), why)
+        assert env["error"]["fix"] == gate.READ_FIRST[why]
+        assert ways().after("rushes_project", {"take": "harbour", "action": "show"}, env)[0]["tool"].endswith(first), why
+
+
+def test_a_failure_that_stays_goes_to_the_person(ways):
+    it, env = ways(), envelope("run", False, {}, RushesError("internal", "broken", fix="look"))
+    seen = [it.after("rushes_run", {"take": "harbour"}, env)[0] for _ in range(4)]
+    assert "tool" in seen[0] and "ask_person" in seen[2] and "ask_person" in seen[3]
+    it.after("rushes_status", {"take": "harbour"}, envelope("status", True, {}))  # to look in between changes nothing
+    assert "ask_person" in it.after("rushes_run", {"take": "harbour"}, env)[0]
+    it.after("rushes_run", {"take": "harbour"}, envelope("run", True, {}))  # it worked: counted anew
+    assert "tool" in it.after("rushes_run", {"take": "harbour"}, env)[0]
+
+
+def _state(**more) -> dict:
+    rows = [{"group": g, "state": "unsigned", "can_sign": g == "cut"} for g in ("cut", "look", "package")]
+    base = {"step": "sign", "next": "x", "agent_may_sign": True, "signoff": rows, "draft": {"at": "1", "current": True}}
+    return base | {"take": "harbour", "profile": "talking-head", "stopped": None} | more
+
+
+def test_no_step_leads_back_to_itself(ways, monkeypatch):
+    """Following the first step from any state of a project never asks for the same call again."""
+    from rushes import project_desk
+
+    stop = lambda stage: {"stage": stage, "state": "failed", "interrupted": False}  # noqa: E731
+    states = [_state(step="fix", stopped=stop("cut")), _state(step="fix", stopped=stop("qa")), _state(step="add"), _state(step="done"),
+              _state(step="make"), _state(step="approve"), _state(step="draft"), _state(step="run"), _state()]  # fmt: skip
+    for state in states:
+        monkeypatch.setattr(project_desk, "show", lambda *a, state=state: state)
+        first = ways().after("rushes_project", {"take": "harbour", "action": "show"}, envelope("x", True, {}))[0]
+        assert (first.get("tool"), first.get("args", {}).get("action")) != ("rushes_project", "show"), state["step"]
+    failed = envelope("qa", True, {"pass": False, "current": True, "failed": ["pauses"]})
+    first = ways().after("rushes_qa_result", {"take": "harbour"}, failed)[0]
+    assert first["tool"] == "rushes_run" and first["fill"] == ["set"]  # never the same run once more
+
+
+def test_the_open_questions_are_offered_once(ways):
+    question = {"id": "look", "ask": "Should the camera move?", "options": [{"id": "as-is", "recommended": True}]}
+    board = envelope("view", True, {"approval": {"state": "none", "seen": "0123abcd"}, "questions": [question]})
+    it, args = ways(), {"take": "harbour"}
+    first = it.after("rushes_storyboard", args, board)[0]
+    assert first["args"]["changes"] == [{"do": "answer", "question": "look", "option": "as-is"}]
+    assert it.after("rushes_storyboard", args, board)[0]["tool"] == "rushes_storyboard_approve"
+    it.after("rushes_storyboard_make", args, envelope("make", True, {}))
+    assert it.after("rushes_storyboard", args, board)[0]["tool"] == "rushes_storyboard_edit"
+
+
+def test_a_project_with_a_style_of_its_own_keeps_it(ways):
+    takes = [
+        {"take": "harbour", "projects": [{"profile": "vlog"}]},
+        {"take": "b", "projects": [{"profile": "vlog"}, {"profile": "talking-head"}]},
+    ]
+    a, b, *_ = ways().after("rushes_projects", {}, envelope("overview", True, {"takes": takes}))
+    assert a["args"]["profile"] == "vlog" and "profile" not in b["args"]
+
+
+def test_a_call_that_needed_a_guide_comes_back_after_it(ways):
+    it = ways(unread="rushes")
+    read, then = it.reading("rushes_run", {"take": "harbour"})
+    assert read["tool"] == "rushes_guide" and then["args"] == {"take": "harbour"}
+    page = {"task": "edit", "next": "talking-head"}
+    assert it.after("rushes_guide", {"task": "edit"}, envelope("g", True, page))[0]["args"] == {
+        "task": "edit",
+        "skill": "talking-head",
+    }
+    it.unread = lambda task: None
+    (back,) = it.after("rushes_guide", {"task": "edit"}, envelope("g", True, page | {"next": None}))
+    assert (back["tool"], back["args"]) == ("rushes_run", {"take": "harbour"})
+
+
+def test_a_project_that_is_busy_names_its_run(ways):
+    job = {"job": "job-3", "take": "harbour", "state": "running"}
+    env = envelope("signoff", False, {}, RushesError("locked", "another run"))
+    args = {"take": "harbour", "action": "cut"}
+    assert ways([job]).after("rushes_signoff", args, env)[0]["args"]["job"] == "job-3"
+    other = ways().after("rushes_signoff", args, env)[0]  # a run of the studio
+    assert other["tool"] == "rushes_project" and "wait" in other["why"].lower()
+    assert ways([job | {"state": "paused"}]).after("rushes_status", args | {}, envelope("x", True, {}))[0]["args"]
+
+
+def test_a_setting_that_is_not_the_agents_is_left_out(ways, tmp_path):
+    args = {"take": "harbour", "set": ["cut.max_pause=0.5", "llm.provider=x"]}
+    with pytest.raises(RushesError) as e:
+        tools.checked_args("rushes_run", args, tmp_path)
+    (again,) = ways().after("rushes_run", args, envelope("run", False, {}, e.value))
+    assert again["args"]["set"] == ["cut.max_pause=0.5"]
+    with pytest.raises(RushesError) as e:
+        tools.checked_args("rushes_run", {"take": "harbour", "set": ["cut.max_pose=0.5"]}, tmp_path)
+    assert "cut.max_pause" in e.value.fix
+
+
+def test_a_persons_project_is_theirs_to_sign(ways, monkeypatch):
+    from rushes import project_desk
+
+    rows = [{"group": g, "state": "unsigned", "can_sign": g == "cut"} for g in ("cut", "look", "package")]
+    base = {
+        "step": "sign",
+        "next": "x",
+        "agent_may_sign": False,
+        "signoff": rows,
+        "draft": {"at": "1", "current": True},
+        "take": "harbour",
+    }
+    monkeypatch.setattr(project_desk, "show", lambda *a: base)
+    (only,) = ways().after("rushes_status", {"take": "harbour"}, envelope("x", True, {}))
+    assert "studio" in only["ask_person"]
+    monkeypatch.setattr(project_desk, "show", lambda *a: {**base, "agent_may_sign": True})
+    it = ways()
+    first = it.after("rushes_status", {"take": "harbour"}, envelope("x", True, {}))[0]
+    assert first["tool"] == "rushes_look"  # never a sign-off before the look
+    seen = it.after("rushes_look", {"take": "harbour", "of": "draft"}, envelope("look", True, {"of": "draft"}))[0]
+    assert (seen["tool"], seen["args"]["action"]) == ("rushes_signoff", "cut")
+    kept = envelope("look", True, {"of": "draft"}, warnings=["the pictures stay on this computer: no leave"])
+    assert ways().after("rushes_look", {"take": "harbour", "of": "draft"}, kept)[0]["tool"] == "rushes_review_pack"

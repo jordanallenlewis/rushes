@@ -44,11 +44,19 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
 | `rushes_look`, `rushes_style_match` | `rushes look <take> ... --json`, `rushes style-match <take> ... --json` |
 | `rushes_styles`, `rushes_style_new`, `rushes_style_change` | `rushes profile list\|explain\|history\|search\|look\|new\|notes --write\|restore ... --json` |
+| `rushes_style_get` | `rushes profile get <person/name> [name] --yes --json`, refused without `rushes mcp --shared-styles` |
 | `rushes_devices` | `rushes worker list --json` (without the addresses) |
 
 `rushes mcp --list --json` prints the table with each tool's input schema, without starting a server.
 See [connect a client](../how-to/mcp.md). A test compares the tools with the actions of the studio: a new action needs a
-tool, or a written reason why an agent has none (`COVERS` in `rushes/agent/studio_tools.py`).
+tool, or a written reason why an agent has none (`COVERS` in `rushes/agent/studio_tools.py`). So does a new field in the
+request of an action (`FIELDS`), and a new kind of change on the storyboard page (`BOARD`).
+
+Two things are added to the envelope of the command. `next` says what to do now, as calls
+([what an answer holds](../how-to/mcp.md#what-an-answer-holds)); it is worked out from the call, its answer and what `rushes project
+show` says (`rushes.agent.next_step`), and allows nothing. And what Rushes itself says in it (the error, the warnings) names
+tools where the command line names commands (`rushes.agent.tool_words`), because an agent program with only this server has
+no terminal. A test reads every fix in the code for that.
 
 A run can go on in the background. It is the same command in the same kind of child process, followed through its
 [event stream](../reference/events.md). Progress holds names of steps, states and numbers, never a message of a step.
@@ -79,6 +87,9 @@ after the command ended and before the agent gets it (`rushes.agent.gate`), with
 | there is a transcript, of the run or of its storyboard | any result, when each whole transcript and the result's own text are clean and the project is not restricted (redaction boxes, a scan drop) |
 | no transcript yet | `run`, `run_stage`, `status`, `project`, `signoff` and error messages, when their text and a transcript file you put in the take are clean and the project is not restricted; nothing else |
 | the check fails, or transcribe stopped half way | nothing |
+
+That another run holds the project (`locked`) is said in every state. While a run still hears the words, or after it was
+stopped there, the refusal says so and how to go on.
 
 A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
 the text found. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
@@ -137,7 +148,7 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
 - **Media stays in the take.** During an agent session the ingest stage refuses a media file in the take folder whose
   resolved path is outside it (a symlink out), with `usage` and a fix.
 - **Processes are bounded.** Each tool child runs in its own process group with a timeout
-  (`RUSHES_AGENT_TOOL_TIMEOUT` seconds, default 7200). On timeout, on a cancelled call or when the server exits or
+  (`RUSHES_AGENT_TOOL_TIMEOUT` seconds, default 7200). The next call waits until a cancelled one is over. On timeout, on a cancelled call or when the server exits or
   gets SIGTERM, the group gets SIGTERM, then SIGKILL once the leader has exited or after a 4 s grace, whichever comes
   first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
   so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent

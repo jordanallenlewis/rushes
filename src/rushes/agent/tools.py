@@ -27,6 +27,7 @@ result) and so must be treated as untrusted:
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import os
@@ -339,14 +340,20 @@ def _finite(v: object) -> bool:
     return True
 
 
+def _other_key(key: str) -> str:
+    near = difflib.get_close_matches(key, sorted(AGENT_SET_KEYS), n=3, cutoff=0.6)
+    own = sorted(k for k in AGENT_SET_KEYS if k.partition(".")[0] == key.partition(".")[0])[:12]
+    said = f"did you mean {' or '.join(near)}? " if near else f"of this section you may set {', '.join(own)}. " if own else ""
+    return f"{said}Agents may set only creative and quality keys; every other one belongs in a style the person writes"
+
+
 def _check_set(items: list[str]) -> None:
     for item in items:
         key = item.split("=", 1)[0].strip()
         if key not in AGENT_SET_KEYS:
             raise _refuse(
                 f"set {key!r} is not allowed for agent tools",
-                fix="agents may set only creative and quality keys (rushes.setkeys.SAFE_SET_KEYS); "
-                "other keys belong in a profile the user writes",
+                fix=_other_key(key),
             )
         try:  # parsed the way the profile loader parses it
             value = tomllib.loads(f"v = {item.split('=', 1)[1]}")["v"]
@@ -369,22 +376,32 @@ def confine(args: dict, root: Path) -> dict:
     return a
 
 
+def takes(tool: str, schema: dict) -> str:
+    """What a call of the tool may have, in a sentence."""
+    need = schema.get("required", [])
+    rest = [k for k in schema["properties"] if k not in need]
+    parts = [f"{tool} needs {' and '.join(need)}" if need else f"{tool} needs nothing"]
+    return "; ".join([*parts, *([f"it can also have {', '.join(rest)}"] if rest else [])])
+
+
 def checked_args(tool: str, args: dict | None, root: Path | None = None) -> dict:
     """The call's arguments, checked against the tool's schema and confined to ``root`` (default: the current folder),
     paths resolved; ``usage`` on a bad call."""
     spec = TOOLS.get(tool)
     if spec is None:
+        names = sorted({*TOOLS, *studio_tools.SERVER_TOOLS, GUIDE_TOOL["name"]})
+        near = difflib.get_close_matches(tool if tool.startswith("rushes_") else f"rushes_{tool}", names, n=3, cutoff=0.5)
         raise RushesError(
-            "usage", f"unknown tool {tool!r}; tools: {', '.join(sorted(TOOLS))}", fix="list them with `rushes mcp --list`"
+            "usage",
+            f"there is no tool {tool!r}",
+            fix=f"did you mean {' or '.join(near)}?" if near else f"use one of {', '.join(names)}",
         )
     a = dict(args or {})
     try:
         jsonschema.validate(a, spec.schema)
     except jsonschema.ValidationError as e:
         where = "/".join(str(p) for p in e.absolute_path) or "arguments"
-        raise RushesError(
-            "usage", f"{tool}: {where}: {e.message}", fix=f"see the input schema of {tool} (`rushes mcp --list --json`)"
-        ) from None
+        raise RushesError("usage", f"{tool}: {where}: {e.message[:400]}", fix=takes(tool, spec.schema)) from None
     root = (root or Path.cwd()).resolve()
     if tool in studio_tools.STUDIO:
         if not _finite(a):

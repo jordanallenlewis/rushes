@@ -10,6 +10,7 @@ anything is returned. The rule, by what the result can hold:
    both: ``disclosure.refusal``, the check every hosted model
    call passes, over each whole transcript, the text of the result itself and the project's restrictions. One finding
    withholds every result of that take, also a state table.
+   ``locked`` without data (another run holds the project) passes when its own text is clean: nothing was read.
 3. **No transcript yet**: the pipeline must be able to start, so ``STATE_TOOLS`` (stage names,
    states, messages) and the error of any tool pass when their own text is clean, the project is not restricted, and
    the transcript file the take brings along (``transcript.json`` ...), if any, is clean too. Withheld: a successful
@@ -31,6 +32,7 @@ Not covered: files the agent program opens by itself (docs/explanation/agent-ses
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import threading
@@ -43,7 +45,7 @@ from .child import AGENT_ENV
 
 NO_TAKE = frozenset(
     {"rushes_contract", "rushes_stages", "rushes_doctor", "rushes_profile_show", "rushes_profile_validate"}
-    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_devices"}
+    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_style_get", "rushes_devices"}
 )
 NAMES = frozenset({"rushes_projects"})  # of no single take: only names, numbers and states, and those are read
 STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff"})
@@ -56,6 +58,16 @@ FIX = (
     "go on without this result and tell the user; they can run the same `rushes` command in a terminal to read it, "
     "or take the finding out of the footage"
 )
+# Two reasons that go away by reading the recording to its end. ``OF_BOARD``: it was the storyboard's reading that stopped.
+HALF_READ = "transcribe did not finish, so the words it left are unchecked"
+UNREAD = "there is no work/sentences.json yet, so the take text in this result is unchecked"
+OF_BOARD = " (of the storyboard)"
+READ_FIRST = {
+    HALF_READ: "the recording is not read to its end: a run still reads it, or was stopped. Wait for it or run the video again, then ask again",
+    HALF_READ
+    + OF_BOARD: "the recording is not read to its end: that is still going on, or was stopped. Wait for it or make the storyboard again, then ask again",
+    UNREAD: "the recording has not been read yet: make the storyboard, or run the video, then ask again",
+}
 # Cache keys and digests: 16 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
 _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})")
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
@@ -66,7 +78,7 @@ _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 _DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
 # The fields that hold such ids, or the digests that name an entry of the history. Free text is never in one of them.
 _ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
-_ENTRY_FIELDS = frozenset({"entry", "ops", "history"})
+_ENTRY_FIELDS = frozenset({"entry", "ops", "history", "op", "undo", "redo"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
 _PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
 _ENV_LOCK = threading.Lock()
@@ -121,11 +133,23 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
         yield value
 
 
+def _named_ids(value: Any, field: str = "") -> Iterator[str]:
+    """The decision ids in the fields that hold them."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from _named_ids(v, k)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _named_ids(v, field if isinstance(v, str) else "")
+    elif isinstance(value, str) and field in _ID_FIELDS and _DECISION_ID.fullmatch(value):
+        yield value
+
+
 def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
     """Every string of the envelope (numbers are sizes, times and scores), without digests and without ``paths`` (the folders the agent itself named). The
     separator keeps a pattern from matching across two unrelated strings."""
     text = "\n|\n".join(_strings(env))
-    for p in paths:
+    for p in (*paths, *_named_ids(env)):  # a sentence may name a decision that stands beside it under its id
         text = text.replace(p, "")
     return text
 
@@ -211,6 +235,17 @@ def _board(ctx: Any) -> Any:
     return Ctx(take=ctx.take, outdir=ctx.outdir / "work" / "storyboard", profile=ctx.profile, apply_take_profile=False)
 
 
+def _sent_ids(args: dict) -> list[str]:
+    """The ids of decisions named in this call or saved in the take's feedback.json: an answer that repeats one ("there is
+    no cut:0123456789") tells nothing new, and one with only digits would read as a phone number."""
+    try:
+        saved = json.loads((Path(args["take"]) / "feedback.json").read_text(encoding="utf-8")).get("decisions")
+    except (OSError, ValueError, AttributeError):
+        saved = None
+    rows = [args, *(d for d in [*(args.get("decisions") or []), *(saved or [])] if isinstance(d, dict))]
+    return [r["id"] for r in rows if isinstance(r.get("id"), str) and _DECISION_ID.fullmatch(r["id"])]
+
+
 def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
     from .. import disclosure, profiles  # noqa: PLC0415
     from ..pipeline import load_state  # noqa: PLC0415
@@ -222,7 +257,11 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
         if (env.get("error") or {}).get("kind") == "profile_invalid":
             return None  # the command stopped at the same profile, before it opened the take
         raise
-    text = outgoing_text(env, (str(ctx.outdir), str(ctx.take)))
+    text = outgoing_text(env, (str(ctx.outdir), str(ctx.take), *_sent_ids(args)))
+    if (env.get("error") or {}).get("kind") == "locked" and not env.get("data"):
+        rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001
+        if not rules and state != "failed":
+            return None  # the command stopped at the door of a busy project, before it read anything
     transcripts = []
     for c in (ctx, _board(ctx)):
         work = c.outdir / "work"  # not ctx.work, which creates the folder
@@ -232,14 +271,14 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
             # "running" before it starts, so a run folder with no transcribe record was not written by a retry.
             status = load_state(c)["stages"].get("transcribe", {}).get("status")
             if not transcript or status not in (None, "done"):
-                return "transcribe did not finish, so the words it left are unchecked"
+                return HALF_READ if c is ctx else HALF_READ + OF_BOARD
         if transcript:
             transcripts.append(c)
     if transcripts:
         return next((why for c in transcripts if (why := disclosure.refusal(TARGET, c, text=text))), None)
 
     if env.get("ok") and tool not in STATE_TOOLS:
-        return "there is no work/sentences.json yet, so the take text in this result is unchecked"
+        return UNREAD
     if why := _sidecar_refusal(ctx):
         return why
     rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001
@@ -272,5 +311,5 @@ def _sidecar_refusal(ctx: Any) -> str | None:
 
 def withheld(env: dict, why: str) -> dict:
     """The envelope the agent gets instead: whether the command worked, why its result stays here, what to do."""
-    err = RushesError("gate_failed", f"result withheld from the agent: {why}", fix=FIX)
+    err = RushesError("gate_failed", f"result withheld from the agent: {why}", fix=READ_FIRST.get(why, FIX))
     return envelope(str(env.get("command")), False, {"withheld": True, "command_ok": bool(env.get("ok"))}, err)
