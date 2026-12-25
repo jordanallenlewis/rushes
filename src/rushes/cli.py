@@ -2044,10 +2044,13 @@ def cmd_publish(args: argparse.Namespace) -> int:
             fix=f"rushes run {args.take} --profile {prof.name}",
         )
     meta = jload(meta_p)
-    if args.short:
+    if args.short is not None:
         sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
         if not sh:
             raise RushesError("usage", "no shorts in this run", fix="drop --short or enable [shorts]")
+        if not 1 <= args.short <= len(sh):
+            many = f"a number from 1 to {len(sh)}" if len(sh) > 1 else "--short 1, the only one"
+            raise RushesError("usage", f"there is no short {args.short} in this run", fix=f"use {many}")
         s = sh[args.short - 1]
         meta = dict(
             meta,
@@ -2058,7 +2061,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
     privacy = args.privacy or prof.get("publish.privacy", "private")
-    screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
+    screen = None if args.short is not None else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if args.dry_run or prof.get("publish.target") == "none":

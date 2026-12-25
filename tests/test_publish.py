@@ -99,3 +99,26 @@ def test_thumbnail_for_upload_shrinks_only_an_oversize_file(tmp_path):
     out = thumbnail_for_upload(big, tmp_path)
     assert out != big and out.stat().st_size <= THUMB_MAX_BYTES
     assert Image.open(out).size == (1280, 720)
+
+
+@pytest.mark.parametrize(("number", "why"), [("5", "no short 5"), ("0", "no short 0"), ("-1", "no short -1"), ("2", None)])
+def test_a_short_that_is_not_there_is_refused(number, why, tmp_path, monkeypatch, capsys):
+    """Never a traceback, and never another video than the one asked for: 0 is not the whole video, -1 not the last short."""
+    import json
+
+    from rushes import artifacts
+    from rushes.cli import main
+    from rushes.publish import gate
+
+    shorts = [{"file": f"short_{n}.mp4", "title": f"Part {n}", "text": "Words"} for n in (1, 2)]
+    out = tmp_path / "run" / "out"
+    out.mkdir(parents=True)
+    (out / "meta.json").write_text(json.dumps(META))
+    monkeypatch.setattr(gate, "check_publishable", lambda _: None)
+    monkeypatch.setattr(artifacts, "read_artifact", lambda *_: shorts)
+    code = main(["publish", str(tmp_path), "--out", str(tmp_path / "run"), "--short", number, "--dry-run", "--json"])
+    said = json.loads(capsys.readouterr().out)
+    if why:
+        assert code == 2 and why in said["error"]["message"] and "1 to 2" in said["error"]["fix"]
+    else:
+        assert code == 0 and said["data"]["body"]["snippet"]["title"] == "Part 2"
