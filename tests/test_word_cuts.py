@@ -169,6 +169,17 @@ def test_a_repaired_cut_never_brings_back_a_word_taken_out_by_hand(tmp_path, sha
         assert len(again(ctx, [ref_of(ctx, um["i"])])[0]["moved_cuts"]) == 1
 
 
+def test_a_repaired_cut_stays_out_of_a_stretch_left_out_by_hand(tmp_path):
+    ctx, before, _ = cut_of(tmp_path, [{"line": 0}, {"line": 1}, {"line": 2}])
+    cut = before["pieces"][-1]["src1"]
+    out = f"main:{round(cut * 1000)}-{round(cut * 1000) + 300}"  # a laugh right after the last word
+    fix = {"kind": "cut_off", "t": 1.0, "words": "x", "side": "end", "move": [cut, cut + 0.3]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, _ = again(ctx, [], cut_spans=[out])
+    assert after["pieces"][-1]["src1"] == cut and "moved_cuts" not in after
+    assert len(again(ctx, [])[0]["moved_cuts"]) == 1, "without that choice it moves"
+
+
 def test_a_hand_entry_that_finds_no_word_is_said(tmp_path):
     ctx, _, _ = cut_of(tmp_path, [{"line": 0}])
     edl, said = again(ctx, ["word:main:39000-39100"])
