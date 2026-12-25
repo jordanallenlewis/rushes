@@ -433,3 +433,37 @@ def test_there_is_an_end_to_what_is_remembered(fake_hub, monkeypatch):
         hub_kept.save(card)
     hub_kept.save(card | {"id": "example/a0"})  # one that is there already takes no more room
     assert [c["id"] for c in hub_kept.saved()] == ["example/a0", "example/a1"]
+
+
+def test_what_was_measured_comes_through_and_nothing_else(fake_hub):
+    card = fake_hub.card("example/quick-cuts")
+    said = {"words_per_caption": 3.5, "cuts_per_min": 19, "x<b>": 1, "text": "evil", "yes": True, "huge": 1e300}
+    row = {"version": 1, "release": "0.4.0", "extends": "talking-head", "file_sha256": "0" * 64}
+    fake_hub.answers[ONE] = (200, card | {"versions": [row], "preview": {"clip": None, "poster": None, "measured": said}}, None)
+    got = hub.style("example/quick-cuts")["measured"]
+    assert got["words_per_caption"] == 3.5 and got["cuts_per_min"] == 19 and not {"x<b>", "text", "huge"} & set(got)
+
+
+def test_what_was_found_before_the_hub_had_enough_is_shown(fake_hub):
+    tall = lambda n: _style(n, 1080, 1920)  # noqa: E731
+    hub.search()  # there is a copy to fall back on
+
+    def go(h):
+        n = int(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query)).get("page", 1))
+        h.say(*((200, {"styles": [tall(n)], "more": True}) if n < 3 else (429, {"error": "rate_limited", "message": "slow"})))
+
+    fake_hub.answers["/hub/v1/profiles"] = go
+    d = hub.search(screen="upright")
+    assert [c["id"] for c in d["styles"]] == ["example/s1", "example/s2"] and (d["page"], d["more"], d["copy_of"]) == (
+        2,
+        True,
+        None,
+    )
+    assert hub.search(screen="upright", page=3)["copy_of"]  # nothing at all: the copy
+
+
+def test_a_hub_that_does_not_say_what_it_takes_is_waited_for_once(fake_hub):
+    fake_hub.answers["/hub/v1"] = lambda h: h.connection.close()
+    assert hub.takes() == hub.TAKES_NOTHING_NEW
+    n = len(fake_hub.asked)
+    assert hub.takes() == hub.TAKES_NOTHING_NEW and len(fake_hub.asked) == n

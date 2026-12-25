@@ -325,7 +325,11 @@ def routes(
         yours = [k for k, v in mine.items() if v[0] == d["id"]]
         seen_cards({"styles": [d]})
         takes = hub.TAKES_NOTHING_NEW if d["copy_of"] else hub.takes()
-        here = {"yours": yours, "your_versions": {k: int(mine[k][2]) for k in yours}, "used": used(d["id"], yours)}
+        here = {
+            "yours": yours,
+            "your_versions": {k: int(mine[k][2]) for k in yours},
+            "used": used(d["id"], yours) if is_here(r) else {"videos": 0, "tried": False},
+        }
         return d | said | here | {"takes": takes}
 
     @on("/api/hub/people/{handle}", "serve hub person")
@@ -335,11 +339,11 @@ def routes(
             raise RushesError("usage", "pages go from 1 to 50", fix="?page=2")
         return seen_cards(hub.person(r.path_params["handle"], int(page)))
 
-    @on("/api/hub/saved", "serve hub saved")
+    @on("/api/hub/saved", "serve hub saved", account=True)
     def _saved(_r: Request, _b: dict) -> dict:
         return {"styles": hub_kept.saved()}
 
-    @on("/api/hub/saved", "serve hub saved", "POST")
+    @on("/api/hub/saved", "serve hub saved", "POST", account=True)
     def _save(_r: Request, b: dict) -> dict:
         """Keep a style in the person's own list, or take it out. Nobody else learns of it."""
         ref, keep = _only(b, style=str, saved=bool).get("style", ""), b.get("saved")

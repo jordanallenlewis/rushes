@@ -1000,7 +1000,15 @@ def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", p
     try:
         cards, more, last = [], True, page
         for last in range(page, min(page + (WALK if screen else 1), 51)):
-            d = _call("GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in (ask | {"page": last}).items() if v}))
+            try:
+                d = _call(
+                    "GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in (ask | {"page": last}).items() if v})
+                )
+            except HubError:
+                if last == page:
+                    raise
+                last -= 1  # what was found before the hub had enough is worth showing; the rest is for the next question
+                break
             got = [c for x in _rows(d, "styles", CARDS) if (c := _card(x))]
             cards += [c for c in got if not screen or screen_of(c) == screen]
             more = d.get("more") is True
@@ -1459,12 +1467,12 @@ def account_page() -> str:
 
 
 TAKES_S = 60.0
-TAKES_NOTHING_NEW = {"writing": True, "publishing": True, "rating_kind": False, "videos": False}  # of a hub that does not say
+TAKES_NOTHING_NEW = {"writing": True, "rating_kind": False, "videos": False}  # of a hub that does not say
 _takes: dict[str, tuple[float, dict[str, bool]]] = {}  # address -> when, and what it said
 
 
 def takes() -> dict[str, bool]:
-    """What the hub takes now, by what it says of itself: ``writing`` (ratings, comments, styles), ``publishing``,
+    """What the hub takes now, by what it says of itself: ``writing`` (ratings, comments, styles),
     ``rating_kind`` (a rating may say for which kind of video) and ``videos`` (authors can link theirs). A hub that gives no answer to this is asked all the
     same, and says no then. Remembered for a minute."""
     when, said = _takes.get(address(), (0.0, {}))
@@ -1474,11 +1482,10 @@ def takes() -> dict[str, bool]:
         a = _ask("GET", "/hub/v1", total=COPY_S)
         d = _json(a.body) if a.status == 200 else {}
     except HubError:
+        _takes[address()] = (time.monotonic(), TAKES_NOTHING_NEW)  # nobody waits for this again within the minute
         return TAKES_NOTHING_NEW
-    writing = d.get("writing") is not False
     said = {
-        "writing": writing,
-        "publishing": writing and d.get("publishing") is not False,
+        "writing": d.get("writing") is not False,
         "rating_kind": d.get("rating_kind") is True,
         "videos": d.get("videos") is True,
     }

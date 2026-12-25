@@ -39,6 +39,16 @@ def _project(root: Path, name: str = "holiday") -> Path:
     return d
 
 
+def _edited(take: Path) -> None:
+    """What a project has that was worked on: an edit, its settings, results, and one in the very style that is looked at."""
+    (take / "edits.json").write_text('{"schema": "rushes.edits/1"}')
+    for prof in ("talking-head", "example--quick-cuts"):
+        run = take / "_rushes" / prof
+        for f, text in (("state.json", '{"stages": {}}'), ("out/master.mp4", "finished"), ("work/draft/draft.mp4", "draft")):
+            (run / f).parent.mkdir(parents=True, exist_ok=True)
+            (run / f).write_text(text)
+
+
 def _all(root: Path) -> dict[str, tuple]:
     """Every file and folder below ``root``: what is in it and when it changed."""
     out = {}
@@ -103,7 +113,7 @@ def test_a_look_leaves_the_project_as_it_is(fake_hub, tmp_path, cache):
     """The real thing on a recording of 51 seconds: half a minute of it, made elsewhere, sent to nobody."""
     fake_hub.add()
     root = tmp_path / "root"
-    _project(root)
+    _edited(_project(root))
     api = make_client(root)
     before = _all(root)
     look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
@@ -119,10 +129,30 @@ def test_a_look_leaves_the_project_as_it_is(fake_hub, tmp_path, cache):
     words = json.loads(next(cache.rglob("transcript.json")).read_text())["words"]
     assert words and max(w["t1"] for w in words) <= looks.SECONDS
     assert _all(root) == before
-    assert _get(api, ONE)["used"] == {"videos": 0, "tried": True} and hub_kept.tried(REF) == 1
+    assert _get(api, ONE)["used"] == {"videos": 1, "tried": True} and hub_kept.tried(REF) == 1
     assert {m for m, *_ in fake_hub.asked} == {"GET"}
     _post(api, f"/api/hub/looks/{look['id']}/stop")
     assert _gone(cache) and _get(api, f"/api/hub/looks/{look['id']}", 404)["code"] == "no_look"
+    assert _all(root) == before
+
+
+def test_a_look_is_made_in_the_cache_folder_and_nowhere_else(fake_hub, tmp_path, cache, monkeypatch):
+    """The fast half of the promise above: what is started, and that every place it names is outside of the project."""
+    fake_hub.add()
+    root = tmp_path / "root"
+    _edited(_project(root))
+    seen = []
+    monkeypatch.setattr(looks.Runs, "start", lambda _self, *a: seen.append(a) or looks.Run("r", *a[:4]))
+    api = make_client(root)
+    before = _all(root)
+    _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    end = time.monotonic() + 20
+    while not seen and time.monotonic() < end:
+        time.sleep(0.02)
+    _take, prof, out, argv, _events = seen[0]
+    assert argv == ["run", str(out.parents[1]), "--profile", f"hub:{REF}@1", "--tier", "draft"] and prof == out.name
+    assert out.is_relative_to(cache) and not out.is_relative_to(root)
+    assert sorted(p.name for p in out.parents[1].iterdir()) == ["take.mp4", "transcript.json"]
     assert _all(root) == before
 
 
@@ -132,26 +162,29 @@ def test_one_look_at_a_time_and_in_no_list(fake_hub, tmp_path, cache):
     _project(root), _project(root, "second")
     api = make_client(root, runs=_slow_runs(root, tmp_path))
     one = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
-    _ran(cache, "holiday")
+    first = _ran(cache)
     assert _get(api, "/api/runs") == [] and _get(api, "/api/hub")["look"]["id"] == one["id"]
     assert [w["kind"] for w in _get(api, "/api/going")["work"]] == ["edit"]  # an update of the app waits for it
     two = _post(api, f"{ONE}/look", {"take": "second"}, 202)
-    _ran(cache, "second")
+    second = _ran(cache, tuple(first))
     assert _get(api, f"/api/hub/looks/{one['id']}", 404)["code"] == "no_look"
     assert _get(api, f"/api/hub/looks/{two['id']}")["state"] == "running"
-    assert not list(cache.rglob("holiday"))  # the start of the first project is gone too
+    assert list(cache.iterdir()) == second  # the start of the first project is gone too
     _post(api, f"/api/hub/looks/{one['id']}/stop")  # another tab's stop of the old one does nothing to the new one
     assert _get(api, f"/api/hub/looks/{two['id']}")["state"] == "running"
     _post(api, f"/api/hub/looks/{two['id']}/stop")
     assert _gone(cache)
 
 
-def _ran(cache: Path, name: str) -> None:
-    """Wait until the run of a look has its folder."""
+def _ran(cache: Path, but: tuple = ()) -> list[Path]:
+    """Wait until the run of a look has its folder: the places there are, without ``but``."""
     end = time.monotonic() + 20
-    while time.monotonic() < end and not list(cache.glob(f"*/{name}/_rushes/example--quick-cuts")):
+    while time.monotonic() < end:
+        there = [p.parents[2] for p in cache.glob("*/take/_rushes/example--quick-cuts") if p.parents[2] not in but]
+        if there:
+            return there
         time.sleep(0.02)
-    assert list(cache.glob(f"*/{name}/_rushes/example--quick-cuts"))
+    raise AssertionError("no run began")
 
 
 def test_the_next_style_of_the_same_project_copies_nothing_again(fake_hub, tmp_path, cache):
@@ -161,14 +194,14 @@ def test_the_next_style_of_the_same_project_copies_nothing_again(fake_hub, tmp_p
     _project(root)
     api = make_client(root, runs=_slow_runs(root, tmp_path))
     _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
-    _ran(cache, "holiday")
-    copy = next(cache.glob("*/holiday/take.mp4"))
+    _ran(cache)
+    copy = next(cache.glob("*/take/take.mp4"))
     made = copy.stat().st_mtime_ns
     look = _post(api, "/api/hub/styles/example/other/look", {"take": "holiday"}, 202)
     end = time.monotonic() + 20
-    while time.monotonic() < end and not list(cache.glob("*/holiday/_rushes/example--other")):
+    while time.monotonic() < end and not list(cache.glob("*/take/_rushes/example--other")):
         time.sleep(0.02)
-    assert copy.stat().st_mtime_ns == made and not list(cache.glob("*/holiday/_rushes/example--quick-cuts"))
+    assert copy.stat().st_mtime_ns == made and not list(cache.glob("*/take/_rushes/example--quick-cuts"))
     _post(api, f"/api/hub/looks/{look['id']}/stop")
     assert _gone(cache)
 
@@ -197,10 +230,10 @@ def test_stopped_and_tried_again_at_once(fake_hub, tmp_path, cache):
         look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
         _post(api, f"/api/hub/looks/{look['id']}/stop")
     look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
-    _ran(cache, "holiday")
+    _ran(cache)
     time.sleep(0.5)
-    assert _get(api, f"/api/hub/looks/{look['id']}")["state"] == "running" and list(cache.glob("*/holiday/take.mp4"))
-    assert list(cache.glob("*/holiday/_rushes/example--quick-cuts"))
+    assert _get(api, f"/api/hub/looks/{look['id']}")["state"] == "running" and list(cache.glob("*/take/take.mp4"))
+    assert list(cache.glob("*/take/_rushes/example--quick-cuts"))
     _post(api, f"/api/hub/looks/{look['id']}/stop")
     assert _gone(cache)
 
@@ -214,7 +247,7 @@ def test_the_end_of_the_server_ends_the_look(fake_hub, tmp_path, cache):
     take = _project(root)
     its = looks.Looks(_slow_runs(root, tmp_path))
     its.start(take, f"{REF}@1", "example--quick-cuts")
-    _ran(cache, "holiday")
+    _ran(cache)
     run = its._now.run or its._now
     its.shutdown()
     assert _gone(cache) and its.going() == 0
@@ -247,7 +280,32 @@ def test_the_camera_and_the_sound_come_along_and_a_bigger_file_stays_the_main_on
     atomic_ffmpeg(d / "voice.wav", "-f", "lavfi", "-i", "sine=d=40")
     assert (d / "long.mp4").stat().st_size > (d / "short.mp4").stat().st_size
     got = looks._recordings(d, f"hub:{REF}@1", tmp_path / "choice")
-    assert [f.name for f in got] == ["long.mp4", "voice.wav"]
+    assert [f.name for f, _n in got] == ["long.mp4"]  # this style takes the sound of the recording
+
+
+def test_the_sound_recorded_apart_is_the_one_the_edit_takes(tmp_path):
+    """The biggest file that fits counts, a video too: a style on ``voiceover-essay`` looks for ``*voice*``."""
+    from rushes import profiles as P
+
+    pattern = P.load("voiceover-essay").get("ingest.audio")
+    assert pattern
+    for big, small in (("voice.mp3", "old-voice-test.wav"), ("voice.mp4", "old-voice-test.wav")):
+        d = tmp_path / big.replace(".", "-")
+        d.mkdir()
+        for name, size in ((big, 900), (small, 500), ("footage.mp4", 5000)):
+            (d / name).write_bytes(b"x" * size)
+        assert [f.name for f, _n in looks._recordings(d, "voiceover-essay", tmp_path / "choice")] == ["footage.mp4", big]
+
+
+def test_several_clips_come_one_after_the_other_until_it_is_enough(tmp_path, monkeypatch):
+    d = tmp_path / "clips"
+    d.mkdir()
+    for n in (1, 2, 3, 10):
+        (d / f"line{n}.mp4").write_bytes(b"x")
+    monkeypatch.setattr("rushes.stages.ingest.clip_files", lambda _ctx, v: sorted(v, key=lambda f: int(f.stem[4:])))
+    monkeypatch.setattr(looks, "probe", lambda _f: {"format": {"duration": "12"}})
+    got = looks._recordings(d, "talking-head", tmp_path / "choice")
+    assert [(f.name, n) for f, n in got] == [("line1.mp4", 30.0), ("line2.mp4", 18.0), ("line3.mp4", 6.0)]
 
 
 def test_a_container_that_cannot_be_cut_is_put_into_another(tmp_path):
@@ -258,6 +316,7 @@ def test_a_container_that_cannot_be_cut_is_put_into_another(tmp_path):
     shutil.copy(tmp_path / "odd.mkv", odd)
     (tmp_path / "out").mkdir()
     assert looks._start_of(odd, tmp_path / "out" / "odd.webm").name == "odd.mkv"
+    assert looks._start_of(odd, tmp_path / "out" / "odd.mov").name in ("odd.mov", "odd.mov.mkv")  # never over the first
     (tmp_path / "no.mp4").write_bytes(b"\0" * 99)
     with pytest.raises(looks.RushesError, match="could not be read"):
         looks._start_of(tmp_path / "no.mp4", tmp_path / "out" / "no.mp4")
@@ -286,3 +345,86 @@ def test_what_another_server_left_goes_after_a_day(tmp_path, cache):
         os.utime(cache / name, (time.time() - age,) * 2)
     looks.Looks._sweep_old(cache / "mine")
     assert [p.name for p in cache.iterdir()] == ["new"]
+
+
+SRT = "1\n00:00:01,000 --> 00:00:04,000\nHello there, uh, friends\n\n2\n00:00:28,000 --> 00:00:33,000\nToo late\n"
+
+
+def test_subtitles_stay_subtitles_and_what_is_gone_is_gone(tmp_path):
+    """The words of subtitles have no exact times, and the edit does not cut on them; as ``transcript.json`` it would."""
+    from rushes.stages.transcribe import read_sidecar
+
+    take, dst = tmp_path / "take", tmp_path / "dst"
+    take.mkdir(), dst.mkdir()
+    names = lambda: sorted(p.name for p in dst.iterdir())  # noqa: E731
+    for name, text in (("transcript.srt", SRT), ("transcript.vtt", "WEBVTT\n\n" + SRT.replace(",000", ".000"))):
+        (take / name).write_text(text)
+        looks._words(take, dst)
+        assert names() == [name] and [w["w"] for w in read_sidecar(dst / name)] == ["Hello", "there,", "uh,", "friends"]
+        (take / name).unlink()
+    looks._words(take, dst)
+    assert names() == []
+    (take / "transcript.srt").write_text(SRT.replace("00:00:01", "00:00:29").replace("00:00:04", "00:00:34"))
+    looks._words(take, dst)  # nobody speaks in this part
+    assert names() == ["transcript.json"] and read_sidecar(dst / "transcript.json") == []
+    (take / "transcript.json").write_text('{"text": "x", "segments": []}')
+    with pytest.raises(looks.RushesError, match="transcript.json beside the recording cannot be read"):
+        looks._words(take, dst)
+
+
+STUBBORN = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(600)\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM to ignore")
+def test_stopped_and_then_the_server_ends(fake_hub, tmp_path, cache):
+    """The end of the server does not cut off the tidying of a look that was stopped a moment before."""
+    fake_hub.add()
+    from rushes import hub_styles
+
+    hub_styles.bring(REF)
+    root = tmp_path / "root"
+    take = _project(root)
+    runs = _slow_runs(root, tmp_path)
+    (tmp_path / "slow.py").write_text(STUBBORN)
+    its = looks.Looks(runs)
+    look = its.start(take, f"{REF}@1", "example--quick-cuts")
+    _ran(cache)
+    time.sleep(0.5)
+    run = its._now.run
+    its.stop(look["id"])
+    its.shutdown()  # what follows in a real server is the end of the process, threads and all
+    assert not list(cache.iterdir()) and run.done.is_set()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for the program")
+def test_a_copy_nobody_wants_ends_at_once(tmp_path, monkeypatch):
+    import threading
+
+    f = tmp_path / "slow"
+    f.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
+    f.chmod(0o755)
+    monkeypatch.setattr("rushes.serve.media._ffmpeg", lambda: str(f))
+    over = threading.Event()
+    threading.Timer(0.3, over.set).start()
+    began = time.monotonic()
+    with pytest.raises(looks.RushesError, match="not wanted"):
+        looks._start_of(tmp_path / "a.mp4", tmp_path / "b.mp4", over=over)
+    assert time.monotonic() - began < 5
+
+
+def test_a_failed_step_is_said_without_settings_and_work_files(tmp_path):
+    look = looks.Look(tmp_path / "holiday", f"{REF}@1", "example--quick-cuts", tmp_path / "place")
+    look.run = looks.Run("r", "holiday", "p", tmp_path, [])
+    look.run.state = "failed"
+    e = {
+        "kind": "gate_failed",
+        "message": "The master limiter works too often",
+        "fix": "Lower audio.target_lufs. Details: work/audio.json",
+    }
+    look.run.envelope = {"error": e}
+    assert look.view()["error"] == {
+        "message": "this part of the recording did not work out. The whole edit can still work",
+        "fix": "",
+    }
+    look.run.envelope = {"error": {"kind": "missing_tool", "message": "no speech model is here", "fix": "rushes models fetch"}}
+    assert look.view()["error"]["message"] == "no speech model is here"

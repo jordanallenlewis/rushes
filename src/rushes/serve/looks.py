@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -47,51 +48,109 @@ def folder() -> Path:
     return user_cache_dir() / "style-looks"
 
 
-def _start_of(src: Path, dst: Path) -> Path:
-    """The first ``SECONDS`` of ``src`` as ``dst``, its pictures and sound as they are. Matroska takes what the recording's
-    own container does not."""
+def _start_of(src: Path, dst: Path, seconds: float = SECONDS, over: threading.Event | None = None) -> Path:
+    """The first ``seconds`` of ``src`` as ``dst``, its pictures and sound as they are. Matroska takes what the recording's
+    own container does not. ``over``: nobody wants it any more, so the program ends at once."""
     from .media import _ffmpeg  # noqa: PLC0415
 
-    tries = [dst] if dst.suffix.lower() == ".mkv" or src.suffix.lower() in AUDIO_EXT else [dst, dst.with_suffix(".mkv")]
+    other = dst.with_suffix(".mkv")
+    if other.exists():  # of a recording with the same name in another container
+        other = dst.with_name(f"{dst.name}.mkv")
+    tries = [dst] if dst.suffix.lower() == ".mkv" or src.suffix.lower() in AUDIO_EXT else [dst, other]
     said = ""
     for out in tries:
-        cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-y", "-t", f"{SECONDS:g}", "-i", str(src), "-map", "0:v?", "-map", "0:a?",
+        cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-y", "-t", f"{seconds:.3f}", "-i", str(src), "-map", "0:v?", "-map", "0:a?",
                "-c", "copy", "-map_metadata", "0", str(out)]  # fmt: skip
-        try:
-            r = subprocess.run(cmd, capture_output=True, timeout=COPY_S, check=False, creationflags=procs.start_flags())  # noqa: S603
-        except subprocess.TimeoutExpired:
-            raise RushesError("stage_failed", f"reading {src.name} takes too long", fix="is its disk connected?") from None
-        if r.returncode == 0 and out.is_file() and out.stat().st_size:
+        proc = subprocess.Popen(  # noqa: S603
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=procs.start_flags()
+        )
+        end, err = time.monotonic() + COPY_S, b""
+        while True:
+            try:
+                _none, err = proc.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                late = time.monotonic() > end
+                if late or (over is not None and over.is_set()):
+                    proc.kill()
+                    proc.communicate()
+                    if late:
+                        raise RushesError(
+                            "stage_failed", f"reading {src.name} takes too long", fix="is its disk connected?"
+                        ) from None
+                    raise RushesError("interrupted", "not wanted any more") from None
+        if proc.returncode == 0 and out.is_file() and out.stat().st_size:
             return out
-        said = r.stderr.decode(errors="replace").strip()[-300:]
+        said = err.decode(errors="replace").strip()[-300:]
         out.unlink(missing_ok=True)
-    raise RushesError("stage_failed", f"the start of {src.name} could not be read", fix=said or "check that the file plays")
+    log(f"style look: {src.name}: {said}")
+    raise RushesError("stage_failed", f"the start of {src.name} could not be read", fix="check that the file plays")
 
 
-def _recordings(take: Path, ref: str, scratch: Path) -> list[Path]:
-    """The files the edit would be made of: the recording, a camera beside it, and sound recorded apart. Chosen here from
-    the whole files, since the biggest one counts, and a copy of the start has another size."""
+def _recordings(take: Path, ref: str, scratch: Path) -> list[tuple[Path, float]]:
+    """The files the edit would be made of, and how much of each: the recording, a camera beside it and the sound recorded
+    apart, or the first ones of several clips. Chosen here from the whole files by the rules of the edit (``ingest``),
+    since the biggest one counts and a copy of the start has another size."""
     from .. import profiles as P  # noqa: PLC0415
     from ..pipeline import Ctx  # noqa: PLC0415
-    from ..stages.ingest import choose_rushes, media_files  # noqa: PLC0415
+    from ..stages.ingest import choose_rushes, clip_files, media_files, pick  # noqa: PLC0415
 
     files = media_files(take)
-    ctx = Ctx(take=take, outdir=scratch, profile=P.load(ref))
-    main, cam, _brolls = choose_rushes(ctx, files)
-    return [f for f in (main, cam) if f] + [f for f in files if f.suffix.lower() in AUDIO_EXT]
+    scratch.mkdir(parents=True, exist_ok=True)
+    # not the project's folder: its edits.json belongs to the edit it has, and a look shows none of that
+    ctx = Ctx(take=scratch, outdir=scratch, profile=P.load(ref))
+    main, cam, brolls = choose_rushes(ctx, files)
+    inserts = {f for f in brolls.values() if f is not None}
+    rest = [f for f in files if f not in inserts]
+    clips = clip_files(ctx, [f for f in rest if f.suffix.lower() in VIDEO_EXT])
+    if len(clips) > 1:
+        out, left = [], SECONDS
+        for f in clips:
+            if left >= 0.5:
+                out.append((f, left))
+                left -= float(probe(f)["format"].get("duration") or SECONDS)
+        return out
+    pattern = ctx.p("ingest.audio")
+    sound = pick(rest, pattern, {f for f in (main, cam) if f}) if pattern else None
+    return [(f, SECONDS) for f in (main, cam, sound) if f]
+
+
+def _cues(text: str) -> str:
+    """Subtitles without the ones that end after the look does. They stay subtitles: their words have no exact times, and
+    the edit cuts nothing by a guess."""
+    from ..stages.transcribe import _ts  # noqa: PLC0415
+
+    kept = []
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        m = re.search(r"([\d:.,]+)\s*-->\s*([\d:.,]+)", block)
+        if m is None or _ts(m[2]) <= SECONDS:
+            kept.append(block)
+    return "\n\n".join(kept)
 
 
 def _words(take: Path, dst: Path) -> None:
-    """The words somebody put beside the recording, as far as the look goes."""
+    """The words somebody put beside the recording, as far as the look goes, in the form they have."""
     from ..stages.transcribe import read_sidecar  # noqa: PLC0415
 
     f = next((take / n for n in SIDECARS if (take / n).is_file()), None)
-    if f is None:
-        return
-    text = json.dumps({"words": [w for w in read_sidecar(f) if w["t1"] <= SECONDS]})
-    out = dst / "transcript.json"
-    if not out.is_file() or out.read_text(encoding="utf-8") != text:  # as it was, nothing after it is made again
-        out.write_text(text, encoding="utf-8")
+    text = ""
+    if f is not None:
+        try:
+            words = [w for w in read_sidecar(f) if w["t1"] <= SECONDS]
+            if f.suffix == ".json" or not words:
+                text = json.dumps({"words": words if f.suffix == ".json" else []})
+            else:
+                text = _cues(f.read_text(encoding="utf-8-sig", errors="replace"))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise RushesError(
+                "bad_input", f"{f.name} beside the recording cannot be read", fix="repair it or take it away"
+            ) from None
+    name = "transcript.json" if f is None or text.startswith("{") else f.name
+    for n in SIDECARS:  # one that is gone from the project is gone here
+        if f is None or n != name:
+            (dst / n).unlink(missing_ok=True)
+    if f is not None and not ((dst / name).is_file() and (dst / name).read_text(encoding="utf-8") == text):
+        (dst / name).write_text(text, encoding="utf-8")  # as it was, nothing after it is made again
 
 
 class Look:
@@ -110,8 +169,13 @@ class Look:
         self.noted = False  # that somebody tried this style
 
     @property
+    def copy(self) -> Path:
+        """The start of the project. A short name, since some systems end a path at 260 letters."""
+        return self.dir / "take"
+
+    @property
     def outdir(self) -> Path:
-        return self.dir / self.take / "_rushes" / self.profile
+        return self.copy / "_rushes" / self.profile
 
     @property
     def video(self) -> Path:
@@ -140,10 +204,17 @@ class Look:
         if self.problem:
             e = {"message": self.problem.message, "fix": self.problem.fix, "detail": getattr(self.problem, "detail", "")}
         e = e if isinstance(e, dict) else {}
+        if (
+            not e.get("detail")
+            and self.run
+            and e.get("kind") not in ("missing_tool", "engine_unavailable", "bad_input", "locked")
+        ):
+            # a limit or a step that failed on half a minute says nothing about the whole recording
+            e = {"message": "this part of the recording did not work out. The whole edit can still work"}
         said = {"message": str(e.get("detail") or e.get("message") or "the draft stopped before its end"),
                 "fix": "" if e.get("detail") else str(e.get("fix") or "")}  # fmt: skip
         for k, v in said.items():
-            for place in (str(self.dir / self.take), str(self.source), str(self.dir)):
+            for place in (str(self.copy), str(self.source), str(self.dir)):
                 v = v.replace(place, "the project")
             said[k] = v[:400]
         return said
@@ -213,20 +284,21 @@ class Looks:
             self._sweep_old(look.dir)
             self._still(look)
             files = _recordings(look.source, f"hub:{look.style}", look.dir / "choice")
-            place = look.dir / look.take
-            stamp = json.dumps([[f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in files])
+            place = look.copy
+            stamp = json.dumps([[f.name, f.stat().st_size, f.stat().st_mtime_ns, n] for f, n in files])
             note = look.dir / "of.json"
             if not note.is_file() or note.read_text(encoding="utf-8") != stamp:
                 shutil.rmtree(place, ignore_errors=True)
                 note.unlink(missing_ok=True)
                 place.mkdir(parents=True)
-                for f in files:
+                for f, n in files:
                     self._still(look)
-                    _start_of(f, place / f.name)
+                    _start_of(f, place / f.name, n, look.over)
                 note.write_text(stamp, encoding="utf-8")
             _words(look.source, place)
-            video = next(f for f in sorted(place.iterdir()) if f.suffix.lower() in VIDEO_EXT)
-            look.seconds = min(SECONDS, float(probe(video)["format"].get("duration") or SECONDS))
+            videos = [f for f in place.iterdir() if f.suffix.lower() in VIDEO_EXT]
+            lengths = [float(probe(f)["format"].get("duration") or SECONDS) for f in videos]
+            look.seconds = min(SECONDS, sum(lengths) if len({n for _f, n in files}) > 1 else max(lengths))
             with self._lock:  # after stop nothing begins
                 if not look.over.is_set():
                     self._runs.prefix = self._edits.prefix
@@ -290,8 +362,9 @@ class Looks:
                     shutil.rmtree(d, ignore_errors=True)
 
     def shutdown(self) -> None:
+        """The server ends: whatever there is of a look goes first, also one that was stopped a moment ago."""
         with self._lock:
-            look, self._now = self._now, None
+            look, self._now = self._last, None
         if look is not None:
             look.over.set()
             self._runs.shutdown()

@@ -813,7 +813,7 @@ def test_how_often_somebody_used_a_style(fake_hub, tmp_path):
 
 # ---- what the site takes
 def test_the_page_knows_what_the_site_takes_now(api, fake_hub):
-    assert _get(api, ONE)["takes"] == {"writing": True, "publishing": True, "rating_kind": False, "videos": False}
+    assert _get(api, ONE)["takes"] == {"writing": True, "rating_kind": False, "videos": False}
     _sign_in(api)
     _post(api, f"{ONE.replace(REF, 'sam/calm')}/rating", {"stars": 4, "used_for": "camera"}, 400)
     assert not [1 for m, *_ in fake_hub.asked if m == "PUT"]
@@ -857,3 +857,16 @@ def test_an_author_changes_what_people_read(api, fake_hub):
     _post(api, "/api/hub/styles/sam/calm/describe", {"good_for": "x"}, 400)
     sent = [json.loads(b) for m, _p, _h, b in fake_hub.asked if m == "PATCH"]
     assert sent == [{"good_for": "Cooking", "not_for": ""}, {"videos": [video]}] and seen == ["PATCH", "PATCH"]
+
+
+def test_what_somebody_saved_and_used_is_for_their_own_computer(fake_hub, tmp_path):
+    root = tmp_path / "root"
+    run = root / "one" / "_rushes" / "example--quick-cuts" / "out"
+    run.mkdir(parents=True)
+    (run / "master.mp4").write_bytes(b"x")
+    own, other = make_client(root), make_client(root, client=("192.168.1.77", 50000))
+    _post(own, "/api/hub/saved", {"style": REF, "saved": True})
+    assert _get(other, "/api/hub/saved", 403)["code"] == "not_here"
+    assert _post(other, "/api/hub/saved", {"style": REF, "saved": False}, 403)["code"] == "not_here"
+    assert _get(own, ONE)["used"]["videos"] == 1 and _get(other, ONE)["used"] == {"videos": 0, "tried": False}
+    assert len(_get(own, "/api/hub/saved")["styles"]) == 1
