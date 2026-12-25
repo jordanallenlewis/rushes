@@ -71,11 +71,13 @@ def test_the_ship_is_drawn_beside_the_coast(tmp_path):
         x, y = np.meshgrid(np.linspace(-0.45, 0.45, 9) * t.aspect * p.h + p.x, np.linspace(-0.5, 0.0, 4) * p.h + p.y)
         return relief.dry(t.view(f).back(x.ravel(), y.ravel()), t.middle).mean()
 
-    fs = range(30, t.frames, 3)
-    assert np.mean([dry(f) for f in fs]) < 0.2  # its line alone goes along the coast nearly all the time
+    fs = [f for f in range(30, t.frames, 3) if t.far(f) < 0.85]  # then it turns to its port
+    kept = np.mean([dry(f) for f in fs])
     beside, t.beside = t.beside, np.array([[0.0, 0.0, 0.0, 1.0]])
-    assert np.mean([dry(f) for f in fs]) > 0.25
+    assert kept < 0.8 * np.mean([dry(f) for f in fs])  # than on its line alone, which goes along the coast
     t.beside = beside
+    p, port = t.pose(t.frames - 1), t.view(t.frames - 1)(t.names[-1].at)[0]
+    assert np.hypot(p.x - port[0], p.y - port[1]) < 0.6 * p.h * t.aspect  # and in the end it is at its port
 
 
 def test_an_upright_map_is_turned_so_that_the_way_fills_it(tmp_path):
@@ -83,7 +85,7 @@ def test_an_upright_map_is_turned_so_that_the_way_fills_it(tmp_path):
     t = made.film.trip
     assert abs(t.head) > 0.2
     way = t.view(t.frames - 1)(t.way)[:, :2]
-    assert np.ptp(way[:, 1]) > 0.3 * t.high and np.ptp(way[:, 0]) > 0.4 * t.wide
+    assert np.ptp(way[:, 1]) > 0.25 * t.high and np.ptp(way[:, 0]) > 0.4 * t.wide
 
 
 def test_the_land_is_where_it_is():

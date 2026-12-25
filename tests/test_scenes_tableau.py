@@ -102,6 +102,11 @@ def test_a_share_comes_forward_and_the_others_step_back(root):
         front = [p for p in crowd if p.alpha == 1]
         assert len(crowd) == 10 and len(front) == 3
         assert min(p.h for p in front) > 1.1 * max(p.h for p in crowd if p.alpha < 1)
+        # counted ones can be counted: none lies on another, before and after some of them step forward
+        for f in (made.facts[1]["f"] + 40, end):
+            at = [th.pose(f) for th in made.film.set.things if isinstance(th.pose, direct.Item)]
+            for i, p in enumerate(at):
+                assert all(np.hypot(p.x - q.x, p.y - q.y) > 0.8 * min(p.h, q.h) for q in at[i + 1 :])
 
 
 def test_a_number_said_twice_is_not_twice_as_many(root):
@@ -122,11 +127,12 @@ def test_side_by_side_each_stands_as_high_as_its_number(root, tmp_path, size):
     got = P.make({"generate": {"enabled": False}}, tmp_path, needs, LOOKS["paper"], "")
     made = make(s.doc, part, s.t1, 99.0, 30.0, LOOKS["paper"], size, tmp_path, needs, got, 0.85)
     stage, end = made.film.set, made.f1 - made.f0 - 1
-    stacks = [th.pose(end).h for th in stage.things if th.art.startswith("column:") and th.art != "column:line"]
+    columns = [th.pose(end) for th in stage.things if th.art.startswith("column:") and th.art != "column:line"]
+    stacks, ground = [p.h for p in columns], columns[0].y
     assert len(stacks) == 2 and stacks[0] / stacks[1] == pytest.approx(400 / 30)  # thirteen and a third, not thirteen
     bodies = [th.pose for th in stage.things if th.art.endswith(":body")]
     assert [b(end).ground - b(end).y for b in bodies] == [0, 0] and bodies[0](end).x < bodies[1](end).x
-    assert [792 - b(end).y for b in bodies] == pytest.approx(stacks)  # and each stands on its own
+    assert [ground - b(end).y for b in bodies] == pytest.approx(stacks)  # and each stands on its own
     # a wheel turns by as much as it goes: no sliding
     wheel, f = next(th for th in stage.things if th.art.endswith(":wheel")), 1.0
     a, b = wheel.pose(f), wheel.pose(f + 2)

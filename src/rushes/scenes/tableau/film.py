@@ -118,23 +118,33 @@ class Film:
         h, k = self.h - top, self.k
         slope = (1 - FAR) / (FOOT - HORIZON)
 
-        def spot(x: float, row: float) -> tuple[float, float]:
-            """Where a point of the picture is on the ground's sheet."""
-            y = (row + top) / k + self.win.y
-            y = (y + up * (FAR - slope * HORIZON)) / (1 - up * slope)  # as if the camera did not look up
-            near = FAR + slope * (y - HORIZON)
-            zoom = 1 + (z - 1) * near
-            return ((cx * near + (x / k + self.win.x - 960) / zoom) * k, max(0.0, (y - HORIZON) / zoom) * k)
+        w, n = self.w, self.ground.shape[1]
+        if self.set.pivot == HORIZON:  # the camera only goes along and closer: four corners say it all
 
-        w = self.w
-        n = self.ground.shape[1]
-        at = [(0, 0), (w, 0), (0, h), (w, h)]
-        to = np.float32([spot(*p) for p in at])
-        to[:, 0] -= math.floor(to[0, 0] / n) * n
-        m = cv2.getPerspectiveTransform(np.float32(at), to)
-        got = cv2.warpPerspective(
-            self.ground, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_WRAP
-        )
+            def spot(x: float, row: float) -> tuple[float, float]:
+                """Where a point of the picture is on the ground's sheet."""
+                y = (row + top) / k + self.win.y
+                near = FAR + slope * (y - HORIZON)
+                zoom = 1 + (z - 1) * near
+                return ((cx * near + (x / k + self.win.x - 960) / zoom) * k, max(0.0, (y - HORIZON) / zoom) * k)
+
+            at = [(0, 0), (w, 0), (0, h), (w, h)]
+            to = np.float32([spot(*p) for p in at])
+            to[:, 0] -= math.floor(to[0, 0] / n) * n
+            m = cv2.getPerspectiveTransform(np.float32(at), to)
+            got = cv2.warpPerspective(
+                self.ground, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_WRAP
+            )
+        else:  # it also looks up, the more the closer it is: each row of the picture is one row of the sheet (see `seen`)
+            y = (np.arange(h) + top) / k + self.win.y - HORIZON
+            a, b, c = (z - 1) * slope, 1 + (z - 1) * FAR - up * slope, -up * FAR - y
+            deep = 2 * -c / (b + np.sqrt(np.maximum(b * b - 4 * a * c, 1e-9)))
+            near = FAR + slope * deep
+            x = cx * near[:, None] + (np.arange(w)[None] / k + self.win.x - 960) / (1 + (z - 1) * near)[:, None]
+            row = np.broadcast_to(np.maximum(0.0, deep * k)[:, None], x.shape)
+            got = cv2.remap(
+                self.ground, (x * k % n).astype(np.float32), row.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP
+            )
         if far * FAR >= 1:
             wide = [_odd(far * (FAR + slope * (y / k))) for y in range(h)]
             y = 0

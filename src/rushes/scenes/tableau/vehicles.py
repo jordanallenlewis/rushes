@@ -160,11 +160,11 @@ def can_draw(icon: str) -> bool:
     return _shapes(icon) is not None
 
 
-def column(look: Look, w: float, h: float, sheet: int, k: float, money: bool = False) -> Cutout:
-    """A column of a chart, ``w`` by ``h`` units at ``k`` pixels each: a stack of paper with its side in the shade; bundles
-    of notes, each with its band, when it stands for ``money``."""
+def column(look: Look, w: float, h: float, sheet: int, k: float, money: float = 0.0) -> Cutout:
+    """A column of a chart, ``w`` by ``h`` units at ``k`` pixels each: a stack of paper with its side in the shade; when it
+    stands for ``money``, bundles of notes so many units high, each with its band."""
     wide, high = max(8, round(w * k)), max(4, round(h * k))
-    side, one = min(0.12 * w, 24.0) * k, 27.0 * k
+    side, one = min(0.12 * w, 24.0) * k, (money or 27.0) * k
     rng = np.random.default_rng(80 + sheet)
     grain = fibres(high, wide, rng, max(0.6, 0.5 * k))
     yy, xx = np.mgrid[0:high, 0:wide].astype(np.float32)
@@ -176,11 +176,21 @@ def column(look: Look, w: float, h: float, sheet: int, k: float, money: bool = F
     light = light + 0.22 * np.clip(1 - yy / (2.6 * k), 0, 1) + 0.12 * np.clip(1 - xx / (2.0 * k), 0, 1)
     base = np.broadcast_to(rgb(look.sheets[sheet]), (high, wide, 3)).copy()
     if money:
-        front = wide - side
-        band = np.clip(0.11 * front - np.abs(xx - 0.5 * front) + 0.5, 0, 1)[..., None]
-        base = base * (1 - band) + 0.94 * rgb(look.sheets[3]) * band
-        for v in (0.25, 0.5, 0.75):  # the single notes of a bundle
-            light = light * (1 - 0.10 * np.clip(1 - np.abs(up - np.floor(up) - v) * one / max(1.0, 0.7 * k), 0, 1))
+        front, row = wide - side, np.maximum(0, np.ceil(up) - 1)
+        each = front / max(1, round(front / (6.0 * one)))
+        at = xx / each
+        part = at - np.floor(at) + 0.030 * np.sin(np.floor(at) * 2.1 + row * 2.9)  # laid by hand
+        notes = 0.72 * rgb(look.sheets[sheet]) + 0.28 * rgb(look.sheets[3])
+        shade = 1 + 0.10 * np.sin(np.floor(at) * 2.1 + row * 1.3)  # no two bundles are quite the same
+        base = notes * shade[..., None]
+        many = max(3, round(one / (4.5 * k)))
+        lines = (up - np.floor(up)) * many  # the single notes of a bundle
+        light = light * (1 - 0.16 * np.clip(1 - np.abs(lines - np.round(lines)) * one / many / max(1.0, 0.7 * k), 0, 1))
+        end = np.minimum(np.abs(at - np.round(at)), 1.0) * each
+        light = light * (1 - 0.38 * np.clip(1 - end / max(1.0, 1.6 * k), 0, 1))
+        band = np.clip(0.10 * each - np.abs(part - 0.5) * each + 0.5, 0, 1)[..., None]
+        light = light * (1 - 0.30 * np.clip(1 - (up - np.floor(up)) * one / max(1.0, 2.2 * k), 0, 1))  # one lies on the other
+        base = base * (1 - band) + 0.97 * rgb(look.sheets[3]) * band
     colour = base * light[..., None]
     if look.pen:
         line = np.sin(2 * math.pi * (xx + 0.6 * yy) / (7.5 * k) + 0.5 * grain)

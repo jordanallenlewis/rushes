@@ -390,8 +390,10 @@ class Planner:
             land = relief.dry(view.back(at[..., 0], np.maximum(at[..., 1], view.horizon + 5)), t.middle).mean(1)
             total = cost[:, None] + move
             came.append(total.argmin(0))
-            there = t.far(f) > 0.999  # where it stays it is looked at: large, and rather farther from the line
-            cost = total.min(0) + 0.2 * (dear + (2.5 * (1 - ways[:, 2]) if there else 0.0) + 4.2 * land)
+            if t.far(f) > 0.999:  # where it has arrived it lies at its port, and large
+                cost = total.min(0) + 0.2 * (3 * np.hypot(ways[:, 0], ways[:, 1]) + 3.6 * (1 - ways[:, 2]) + 0.8 * land)
+            else:
+                cost = total.min(0) + 0.2 * (dear + 4.2 * land)
         row = [int(np.argmin(cost))]
         for c in reversed(came[1:]):
             row.append(int(c[row[-1]]))
@@ -402,9 +404,9 @@ class Planner:
     def _last(self) -> None:
         """The last view. The map is turned when the way then fills the picture much better, and never upside down."""
         best = 0.0
-        for turn in (0, 15, -15, 30, -30, 45, -45, 60, -60):
+        for turn in (0, 10, -10, 20, -20, 30, -30):
             got = self._all(math.radians(turn))
-            if (worth := got[2] * (1 - 0.0045 * abs(turn)) * (1 if turn == 0 else 0.87)) > best:
+            if (worth := got[2] * (1 - 0.002 * abs(turn)) * (1 if turn == 0 else 0.95)) > best:
                 best, self.trip.last, self.trip.head = worth, got, math.radians(turn)
 
     def _all(self, head: float) -> tuple[float, float, float]:
@@ -501,7 +503,7 @@ class Planner:
         for j in time[1:]:
             total = cost[:, None] + move
             came.append(total.argmin(0))
-            cost = total.min(0) + np.where(bad(pin[j] + off, j, 1.0), np.inf, np.array(dear) * 0.12)
+            cost = total.min(0) + np.where(bad(pin[j] + off, j, 1.0), np.inf, np.array(dear) * 0.3)
         k = int(np.argmin(cost))
         if not np.isfinite(cost[k]):
             return None
@@ -701,7 +703,7 @@ class Film(film.Film):
         y = np.stack([v.back(np.full(self.h, x), np.maximum(np.arange(self.h) / self.k, v.horizon + 1))[:, 1] for x in across], 1)
         if v.head:
             y = y[:, :1] + (y[:, 1:] - y[:, :1]) * np.linspace(0, 1, self.w)[None]
-        fade = np.clip(np.maximum((relief.NORTH - y) / 28.0, (y - relief.SOUTH) / 22.0), 0, 1)
+        fade = np.clip(np.maximum((relief.NORTH - 14.0 - y) / 14.0, (y - relief.SOUTH) / 22.0), 0, 1)
         # round the pole there is water, and in the south ice
         far = rgb(self.look.sea[0]) if y.mean() < 0 else rgb(self.look.sky[1])
         if fade.any():
@@ -776,6 +778,24 @@ class Film(film.Film):
                 cv2.polylines(box, [p], False, round(255 * ((i + 1) / 59) ** 1.3), wide(1.0, 3.0 * i / 59), cv2.LINE_AA, 4)
             film._over(img, cv2.merge([*(cv2.convertScaleAbs(box, alpha=float(c)) for c in rgb(self.look.cloud)), box]))
 
+    def _thread(self, img: np.ndarray, n: Name, v: View, t: float) -> None:
+        """From a place to its name, when the name had to go further away."""
+        u = min(1.0, (t - n.f + 0.5) / (0.24 * self.trip.fps))
+        x, y, _ = v(n.at)[0]
+        l, top, r, low = _strip(n, v, t)
+        to = np.array([min(max(x, l + 24), r - 24), min(max(y, top + 12), low - 12)])
+        far = float(np.hypot(max(l - x, x - r, 0.0), max(top - y, y - low, 0.0)))
+        if u > 0 and (p := self.trip.pose(t)) is not None:  # not while what travels is at the place
+            q = _round(self.trip, p)
+            u *= min(1.0, float(np.hypot(max(q[0] - x, x - q[2], 0.0), max(q[1] - y, y - q[3], 0.0))) / 24.0)
+        if u <= 0 or far < 44.0:
+            return
+        line = np.int32(np.array([[x, y], to]) * self.k * 16)
+        box = np.zeros((self.h, self.w), np.uint8)
+        dark = round(255 * u * min(1.0, (far - 44.0) / 16.0))
+        cv2.polylines(box, [line], False, dark, max(1, round(4.0 * self.k)), cv2.LINE_AA, 4)
+        film._over(img, cv2.merge([*(cv2.convertScaleAbs(box, alpha=float(c)) for c in rgb(self.look.line)), box]))
+
     # -------------------------------------------------------------------------------------------- what stands on it
     def _flat(self, img: np.ndarray, src: np.ndarray, shade: np.ndarray, x: float, y: float, s: float, turn: float, fade: float,
               off: float, sy: float = 1.0) -> None:  # fmt: skip
@@ -797,6 +817,8 @@ class Film(film.Film):
         img = self._rise(v, t) if t < b and self.stage is not None else self._land(v)
         self._light(img, v, t)
         self._way(img, v, t)
+        for n in trip.names:
+            self._thread(img, n, v, t)
         for n in trip.names:
             u = (t - n.f + 0.5) / (0.22 * fps)
             if u > 0:
