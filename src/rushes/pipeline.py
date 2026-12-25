@@ -185,6 +185,7 @@ MEZZANINE_KEYS = ["stages.skip", "matte.enabled", *(f"{n}.enabled" for n in MEZZ
 
 # One lock for every read-modify-write of state.json: stages run at once (ADR 0020).
 STATE_LOCK = threading.RLock()
+_PREPARE = threading.Lock()  # what the steps after the cut need is fetched and chosen once (``_prepared``)
 # An internal stage error keeps the innermost frames of its traceback (where it was raised, inside an engine or a
 # library), not the outermost ones, which only show how the pipeline reached the stage.
 _TRACEBACK_FRAMES = 16
@@ -438,7 +439,8 @@ class Ctx:
     notes: list[str] = field(default_factory=list)
     state: dict = field(default_factory=lambda: {"stages": {}})  # this run's in-memory records, merged into state.json
     stage: str | None = None  # the stage running now
-    failed: str | None = None  # the stage that failed in this run (``run`` stops there)
+    failed: str | None = None  # the stage that failed in this run, or waits for its person (``run`` stops there)
+    waits_for: str | None = None  # what a run that stopped for its person asks: cut, look, package or storyboard
     events: Events = field(default_factory=Events)  # progress event stream (``rushes.events``): ctx.events.progress(...)
     model_notices: set[str] = field(default_factory=set)  # this run's model notices and markers (cleared by _run)
     no_signoff: bool = False  # ``rushes run --no-signoff``: the render does not wait for sign-offs (``rushes.signoff``)
@@ -1089,6 +1091,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "asked_key",
             "without_model",
             "made_of",
+            "waits_for",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1188,7 +1191,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if not force and kept.bring_one(ctx, st, key):
         _stage_done(ctx, st, "hit", note="brought back")
         return True
-    if st.name == "render" and not _signoff_gate(ctx):
+    if not _signoff_gate(ctx, st.name):
         return False
     if prev.get("status") == "done" and not force and _open_edit().read(ctx.outdir) and _open_edit().changed(st, prev):
         ctx.events.notice("notice", "The update changed how this step works, so it is made again.")
@@ -1354,23 +1357,24 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     if gate is not None and (err := gate.hold(ctx, name)) is not None:
         old = load_state(ctx)["stages"].get(name, {})
         before = old if old.get("status") == "done" else old.get("before")
-        mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
-        log(f"{name}: held: {err.message}")
-        ctx.events.error(err.kind, err.message, err.fix, title="The storyboard comes first", detail=err.message)
+        _hold(ctx, name, err, "storyboard", before=before)
         return False
     _unhold(ctx, name)
     return True
 
 
-def _signoff_gate(ctx: Ctx) -> bool:
-    """The render is about to run: with ``review.signoff`` on it needs cut, look and package signed for the current
-    stage keys (``rushes.signoff``), unless ``--no-signoff`` (noted, with what the gate would have said). A refusal
-    marks the render ``held`` and keeps its recorded key: the master on disk is still the one that key made."""
+def _signoff_gate(ctx: Ctx, name: str) -> bool:
+    """``name`` is about to work: with ``review.signoff`` on the render needs cut, look and package signed for the current
+    stage keys, every other step after the cut the cut alone (``rushes.signoff``), unless ``--no-signoff`` (noted at the
+    render, with what the gate would have said). A refusal marks the step ``held`` and keeps its recorded key: a master
+    on disk is still the one that key made. A draft is what somebody looks at first, so nothing in it waits."""
     from . import signoff  # noqa: PLC0415
 
-    if not signoff.enforced(ctx):
+    if type(ctx) is not Ctx or not signoff.before(ctx, name):
         return True
     if ctx.no_signoff:
+        if name != signoff.GATED_STAGE:
+            return True
         bad = signoff.holding(ctx)
         said = (
             f"the gate would have held it: {signoff.describe(bad)}"
@@ -1380,12 +1384,47 @@ def _signoff_gate(ctx: Ctx) -> bool:
         add_note(ctx, f"{now()} render: started with --no-signoff; {said}")
         log(f"render: --no-signoff; {said}")
         return True
-    err = signoff.gate(ctx)
+    err = signoff.gate(ctx, name)
+    if err is None and (err := _prepared(ctx)) is not None:  # a missing model or device: that is a failure
+        fields = failure_fields(name, err.envelope_kind, err)
+        _stage_failure(ctx, name, 0.0, err.message, {"kind": err.envelope_kind, "fix": err.fix, **fields})
+        return False
     if err is None:
         return True
-    mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
-    log(f"render: held: {err.message}")
+    old = load_state(ctx)["stages"].get(name, {})
+    waits_for = next((r["group"] for r in signoff.holding(ctx, signoff.before(ctx, name))), None)
+    more = {} if name == signoff.GATED_STAGE else {"before": old if old.get("status") == "done" else old.get("before")}
+    _hold(ctx, name, err, waits_for, **more)
     return False
+
+
+def _prepared(ctx: Ctx) -> RushesError | None:
+    """The cut was not signed when the run began, so nothing was prepared for the steps after it; it is by now (an undo
+    brought a signed cut back, or somebody signed it meanwhile). Done once, by the first of them."""
+    with _PREPARE:
+        prepare = ctx._shared.pop("after_the_cut", None)
+        try:
+            if prepare:
+                prepare()
+        except RushesError as e:
+            return e
+    return None
+
+
+def _hold(ctx: Ctx, name: str, err: RushesError, waits_for: str | None, **info: Any) -> None:
+    """``name`` may not start: its person has to answer first (``waits_for``: cut, look, package or storyboard)."""
+    mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, waits_for=waits_for, **info)
+    log(f"{name}: waits: {err.message}")
+    ctx.events.held(waits_for, err.message, err.fix)
+
+
+def waiting_for(ctx: Ctx, failed: str | None, states: dict[str, str]) -> str | None:
+    """What the person is asked when a run ended at the held step ``failed``; None when a step really failed."""
+    records = load_state(ctx)["stages"]
+    if any(records.get(n, {}).get("status") == "failed" for n, s in states.items() if s == "failed"):
+        return None
+    record = records.get(failed or "", {})
+    return record.get("waits_for") if record.get("status") == "held" else None
 
 
 def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool = False, only: list[str] | None = None) -> bool:
@@ -1977,6 +2016,12 @@ class Schedule:
         if state == "waiting":
             self.ctx.events.waiting(name, list(waits), lane=pl.lane if pl is not None else None)
 
+    def held(self, name: str, waits_for: str) -> None:
+        """``name`` did not start: it waits for the person's answer about the cut, look, package or storyboard."""
+        with self.lock:
+            self.doc["stages"][name].update(state="waiting", waits_on=[f"person:{waits_for}"])
+            self.write()
+
     def set_plan(self, doc: dict) -> None:
         """The plan of the whole run (`rushes.runplan`): expected times, who works on what, and the real times later."""
         with self.lock:
@@ -2057,7 +2102,16 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
-    ctx.failed = None
+    signoff = importlib.import_module(".signoff", __package__)
+    cut_first = type(ctx) is Ctx and not ctx.no_signoff and signoff.before(ctx, "matte") == ("cut",)
+    ctx._shared.pop("after_the_cut", None)
+    if cut_first:  # the question comes right after the cut: the same for the steps after it
+        upto = {n for n in names if n in signoff.GROUPS["cut"]}
+        deps = {n: d if n in upto else d | upto for n, d in deps.items()}
+        cut_first = bool(signoff.holding(ctx, ("cut",)))
+        if cut_first:
+            now_names = [n for n in now_names if n in upto]
+    ctx.failed = ctx.waits_for = None
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
     ctx._shared.pop("cancel_hooks", None)
@@ -2086,6 +2140,9 @@ def _run(
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:
             gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
+        if cut_first:
+            later = [n for n in names if n not in done and n not in signoff.GROUPS["cut"]]
+            ctx._shared["after_the_cut"] = lambda: preflight_plan(ctx, stages, later)
     except RushesError as e:
         plans = ctx._shared.get("stage_plan") or {}
         ctx.failed = e.stage or next(iter(plans), names[0] if names else None)
@@ -2161,6 +2218,8 @@ def _run(
 
     def on_state(n: str, state: str, pl: Any, waits: list[str]) -> None:
         sched.update(n, state, pl, waits)
+        if state == "failed" and (asks := waiting_for(ctx, n, {n: state})):
+            sched.held(n, asks)
         if plan is not None:
             try:
                 plan.on_state(n, state)
@@ -2214,6 +2273,7 @@ def _run(
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
+        ctx.waits_for = None if ok else waiting_for(ctx, ctx.failed, out.states)
         from . import job_report  # noqa: PLC0415
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)
@@ -2285,4 +2345,4 @@ def _run(
                         log(f"WARNING: utilization report disabled while writing ({type(e).__name__}: {e})")
                         ctx._shared["utilization_warning"] = True
             ctx._shared.pop("utilization_recorder", None)
-        ctx.events.end_run(ok, ctx.failed)
+        ctx.events.end_run(ok, ctx.failed, waits_for=ctx.waits_for)

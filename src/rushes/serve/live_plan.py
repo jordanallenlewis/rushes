@@ -589,7 +589,7 @@ class Plans:
         if not spoken:
             self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"]))])
         if not looks["sound"]:
-            stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
+            stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix comes later.", "ready": False})
 
         beats: list[float] = []
         if looks["sound"] and (bus := work / "fx_bus.wav").is_file():

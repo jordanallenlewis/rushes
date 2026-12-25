@@ -1,7 +1,9 @@
 # Sign off cut, look and package before the final render
 
-The final render is the expensive pass. With sign-off turned on, Rushes holds it until you have approved three things
-in order: the **cut**, the **look** (look and sound) and the **package**. Each approval is recorded with the stage keys it covered, so
+With sign-off turned on, Rushes asks you three things in order: the **cut**, the **look** (look and sound) and the
+**package**. It asks for the cut as soon as the cut is made, before the cut-out, the blur and the grading, so you never
+wait for slow work on a cut you do not want. It holds the final render, the most expensive pass, until all three are
+approved. Each approval is recorded with the stage keys it covered, so
 a later change re-opens only the approvals it touched.
 
 ## Turn it on
@@ -27,9 +29,12 @@ rushes signoff package my-take --profile talking-head
 rushes run my-take --profile talking-head                  # the render starts
 ```
 
-Run `rushes run` straight away instead and it stops at the render with `gate_failed` (exit 1); the message names
-each sign-off that is missing or stale and the fix names the next command. The render is then `held` in
-`rushes status`: it keeps the stage key of the master already on disk (if any), so nothing about that master is
+You can leave out `--to`: `rushes run` stops by itself after the cut, and once the cut is signed before the render. It
+says `WAITING FOR YOU` and what it waits for (exit 1, `gate_failed`, and `data.waits_for` in the JSON); the fix names the
+next command. Nothing failed, and the run is not recorded as failed: the event stream ends with `waits_for` and the
+studio shows the run as waiting. Before you sign the cut, watch it: the studio plays it with its sound from a small copy
+of the recording, or make a file with `rushes draft`. When you change the cut, only the cut is made again and you are
+asked again. The steps that wait are `held` in `rushes status`. For the render that means: it keeps the stage key of the master already on disk (if any), so nothing about that master is
 forgotten, but `rushes publish` refuses while the render is held, because the current inputs no longer match it.
 `rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
 render, and why.
@@ -79,7 +84,7 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
   key in `state.json`. Changing a caption style re-keys captions, so only `package` goes stale. Stage keys cascade
   through the files stages read, so a changed cut also re-keys the picture and caption stages that read the EDL, and
   all three re-open: the pieces themselves changed.
-- **The gate checks a render that would run.** A cached master is not re-checked; a render whose inputs changed is.
+- **The gate checks a step that would run.** A cached master is not re-checked; a render whose inputs changed is.
 - **You approve the last run, not pending edits.** Signing records the keys in `state.json`: the stages as they last
   ran. A profile change (`--set`, an edited profile file) or an edited `edits.json` that has not been run yet is not
   part of what you sign; the next run re-keys the stages it touches and those sign-offs go stale then.

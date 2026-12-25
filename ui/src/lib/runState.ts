@@ -173,6 +173,9 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
   };
 }
 
+/** What the run asks, before the sign-offs themselves are read. */
+const asked = (group: SignoffGroupName): NeedsYou => ({ title: `Waiting for you to sign off the ${group}`, covers: GROUP_COVERS[group], group, steps: [] });
+
 /** A check's short plain name, for one row per check (#132); the server's sentence says the rest. */
 export function checkName(name: string): string {
   const known: Record<string, string> = {
@@ -255,6 +258,7 @@ function runSeconds(r: RunView): number | null {
 }
 
 function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | null {
+  if (r.waitsFor) return null;
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
   const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
@@ -301,6 +305,7 @@ function capitalize(text: string): string {
 // The one-run signoff flag does not change the saved profile returned by signoff status.
 // Only a held render or an explicit sign-off error proves the gate actually stopped this run.
 function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): NeedsYou | null {
+  if (r.waitsFor) return r.waitsFor === 'storyboard' ? null : signoffNeed(signoff) ?? asked(r.waitsFor);
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
   const gate = [r.endError, r.stages.render?.error].some(e =>
     e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message)));
@@ -310,6 +315,7 @@ function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): 
 /** The run stopped before the first heavy step because the storyboard is not approved (review.storyboard). */
 const BOARD_FIRST = 'The storyboard comes first';
 function boardHold(r: RunView): NeedsYou | null {
+  if (r.waitsFor === 'storyboard') return { title: 'Waiting for you to approve the storyboard', covers: 'Nothing heavy starts before you have looked at it.', group: null, steps: [] };
   if (!r.ended || r.ok !== false) return null;
   const error = r.order.map((name) => r.stages[name]?.error).find((e) => e?.kind === 'gate_failed' && e.title === BOARD_FIRST);
   return error ? { title: 'Waiting for you to approve the storyboard', covers: error.message, group: null, steps: [] } : null;

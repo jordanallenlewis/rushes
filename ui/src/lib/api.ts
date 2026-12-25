@@ -304,7 +304,7 @@ export class Client {
     return this.get<{ differences: EditDifference[] }>(`api/takes/${enc(take)}/edits/compare`, { a, b });
   }
   /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
-  parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
+  parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean; signoff?: true }): Promise<DirectionAnswer> {
     return this.post<DirectionAnswer>(`api/takes/${enc(take)}/feedback/parse`, body, { profile });
   }
   /** `rushes doctor` for the first run: answered whole even when it fails (no ffmpeg). */

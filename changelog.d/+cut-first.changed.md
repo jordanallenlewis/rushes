@@ -1,0 +1,1 @@
+With sign-off on, Rushes asks for the cut right after it is made, before the cut-out, the blur and the grading, and the studio plays it with its sound. After a change only the cut is made again, the time shown before it counts only what the change touches, and a run that waits for you is recorded as waiting, not as failed.

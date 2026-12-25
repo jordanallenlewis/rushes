@@ -228,6 +228,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if ctx.waits_for:
+        summary["waits_for"] = ctx.waits_for
     if "copilot" in ctx._shared:
         summary["copilot"] = ctx._shared["copilot"]
     if missed := {k: v["without_model"] for k, v in st["stages"].items() if v.get("without_model")}:
@@ -280,7 +282,11 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print(f"Next step: {fix}", file=sys.stderr)
             print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
         else:
-            print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
+            print(
+                f"{'WAITING FOR YOU' if ctx.waits_for else 'FAILED'}: {ctx.outdir}\n{name}: {err.message}"
+                + (f"\nfix: {err.fix}" if err.fix else ""),
+                file=sys.stderr,
+            )
     rc = EXIT[err.kind]
     if args.json:
         rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
@@ -292,6 +298,8 @@ def _report_usage(args: argparse.Namespace, ctx: Any, human: bool) -> None:
     """The anonymous report of a run that ended (`rushes.telemetry`), after everything it had to say was said."""
     from . import telemetry  # noqa: PLC0415
 
+    if ctx.waits_for:
+        return  # it has not ended: its person is asked something
     person = human and sys.stderr is not None and sys.stderr.isatty()
     ran = ctx._shared.get("ran")
     telemetry.after_run(
@@ -2712,6 +2720,19 @@ def cmd_style_match(args: argparse.Namespace) -> int:
     return 0
 
 
+def _direction_effect(ctx: Any, prof: Any, parsed: dict) -> dict | None:
+    """What a proposed change would make again (``edit_effects.effect``): for the time the studio says before it is made.
+    A look that writes nothing; None when it is not known."""
+    from . import feedback, thread  # noqa: PLC0415
+
+    if not parsed["understood"] or not parsed["changes"]:
+        return None
+    try:
+        return feedback.apply_to_run(ctx, prof, dry_run=True, peek=True, direction=thread._merge({}, parsed, None))["effect"]
+    except (RushesError, OSError, KeyError, ValueError):
+        return None
+
+
 def cmd_feedback(args: argparse.Namespace) -> int:
     from . import feedback  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -2751,7 +2772,10 @@ def cmd_feedback(args: argparse.Namespace) -> int:
                 fix='rushes feedback parse <take> --text "2 seconds longer" --id <decision id>',
             )
         d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+        d["effect"] = _direction_effect(ctx, prof, d)
         lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
+        if d["effect"]:
+            lines.append(d["effect"]["say"])
         _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
         return 0
     if args.draft and (args.dry_run or args.propose):

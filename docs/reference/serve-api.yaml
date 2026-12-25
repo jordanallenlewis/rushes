@@ -9,7 +9,7 @@
 #  2. Take ids are ONE path segment: a folder directly under --root. Profile, stage and media names are single safe
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$). Anything else is 404 (confinement; nothing is revealed).
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
-#     Run state is running | paused | done | failed | cancelled (sketch: running | done | failed).
+#     Run state is running | paused | done | failed | waiting | cancelled (sketch: running | done | failed).
 #  4. POST /run answers 202 (not 200) with {run_id, state, pid}.
 #  5. GET /qa reads out/qa.json: there is no `rushes qa` command (`rushes review` writes files), so it is serve-only.
 #  6. New read-only data for the waveform, words and cut points: /api/takes/{take}/data/{words|edl|peaks}.
@@ -1762,7 +1762,7 @@ paths:
   /api/takes/{take}/feedback/parse:
     post:
       tags: [cli]
-      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message}; writes no feedback or edits, only the review pack it reads (work/draft/review.json, as GET review-pack does). Body at most 64 KB (413), text at most 2000 characters, at a finite number of seconds, 0 or more"
+      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message, effect: {stages, pieces, seconds, say} | null}; effect is what it would make again, in seconds measured in this project: of a step that keeps its pieces only the touched ones, and with signoff: true only up to the question about the cut; writes no feedback or edits, only the review pack it reads (work/draft/review.json, as GET review-pack does). Body at most 64 KB (413), text at most 2000 characters, at a finite number of seconds, 0 or more"
       description: >-
         A small deterministic parser understands longer or shorter by N seconds, remove this, put this back and moving
         the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
@@ -1777,7 +1777,7 @@ paths:
             schema:
               type: object
               required: [text]
-              properties: {text: {type: string}, at: {type: number}, id: {type: string}, propose: {type: boolean}}
+              properties: {text: {type: string}, at: {type: number}, id: {type: string}, propose: {type: boolean}, signoff: {type: boolean}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -2554,7 +2554,7 @@ components:
       required: [run_id, state, take, profile]
       properties:
         run_id: {type: string}
-        state: {enum: [running, paused, done, failed, cancelled]}
+        state: {enum: [running, paused, done, failed, waiting, cancelled]}
         take: {type: string}
         profile: {type: string}
         argv: {type: array, items: {type: string}, description: "the rushes argv (after `rushes`)"}

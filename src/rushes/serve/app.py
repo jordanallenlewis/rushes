@@ -814,6 +814,8 @@ def build_app(cfg: Config) -> Starlette:
             argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
         if body.get("propose") is True:
             argv.append("--propose")
+        if body.get("signoff") is True:  # the run that follows asks for the cut first: the time counts up to there
+            argv.append("--set=review.signoff=true")
         return await cli([*argv, *profile_flags()])
 
     @handle("thread show")
@@ -3256,6 +3258,8 @@ def _state(od: Path) -> str:
         return "none"
     if any(v.get("status") == "failed" for v in stages.values()):
         return "failed"
+    if any(v.get("status") == "held" for v in stages.values()):
+        return "waiting"  # for its person: a sign-off or the storyboard
     return "done" if (f := _inside(od, "out/master.mp4")) and f.is_file() else "partial"
 
 

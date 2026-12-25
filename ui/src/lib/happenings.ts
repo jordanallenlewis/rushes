@@ -7,7 +7,9 @@ export interface RunNews { run: Run; kind: 'done' | 'failed' | 'answer' }
 const BOARD_FIRST = 'The storyboard comes first';
 /** The run stopped because it waits for a sign-off or for the storyboard (the same rule as runState.ts). */
 export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
-  const e = run.envelope?.error ?? null;
+  const asks = (run.envelope?.data as { waits_for?: string } | null | undefined)?.waits_for;
+  if (asks) return asks === 'storyboard' ? 'storyboard' : 'signoff';
+  const e = run.envelope?.error ?? null; // a run of an older server
   if (!e) return null;
   if (e.kind === 'signoff' || (e.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message))) return 'signoff';
   if (e.kind === 'gate_failed' && ((e as { title?: string }).title === BOARD_FIRST || /storyboard/i.test(e.message))) return 'storyboard';
@@ -17,7 +19,7 @@ export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
 /** Runs that were going at the last look and ended since. A cancelled one is no news: somebody did that. */
 export function endedSince(before: Run[], now: Run[]): RunNews[] {
   const going = new Set(before.filter((r) => r.state === 'running' || r.state === 'paused').map((r) => r.run_id));
-  return now.filter((r) => going.has(r.run_id) && (r.state === 'done' || r.state === 'failed') && !r.argv?.includes('draft'))
+  return now.filter((r) => going.has(r.run_id) && (r.state === 'done' || r.state === 'failed' || r.state === 'waiting') && !r.argv?.includes('draft'))
     .map((run) => ({ run, kind: run.state === 'done' ? 'done' : needsAnswer(run) ? 'answer' : 'failed' }));
 }
 

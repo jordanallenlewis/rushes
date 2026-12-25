@@ -7,6 +7,8 @@ time from the seconds ``state.json`` measured in this project. ``markdown()`` pr
 Invariants:
 - Every row of the table is what the cache keys do. Test: tests/test_edit_effects.py::test_the_table_is_what_the_keys_do
 - A time is only said when every step was measured here. Test: tests/test_edit_effects.py::test_time_is_measured_or_not_known
+- A step that keeps its pieces counts only the ones the edit touches. Test: tests/test_edit_effects.py::test_the_time_counts_only_the_touched_pieces
+- A run that will ask for the cut first counts up to that question. Test: tests/test_edit_effects.py::test_the_time_ends_at_the_next_question
 """
 
 from __future__ import annotations
@@ -16,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from . import edit_log
-from .artifacts import _validator
+from .artifacts import _validator, read_artifact
+from .contract import RushesError
+from .cut_spans import PATTERN
 from .edit_log import _entries, difference
 from .pipeline import (
     STAGE_NAMES,
@@ -31,9 +35,12 @@ from .pipeline import (
     stage_graph,
 )
 from .profiles import Profile
+from .signoff import GROUPS, ORDER
 from .storyboard.bind import STEPS
 
 NOT_KNOWN = "not known yet"
+BY_PLACE = ("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans")  # edits that name a place in the recording
+BESIDE_S = 1.0  # a piece this close to a changed place may get another edge
 TABLE_PROFILE = "talking-head"
 PARTS = ("cut", "broll", "graphics", "moves", "qa")
 # What an edit of the storyboard asks of the steps (``storyboard.bind.pins_of``), once it is approved: edit -> (what it
@@ -111,20 +118,26 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
     direct = readers(stages, sections, flips, values) | pinned(stages, was, asks)
     off = set(ctx.p("stages.skip") or [])
     names = [n for n in STAGE_NAMES if n in after(ctx.profile, stages, direct) and n not in off and stage_enabled(ctx, stages[n])]
+    every, names = names, until_the_question(ctx, names)
     out: dict[str, Any] = {"stages": names, "pieces": [n for n in names if piecewise(stages[n])], "seconds": None, "kept": False}
     out["approve"] = waits and was != asks
     then = " Once the storyboard is approved." if out["approve"] else ""
-    if not names:
+    if not every:
         return out | {"seconds": 0.0, "say": "Nothing has to be made again."}
+    if not names:
+        return out | {"seconds": 0.0, "say": "Nothing has to be made again: the steps it changes have not run yet." + then}
     if kept.still_there(ctx, now, _values(ctx, before, now), asks):
         return out | {
             "seconds": 0.0,
             "kept": True,
             "say": "Nothing has to be made again: the earlier result is still here." + then,
         }
-    out["seconds"] = seconds(ctx, names)
+    # a piece keeps its result when the edit names only other places; every other kind of edit may reach all of them
+    share = touched(ctx, before, now) if changed and sections <= {*BY_PLACE} and not values and was == asks else 1.0
+    out["seconds"] = seconds(ctx, names, share)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
-    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
+    question = " Then it asks you again." if len(names) < len(every) and names[-1] in GROUPS["cut"] else ""
+    return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{question}{then}"}
 
 
 def step(ctx: Ctx, before: dict, now: dict) -> dict:
@@ -173,13 +186,65 @@ def _shared(ctx: Ctx, key: str) -> Any:
     return load(str(ctx.profile.path or ctx.profile.name)).get(key)
 
 
-def seconds(ctx: Ctx, names: list[str]) -> float | None:
-    """How long these stages take together, played with the lanes a run has, or None when one was never measured here."""
+def touched(ctx: Ctx, before: dict, now: dict) -> float:
+    """The share of the edit whose pieces are cut anew when its edits go from ``before`` to ``now``: the pieces at or
+    beside the places that changed, and what comes back into the edit. 1.0 when a place is not known."""
+    try:
+        pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"]
+        said = {r["id"]: r for r in read_artifact(ctx.w("sentences.json"), "sentences")}
+    except (OSError, KeyError, RushesError):
+        return 1.0
+    places = []
+    for name in BY_PLACE:
+        for x in set(before.get(name) or []) ^ set(now.get(name) or []):
+            if name in ("cut", "keep"):
+                if x not in said:
+                    return 1.0
+                places.append(("main", said[x]["t0"], said[x]["t1"]))
+            elif m := PATTERN.match(str(x).removeprefix("word:").removeprefix("trim:")):
+                places.append((m[1], int(m[2]) / 1000, int(m[3]) / 1000))
+            else:  # a trim by its review id
+                return 1.0
+    length = lambda p: p["src1"] - p["src0"]  # noqa: E731
+    near = [
+        p for p in pieces if any(p["rush"] == r and p["src0"] < b + BESIDE_S and a - BESIDE_S < p["src1"] for r, a, b in places)
+    ]
+    new = [b - a for r, a, b in places if not any(p["rush"] == r and p["src0"] < b and a < p["src1"] for p in pieces)]
+    return min(1.0, (sum(map(length, near)) + sum(new)) / max(1e-6, sum(map(length, pieces))))
+
+
+def _measured(st: Stage, record: dict, share: float) -> float | None:
+    """The seconds a finished step takes when ``share`` of the edit is new to it. One that keeps its pieces measured only
+    those it made last time."""
+    if record.get("secs") is None or record.get("note") == "take store":
+        return None
+    if not piecewise(st):
+        return float(record["secs"])
+    kept = record.get("range_cache") or {}
+    found, made = record.get("pieces_kept") or (int(kept.get("hits") or 0), int(kept.get("misses") or 0))
+    if found and not made:
+        return None  # it only looked its pieces up, so nobody knows how long one takes
+    return float(record["secs"]) * (made + found) / max(1, made) * share
+
+
+def until_the_question(ctx: Ctx, names: list[str]) -> list[str]:
+    """Those of ``names`` that a run makes before it asks its person: a new cut is asked for before anything after it.
+    Steps that an edit which already waits has not come to yet are not made *again*."""
+    records = load_state(ctx)["stages"]
+    waits = any(r.get("status") == "held" and r.get("waits_for") in ORDER for r in records.values())
+    if (waits or ctx.p("review.signoff", False)) and any(n in GROUPS["cut"] for n in names):
+        return [n for n in names if n in GROUPS["cut"]]
+    return [n for n in names if finished_record(records.get(n))] if waits else names
+
+
+def seconds(ctx: Ctx, names: list[str], share: float = 1.0) -> float | None:
+    """How long these stages take together, played with the lanes a run has, or None
+    when one was never measured here. ``share``: of the edit whose pieces are new (``touched``)."""
     from . import runplan  # noqa: PLC0415
 
-    records = load_state(ctx)["stages"]
-    took = {n: r["secs"] for n in names if (r := finished_record(records.get(n))).get("secs") is not None}
-    if len(took) < len(names) or any(finished_record(records[n]).get("note") == "take store" for n in names):
+    records, stages = load_state(ctx)["stages"], load_stages()
+    took = {n: s for n in names if (s := _measured(stages[n], finished_record(records.get(n)), share)) is not None}
+    if len(took) < len(names):
         return None
     graph = stage_graph(ctx.profile)
     steps = {n: runplan.Step(n, float(s), "measured") for n, s in took.items()}

@@ -85,6 +85,7 @@
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
+      {#if summary.needsYou.group === 'cut'}<button class="btn watch" onclick={onreview}><Icon name="play" />Watch the cut</button>{/if}
       {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
       {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
@@ -179,8 +180,8 @@
     .top { gap: var(--s-3); }
     h1 { font-size: var(--fs-lg); min-width: 0; }
     /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
-    .failed .top, .top:has(.eta, .going) { flex-wrap: wrap; }
-    .failed h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }
+    .failed .top, .top:has(.eta, .going, .watch) { flex-wrap: wrap; }
+    .failed h1, .top:has(.eta, .going, .watch) h1 { flex-basis: 100%; }
     .top .eta { flex: 1; text-align: left; }
     .top .going { margin-left: auto; }
   }

@@ -25,3 +25,14 @@ test('a held render signs the requested group before continuing', async ({ page 
   await sign;
   await run;
 });
+
+test('Review signs the question of the run and lets it go on', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.locator('.status-strip h1')).toHaveText('Waiting for you to sign off the package', { timeout: 40_000 });
+  await page.getByRole('tab', { name: /^Review/ }).first().click();
+  const sign = page.waitForRequest((r) => r.method() === 'POST' && /\/signoff\/package/.test(r.url()));
+  const run = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run/.test(r.url()));
+  await page.getByRole('button', { name: 'Sign off the package' }).click();
+  await sign;
+  expect((await run).postDataJSON()).toMatchObject({ signoff: true });
+});

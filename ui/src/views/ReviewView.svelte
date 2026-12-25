@@ -7,6 +7,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
+  import { autonomy } from '../lib/autonomy.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -167,6 +168,25 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
+  // the sign-off the run stopped for: signed here it goes on, and a change made here is asked about again
+  const asks = $derived(s.run.ended && s.run.waitsFor && s.run.waitsFor !== 'storyboard' ? s.run.waitsFor : null);
+  const asksAgain = $derived(asks || (autonomy.level === 'hands-on' && app.caps.signoff) ? { signoff: true as const } : {});
+  let signing = $state(false);
+  async function signAndGoOn() {
+    if (!asks || signing) return;
+    signing = true;
+    try {
+      s.signoff = signoff = await app.client.sign(s.take, s.profile, asks, '');
+      app.toast('ok', `Signed off the ${asks}`);
+      await app.client.run(s.take, { profile: s.profile, signoff: true });
+      await s.refreshRun();
+      app.go({ view: 'run' });
+    } catch (e) {
+      app.error(e, `Could not sign off the ${asks}`);
+    } finally {
+      signing = false;
+    }
+  }
   const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
   const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
@@ -540,7 +560,7 @@
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
-        await app.client.run(s.take, { profile: s.profile });
+        await app.client.run(s.take, { profile: s.profile, ...asksAgain });
         app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${stepInSentence(r.rerun_from)}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
@@ -897,10 +917,11 @@
 </script>
 
 {#snippet actions()}
+  {#if asks && !pending && !shell.phone && !s.profileMissing}<button class="btn primary" disabled={saving || signing || !!activeId} data-command="review.sign" onclick={signAndGoOn}><Icon name="check" size={14} />Sign off the {asks}</button>{/if}
   {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <button class="btn" class:primary={!asks || !!pending || shell.phone} disabled={saving || !pending || waits || !!s.profileMissing} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
   {:else}
     <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}

@@ -278,3 +278,13 @@ it('reserves Answer for a pending decision outside a run or sign-off', () => {
   }
   expect(offerAnswer({ kind: 'needs-you', needsYou: { group: 'cut' } } as RunSummary, true, false)).toBe(false);
 });
+
+it('a run that waits for its person says so, and nothing failed', () => {
+  seq = 0;
+  const r = fold([start(['cut', 'matte', 'bokeh']), begin('cut'), done('cut', 2), begin('matte'), event('held', 'matte', { waits_for: 'cut', message: 'x', secs: 0 }), event('run_end', null, { ok: false, failed: null, waits_for: 'cut' })]);
+  expect([r.waitsFor, r.failed, r.stages.matte.status]).toEqual(['cut', null, 'waiting']);
+  const s = summarize({ r, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
+  expect([s.kind, s.headline, s.failure]).toEqual(['needs-you', 'Waiting for you to sign off the cut', null]);
+  const board = summarize({ r: { ...r, waitsFor: 'storyboard' }, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
+  expect(board.headline).toBe('Waiting for you to approve the storyboard');
+});
