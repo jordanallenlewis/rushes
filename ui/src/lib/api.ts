@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
   Capabilities,
@@ -225,6 +226,7 @@ export class Client {
       keep: caps.keep === true,
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
+      live_edit: caps.live_edit === true,
       hub: caps.hub === true,
     };
   }
@@ -269,12 +271,24 @@ export class Client {
     return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile, rev });
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
-  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
+  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true }): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, choice ?? {}, { profile });
   }
   /** What Apply would make again for these decisions; nothing is written. */
   previewFeedback(take: string, profile: string, feedback: Feedback): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, { dry_run: true, feedback }, { profile });
+  }
+  /** The planned edit as it plays before it is rendered (#1050); `rev` of the last answer: only when it changed. */
+  planned(take: string, profile: string, rev?: string): Promise<LiveAnswer> {
+    return this.get<LiveAnswer>(`api/takes/${enc(take)}/live`, { profile, rev });
+  }
+  liveUrls(take: string, profile: string): LiveUrls {
+    return {
+      light: (key, path) => this.light(take, key, path),
+      still: (key, at) => this.light(take, key, 'still.jpg', at),
+      sound: (name, stamp) => this.url(`media/${enc(take)}/${enc(profile)}/@sound/${name}.wav`, { v: stamp }, true),
+      font: (key) => this.url(`media/${enc(take)}/@font/${key}`, {}, true),
+    };
   }
   /** Every change of the edit, its named versions, and what the video does not show yet. */
   edits(take: string, profile: string): Promise<EditsView> {
@@ -296,8 +310,8 @@ export class Client {
     return this.get<DoctorAnswer>('api/doctor');
   }
   /** `rushes thread show`: the take's steering thread (#40), as saved; it survives a reload and a serve restart. */
-  thread(take: string): Promise<Thread> {
-    return this.get<Thread>(`api/takes/${enc(take)}/thread`);
+  thread(take: string, profile?: string): Promise<Thread> {
+    return this.get<Thread>(`api/takes/${enc(take)}/thread`, { profile });
   }
   /** `rushes thread say`, then the run it needs (with the body's sign-off choice, never chosen by serve). */
   say(take: string, body: ThreadSay): Promise<ThreadSaid> {

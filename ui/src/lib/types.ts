@@ -77,6 +77,8 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
+  live_edit?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }
@@ -684,6 +686,10 @@ export interface OverlayEntry extends EntryBase {
   box?: Box;
   ref?: string;
 }
+/** broll, card, layout: a picture over the edit, or the presenter full frame, for a time. */
+export interface SpanEntry extends EntryBase { out0: number; out1: number; kind?: string; phrase?: string; text?: string; reason?: string; ref?: string }
+/** music, ambience, sfx: what is heard under or on the edit; no times when nothing was chosen. */
+export interface SoundEntry extends EntryBase { out0: number | null; out1: number | null; kind: string; choice: string; reason?: string; ref?: string }
 export interface DraftFinding {
   kind: string; time: number; reason: string; decision?: FeedbackDecision;
 }
@@ -705,6 +711,10 @@ export interface ReviewPack {
   overlays: OverlayEntry[];
   trims?: TrimEntry[];
   moves?: MoveEntry[];
+  broll?: SpanEntry[];
+  cards?: SpanEntry[];
+  layout?: SpanEntry[];
+  sound?: SoundEntry[];
   warnings: string[];
   links: { draft: string | null; review: string | null };
   path?: string;
@@ -782,11 +792,13 @@ export interface ThreadMessage {
   decisions?: string[];
   rerun_from?: string | null;
 }
-export interface Thread { messages: ThreadMessage[] }
+export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
   message: ThreadMessage;
   reply: ThreadMessage;
+  /** Said while a run works: the run picks it up, and the message and its answer come then. */
+  waiting?: { id: string } | null;
   rerun_from: string | null;
   next: string | null;
   run: Run | null;
@@ -825,6 +837,8 @@ export interface FeedbackApplied {
   conflicts: { id: string; message: string; fix?: string }[];
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
+  /** Sent while a run works: what the run picks up (null: nothing in the edit changes). */
+  waiting?: { id: string } | null;
   next: string | null;
   /** The earliest stage the applied changes touch (null when nothing changed). The re-run itself starts at the first
    * stage that is out of date, which can be earlier (an earlier Apply whose run failed). */

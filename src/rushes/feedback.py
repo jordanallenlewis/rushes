@@ -1284,11 +1284,13 @@ def apply_to_run(
     copilot_action: str | None = None,
     direction: dict | None = None,
     take_choice: tuple[int, int] | None = None,
+    peek: bool = False,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
-    without the take's own values (they are checked again on top of it). Returns the command's data."""
+    without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
+    holds the folder, without its locks. Returns the command's data."""
     from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
@@ -1314,8 +1316,12 @@ def apply_to_run(
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
-    edit_log.settle(take)  # an edit made while a run was reading the file comes first
-    with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
+    if peek and not dry_run:
+        raise RushesError("internal", "a look without the locks writes nothing: peek needs dry_run")
+    if not peek:
+        edit_log.settle(take)  # an edit made while a run was reading the file comes first
+    held = nullcontext() if peek else RunLock(run)
+    with held, nullcontext() if peek else EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
 
         def build() -> dict:
             return review_pack.build(

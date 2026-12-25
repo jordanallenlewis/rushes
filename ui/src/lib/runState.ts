@@ -135,8 +135,6 @@ export interface RunSummary {
   failure: Failure | null;
   finishing: boolean;
   needsYou: NeedsYou | null;
-  /** The stage a stopped (not failed) run can resume from. */
-  stoppedStage: string | null;
 }
 
 // Only a pending confirmation or disambiguation needs a reply. Sign-off has its own action.
@@ -398,7 +396,6 @@ export function summarize(i: {
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,
     needsYou,
-    stoppedStage: kind === 'stopped' && i.stopped ? i.stopped.stage : null,
   };
 }
 

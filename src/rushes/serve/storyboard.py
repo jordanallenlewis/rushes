@@ -33,7 +33,7 @@ from ..util import log, now
 from . import guard
 
 KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
-PART = re.compile(r"light/\d{3}\.mp4|voice24\.wav")
+PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g|webp)")
 REV = re.compile(r"[0-9a-f]{8}")
 STILL_WIDTH = 480
 KEEP_BOARDS = 40

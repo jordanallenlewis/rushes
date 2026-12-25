@@ -25,7 +25,7 @@ import math
 from typing import Any
 
 from ..contract import RushesError
-from .board import spell
+from .board import STUMBLE_GAP_S, spell
 
 LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
 PART_MIN_S = 0.5  # a part shorter than this is no part
@@ -219,6 +219,14 @@ def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
     return out
 
 
+def taken_out(t0: float, t1: float, trims: list[list[float]]) -> bool:
+    """Whether a word goes with one of a part's cuts. A cut leaves half of ``STUMBLE_GAP_S`` beside each word that stays, so
+    a stumble right after the word before it can lie in that air and not in the cut: it goes too. A word that stays ends
+    before the air begins."""
+    air = STUMBLE_GAP_S / 2 + 0.005  # the cuts are written in hundredths of a second
+    return any(a <= (t0 + t1) / 2 <= b or (a - air <= t0 and t1 <= b + air) for a, b in trims)
+
+
 def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dict[str, list[list]]:
     """Per part its captions as ``[t0, t1, text, starts]`` in the recording's time: the page only moves them.
     ``starts``: when each word of the text is said, for the word that lights up."""
@@ -227,8 +235,7 @@ def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dic
     for b in [*doc["beats"], *doc["left_out"]]:
         cues: list[list] = []
         for text, t0, t1 in (words.get(b["id"]) or {}).get("words", []):
-            mid = (t0 + t1) / 2
-            if any(x <= mid <= y for x, y in b["heard"]["trims"]):
+            if taken_out(t0, t1, b["heard"]["trims"]):
                 continue
             last = cues[-1] if cues else None
             if last and len(last[2]) + 1 + len(text) <= most and t0 - last[1] < 0.5 and last[2][-1] not in ".?!":

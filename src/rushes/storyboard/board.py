@@ -44,6 +44,9 @@ _TIE = set(
 
 
 # ------------------------------------------------------------------------------------------------------------- units
+STUMBLE_GAP_S = 0.15  # the pause left where a stumble went, half of it on each side
+
+
 def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float, list[list[float]]]:
     """Seconds the words ``idx`` play for, and the spans inside them that are taken out."""
     out, gone = 0.0, []
@@ -53,7 +56,7 @@ def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float,
         if k:
             gap = w["t0"] - words[idx[k - 1]]["t1"]
             skipped = i - idx[k - 1] > 1
-            keep = min(gap, 0.15 if skipped else max_pause)
+            keep = min(gap, STUMBLE_GAP_S if skipped else max_pause)
             out += max(0.0, keep)
             if gap - keep > 0.05:
                 a = words[idx[k - 1]]["t1"] + keep / 2

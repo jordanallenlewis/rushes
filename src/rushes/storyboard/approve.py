@@ -45,7 +45,7 @@ _LOCK = threading.RLock()
 def said_in(row: dict, said: dict | None, trims: list[list[float]]) -> list[list]:
     """The words of a part that play: inside its edges and not taken out."""
     inside = [w for w in (said or {}).get("words", []) if w[1] >= row["t0"] - 0.02 and w[2] <= row["t1"] + 0.02]
-    return [w for w in inside if not any(a <= (w[1] + w[2]) / 2 <= b for a, b in trims)]
+    return [w for w in inside if not edits.taken_out(w[1], w[2], trims)]
 
 
 def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[dict]:
