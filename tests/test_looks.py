@@ -56,6 +56,27 @@ def test_thumbnails_and_vertical_cuts(look):
             at(**bad)
 
 
+def test_the_vertical_cut_of_an_older_version(look):
+    """shorts.json names its files by their whole path; in a kept version, and in a project that was moved, they lie elsewhere."""
+    import json
+    import shutil
+
+    from rushes import history
+
+    take, run, at = look
+    (run / "out" / "short_1.mp4").write_bytes((take / "take.mp4").read_bytes())
+    (run / "out" / "shorts.json").write_text(json.dumps({"items": [{"file": str(run / "out" / "short_1.mp4"), "dur": 3.0}]}))
+    history.record(run, take)
+    (run / "out" / "short_1.mp4").unlink()
+    assert at(of="vertical", version=1)["pictures"]
+    moved = run.with_name("moved")
+    shutil.copytree(run / "versions" / "1" / "out", moved / "out")
+    assert [c["path"] for c in history.outputs(moved) if c["kind"] == "vertical"] == ["out/short_1.mp4"]
+    for bad in ("..", ".", "/", "../../short_1.mp4/..", 7):
+        (moved / "out" / "shorts.json").write_text(json.dumps({"items": [{"file": bad}]}))
+        assert not [c for c in history.outputs(moved) if c["kind"] == "vertical"]
+
+
 def test_only_known_files_are_read(look, tmp_path):
     take, run, at = look
     (tmp_path / "secret.mp4").write_bytes((take / "take.mp4").read_bytes())

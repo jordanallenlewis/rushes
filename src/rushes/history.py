@@ -73,8 +73,9 @@ def outputs(run: Path) -> list[dict]:
         cards.append({"kind": "main", "label": "Main cut", "path": "out/master.mp4", "duration_s": dur, "width": w, "height": h})
     shorts = _jload(out / "shorts.json") or {}
     for i, s in enumerate(shorts.get("items") or [] if isinstance(shorts, dict) else []):
-        f = out / str(s.get("file") or "")
-        if not s.get("file") or not f.is_file() or f.parent != out:
+        # the step writes the whole path; in a kept version, or a project that was moved, the file lies beside this list
+        f = out / Path(str(s.get("file") or "")).name
+        if f.parent != out or not f.is_file():
             continue
         size = (s.get("crop") or {}).get("size") or [None, None]
         w, h = (size + [None, None])[:2] if isinstance(size, list) else (None, None)
