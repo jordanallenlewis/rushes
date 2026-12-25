@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import functools
 import importlib.util
 import io
@@ -156,7 +157,7 @@ def links(page: Page) -> Iterator[tuple[int, str]]:
     # Code shows a link's text, not a link: blank it, and keep the length so the line numbers stay right.
     prose = _CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), prose)
     for m in re.finditer(
-        r"""\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|^\s{0,3}\[[^\]]+\]:\s+(\S+)|\b(?:src|href|srcset)=["']([^"']+)["']""",
+        r"""\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|^[ ]{0,3}\[[^\]]+\]:\s+(\S+)|\b(?:src|href|srcset)=["']([^"']+)["']""",
         prose,
         re.M,
     ):
@@ -277,11 +278,21 @@ def _relax(parser: argparse.ArgumentParser) -> None:
         g.required = False
 
 
-@functools.lru_cache(maxsize=2)
-def _parser(mention: bool) -> argparse.ArgumentParser:
+def as_installed() -> argparse.ArgumentParser:
+    """The command line as a new install has it. RUSHES_HUB_URL=none (the test suite sets it) hides some of it."""
     from rushes.cli import build_parser
 
-    p = build_parser()
+    kept = os.environ.pop("RUSHES_HUB_URL", None)
+    try:
+        return build_parser()
+    finally:
+        if kept is not None:
+            os.environ["RUSHES_HUB_URL"] = kept
+
+
+@functools.lru_cache(maxsize=2)
+def _parser(mention: bool) -> argparse.ArgumentParser:
+    p = as_installed()
 
     def exact(q: argparse.ArgumentParser) -> None:  # a shortened flag works today and breaks when a second one starts alike
         q.allow_abbrev = False
@@ -405,24 +416,23 @@ def _scalar(text: str) -> object:
 
 
 @functools.lru_cache(maxsize=None)
-def _refused_value(pair: str) -> str | None:
-    """What the profile loader says about ``--set <pair>``."""
-    import copy
-
+def _refused_values(pairs: tuple[str, ...]) -> str | None:
+    """What the profile loader says about these ``--set`` values, taken together."""
     from rushes import profiles
 
-    key, _, value = pair.partition("=")
+    def is_form(value: str) -> bool:  # a form, a range or a choice, not a value
+        return "#RRGGBB" in value or _placeholder(value.strip("\"'")) or bool(re.search(r"\bor\b", value))
+
+    pairs = tuple(p for p in pairs if not is_form(p.partition("=")[2]))
     try:
-        if any(key.startswith(k + ".") for k in profiles._DICT_KEYS):
-            profile = profiles.load("base", overrides=[pair], validate_it=False)
+        if any(p.startswith(k + ".") for p in pairs for k in profiles._DICT_KEYS):
+            profile = profiles.load("base", overrides=list(pairs), validate_it=False)
         else:  # the same without reading every file again
             profile = copy.copy(_base()[0])
-            profile.values = {**profile.values, key: _scalar(value)}
+            profile.values = profile.values | {k: _scalar(v) for k, _, v in (p.partition("=") for p in pairs)}
         errors = profiles.validate(profile)
     except profiles.ProfileError as e:
         errors = [str(e)]
-    if "#RRGGBB" in value or re.search(r"\bor\b|\.\.", value):  # a form, a range or a choice, not a value
-        return None
     return next((e for e in errors if e not in _base()[1] and not READERS_OWN.search(e)), None)
 
 
@@ -434,9 +444,7 @@ def wrong_setting(key: str, value: str | None = None) -> str | None:
 
         near = difflib.get_close_matches(key, sorted(keys), n=1)
         return f"{key} is no profile key" + (f"; did you mean {near[0]}?" if near else "")
-    if value is None or _placeholder(value.strip("\"'")):
-        return None
-    return _refused_value(f"{key}={value}")
+    return None if value is None else _refused_values((f"{key}={value}",))
 
 
 def _inside_table(key: str) -> bool:
@@ -476,11 +484,9 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
     except (SystemExit, TypeError, ValueError, KeyError, AttributeError) as e:
         return f"{type(e).__name__}: {e}"
     pairs = getattr(ns, "set", None) or []
-    for pair in pairs if isinstance(pairs, list) else [pairs]:
-        key, eq, value = str(pair).partition("=")
-        if not eq or "..." in key or _placeholder(key) or getattr(ns, "cmd", "") not in ("run", "draft", None, "storyboard"):
-            continue
-        if bad := wrong_setting(key, value):
+    if getattr(ns, "cmd", "") in ("run", "draft", "storyboard", None) and isinstance(pairs, list):
+        real = tuple(p for p in map(str, pairs) if "=" in p and not _placeholder(p.partition("=")[0]))
+        if bad := next(filter(None, (wrong_setting(p.partition("=")[0]) for p in real)), None) or _refused_values(real):
             return bad
     name = getattr(ns, "profile", None)
     if isinstance(name, str) and not _placeholder(name) and name not in _profile_names() and not _own_profile(name, page):
@@ -755,12 +761,13 @@ def _code_text() -> str:
     out = []
     for folder in ("src", "scripts", "ui/src", "desktop", "plugins", "tests", ".github", "ui/tests"):
         for f in (ROOT / folder).rglob("*"):
+            if f.name.startswith("test_docs_"):
+                continue  # made-up names
             if f.suffix in (".py", ".sh", ".ts", ".svelte", ".rs", ".js", ".mjs", ".yml", ".toml") and not LEFT_OUT.search(
                 f.as_posix()
             ):
                 out.append(f.read_text("utf-8", "replace"))
-    own = Path(__file__).resolve()
-    out += [f.read_text("utf-8") for f in (ROOT / "Dockerfile", ROOT / "hatch_build.py", *(ROOT / "ui").glob("*.ts")) if f != own]
+    out += [f.read_text("utf-8") for f in (ROOT / "Dockerfile", ROOT / "hatch_build.py", *(ROOT / "ui").glob("*.ts"))]
     return "\n".join(out)
 
 
@@ -897,7 +904,7 @@ def reached(root: Path, start: str) -> set[str]:
 
 def check_shape(root: Path) -> Iterator[Finding]:
     """Every kind of page has an index that lists all of its pages, and every stage a reference page and a guide."""
-    from rushes.pipeline import STAGE_NAMES
+    from rushes.pipeline import LAYERS, STAGE_NAMES
 
     front = reached(root, "docs/README.md")
     for kind, index in SECTIONS.items():
@@ -920,6 +927,8 @@ def check_shape(root: Path) -> Iterator[Finding]:
         seen.add(name)
         todo += reached(root, name)
     for name in sorted(every - seen):
+        if name.startswith("docs/assets/"):  # where pictures come from: found beside the pictures
+            continue
         yield Finding(name, 1, "index", "no page leads here from docs/README.md")
 
     rows = {}
@@ -934,17 +943,107 @@ def check_shape(root: Path) -> Iterator[Finding]:
             yield Finding(GUIDES, 1, "stage", f"{stage} has no reference page in the index")
         if not any(t.startswith("../how-to/") for t in targets):
             yield Finding(GUIDES, 1, "stage", f"{stage} has no how-to guide in the index")
+    first = {stage: found[0] for stage, found in rows.items()}
+    for stage, (no, cells) in first.items():
+        if stage in LAYERS and cells[1:2] != [LAYERS[stage]]:
+            yield Finding(GUIDES, no, "stage", f"{stage} is on the layer {LAYERS[stage]}")
+    order = [s for s in sorted(first, key=lambda s: first[s][0]) if s in STAGE_NAMES]
+    if order != [s for s in STAGE_NAMES if s in first]:
+        yield Finding(GUIDES, 1, "stage", "the stages are not in the order they run in")
     for stage in rows:
         if stage not in [*STAGE_NAMES, "publish"]:
             yield Finding(GUIDES, rows[stage][0][0], "stage", f"{stage} is no stage")
 
 
+DIAGRAM = "docs/explanation/pipeline-order.md"
+ALL_ON = [f"{s}.enabled=true" for s in ("matte", "skin", "bokeh", "camoverlay", "cards")] + ['graphics.type.where="beside"']
+
+
+def edges(mermaid: str) -> set[tuple[str, str]]:
+    """The arrows of a Mermaid flowchart: ``a --> b & c --> d``."""
+    out = set()
+    for line in mermaid.splitlines():
+        steps = [[n.strip() for n in part.split("&")] for part in line.split("-->")]
+        for left, right in zip(steps, steps[1:], strict=False):
+            out |= {(a, b) for a in left for b in right}
+    return out
+
+
+def check_diagram(root: Path) -> Iterator[Finding]:
+    """The drawn stage graph is the one a run follows, with the arrows left out that follow from others."""
+    from rushes import pipeline, profiles
+
+    graph = pipeline.stage_graph(profiles.load("base", overrides=ALL_ON, validate_it=False))
+
+    def before(stage: str) -> set[str]:
+        return set().union(*({d} | before(d) for d in graph[stage])) if graph[stage] else set()
+
+    waits = {(a, b) for b in graph for a in graph[b] if not any(a in before(c) for c in graph[b])}
+    block = next((b for b in _page(root, DIAGRAM).blocks if b.lang == "mermaid"), Block(1, "", ""))
+    for a, b in sorted(waits - edges(block.text)):
+        yield Finding(DIAGRAM, block.line, "diagram", f"{b} waits for {a}: the arrow is missing")
+    for a, b in sorted(edges(block.text) - waits):
+        yield Finding(DIAGRAM, block.line, "diagram", f"{a} --> {b}: a run does not wait like this")
+
+
+def on_in() -> dict[str, list[str]]:
+    """For every stage a style can switch off: the built-in styles that have it on."""
+    from rushes import pipeline, profiles
+
+    # "<stage>.enabled" where there is one; these have a setting of another kind
+    other = {
+        "sfx": lambda p: p.get("sound.sfx", "off") != "off",
+        "chapterstrip": lambda p: bool(p.get("chapters.strip")),
+        "spokentype": lambda p: (p.get("graphics.type") or {}).get("where", "off") != "off",
+    }
+    styles = {n: profiles.load(str(f)) for n, f in ((f.stem, f) for f in sorted(profiles.BUILTIN.glob("*.toml")))}
+    out = {}
+    for stage in pipeline.STAGE_NAMES:
+        is_on = other.get(stage) or (lambda p, key=f"{stage}.enabled": bool(p.get(key)))
+        if stage in other or f"{stage}.enabled" in styles["base"].values:
+            on = [n for n, p in styles.items() if is_on(p)]
+            if "base" not in on:
+                out[stage] = [n for n in on if n != "base"]
+    return out
+
+
+def check_on_in(root: Path) -> Iterator[Finding]:
+    """The table of the stages that are off in base, and the styles that switch them on."""
+    said = {}
+    for no, line in _page(root, GUIDES).prose:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 2 and re.fullmatch(r"[a-z]+", cells[0]):
+            said[cells[0]] = (no, re.findall(r"`([^`]+)`", cells[1]))
+    want = on_in()
+    for stage in sorted(want.keys() | said.keys()):
+        no, names = said.get(stage, (1, None))
+        if names != want.get(stage):
+            is_on = ", ".join(want[stage]) or "none" if stage in want else "every style that does not switch it off"
+            yield Finding(GUIDES, no, "stage", f"{stage} is on in: {is_on}")
+
+
+GATES = "docs/stages/qa.md"
+
+
+def check_gates(root: Path) -> Iterator[Finding]:
+    """The checks of a finished video: each one the code names has a place on the page, and no row is made up."""
+    qa = (ROOT / "src/rushes/stages/qa.py").read_text("utf-8")
+    text = _page(root, GATES).text
+    for gate in sorted(set(re.findall(r'\bgates\["(\w+)"\]\s*=', qa))):
+        if f"`{gate}`" not in text:
+            yield Finding(GATES, 1, "gate", f"{gate} is not on the page")
+    for no, line in _page(root, GATES).prose:
+        if m := re.match(r"^\| ((?:`\w+`(?:, | / )?)+) \|", line):
+            for gate in re.findall(r"`(\w+)`", m[1]):
+                if not re.search(rf"\b{gate}\b", _code_text()):
+                    yield Finding(GATES, no, "gate", f"{gate}: no check has this name")
+
+
 def generated(root: Path) -> Iterator[tuple[str, str, Callable[[], str]]]:
     """(page, the command that writes it, what it should hold) for every page the code writes."""
     from rushes import contract, contracts, edit_effects, schema
-    from rushes.cli import build_parser
 
-    yield "docs/reference/cli.md", "rushes contract --markdown", lambda: contract.contract_markdown(build_parser())
+    yield "docs/reference/cli.md", "rushes contract --markdown", lambda: contract.contract_markdown(as_installed())
     yield "docs/profile-reference.md", "rushes profile schema --markdown", schema.reference_markdown
     yield "docs/reference/edits.md", "rushes edits table --markdown", edit_effects.markdown
     yield "docs/reference/contract-coverage.md", "python -m rushes.contracts", contracts.coverage_markdown
@@ -988,7 +1087,7 @@ def _pages(root: Path, names: list[str]) -> list[Finding]:
 
 
 def _whole(root: Path) -> list[Finding]:
-    return [*check_shape(root), *check_generated(root)]
+    return [*check_shape(root), *check_on_in(root), *check_gates(root), *check_diagram(root), *check_generated(root)]
 
 
 def check(root: Path = ROOT, names: list[str] | None = None) -> list[Finding]:
