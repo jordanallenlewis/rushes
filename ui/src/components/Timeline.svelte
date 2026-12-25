@@ -41,6 +41,7 @@
   let {
     duration,
     time = $bindable(0),
+    into = $bindable(null),
     span = $bindable(0),
     peaks = null,
     words = null,
@@ -67,6 +68,8 @@
   }: {
     duration: number;
     time?: number;
+    /** Seconds into the part that opened at `time`: what was brought back plays there. */
+    into?: number | null;
     /** Seconds the detail tracks show; 0 picks a span from the video's length. */
     span?: number;
     peaks?: Peaks | null;
@@ -142,13 +145,28 @@
   const moves = $derived(liveMove ? [...target.filter((m) => m.i !== liveMove.i || m.edge !== liveMove.edge), liveMove] : settling ? between(settling.from, target, settling.k) : target);
   const open = $derived(openings(moves, pieces));
   const viewDur = $derived(dur + open.reduce((n, o) => n + o.len, 0));
-  const rest = (list: Opening[]) => windowAt(toView(list, time, dur), dur + list.reduce((n, o) => n + o.len, 0), shown).t0;
+  /** Where the playhead is drawn: inside the opening while what was brought back plays. */
+  const headOf = (list: Opening[]) => {
+    const here = into === null ? [] : list.filter((o) => Math.abs(o.at - time) < 0.02);
+    return here.length ? here[0].at + here[0].before + Math.min(into!, here.reduce((n, o) => n + o.len, 0)) : toView(list, time, dur);
+  };
+  /** The same in the recording: what plays in an opening is the recording beside the piece it belongs to. */
+  const recordedAt = (s: SourceLayout) => {
+    const here = into === null ? [] : open.filter((o) => o.len > 0 && Math.abs(o.at - time) < 0.02);
+    let left = into ?? 0;
+    for (const o of here) {
+      if (left <= o.len) return (o.edge === 'out' ? pieces[o.i].src1 : pieces[o.i].src0 - o.len) + left;
+      left -= o.len;
+    }
+    return editToSource(s, time);
+  };
+  const rest = (list: Opening[]) => windowAt(headOf(list), dur + list.reduce((n, o) => n + o.len, 0), shown).t0;
   const slide = $derived.by(() => {
     if (cutDrag && liveMove) return cutDrag.win0 + (cutDrag.edge === 'in' ? Math.max(0, liveMove.by) - cutDrag.len0 : 0) - rest(open);
     return settling ? settling.slide * (1 - settling.k) : 0;
   });
   const win = $derived.by(() => { const t0 = rest(open) + slide; return { t0, t1: t0 + shown }; });
-  const headAt = $derived(toView(open, time, dur));
+  const headAt = $derived(headOf(open));
   /** The two playheads are one line except while the detail is held by a drag or settles after it. */
   const split = $derived(Math.abs(slide) > 1e-6);
   const strip = $derived(`width:${(dur / shown) * 100}%;transform:translateX(${-(win.t0 / dur) * 100}%)`);
@@ -257,18 +275,24 @@
   }
   const clampT = (t: number) => Math.min(dur, Math.max(0, t));
   const tAt = (clientX: number) => clampT(toEdit(open, viewAt(clientX)));
+  /** The playhead goes to a place on the strip, also into what was brought back there. */
+  function goTo(view: number) {
+    time = clampT(toEdit(open, view));
+    const here = open.filter((o) => o.at === time && o.len > 0);
+    const far = here.length ? view - here[0].at - here[0].before : -1;
+    into = far >= 0 && far < here.reduce((n, o) => n + o.len, 0) ? far : null;
+  }
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('[data-cut], .mark, .pin')) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    const t = tAt(e.clientX);
-    dragging = { kind: 'head', x: e.clientX, t: toView(open, t, dur) };
-    time = t;
+    goTo(viewAt(e.clientX));
+    dragging = { kind: 'head', x: e.clientX, t: headOf(open) };
     unskim();
   }
   function move(e: PointerEvent) {
     if (!dragging) return skim(e);
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
-    if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
+    if (dragging.kind === 'head') goTo(dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown);
     else if (dragging.kind === 'layer') {
       const dx = e.clientX - dragging.x;
       if (dragging.moved || Math.abs(dx) > dragging.slop) dragging = { ...dragging, moved: true, to: dragged(dragging.from, dragging.mode, dx * dragging.perPx, holdOn, e.altKey ? 0 : 8 * dragging.perPx, dur) };
@@ -277,7 +301,7 @@
   function up(e?: PointerEvent) {
     if (dragging?.kind === 'cut') {
       if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
-      else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
+      else if (e?.type === 'pointerup') { time = dragging.at; into = null; } // a click on a handle seeks, as on the rest of the strip
     }
     if (dragging?.kind === 'layer' && dragging.moved) {
       if (e?.type === 'pointerup') onlayer?.(dragging.id, dragging.to, dragging.mode);
@@ -325,6 +349,7 @@
     if (e.key === 'ArrowLeft') time = Math.max(0, time - step);
     else if (e.key === 'ArrowRight') time = Math.min(dur, time + step);
     else return;
+    into = null;
     e.preventDefault();
     e.stopPropagation();
   }
@@ -333,7 +358,8 @@
     if (!over) return;
     const r = over.getBoundingClientRect();
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    time = inSrc && source ? Math.min(dur, sourceToEdit(source, f * source.duration)) : clampT(toEdit(open, f * viewDur));
+    if (inSrc && source) { time = Math.min(dur, sourceToEdit(source, f * source.duration)); into = null; }
+    else goTo(f * viewDur);
   }
   // A left-out part in source time answers a press: why it is out, and a way back. The playhead goes to its join.
   let asked = $state.raw<{ part: SourceBlock; x: number; y: number } | null>(null);
@@ -486,7 +512,7 @@
           {#each source.blocks as b, i (i)}
             <i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.reason}</span>{/if}</i>
           {/each}
-          <i class="srchead" style="left:{srcPct(editToSource(source, time))}"></i>
+          <i class="srchead" style="left:{srcPct(recordedAt(source))}"></i>
         </div>
       {/if}
       {#each open as o (`${o.i}${o.edge}`)}

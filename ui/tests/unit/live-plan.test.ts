@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { broughtIn, changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
@@ -125,6 +125,31 @@ describe('a change on the planned edit', () => {
     expect(notShown(pack, plan, [], no('sfx:1'))).toMatch(/hear/);
     expect(notShown(pack, plan, [change('graphic:l3', { params: { title: 'x' } })], {})).toMatch(/card/);
     expect(notShown(pack, plan, [], no('caption:1'))).toBeNull();
+  });
+});
+
+describe('what a change brought back', () => {
+  // piece b runs on for a second: 12-13 s of the recording has no time in the plan, which knows only its join at 4 s
+  const now = changed(plan, pack, [change('cut:b', { edges: { src1: 13 } })], {});
+  it('is played from its first frame when somebody stands on the join it opened', () => {
+    expect(broughtIn(plan, now)).toEqual([{ at: 120, from: 120, n: 30 }]);
+    const c = clock(plan, now);
+    expect(c.toPlay(4)).toBeCloseTo(4, 5);
+    expect(c.toPlay(4.001)).toBeCloseTo(5.001, 5); // the piece after it, picked in the list
+    expect(clock(plan, plan).toPlay(4)).toBe(4);
+  });
+  it('has a place of its own, so the time runs on inside it', () => {
+    const c = clock(plan, now);
+    expect([4.2, 4.9].map((t) => [c.toPlan(t), c.into(t)!.toFixed(2)])).toEqual([[4, '0.20'], [4, '0.90']]);
+    expect(c.into(3.9)).toBeNull();
+    expect(c.into(5)).toBeNull();
+    expect(c.toPlay(4, 0.5)).toBeCloseTo(4.5, 5);
+  });
+  it('is one stretch when both sides of a join and a sentence between them come back', () => {
+    const all = changed(plan, pack, [change('cut:b', { edges: { src1: 13 } }), change('cut:c', { edges: { src0: 19 } })], no('removed:x'));
+    expect(broughtIn(plan, all)).toEqual([{ at: 120, from: 120, n: 90 }]);
+    expect(playsAt(all, 14.5)).toBeCloseTo(5.5, 5);
+    expect(playsAt(all, 16)).toBeNull();
   });
 });
 

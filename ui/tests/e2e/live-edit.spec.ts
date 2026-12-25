@@ -162,6 +162,80 @@ test('the finished video and the live edit open at the same moment', async ({ pa
   await expect(time).toHaveText(new RegExp(`^${at.replace('.', '\\.')}`));
 });
 
+// #1069: Bring back on a cut, then Play. The recording's own clock (testsrc2 counts it) is not needed: every light copy
+// frame is the recording's, so the time of the video on screen says what is seen.
+/** Plays for `ms` and notes, on every frame drawn, the time of the video on screen and what stood in for it. */
+const watch = (page: Page, ms: number) => page.evaluate((ms) => new Promise<{ seen: number[]; still: number; gap: number }>((done) => {
+  const live = document.querySelector('[data-testid=live-player]')!;
+  const [seen, start]: [number[], number] = [[], performance.now()];
+  let [still, gap, last] = [0, 0, start];
+  const look = () => {
+    const now = performance.now();
+    const on = [...live.querySelectorAll('video')].find((v) => v.parentElement!.style.opacity === '1');
+    if (on) seen.push(on.currentTime);
+    if ([...live.querySelectorAll('[data-flat]')].some((x) => /on its way/.test(x.textContent ?? ''))) still++;
+    gap = Math.max(gap, now - last);
+    last = now;
+    if (now - start < ms) requestAnimationFrame(look);
+    else done({ seen, still, gap });
+  };
+  look();
+}), ms);
+const partInSource = async (page: Page, t: number) => {
+  const box = (await page.getByTestId('overview').boundingBox())!;
+  await page.mouse.click(box.x + (t / pack.source_duration) * box.width, box.y + box.height / 2);
+};
+
+test('Bring it back, then Play, plays the part that came back and goes on after it, without a reload', async ({ page }) => {
+  await live(page);
+  await open(page);
+  let loads = 0;
+  page.on('load', () => loads++);
+  await page.getByRole('button', { name: 'Source time' }).click();
+  await page.waitForTimeout(300); // the overview has opened
+  await partInSource(page, 10.5);
+  await page.getByRole('button', { name: 'Bring it back' }).click();
+  await expect(page.getByTestId('timecode')).toContainText('0:07.63 +0.0 s');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('timecode')).toContainText(/\+0\.[3-9] s/);
+  const { seen, still } = await watch(page, 4500);
+  expect(seen[0]).toBeGreaterThan(8.83);
+  expect(seen[0]).toBeLessThan(10.2); // it began in the part, not after it
+  expect(still).toBe(0);
+  expect(seen.some((t) => t > 12.7), 'it goes on after the part').toBe(true);
+  // one run through the recording: every frame is the last one or a little later, over the join too
+  const back = seen.slice(1).map((t, i) => t - seen[i]);
+  expect(Math.min(...back)).toBeGreaterThan(-0.1);
+  await expect(page.getByTestId('timecode')).not.toContainText('+');
+  await page.keyboard.press('Space');
+  expect(loads).toBe(0);
+});
+
+test('a removed sentence that is put back in the list plays next, and undo closes over it', async ({ page }) => {
+  await live(page);
+  await open(page);
+  await page.locator('.dl li[data-id="removed:b06157b4f7"] .body').click();
+  await page.keyboard.press('x');
+  await expect(page.getByTestId('timecode')).toContainText('+0.0 s');
+  await page.keyboard.press('Space');
+  const { seen } = await watch(page, 1000);
+  expect(seen[0]).toBeGreaterThan(20.8);
+  expect(seen.at(-1)).toBeLessThan(25.4);
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('timecode')).not.toContainText('+');
+});
+
+test('a light copy that did not load is asked for again, without a reload', async ({ page }) => {
+  await live(page);
+  let refused = 0;
+  await page.route('**/@light/k/light/000.mp4', (route) => (refused++ < 2 ? route.fulfill({ status: 503 }) : route.fallback()));
+  await page.goto('#/take/sample-take/talking-head/review');
+  const ready = () => page.getByTestId('live-player').locator('video').evaluateAll((all) => all.some((v) => (v as HTMLVideoElement).readyState > 1 && v.parentElement!.style.opacity === '1'));
+  await expect.poll(ready, { timeout: 12_000 }).toBe(true);
+  expect(refused).toBeGreaterThan(1);
+});
+
 // #1061: one word out of the edit, or back. #1025: the words of a caption.
 const words = (page: Page) => page.getByRole('group', { name: 'Words' }).getByRole('button');
 const wordOf = (page: Page, text: string) => page.getByRole('group', { name: 'Words' }).getByRole('button', { name: text, exact: true });

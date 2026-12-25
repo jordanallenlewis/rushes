@@ -11,6 +11,8 @@
 // - The video elements are muted and reused; the next shot is placed PREROLL s early and runs hidden.
 // - An exact board (the planned edit) is drawn on its own frames only: what is on screen belongs to one frame number,
 //   the one the finished film shows at that time, and the picture is asked for in the middle of that frame.
+// - What failed to load is asked for again after RETRY_MS, and a changed plan that sounds the same keeps the sound that
+//   is playing: nothing needs the page to be loaded again.
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
 import { createTypeLayer, framing, typeAt, type PlayType } from './boardType';
@@ -104,6 +106,7 @@ const BLOCK = 2;
 const FADE = 0.01;
 const PREROLL = 0.4;
 const LOOK = 3;
+const RETRY_MS = 2000;
 const MAX_DRIFT = 6;
 const EPS = 1e-6;
 /** Not quite 0: a browser stops drawing a fully transparent (or covered) video, and it would be frames behind at the cut. */
@@ -333,7 +336,15 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   const flats = new Map<Cue, Flat>();
   const shown = new Map<object, HTMLDivElement>(); // cards and captions on screen
   const bad = new Set<string>();
+  const again = new Set<ReturnType<typeof setTimeout>>();
   const closing = new AbortController();
+
+  /** Once more in a moment: a file that was being made, or a connection that broke, is there by then. */
+  function retry(what: () => void): void {
+    if (dead) return;
+    const id = setTimeout(() => { again.delete(id); what(); }, RETRY_MS);
+    again.add(id);
+  }
 
   /** The context time of what is being heard now. */
   function heard(): number {
@@ -356,7 +367,18 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
 
   function header(url: string): Promise<WavLayout | null> {
     let h = headers.get(url);
-    if (!h) headers.set(url, (h = range(url, 0, 4095, closing.signal).then(wavLayout).catch(() => null)));
+    if (!h) {
+      h = range(url, 0, 4095, closing.signal).then(wavLayout).catch(() => {
+        retry(() => {
+          if (headers.get(url) !== h) return;
+          headers.delete(url);
+          for (const [key, b] of blocks) if (key.startsWith(`${url}#`) && b.buffer === null) blocks.delete(key);
+          feed(playing ? AHEAD : BLOCK);
+        });
+        return null;
+      });
+      headers.set(url, h);
+    }
     return h;
   }
 
@@ -824,7 +846,11 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   for (const s of slots) {
     for (const type of ['loadeddata', 'seeked', 'canplay']) s.el.addEventListener(type, () => wake(), { signal: closing.signal });
     s.el.addEventListener('error', () => {
-      if (s.url) bad.add(s.url);
+      const { url } = s;
+      if (url) {
+        bad.add(url);
+        retry(() => { bad.delete(url); wake(); });
+      }
       s.url = '';
       s.cue = null;
       wake();
@@ -840,7 +866,9 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       extra?.destroy();
       extra = next.layer?.(stage) ?? null;
       cues = cuesOf(next);
-      pieces = soundPieces(next);
+      const sound = soundPieces(next);
+      const heardOn = same && playing && JSON.stringify(sound) === JSON.stringify(pieces);
+      pieces = sound;
       duration = boardDuration(next);
       stage.style.aspectRatio = `${next.width} / ${next.height}`;
       large.load(next.type);
@@ -855,7 +883,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       position = Math.min(position, duration);
       for (const s of slots) s.cue = null;
       setMusic();
-      hush();
+      if (!heardOn) hush();
       feed(playing ? AHEAD : BLOCK);
       tick();
     },
@@ -920,6 +948,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       extra?.destroy();
       cancelAnimationFrame(frame);
       clearTimeout(later);
+      again.forEach(clearTimeout);
       closing.abort();
       for (const b of blocks.values()) b.abort.abort();
       blocks.clear();

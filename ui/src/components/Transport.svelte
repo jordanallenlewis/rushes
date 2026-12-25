@@ -5,8 +5,10 @@
   import { fmtTime } from '../lib/runModel';
   import Icon from './Icon.svelte';
 
-  let { playing, time, duration, disabled = false, command, ontoggle, onseek, children }: {
+  let { playing, time, into = null, duration, disabled = false, command, ontoggle, onseek, children }: {
     playing: boolean; time: number; duration: number; disabled?: boolean;
+    /** Seconds into a part that was brought back at `time` and has no time of its own yet. */
+    into?: number | null;
     /** The command the play button runs, for the palette and the shortcut sheet. */
     command?: string;
     ontoggle: () => void;
@@ -19,7 +21,7 @@
 
 <div class="ctrl">
   <button class="btn icon ghost play" data-command={command} onclick={ontoggle} aria-label={playing ? 'Pause' : 'Play'} {disabled}><Icon name={playing ? 'pause' : 'play'} /></button>
-  <span class="tc mono num" data-testid="timecode">{fmtTime(time, true)} <span>/ {fmtTime(duration, true)}</span></span>
+  <span class="tc mono num" data-testid="timecode">{fmtTime(time, true)}{#if into != null}<b title="In the part you brought back">{' '}+{into.toFixed(1)} s</b>{/if} <span>/ {fmtTime(duration, true)}</span></span>
   {#if onseek}
     <input class="scrub" type="range" min="0" max={duration || 0} step="0.01" value={time} aria-label="Position" aria-valuetext="{fmtTime(time)} of {fmtTime(duration)}" disabled={disabled || !duration} style:--at="{at}%" oninput={(e) => onseek(Number(e.currentTarget.value))} />
   {/if}
@@ -29,6 +31,7 @@
 <style>
   .ctrl { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); min-height: 40px; padding: var(--s-1) var(--s-4); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .tc { font-size: var(--fs-md); white-space: nowrap; }
+  .tc b { font-weight: inherit; color: var(--c-accent); }
   .tc span { color: var(--c-faint); }
   /* the scrubber: a 2 px track that is filled up to the playhead */
   .scrub { flex: 1; min-width: 80px; height: var(--h-xs); margin: 0; appearance: none; background: transparent; cursor: pointer; }

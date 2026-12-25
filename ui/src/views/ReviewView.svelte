@@ -105,7 +105,10 @@
   let element = $state<HTMLVideoElement | null>(null);
   let player = $state.raw<Playable | null>(null);
   const video = $derived<Playable | null>(source === 'live' ? player : element);
+  $effect(() => { if (source !== 'live') into = null; });
   let t = $state(0);
+  /** Seconds into what a change brought back at `t`: it plays in the live picture and has no time in the edit yet. */
+  let into = $state<number | null>(null);
   let playing = $state(false);
   let filter = $state<FilterId>('all');
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
@@ -195,6 +198,7 @@
   let had = 0;
   $effect(() => {
     const n = pending;
+    if (n > had && app.caps.live_edit && !s.live.known) return; // asked again once there is a plan
     if (n > had && plan && source !== 'ba') untrack(() => show('live'));
     had = n;
   });
@@ -370,6 +374,7 @@
   function seek(x: number) {
     unskim();
     moment = null;
+    into = null;
     t = Math.min(Math.max(0, x), duration || 0);
     if (!s.point?.id) s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
@@ -385,7 +390,24 @@
   function unskim() {
     if (skimT === null) return;
     skimT = null;
-    if (video) video.currentTime = t + off;
+    toPlayhead();
+  }
+  /** The picture goes to the playhead. */
+  function toPlayhead() {
+    if (into !== null && video?.enter) video.enter(t, into);
+    else if (video) video.currentTime = t + off;
+  }
+  /** The playhead goes to a part that has just come back, so that Play plays it. Without a planned edit nothing can
+   * play it yet; false then. */
+  async function goToBack(from: number, to: number): Promise<boolean> {
+    if (!plan) return false;
+    show('live');
+    await tick();
+    if (!player?.find?.(from, to)) return false;
+    unskim();
+    moment = null;
+    ontime();
+    return true;
   }
   function zoomTimeline(k: number) {
     const now = span > 0 ? span : Math.min(duration, Math.max(10, duration / 2));
@@ -462,16 +484,20 @@
   let lastSet = 0;
   $effect(() => {
     const x = t;
-    if (video && !playing && skimT === null && Math.abs(video.currentTime - (x + off)) > 0.05 && performance.now() - lastSet > 30) video.currentTime = x + off;
+    const far = (into ?? 0) - (video?.into ?? 0);
+    if (video && !playing && skimT === null && (Math.abs(video.currentTime - (x + off)) > 0.05 || Math.abs(far) > 0.05) && performance.now() - lastSet > 30) toPlayhead();
   });
   function ontime() {
     if (!video || skimT !== null) return;
     lastSet = performance.now();
     t = Math.max(0, video.currentTime - off);
+    into = video.into ?? null;
   }
   function onvote(d: Decision, a: 'approve' | 'reject') {
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
     s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
+    const back = d.kind === 'removed' && s.fb.votes[d.id]?.action === 'reject' ? pack?.removed.find((r) => r.id === d.id) : null;
+    if (back) void goToBack(back.src0, back.src1);
   }
   async function save() {
     if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
@@ -595,6 +621,7 @@
     // up to where an earlier drag of the other side already reaches
     if (before) pull(before, 'out', Math.min(b.src1, (after && edges(after)?.src0) ?? Infinity));
     else if (after) pull(after, 'in', b.src0);
+    void goToBack(b.src0, b.src1);
   }
 
 
@@ -1064,7 +1091,7 @@
           </div>
         </div>
 
-        <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
+        <Transport {playing} time={t + off} {into} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
           {#if shell.phone}
             <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
             <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools()}</div>
@@ -1082,6 +1109,7 @@
   {#if pack || !packError}<Timeline
     {duration}
     bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
+    bind:into
     bind:span
     peaks={s.peaks}
     words={s.words}

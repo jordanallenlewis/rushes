@@ -1,0 +1,1 @@
+Bring back a part of the recording in Review and press Play: the player starts with that part, the time and the playhead run through it, and it goes on after it. A picture or a sound that did not load is asked for again by itself.

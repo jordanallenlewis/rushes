@@ -325,14 +325,59 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
 
 // ---- time ----
 
+/** What the changes brought in, which has no time in the plan: `n` frames that play from `from` on, at the join `at`. */
+export interface Back { at: number; from: number; n: number }
+export function broughtIn(plan: LivePlan, now: LivePlan): Back[] {
+  const out: Back[] = [];
+  const add = (at: number, from: number, n: number) => {
+    const last = out.at(-1);
+    if (n <= 0) return;
+    if (last && last.at === at && last.from + last.n === from) last.n += n;
+    else out.push({ at, from, n });
+  };
+  if (now.pieces === plan.pieces) return out;
+  now.pieces.forEach((p, i) => {
+    if (p.was == null) {
+      const next = now.pieces.slice(i).find((x) => x.was != null);
+      return add(next ? plan.pieces[next.was!].at : plan.frames, p.at, p.frames);
+    }
+    const o = plan.pieces[p.was];
+    const off = p.off ?? 0;
+    add(o.at, p.at, Math.min(p.frames, -off));
+    const kept = Math.max(0, o.frames - off);
+    add(o.at + o.frames, p.at + kept, p.frames - kept);
+  });
+  return out;
+}
+/** Where a second of the recording plays, nearest to `by`; null when it is not in the edit. */
+export function playsAt(now: LivePlan, src: number, by = 0): number | null {
+  const fps = rate(now);
+  const all = now.pieces.flatMap((p) => {
+    const f = Math.round((src - p.src0) * fps);
+    return f >= 0 && f < p.frames ? [(p.at + f) / fps] : [];
+  });
+  return all.sort((a, b) => Math.abs(a - by) - Math.abs(b - by))[0] ?? null;
+}
+/** The second of the recording that plays at `t`. */
+export function recordedAt(now: LivePlan, t: number): number | null {
+  const fps = rate(now);
+  const p = now.pieces.find((x) => t * fps < x.at + x.frames - 1e-6);
+  return p ? p.src0 + (t * fps - p.at) / fps : null;
+}
+
 /** Seconds of the plan (which the timeline shows) to seconds of the changed edit (which plays), and back. What a change
- * took out is at the cut that closed over it; what it brought in is at the cut that opened. */
-export function clock(plan: LivePlan, now: LivePlan): { toPlay(t: number): number; toPlan(t: number): number } {
-  if (now.pieces === plan.pieces) return { toPlay: (t) => t, toPlan: (t) => t };
+ * took out is at the cut that closed over it. What it brought in is at the join it opened, `into` says how far in; the
+ * join itself is the first moment of it, so that Play from there plays it. */
+export interface Clock { toPlay(t: number, into?: number | null): number; toPlan(t: number): number; into(t: number): number | null }
+export function clock(plan: LivePlan, now: LivePlan): Clock {
+  if (now.pieces === plan.pieces) return { toPlay: (t) => t, toPlan: (t) => t, into: () => null };
   const fps = rate(plan);
+  const backs = broughtIn(plan, now);
   return {
-    toPlay(t) {
+    toPlay(t, into) {
       const f = t * fps;
+      const back = backs.find((b) => Math.abs(b.at - f) < 0.02);
+      if (back) return (back.from + Math.min(back.n, Math.max(0, (into ?? 0) * fps))) / fps;
       const k = Math.max(0, plan.pieces.findIndex((p) => f < p.at + p.frames - 1e-6));
       const p = partAt(now.pieces, k, f - plan.pieces[k].at);
       if (p) return (p.at + Math.min(p.frames, Math.max(0, f - plan.pieces[k].at - (p.off ?? 0)))) / fps;
@@ -340,15 +385,19 @@ export function clock(plan: LivePlan, now: LivePlan): { toPlay(t: number): numbe
     },
     toPlan(t) {
       const f = t * fps;
+      const back = backs.find((b) => b.from <= f + 1e-6 && f < b.from + b.n - 1e-6);
+      if (back) return back.at / fps;
       const i = now.pieces.findIndex((p) => f < p.at + p.frames - 1e-6);
       const p = now.pieces[i < 0 ? now.pieces.length - 1 : i];
       if (!p) return 0;
-      if (p.was == null) {
-        const next = now.pieces.slice(i).find((x) => x.was != null);
-        return (next ? plan.pieces[next.was!].at : plan.frames) / fps;
-      }
+      if (p.was == null) return plan.frames / fps;
       const o = plan.pieces[p.was];
       return (o.at + Math.min(o.frames, Math.max(0, f - p.at + (p.off ?? 0)))) / fps;
+    },
+    into(t) {
+      const f = t * fps;
+      const back = backs.find((b) => b.from <= f + 1e-6 && f < b.from + b.n - 1e-6);
+      return back ? Math.max(0, f - back.from) / fps : null;
     },
   };
 }
