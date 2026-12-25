@@ -85,14 +85,18 @@ def test_leftovers_of_a_dead_process_go_and_those_of_a_living_one_stay(ctx_facto
     s = ctx.w("scratch")
     gone = [f"foreground-{dead}-0003.mkv", f"foreground-{dead}.mkv", f"skin-{dead}-ab12.mkv", f"matte-refine-{dead}-0001.mkv"]
     gone += [f"bokeh-{dead}-ab.mkv", f"mezz-{dead}-0000.mkv", f"ff-progress-pid{dead}-x1y2z3_4/progress"]
-    gone += [f"matte-birefnet-2-1-pid{dead}-x1y2z3_4/alpha.mkv", f"spokentype-look-{dead}.mkv"]
+    gone += [
+        f"matte-birefnet-2-1-pid{dead}-x1y2z3_4/alpha.mkv",
+        f"spokentype-look-{dead}.mkv",
+        f".mezz-{dead}-0003.mkv.{dead}.tmp",
+    ]
     gone += [f"lipsync-other+model-pid{dead}-x1y2z3_4/out.mkv"]  # a plugin's engine of a family Rushes does not ship
     stay = [n.replace(str(dead), str(living)) for n in gone] + [f"foreground-{os.getpid()}-0001.mkv"]
     for n in gone + stay:
         put(s / n)
     put(ctx.w("ranges/e/." + AA + ".mkv.%d.tmp" % dead))
     put(ctx.w("ranges/e/." + BB + ".mkv.%d.tmp" % living))
-    assert WF.usage(ctx.outdir)["scratch"] == {"entries": 21, "bytes": 21000, "unused": 11, "frees": 11000}
+    assert WF.usage(ctx.outdir)["scratch"] == {"entries": 23, "bytes": 23000, "unused": 12, "frees": 12000}
     WF.before_run(ctx)
     assert below(s) == sorted(stay)
     assert not any(p.is_dir() and not any(p.iterdir()) for p in s.iterdir())  # no empty folder is left either

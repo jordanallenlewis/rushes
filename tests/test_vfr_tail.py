@@ -151,9 +151,28 @@ def test_the_warning_names_the_recording_that_ends_and_the_frames_it_is_held_in(
     end = len(shown)  # what the recording gives without holding anything
     for f0, f1 in ((0, 250), (150, 200)):
         compose_window(Window(f0 / FPS, f1 / FPS, f0, f1, ()), S, None, enc, tmp_path / "w.mkv")
-    assert len(said) == 2 and all(f"early.mkv ends at {end / FPS:.2f} s" in s and "whole.mp4" not in s for s in said)
+    assert len(said) == 2 and all(f"early.mkv comes at {end / FPS:.2f} s" in s and "whole.mp4" not in s for s in said)
     assert f"held for {(337 - end) / FPS:.2f} s (frames {100 + end - 247}-190)" in said[0] and "(frames 150-190)" in said[1]
     assert len(told) == 1 and "early.mkv" in told[0]  # once for the user, however many windows it touches
+
+
+def test_the_camera_in_the_corner_is_held_too_and_the_same_in_every_window(tmp_path):
+    """Its overlay lets the picture through when it ends, so the frames count right without it: it was gone, unsaid, and
+    back again in the windows that touch a dissolve. A camera that stops before the main recording fails no render."""
+    main, cam, told = tmp_path / "main.mp4", tmp_path / "cam.mp4", []
+    for f, luma, d in ((main, 60, 20), (cam, 200, 10)):
+        _ff("-f", "lavfi", "-i", f"color=s={W}x{H}:r=30:d={d},geq=lum={luma}:cb=128:cr=128", "-c:v", "libx264", f)
+    base = [(0, Source(str(main), 0, 30)), (30, Source(str(main), 100, 30))]
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    for start in (290, 500):  # it ends ten frames into the edit, and long before
+        S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, dissolves={30: 3}, warn=told.append)
+        S.cam, S.pip = [(0, Source(str(cam), start, 60))], {"size": 0.5, "margin": 0.0, "corner": "top-left"}
+        levels = []
+        for f0, f1 in ((0, 20), (20, 30), (30, 60)):
+            compose_window(Window(f0 / FPS, f1 / FPS, f0, f1, ()), S, None, enc, tmp_path / "w.mkv")
+            levels += grey("-i", tmp_path / "w.mkv")
+        assert len(levels) == 60 and min(levels) > 85, levels  # a quarter of the picture is the light camera
+    assert len(told) == 2 and all("cam.mp4" in t for t in told)
 
 
 def test_a_window_beside_a_dissolve_holds_the_picture_the_dissolve_needs(tmp_path):
@@ -218,7 +237,7 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, monkeypatch,
     ctx.w("ingest.json").write_text(json.dumps({k: v for k, v in ing.items() if k != "picture_end"}))
     render(ctx)
     assert count_frames(ctx.o("master.mp4")) == round(runtime * fps)
-    assert len([m for m in noticed if "screen.mkv ends at 9.2" in m]) == 1
+    assert len([m for m in noticed if "screen.mkv comes at 9.2" in m]) == 1
     screen(take / "screen.mkv", 5, TIMES[:6])  # replaced by a shorter one behind the project's back
     with pytest.raises(StageFailed, match="needs screen.mkv up to 10.0 s, but it is 5.0 s long"):
         render(ctx)

@@ -46,10 +46,13 @@ software decode byte for byte.
 **Uneven frame times.** A screen recorder writes a picture only when something changes. Every read starts from a
 keyframe that is shown before the piece begins, so a piece that begins while nothing changes shows the picture that stood
 there. FFmpeg finds a place in MP4, MOV and MPEG streams by when pictures are decoded, which can be seconds before they
-are shown, so Rushes asks which keyframe a seek lands on and goes back until one is right. Where none is, the recording
-is read from its start: slower, never another picture. Where the picture ends before its file does, the last picture is held to the
+are shown, so Rushes asks which keyframe a seek lands on and goes back until one is right. Where none is (or
+where an editor took a stretch out of an MP4 or MOV file without encoding it again), the recording is read from its
+start: slower, never another picture. Where the picture ends before its file does, the last picture is held to the
 planned length, and the log and the event stream say so. A plan that asks for more than half a second past the end of the
-file fails: the recording was replaced by a shorter one.
+file fails: the recording was replaced by a shorter one. The camera
+in the corner may stop before the main recording does: its last picture is held to the end. The fast path hands an edit
+whose recording ends early to the window path.
 
 **Colour** is decided once per render: the source's tags when it has a known matrix, otherwise BT.709 for HD (720 lines
 and up) and BT.601 (smpte170m) for SD, always limited range. Every picture run is tagged with it, RGB(A) overlays are

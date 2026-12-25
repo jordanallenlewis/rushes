@@ -3,6 +3,7 @@ B-frames, long gaps between pictures, edit lists, open groups and pictures renew
 
 import functools
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -94,6 +95,34 @@ def test_edit_lists_and_offsets(tmp_path, monkeypatch, options, suffix):
     rec = tmp_path / f"rec{suffix}"
     _ff(*(src if o == "SRC" else o for o in options), rec)
     check(rec, tmp_path, monkeypatch, 211)
+
+
+def with_edits(src: Path, dst: Path, edits: list[tuple[float, float]]) -> Path:
+    """``src`` with an edit list of its own: ``(seconds shown, seconds into the recording)`` each, as an editor writes it
+    that takes something out without encoding again."""
+    data = src.read_bytes()
+    at = data.rindex(b"elst") - 4
+    size, count = struct.unpack_from(">I8xI", data, at)
+    assert size == 28 and count == 1
+    begins = struct.unpack_from(">i", data, at + 20)[0]
+    ticks = struct.unpack_from(">I", data, data.rindex(b"mdhd") + 16)[0]
+    rows = b"".join(struct.pack(">IiI", round(n * 1000), begins + round(a * ticks), 65536) for n, a in edits)
+    grown = bytearray(data[:at] + struct.pack(">I4sII", 16 + len(rows), b"elst", 0, len(edits)) + rows + data[at + size :])
+    for kind in (b"moov", b"trak", b"edts"):  # (the pictures come before them: no offset changes)
+        k = grown.rindex(kind) - 4
+        struct.pack_into(">I", grown, k, struct.unpack_from(">I", grown, k)[0] + 12 * (len(edits) - 1))
+    dst.write_bytes(grown)
+    return dst
+
+
+@pytest.mark.parametrize("name", ["a.mov", "a.mp4"])
+def test_an_edit_list_of_several_stretches(tmp_path, monkeypatch, name):
+    x265 = ("libx265", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error:keyint=12:bframes=3:open-gop=1")
+    src = record(tmp_path / f"src-{name}", x265, GAPS[:40])
+    assert media._stretches(str(src)) == 1
+    rec = with_edits(src, tmp_path / name, [(5.2, 1.3), (9.0, 14.1), (6.0, 30.4)])
+    assert media._stretches(str(rec)) == 3 and media.keyframe_gap_s(rec) == float("inf")
+    check(rec, tmp_path, monkeypatch, 23)
 
 
 @pytest.mark.parametrize("name", ["a.mp4", "a.mkv", "a.ts"])

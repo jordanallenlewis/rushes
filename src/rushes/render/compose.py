@@ -336,7 +336,8 @@ def compose_window(
     by side, `rushes.render.several`)."""
     n, card = w.frames, sources.hwdec
     asked, held = sources, []
-    if _read_span(w, sources, "base") != (w.f0, w.f1):  # half of a dissolve: its count is right without the other half too
+    # the count is right too without the other half of a dissolve, and without the camera in the corner
+    if _read_span(w, sources, "base") != (w.f0, w.f1) or (sources.cam and sources.pip):
         sources, held = _held_to_the_end(w, asked)
     r, got = _write_window(w, sources, ass, enc, dst, threads=threads, hwdec=card)
     if (r.returncode != 0 or got != n) and card:  # this window asked the card, whatever one beside it found out meanwhile
@@ -350,6 +351,14 @@ def compose_window(
         if again.returncode == 0 and whole == n and not again.stderr.strip():
             _say_held(held, asked)
             return
+        if again.returncode == 0 and whole == n:
+            names = sorted({Path(h.path).name for h in held})
+            raise StageFailed(
+                f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}, and {' and '.join(names) or 'a recording'} has "
+                f"parts that cannot be read:\n{again.stderr[-800:]}",
+                kind="gate_failed",
+                fix="copy the recording from the camera again, or convert it once, then run the edit again",
+            )
         raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
     if r.returncode != 0:
         raise WindowFailed(f"window {w.f0}-{w.f1} failed:\n{r.stderr[-1500:]}", r.returncode)
@@ -389,7 +398,8 @@ def _read_span(w: Window, sources: WindowSources, which: str) -> tuple[int, int]
 
 def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, list[_Held]]:
     """``sources`` with the last picture of each recording that ends too early in window ``w`` held as long as the window
-    asks, and where that is. Raises StageFailed when the window asks for more than the recording's file holds."""
+    asks, and where that is. Raises StageFailed when the window asks for more than the recording's file holds; the camera
+    in the corner may stop before the main recording does and is held to its end, as the ingest plans it."""
     fps, held = sources.fps, []
     longer: dict[str, list[tuple[int, Source]] | None] = {"base": sources.base, "cam": sources.cam}
     for which, runs in longer.items():
@@ -401,7 +411,7 @@ def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, 
             if b > a:
                 st = Path(s.path).stat()
                 pictures, whole, length = _frames_in(s.path, st.st_size, st.st_mtime_ns, fps)
-                if last > whole + s.tail_clone:
+                if which == "base" and last > whole + s.tail_clone:
                     name = Path(s.path).name
                     raise StageFailed(
                         f"window {w.f0}-{w.f1}: the plan needs {name} up to {last / fps:.1f} s, but it is {length:.1f} s long",
@@ -438,7 +448,7 @@ def runs_past(path: str, last: int, tail_clone: int, fps: float) -> bool:
 
 def _say_held(held: list[_Held], sources: WindowSources) -> None:
     for h in held:
-        text = f"the picture of {Path(h.path).name} ends at {h.ends_s:.2f} s, before its file does; its last picture is held"
+        text = f"the last picture of {Path(h.path).name} comes at {h.ends_s:.2f} s; the edit needs it for longer, so it is held"
         log(f"WARNING: render: {text} for {(h.f1 - h.f0) / sources.fps:.2f} s (frames {h.f0}-{h.f1})")
         if sources.warn is not None and h.path not in sources.held:  # once for each recording, not for each window
             sources.held.add(h.path)

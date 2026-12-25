@@ -692,11 +692,16 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
     }
 
 
-def _picture_ends_early(ing: dict, edl: dict) -> bool:
+def _picture_ends_early(ing: dict, edl: dict, plan: dict) -> bool:
     fps = output_fps(edl, ing)
-    runs = fastpath.piece_starts(from_dicts(edl["pieces"], fps), fps, video_offset_s(ing, "main"))
-    last = max((a + (1 if any(held) else n) for a, n, *held in runs), default=0)
-    return runs_past(ing["main"], last, video_tail_clone_frames(ing, "main", fps), fps)
+    pieces = from_dicts(edl["pieces"], fps)
+    for role in ["main"] + (["cam"] if plan.get("pip") and ing.get("cam") else []):
+        offset = video_offset_s(ing, "main") if role == "main" else plan["pip"]["offset"]
+        runs = fastpath.piece_starts(pieces, fps, offset, holds=role == "main")
+        last = max((a + (1 if any(held) else n) for a, n, *held in runs), default=0)
+        if runs_past(ing[role], last, video_tail_clone_frames(ing, role, fps), fps):
+            return True
+    return False
 
 
 def in_source_order(pieces: list[dict]) -> bool:
@@ -774,7 +779,7 @@ def render(ctx: Ctx) -> None:
         and not lead_pad_frames(edl, output_fps(edl, ing))
         and not tail_pad_frames(edl, output_fps(edl, ing))
         and in_source_order(edl["pieces"])
-        and not _picture_ends_early(ing, edl)  # the window path holds the last picture and says so, or says why it cannot
+        and not _picture_ends_early(ing, edl, plan)  # the window path holds the last picture and says so, or says why it cannot
     )
     rd = ctx.w(RENDER_DIR)
     try:

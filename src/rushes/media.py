@@ -5,12 +5,15 @@ from __future__ import annotations
 import functools
 import json
 import math
+import os
 import re
+import struct
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from .contract import RushesError
 from .util import out, stderr_of
@@ -218,11 +221,53 @@ LEAST_SEEK_S = 1.0  # nearer to the start nothing is saved, and an AVI file may 
 
 @dataclass(frozen=True)
 class _Clock:
-    """What a seek in a file has to know: where its own clock starts, whether it has an index, and its video codec."""
+    """What a seek in a file has to know: where its own clock starts, whether it has an index, its video codec, and whether
+    it plays its pictures in one stretch (`_stretches`)."""
 
     start: float
     index: bool
     codec: str
+    one: bool = True
+
+
+def _stretches(path: str) -> int:
+    """How many stretches of its recorded pictures an MP4 or MOV file plays, by its edit list: one, unless an editor took
+    something out without encoding again. Where two meet, FFmpeg drops and stamps pictures by what it decoded before, so
+    after a seek they come out otherwise than in a decode from the start."""
+
+    def boxes(f: BinaryIO, at: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+        while at + 8 <= end:
+            f.seek(at)
+            size, kind = struct.unpack(">I4s", f.read(8))
+            head = 8
+            if size == 1:
+                size, head = struct.unpack(">Q", f.read(8))[0], 16
+            elif size == 0:
+                size = end - at
+            if size < head:
+                return
+            yield kind, at + head, min(at + size, end)
+            at += size
+
+    most = 1
+    with open(path, "rb") as f:
+        tracks = [t for k, a, b in boxes(f, 0, os.path.getsize(path)) if k == b"moov" for t in boxes(f, a, b) if t[0] == b"trak"]
+        for _, a, b in tracks:
+            parts = {k: (x, y) for k, x, y in boxes(f, a, b)}
+            media = {k: x for k, x, _y in boxes(f, *parts.get(b"mdia", (0, 0)))}
+            edits = {k: (x, y) for k, x, y in boxes(f, *parts.get(b"edts", (0, 0)))}
+            if b"hdlr" not in media or b"elst" not in edits:
+                continue
+            f.seek(media[b"hdlr"] + 8)
+            if f.read(4) != b"vide":
+                continue
+            x, y = edits[b"elst"]
+            f.seek(x)
+            raw = f.read(y - x)
+            step, form = (20, ">Qq") if raw[0] == 1 else (12, ">Ii")
+            rows = [struct.unpack_from(form, raw, at) for at in range(8, len(raw) - step + 1, step)]
+            most = max(most, sum(1 for _length, begins in rows if begins >= 0))  # (-1: nothing is shown yet)
+    return most
 
 
 @functools.lru_cache(maxsize=64)
@@ -233,7 +278,8 @@ def _clock(path: str, size: int, mtime_ns: int) -> _Clock:  # noqa: ARG001 - the
     doc = json.loads(out(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", path]))
     fmt, streams = doc["format"], doc.get("streams") or [{}]
     index = not str(fmt.get("format_name")).startswith("mpeg")
-    return _Clock(_seconds(fmt.get("start_time")) or 0.0, index, str(streams[0].get("codec_name")))
+    one = not str(fmt.get("format_name")).startswith("mov") or _stretches(path) == 1
+    return _Clock(_seconds(fmt.get("start_time")) or 0.0, index, str(streams[0].get("codec_name")), one)
 
 
 def _keyframes(path: str | Path, interval: str) -> list[tuple[float, float]]:
@@ -252,7 +298,7 @@ def _keyframes(path: str | Path, interval: str) -> list[tuple[float, float]]:
 
 def _lands_on(path: str, clock: _Clock, at: float) -> tuple[float, float, bool] | None:
     """The keyframe a seek to ``at`` lands on: when it is shown, when it is decoded, and whether every picture from it on
-    is known to come out right. Not known: a file that does not say when a picture is shown (AVI), and an H.264 keyframe
+    is known to come out right. Not known: a keyframe the edit list hides, a file that does not say when a picture is shown (AVI), and an H.264 keyframe
     that is no whole picture (a recorder that renews the picture strip by strip: the decoder drops all pictures until
     every strip is new). None: no keyframe there."""
     entries = "packet=pts_time,dts_time,flags" + (":frame=pict_type" if clock.codec == "h264" else "")
@@ -267,7 +313,9 @@ def _lands_on(path: str, clock: _Clock, at: float) -> tuple[float, float, bool] 
     shown, decoded = pts if pts is not None else dts, dts if dts is not None else pts
     if not str(packet.get("flags")).startswith("K") or shown is None or decoded is None:
         return None
-    whole = clock.codec != "h264" or any(x.get("pict_type") == "I" for x in both if x.get("type") == "frame")
+    whole = "D" not in str(packet.get("flags")) and (
+        clock.codec != "h264" or any(x.get("pict_type") == "I" for x in both if x.get("type") == "frame")
+    )
     return shown - clock.start, min(shown, decoded) - clock.start, whole and pts is not None
 
 
@@ -317,7 +365,7 @@ def _landing(path: str, size: int, mtime_ns: int, at: float) -> float:
     B-frames and long gaps that is seconds before they are shown, so the keyframe it lands on may be shown after ``at``."""
     clock = _clock(path, size, mtime_ns)
     latest = min(at, _settled_until(path, size, mtime_ns) - clock.start) if clock.codec == "h264" else at
-    if latest <= 0:
+    if latest <= 0 or not clock.one:
         return 0.0
     if not clock.index:
         for back in (15.0, 120.0):
@@ -346,10 +394,14 @@ def _landing(path: str, size: int, mtime_ns: int, at: float) -> float:
 
 
 def keyframe_gap_s(path: str | Path, look_s: float = 30.0) -> float:
-    """Seconds from one keyframe to the next at the start of the file; infinite when ``look_s`` holds only one."""
+    """Seconds from one keyframe to the next at the start of the file; infinite when ``look_s`` holds only one, and for a
+    file that is always read from its start."""
     try:
+        st = Path(path).stat()
+        if not _clock(str(path), st.st_size, st.st_mtime_ns).one:
+            return math.inf
         keys = sorted(t for t, _ in _keyframes(path, f"%+{look_s:g}"))
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, ValueError, KeyError, struct.error, subprocess.CalledProcessError):
         return math.inf
     return max((b - a for a, b in zip(keys, keys[1:])), default=math.inf)
 
@@ -364,7 +416,7 @@ def seek_args(path: str | Path, at: float) -> list[str]:
     try:
         st = Path(path).stat()
         return _seek(_landing(str(path), st.st_size, st.st_mtime_ns, round(at, 6)))
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+    except (OSError, ValueError, KeyError, IndexError, struct.error, subprocess.CalledProcessError):
         return []  # a file ffprobe cannot read fails where it is decoded; from its start nothing is missed
 
 

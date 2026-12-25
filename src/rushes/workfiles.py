@@ -49,11 +49,11 @@ SCRATCH, RANGES, USED = "scratch", "ranges", "used.json"
 DEFAULT_RANGES_GB = 5.0
 NAMELESS_S = 3600.0  # a scratch file that names no process (older versions) is a leftover when untouched for this long
 # Only names Rushes itself makes: foreground-<pid>-0003.mkv, skin-<pid>-..., an engine's folder of any family, a plugin's
-# too, matte-birefnet-pid<pid>-ab12cd34, .<range>.mkv.<pid>.tmp
+# too, matte-birefnet-pid<pid>-ab12cd34, .<range>.mkv.<pid>.tmp, .mezz-<pid>-0003.mkv.<pid>.tmp
 _OWNER = re.compile(
     r"^\w+-.+-pid(\d{1,9})-\w{8}$"
     r"|^(?:foreground|matte-refine|skin|bokeh|mezz|spokentype-look)-(\d{1,9})(?:-[\w.-]+)?\.mkv$"
-    r"|^\.[0-9a-f]{32}(?:\.\w+)?\.(\d{1,9})\.tmp$"
+    r"|^\.(?:[0-9a-f]{32}(?:\.\w+)?|(?:skin|bokeh|mezz)-\d{1,9}-[\w.-]+\.mkv)\.(\d{1,9})\.tmp$"
 )
 # and those of older versions, without a number: the folder matte-birefnet-ab12cd34 of a family they had, one fixed file
 _KINDS = "asr|audiotag|bokeh|cards|depth|encode|face|frames|graphics|matte|matte_finish|qa_alpha|skin"
