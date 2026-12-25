@@ -645,6 +645,29 @@ def test_a_reader_that_goes_away_is_known_on_windows_too(monkeypatch):
             os.close(r)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no poll there")
+@pytest.mark.parametrize(("says", "gone"), [("POLLERR", True), ("POLLHUP", True), ("POLLOUT", False)])
+def test_a_reader_that_goes_away_is_known_on_every_unix(says, gone, monkeypatch):
+    """Linux calls it an error, macOS a hang-up."""
+    import select
+
+    from rushes import cli
+
+    class Poll:
+        def register(self, *a):
+            pass
+
+        def poll(self, timeout):
+            return [(1, getattr(select, says))]
+
+    monkeypatch.setattr(select, "poll", Poll)
+    r, w = os.pipe()
+    with open(w, "w", encoding="utf-8") as out:
+        monkeypatch.setattr(sys, "stdout", out)
+        assert cli._reader_gone(BrokenPipeError(32, "Broken pipe")) == gone
+    os.close(r)
+
+
 def test_a_command_without_any_output_open_still_does_its_work(monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     assert main(["stages"]) == 0

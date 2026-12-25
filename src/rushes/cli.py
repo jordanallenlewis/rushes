@@ -3757,7 +3757,7 @@ def _reader_gone(e: OSError) -> bool:
         else:
             poll = select.poll()
             poll.register(out, select.POLLOUT)
-            gone = any(events & select.POLLERR for _, events in poll.poll(0))
+            gone = any(events & (select.POLLERR | select.POLLHUP) for _, events in poll.poll(0))
         if gone:
             os.dup2(os.open(os.devnull, os.O_WRONLY), out)  # what is left goes nowhere
             return True
