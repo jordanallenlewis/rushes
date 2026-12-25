@@ -55,12 +55,12 @@ def _ready(site, tmp_path, monkeypatch):
     """The call of ``site`` as a function, and the run it belongs to. ``MARKER`` is in the footage or the request."""
     from rushes import conversation, copilot, directions, draft_review, feedback, skill_guides, style_notes, thread
     from rushes.scenes import write
+    from rushes.scenes.say import Word
     from rushes.stages.package import package
     from rushes.stages.plan import plan
     from rushes.stages.retakes import retakes
     from rushes.storyboard.propose import Story
     from rushes.thumbs import concept, creative, judge
-    from tests.scene_words import timed as _words
     from tests.test_feedback import _synthetic_run
     from tests.test_plan_package_text import _sentences
 
@@ -89,7 +89,7 @@ def _ready(site, tmp_path, monkeypatch):
         "package": lambda: package(ctx),
         "shorts": lambda: roles.pick(cfg, [{"text": MARKER}] * 2),
         "ideas": lambda: roles.ideas(cfg, [{"id": 0, "text": MARKER}]),
-        "scenes": lambda: write.scene({**cfg, "job": "ideas"}, _words(MARKER), {"objects": {}, "steps": []}),
+        "scenes": lambda: write.scene({**cfg, "job": "ideas"}, [Word(0.0, 1.0, MARKER)], {"objects": {}, "steps": []}),
         "storyboard": lambda: Story(ctx, {"files": []}, [], lambda *a, **k: None).ask("story", MARKER, schema),
         "review": lambda: draft_review.review(cfg, take, 5, [], [], {"note": MARKER}),
         "critic": lambda: draft_review.assess(cfg, 5, {"note": MARKER}, ["image"]),

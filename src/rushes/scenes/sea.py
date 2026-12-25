@@ -43,6 +43,8 @@ NARROWS = (
 @functools.lru_cache(maxsize=1)
 def _sea() -> tuple[np.ndarray, np.ndarray]:
     """The cells that belong to the open sea, and each one's distance from land in degrees."""
+    from scipy import ndimage  # noqa: PLC0415
+
     k = 5
     cols, rows = round(360 / CELL), round((NORTH - SOUTH) / CELL)
     land = np.zeros((rows * k, cols * k), np.uint8)
@@ -55,7 +57,7 @@ def _sea() -> tuple[np.ndarray, np.ndarray]:
     for way in NARROWS:
         for a, b in zip(way, way[1:]):
             cv2.line(wet, _cell(*a), _cell(*b), 1, 1, cv2.LINE_4)
-    _, part = cv2.connectedComponents(np.hstack([wet, wet]), connectivity=4)  # twice: the date line is no edge
+    part, _ = ndimage.label(np.hstack([wet, wet]))  # twice: the date line is no edge
     main = part[_cell(-30, 0)[1], _cell(-30, 0)[0]]
     ocean = (part[:, :cols] == main) | (part[:, cols:] == main)
     far = cv2.distanceTransform(np.hstack([ocean] * 3).astype(np.uint8), cv2.DIST_L2, 5)[:, cols : 2 * cols] * CELL

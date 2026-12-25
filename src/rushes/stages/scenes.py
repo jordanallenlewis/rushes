@@ -71,8 +71,8 @@ def busy(ctx: Ctx) -> list[tuple[float, float]]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     if not (ctx.p("scenes.enabled", False) or ctx.edits().get("scenes")):
-        return []
-    there = [ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest")]
+        return [ctx.take / "edits.json"]
+    there = [ctx.take / "edits.json", *(ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest"))]
     return [p for p in there if p.exists()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
 
 

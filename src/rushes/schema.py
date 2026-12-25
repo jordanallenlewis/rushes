@@ -451,8 +451,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "checked; without one, or with a wrong one, the scene made by rule stays.",
             {},
         ),
-        "paper": (S, "The ground the scene is drawn on.", {"pattern": "^#[0-9A-Fa-f]{6}$"}),
-        "ink": (S, "Lines and words.", {"pattern": "^#[0-9A-Fa-f]{6}$"}),
+        "paper": (S, "The ground the scene is drawn on.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "accent": (
             S,
             "The colour of what matters; empty: brand_values.accent_color, else a gold.",

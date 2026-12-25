@@ -61,7 +61,9 @@ def test_off_changes_nothing(take):
     stage.scenes(ctx)
     assert result(ctx)["scenes"] == [] and overlays.load(ctx) == []
     assert not ctx.w("scenes").exists()
-    assert stage._inputs(ctx) == []  # nothing before it can make it run again
+    assert stage._inputs(ctx) == [
+        ctx.take / "edits.json"
+    ]  # an edit can still ask for a scene  # nothing before it can make it run again
 
 
 def test_a_broken_scene_never_stops_the_edit(take, monkeypatch):
