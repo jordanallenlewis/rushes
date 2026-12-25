@@ -371,9 +371,9 @@ class Model:
                 p = np.round(at[list(ring)] * 16).astype(np.int32)
                 light = float(n @ SUN)
                 colour = self.sheets[sheet] * (0.70 + 0.36 * max(0.0, light) + 0.04 * n[2])
-                cv2.fillConvexPoly(img, p, colour.tolist(), cv2.LINE_AA, 4)
-                cv2.fillConvexPoly(dark, p, 1.0 - 0.9 * max(0.0, light), cv2.LINE_AA, 4)
-                cv2.fillConvexPoly(cover, p, 255, cv2.LINE_AA, 4)
+                cv2.fillConvexPoly(img, p, colour.tolist(), lineType=cv2.LINE_AA, shift=4)
+                cv2.fillConvexPoly(dark, p, 1.0 - 0.9 * max(0.0, light), lineType=cv2.LINE_AA, shift=4)
+                cv2.fillConvexPoly(cover, p, 255, lineType=cv2.LINE_AA, shift=4)
                 rim = colour * 0.72 * (1 - near) + edge * near if self.look.pen else colour * 0.72
                 if b.ribs and abs(n[2]) < 0.5 and s > 260 * FINE and len(ring) == 4:
                     for u in np.linspace(0, 1, b.ribs + 2)[1:-1]:
