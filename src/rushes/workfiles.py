@@ -58,6 +58,8 @@ _OWNER = re.compile(
 )
 _NAMELESS = re.compile(rf"^(?:ff-progress|(?:{_KINDS})-[\w.-]+)-\w{{8}}$")
 _RANGE = re.compile(r"^[0-9a-f]{32}(?:\.\w+)?$")
+RANGE_STEPS = ("matte", "bokeh", "spokentype")  # the steps that ask a range engine
+NOTHING = {"now": [], "before": []}
 _lock = threading.Lock()
 
 
@@ -191,21 +193,25 @@ def step_begins(outdir: Path, step: str) -> None:
 
 
 def _switched_off(outdir: Path, skipped: Iterable[str]) -> None:
-    """Steps the settings leave out never run, so they never say that they use nothing any more."""
+    """Steps the settings leave out never run, so they never say that they use nothing."""
     d = Path(outdir) / "work" / RANGES
     with _lock:
         steps = _read_used(d) if d.is_dir() else {}
-        if gone := [s for s in skipped if any(steps.get(s, {}).values())]:
-            _write_used(d, steps | {s: {"now": [], "before": []} for s in gone})
+        if gone := {s: {"now": [], "before": []} for s in skipped if s in RANGE_STEPS and steps.get(s) != NOTHING}:
+            _write_used(d, steps | gone)
 
 
 def step_done(outdir: Path, step: str) -> None:
-    """``step`` finished: what it used in this run is what the current settings use."""
+    """``step`` finished: what it used in this run is what the current settings use. A step that asked for nothing is
+    listed too: one that is missing from the list ran in an older version (`_unlisted_since`)."""
     d = Path(outdir) / "work" / RANGES
     with _lock:
-        steps = _read_used(d) if d.is_dir() else {}
-        if steps.get(step, {}).get("before"):
-            steps[step]["before"] = []
+        steps = _read_used(d)
+        mine = steps.get(step)
+        if (mine is None and step in RANGE_STEPS) or (mine and mine["before"]):
+            steps[step] = {"now": mine["now"] if mine else [], "before": []}
+            with contextlib.suppress(OSError):
+                d.mkdir(parents=True, exist_ok=True)
             _write_used(d, steps)
 
 
@@ -220,22 +226,19 @@ def range_used(outdir: Path, step: str | None, name: str) -> None:
             _write_used(d, steps)
 
 
-RANGE_STEPS = ("matte", "bokeh", "spokentype")  # the steps that ask a range engine
-
-
 def _unlisted_since(outdir: Path, listed: Iterable[str]) -> float:
     """Older versions kept no list. Every range a step is handed is linked anew, so what such a step uses is as young as
     its last finished run: ranges from that moment on stay. The time from which they do (all of them when it cannot be
     told, none when every step is listed or has never run)."""
     try:
         done = json.loads((Path(outdir) / "state.json").read_text(encoding="utf-8"))["stages"]
-        rows = [done[s] for s in RANGE_STEPS if s in done and s not in listed]
+        rows = [done[s] for s in RANGE_STEPS if s in done and s not in listed and done[s].get("status") != "skipped"]
         if rows and os.name == "nt":  # a link changes no time there
             return -math.inf
         if any(r["status"] != "done" for r in rows):
             return -math.inf
         return min((datetime.fromisoformat(r["at"]).timestamp() - float(r["secs"]) - 5 for r in rows), default=math.inf)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return -math.inf
 
 

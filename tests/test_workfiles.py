@@ -237,6 +237,31 @@ def test_a_whole_run_keeps_its_ranges_and_the_next_one_drops_the_older(ctx_facto
     assert run(ctx, only=["plan"], force=True) and second.exists() and not first.exists()
 
 
+def test_steps_that_ask_for_nothing_keep_nothing(ctx_factory, monkeypatch):  # noqa: F811
+    """Large type is off by default and its step stays as it is while the matte is made again and again; bokeh is left out."""
+    ctx = ctx_factory()
+    ctx.profile.values.update({"cache.take_ranges_max_gb": 0, "stages.skip": ["bokeh"]})
+    asked = {"end": 10}
+
+    def matte(c):
+        asked["path"] = Path(select("rangefake", c).run(FramesReq(c.take / "rush.mkv", 0, asked["end"], 30.0), c).path)
+        (c.outdir / "m.txt").write_text(str(asked["end"]))
+
+    load_stages()
+    monkeypatch.setitem(REGISTRY, "matte", Stage("matte", matte, [], [], ["m.txt"], "asks"))
+    for name in ("spokentype", "bokeh"):
+        quiet = Stage(name, lambda c: (c.outdir / "q.txt").write_text("x"), [], [], ["q.txt"], "asks for nothing")
+        monkeypatch.setitem(REGISTRY, name, quiet)
+    assert run(ctx, only=["spokentype", "bokeh"])
+    made = []
+    for end in (10, 20, 30):
+        asked["end"] = end
+        assert run(ctx, only=["matte", "spokentype", "bokeh"], force=end > 10)
+        made.append(asked["path"])
+    WF.before_run(ctx)
+    assert [p.exists() for p in made] == [False, False, True]
+
+
 def test_a_project_of_an_older_version_keeps_what_its_last_run_used(ctx_factory):  # noqa: F811
     """It has no list. What its last matte run was handed was linked then, the rest is older."""
     ctx = ctx_factory()

@@ -212,15 +212,14 @@ def cfr_filter(fps: float) -> str:
     return f"fps={r.numerator}/{r.denominator}"
 
 
-# These containers find a place by their index: a seek lands on the keyframe before it. An MPEG stream (.mts, .ts, .mpg)
-# has none: FFmpeg lands on any packet, and the first picture it can decode may be seconds later.
 LEAST_SEEK_S = 1.0  # nearer to the start nothing is saved, and an AVI file may land on its second keyframe
-INDEXED = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 
 
 @functools.lru_cache(maxsize=64)
 def _stream_start(path: str, size: int, mtime_ns: int) -> float | None:  # noqa: ARG001 - the last two: the same file still
-    """Where an MPEG stream's own clock starts; None for every other container."""
+    """Where an MPEG stream's own clock starts; None for every other container. The others find a place by their index: a
+    seek lands on the keyframe before it. An MPEG stream (.mts, .ts, .mpg, whatever its name says) has none: FFmpeg lands
+    on any packet, and the first picture it can decode may be seconds later."""
     fmt = json.loads(out(["ffprobe", "-v", "error", "-show_entries", "format=format_name,start_time", "-of", "json", path]))[
         "format"
     ]
@@ -230,17 +229,16 @@ def _stream_start(path: str, size: int, mtime_ns: int) -> float | None:  # noqa:
 def _keyframes(path: str | Path, interval: str) -> list[float]:
     """Time stamps of the keyframes in a stretch of the file (an ffprobe interval), from its packets."""
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", interval]
-    raw = out([*cmd, "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path])
+    raw = out([*cmd, "-show_entries", "packet=pts_time,dts_time,flags", "-of", "csv=p=0", path])
     rows = [line.split(",") for line in raw.splitlines()]
-    return [t for r in rows if len(r) > 1 and r[1].startswith("K") and (t := _seconds(r[0])) is not None]
+    keys = [r for r in rows if len(r) > 2 and r[2].startswith("K")]  # an AVI file gives its keyframes a dts only
+    return [t for r in keys if (t := _seconds(r[0]) if _seconds(r[0]) is not None else _seconds(r[1])) is not None]
 
 
 def _landing(path: str | Path, at: float) -> float:
     """Where to seek so that the picture standing at ``at`` can be decoded: ``at`` itself with an index, else half a
     second before a keyframe at or before it (0 when there is none near)."""
     p = Path(path)
-    if at <= 0 or p.suffix.lower() in INDEXED:
-        return at
     try:
         st = p.stat()
         start = _stream_start(str(p), st.st_size, st.st_mtime_ns)

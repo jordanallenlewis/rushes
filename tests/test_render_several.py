@@ -151,6 +151,15 @@ def test_as_many_at_once_as_the_step_has_threads(ctx, tmp_path, monkeypatch):
     assert fake.most == 1 and fake.threads == {None}
 
 
+def test_what_the_windows_take_is_claimed_and_given_back(ctx, tmp_path, monkeypatch):
+    claims = []
+    ctx.claim_gb = claims.append
+    Fake(monkeypatch)
+    run(ctx, windows_of(8), tmp_path)
+    one = several.window_mb(windows_of(1)[0], plain(30), 1.0, 2) / 1000
+    assert max(claims) == pytest.approx(4 * one, rel=0.05) and claims[-1] == 0
+
+
 def test_the_memory_limit_of_the_run_is_kept(ctx, tmp_path, monkeypatch):
     ws = windows_of(12)
     need = several.window_mb(ws[0], plain(360), 12.0, 2)
@@ -181,10 +190,11 @@ Pages active:                            300000.
 Pages inactive:                           20000.
 Pages speculative:                         1000.
 Pages wired down:                         90000.
+File-backed pages:                        15000.
 """
     monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(hardware, "_cmd", lambda args, timeout=10: said if args == ["vm_stat"] else " 2048\n 1024\n")
-    assert hardware.free_memory_bytes() == 26000 * 16384
+    assert hardware.free_memory_bytes() == 21000 * 16384
     assert hardware.rss_mb([11, 12]) == pytest.approx(3072 * 1024 / 1e6) and hardware.rss_mb([]) == 0
     monkeypatch.setattr(hardware.platform, "system", lambda: "Windows")
     monkeypatch.setattr(hardware, "_windows_memory", lambda: (16 * 2**30, 3 * 2**30))

@@ -12,7 +12,7 @@ import pytest
 
 from rushes.artifacts import write_artifact
 from rushes.hardware import mezzanine_encoder
-from rushes.media import cfr_filter, count_frames, picture_end, probe
+from rushes.media import cfr_filter, count_frames, keyframe_gap_s, picture_end, probe
 from rushes.pipeline import Ctx, StageFailed
 from rushes.profiles import load
 from rushes.render.compose import Source, WindowSources, compose_window
@@ -171,7 +171,10 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, path):
     assert count_frames(ctx.o("master.mp4")) == master["frames"] == round(runtime * fps)
 
 
-@pytest.mark.parametrize("name, codec", [("a.mts", "libx264"), ("a.mpg", "mpeg2video"), ("a.avi", "mjpeg"), ("a.avi", "libx264")])
+@pytest.mark.parametrize(
+    "name, codec",
+    [("a.mts", "libx264"), ("ts-named.mp4", "libx264"), ("a.mpg", "mpeg2video"), ("a.avi", "mjpeg"), ("a.avi", "libx264")],
+)
 def test_every_container_gives_the_pictures_of_a_decode_from_the_start(tmp_path, name, codec):
     """An MPEG stream has no index: a seek lands anywhere, and the next keyframe would be shown for every picture before
     it. An AVI file counts in frames, where a whole second is no whole number at 29.97 frames a second."""
@@ -179,7 +182,7 @@ def test_every_container_gives_the_pictures_of_a_decode_from_the_start(tmp_path,
 
     rec, fps = tmp_path / name, 30000 / 1001
     _ff("-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=30000/1001:d=12", "-pix_fmt", "yuvj420p" if codec == "mjpeg" else "yuv420p",
-        *("-g", 60, "-c:v", codec, "-q:v", 3), *(["-f", "mpegts"] if name == "a.mts" else []), rec)  # fmt: skip
+        *("-g", 60, "-c:v", codec, "-q:v", 3), *(["-f", "mpegts"] if name in ("a.mts", "ts-named.mp4") else []), rec)  # fmt: skip
 
     def sums(*args):
         cmd = ["ffmpeg", "-v", "error", *map(str, args), "-an", "-pix_fmt", "rgb24", "-f", "framemd5", "-"]
@@ -188,6 +191,7 @@ def test_every_container_gives_the_pictures_of_a_decode_from_the_start(tmp_path,
 
     whole = sums("-copyts", "-start_at_zero", "-i", rec, "-vf", f"{cfr_filter(fps)}:start_time=0")
     assert len(set(whole)) >= 355
+    assert keyframe_gap_s(rec) < 3
     for f0 in (30, 31, 90, 100, 200, 301):
         got = [hashlib.md5(f.tobytes()).hexdigest() for f in decode_range(rec, f0, f0 + 25, fps)]
         assert got == whole[f0 : f0 + 25], f0

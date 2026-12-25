@@ -656,7 +656,7 @@ def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = Non
 
 def free_memory_bytes() -> int:
     """Memory that is free right now, in bytes, on every system: `mem_headroom_bytes` on Linux; what Windows calls
-    available; on macOS the pages that are free or given back on demand. Where it cannot be read, `mem_headroom_bytes`."""
+    available; on macOS the pages that are free or given back on demand (inactive ones that only mirror a file). Where it cannot be read, `mem_headroom_bytes`."""
     sysname = platform.system()
     free = None
     if sysname == "Windows":
@@ -664,9 +664,10 @@ def free_memory_bytes() -> int:
     elif sysname == "Darwin":
         vm = _cmd(["vm_stat"])
         page = re.search(r"page size of (\d+) bytes", vm)
-        pages = [re.search(rf"Pages {kind}:\s*(\d+)", vm) for kind in ("free", "inactive", "speculative")]
-        if page and pages[0]:
-            free = int(page[1]) * sum(int(m[1]) for m in pages if m)
+        kinds = ("Pages free", "Pages speculative", "Pages inactive", "File-backed pages")
+        n = [int(m[1]) if (m := re.search(rf"{kind}:\s*(\d+)", vm)) else 0 for kind in kinds]
+        if page and n[0]:
+            free = int(page[1]) * (n[0] + n[1] + min(n[2], n[3]))
     return free if free else mem_headroom_bytes()
 
 

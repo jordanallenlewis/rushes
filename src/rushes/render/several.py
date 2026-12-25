@@ -285,6 +285,9 @@ def _side_by_side(
             for _i, job in going.values():
                 job.group.cancel()
             raise
+        finally:
+            room.running.clear()
+            room.claim()  # the encode that follows takes no more than the step's own claim
 
 
 def out_of_memory(error: BaseException) -> bool:
