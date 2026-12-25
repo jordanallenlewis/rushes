@@ -558,3 +558,36 @@ def test_plain_requests_are_drawn():
     ]
     assert [m["x"] for m in read("floors", "people by floor, mark floor 3 and the lowest value, source NASA")[1]] == ["3", "2"]
     assert [m["name"] for m in read("strong", "a map of the magnitude, mark the strongest, source USGS")[1]] == ["Chile"]
+
+
+ONE = ("{c} this {x}", "{c} in that {x}", "{c} of the {x}", "{c} this {x} and mark the highest", "{c} from this {x} on", "a {x} of {c}", "a {x} of the {c}", "{c} for a {x}", "{c} over the {x}",
+       "{c} all {x}", "{c} in my {x}", "{c} on this {x} as bars", "{x} {c}", "{c} {x}s", "{x}s of {c}")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "name, column, x",
+    [
+        ("years", "rain", "year"),
+        ("people", "births", "year"),
+        ("months", "rain", "month"),
+        ("weeks", "rain", "week"),
+        ("days", "rain", "day"),
+        ("shop", "sales", "product"),
+        ("names", "rain", "month"),
+    ],
+)
+def test_one_row_is_not_all_of_them(name, column, x):
+    """ "births this year" is no picture of every year."""
+    for said in ONE:
+        assert read(name, f"{said.format(c=column, x=x)}, source NASA") is None, said
+    for said in ("{c} per {x}", "{c} by {x}", "{c} for each {x}", "{c} of all the {x}s", "{c} over the {x}s"):
+        assert read(name, f"{said.format(c=column, x=x)}, source NASA"), said
+
+
+@pytest.mark.parametrize("text", ["mag per year", "mag over time", "yearly mag"])
+def test_places_over_time_are_asked_about(text):
+    assert read("quakes", f"{text}, source USGS") is None
+
+
+def test_a_unit_is_no_part_of_a_source():
+    assert read("years", "rain, source IEA TWh") is None

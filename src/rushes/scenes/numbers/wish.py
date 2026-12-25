@@ -213,6 +213,8 @@ def _source_end(text: str, at: int, table: Table | None) -> int:
             break
         if not some and not _named(word) and low not in ("me", "us") and i == at:
             raise ValueError(f'"{word}" after the source is not clear. {QUOTE_IT}')  # source unknown, source below
+        if some and D.is_unit(word) and len(word) > 1:
+            raise ValueError(f'"{word}" can be a unit or a part of the source. {QUOTE_IT}')
         if some and low.endswith(("ed", "ing")) and len(low) > 4:
             raise ValueError(f'"{word}" can be a wish or a part of the source. {QUOTE_IT}')  # Reversed, Sorted
         if not re.search(r"[^\W\d_]", word) or (not _named(word) and re.search(r"\d", word)):
@@ -786,9 +788,7 @@ def _row(table: Table, doc: dict, r: int) -> dict:
 
 # ------------------------------------------------------------------------------------------------------------- the picture
 _FORM = r"(?:\s+(?:chart|graph|plot|diagram)s?)?"
-_ANY_MEASURE = set(
-    "change changes value values v amount number count level figure index anomaly mean average rate total data y".split()
-)
+_ANY_MEASURE = set("change changes value values v amount number count anomaly mean average data y".split())
 _KIND_OF = (
     ("globe", r"\b(?:(?:on|as)\s+)?(?:an?\s+|the\s+)?globe\b"),
     ("map", r"\b(?:(?:on|as)\s+)?(?:an?\s+|the\s+)?maps?\b"),
@@ -833,21 +833,25 @@ _PACE = {
 }
 
 
-def _take_x(rest: Rest, table: Table, x: str, pointed: list[tuple[int, int]]) -> None:
-    """Words that say what a row is: "yearly", "per year", "by country", "all the years", "over time"."""
+def _take_x(rest: Rest, table: Table, x: str, pointed: list[tuple[int, int]]) -> bool:
+    """Words that mean every row: "yearly", "per year", "by country", "all the years", "over time". A single one ("this
+    year", "a quarter of the sales", "in my city") names a row, or a share, and stays. Whether the rows were spoken of as time."""
     words, step = _x_words(table, x), pace(table, x)
+    many = "|".join(w for w in words.split("|") if w.endswith("s")) or r"(?!)"
     out = rest.outside(pointed)
+    each = rest.take(rf"\b(?:by|per|each|every|(?:for|of)\s+(?:each|every))\s+(?:{words})\b(?!\s+of\b)", X, out)
     rest.take(
-        rf"\b(?:(?:by|per|each|every|for\s+(?:each|every)|of\s+(?:each|every)|all(?:\s+of)?(?:\s+the)?|over\s+(?:the|all)|across\s+(?:the|all))\s+)?(?:{words})\b",
+        rf"(?:\b(?:all(?:\s+of)?(?:\s+the)?|(?:over|across)\s+(?:the|all)|of\s+the|the)\s+|(?<!{COLUMN} )\b)(?:{many})\b(?!\s+of\b)",
         X,
         out,
     )
     if step:
-        rest.take(rf"\b(?:{_PACE[step]})\b", X, out)
+        each += rest.take(rf"\b(?:{_PACE[step]})\b", X, out)
     if step or table.kind(x) == "date":
-        rest.take(r"\bover\s+time\b", X, out)
+        each += rest.take(r"\bover\s+time\b", X, out)
     if pointed:
         rest.take(rf"\b(?:{words}|rows?|value)\b", X, pointed)
+    return bool(each)
 
 
 # ------------------------------------------------------------------------------------------------------------ what is left
@@ -1128,7 +1132,8 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         for p in at
     ):
         raise ValueError("a stretch holds for all the lines. Say it behind the last column: births and deaths since 2000")
-    _take_x(rest, table, x, pointed)
+    if _take_x(rest, table, x, pointed) and kind in D.PLACES and "kind" not in asked:  # "quakes per year": a count, a chart?
+        raise ValueError("this table holds places. Say what to draw: on a map, as bars, or as a line")
     if len(columns) > 1 and re.search(rf"{COLUMN}.*\b(?:only|just)\s+(?:the\s+)?{COLUMN}", rest.text, re.DOTALL):
         raise _not_understood("only", "Name the columns to show once")
     for pattern in _HARMLESS:
