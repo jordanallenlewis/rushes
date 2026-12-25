@@ -14,7 +14,7 @@ from pathlib import Path
 PHASES = {
     "Cut": "ingest analyze transcribe retakes plan cut scan broll cards layout moves".split(),
     "Look & sound": "picture audio matte skin bokeh camoverlay sfx".split(),
-    "Package": "graphics chapterstrip captions".split(),
+    "Package": "graphics chapterstrip scenes captions".split(),
     "Deliver": "render qa package thumbnails shorts".split(),
 }
 PHASE_OF = {s: p for p, ss in PHASES.items() for s in ss}

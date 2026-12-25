@@ -2,6 +2,7 @@
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
+import type { Score } from './scenePlayer';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -43,6 +44,8 @@ export interface BoardAnswer {
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
+  /** The drawn scenes, each `at` seconds into its first part (src/rushes/storyboard/drawn.py). */
+  scenes?: { part: string; at: number; dur: number; score: Score }[];
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
   approval?: Approval;
   strategy?: Strategy;
@@ -360,7 +363,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'>, media: Media, sound: Heard | null = null): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'scenes'>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -432,8 +435,13 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       });
     }
   });
+  const end = kept.length ? kept[kept.length - 1].from + kept[kept.length - 1].s : 0;
+  const scenes = (answer.scenes ?? []).flatMap(({ part, at, dur, score }) => {
+    const p = kept.find((x) => x.id === part);
+    return p && at < p.s ? [{ at: p.from + at, dur: Math.min(dur, end - p.from - at), score }] : []; // cut since: the next answer has it right
+  });
   const music = sound && sound.music !== 'none' && media.music ? { url: media.music(sound.music), gain: MUSIC_GAIN * sound.level, under: 0.3 } : undefined;
-  return { music, width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
+  return { music, width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions, scenes };
 }
 
 // ---- history ----

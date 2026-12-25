@@ -57,7 +57,7 @@ KINDS = {
     "redact": "Hide an area (the first one, or taking the last one away)", "overlays": "Add a graphic", "graphics": "Change, move or hide a graphic",
     "captions": "Change or hide a caption", "moves": "Change or leave out a camera move", "broll": "Change or leave out a clip over the voice",
     "cards": "Change or leave out a source card", "layout": "Change the layout for a moment", "thumbnail": "Change the thumbnail",
-    "shorts": "Choose the shorts",
+    "shorts": "Choose the shorts", "scenes": "Draw, change or leave out a scene",
 }  # fmt: skip
 
 

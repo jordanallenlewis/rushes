@@ -17,6 +17,8 @@ Third-party material included in this repository keeps its own licence:
                              see src/rushes/data/fonts/OFL-inter.txt)
   - src/rushes/data/fonts/Anton-Regular.ttf  OFL-1.1
                             (see src/rushes/data/fonts/OFL-anton.txt)
+  - src/rushes/data/scenes/icons.json  MIT  (outlines of Phosphor Icons 2.1.1, Copyright 2020 Phosphor Icons)
+  - src/rushes/data/scenes/world.json  public domain  (Natural Earth 5.1.2, naturalearthdata.com)
 
 Rushes calls external programs (for example FFmpeg, whisper.cpp, auto-editor, DeepFilterNet, gitleaks) as separate
 processes; they are not distributed with Rushes and keep their own licences. See components/registry.yaml.

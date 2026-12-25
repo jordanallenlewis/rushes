@@ -62,7 +62,7 @@ def work_report(ctx: Ctx, names: list[str]) -> dict:
 
 def nothing_to_do(ctx: Ctx, name: str) -> dict[str, str]:
     """Read the stage's own result, including on cache hits."""
-    if name not in ("skin", "matte", "transcribe", "broll", "camoverlay", "chapterstrip"):
+    if name not in ("skin", "matte", "transcribe", "broll", "camoverlay", "chapterstrip", "scenes"):
         return {}
     try:
         if name == "chapterstrip":
@@ -79,6 +79,8 @@ def nothing_to_do(ctx: Ctx, name: str) -> dict[str, str]:
                 return {name: "No presenter found"}
         elif name == "broll" and not doc.get("spans"):
             return {name: "No matching inserts"}
+        elif name == "scenes" and not doc.get("scenes"):
+            return {name: "Nothing in the words to draw"}
         elif name == "camoverlay" and not doc.get("overlays"):
             return {name: "No camera shots to place"}
         elif name == "transcribe" and doc.get("words") == 0:

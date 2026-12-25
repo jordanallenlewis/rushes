@@ -36,6 +36,8 @@ def live(ctx: "Ctx", owner: str) -> bool:
     stays on disk but is not composited, keyed or avoided. What the approved storyboard shows is drawn even where the
     profile itself adds nothing of the kind."""
     enabled = ctx.p("chapters.strip", False) if owner == "chapterstrip" else ctx.p(f"{owner}.enabled", True)
+    if owner == "scenes" and not enabled and (f := _file(ctx, owner)).is_file():  # one written by hand is drawn all the same
+        enabled = any(o.get("reason") == "by hand" for o in _read(f))
     return owner not in (ctx.p("stages.skip") or []) and (enabled is not False or asked(ctx, owner))
 
 

@@ -26,6 +26,7 @@ READERS = {
     "moves": {"moves"},
     "broll": {"broll"},
     "cards": {"cards"},
+    "scenes": {"scenes"},
     "layout": {"layout"},
     "thumbnail": {"thumbnails"},
     "shorts": {"shorts"},
@@ -47,6 +48,7 @@ VALUES = {
     "moves": [{"kind": "push-in", "t": 1.0, "hide": True}],
     "broll": [{"insert": "field", "t": 1.0, "hide": True}],
     "cards": [{"phrase": "the site", "url": "https://example.com"}],
+    "scenes": [{"t": 1.0, "hide": True}],
     "layout": [{"t": 1.0, "hide": True}],
     "thumbnail": {"text": "Changed"},
     "shorts": [{"from": 0, "to": 1}],
@@ -55,7 +57,7 @@ VALUES = {
 
 
 def _ctx(ctx_factory):
-    ctx = ctx_factory(**{"retakes.script": "script.txt", "cards.enabled": True})
+    ctx = ctx_factory(**{"retakes.script": "script.txt", "cards.enabled": True, "scenes.enabled": True})
     (ctx.take / "script.txt").write_text("One line.\n")
     return ctx
 

@@ -166,6 +166,19 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `strip_screen_corner` | string | `bottom-left`, `bottom-right` | Preferred corner on screen layouts; bottom corners avoid browser and application chrome. |
 | `strip_style` | string | `pill`, `plain` | Chapter strip appearance: a translucent pill or plain text with a soft shadow. |
 
+## [scenes]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `enabled` | boolean |  | Draw what is explained: where the words name things, numbers or places, a picture of them is drawn over the whole frame, each change on its word (docs/stages/scenes.md). Works with no AI service. |
+| `most` | integer | 0..20 | The most scenes of one video. |
+| `apart_s` | number | 0..600 | The least time between two scenes, in seconds. |
+| `llm` | boolean |  | Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is checked; without one, or with a wrong one, the scene made by rule stays. |
+| `paper` | string |  | The ground the scene is drawn on. |
+| `ink` | string |  | Lines and words. |
+| `accent` | string |  | The colour of what matters; empty: brand_values.accent_color, else a gold. |
+| `fonts` | string | `clean`, `poster` | The fonts of the words and the figures: clean (sans) or poster (sans words, narrow heavy figures). |
+
 ## [cut]
 
 | Key | Type | Allowed | What it does |

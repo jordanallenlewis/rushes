@@ -430,7 +430,7 @@ def test_sample_run_events_every_stage_in_order(sample_run):
     # the stages talking-head leaves off report skip with their profile key (#77); every other stage ran (broll too: it
     # is on in base and places nothing without inserts)
     off = {e["stage"]: e["note"] for e in evs if e["type"] == "done" and e["cache"] == "skip"}
-    stages_off = ("matte", "skin", "bokeh", "layout", "graphics", "cards", "camoverlay")
+    stages_off = ("matte", "skin", "bokeh", "layout", "graphics", "cards", "scenes", "camoverlay")
     assert off == {s: f"profile: {s}.enabled = false" for s in stages_off}
     assert any(e["type"] == "gate" and e["stage"] == "qa" for e in evs)
     prog = [e for e in evs if e["type"] == "progress" and e["stage"] == "render"]
