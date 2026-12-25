@@ -176,19 +176,32 @@ def lift_for_text(
     fits = lambda p, base: (  # noqa: E731
         default - base <= MAX_LIFT + EPS and clear(p, cue_box(p, base, cfg, W, H, float(p.get("cx", 0.5))))
     )
+    on_text = lambda p: [k for k in text if over(p, spans[k])]  # noqa: E731
+
+    def within(p: dict, ks: list[int]) -> bool:  # the clips ``ks``, one after the other, cover the whole cue
+        at = float(p["t0"])
+        for a, b in sorted((float(spans[k]["out0"]), float(spans[k]["out1"])) for k in ks):
+            at = max(at, b) if a <= at + 0.05 else at
+        return at >= float(p["t1"]) - 0.05
+
+    def top_clear(p: dict, k: int) -> bool:
+        box = _top_box(p, cfg, W, H, top_margin)[1]
+        return clear(p, box) and text_overlap(_grown(box), everything(k)) == 0
+
     tops: dict[int, dict[int, tuple[float, Box]]] = {}  # span -> its cues' boxes at the top, where that is clear for all of them
     for k, base in need.items():
         cues = [(i, p) for i, p in enumerate(placed) if over(p, spans[k])]
         if whole is None or all(fits(p, base) for _, p in cues):
             continue
-        # a cue that runs on over the speaker keeps out of the top: a face may be there
-        cues = [(i, p) for i, p in cues if spans[k]["out0"] - 0.05 <= p["t0"] and p["t1"] <= spans[k]["out1"] + 0.05]
+        # a cue that runs on over the speaker keeps out of the top: a face may be there. One that runs on over the next
+        # clip goes along when the top is clear there too
+        cues = [(i, p) for i, p in cues if within(p, [k]) or within(p, on := on_text(p)) and all(top_clear(p, j) for j in on)]
         boxes = {i: _top_box(p, cfg, W, H, top_margin) for i, p in cues}
-        if boxes and all(clear(p, boxes[i][1]) and text_overlap(_grown(boxes[i][1]), everything(k)) == 0 for i, p in cues):
+        if boxes and all(top_clear(p, k) for _, p in cues):
             tops[k] = boxes
     lifted = 0
     for i, p in enumerate(placed):
-        ks = [k for k in text if over(p, spans[k])]
+        ks = on_text(p)
         if not ks:
             continue
         p["slot"], p["slot_why"] = "bottom", "no text of the clip under it"

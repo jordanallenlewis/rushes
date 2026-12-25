@@ -47,6 +47,8 @@ COVER_S = 0.12  # a word may sound this much outside its own times
 LOST_S = 0.08  # a word's sound must be gone this long ...
 LOST_DB = 18.0  # ... and this far under what it should be
 MAX_LAG_S = 0.6  # how far the sound may have slipped and still be found
+FAR_LAG_S, FAR_FIT = 5.0, 0.8  # looked for this far when it fits nowhere near, and then it has to fit this well
+PART_S = 8.0  # a longer piece is measured in parts: its sound may drift
 MIN_LAG_PIECE_S = 1.0  # a shorter piece has too little sound to say where it belongs
 AROUND_S = 2.0  # sound read on each side of a marked place: a recogniser needs a few words
 READ_ALL = 0.7  # when this share of the video has to be read, read it whole
@@ -94,7 +96,7 @@ def _runs(mask: np.ndarray, bridge: float = 0.0) -> list[tuple[int, int]]:
 class Sound:
     """The recording's levels (``src``) and the finished video's (``heard``, edit time) along the cut list."""
 
-    def __init__(self, src: np.ndarray, heard: np.ndarray, pieces: Sequence[dict]):
+    def __init__(self, src: np.ndarray, heard: np.ndarray, pieces: Sequence[dict], quiet: Sequence[Span] = ()):
         self.src, self.heard, self.pieces = np.asarray(src, float), np.asarray(heard, float), list(pieces)
         last = max((float(p["out1"]) for p in self.pieces), default=0.0)
         self.heard = np.pad(self.heard, (0, max(0, _i(last) - len(self.heard))), constant_values=-120.0)  # sound that ends early
@@ -108,8 +110,10 @@ class Sound:
             a = _i(p["out0"])
             n = max(0, min(len(x), len(self.want) - a))
             self.want[a : a + n] = x[:n]
-        self._lags: dict[float, float | None] = {}
+        self.quiet = list(quiet)
+        self.parts = [q for p in self.pieces for q in _parts(p)]
         self.full = self.want > max(self.level - LOUD_DB, self.floor + VOICE_DB)  # where a full voice must sound
+        self._lags: list[float | None] | None = None
         self.usual = 0.0  # how much louder the finished video is than the recording, silent parts left out
         if self.full.any():
             there = self.full & (self.heard > self.heard.max() - 2 * LOUD_DB)
@@ -159,24 +163,36 @@ class Sound:
 
     def lag(self, p: dict) -> float | None:
         """How late the sound of piece ``p`` is (s), or None when it cannot be told: too short, or no clear match."""
-        at = float(p["out0"])
-        if at not in self._lags:
-            self._lags[at] = self._lag(p)
-        return self._lags[at]
-
-    def _lag(self, p: dict) -> float | None:
         a, b = _i(p["out0"]), min(_i(p["out1"]), len(self.want))
         if (b - a) * HOP < MIN_LAG_PIECE_S or not self.gain(p)[1]:  # a silent part would fit the speech beside it
             return None
-        n = _i(MAX_LAG_S)
+        other = sum(max(0.0, min(y, b * HOP) - max(x, a * HOP)) for x, y in self.quiet)
+        if other and (b - a) * HOP - other < 3 * MIN_LAG_PIECE_S:
+            return None  # too little of the voice alone beside a sound effect
+        near = self._agreed(a, b, _i(MAX_LAG_S), 0.6)
+        return self._agreed(a, b, _i(FAR_LAG_S), FAR_FIT) if near is None else near
+
+    def lags(self) -> list[float | None]:
+        """``lag`` of every one of ``parts``. One that cannot be told between two late ones is as late as they are."""
+        if self._lags is None:
+            told = [self.lag(p) for p in self.parts]
+            self._lags = list(told)
+            for i, x in enumerate(told):
+                if x is None:
+                    before = next((y for y in reversed(told[:i]) if y is not None), 0.0)
+                    after = next((y for y in told[i + 1 :] if y is not None), before)
+                    self._lags[i] = before if before and after else None
+        return self._lags
+
+    def _agreed(self, a: int, b: int, n: int, least: float) -> float | None:
         half = (a + b) // 2
-        whole = self._shift(a, b, n)
+        whole = self._shift(a, b, n, least)
         if whole is None or (b - a) * HOP < 2 * MIN_LAG_PIECE_S:
             return whole
-        parts = [x for x in (self._shift(a, half, n), self._shift(half, b, n)) if x is not None]
+        parts = [x for x in (self._shift(a, half, n, least), self._shift(half, b, n, least)) if x is not None]
         return whole if all(abs(x - whole) <= 0.03 + 1e-6 for x in parts) else None
 
-    def _shift(self, a: int, b: int, n: int) -> float | None:
+    def _shift(self, a: int, b: int, n: int, least: float) -> float | None:
         x = np.clip(self.want[a:b], self.level - 40, None)
         x = (x - x.mean()) / (np.linalg.norm(x - x.mean()) + 1e-9)
         lo, hi = max(0, a - n), min(len(self.heard), b + n)
@@ -189,9 +205,16 @@ class Sound:
         fit = np.correlate(y, x, "valid") / spread
         k = int(np.argmax(fit))
         best, at, still = float(fit[k]), k - n, float(fit[n])
-        if best < 0.6:
+        if best < least:
             return None
         return at * HOP if best - still > 0.05 else 0.0
+
+
+def _parts(p: dict) -> list[dict]:
+    """Piece ``p`` in even parts of at most ``PART_S`` seconds."""
+    a, b = float(p["out0"]), float(p["out1"])
+    n = max(1, int(np.ceil((b - a) / PART_S - 1e-6)))
+    return [{"out0": a + (b - a) * k / n, "out1": a + (b - a) * (k + 1) / n} for k in range(n)]
 
 
 def screen(
@@ -237,15 +260,17 @@ def screen(
     for w in planned:
         covered[_i(w["t0"] - COVER_S) : _i(w["t1"] + COVER_S)] = True
     said = np.zeros(len(sound.want), bool)
+    there = np.ones(len(sound.want), bool)  # what the finished video does not play is no voice too many
+    for p, lag in zip(sound.parts, sound.lags(), strict=True):
+        a, b = _i(p["out0"]), _i(p["out1"])
+        if not lag:
+            there[a:b] = sound.heard[a:b] - sound.want[a:b] >= sound.gain(p)[0] - LOST_DB
     for p in ps:
         a = _i(p["out0"])
         x = sound.src[_i(p["src0"]) : _i(p["src1"])]
         n = max(0, min(len(x), len(said) - a))
         thr = max(sound.level - LOUD_DB, sound.floor + VOICE_DB)
-        there = np.ones(n, bool)  # what the finished video does not play is no voice too many
-        if not sound.lag(p):
-            there = sound.heard[a : a + n] - sound.want[a : a + n] >= sound.gain(p)[0] - LOST_DB
-        said[a : a + n] = (x[:n] > thr) & there
+        said[a : a + n] = (x[:n] > thr) & there[a : a + n]
         for r in removed[
             bisect_left(ends, p["src0"]) : bisect_right(starts, p["src1"])
         ]:  # a removed word that sounds inside the piece, also right beside a kept one
@@ -258,9 +283,8 @@ def screen(
     for a, b in _runs(said & ~covered, 0.15):
         if (said & ~covered)[a:b].sum() * HOP >= EXTRA_S and not over(a * HOP, b * HOP):
             found.append({"kind": "extra", "t0": a * HOP, "t1": b * HOP, "src": _src(ps, a * HOP, b * HOP)})
-    for p in ps:
+    for p, lag in zip(sound.parts, sound.lags(), strict=True):
         a, b = _i(p["out0"]), min(_i(p["out1"]), len(sound.want))
-        lag = sound.lag(p)
         if lag:
             continue  # the sound is elsewhere: that is its own finding
         full = sound.full[a:b]
@@ -324,13 +348,15 @@ def slipped(sound: Sound, limit_s: float) -> list[dict]:
     gives a time this exact): one row for all the pieces from there on that slipped as much."""
     out: list[dict] = []
     last = 0.0
-    for p in sound.pieces:
-        lag = sound.lag(p)
+    for p, lag in zip(sound.parts, sound.lags(), strict=True):
         if lag is None:
             continue
-        if abs(lag) > limit_s + 1e-6 and abs(lag - last) > 0.03 + 1e-6:
-            out.append({"kind": "late", "t": float(p["out0"]), "t1": float(p["out1"]), "words": "", "ms": round(lag * 1000)})
-        last = lag
+        if abs(lag) <= limit_s + 1e-6:
+            last = 0.0
+        elif abs(lag - last) > max(0.03, limit_s / 2) + 1e-6:  # against what was last named: a slow drift adds up
+            t0, t1 = round(p["out0"], 4), round(p["out1"], 4)
+            out.append({"kind": "late", "t": t0, "t1": t1, "words": "", "ms": round(lag * 1000)})
+            last = lag
     return out
 
 
@@ -617,8 +643,10 @@ def repairs(rows: list[dict], sound: Sound, planned: list[dict], removed: list[d
             to = sound.voice_ends(at, r["side"], MAX_MOVE_S)
             if back:
                 stop = min(at, max([0.0, *(sound_span(w)[1] for w in removed if w["i"] < i and w["t0"] < at)]))
+                stop = max([stop, *(w["src1"] for w in planned if w["i"] < i and w["src1"] <= at)])
             else:
                 stop = max(at, min([len(sound.src) * HOP, *(sound_span(w)[0] for w in removed if w["i"] > i and w["t1"] > at)]))
+                stop = min([stop, *(w["src0"] for w in planned if w["i"] > i and w["src0"] >= at)])
             if to is not None:
                 to = to - RELEASE_S if back else to + RELEASE_S
             if to is None or ((to < stop) if back else (to > stop)):

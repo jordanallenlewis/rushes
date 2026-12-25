@@ -340,6 +340,78 @@ def test_a_caption_with_other_words_is_found_and_a_spelling_is_not():
         assert c.screen(cue(fine)) == [], fine
 
 
+def _voice(seconds, seed=3):
+    return np.repeat(np.random.default_rng(seed).choice([LOUD, -26.0, -35.0, QUIET], round(seconds * 20)), 5)
+
+
+@pytest.mark.parametrize("step", [2, 3])
+def test_sound_that_drifts_from_cut_to_cut_is_found(step):
+    src = _voice(60)
+    ps = pieces(*[(4.0 * k, 4.0 * k + 3.0) for k in range(15)])
+    right = cut_of(src, ps)
+    late = np.concatenate([np.concatenate([np.full(step if k else 0, QUIET), right[300 * k : 300 * k + 300]]) for k in range(15)])
+    rows = L.slipped(L.Sound(src, late[: len(right)], ps), 0.1)
+    assert rows and rows[0]["t"] == pytest.approx({2: 18.0, 3: 12.0}[step]) and len(rows) < 8
+
+
+def test_sound_that_drifts_in_one_long_piece_is_found():
+    src = _voice(50)
+    late = src[np.minimum((np.arange(5000) / 1.012).astype(int), 4999)]  # 0.6 s late at the end
+    rows = L.slipped(L.Sound(src, late, pieces((0.0, 50.0))), 0.1)
+    assert rows and 5.0 <= rows[0]["t"] <= 25.0
+    assert L.slipped(L.Sound(src, src, pieces((0.0, 50.0))), 0.1) == []
+
+
+@pytest.mark.parametrize("off", [80, 100, 200])
+def test_sound_far_out_of_place_is_late_and_not_gone(off):
+    src = _voice(40)
+    ps = pieces((0.0, 4.0), (5.0, 12.0), (13.0, 13.8), (15.0, 22.0), (24.0, 30.0))
+    right = cut_of(src, ps)
+    late = np.concatenate([right[:400], np.full(off, QUIET), right[400:]])[: len(right)]
+    sound = L.Sound(src, late, ps)
+    (row,) = L.slipped(sound, 0.1)
+    assert row["t"] == 4.0 and row["ms"] == off * 10
+    planned = [{"w": "word", "t0": t, "t1": t + 0.5, "src0": t, "src1": t + 0.5, "i": t, "aligned": True} for t in range(24)]
+    # only what was pushed out at the end of the video is gone
+    assert all(f["t0"] >= len(right) / 100 - off / 100 - 0.1 for f in L.screen(sound, planned, [], []) if f["kind"] == "lost")
+
+
+def test_an_effect_on_a_short_part_is_not_taken_for_a_slip(tmp_path):
+    import shutil
+    import subprocess
+
+    from rushes.trims import envelope_file
+
+    from .conftest import SAMPLE
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    wav = tmp_path / "voice.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", SAMPLE / "take.mp4", "-ac", "1", "-ar", "48000", wav], check=True)
+    src, rng, unsaid, told = envelope_file(wav), np.random.default_rng(1), 0, 0
+    for _ in range(300):
+        at = rng.uniform(0.3, 45.0)
+        ps = pieces((5.0, 8.0), (at, at + rng.uniform(1.0, 2.2)), (10.0, 13.0))
+        heard = cut_of(src, ps)
+        a = int((ps[1]["out0"] + rng.uniform(-0.2, 0.8)) * 100)
+        b = a + int(rng.uniform(20, 80))
+        bell = np.hanning(b - a + 2)[1:-1]
+        heard[a:b] = 10 * np.log10(10 ** (heard[a:b] / 10) + 10 ** (-3.4) * bell**2)  # a whoosh under the voice
+        unsaid += bool(L.slipped(L.Sound(src, heard, ps), 0.1))
+        told += bool(L.slipped(L.Sound(src, heard, ps, [(a / 100, b / 100)]), 0.1))
+    assert unsaid > 0 and told == 0
+
+
+def test_a_repair_stops_at_the_next_word_that_plays():
+    # "so" of the next sentence follows without a pause: once a person cuts that sentence, the repair may not play it
+    rows = [*TAKE[:4], ("sentence", 2.3, 2.5), ("so", 2.92, 3.05), *TAKE[6:]]
+    src = level([(a, b) for w, a, b in TAKE if w != "um"] + [(2.3, 3.05)])
+    c = Case(pieces((0.8, 2.5), (2.9, 7.0)), rows, src=src)
+    row = {"kind": "cut_off", "t": 1.7, "words": "sentence", "side": "end", "src": 2.5}
+    (fix,) = L.repairs([row], c.sound, c.planned, c.removed)
+    assert fix["move"][1] <= 2.92
+
+
 def test_captions_without_spaces_are_compared_too():
     # a caption line has no spaces, the transcript has them between its words
     rows = [("今天", 1.0, 1.4), ("我们", 1.5, 1.9), ("学习", 2.0, 2.4), ("做饭。", 2.5, 2.9)]

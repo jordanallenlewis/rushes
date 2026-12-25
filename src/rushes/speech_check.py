@@ -350,7 +350,7 @@ def listen_again(
         ]
         removed = removed_words(words, planned)
         end = round(float(edl["pieces"][-1]["out1"]) / listen.HOP)
-        sound = listen.Sound(envelope_file(voice), envelope_file(wav)[:end], edl["pieces"])
+        sound = listen.Sound(envelope_file(voice), envelope_file(wav)[:end], edl["pieces"], effects)
         found = listen.screen(sound, planned, cues, removed, effects)
         out: dict[str, Any] = {"state": "clear", "findings": [], "repairs": [], "places": len(found), "read_s": 0.0}
         out["slipped"] = listen.slipped(sound, limit_s)

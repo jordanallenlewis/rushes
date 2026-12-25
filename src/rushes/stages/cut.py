@@ -2322,7 +2322,10 @@ def build_edl(
         silent = {k for d in taken if "cut0" not in d for k in d["out"]}  # these have no sound of their own
         by_sound = {k for d in taken for k in d["out"]}  # the first and last word of the video are cut by their times
         by_person = []
-        for w in (words[k] for k in sorted(asked_out - silent)):
+        cut_ids = {int(x) for x in ed.get("cut") or []}
+        cut_out = {k for s in every if s["id"] in cut_ids for k in range(s["w0"], s["w1"] + 1)}
+        cut_out -= {i for i, sid in sent_of.items() if sid in kept and i not in removed}
+        for w in (words[k] for k in sorted((asked_out | cut_out) - silent)):
             edge = min(frame, (w["t1"] - w["t0"]) / 4)  # a short "a" is protected too
             by_person.append((w["t0"] + edge, w["t1"] - edge))
         by_person += [(a + 0.001, b - 0.001) for a, b in spanlib.seconds(ed, "cut_spans")]  # and what they left out in Review
@@ -2571,7 +2574,7 @@ def build_edl(
         if eng == "highlights" and (fade := float(ctx.p("cut.edge_fade", 0.0))):
             edl["fade_in_s"] = edl["fade_out_s"] = fade  # shots start and end mid-action: fade up from and down to black
     if moved:
-        edl["moved_cuts"] = moved
+        edl["moved_cuts"] = moved_cuts.timed(moved, edl["pieces"])
     if intro is not None:
         edl["intro"] = intro
     if cold is not None:

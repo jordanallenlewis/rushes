@@ -238,6 +238,34 @@ def test_repairs_made_before_listening_was_switched_off_no_longer_count(tmp_path
     assert edl["pieces"] == before["pieces"]
 
 
+def test_a_repaired_cut_stays_out_of_a_sentence_cut_by_hand(tmp_path):
+    """The repair was made while the next sentence played; then the person cut that sentence."""
+    ctx = make_ctx(tmp_path)
+    words = read_artifact(ctx.w("words.json"), "words")
+    rows = [(0, 0, 4), (1, 5, 6), (2, 7, 8)]
+    sents = [
+        {"id": n, "t0": words[a]["t0"], "t1": words[b]["t1"], "w0": a, "w1": b, "text": " ".join(w["w"] for w in words[a : b + 1])}
+        for n, a, b in rows
+    ]
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+    plain, said = again(ctx, [], cut=[1])
+    p = next(p for p in plain["pieces"] if p["src1"] < words[5]["t0"] + 0.1)
+    fix = {"kind": "cut_off", "t": 1.0, "words": "we", "side": "end", "move": [p["src1"], words[5]["t1"]]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, said_then = again(ctx, [], cut=[1])
+    assert "moved_cuts" not in after and said_then == said and "keep" not in said.split()
+
+
+def test_a_repair_tells_the_time_it_has_in_the_edit_now(tmp_path):
+    ctx, before, _ = cut_of(tmp_path, [{"line": 1}, {"line": 0}])
+    p = before["pieces"][-1]
+    fix = {"kind": "cut_off", "t": 99.0, "words": "x", "side": "end", "move": [p["src1"], p["src1"] + 0.1]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, _ = again(ctx, [])
+    assert after["moved_cuts"][0]["t"] == pytest.approx(after["pieces"][-1]["out1"], abs=0.05)
+    assert after["moved_cuts"][0]["move"] == fix["move"]
+
+
 def test_the_cut_is_made_again_when_listening_is_switched():
     from rushes.pipeline import load_stages
 

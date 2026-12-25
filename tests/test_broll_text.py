@@ -337,6 +337,20 @@ def test_a_big_headline_is_text_too(tmp_path, size):
         assert not _covered(cues[0], rows) or "warning" in cues[0], (rows, cues[0])
 
 
+def test_a_cue_over_two_clips_goes_to_the_top_with_its_neighbours():
+    spans = [{"out0": 10.0, "out1": 12.0}, {"out0": 12.0, "out1": 14.0}]
+    low = [(0.35, y / 100, 0.3, 0.03) for y in range(62, 94, 4)]
+    for high, slots in (([], ["top"] * 3), ([(0.4, 0.1, 0.2, 0.05)], ["top", "bottom", "bottom"])):
+        cues = [placed(10.5, 11.5), placed(11.5, 12.5), placed(12.6, 13.5)]
+        whole = {0: low, 1: [*low, *high]}
+        lift_for_text(cues, spans, {0: low, 1: low}, lambda a, b: [], CFG, W, H, whole.__getitem__)
+        assert [c["slot"] for c in cues] == slots
+    cues = [placed(11.5, 12.5)]  # the speaker between the two clips
+    spans[1]["out0"] = 12.3
+    lift_for_text(cues, spans, {0: low, 1: low}, lambda a, b: [], CFG, W, H, lambda k: low)
+    assert cues[0]["slot"] == "bottom"
+
+
 def test_a_cue_over_two_clips_keeps_clear_of_the_text_of_both():
     # the first clip lifts it onto the text of the second
     spans = [{"out0": 10.0, "out1": 11.0}, {"out0": 11.0, "out1": 12.0}]

@@ -16,6 +16,17 @@ import numpy as np
 Span = tuple[float, float]
 
 
+def timed(made: list[dict], pieces: list[dict]) -> list[dict]:
+    """The repairs that were made, each with the time ``t`` it has in the edit as it is now."""
+    out = []
+    for fix in made:
+        at = fix["move"][1] if "move" in fix else fix["out"][0]
+        off = lambda p: max(p["src0"] - at, at - p["src1"], 0.0)  # noqa: E731,B023
+        p = min(pieces, key=off)
+        out.append(fix | {"t": round(float(p["out0"]) + min(max(at, p["src0"]), p["src1"]) - float(p["src0"]), 3)})
+    return out
+
+
 def apply(
     pieces: list[dict],
     fixes: list[dict],
