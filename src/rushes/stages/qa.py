@@ -1313,6 +1313,23 @@ def _flash_frames(frames: np.ndarray, start: int) -> list[int]:
     return flashes
 
 
+def clip_rate_info(r: QARun) -> None:
+    """``info.uneven_clips`` and a notice for footage whose rate does not fit the video's: some of its pictures stay twice
+    as long, and a slow move stutters. Generated clips are played at a rate that fits (``stages.ingest.fit_rate``)."""
+    odd: dict[str, float] = {}
+    for sp in (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []:
+        if sp.get("uneven_fps"):
+            odd[Path(str(sp.get("file") or sp.get("insert"))).name] = float(sp["uneven_fps"])
+    if not odd:
+        return
+    r.info["uneven_clips"] = odd
+    said = ", ".join(f"{name} ({rate:g})" for name, rate in odd.items())
+    r.notices.append(
+        f"These clips have a frame rate that does not fit the video ({r.fps:g} pictures per second), so slow moves in them "
+        f"can stutter: {said}. Export them at {r.fps:g}, or set render.fps to the rate of the clips."
+    )
+
+
 def broll_picture_gate(r: QARun) -> None:
     """``broll_no_bars``: no B-roll span shows a pillarbox or letterbox on the master (unless ``broll.fit =
     "contain"``); ``broll_not_static``: none holds a still picture without a push-in longer than ``broll.max_static_s``.
@@ -4425,6 +4442,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     practice_family,
     edges_gates,
     picture_layer_family,
+    clip_rate_info,
     broll_picture_gate,  # combines master flashes with the span-plan gate
     voice_lead_gate,
     final_picture_family,
