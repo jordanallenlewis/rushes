@@ -338,7 +338,7 @@ def _against_target(prof: Any, key: str, proposed: Any) -> str | None:
     elif key in _NONE and proposed == _NONE[key][0]:
         most, metric = 0.0, _NONE[key][1]
     target = (prof.get("style.targets") or {}).get(metric) if metric else None
-    if not target:
+    if not target or most is None or metric is None:
         return None
     value = float(target["value"])
     slack = float(target.get("tolerance", value * DEFAULT_TOLERANCE))
@@ -424,7 +424,7 @@ def _change(prof: Any, path: Path, set_, off, on, undo, remove, lock: list[str],
     live = {k: r[1] for k, r in out.items() if r is not None and r[0] == "on"}
     if errs := value_errors(prof, live):
         raise _usage("; ".join(errs), "docs/profile-reference.md lists what each setting takes")
-    lists = {}
+    lists: dict[str, Any] = {}
     if lock or unlock:
         held = list(_now(prof, path, "locks") or [])  # as the file says it now: another page may have changed it
         whole = [x for k in unlock for x in held if k != x and k.startswith(f"{x}.")]

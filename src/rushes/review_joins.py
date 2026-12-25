@@ -19,8 +19,10 @@ from .decision_id import ms
 
 CLIP_STYLES = ("none", "dissolve", "dip", "whip", "zoom", "slide")
 PLAIN_STYLES = ("none", "dissolve")
-STYLES = {"cut": PLAIN_STYLES, "chapter": PLAIN_STYLES, "layout_in": PLAIN_STYLES, "layout_out": PLAIN_STYLES}
-STYLES |= {"bumper": PLAIN_STYLES, "broll_in": CLIP_STYLES, "broll_out": CLIP_STYLES}
+STYLES: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(("cut", "chapter", "layout_in", "layout_out", "bumper"), PLAIN_STYLES),
+    **dict.fromkeys(("broll_in", "broll_out"), CLIP_STYLES),
+}
 LONGEST_S = {"cut": 1.0, "chapter": 1.0, "bumper": 1.0}  # the others: 2 s
 KIND = {"layout_in": "layout", "layout_out": "layout"}  # the entry of [transitions] each goes by, where it is not its name
 

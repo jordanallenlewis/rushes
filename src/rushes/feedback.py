@@ -556,7 +556,9 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         where = {"join": "cut" if e["join"] == "chapter" else e["join"], "t": round(float(e["src"]), 3)}
         where |= {k: str(e[k]) for k in ("rush", "insert") if k in e}
         new = {**where, **how}
-        same = lambda x: ms(float(x["t"])) == ms(where["t"]) and all(x.get(k) == where.get(k) for k in ("join", "rush", "insert"))  # noqa: E731
+        same = lambda x: (
+            ms(float(x["t"])) == ms(float(where["t"])) and all(x.get(k) == where.get(k) for k in ("join", "rush", "insert"))
+        )  # noqa: E731
         items = [x for x in ed.get("transitions") or [] if not same(x)]
         ed["transitions"] = sorted([*items, new], key=lambda x: (float(x["t"]), canon(x)))
         chapter = {"scope": CHAPTER} if e["join"] == "chapter" else {}
@@ -1268,11 +1270,16 @@ def propose(
     structure_only = for_agent.get("structure_only", False)
     if structure_only and any(not re.fullmatch(r"[a-z0-9_-]+(?::[a-z0-9_-]+)?:[0-9a-f]{7,}(?:-\d+)?", key) for key in index):
         return [], {}, ["A decision reference was not recognised."]
+    # Every cut has a transition. Only what is drawn at one is worth the room: the rest is changed in Review, and the
+    # intro's and outro's is a setting of the whole video.
+    joins = [e for e in pack.get("transitions") or [] if e["style"] != "none" and e["join"] != "bumper"]
     lines: list[tuple[float, str]] = []
     for sec in KINDS:
-        for e in pack.get(sec) or []:
+        for e in joins if sec == "transitions" else pack.get(sec) or []:
             what = e.get("text") or e.get("title") or e.get("params") or e.get("owner") or ""
-            t = e.get("t0", e.get("out0", e.get("t", e.get("src0"))))
+            t = e.get("t0", e.get("out0", e.get("t", e.get("src0", e.get("out")))))
+            if sec == "transitions":
+                what = f"{e['join']}, {e['style']}" + (f" {e['duration_s']:g} s" if e.get("duration_s") else "")
             if structure_only:
                 what = ""
                 if not isinstance(t, (int, float)):
@@ -1305,6 +1312,8 @@ def propose(
         "take seconds, cut: ids) or words {out, back} (single words of a kept piece to take out or put back, cut: ids, by the "
         "word: refs listed with it). Removed sentences, camera moves and source cards take only approve or reject. "
     )
+    if joins:
+        system += "A transition takes style with duration_s. "
     settings = ""
     if profile is not None:
         system += (
@@ -1312,7 +1321,9 @@ def propose(
             "new values for profile keys from the list only, never for one decision. "
         )
         settings = "\n\nProfile keys a take may set (key=current value):\n" + "\n".join(
-            k if structure_only else f"{k}={_short(profile.get(k))}" for k in model_keys(profile)
+            k if structure_only else f"{k}={_short(profile.get(k))}"
+            for k in model_keys(profile)
+            if not (k.startswith("transitions.") and profile.get(k) == {})  # a kind of transition the style leaves open
         )
     system += 'Reply with JSON only: {"decisions": [{"id": "...", "action": "...", "why": "..."}], "profile": {}}'
     decided = ""
@@ -1320,6 +1331,9 @@ def propose(
         system += f"\n\n{standing.rules}" if standing.rules else ""
         decided = f"{standing.decided}\n\n" if standing.decided else ""
     schema = proposal_schema()
+    if not joins:
+        for field in ("style", "duration_s"):
+            del schema["properties"]["decisions"]["items"]["properties"][field]
 
     def profile_check(values: dict) -> list[str]:
         if profile is None or not values:

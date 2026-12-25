@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Set
 from dataclasses import dataclass, field
 
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
@@ -1752,7 +1753,7 @@ def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) 
     return out
 
 
-def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: set[int], opaque: list, close_cuts: set[int]) -> tuple[int, str]:
+def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: Set[int], opaque: list, close_cuts: Set[int]) -> tuple[int, str]:
     """``(mixed frames on each side, "")`` for a dissolve asked for at the cut into piece ``k``, or why there is none."""
     f = int(pieces[k]["f0"])
     side = min(frames // 2, *((int(x["f1"]) - int(x["f0"]) - 1) // 2 for x in pieces[k - 1 : k + 1]))  # room for the next one

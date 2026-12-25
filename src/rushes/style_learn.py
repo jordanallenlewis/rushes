@@ -272,7 +272,7 @@ def rule_transitions(prof: Any, recs: list[dict], min_takes: int, min_share: flo
             mine.setdefault(kind, {}).setdefault(v["style"], []).append((v.get("duration_s"), i))
         for kind, styles in mine.items():  # the look this take gave most of them
             style, got = max(styles.items(), key=lambda x: len(x[1]))
-            secs = [float(s) for s, _ in got if _num(s)]
+            secs = [float(s) for s, _ in got if s is not None and _num(s)]
             looks.setdefault(kind, []).append(
                 (r["take"], style, statistics.median(secs) if secs else None, sorted({i for _, i in got}))
             )

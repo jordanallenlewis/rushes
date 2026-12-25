@@ -135,13 +135,13 @@
           },
           "style": {
             "enum": ["none", "dissolve", "dip", "whip", "zoom", "slide"],
-            "description": "change: how a transition: looks (none is a straight cut; dip, whip, zoom and slide only at a clip over the voice)"
+            "description": "change: a transition; none is a straight cut"
           },
           "duration_s": {
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 2,
-            "description": "change: how long a transition: lasts, in seconds"
+            "description": "change: a transition"
           }
         },
         "additionalProperties": false

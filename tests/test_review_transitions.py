@@ -192,3 +192,21 @@ def test_applying_one_is_a_step_of_the_edit_history(tmp_path) -> None:  # noqa: 
     write_artifact(take / "edits.json", "edits", {"transitions": [item]})
     state = edit_log.sync(take)
     assert item in state["entries"].values()
+
+
+def test_a_model_reads_where_a_transition_is_and_how_it_looks(monkeypatch) -> None:
+    from rushes.profiles import load
+
+    seen: list[str] = []
+
+    def ask_json(provider, system, user, schema, check, **kw):  # noqa: ANN001, ANN003, ANN202
+        seen.append(user)
+        return {"decisions": [], "profile": {}}
+
+    monkeypatch.setattr("rushes.llm.ask_json", ask_json)
+    provider = type("P", (), {"enabled": True, "cfg": {}})()
+    fb.propose(provider, _pack(), {"text": "make the map come in faster"}, load("base"))
+    lines = [x for x in seen[0].splitlines() if x.startswith("transition:")]
+    assert len(lines) < len(_pack()["transitions"]) and not [x for x in lines if " none" in x]  # no line for every cut
+    assert any("broll_in, dissolve 0.2 s" in x for x in lines) and not [x for x in lines if "None" in x]
+    assert "transitions.cut=" not in seen[0]  # nothing is set there: no line about it

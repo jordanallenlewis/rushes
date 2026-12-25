@@ -1079,7 +1079,7 @@ def moves(ctx: Ctx) -> None:
     pic = _read(ctx, "picture") or {}
     src = decoded_size(ing)
     head = M.headroom(src, (W, H), str(pic.get("fit", "pad")))
-    cfg = {
+    cfg: dict = {
         "style": style,
         "max_per_min": float(ctx.p("moves.max_per_min", 0) or 0),
         "flow": bool(ctx.p("moves.flow", True)),
