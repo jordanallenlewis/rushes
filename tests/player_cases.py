@@ -13,6 +13,7 @@ import random
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from rushes import feedback as fb
 from rushes.artifacts import read_artifact, write_artifact
@@ -21,7 +22,8 @@ from rushes.pipeline import Ctx
 from rushes.render.camera import move_segments
 from rushes.review_pack import pack
 from rushes.serve import live_plan
-from rushes.stages.captions import caption_cfg, captions
+from rushes.stages import captions as step
+from rushes.stages.captions import caption_cfg
 
 FPS = 30.0
 TALK = [
@@ -108,7 +110,8 @@ class Captions:
         self.ctx.w("x").parent.mkdir(parents=True, exist_ok=True)
         write_artifact(self.ctx.w("words.json"), "words", self.words)
         write_artifact(self.ctx.w("sentences.json"), "sentences", self.sents)
-        self.broll: list[dict] = []
+        self.footage: list[dict] = []  # extra footage: the picture changes at its start and end
+        self.large: list[dict] = []  # words shown as large type instead of the line
 
     def state(self, edits: dict) -> dict:
         edl = edl_of(self.words, self.sents, edits, self.start, self.opening)
@@ -117,7 +120,11 @@ class Captions:
         write_artifact(self.ctx.w("edl.json"), "edl", edl)
         (self.ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", **edits}), encoding="utf-8")
         ctx = Ctx(take=self.ctx.take, outdir=self.ctx.outdir, profile=self.ctx.profile)
-        captions(ctx)
+        with (
+            patch.object(step, "load_spans", lambda _ctx: self.footage),
+            patch.object(step, "_large_words", lambda _ctx: self.large),
+        ):
+            step.captions(ctx)
         doc = read_artifact(ctx.w("captions.json"), "captions")
         letters = live_plan.captions(ctx.w("captions.ass"), lambda _f, _b: "f", lambda _k: [1000, 900, 300])
         size = int(ctx.p("render.height"))
@@ -352,6 +359,22 @@ LOOKS = [
 ]
 
 
+def beside_by_chance(step: Captions, rng: random.Random) -> None:
+    pieces = step.state({})["edl"]["pieces"]
+    end, t = pieces[-1]["out1"], rng.uniform(0.2, 4)
+    while t < end - 1:
+        long = min(rng.uniform(1.0, 5.0), end - t)
+        step.footage.append({"out0": round(t, 3), "out1": round(t + long, 3), "fade": rng.choice([0, 0.2])})
+        t += long + rng.choice([0.0, rng.uniform(0.5, 5)])
+    if not any(p.get("cold_open") for p in pieces) and rng.random() < 0.6:
+        p = rng.choice(pieces)
+        s = step.sents[p["sids"][0]]
+        w0 = rng.randint(s["w0"], s["w1"])
+        w1 = rng.randint(w0, s["w1"])
+        f0 = p["f0"] + max(0, round((step.words[w0]["t0"] - p["src0"]) * FPS))
+        step.large = [{"w0": w0, "w1": w1, "f0": f0, "f1": f0 + rng.randint(15, 60)}]
+
+
 def some(seed: int, root: Path, kind: str, many: int, rounds: int = 3) -> list[dict]:
     rng = random.Random(seed)
     if kind == "camera":
@@ -364,7 +387,10 @@ def some(seed: int, root: Path, kind: str, many: int, rounds: int = 3) -> list[d
         return camera_rounds(step, lambda s, _n: random_moves(rng, s, many), rounds)
     start = set(range(len(TALK))) - {rng.randrange(len(TALK))}
     opening = rng.choice(sorted(start)[2:]) if rng.random() < 0.3 else None
-    step = Captions(root, rng, start, opening=opening, **LOOKS[seed % len(LOOKS)])
+    more = {"captions.max_late": 0.25} if seed % 3 == 0 else {}
+    step = Captions(root, rng, start, opening=opening, **LOOKS[seed % len(LOOKS)], **more)
+    if kind == "captions" and seed % 3 == 0:  # extra footage and words in large type beside the captions
+        beside_by_chance(step, rng)
     return caption_rounds(step, lambda s, _n: random_captions(rng, s, many, kind == "cuts"), rounds)
 
 

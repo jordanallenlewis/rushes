@@ -643,6 +643,19 @@ def timeline(plan: dict, role: str, pieces: list, fps: float, origin: int = 0) -
     return spans
 
 
+def recording(plan: dict, role: str, frames: int, fps: float) -> list[tuple]:
+    """The same over the whole file, counted in its own frames: a part that is out of the edit has the colours of its
+    scene when it comes back."""
+    record = grade(plan, role)
+    if not isinstance(record, dict):
+        return []
+    lookup, f = _lookup(record), float(fps_rational(fps))
+    spans: list[tuple] = []
+    for j in range(frames):
+        _append(spans, j, lookup(j / f))
+    return spans
+
+
 def _append(spans: list, frame: int, params: tuple) -> None:
     if params == IDENTITY:
         return

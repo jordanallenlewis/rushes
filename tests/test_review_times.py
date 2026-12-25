@@ -189,8 +189,8 @@ def test_the_slow_path_gives_way_and_another_move_does_not():
 def test_no_room_and_a_time_that_was_cut_leave_the_move_and_say_so():
     got, out = placed([eased(0, 60), eased(60, 600)], {"kind": "push-in", "t": 0, "time": 400.0})
     assert got[0]["f0"] == 0 and "not in the edit" in out.considered[0]["reason"]
-    got, _ = placed([eased(0, 60)], {"kind": "push-in", "t": 0, "time": 5.0}, screens=[1])
-    assert got[0]["f1"] <= 300  # never over a screen piece
+    got, _ = placed([eased(0, 60)], {"kind": "push-in", "t": 0, "time": 9.5}, screens=[1])
+    assert got[0]["f1"] == 300 and got[0]["f0"] < 285  # never over a screen piece
 
 
 def test_a_box_punch_in_gives_only_the_view_it_holds():

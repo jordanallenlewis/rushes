@@ -11,9 +11,11 @@ from pathlib import Path
 import pytest
 
 from rushes.caption_edits import pair_words, text_left
+from rushes.exposure_match import recording, timeline
 from rushes.picture import moves as M
 from rushes.render.camera import rect, transform_at
 from rushes.stages.captions import lit_steps, word_steps
+from rushes.timeline import Piece
 
 from .player_cases import FPS, LOOKS, TALK, Camera, Captions, ask, camera_for_page, camera_rounds, caption_rounds, for_page, some
 
@@ -107,6 +109,59 @@ def named() -> dict[str, tuple]:
     }  # fmt: skip
 
 
+def beside_pictures(step: Captions) -> None:
+    """Extra footage that starts a little into one caption and ends a little before the end of the next."""
+    a, b = (next(c for c in step.state({})["pack"]["captions"] if x in c["text"]) for x in ("Then came", "We fixed"))
+    step.footage = [{"out0": round(a["t0"] + 0.2, 3), "out1": round(b["t1"] - 0.2, 3), "fade": 0}]
+
+
+def beside_a_late_picture(step: Captions) -> None:
+    """Extra footage that starts while the last word of a sentence is still being said."""
+    state = step.state({})
+    s = next(x for x in step.sents if "Then came" in x["text"])
+    p = next(p for p in state["edl"]["pieces"] if s["id"] in p["sids"])
+    end = p["out0"] + s["t1"] - p["src0"]
+    step.footage = [{"out0": round(end - 0.07, 3), "out1": round(end + 1.5, 3), "fade": 0}]
+
+
+def beside_large_type(step: Captions) -> None:
+    """The last words of one sentence stand on the picture as large type while they are said."""
+    state = step.state({})
+    s = next(x for x in step.sents if "Then came" in x["text"])
+    p = next(p for p in state["edl"]["pieces"] if s["id"] in p["sids"])
+    first = step.words[s["w1"] - 2]
+    f0 = p["f0"] + round((first["t0"] - p["src0"]) * FPS)
+    step.large = [{"w0": s["w1"] - 2, "w1": s["w1"], "f0": f0, "f1": f0 + 40}]
+
+
+def beside_cases() -> dict[str, tuple]:
+    """name -> as in ``named``, and what else is on the picture"""
+    every = set(range(len(SHORT)))
+    c = caption
+    return {
+        "beside extra footage": (
+            *then(
+                lambda s: [ask(c(s, "We fixed"), time=snapped(c(s, "We fixed")["t0"] + 0.3))],
+                lambda s: [ask(c(s, "Then came"), time=snapped(c(s, "Then came")["word_t0"] - 0.4)), ask(c(s, "Would we"), "reject")],
+                lambda s: [ask(c(s, "Then came"), time=snapped(c(s, "Then came")["word_t0"] + 0.1), hold=1.4)],
+            ), every, 0, beside_pictures,
+        ),
+        "a last word over the next picture": (
+            *then(
+                lambda s: [ask(c(s, "nothing worked"), text="and nobody worked at all.")],
+                lambda s: [ask(c(s, "We fixed"), time=snapped(c(s, "We fixed")["t0"] + 0.4))],
+                lambda s: [ask(c(s, "nobody worked"), text="and really nobody in the whole wide company worked much at all any more after that.")],
+            ), every, 0, beside_a_late_picture,
+        ),
+        "beside words in large type": (
+            *then(
+                lambda s: [ask(c(s, "Then came"), time=snapped(c(s, "Then came")["t0"] - 0.6))],
+                lambda s: [ask(c(s, "Then came"), time=snapped(c(s, "Then came")["t0"] + 1.0), hold=3.0)],
+            ), every, 0, beside_large_type,
+        ),
+    }  # fmt: skip
+
+
 def body(state: dict, says: str) -> dict:
     """The caption in the body, not its copy in the opening."""
     return [c for c in state["pack"]["captions"] if says in c["text"]][-1]
@@ -170,12 +225,45 @@ def held_views() -> list[dict]:
     return out
 
 
+def shades() -> list[dict]:
+    """The colours of a cut before and after a part comes back, and of the whole recording: two scenes and a slow change."""
+    stretch = lambda a, b, start, end: {"src0": a, "src1": b, "start": [start, 1.0, 0, 0], "end": [end, 1.0, 0, 0]}  # noqa: E731
+    out = []
+    for off in (0.0, 0.2):
+        lit = [stretch(0.0, 5.0, 0.3, 0.3), stretch(5.0, 9.0, -0.4, 0.2), stretch(9.0, 30.0, 0.0, 0.0)]
+        plan = {"exposure": {"roles": {"main": {"matched": True, "offset": off, "stretches": lit}}}}
+
+        def cut(*rows: tuple[float, float]) -> list[Piece]:
+            pieces, f = [], 0
+            for a, b in rows:
+                n = round((b - a) * FPS)
+                pieces.append(Piece("main", a, b, f / FPS, (f + n) / FPS, f, f + n))
+                f += n
+            return pieces
+
+        colours = lambda spans: [[a, b, list(c)] for a, b, c in spans]  # noqa: E731
+        before = cut((0.5, 3.0), (10.0, 12.0))
+        for a, b in ((4.0, 6.0), (6.0, 8.5), (8.0, 9.5)):
+            now = cut((0.5, 3.0), (a, b), (10.0, 12.0))
+            out.append(
+                {"offset": off, "pieces": [[p.f0, p.f1, p.src0, p.src1] for p in before], "removed": [a, b],
+                 "shades": colours(timeline(plan, "main", before, FPS)),
+                 "scenes": colours(recording(plan, "main", round((30 + off) * FPS), FPS)),
+                 "after": colours(timeline(plan, "main", now, FPS))}
+            )  # fmt: skip
+    return out
+
+
 def cases(root: Path) -> dict:
     def talks(rows: dict) -> list[dict]:
         done = []
         for k, (name, (choose, n, start, look, *opening)) in enumerate(rows.items()):
-            first = opening[0] if opening else None
-            step = Captions(root / f"{len(rows)}-{k}", random.Random(k), start, SHORT, first, **LOOKS[look])
+            beside = opening[0] if opening and callable(opening[0]) else None
+            first = opening[0] if opening and not beside else None
+            look = LOOKS[look] | ({"captions.max_late": 0.25} if beside else {})
+            step = Captions(root / f"{len(rows)}-{k}", random.Random(k), start, SHORT, first, **look)
+            if beside:
+                beside(step)
             done.append({"name": name, "rounds": caption_rounds(step, choose, n)})
         return done
 
@@ -199,11 +287,12 @@ def cases(root: Path) -> dict:
     camera += [{"name": f"by chance {n}", "rounds": r} for n in range(40, 58) if (r := some(n, root, "camera", 1 + n % 2))][:8]
     return {
         "about": "made by tests/test_player_rules.py, run by ui/tests/unit/player-rules.test.ts",
-        "captions": talks(named()),
+        "captions": talks(named()) + talks(beside_cases()),
         "cuts": talks(cut_cases()),
         "back": talks(back_cases()),
         "camera": camera,
         "views": held_views(),
+        "shades": shades(),
         "words": words(),
         "lit": lit(),
     }
@@ -270,6 +359,11 @@ def test_the_cases_are_what_they_say(tmp_path):
     assert any(x[2].lower().startswith("fixed 24") for x in kept[1]["after"])
     lay = kept[2]["before"]["letters"]["lay"]["cues"]
     assert any(c["ask"].get("shift") == pytest.approx(0.8, abs=0.05) for c in lay if c.get("ask"))
+    side = by["beside extra footage"][0]["before"]["letters"]["lay"]
+    assert len(side["pictures"]) == 2 and side["rules"]["max_late_s"] > 0
+    said = {b - a for a, b, text, *_ in by["beside words in large type"][0]["after"] if "Then came" in text}
+    assert by["beside words in large type"][0]["before"]["letters"]["lay"]["large"] and said
+    assert any(len({tuple(c) for a, b, c in x["after"]}) > 3 for x in doc["shades"])
     views = doc["views"]
     assert any(v["view"][2] < 0.999 for v in views)
 

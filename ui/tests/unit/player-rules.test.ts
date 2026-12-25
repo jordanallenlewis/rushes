@@ -11,6 +11,7 @@ import { litSteps, pairWords, textLeft, wordSteps } from '../../src/lib/captionR
 // what it has and must show, frame for frame, what the step then makes; or say that the update still changes it.
 const file = process.env.RUSHES_PLAYER_CASES ?? join(process.cwd(), '../tests/fixtures/player_rules.json');
 const all = JSON.parse(readFileSync(file, 'utf8'));
+const kept = !process.env.RUSHES_PLAYER_CASES;
 const FPS = 30;
 
 type Asked = { id: string; rev: string; action: 'change' | 'reject' } & Record<string, unknown>;
@@ -112,7 +113,8 @@ describe('the player shows what the step then makes, over several rounds of chan
           if (a.some((v, i) => Math.abs(v - b[i]) > 2e-4)) bad.push(`${f}: ${a.map((v) => v.toFixed(4))} | ${b.map((v) => v.toFixed(4))}`);
         }
         const said = !!now.later?.length;
-        note('camera', n, said, bad.length && !said ? `${c.name} round ${n + 1} ${JSON.stringify(r.asked)}\n${bad.join('\n')}` : null);
+        // the kept cases have to be right to the frame, also where a sentence says that more can come
+        note('camera', n, said, bad.length && (!said || kept) ? `${c.name} round ${n + 1} ${JSON.stringify(r.asked)}\n${bad.join('\n')}` : null);
       });
     report('camera');
   });
@@ -122,6 +124,17 @@ describe('the player shows what the step then makes, over several rounds of chan
       const now = changed(plan, { ...pack, removed: [v.removed] } as unknown as ReviewPack, [], { [v.removed.id]: { action: 'reject' } });
       expect(now.frames - plan.frames).toBe(v.frames);
       for (let f = v.at; f < v.at + v.frames; f++) moveAt(now.moves, f).forEach((x, i) => expect(x).toBeCloseTo(v.view[i], 4));
+    }
+  });
+  it('and gives a part that came back the colours of its own scene', () => {
+    type Span = [number, number, number[]];
+    const frames = (spans: Span[], n: number) => { const row: string[] = new Array(n).fill(''); for (const [a, b, c] of spans) row.fill(JSON.stringify(c), a, b); return row; };
+    for (const v of (all.shades ?? []) as { offset: number; pieces: number[][]; removed: [number, number]; shades: Span[]; scenes: Span[]; after: Span[] }[]) {
+      const [plan, pack] = cameraPlan({ frames: v.pieces.at(-1)![1], pieces: v.pieces.map((p) => [...p, p[0] / FPS, p[1] / FPS]) as never, moves: [], camera: null, review: [] });
+      for (const p of plan.pieces) p.start = Math.round((p.src0 + v.offset) * FPS);
+      const removed = { id: 'removed:aaaaaaaaaa', rev: '1', src0: v.removed[0], src1: v.removed[1] };
+      const now = changed({ ...plan, shades: v.shades, scenes: v.scenes } as never, { ...pack, removed: [removed] } as unknown as ReviewPack, [], { [removed.id]: { action: 'reject' } });
+      expect(frames(now.shades as unknown as Span[], now.frames), `${v.removed} at ${v.offset}`).toEqual(frames(v.after, now.frames));
     }
   });
   it('and pairs the words of a text, and lights them, as the step does', () => {

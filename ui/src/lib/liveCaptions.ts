@@ -204,7 +204,8 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
       ...(fade || fin || out ? { fad: [fade || fin, out] as [number, number] } : {}),
     });
     const event = (a: number, b: number, h: Tags, spans: Span[], style = head.style): Letter => ({ t0: secs(a), t1: secs(b), layer: 1, style, spans: [{ text: '', tags: h }, ...spans] });
-    const over = next ?? head; // the line goes on at the place of the picture it moved to
+    // the line goes on at the place of the picture it moved to, as wide and as large as it is itself
+    const over = next ? { style: next.style, tags: { ...next.tags, fscx: head.tags.fscx, fs: head.tags.fs } } : head;
     if (look.still && !look.word) {
       const out = toNext ? 0 : 80;
       const all = [event(s.f0, f1, enter(s.tail ? 0 : out, fromLast ? 0 : 80), text(() => false))];

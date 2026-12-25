@@ -50,7 +50,7 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
 
 **Added by [#1104](https://github.com/jordanallenlewis/rushes/issues/1104)**
 - A sentence that comes back has its captions at once: the captions step lays them out for every sentence it leaves out.
-- The camera holds the view it has at the join, and the colours of the scene go on. The next run plans the camera anew,
+- The camera holds the view it has at the join. The colours are those of the scene the sentence lies in. The next run plans the camera anew,
   so the finished video can move there.
 
 ## Alternatives

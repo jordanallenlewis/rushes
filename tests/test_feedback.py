@@ -551,6 +551,23 @@ def test_feedback_apply_cli_and_applied_log(tmp_path, capsys):
     assert main_text(take, run, capsys).startswith("applied 0, approved 0, already applied 4")
 
 
+def test_there_and_back_and_there_again_on_the_command_line(tmp_path, capsys):
+    """The file holds one entry at a time, as the studio leaves it: the third is the first one, word for word."""
+    take, run, p = _synthetic_run(tmp_path)
+    cap = p["captions"][-1]
+    for text in ("One way", "Another way", "One way", "Another way"):
+        (take / "feedback.json").write_text(json.dumps(_doc({"id": cap["id"], "action": "change", "text": text})))
+        rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run))
+        assert rc == 0 and len(env["data"]["applied"]) == 1, (text, env["data"]["already"])
+        assert read_artifact(take / "edits.json", "edits")["captions"][0]["text"] == text
+    # the same file once more, after somebody corrected the edit itself: their words stay
+    ed = json.loads((take / "edits.json").read_text())
+    ed["captions"][0]["text"] = "Their words"
+    (take / "edits.json").write_text(json.dumps(ed))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run))
+    assert rc == 0 and env["data"]["already"] and not env["data"]["edits_changed"]
+
+
 def main_text(take, run, capsys):
     from rushes.cli import main
 

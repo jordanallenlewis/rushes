@@ -42,7 +42,7 @@ export interface LiveFraming { f0: number; f1: number; scene0: number; scene1: n
 export interface LivePlan {
   state: 'ready'; rev: string; width: number; height: number; fps: [number, number]; frames: number; fit: string; source_size: [number, number];
   sources: Record<string, { key: string; files: (string | null)[]; chunk: number; fps: number }>;
-  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; moves: LiveMove[]; /** What the moves were laid out from. */ camera?: CameraLay | null; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
+  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; /** The same over the whole recording, in its own frames: for what comes back. */ scenes?: [number, number, Colour][]; moves: LiveMove[]; /** What the moves were laid out from. */ camera?: CameraLay | null; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
   captions: Letters | null; sound: { mix: string | null; voice: string | null; offset: number; stamp: string };
   fade_in: number; fade_out: number; intro: [number, number] | null;
   pip: { corner: string; size: number; margin: number; offset: number; aspect: number } | null;
@@ -443,6 +443,7 @@ const OPENING = 'The line the video opens on is chosen again with the update.';
 const WORDS = 'The captions of the part that came back are added with the update.';
 const CLOSE = 'The close-up beside this move can still change with the update.';
 const SOFT = 'The cut beside this camera move can still be softened with the update.';
+const MADE = 'This camera move evens out a cut: the update decides where it goes.';
 const PATH = 'The slow camera path is planned again with the update.';
 /** The camera with the changes that wait on it, on the changed cut. */
 function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Change[], gone: (id: string) => boolean, cut: NewCut | null, later: Set<string>): LiveMove[] {
@@ -456,6 +457,9 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
     return [{ ...m, f0: at[0], f1: at[1], ...(m.path ? { path: path && path.length > 1 ? path : undefined } : {}) }];
   });
   if (off.some((m) => m.flow)) later.add(PATH);
+  // the step made it after everything it planned, for a cut as it is now: there is nothing a change could be laid on
+  const kept = (m: MoveEntry) => lay.moves.some((x) => sameMove(rowOf(m), x));
+  if ((pack.moves ?? []).some((m) => m.kind !== 'dissolve' && !kept(m) && (off.includes(m) || changes.some((c) => c.id === m.id)))) later.add(MADE);
   const blocked = span ? lay.blocked.flatMap(([a, b]) => { const g = span(a, b); return g ? [g] : []; }) : lay.blocked;
   const cuts = span
     ? lay.cuts?.flatMap(([f, hidden]): NonNullable<CameraLay['cuts']> => {
@@ -468,7 +472,8 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
   const moves = laid.flatMap((m) => segmentsOf({ ...m, id: names.get(m.id) ?? m.id }));
   // what takes the whole plan again: a close-up without a clear step, and the short dissolve over a step at a cut
   const step = (list: LiveMove[], f: number) => Math.abs(scaleAt(list, f) - scaleAt(list, f - 1));
-  if (laid.some((m) => m.close && [m.f0, m.f1].some((f) => f > 0 && f < out.frames && step(moves, f) < (lay.close_step ?? 0) - 1e-6))) later.add(CLOSE);
+  const lost = rows.some((m) => m.close && !laid.some((x) => x.id === m.id)); // evened out, for want of that step
+  if (lost || laid.some((m) => m.close && [m.f0, m.f1].some((f) => f > 0 && f < out.frames && step(moves, f) < (lay.close_step ?? 0) - 1e-6))) later.add(CLOSE);
   for (const p of out.pieces) {
     if (!p.at || blocked.some(([a, b]) => a <= p.at && p.at <= b)) continue;
     const [now, was] = [step(moves, p.at), step(out.moves, p.at)];
@@ -477,11 +482,11 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
   return moves;
 }
 
-/** What came back looks like the piece it joins (#1104): the view the camera has at that join is held through it, and the
- * colours of the scene go on. */
+/** What came back looks like its neighbours (#1104): the view the camera has at the join is held through it, and it has the
+ * colours of the scene it lies in. */
 function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades'> {
   const [moves, shades] = [[...now.moves], [...now.shades]];
-  for (const { from, n, join } of stretchesBack(plan, now)) {
+  for (const { from, n, join, start } of stretchesBack(plan, now)) {
     const [x, y, w] = moveAt(now.moves, join);
     const s = 1 / w;
     let free = from; // where somebody put a move there, that is what shows
@@ -490,8 +495,10 @@ function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades
       if (a > free && s > 1) moves.push({ f0: free, f1: Math.min(a, from + n), s0: s, s1: s, c0: c, c1: c, ease: 'hold' });
       free = Math.max(free, b);
     }
-    const shade = now.shades.find(([a, b]) => a <= join && join < b);
-    if (shade) shades.push([from, from + n, shade[2]]);
+    for (const [a, b, c] of plan.scenes ?? []) {
+      const [lo, hi] = [Math.max(a, start), Math.min(b, start + n)];
+      if (hi > lo) shades.push([from + lo - start, from + hi - start, c]);
+    }
   }
   return { moves, shades };
 }
@@ -524,24 +531,24 @@ const PICTURE = ['matte', 'skin', 'bokeh'];
 
 /** What the changes brought in, which has no time in the plan: `n` frames that play from `from` on, at the join `at`. */
 export interface Back { at: number; from: number; n: number }
-/** The stretches that came back one by one, each with the frame whose picture it joins: a piece that was pulled longer
+/** The stretches that came back one by one, each with its first frame of the recording and the frame whose picture it joins: a piece that was pulled longer
  * goes on from its own edge, a sentence that was put back from the piece before it. */
-function stretchesBack(plan: LivePlan, now: LivePlan): { from: number; n: number; join: number }[] {
-  const out: { from: number; n: number; join: number }[] = [];
+function stretchesBack(plan: LivePlan, now: LivePlan): { from: number; n: number; join: number; start: number }[] {
+  const out: { from: number; n: number; join: number; start: number }[] = [];
   let last: number | null = null;
   const waits: number[] = []; // at the very start there is no piece before
   for (const p of now.pieces) {
     if (p.was == null) {
       if (last === null) waits.push(out.length);
-      out.push({ from: p.at, n: p.frames, join: last ?? 0 });
+      out.push({ from: p.at, n: p.frames, join: last ?? 0, start: p.start });
       continue;
     }
     const off = p.off ?? 0;
     const [a, b] = [p.at + Math.max(0, -off), p.at + Math.min(p.frames, plan.pieces[p.was].frames - off)];
     if (b <= a) continue;
     for (const k of waits.splice(0)) out[k].join = a;
-    if (a > p.at) out.push({ from: p.at, n: a - p.at, join: a });
-    if (b < p.at + p.frames) out.push({ from: b, n: p.at + p.frames - b, join: b - 1 });
+    if (a > p.at) out.push({ from: p.at, n: a - p.at, join: a, start: p.start });
+    if (b < p.at + p.frames) out.push({ from: b, n: p.at + p.frames - b, join: b - 1, start: p.start + b - p.at });
     last = b - 1;
   }
   return out;

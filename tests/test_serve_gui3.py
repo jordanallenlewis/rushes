@@ -63,7 +63,7 @@ def test_feedback_show_save_apply(reviewed):
     assert [(n["intent"], n["status"]) for n in d["notes"]] == [("tighter", "applied")]
     ed = read_artifact(root / "take1" / "edits.json", "edits")
     assert ed["profile"] == {"captions.position": 0.8, "cut.max_pause": tight}
-    assert ed["captions"] == [{"t": cap["src"], "text": "Hello there"}]
+    assert ed["captions"] == [{"t": cap["src"], "to": round(cap["to"], 3), "text": "Hello there"}]
 
 
 def test_feedback_apply_409_while_a_run_holds_the_folder(reviewed):

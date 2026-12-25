@@ -191,12 +191,16 @@ describe('a part that was brought back', () => {
     expect(now.captions!.events.find((e) => onFrame(e, frameMs(125, 30)))!.spans[0].tags!.pos).toEqual([960, 900]);
     expect(on(now, 152)).toBe('three'); // the one after it follows its own words
   });
-  it('keeps the view and the colours of the piece it joins', () => {
-    const shade = { curves: [[0, 1], [0, 1], [0, 1]] };
-    const now = changed({ ...timedPlan, shades: [[60, 120, shade]] }, timedPack, [], no('removed:x'));
+  it('keeps the view of the piece it joins, in the colours of its own scene', () => {
+    const [shade, own] = [{ curves: [[0, 1], [0, 1], [0, 1]] }, { curves: [[0, 0.5], [0, 0.5], [0, 0.5]] }];
+    // the part that comes back is 14 to 15 s of the recording: the colours of that scene, not of the piece beside it
+    const now = changed({ ...timedPlan, shades: [[60, 120, shade]], scenes: [[300, 360, shade], [420, 435, own]] }, timedPack, [], no('removed:x'));
     for (const f of [120, 135, 149]) moveAt(now.moves, f).forEach((v, i) => expect(v).toBeCloseTo(moveAt(timedPlan.moves, 119)[i], 9));
     expect(moveAt(now.moves, 150)).toEqual([0, 0, 1]);
-    expect(now.shades).toEqual([[60, 120, shade], [120, 150, shade]]);
+    expect(now.shades).toEqual([[60, 120, shade], [120, 135, own]]);
+    // pulled out at its end, a piece goes on into the colours that come there
+    const longer = changed({ ...timedPlan, scenes: [[360, 390, own]] }, timedPack, [change('cut:b', { edges: { src1: 14 } })], {});
+    expect(longer.shades).toEqual([[120, 150, own]]);
     // pulled out at its start, a piece keeps the view it starts on
     const early = changed(timedPlan, timedPack, [change('cut:b', { edges: { src0: 9 } })], {});
     expect(moveAt(early.moves, 60)).toEqual(moveAt(timedPlan.moves, 60));
@@ -204,6 +208,10 @@ describe('a part that was brought back', () => {
   it('says which part of the look comes with the update', () => {
     const now = changed(finished, timedPack, [], no('removed:x'));
     expect(notShown(timedPack, finished, [], no('removed:x'), now)).toMatch(/clean cut-out of the person comes with the update\./);
+    for (const [id, what] of [['skin', 'The skin retouch'], ['bokeh', 'The background blur']]) {
+      const other = { ...finished, stand_ins: [{ id, say: `${what} comes with the finished picture.`, ready: true }] };
+      expect(notShown(timedPack, other, [], no('removed:x'), now)).toContain(`${what} comes with the update.`);
+    }
     expect(notShown(timedPack, finished, [], {}, changed(finished, timedPack, [], {}))).toBeNull();
   });
 });
@@ -226,6 +234,44 @@ describe('a cut under the camera', () => {
   it('says that the camera is planned again', () => {
     expect(changed(timedPlan, timedPack, [], no('cut:a')).later).toContain('The camera is planned again for the new cut with the update.');
     expect(changed(timedPlan, timedPack, [change('caption:1', { text: 'x' })], {}).later).toBeUndefined();
+  });
+  const camera = (moves: object[], more = {}) => ({ ...timedPlan, moves: [], camera: { moves, blocked: [], asks: [], ...more } }) as unknown as LivePlan;
+  it('says so when a slow camera path or a move that evens out a cut is changed', () => {
+    const flow = { ...timedPack, moves: [{ ...timedPack.moves![0], flow: true }] } as unknown as ReviewPack;
+    expect(changed(timedPlan, flow, [], no(flow.moves![0].id)).later).toContain('The slow camera path is planned again with the update.');
+    expect(changed(timedPlan, timedPack, [], no(flow.moves![0].id)).later).not.toContain('The slow camera path is planned again with the update.');
+    const id = timedPack.moves![0].id;
+    const made = ['This camera move evens out a cut: the update decides where it goes.'];
+    expect(changed(camera([]), timedPack, [], no(id)).later).toEqual(made);
+    expect(changed(camera([]), timedPack, [change(id, { hold: 1 })], {}).later).toEqual(made);
+    expect(changed(timedPlan, timedPack, [change(id, { hold: 1 })], {}).later).toBeUndefined();
+  });
+  it('says so when a close-up loses the clear step beside it', () => {
+    const close = { ...push, id: 'move:2', kind: 'cut-in', t: 20, f0: 120, f1: 160, scale0: 1.3, scale1: 1.3, ease: 'hold', close: true };
+    const id = timedPack.moves![0].id;
+    const beside = camera([{ ...push, scale0: 1.2, scale1: 1.2, ease: 'hold', f0: 80, f1: 110 }, close], { close_step: 0.2 });
+    expect(changed(beside, timedPack, [change(id, { hold: 1 })], {}).later ?? []).not.toContain('The close-up beside this move can still change with the update.');
+    expect(changed(beside, timedPack, [change(id, { time: 3 })], {}).later).toContain('The close-up beside this move can still change with the update.');
+  });
+  it('says so too when the close-up itself is evened out for want of that step', () => {
+    const close = { ...push, id: 'move:2', kind: 'punch-in', t: 20, f0: 120, f1: 180, scale0: 1.3, scale1: 1.3, ease: 'hold', close: true };
+    const beside = camera([{ ...push, f1: 100 }, close], { close_step: 0.12, min_step: 0.12, slow: 0.013, cuts: [[120, false, 4, 6]] });
+    const now = changed(beside, timedPack, [change(timedPack.moves![0].id, { params: { scale: 1.35 }, time: 3 })], {});
+    expect(moveAt(now.moves, 150)).toEqual([0, 0, 1]);
+    expect(now.later).toContain('The close-up beside this move can still change with the update.');
+  });
+  it('says so when a cut beside a move gets a step that is softened, and only then', () => {
+    const soft = 'The cut beside this camera move can still be softened with the update.';
+    const id = timedPack.moves![0].id;
+    const scale = (to: number) => changed(timedPlan, timedPack, [change(id, { params: { scale: to } })], {}).later ?? [];
+    expect(scale(1.3)).not.toContain(soft); // a clear step at 120, before and after
+    expect(scale(1.03)).toContain(soft);
+  });
+  it('says that the place of a changed caption is chosen again, where the step looks for a free one', () => {
+    const auto = { ...timedPlan, captions: { ...laidLetters, lay: { ...lay, look: { ...lay.look, place: 'auto' } } } } as LivePlan;
+    const place = ['Where the changed captions stand in the picture is chosen again with the update.'];
+    expect(changed(auto, timedPack, [change('caption:1', { text: 'one more' })], {}).later).toEqual(place);
+    expect(changed(timedPlan, timedPack, [change('caption:1', { text: 'one more' })], {}).later).toBeUndefined();
   });
   it('says that captions come later where the edit does not have their data', () => {
     expect(changed({ ...plan, moves: [] }, pack, [], no('removed:x')).later).toEqual(['The captions of the part that came back are added with the update.']);

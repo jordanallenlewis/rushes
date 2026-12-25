@@ -138,7 +138,7 @@ The rows under the picture hold the cuts, camera, type, scenes, pictures and sou
 
 **Bring it back** (in **Source time**) puts a part back that the cut left out. **Play** then starts with that part, the
 playhead runs through it on the timeline, and the time counts on beside the join, as in `0:13.80 +3.4 s`. A sentence
-comes back with its captions, and with the framing and the colours of the part it joins. The line under the picture names
+comes back with its captions, the colours of its scene and the framing of the part it joins. The line under the picture names
 what is added with the update, such as the cut-out or the background blur.
 
 A change shows at once, also one you ask for in the chat. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
@@ -147,7 +147,7 @@ of the old one until the update is there, and the studio says so.
 
 When you ask for two things that touch each other, by hand and in the chat, the last one shows.
 
-An edit you plan on the command line or with an agent plays here too, as fast as one planned in the studio. Safari does
+An edit you plan on the command line or with an agent opens here as fast as one planned in the studio. Safari does
 not play clips you can see through, such as cards: there they stand still, and the line under the picture says so. The
 finished video is the same everywhere.
 

@@ -199,7 +199,7 @@ def _tidy(look: Path, used: set[str]) -> None:
 
 
 # -------------------------------------------------------------------------------------------------------- the picture
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=512)
 def grade(chain: str) -> dict | None:
     """The plan's colour as a browser applies it: a curve per channel read on a grey ramp, and how much of the colour is
     left, read on four patches. None: the chain could not be read (the page then says that the colour is missing)."""
@@ -499,10 +499,17 @@ class Plans:
         width, height = int(plan.get("width") or ctx.p("render.width")), int(plan.get("height") or ctx.p("render.height"))
         pre = _chain(list(plan.get("pre") or []))
         colour = grade(pre)
-        shades = []
-        for a, b, params in exposure_match.timeline(plan, "main", cut, fps) if plan else []:
-            chain = exposure_match.filters([(0, 1, params)], 0, 1).lstrip(",")
-            shades.append((a, b, grade(",".join(x for x in (pre, re.sub(r":enable='[^']*'", "", chain)) if x))))
+
+        def lit(spans: list[tuple]) -> list[tuple]:
+            out = []
+            for a, b, params in spans:
+                chain = exposure_match.filters([(0, 1, params)], 0, 1).lstrip(",")
+                out.append((a, b, grade(",".join(x for x in (pre, re.sub(r":enable='[^']*'", "", chain)) if x))))
+            return out
+
+        shades = lit(exposure_match.timeline(plan, "main", cut, fps)) if plan else []
+        whole = round((float(ing["duration"]) + max(0.0, off)) * f)
+        scenes = lit(exposure_match.recording(plan, "main", whole, fps)) if plan else []
         if colour is None:
             stand_ins.append({"id": "colour", "say": "The colours are the recording's own here.", "ready": False})
 
@@ -693,6 +700,7 @@ class Plans:
             "state": "ready", "width": width, "height": height, "fps": [rate.numerator, rate.denominator], "frames": frames,
             "fit": plan.get("fit", "crop" if not plan else "pad"), "source_size": [row.get("width"), row.get("height")],
             "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": [[a, b, c or {}] for a, b, c in shades],
+            "scenes": [[a, b, c or {}] for a, b, c in scenes],
             "moves": moves, "camera": camera, "framing": framing, "dissolves": dissolves, "layers": layers, "captions": letters,
             "sound": {
                 "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"] if spoken else None, "offset": voice["offset"],
