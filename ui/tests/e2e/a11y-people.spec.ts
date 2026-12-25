@@ -821,7 +821,7 @@ async function walk(page: Page, state: State): Promise<string[]> {
     }
     return [...all].map((g, i) => { g.setAttribute('data-walk', String(i)); return g.getAttribute('aria-label') ?? g.className; });
   }, MEMBER);
-  for (const [i, group] of groups.entries()) {
+  for (const [i, group] of [...groups.entries()].reverse()) { // from the end: a tab or a row of a list changes what comes after it
     const from = await page.evaluateHandle(([i, MEMBER]) => {
       const met = (window as unknown as { __stops: Map<Element, number> }).__stops;
       const el = [...(document.querySelector(`[data-walk="${i}"]`)?.querySelectorAll<HTMLElement>(MEMBER) ?? [])].find((x) => met.has(x));
@@ -832,7 +832,7 @@ async function walk(page: Page, state: State): Promise<string[]> {
     let moved = false;
     for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) {
       await page.keyboard.press(key);
-      moved = await expect.poll(() => from.evaluate((el) => el !== document.activeElement && document.activeElement !== document.body), { timeout: 250, intervals: [20, 50, 80] }).toBe(true).then(() => true, () => false);
+      moved = await expect.poll(() => from.evaluate((el, i) => { const now = document.activeElement, g = document.querySelector(`[data-walk="${i}"]`); return now !== el && now !== document.body && (!g || g.contains(now)); }, i), { timeout: 250, intervals: [20, 50, 80] }).toBe(true).then(() => true, () => false);
       if (moved) break;
     }
     if (!moved) wrong.push(`the arrow keys lead nowhere in: ${group}`);
