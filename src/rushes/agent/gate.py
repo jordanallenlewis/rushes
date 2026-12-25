@@ -3,12 +3,14 @@
 ``tools.call_tool`` passes every result of a started command through ``refusal`` after the command ended and before
 anything is returned. The rule, by what the result can hold:
 
-1. **Tools without a take** (``NO_TAKE``: contract, stages, doctor, profile show / validate) always pass. They describe
-   Rushes, this machine and the user's own profiles. Any other tool must name its take, or its result is withheld.
-2. **The run folder has a transcript** (``work/sentences.json``): ``disclosure.refusal``, the check every hosted model
-   call passes, over the whole transcript, the text of the result itself and the project's restrictions. One finding
+1. **Tools without a take** (``NO_TAKE``: contract, stages, doctor, devices, styles) always pass. They describe
+   Rushes, this machine and the user's own profiles. ``NAMES`` (the list of projects) passes when its own text is clean.
+   Any other tool must name its take, or its result is withheld.
+2. **There is a transcript**, of the run (``work/sentences.json``), of its storyboard (``work/storyboard/work``) or of
+   both: ``disclosure.refusal``, the check every hosted model
+   call passes, over each whole transcript, the text of the result itself and the project's restrictions. One finding
    withholds every result of that take, also a state table.
-3. **No transcript yet**: the pipeline must be able to start, so ``run``, ``run_stage`` and ``status`` (stage names,
+3. **No transcript yet**: the pipeline must be able to start, so ``STATE_TOOLS`` (stage names,
    states, messages) and the error of any tool pass when their own text is clean, the project is not restricted, and
    the transcript file the take brings along (``transcript.json`` ...), if any, is clean too. Withheld: a successful
    result of any other tool (it is made of take text nobody checked), and everything while a transcribe that did not
@@ -19,6 +21,9 @@ The state looked at is the one after the command, so the run that writes the tra
 A withheld result is an error envelope with the reason (sentence ids and rule names, never the text found); the
 command has run, its files are in the run folder and the session goes on. ``scan.words`` entries are themselves words
 the user wants kept private, so they are blanked in every result.
+
+Pictures (``pictures_refusal``) need the person's leave (``rushes mcp --pictures``), a transcript that passed, and the
+text in each picture read and found clean, which takes the OCR extra: without it no picture leaves.
 
 Not covered: files the agent program opens by itself (docs/explanation/agent-sessions.md).
 """
@@ -36,10 +41,15 @@ from typing import Any
 from ..contract import RushesError, envelope
 from .child import AGENT_ENV
 
-NO_TAKE = frozenset({"rushes_contract", "rushes_stages", "rushes_doctor", "rushes_profile_show", "rushes_profile_validate"})
-STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status"})
+NO_TAKE = frozenset(
+    {"rushes_contract", "rushes_stages", "rushes_doctor", "rushes_profile_show", "rushes_profile_validate"}
+    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_devices"}
+)
+NAMES = frozenset({"rushes_projects"})  # of no single take: only names, numbers and states, and those are read
+STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff"})
 LEFTOVERS = ("words.json", "transcript.txt", "whisper*.json")  # transcribe writes these before work/sentences.json
 
+PICTURES_ENV = "RUSHES_AGENT_PICTURES"  # "1": the person lets the agent program see pictures of the recordings
 TARGET = "agent program"
 HIDDEN = "(kept on this machine)"
 FIX = (
@@ -127,6 +137,8 @@ def refusal(tool: str, args: dict, env: dict) -> str | None:
     Never raises: a check that fails refuses, and says only what kind of error it was."""
     if tool in NO_TAKE:
         return None
+    if tool in NAMES:
+        return _names_refusal(env)
     if "take" not in args:
         return "the tool names no take, so nothing can be checked"
     try:
@@ -135,32 +147,88 @@ def refusal(tool: str, args: dict, env: dict) -> str | None:
         return f"the privacy check could not run ({type(e).__name__})"
 
 
+def _names_refusal(env: dict) -> str | None:
+    from ..detect import gitleaks_scan, scan_text  # noqa: PLC0415
+
+    text = outgoing_text(env)
+    found, state = gitleaks_scan(text)
+    if found or state == "failed" or scan_text(text, True, True, []):
+        return "a name in the list reads as a secret or as personal data"
+    return None
+
+
+def pictures_refusal(args: dict, pictures: list[Path]) -> str | None:
+    """Why these pictures of a take may not go to the agent (None: they may). Each one is read as a whole, so its OCR
+    coverage is complete. Never raises."""
+    if os.environ.get(PICTURES_ENV) != "1":
+        return "the person has not allowed pictures: they start the server with `rushes mcp --pictures`"
+    try:
+        return _pictures_refusal(args, pictures)
+    except Exception as e:  # noqa: BLE001 - fail closed; the message could quote the picture
+        return f"the check of the pictures could not run ({type(e).__name__})"
+
+
+def _pictures_refusal(args: dict, pictures: list[Path]) -> str | None:
+    from .. import disclosure  # noqa: PLC0415
+    from ..stages.scan import _ocr_engine, ocr_lines  # noqa: PLC0415
+
+    ctx = _ctx(args)
+    checked = [c for c in (ctx, _board(ctx)) if (c.outdir / "work" / "sentences.json").exists()]
+    if not checked:
+        return "there is no transcript yet, so nothing says what the recording holds"
+    engine = _ocr_engine()
+    if engine is None:
+        return 'the text in a picture cannot be read here, so it is unchecked: pip install "rushes[ocr]"'
+    said = []
+    for p in pictures:
+        said.append(" ".join(ocr_lines(engine(str(p)), p)[0]))
+    return next((why for c in checked if (why := disclosure.refusal(TARGET, c, text="\n|\n".join(said)))), None)
+
+
+def _ctx(args: dict) -> Any:
+    from .. import profiles  # noqa: PLC0415
+    from ..pipeline import Ctx  # noqa: PLC0415
+
+    with _agent_env():
+        prof = profiles.load(args.get("profile", "talking-head"), None, args.get("hardware"), args.get("set"))
+    take = Path(args["take"])
+    outdir = Path(args["out"]) if "out" in args else take / "_rushes" / prof.name
+    return Ctx(take=take, outdir=outdir, profile=prof, apply_take_profile=False)
+
+
+def _board(ctx: Any) -> Any:
+    """The storyboard of a run: a small run of its own, with its own transcript."""
+    from ..pipeline import Ctx  # noqa: PLC0415
+
+    return Ctx(take=ctx.take, outdir=ctx.outdir / "work" / "storyboard", profile=ctx.profile, apply_take_profile=False)
+
+
 def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
     from .. import disclosure, profiles  # noqa: PLC0415
-    from ..pipeline import Ctx, load_state  # noqa: PLC0415
+    from ..pipeline import load_state  # noqa: PLC0415
     from ..privacy import restricted  # noqa: PLC0415
 
     try:
-        with _agent_env():
-            prof = profiles.load(args.get("profile", "talking-head"), None, args.get("hardware"), args.get("set"))
+        ctx = _ctx(args)
     except profiles.ProfileError:
         if (env.get("error") or {}).get("kind") == "profile_invalid":
             return None  # the command stopped at the same profile, before it opened the take
         raise
-    take = Path(args["take"])
-    outdir = Path(args["out"]) if "out" in args else take / "_rushes" / prof.name
-    ctx = Ctx(take=take, outdir=outdir, profile=prof, apply_take_profile=False)
-    text = outgoing_text(env, (str(outdir), str(take)))
-    work = outdir / "work"  # not ctx.work, which creates the folder
-    transcript = (work / "sentences.json").exists()
-    if any(next(work.glob(n), None) for n in LEFTOVERS):
-        # A failed retry can leave the previous sentences alongside new, unchecked words. The pipeline records
-        # "running" before it starts, so a run folder with no transcribe record was not written by a retry.
-        status = load_state(ctx)["stages"].get("transcribe", {}).get("status")
-        if not transcript or status not in (None, "done"):
-            return "transcribe did not finish, so the words it left are unchecked"
-    if transcript:
-        return disclosure.refusal(TARGET, ctx, text=text)
+    text = outgoing_text(env, (str(ctx.outdir), str(ctx.take)))
+    transcripts = []
+    for c in (ctx, _board(ctx)):
+        work = c.outdir / "work"  # not ctx.work, which creates the folder
+        transcript = (work / "sentences.json").exists()
+        if any(next(work.glob(n), None) for n in LEFTOVERS):
+            # A failed retry can leave the previous sentences alongside new, unchecked words. The pipeline records
+            # "running" before it starts, so a run folder with no transcribe record was not written by a retry.
+            status = load_state(c)["stages"].get("transcribe", {}).get("status")
+            if not transcript or status not in (None, "done"):
+                return "transcribe did not finish, so the words it left are unchecked"
+        if transcript:
+            transcripts.append(c)
+    if transcripts:
+        return next((why for c in transcripts if (why := disclosure.refusal(TARGET, c, text=text))), None)
 
     if env.get("ok") and tool not in STATE_TOOLS:
         return "there is no work/sentences.json yet, so the take text in this result is unchecked"
@@ -170,7 +238,7 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
     if rules or state == "failed":
         return f"the result holds secrets or personal data ({', '.join(rules) or 'gitleaks failed'})"
     boxes = "edits.json has redaction boxes" if ctx.edits().get("redact") else None
-    if why := restricted(ctx) if work.is_dir() else boxes:
+    if why := restricted(ctx) if (ctx.outdir / "work").is_dir() else boxes:
         return f"the project is restricted ({why})"
     return None
 

@@ -29,7 +29,7 @@
 
   rushes contract                                   the JSON contract: commands, flags, error kinds, exit codes
   rushes qa <take-dir> --profile ...                the QA verdict of a run (out/qa.json)
-  rushes mcp [--list]                               the Rushes tools over MCP on stdio (spike; rushes[agent])
+  rushes mcp [--list]                               the Rushes tools over MCP on stdio (rushes[agent])
   rushes agent --prompt ... [--adapter claude-code] run your own logged-in agent CLI with the Rushes tools (spike)
   rushes serve [--root DIR] [--open]                local API + web UI on 127.0.0.1 (token; extra rushes[serve])
 
@@ -645,6 +645,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return hub_cli.run(args, _out)
     if a == "list":
         rows = P.list_profiles(args.profile_path)
+        if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # as in show: a description is somebody's free text
+            rows = [(n, p, d if Path(p).resolve().is_relative_to(P.BUILTIN.resolve()) else "") for n, p, d in rows]
         _out(
             args,
             [{"name": n, "path": str(p), "description": d} for n, p, d in rows],
@@ -690,6 +692,10 @@ def cmd_profile(args: argparse.Namespace) -> int:
         if not args.name:
             raise RushesError("usage", "profile name required", fix="rushes profile new <name>, or rushes profile new --ask")
         dest = Path(args.dir or "profiles")
+        if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # an agent session finds profiles only in the person's own folder
+            from .profile_builder import user_profiles_dir  # noqa: PLC0415
+
+            dest = user_profiles_dir()
         p = P.new(args.name, args.extends or "talking-head", dest, args.description or "")
         _out(args, {"path": str(p)}, str(p))
         return 0
@@ -746,6 +752,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         from .style_notes import about, label  # noqa: PLC0415
 
         rows = P.explain(prof)
+        if os.environ.get("RUSHES_AGENT_GUARD") == "1" and prof.source.get("description") not in (None, str(prof.chain[-1])):
+            rows = [r for r in rows if r[0] != "description"]  # as in show
         if args.keys:
             selected = set()
             for key in args.keys:
@@ -1348,12 +1356,14 @@ def cmd_worker(args: argparse.Namespace) -> int:
         elif args.worker_cmd == "list":
             workers.look_again()
             rows = workers.rows()
+            if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # what each does is for the agent, where it is on the network not
+                rows = [{k: v for k, v in r.items() if k not in ("address", "url")} for r in rows]
             lines = []
             for r in rows:
                 way = "" if r["source"] != "paired" else "  both ways" if r["both"] else "  one way"
                 asked = f"  asked: its screen shows {r['offer']}" if r["offer"] else f"  {r['said']}" if r["said"] else ""
                 why = f"  {r['why']}" if r["why"] else ""
-                lines.append(f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{why}{way}{asked}")
+                lines.append(f"{r['id']}  {r.get('address', '-')}  {r['name'] or '-'}  {r['state']}{why}{way}{asked}")
             _out(args, {"workers": rows}, "\n".join(lines) or "no other device: rushes worker pair ADDRESS")
         elif args.worker_cmd == "both":
             return _worker_both(args)
@@ -2072,13 +2082,34 @@ def _gb(n: int) -> str:
 
 
 def cmd_project(args: argparse.Namespace) -> int:
-    """A take's projects (run folders): list, rename, delete (to the trash), restore, trash (list or empty)."""
-    from . import projects  # noqa: PLC0415
+    """A take's projects (run folders): list, rename, delete (to the trash), restore, trash (list or empty); and what it
+    takes to start one: overview, new, example, add, show."""
+    from . import project_desk, projects  # noqa: PLC0415
 
     folder = Path(args.take).resolve()
+    if args.action in ("new", "example"):
+        d = project_desk.new(folder, example=args.action == "example")
+        _out(args, d, f"made {d['take']}" + (f" with {len(d['sources'])} recording(s)" if d["sources"] else ""))
+        return 0
     if not folder.is_dir():
         raise RushesError("usage", f"folder not found: {folder}", fix="pass a take folder (trash: or a folder of takes)")
     profiles = list(args.profile or [])
+    if args.action == "overview":
+        d = project_desk.overview(folder)
+        lines = [f"{t['take']}: {t['recordings']} recordings, {len(t['projects'])} projects" for t in d["takes"]]
+        _out(args, d, "\n".join(lines) or "no projects here")
+        return 0
+    if args.action == "add":
+        d = project_desk.add(folder, args.file)
+        _out(args, d, f"added {', '.join(d['added'])}")
+        return 0
+    if args.action == "show":
+        from .profiles import load  # noqa: PLC0415
+
+        prof = load(profiles[0] if profiles else "talking-head")
+        d = project_desk.show(folder, prof, _outdir(folder, prof.name, None))
+        _out(args, d, project_desk.text_of(d))
+        return 0
     if args.action == "trash":
         takes = projects.takes_under(folder)
         if args.empty:
@@ -2182,6 +2213,21 @@ def cmd_review(args: argparse.Namespace) -> int:
     ix = review.build(_outdir(take, prof.name, args.out), set(prof.get("qa.warn_only") or []), args.frames)
     verdict = {True: "pass", False: "FAIL", None: "not run"}[ix["pass"]]
     _out(args, ix, f"review pack: {ix['dir']} ({len(ix['cuts'])} cut strips, qa {verdict})")
+    return 0
+
+
+def cmd_look(args: argparse.Namespace) -> int:
+    from . import looks  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    prof = _load(args)
+    d = looks.take_look(
+        take, _outdir(take, prof.name, args.out), prof, of=args.of or "", at=args.at, part=args.part, file=args.file or "",
+        version=args.version, frames=args.frames,
+    )  # fmt: skip
+    _out(args, d, "\n".join(str(Path(d["folder"]) / p["path"]) for p in d["pictures"]) or "nothing to look at yet")
     return 0
 
 
@@ -2362,11 +2408,15 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         raise RushesError(
             "usage", "rushes mcp serves MCP on stdout; --json only goes with --list", fix="rushes mcp --list --json"
         )
+    from . import agent_rights  # noqa: PLC0415
+    from .agent.gate import PICTURES_ENV  # noqa: PLC0415
     from .agent.mcp_server import serve  # noqa: PLC0415
 
     root = Path(args.root or ".").resolve()
     if not root.is_dir():
         raise RushesError("usage", f"--root is not a folder: {root}", fix="rushes mcp --root <session folder>")
+    os.environ[agent_rights.ENV] = args.sign_off  # the children of the server read both; no tool can set them
+    os.environ[PICTURES_ENV] = "1" if args.pictures else "0"
     serve(root)
     return 0
 
@@ -3391,10 +3441,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "project",
-        help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card",
+        help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's "
+        "card; new and example make a take folder, add copies recordings into it, overview lists a folder of takes, show "
+        "says where a project stands and why it stopped",
     )
-    p.add_argument("action", choices=["list", "rename", "delete", "restore", "trash", "hide", "unhide", "hidden"])
-    p.add_argument("take", help="the take folder (trash: a take folder or a folder of takes)")
+    p.add_argument(
+        "action",
+        choices=[
+            "list",
+            "overview",
+            "new",
+            "example",
+            "add",
+            "show",
+            "rename",
+            "delete",
+            "restore",
+            "trash",
+            "hide",
+            "unhide",
+            "hidden",
+        ],
+    )
+    p.add_argument("take", help="the take folder (trash, overview: a folder of takes)")
+    p.add_argument("--file", action="append", default=[], help="add: a recording to copy into the take (repeatable)")
     p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
     p.add_argument("--name", help="rename: the new name (wins over the video's title)")
     p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")
@@ -3451,6 +3521,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_qa)
 
     p = sub.add_parser(
+        "look",
+        help="frames as small pictures in work/looks/: of the finished video, a draft, an older version, a recording or the "
+        "storyboard; without --at one sheet of the whole video",
+    )
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument(
+        "--of",
+        choices=["video", "draft", "storyboard", "recording"],
+        help="what to look at (default: the finished video, or the draft while there is none)",
+    )
+    p.add_argument("--at", type=float, action="append", metavar="SECONDS", help="a time in it (repeatable, at most 12)")
+    p.add_argument("--part", help="storyboard: the part's number or id; shows each of its pictures")
+    p.add_argument("--file", help="recording: its file name in the take folder")
+    p.add_argument("--version", type=int, metavar="N", help="video: a kept version (rushes version list)")
+    p.add_argument("--frames", type=int, help="how many frames the sheet has (default 12, at most 24)")
+    p.set_defaults(fn=cmd_look)
+
+    p = sub.add_parser(
         "log",
         help="footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, "
         "shake, tilt, probable mishearings, first and last line); --find searches its words",
@@ -3495,9 +3585,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(fn=cmd_storyboard)
 
-    p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
+    p = sub.add_parser("mcp", help="serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")
     p.add_argument("--root", help="session folder: every path argument must be inside it (default: the current folder)")
+    p.add_argument(
+        "--sign-off",
+        choices=["own", "all", "none"],
+        default="own",
+        help="which storyboards and sign-offs the agent may approve: of the projects it started itself (own, the default), "
+        "also of yours (all), or none: you look, and the final video waits for you",
+    )
+    p.add_argument(
+        "--pictures",
+        action="store_true",
+        help="let the agent program see frames (rushes_look); its model is usually hosted. Each frame is read for private "
+        "text first, which needs rushes[ocr]",
+    )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)
 
