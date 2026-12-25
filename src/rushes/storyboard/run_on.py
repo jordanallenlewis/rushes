@@ -99,7 +99,10 @@ def mend(beats: list[dict], files: list[dict]) -> None:
 
 def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[str, float]) -> bool:
     """The first picture goes on until the second one starts, also over the start of the next part. False where its file is
-    too short, or a shot that is still to be filmed lies between."""
+    too short, or a shot that is still to be filmed lies between. Where only a moment of the next part would be left for it
+    (``follow.MIN_S``: the build shows no picture for less), the second picture starts with that part instead."""
+    from .follow import MIN_S  # noqa: PLC0415
+
     first, gap = a["seen"], b["at"] - a["end"]
     begin = float(first.get("from") or 0.0)
     if first["kind"] != "still" and begin + (b["at"] - a["at"]) > length.get(first["file"], 0.0) + 0.005:
@@ -114,6 +117,11 @@ def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[
         beat, r = beats[k], row[beats[k]["id"]]
         lasts = min(r["from"] + r["s"], b["at"]) - r["from"]
         if lasts <= 0.005:
+            continue
+        if k == b["beat"] and lasts < MIN_S:
+            second = b["seen"]
+            room = length.get(second["file"], 0.0) - float(second.get("from") or 0.0) if second["kind"] != "still" else r["s"]
+            _change(beats, b, start=None, hold=round(min(b["end"] - b["at"] + lasts, max(room, b["end"] - b["at"])), 2))
             continue
         on = {x: first[x] for x in ("kind", "file", "shows", "shot") if x in first}
         on |= {"from": round(begin + r["from"] - a["at"], 2) if first["kind"] != "still" else 0.0, "hold": round(lasts, 2)}
@@ -147,12 +155,13 @@ def _leave_out(beats: list[dict], a: dict, b: dict) -> None:
 
 
 def _change(beats: list[dict], shown: dict, **new: Any) -> None:
-    """Another length for one picture, without touching the plan the beat was made from."""
+    """Another length or start for one picture (None: without that entry), without touching the plan the beat was made from."""
     beat, old = beats[shown["beat"]], shown["seen"]
+    now = {x: v for x, v in {**old, **new}.items() if x not in new or v is not None}
     if beat["seen"] is old:
-        beat["seen"] = {**old, **new}
+        beat["seen"] = now
     else:
-        beat["seen"] = {**beat["seen"], "more": [{**s, **new} if s is old else s for s in beat["seen"]["more"]]}
+        beat["seen"] = {**beat["seen"], "more": [now if s is old else s for s in beat["seen"]["more"]]}
 
 
 def _name(seen: dict) -> str:

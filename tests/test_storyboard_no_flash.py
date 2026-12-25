@@ -141,6 +141,45 @@ def test_no_storyboard_holds_a_gap_the_last_check_fails(tmp_path, seed):
             assert s["from"] + s["hold"] <= lengths[s["file"]] + 0.02 or s["kind"] == "still"
 
 
+@pytest.mark.parametrize("seed", range(12))
+def test_no_picture_runs_on_for_a_moment_only(tmp_path, seed):
+    """Less than the build shows would be left of it in the next part: the storyboard then said there is no time to show it."""
+    from rushes.storyboard import steer
+
+    rnd = random.Random(seed)
+    words = [[f"w{n}x{k}" for k in range(rnd.randint(8, 14))] for n in range(4)]
+    # each time a clip near the end of one sentence, and one a little after the start of the next
+    inserts, clips = {}, []
+    for n in range(3):
+        for name, phrase, seconds in (
+            (f"a{n}", words[n][-2], 0.8),
+            (f"b{n}", words[n + 1][rnd.randint(0, 1)], rnd.choice([0.8, 2.0])),
+        ):
+            clips.append(clip(f"{name}.mp4", rnd.choice([2.0, 9.0])))
+            inserts[name] = insert(f"{name}.*", phrase, seconds)
+    look, doc = made(tmp_path, [" ".join(w) + " ." for w in words], inserts, clips)
+    length, beats = {c["name"]: c["duration"] for c in clips}, {b["id"]: b for b in doc["beats"]}
+    for r in rows_of(look, doc):
+        for pic, seen in zip(steer._laid(beats[r["id"]], r, length), bind._shown(beats[r["id"]])):
+            assert not (seen.get("runs_on") and "no time" in pic.get("note", "")), pic
+    spans, odd = built(look, doc)
+    assert broll.flashes(spans, FPS) == [] and not any("no time" in why for _, why in odd.values())
+
+
+def test_the_second_clip_starts_with_its_part_where_only_a_moment_of_it_is_left():
+    first = {"kind": "clip", "file": "a.mp4", "from": 0.0, "hold": 1.0}
+    then = {"kind": "clip", "file": "b.mp4", "from": 1.0, "hold": 2.0, "start": {"t": 5.08, "word": "bridge"}}
+    for seconds, hold in ((9.0, 2.08), (3.0, 2.0)):  # its file has the rest, or not
+        beats = [{"id": "a", "why": "", "seen": dict(first)}, {"id": "b", "why": "", "seen": dict(then)}]
+        rows = [{"id": "a", "keep": True, "s": 2.0, "from": 0.0, "spans": [[0.0, 2.0]]},
+                {"id": "b", "keep": True, "s": 4.0, "from": 2.0, "spans": [[5.0, 9.0]]}]  # fmt: skip
+        ((a, b),) = run_on.flashes([{**x, "seen": {**x["seen"], "otherwise": {"kind": "speaker"}}} for x in beats], rows)
+        a["seen"], b["seen"] = beats[0]["seen"], beats[1]["seen"]
+        assert run_on._run_on(beats, rows, a, b, {"a.mp4": 9.0, "b.mp4": seconds})
+        assert beats[0]["seen"] == first | {"hold": 2.0}
+        assert beats[1]["seen"] == {"kind": "clip", "file": "b.mp4", "from": 1.0, "hold": hold}
+
+
 def test_pictures_chosen_by_hand_run_up_to_each_other():
     """The agent's view shows what the build makes of them; ``ui/tests/unit/storyboard.test.ts`` has the page's."""
     pics = [
