@@ -292,6 +292,20 @@ def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_a
     (run / "out/master.mp4").rename(run / "out/kept.mp4")
     assert _standing(run)["ready"] == "storyboard"
     (run / "out/kept.mp4").rename(run / "out/master.mp4")
+    # approved again as it was: everything is still finished, and the next change that is taken back leaves it so
+    assert approve_cli(here) == 0 and go(here, capsys)[0] == 0
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "five")
+    assert go(here, capsys)[0] == 6
+    edit(here, f"beats/{a['id']}/end", None, "six")
+    assert _standing(run) == {"status": "done"}
+    # another storyboard is approved, but only the last step is made again: that video does not follow it
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "seven")
+    assert go(here, capsys)[0] == 6 and approve_cli(here) == 0
+    assert go(here, capsys, "--only", "render", "--force")[0] == 0
+    edit(here, f"beats/{a['id']}/end", None, "eight")
+    assert go(here, capsys)[0] == 6
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "nine")
+    assert _standing(run) == {"status": "done", "ready": "storyboard"}
     # the same project in a folder of its own choice (--out)
     out = shutil.copytree(run, tmp_path / "elsewhere")
     assert show(here.take, ctx_of(here).profile, out)["stopped"] is None

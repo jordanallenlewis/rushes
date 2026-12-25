@@ -1056,6 +1056,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "asked_key",
             "without_model",
             "since",
+            "follows",
         ):
             s.pop(attr, None)
         if status == "held":  # when this build began: what failed in it counts for more than the wait (project_desk)
@@ -1989,11 +1990,20 @@ def write_features(ctx: Ctx) -> None:
             log(f"tools: {toolreport.line(row)}")
 
 
+def _note_follows(ctx: Ctx, rev: str) -> None:
+    """A whole build ended well: its video follows this version of the approved storyboard. A run of some steps never says
+    so, because the steps before them may be from another one."""
+    with STATE_LOCK:
+        st = load_state(ctx)
+        if (render := st["stages"].get("render", {})).get("status") == "done":
+            render["follows"] = {"rev": rev, "at": now()}
+            write_artifact(state_path(ctx), "state", st)
+
+
 def _ended_at(ctx: Ctx, first: str | None, states: dict[str, str]) -> str | None:
     """The step a build ended at: ``first`` to stop, unless that one waits for a person and another one failed. The rule
     is the project list's (``rushes.project_desk``), so the list, the run and the notices say one thing."""
-    from . import project_desk  # noqa: PLC0415
-
+    project_desk = importlib.import_module(".project_desk", __package__)  # by name: it is no part of what a step makes
     recorded = load_state(ctx)["stages"]
     mine = {n: recorded[n] for n, state in states.items() if state == "failed" and n in recorded}
     if first not in mine or mine[first].get("status") != "held":
@@ -2215,6 +2225,8 @@ def _run(
             job_report.attempts(ctx)
         if ok and "qa" in names:
             write_features(ctx)
+        if ok and gate is not None and gate.follows and set(names) >= set(STAGE_NAMES):
+            _note_follows(ctx, gate.follows)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
         # its lifetime, so no derived output waits for the master (docs/explanation/pipeline-order.md)
         importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states, ok)

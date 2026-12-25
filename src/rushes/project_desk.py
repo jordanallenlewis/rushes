@@ -162,24 +162,27 @@ def _approved(run: Path, take: Path) -> bool:
 
 
 def _follows(stages: dict[str, Any], run: Path) -> bool:
-    """Whether the finished video already follows the storyboard as it is approved: every step up to it, and its check,
-    is finished, a held one before it was held; nothing was made again since; and it is newer than the approval."""
-    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+    """Whether the finished video already follows the storyboard as it is approved: the last whole build that ended well
+    followed this approval, every step it made is still finished (a held one: before it was held), and none was made
+    again since."""
+    from .storyboard import approve  # noqa: PLC0415
 
-    if not (run / "out/master.mp4").is_file():
-        return False
-    at: dict[str, str] = {}
+    done: dict[str, dict] = {}
     for n, s in stages.items():
         if s.get("status") == "held":
             s = s["before"] if isinstance(s.get("before"), dict) else {}  # noqa: PLW2901
         if s.get("status") == "done":
-            at[n] = str(s.get("at") or "")
+            done[n] = s
         elif s.get("status") != "skipped":
             return False
-    steps = STAGE_NAMES[: STAGE_NAMES.index("render")]
-    if not at.get("render") or any(at[n] > at["render"] or not at[n] for n in steps if n in at):
+    built = done.get("render", {}).get("follows")
+    if not isinstance(built, dict) or not (run / "out/master.mp4").is_file():
         return False
-    return str(projects._read_json(run / "storyboard.json").get("at") or "~") < max(at["render"], at.get("qa", ""))  # noqa: SLF001
+    if any(not s.get("at") or str(s["at"]) > str(built.get("at") or "") for s in done.values()):
+        return False
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
+        return built.get("rev") == approve.said_rev(approve.load(run) or {})
+    return False
 
 
 def _signed(stages: dict[str, Any], run: Path) -> bool:
@@ -297,8 +300,10 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             out["storyboard"] = {k: state[k] for k in ("state", "at", "by")}
             board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
             out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
-    # what was approved stands, also when the proposal was cleaned away since
-    out["storyboard"]["made"] = "at" in out["storyboard"] or (run / approve.FILE).is_file()
+    there = "at" in out["storyboard"]
+    if not there and _approved(run, take):  # the proposal was cleaned away: what was approved still stands
+        out["storyboard"] = {"state": "approved"}
+    out["storyboard"]["made"] = there or out["storyboard"]["state"] == "approved"
     if (run / "out").is_dir():
         out["outputs"] = [
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")

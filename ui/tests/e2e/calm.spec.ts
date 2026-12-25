@@ -267,7 +267,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
   // #1094: the folder's name under a project is set in a second font. When that came late, the line went up by 1 px.
   test('a line of the project list does not move when its font comes late', async ({ page }) => {
     await page.route(/jetbrains.*woff2/, async (r) => { await new Promise((done) => setTimeout(done, 500)); await r.continue(); });
-    await page.goto('#/');
+    await page.goto('#/', { waitUntil: 'commit' }); // the load event waits for the font: the first look has to come before it
     const line = page.locator('article[data-take="sample-take"] .meta');
     const tops = () => line.evaluate((el) => [...el.childNodes].filter((n) => n.textContent!.trim()).map((n) => { const range = document.createRange(); range.selectNodeContents(n); return range.getBoundingClientRect().y; }));
     await line.waitFor();

@@ -340,6 +340,7 @@ class Gate:
         self.lock = threading.Lock()
         self.preflight: Any = None  # what has to be prepared for the heavy steps once they may start
         self.left_out: list[dict] = []  # the style's pictures that are not on the storyboard this run follows
+        self.follows: str | None = None  # the version of the approval that the steps of this run were asked to follow
         self._answer: tuple[RushesError | None] | None = None
         self.closed = mode != "auto" and self._refusal(ctx) is not None  # known before anything ran
 
@@ -411,6 +412,7 @@ class Gate:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
         pins.write(ctx.work, bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx)))
+        self.follows = said_rev(approved)
         self._name_left_out(ctx)
         return None
 

@@ -1,1 +1,1 @@
-A finished video whose storyboard was changed and changed back is "Done" again, instead of asking you to make it once more. `rushes project show` says "Make the storyboard" when there is none yet, instead of asking you to look at it.
+A finished video whose storyboard was changed and changed back is done again on the page of its run too, which kept asking for your approval. `rushes project show` says "Make the storyboard" when there is none yet, instead of asking you to look at it.

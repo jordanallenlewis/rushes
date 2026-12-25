@@ -244,33 +244,31 @@ def test_a_state_file_nested_without_end_is_no_state(tmp_path):
 
 def test_a_change_that_was_taken_back_leaves_a_finished_video_done(tmp_path):
     from rushes.project_desk import hold
+    from rushes.storyboard.approve import said_rev
 
     at = lambda minute, **more: {"status": "done", "key": "k", "at": f"2026-01-01T10:{minute:02}:00Z", **more}  # noqa: E731
     held = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "The storyboard changed after you approved it: part 1."}
-    made = {"ingest": at(1), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9), "qa": at(10)}
-    approved = lambda when: (tmp_path / "storyboard.json").write_text(json.dumps(json.loads(APPROVED) | {"at": when}))  # noqa: E731
-    approved("2026-01-01T10:01:30Z")
+    follows = {"rev": said_rev(json.loads(APPROVED)), "at": "2026-01-01T10:20:00Z"}  # a whole build ended well
+    made = {"ingest": at(1), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9, follows=follows), "qa": at(10)}
+    (tmp_path / "storyboard.json").write_text(APPROVED)
     assert hold(made, tmp_path) == ("storyboard", True), "there is no video"
     (tmp_path / "out").mkdir()
     (tmp_path / "out/master.mp4").write_bytes(b"x")
     assert hold(made, tmp_path) == (None, False)
     for other in (
         {"plan": held},  # it was never finished
-        {"cut": at(30)},  # made again since: the video is the one from before
+        {"cut": at(30)},  # made again since, on its own
         {"cut": {"status": "failed", "at": "2026-01-01T10:20:00Z"}},
+        {"render": at(9)},  # no whole build
+        {"render": at(9, follows={**follows, "rev": "another"})},
+        {"render": at(9, follows=3)},
         {"render": {**held, "before": None}},
         {"thumbnails": held},
-        {"qa": {"status": "failed", "at": "2026-01-01T10:10:00Z"}},
         {"plan": {**held, "before": 3}},
         {"plan": {**held, "before": {"status": "done", "at": None}}},
     ):
         assert hold(made | other, tmp_path) == ("storyboard", True), other
     assert hold(made | {"broll": {"status": "skipped", "at": "2026-01-01T10:30:00Z"}}, tmp_path) == (None, False)
-    approved("2026-01-01T10:09:30Z")  # approved as it was: the check looked at the video that was there
-    assert hold(made, tmp_path) == (None, False)
-    for when in ("2026-01-01T10:20:00Z", None):
-        approved(when)
-        assert hold(made, tmp_path) == ("storyboard", True), "the video does not follow this approval yet"
 
 
 def test_the_next_step_is_to_make_a_storyboard_that_is_not_there():
@@ -299,3 +297,9 @@ def test_show_knows_whether_there_is_a_storyboard(tmp_path, capsys):
     assert show()["next"] == "Make the storyboard."
     (run / "storyboard.json").write_text(APPROVED)
     assert show()["next"] == "The storyboard is approved. Run it."
+    # a finished video whose proposal was cleaned away: there is nothing to look at but the video
+    done = {"status": "done", "at": "2026-01-01T10:00:00Z"}
+    (run / "state.json").write_text(json.dumps({"schema": STATE_SCHEMA, "stages": {"render": done}}))
+    (run / "out").mkdir()
+    (run / "out/master.mp4").write_bytes(b"x")
+    assert show()["storyboard"]["state"] == "approved" and "The video is there" in show()["next"]
