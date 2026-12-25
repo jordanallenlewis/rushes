@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os  # noqa: F401 - compatibility for callers/tests that patch analyze.os.cpu_count
+import re
 import shutil
 import subprocess
 import threading
@@ -50,7 +51,7 @@ from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_
 from ..events import relay
 from ..exposure_match import samples
 from ..hardware import max_memory_gb, workers_for
-from ..media import cfr_filter, fps_of, fps_rational, probe, video_stream
+from ..media import cfr_filter, detect_vfr, fps_of, fps_rational, probe, video_stream
 from ..models import degraded
 from ..pipeline import Ctx, StageFailed, stage, tool_fingerprint
 from ..timeline import video_offset_s
@@ -275,6 +276,17 @@ def _ffmpeg(
             slots.release()
 
 
+def picture_before(rush: Path, t: float) -> float:
+    """When the picture on screen at ``t`` came up, in a file whose pictures come at uneven times. Both count from the
+    file's start. ffprobe reads from the key frame before ``t``, so a picture that stood still for long is found too."""
+    zero = float((probe(rush).get("format") or {}).get("start_time") or 0.0)
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"{zero + t:.6f}%{zero + t + 0.001:.6f}"]
+    cmd += ["-show_entries", "packet=pts_time", "-of", "csv=p=0", str(rush)]
+    said = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False).stdout
+    times = [float(x) - zero for x in (ln.strip().strip(",") for ln in said.splitlines()) if re.fullmatch(r"-?[\d.]+", x)]
+    return max((x for x in times if x <= t + 1e-6), default=0.0 if not times else max(0.0, min(times)))
+
+
 def cut_span(i: int, fps: float) -> tuple[float, float]:
     """The source times a cut between samples ``i - 1`` and ``i`` can lie in. The proxy's ``fps`` filter rounds to the
     nearest sample, so sample ``k`` holds a source frame from anywhere in ``[(k - 0.5) / fps, (k + 0.5) / fps)``: the
@@ -292,16 +304,24 @@ def refine_cut(
     size: tuple[int, int],
     slots: threading.Semaphore | None = None,
     threads: int | tuple[int, int, int] = FFMPEG_THREADS,
+    even: bool = True,
 ) -> tuple[int, float]:
     """The source frame where the picture changes most between sample times ``t0`` and ``t1``: (frame index, diff).
 
     Times count from the rush's first frame (ffmpeg's input seek adds the stream start). Decodes only that stretch (an
-    accurate input seek to one frame before ``t0``) at 160 px, grey. ``size`` is the rush's display size."""
+    accurate input seek to one frame before ``t0``) at 160 px, grey. ``size`` is the rush's display size. ``even`` False:
+    the file's own frames do not lie on the grid of ``src_fps`` (a rate that varies), so they are put
+    on it as every later step does, from the picture that is on screen at ``t0``."""
     f0 = max(0, int(np.floor(t0 * src_fps)) - 1)
     f1 = int(np.ceil(t1 * src_fps)) + 1
     w, h = proxy_size(size, 160)
-    ss = max(0.0, (f0 - 0.25) / src_fps)
     vf = f"scale={w}:{h}:flags=area,format=gray"
+    if even:
+        ss = max(0.0, (f0 - 0.25) / src_fps)
+    else:
+        f0 = max(0, int(np.floor(picture_before(rush, f0 / src_fps) * src_fps)))
+        ss = max(0.0, f0 / src_fps - 1e-4)
+        vf = f"{cfr_filter(src_fps)}:start_time=0,{vf}"
     cmd = ["-ss", f"{ss:.6f}", "-i", rush, "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", f1 - f0 + 1, "-f", "rawvideo", "-"]
     raw = _ffmpeg(cmd, slots=slots, threads=threads)
     n = len(raw) // (w * h)
@@ -616,14 +636,16 @@ def _decode_rush(
         raise StageFailed(f"{rush.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
     disp = display_size(rush)
     size = proxy_size(disp, width)
+    src_fps = fps_of(vs)
     used: list[str] = []
     with prog.step(role, "decode"):
-        proxy = _proxy(ctx, rush, role, fps, size, used, slots, ffmpeg_threads, cancel, fps_of(vs))
+        proxy = _proxy(ctx, rush, role, fps, size, used, slots, ffmpeg_threads, cancel, src_fps)
     prog.finish(role, "decode")
     return {
         "rush": rush,
         "proxy": proxy,
-        "src_fps": fps_of(vs),
+        "src_fps": src_fps,
+        "even": not detect_vfr(rush, vs)[0],
         "disp": disp,
         "size": size,
         "decoder": used[0],
@@ -719,13 +741,30 @@ def damaged_spans(rush: Path, grey: Path, src_fps: float, offset: float, camera:
     return out
 
 
+def last_picture(rush: Path, zero: Fraction, end: Fraction) -> Fraction | None:
+    """When the last picture that is shown ends, on ffmpeg's clock, from the packets of the file's last seconds; None when
+    they do not say. ``end``: where the container says the picture ends."""
+    part = f"{max(0.0, float(zero + end) - 3.0):.3f}%"
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", part]
+    cmd += ["-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(rush)]
+    ends = []
+    for line in run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False).stdout.splitlines():
+        at, _, lasts = line.strip().strip(",").partition(",")
+        try:
+            ends.append(Fraction(at) + (Fraction(lasts) if lasts not in ("", "N/A") else 0) - zero)
+        except ValueError:
+            continue
+    return max(ends, default=None)
+
+
 def sample_range(rush: Path, fps: float) -> range:
     """The sample counts a whole decode can give, in exact arithmetic (a float is a sample off now and then, #428).
 
     The fps filter rounds the first picture's time and the end of the last one to its grid, so the count depends on
     where the picture starts on ffmpeg's clock and not only on how long it lasts. How long the last frame lasts is the
     container's guess (milliseconds in Matroska, the next sample's in MP4), so the end may lie one source frame either
-    way: a second count is allowed only where that crosses a sample.
+    way: a second count is allowed only where that crosses a sample. Where the frame rate varies, the length an MP4
+    gives can lack the last pictures (it adds up decode times, and they are shown later), so the last ones are asked too.
     """
     pr = probe(rush)
     vs = video_stream(pr) or {}
@@ -744,7 +783,9 @@ def sample_range(rush: Path, fps: float) -> range:
         end = Fraction(str(fmt.get("duration") or 0))
     source = fps_of(vs) if vs.get("avg_frame_rate") or vs.get("r_frame_rate") else 0
     frame = 1 / fps_rational(source) if source else Fraction(0)
-    counts = [damage.near(max(start, t) * rate) - damage.near(start * rate) for t in (end - frame, end + frame)]
+    shown = last_picture(rush, Fraction(str(fmt.get("start_time") or 0)), end)
+    latest = max(end + frame, shown) if shown is not None else end + frame
+    counts = [damage.near(max(start, t) * rate) - damage.near(start * rate) for t in (end - frame, latest)]
     return range(max(1, counts[0]), max(1, counts[1]) + 1)
 
 
@@ -810,7 +851,12 @@ def analyze_rush(
     fr = [s for s in track if s["box"]]
     seen = [i for i in cuts if i not in known]
     refined = dict(
-        zip(seen, refine_pool.map(lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads), seen))
+        zip(
+            seen,
+            refine_pool.map(
+                lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads, prepared["even"]), seen
+            ),
+        )
     )
     # two recordings joined into one take: the cut is known, however alike the pictures are
     refined |= {i: (damage.near(Fraction(t) * fps_rational(src_fps)), 0.0) for i, t in known.items()}

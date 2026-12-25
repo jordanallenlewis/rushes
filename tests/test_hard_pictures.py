@@ -78,3 +78,28 @@ def test_damage_anywhere_is_used_or_refused_in_plain_words(tmp_path_factory, who
         assert _analysed(ctx)["samples"] == 40
     except StageFailed as e:
         assert e.fix and e.detail
+
+
+def _shots(tmp_path, first: str, rate: str) -> bytes:
+    """Twelve seconds of one picture and then twelve of another; ``first`` picks the frames, ``rate`` they are made at."""
+    f = tmp_path / "shots.mp4"
+    graph = f"[0:v][1:v]concat=n=2:v=1,select='{first}'[v]"
+    ff("-f", "lavfi", "-i", f"testsrc2=s=320x180:r={rate}:d=12", "-f", "lavfi", "-i", f"color=0x305080:s=320x180:r={rate}:d=12",
+       "-f", "lavfi", "-i", "sine=300:d=24", "-filter_complex", graph, "-map", "[v]", "-map", "2:a", "-fps_mode", "vfr",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", f)  # fmt: skip
+    return f.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("first", "rate", "at"),
+    [
+        ("1", "30", 12.0),
+        ("if(lt(t,10),1,not(mod(n,3)))", "30", 12.0),  # a phone that slows down in the dark
+        ("lt(t,5)+gte(t,12.034)", "30", 12.0667),  # a screen recorder that writes nothing while nothing changes
+    ],
+)
+def test_a_cut_is_found_on_its_frame_whatever_the_frame_rate_does(tmp_path, first, rate, at):
+    ctx = _ctx(tmp_path, "shots.mp4", _shots(tmp_path, first, rate))
+    main = _analysed(ctx)
+    fps = read_artifact(ctx.w("ingest.json"), "ingest")["fps"]
+    assert [s["frame"] for s in main["scenes"]] == [int(at * fps + 0.5)]

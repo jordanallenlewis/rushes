@@ -1,0 +1,1 @@
+A recording whose frame rate changes (phones in the dark, screen recorders) no longer stops with "ffmpeg produced 120 analyze samples; expected 119", and a change of picture in it is found on its exact frame instead of up to a tenth of a second early.
