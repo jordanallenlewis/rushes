@@ -306,11 +306,13 @@ def lift_for_text(
 
 
 def _over_all(p: dict, spans: Sequence[dict]) -> bool:
-    """Whether the B-roll ``spans`` show for the whole cue, one after the other, with the speaker nowhere between."""
+    """Whether the B-roll ``spans`` show for the whole cue, one after the other, with the speaker nowhere between: nor
+    through a fade."""
+    fade = lambda s, side: float(s.get(side, s.get("fade") or 0.0) or 0.0)  # noqa: E731
     at = float(p["t0"]) + SPAN_SLACK
     for s in sorted(spans, key=lambda s: float(s["out0"])):
-        if float(s["out0"]) <= at + EPS:
-            at = max(at, float(s["out1"]) + SPAN_SLACK)
+        if float(s["out0"]) + fade(s, "fade_in") <= at + EPS:
+            at = max(at, float(s["out1"]) - fade(s, "fade_out") + SPAN_SLACK)
     return at >= float(p["t1"])
 
 

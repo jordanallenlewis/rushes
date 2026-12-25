@@ -32,8 +32,9 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 LOOK_WIDTH = 320  # clips are looked at this wide, as the captions' other picture measures are
-MOST_LOOKS = 800  # a clip over 200 s is looked at less often than ``CLIP_FPS``, to hold it in memory
-SEEN = 12  # a step of this many levels (of 255) between neighbouring pixels is something drawn, not light or coding noise
+MOST_LOOKS = 400  # a clip with more pictures (over 100 s) is not looked at: captions take their usual place there
+KEPT = 3  # and the pictures of so many clips are held at a time
+SEEN = 6  # a step of this many levels (of 255) between neighbouring pixels is something drawn, not light or coding noise
 SPECKS = 8  # up to this many such pixels are noise: one odd pixel alone counts for nine, a thin small letter for twenty
 INSET = 0.006  # a raised place is looked at this much smaller (share of the height): the text it clears is soft-edged
 FACE_WIDTH = 640  # and this wide for faces
@@ -118,14 +119,16 @@ class Clips:
     def __init__(self, ctx: Ctx | None, spans: Sequence[dict]) -> None:
         self.ctx, self.spans = ctx, spans
         self.faces = functools.cache(self._faces)
-        self._pictures = functools.cache(self._read)
+        self._pictures = functools.lru_cache(KEPT)(self._read)
 
     def _read(self, k: int) -> dict[int, np.ndarray]:
-        """The pictures of clip ``k``, in colour."""
+        """The pictures of clip ``k``, in colour; none of a very long one."""
         s = self.spans[k]
         n = math.ceil((float(s["out1"]) - float(s["out0"])) * CLIP_FPS) + 1
+        if n > MOST_LOOKS:
+            return {}
         try:
-            return _decode(Path(str(s["clip"])), CLIP_FPS, LOOK_WIDTH, set(range(0, n, math.ceil(n / MOST_LOOKS))), "rgb24")
+            return _decode(Path(str(s["clip"])), CLIP_FPS, LOOK_WIDTH, set(range(n)), "rgb24")
         except (RushesError, OSError, ValueError, subprocess.SubprocessError) as e:
             log(f"captions: {Path(str(s['clip'])).name} could not be read ({e})")
             return {}
@@ -163,7 +166,7 @@ class Clips:
         of the clip); "" when it can."""
         parts = self._parts(k, t0, t1, box)
         if not parts:
-            return "the clip could not be read"
+            return "the clip could not be read or is too long to look through"
         if not all(map(shows_nothing, parts)):
             return "the picture is busy at the top"
         faces = self.faces(k)

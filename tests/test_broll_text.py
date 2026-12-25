@@ -520,7 +520,7 @@ def test_a_clip_nobody_can_read_is_no_free_place(tmp_path):
     broken = tmp_path / "broken.mp4"
     broken.write_bytes(b"x")
     got = Clips(None, [{"out0": 0.0, "out1": 2.0, "clip": str(broken)}]).closed(0, 0.0, 1.0, (0.3, 0.1, 0.4, 0.1))
-    assert got == "the clip could not be read"
+    assert "could not be read" in got
 
 
 # ------------------------------------------------------------------------------------------------ never worse than before
@@ -576,6 +576,11 @@ NEVER_WORSE = {
     "orange title on gray": (ramp((128, 128, 128), (150, 150, 150)), [*FULL, ("RECORD HEAT", 110, 0.13, (214, 110, 40))], None),
     **{f"a lone {g}": (SKY, [*FULL, (g, 110, 0.13, WHITE)], None) for g in "1?"},
     "a lone red 1": (SKY, [*FULL, ("1", 110, 0.13, RED)], None),
+    "faint small print at the top": (
+        ramp((18, 18, 18), (18, 18, 18)),
+        [*FULL, ("Source: World Ocean Database, annual mean", 20, 0.13, (42, 42, 42))],
+        None,
+    ),
     "small print at the top": (GREEN, [*FULL, ("ap photo", 22, 0.13, (225, 235, 225))], None),
     **{
         f"bar filled {f:.0%}": (SLIDE, [("OCEAN HEAT RISES", 110, 0.12, WHITE), SOURCE], (0.86, f))
@@ -616,6 +621,26 @@ def test_a_lone_glyph_on_a_gradient_is_no_free_place(tmp_path, glyph, colour):
     c = put_over(span, _Finder(tmp_path, []))
     assert c["slot"] == "bottom" and "warning" in c
     assert put_over(scene(tmp_path / "free.mp4", SKY, FULL)[0], _Finder(tmp_path, []))["slot"] == "top"
+
+
+@needs_ocr
+@pytest.mark.parametrize("fades", [{"fade": 1.0}, {"fade": 0.0, "fade_in": 1.0}, {"fade": 0.0, "fade_out": 1.0}])
+def test_while_the_speaker_shows_through_a_fade_the_caption_keeps_its_usual_place(tmp_path, fades):
+    span, _ = scene(tmp_path / "clip.mp4", SLIDE, FULL)
+    assert put_over(span)["slot"] == "top"
+    c = put_over(span | fades)  # it shows from 0.2 s after the start to 0.6 s before the end
+    assert c["slot"] == "bottom" and "warning" in c
+
+
+@needs_ocr
+def test_a_clip_too_long_to_look_through_gives_no_new_place(tmp_path, monkeypatch):
+    """With a look every second or so, a headline that came between two of them was not seen."""
+    from rushes import broll_room
+
+    span, _ = scene(tmp_path / "clip.mp4", SLIDE, FULL)
+    monkeypatch.setattr(broll_room, "MOST_LOOKS", 12)
+    c = put_over(span)
+    assert c["slot"] == "bottom" and "too long" in c["warning"]
 
 
 def put_with(span, text, faces=None, tmp_path=None) -> dict:
