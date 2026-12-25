@@ -264,11 +264,11 @@ def _lands_on(path: str, clock: _Clock, at: float) -> tuple[float, float, bool] 
     ]
     packet = next((x for x in both if x.get("type") != "frame"), {})
     pts, dts = _seconds(packet.get("pts_time")), _seconds(packet.get("dts_time"))
-    if not str(packet.get("flags")).startswith("K") or (pts is None and dts is None):
+    shown, decoded = pts if pts is not None else dts, dts if dts is not None else pts
+    if not str(packet.get("flags")).startswith("K") or shown is None or decoded is None:
         return None
     whole = clock.codec != "h264" or any(x.get("pict_type") == "I" for x in both if x.get("type") == "frame")
-    shown, decoded = pts if pts is not None else dts, dts if dts is not None else pts
-    return shown - clock.start, min(shown, decoded) - clock.start, whole and pts is not None  # type: ignore[operator, type-var]
+    return shown - clock.start, min(shown, decoded) - clock.start, whole and pts is not None
 
 
 MOST_HELD = 16  # pictures an H.264 decoder may keep back to put them in order
