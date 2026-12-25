@@ -565,12 +565,12 @@ def _names(c: str) -> bool:
     return not re.match(rf"{_START}|(?:i|we|you|he|she|it|they|this|that)\b", c, re.I) and bool(_items(c, choice=False)) and not _one(c)  # fmt: skip
 
 
-def _whole_wish(c: str) -> int:
-    """Where a wish for the whole video ends that stands before something that is only named; 0: there is none."""
-    for m in re.finditer(r"\s*,\s*(?:and\s+)?|\s+and\s+", c):
+def _whole_wish(c: str) -> tuple[int, int] | None:
+    """Where a wish for the whole video ends, and where what is only named after it begins."""
+    for m in re.finditer(r"\s*,\s*(?:(?:and|but)\s+)?|\s+(?:and|but)\s+", c):
         if (_one(_bare_start(c[: m.start()])) or {}).get("do") in ("length", "order", "music", "camera"):
-            return m.end() if _names(c[m.end() :]) else 0
-    return 0
+            return m.span() if _names(c[m.end() :]) else None
+    return None
 
 
 def _pieces(sentence: str) -> list[tuple[str, str]]:
@@ -580,9 +580,9 @@ def _pieces(sentence: str) -> list[tuple[str, str]]:
         left, also = sentence[start : m.start()], re.search(r"\band\b", m[0], re.I)
         if _names(left) and (also or re.match(r"\s*(?:the|my|our|his|her|their|parts?)\b", left, re.I)):
             continue  # "the city and my father should stay" is said of both
-        if n := _whole_wish(left):  # "make it 2 minutes, the city and my father stay"
-            out += _joined(left[:n])
-            start += n
+        if ends := _whole_wish(left):  # "make it 2 minutes, the city and my father stay"
+            out += _joined(left[: ends[0]])
+            start += ends[1]
             continue
         if also and re.search(r",|\s(?:and|&)\s", _JOIN.split(left)[-1]) and re.match(_START, _bare_start(_JOIN.split(left)[-1]), re.I):  # fmt: skip
             return [(sentence, _WHO_STAYS)]  # "leave out the boats, the harbour and the city should stay"
@@ -638,7 +638,7 @@ def _bare_start(c: str) -> str:
         c = shape.sub(plain, c)
     while (short := _POLITE.sub("", c)) != c:
         c = short
-    return re.sub(r"[\s,]+(?:please|thanks?|thank you|ok(?:ay)?)$", "", c, flags=re.I).strip(" ,;:")
+    return re.sub(r"(?:[\s,]+(?:please|thanks?|thank you)|\s*,\s*ok(?:ay)?)$", "", c, flags=re.I).strip(" ,;:")
 
 
 def _limits(rows: list[dict]) -> list[dict]:
@@ -704,10 +704,15 @@ def read(text: str) -> list[dict]:
         return [*out, w]
 
     lines = text.split("\n")
-    if sum(bool(re.match(r"\s*[-–−—•*]", x)) for x in lines) > 1:  # a list: its dashes are no minus, or nobody can tell
-        text = "\n".join(re.sub(r"^\s*([-–−—])(?=\d)", r"\1 ", re.sub(r"^\s*[-–−—•*]\s+", "", x)) for x in lines)
+    if (
+        sum(bool(re.match(r"\s*(?:[-–−—•*]|\d{1,2}[.)]\s)", x)) for x in lines) > 1
+    ):  # a list: its dashes are no minus, or nobody can tell
+        text = "\n".join(re.sub(r"^\s*([-–−—])(?=\d)", r"\1 ", re.sub(r"^\s*(?:[-–−—•*]|\d{1,2}[.)])\s+", "", x)) for x in lines)
     text = re.sub("[\ue000-\uf8ff]", "", text)  # private letters: ours stand for what was in quotation marks
     masked = _IF_YOU_CAN.sub(" ", _QUOTED.sub(mask, " ".join(re.sub(r"\n+", ". ", text.strip()).split())))
+    masked = re.sub(
+        r"\bthe (?:parts?|bits?|sections?|scenes?|lines?|sentences?) (?=\ue000)", "", masked, flags=re.I
+    )  # “The city”
     rows: list[dict] = []
     back = False
     told = re.split(r"((?<=\S)[.!?;]+(?=\s|$))", masked)

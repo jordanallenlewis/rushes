@@ -71,7 +71,12 @@ _THIS = re.compile(r"^(?:this|it|that|this one|that one|this part|that part|the 
 _FROM = re.compile(r"^(?:(?:everything|anything|all|the parts|the rest)\s+)?(after|before|from)\s+part\s+([\w-]+)(?:\s+on(?:wards?)?)?$", re.I)  # fmt: skip
 
 
-_TO_STAY = re.compile(r"\b(?:stays?|kept|untouched|(?:not|never) (?:be |get )?(?:go|cut|removed|dropped|left out|taken out))(?: in)?$", re.I)  # fmt: skip
+_TO_STAY = re.compile(  # said of something that no rule read: it may be just what a length takes out
+    r"\b(?:(?:stays?|staying)(?! (?:calm|short|under|below))|remains?|kept|keep|untouched|touched|included?|neither|no circumstances|"
+    r"(?:anything|everything|all) (?:but|except)|(?:be|left|want .+) in\b|(?:not|never) (?:be |get )?(?:go|cut|removed|dropped|left out|taken out))\b|"
+    r"^(?:but )?not the\b| in (?:it|there|the (?:video|film))$",
+    re.I,
+)
 _FORBIDS = "I am not sure what {} forbids, and a new length could do just that. Name the parts that have to stay"
 _NO_LENGTH = re.compile(r"\b(?:title|name|order|music|sound|camera|zoom|captions?|subtitles?)\b", re.I)  # no length changes these
 BRIEFLY = {"leave_out": "leave out", "bring_back": "keep", "keep": "keep", "open": "open with", "end": "end on"}
@@ -105,6 +110,16 @@ _DENIES |= {
 def denies(tokens: list[str]) -> bool:
     """Whether these words say that something is not so."""
     return bool(_DENIES & set(tokens))
+
+
+def replaced(want: list[str], some: list[str]) -> bool:
+    """Whether a word that matters stands for another one: "coldest" where "warmest" was said, but not "satelites"."""
+    for op, a, b, c, d in difflib.SequenceMatcher(None, want, some, autojunk=False).get_opcodes():
+        mine, said = ([x for x in part if stems(x)] for part in (want[a:b], some[c:d]))
+        if op == "replace" and max(b - a, d - c) <= 3 and mine and said:
+            if not any(difflib.SequenceMatcher(None, x, y).ratio() > 0.7 for x in mine for y in said):
+                return True
+    return False
 
 
 def is_request(row: dict) -> bool:
@@ -217,7 +232,7 @@ class Finder:
                     if len(bag & set(some)) < 0.6 * len(bag) or some[0] not in bag or some[-1] not in bag:
                         continue
                     ratio = difflib.SequenceMatcher(None, want, some, autojunk=False).ratio()
-                    if ratio > best:
+                    if ratio > best and not replaced(want, some):
                         best, found = ratio, {"file": file, "t0": rows[k][1], "t1": rows[k + n - 1][2]}
         return found
 
@@ -234,7 +249,8 @@ class Finder:
                     continue
                 said = stems(" ".join(x[4] for x in rows[start : k + 1]))
                 share = len(carry & said) / len(carry)
-                if share > best and denies([x[0] for x in rows[start : k + 1]]) == denies(phrase_tokens(text)):
+                told, want = [x[0] for x in rows[start : k + 1]], phrase_tokens(text)
+                if share > best and denies(told) == denies(want) and not replaced(want, told):
                     best, found = share, {"file": file, "t0": rows[start][1], "t1": r[2]}
                 start = k + 1
         return found
@@ -510,6 +526,7 @@ class Carrier:
         self.fresh = fresh  # what the person changed while the request was being read: that wins
         self.done: list[tuple[dict, dict | None, Any]] = []  # wish, its edit (None: it was so already), what it claims
         self.again = False  # carried out once more on another version
+        self.spare = False  # there are parts to bring back, and each is too long
         self.known = 0.0  # and how long the version before was then
         self.fixed: dict[str, set[str]] = {"order": set(), "camera": set()}  # parts set by hand after a wish for all of them
         self.edits: list[dict] = []
@@ -977,7 +994,8 @@ class Carrier:
         if not keys or short or not right(got, max(far, near)):
             mine = any(_decisions(sheet, k, asked=True) for k in self.kept)
             why = (
-                "there is nothing more in the recordings that is worth bringing back and fits" if total < want
+                "I bring back whole parts, and each of them adds more than that" if total < want and self.spare
+                else "there is nothing more in the recordings that is worth bringing back" if total < want
                 else "the parts that are left are the ones you set or asked for, or need each other" if mine or self.held
                 else "I leave out whole parts, and each of them takes more away than that" if change is not None and not keys
                 else "the parts that are left need each other"
@@ -1064,6 +1082,7 @@ class Carrier:
             if (most < float("inf") or self.seconds() < want) and self.seconds() + r["s"] <= most:
                 back.append(r["id"])
                 self._in([r["id"]])
+        self.spare = len(back) < len(free)
         return back
 
 
@@ -1322,20 +1341,6 @@ def _wishes(f: Finder, text: str) -> list[dict] | None:
             out += [{"text": f"{verb} {x['what']}", "do": w["do"], **x, **more} for x in w["each"]]
         else:
             out.append({k: v for k, v in w.items() if k != "each"})
-    if (
-        lost := next(
-            (
-                w["text"]
-                for w in out
-                if w["do"] is None
-                and (wish_words.LIMITS.search(w["text"]) or _TO_STAY.search(w["text"]))
-                and not _NO_LENGTH.search(w["text"])
-            ),
-            "",
-        )
-    ) and any(w["do"] == "length" for w in out):
-        why = _FORBIDS.format(quote(lost))
-        out = [{"text": w["text"], "do": None, "why": why} if w["do"] == "length" or w["text"] == lost else w for w in out]
     return out
 
 
@@ -1448,11 +1453,18 @@ def _open_wishes(t: steer.Table, f: Finder, text: str, wishes: list[dict], left:
                 ready[n] = [guess[n]]
                 simple |= wishes[n]["do"] is None and not wishes[n].get("why")
             told = f"{reader.why}. I did what I can read without it." if reader.why else SIMPLE if simple else ""
-    # what should stay and was not found could be just what a length takes out; what is not in the recordings at all cannot
-    unclear = [n for n, w in enumerate(wishes) if (w["do"] == "keep" or w.get("but")) and all("why" in x and x["why"] != NOWHERE for x in ready.get(n, []))]  # fmt: skip
+    # what should stay and was not found could be just what a length takes out; what nobody spoke of cannot
     for n, w in enumerate(wishes):
-        if unclear and w["do"] == "length":
-            ready[n] = [{"why": _FORBIDS.format(quote(wishes[unclear[0]]["text"]))}]
+        said = w["text"]
+        limit = w["do"] is None and (wish_words.LIMITS.search(said) or _TO_STAY.search(said)) and not _NO_LENGTH.search(said)
+        if (
+            any(x["do"] == "length" for x in wishes)
+            and (limit or w["do"] == "keep" or w.get("but"))
+            and all("why" in x and x["why"] != NOWHERE for x in ready.get(n, []))
+        ):
+            why = {"why": _FORBIDS.format(quote(said))}
+            ready |= {k: [why] for k, x in enumerate(wishes) if x["do"] == "length" or (k == n and limit)}
+            break
     out = []
     for n in sorted(ready):
         for w in ready[n]:
@@ -1816,7 +1828,7 @@ def _by_hand(row: dict) -> dict:
 
 
 _ELSE = re.compile(
-    r"\b(?:ends?|ending|last|finally|finish|clos(?:e|es|ing) (?:with|on|it)|instead|rather|except|skip|cut|remove|drop|delete|omit|exclude|"
+    r"\b(?:avoid|forget|hate|dislike|ignore|stop|ends?|ending|last|finally|finish|clos(?:e|es|ing) (?:with|on|it)|instead|rather|except|skip|cut|remove|drop|delete|omit|exclude|"
     r"later|(?:leave|take|keep) (?:\w+ ){0,3}?(?:out|away)|get rid of)\b"
 )
 
@@ -1836,6 +1848,11 @@ def _asks_else(f: Finder, words: str, line: dict) -> bool:
     beside = [x for n, x in enumerate(told) if not any(m.a <= n < m.a + m.size for m in long)]
     unsaid = [x for n, x in enumerate(said) if not any(m.b <= n < m.b + m.size for m in long)]
     before = told[: long[0].a] if long else told
+    # "... is boring", "... should be next": what the same sentence goes on to say of the line
+    until = long[-1].a + long[-1].size if long else 0
+    raw = [x for x in words.split() if phrase_tokens(x)]
+    if len(told) - until > 1 and not re.search(r"[.!?;:]\W*$", raw[until - 1]):
+        return True
     return denies(beside) or denies(unsaid) or "but" in before or bool(_ELSE.search(" ".join(beside)))
 
 
@@ -1866,7 +1883,7 @@ def own_words(boards: Any, take: Path, run: Path, prof: str, row: dict) -> dict:
         None,
     )
     if line is None:
-        return row | {"say": f"{say}. The opening stays as it is: this is not a line that is said in the recordings"}
+        return row | {"say": f"{say}. The opening stays as it is: I am not sure that your answer is a line from the recordings"}
     if _asks_else(f, words, f.whole(line, "start")):
         return row | {"say": f"{say}. The opening stays as it is: I am not sure whether you want to open with this line"}
     c = Carrier(t, origin.PERSON, uuid4().hex)

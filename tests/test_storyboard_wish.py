@@ -1308,3 +1308,91 @@ def test_an_undo_in_the_chat_says_what_is_so(it):
 def test_a_broken_letter_is_no_error(it):
     got = conversation.turn(it.ctx, "change", "leave out part 5 \ud83d", None, "board:", None)["reply"]
     assert "Thousands of stations" not in it.titles() or "could not" in got["text"]
+
+
+@pytest.mark.parametrize(
+    "stay",
+    [
+        "The city should stay in the video.",
+        "The city should stay as it is.",
+        "The city stays, of course.",
+        "The city has to be in it.",
+        "I want the city in it.",
+        "The city should remain.",
+        "The city should not be touched.",
+        "But not the city!",
+        "You can cut anything but the city.",
+        "Cut anything except the city.",
+        "Neither the city nor my father should go.",
+        "Under no circumstances cut the city.",
+    ],
+)
+def test_a_length_never_takes_out_what_was_said_to_stay(it, stay):
+    it.ask(f"Make it 1 minute. {stay}")
+    assert "The city" in it.titles()
+
+
+@pytest.mark.parametrize("joint", [" and", ", and", " but", ","])
+def test_a_length_before_two_that_stay_is_carried_out(it, joint):
+    got = it.ask(f"Make it 2 minutes{joint} the city and my father should stay")
+    assert {"The city", "My father"} <= set(it.titles()) and it.view()["seconds"] < 135 and not got["left"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Avoid: my father kept a diary of the first frost",
+        "Forget my father kept a diary of the first frost",
+        "I hate “My father kept a diary of the first frost”",
+        "“My father kept a diary of the first frost” is boring",
+        "My father kept a diary of the first frost is too personal",
+        "Last summer was the coldest one we have ever measured",
+        "Water warms faster than land",
+        "even when it is warmer than normal, we do not go back to what it was",
+    ],
+)
+def test_own_words_against_a_line_leave_the_opening(it, words):
+    answer(it, words)
+    assert it.titles()[0] == "The institute" and "stays as it is" in it.ops()[-1]["say"]
+
+
+@pytest.mark.parametrize(
+    "text", ["start with last summer was the coldest one we have ever measured", "start with water warms faster than land"]
+)
+def test_another_word_that_matters_is_another_line(it, text):
+    before = it.titles()
+    it.ask(text)
+    assert it.titles() == before
+
+
+def test_a_misspelled_line_is_still_found(it):
+    it.ask("start with “the first satelites drifted a litle every year”")
+    assert it.titles()[0] == "Old satellites"
+
+
+@pytest.mark.parametrize(
+    "text, check",
+    [
+        ("Leave out the part “The city”", lambda t: "The city" not in t and len(t) == 16),
+        ("Leave out the parts “The city” and “My father”", lambda t: len(t) == 15 and "The city" not in t),
+        ("Start with the part “The city”", lambda t: t[0] == "The city"),
+        ("End with the part “My father”", lambda t: t[-1] == "My father"),
+        ("Move the part “The city” after “My father”", lambda t: t.index("The city") == t.index("My father") + 1),
+        ("Bring back the part “The way home”", lambda t: "The way home" in t),
+        ("Leave out the line “How would anyone know that a year is the hottest?”", lambda t: QUESTION not in t),
+    ],
+)
+def test_the_part_before_a_title_in_quotation_marks(it, text, check):
+    got = it.ask(text)
+    assert check(it.titles()) and not got["left"], got
+
+
+def test_why_a_bit_longer_is_not_possible_is_true(it):
+    it.ask("make it 1 minute")
+    got = it.ask("a bit longer")
+    assert "nothing more in the recordings" not in got["text"] and "whole parts" in got["text"]
+
+
+def test_the_numbers_of_a_list_are_no_wishes(it):
+    got = it.ask("1. Leave out the city\n2) End on my father")
+    assert "The city" not in it.titles() and it.titles()[-1] == "My father" and not got["left"]
