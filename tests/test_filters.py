@@ -4,6 +4,7 @@ import hashlib
 import http.server
 import io
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -296,6 +297,9 @@ def test_the_list_is_the_one_of_the_lock_file():
     pytest.importorskip("packaging")
     import graphics_filters
 
+    root = Path(__file__).resolve().parents[1]
+    if subprocess.run(["git", "diff", "--quiet", "--", "uv.lock"], cwd=root, capture_output=True, check=False).returncode == 1:
+        pytest.skip("uv.lock was resolved anew here (fresh-install.yml): the app is built from the committed one")
     doc = json.loads(graphics_filters.OUT.read_text(encoding="utf-8"))
     assert graphics_filters.problems(doc) == [], "run: uv run python scripts/graphics_filters.py"
     for wheels in doc["systems"].values():
