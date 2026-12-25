@@ -343,6 +343,7 @@ class Gate:
         self.run = run_folder(ctx)
         self.lock = threading.Lock()
         self.preflight: Any = None  # what has to be prepared for the heavy steps once they may start
+        self.left_out: list[dict] = []  # the style's pictures that are not on the storyboard this run follows
         self._answer: tuple[RushesError | None] | None = None
         self.closed = mode != "auto" and self._refusal(ctx) is not None  # known before anything ran
 
@@ -414,7 +415,23 @@ class Gate:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
         pins.write(ctx.work, bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx)))
+        self._name_left_out(ctx)
         return None
+
+    def _name_left_out(self, ctx: Ctx) -> None:
+        """The approval wins over a style that changed since, and the run says so."""
+        from . import offers  # noqa: PLC0415
+
+        got = current(Path(ctx.take), self.run, ctx.profile.name)
+        if got is None:
+            return
+        try:
+            self.left_out = offers.of_run(ctx, self.run, got)
+        except Exception as e:  # noqa: BLE001 - the video is worth more than this note
+            log(f"storyboard: the style's pictures could not be compared ({type(e).__name__}: {e})")
+        if self.left_out:
+            where = f"{ctx.take} --profile {ctx.profile.name}"
+            ctx.events.notice("notice", offers.say(self.left_out), fix=f"rushes storyboard view {where}")
 
     def _settle(self, ctx: Ctx) -> RushesError | None:
         try:
