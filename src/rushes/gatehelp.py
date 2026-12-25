@@ -74,8 +74,10 @@ GATE_HELP: dict[str, GateHelp] = {
     "word_endings": GateHelp(
         "A cut may have clipped the end of a word.",
         "cut.post_roll",
-        "A word loses more than 15 dB at a join.",
-        "Check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
+        "A word loses more than 15 dB at a join, or the recording cuts to another picture while the word still sounds and "
+        "the edit stops there.",
+        "Re-run from the cut stage, which lets such a word sound on under the next picture (qa.json words_cut_off). For the "
+        "others check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
     ),
     "accent_sync": GateHelp(
         "A sound effect is missing or out of time with the picture.",

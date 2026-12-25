@@ -106,7 +106,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, damage
+from .. import cold_open, cut_spans, damage, privacy, word_over_scene
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -131,7 +131,7 @@ from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
-from ..timeline import from_dicts, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
+from ..timeline import from_dicts, heard_pieces, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
 from ..util import fhash, log, out, run, stderr_of
 from ..voice_activity import voice_envelope
 
@@ -449,6 +449,27 @@ def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.nda
     return levels
 
 
+def words_cut_off(r: QARun) -> list[dict]:
+    """The words whose end the edit loses where the recording itself cuts to another picture (#995): the voice of the
+    recording still sounds where the edit leaves it. Found in the recording, so also when the next piece is loud."""
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    scenes = [float(x["t"]) for x in main.get("scenes") or []]
+    voice, words = r.ctx.w("voice.wav"), r.transcript
+    if r.edl.get("engine", "words") != "words" or not scenes or not words or not voice.exists():
+        return []
+    sents = r.art("work/sentences.json", "sentences", []) or []
+    of = {i: int(s["id"]) for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    kept, gone = set(r.edl.get("kept_sentences") or []), set(r.edl.get("trimmed_words") or [])
+    env, by_hand = voice_envelope(voice), r.art("work/trims.json", "trims", {}) or {}
+    taken = [(float(x["cut0"]), float(x["cut1"])) for x in by_hand.get("hand") or [] if "cut0" in x]
+    taken += cut_spans.seconds(r.ctx.edits(), "cut_spans")  # a person took that sound out
+    return word_over_scene.lost(
+        r.edl["pieces"], words, lambda w: of.get(int(w["i"])) in kept and int(w["i"]) not in gone, env,
+        edgelib.speech_relative_floor(env), scenes, float(r.edl.get("fps") or r.fps), float(r.edl.get("source_duration") or 1e9),
+        [*privacy.prohibited_spans(r.ctx), *taken], out_fps=r.fps,
+    )  # fmt: skip
+
+
 def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list) -> float | None:
     """Measure delivered voice gain, projecting onto the clean bus to reject uncorrelated music and natural inflection."""
     if not words:
@@ -502,11 +523,15 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     r.info["end_silence_s"] = silence
     words = r.speech_words
     end_card_music_gate(r, env, offset, words)
-    joins = [p["out1"] for p in r.edl["pieces"][:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
-    drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
+    pieces = heard_pieces(r.edl["pieces"])  # a word ends where the sound changes, which may not be where the picture does
+    joins = [p["out1"] for p in pieces[:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
+    drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, pieces))
     if drops:
         r.info["word_end_drops"] = drops
         r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)
+    if cut_off := words_cut_off(r):
+        r.info["words_cut_off"] = cut_off
+        r.gates["word_endings"] = False
     sr = sf.info(wav).samplerate
 
     # Read only the closing phrase and the event windows, even for a long master.

@@ -182,6 +182,26 @@ Pacing rules (findings 52 and 53): the video never starts the instant the speake
 
 Every number is a profile key; `short-vertical` keeps its tighter values.
 
+### A word that sounds on over a cut in the recording
+
+A recording that is itself edited can cut to another picture while the last word before it still sounds. A piece never shows
+that next shot, so its picture stops at the cut. The sound of the word goes on (`src/rushes/word_over_scene.py`): it is
+followed in the voice's level from the word's last letters until it is over, at most 0.6 s, and never into the next word, a
+sentence the privacy scan dropped, or a word you took out.
+
+- **Under the next picture**, where the quiet before the next word leaves room. No length changes. The piece after the
+  join carries `split` (`kind: "L"`, `cause: "word"`, how many frames, and why).
+- **Over a held picture**, where there is no room: after the last word of the video, before a sting, or when the next piece starts
+  right with its first word. The piece runs on until the word is over and the last picture of its shot is held.
+
+Each one is in the review warnings and in `work/decisions.json`. The captions show the word for as long as it sounds. QA's
+`word_endings` looks for such a word in the recording itself and fails an edit that still loses one.
+
+**Sound beside the picture.** `src0`/`src1`, `out0`/`out1` and `f0`/`f1` of a piece are its picture. `split.s` on a
+piece says how many seconds later than the picture the sound changes at the join before it (negative: earlier).
+`timeline.heard_pieces` gives the pieces as they are heard. The audio stage, the captions, the
+exported timelines and the last check go by it. An edit without `split` is heard exactly where it is seen.
+
 ### Loud moments without words
 
 An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. Of a stretch longer than `cut.loud_max_s` only that much is kept, from its start; when the sound rises once more (6 dB or more) in the second half of that, the kept part moves on until this is in its middle. It ends at the quietest instant of the last second before the limit, or before the picture goes black for 1 s or longer (a shorter fade in the footage stays), and its sound fades out over 0.4 s. When the video ends there while it is still loud, the picture does not fade.
