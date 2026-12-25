@@ -106,6 +106,26 @@ def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch, tmp_path):
     assert ClockWatch(tmp_path / "another").right()
 
 
+@pytest.mark.parametrize("days", [0.5, 3, 7, 40])
+def test_somebody_who_opens_the_studio_now_and_then_gets_the_space_back(tmp_path, monkeypatch, days):
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
+    from rushes.serve.app import ClockWatch
+
+    at = {"now": 1e9}
+    monkeypatch.setattr(copies, "wall", lambda: at["now"])
+    monkeypatch.setattr(copies, "steady", lambda: at["now"] - 5e8)
+    emptied = []
+    for _ in range(12):  # each time for three hours
+        watch, looks = ClockWatch(tmp_path), []
+        for _hour in range(4):
+            looks.append(watch.right())
+            at["now"] += 3600
+        emptied.append(any(looks))
+        at["now"] += days * DAY
+    assert all(a or b for a, b in zip(emptied, emptied[1:]))
+
+
 def test_a_studio_that_opens_with_a_wrong_clock_empties_no_trash(tmp_path, monkeypatch, clock):
     pytest.importorskip("starlette")
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))

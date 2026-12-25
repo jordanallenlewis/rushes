@@ -2836,7 +2836,8 @@ class ClockWatch:
     """Whether the computer's clock may be trusted to say that something is a week old. For ``HOLD_S`` after somebody or
     something set it by more than a minute, it may not: a clock that is wrong for an hour must not empty the trash. Nor
     when the studio starts at a time that is before its last look or more than ``GAP_S`` after it (a long holiday, or a
-    wrong clock: the trash waits one more day)."""
+    wrong clock: the trash waits one more day). The day also passes while the studio is closed, so somebody who opens it
+    for an hour a week gets the space back the next time."""
 
     HOLD_S = 86400.0
     GAP_S = 5 * 86400.0
@@ -2845,26 +2846,40 @@ class ClockWatch:
         from .. import copies  # noqa: PLC0415
 
         self._wall, self._steady, self._jump = lambda: copies.wall(), lambda: copies.steady(), copies.JUMP_S
-        self._ahead, self._hold = self._wall() - self._steady(), 0.0
+        now = self._wall()
+        self._ahead, self._hold = now - self._steady(), 0.0
+        self._since: float | None = None  # what the clock said when the trash began to wait
         name = hashlib.sha256(os.fsencode(os.path.realpath(root))).hexdigest()[:16]
         self._seen = copies.user_cache_dir() / "studio-clock" / f"{name}.json"
         try:
-            last = float(json.loads(self._seen.read_text(encoding="utf-8")))
+            last, since = json.loads(self._seen.read_text(encoding="utf-8"))
+            last, since = float(last), None if since is None else float(since)
         except (OSError, ValueError, TypeError):
-            last = self._wall()  # the first look at this folder: nothing to compare with
-        if not last - self._jump <= self._wall() <= last + self.GAP_S:
-            self._hold = self._steady() + self.HOLD_S
+            last, since = now, None  # the first look at this folder: nothing to compare with
+        if now < last - self._jump:
+            self._wait(self.HOLD_S)
+        elif since is not None and since <= now:
+            if (left := since + self.HOLD_S - now) > 0:
+                self._wait(left)
+                self._since = since
+        elif now > last + self.GAP_S:
+            self._wait(self.HOLD_S)
+
+    def _wait(self, seconds: float) -> None:
+        self._hold, self._since = self._steady() + seconds, self._wall()
 
     def right(self) -> bool:
         steady = self._steady()
         ahead = self._wall() - steady
         if abs(ahead - self._ahead) > self._jump:
-            self._hold = steady + self.HOLD_S
+            self._wait(self.HOLD_S)
         self._ahead = ahead
+        if ok := steady >= self._hold:
+            self._since = None
         with contextlib.suppress(OSError):
             self._seen.parent.mkdir(parents=True, exist_ok=True)
-            self._seen.write_text(json.dumps(round(self._wall())), encoding="utf-8")
-        return steady >= self._hold
+            self._seen.write_text(json.dumps([round(self._wall()), self._since]), encoding="utf-8")
+        return ok
 
 
 def empty_trash(root: Path) -> int:
