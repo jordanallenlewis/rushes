@@ -604,8 +604,11 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
-    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on."""
-    return ctx.p(f"{st.name}.enabled", True) is not False
+    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on. A scene
+    written by hand is drawn all the same, so the stage is on then."""
+    if ctx.p(f"{st.name}.enabled", True) is not False:
+        return True
+    return st.name == "scenes" and any("scene" in r for r in ctx.edits().get("scenes") or [])
 
 
 def engine_in_use(ctx: Ctx, st: Stage) -> bool:

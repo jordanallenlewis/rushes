@@ -70,7 +70,7 @@ picture somebody has to look at again.
 2. `doc`: the schema and what is wrong with a document, in words.
 3. `base`, `series`, `places`: the page (title, note, source) and the six kinds, as a score.
 4. `check`: the rules on every frame.
-5. `write`: a request in plain words to a document, by rule or with a model.
+5. `write`: a request in plain words to a document, by rule or with a model. A model never names a source, a value or a time.
 
 The score needs two things it did not have: a sign and steps for a running number, and one new node, `globe`: a ball
 with land, dots and reach that turns. Both are in `play.py`, `draw.py` and `scenePlayer.ts`, held together by the same

@@ -83,6 +83,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **Captions** | One clean line with the spoken word highlighted, plus caption files |
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
+| **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
 | **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
 | **Your editor** | Finish by hand in [Resolve, Premiere, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |

@@ -131,7 +131,7 @@ The envelope itself is unchanged.
 | **Storyboard** | |
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
-| `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, title and music. Answer its questions. |
+| `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, title and music. Draw a [chart or a map](../stages/data-pictures.md) from a table over a part. Answer its questions. |
 | `rushes_storyboard_approve` | Approve the version you read, or take that back. |
 | **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |

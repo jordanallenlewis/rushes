@@ -127,3 +127,19 @@ def test_numbers_are_drawn_from_their_table(ctx_factory, take, monkeypatch):
     assert [c["word"] for c in scene["changes"]] == ["Every", "2024,"]
     assert "other.mp4" in got["skipped"][0]["why"]
     assert count_frames(ctx.outdir / scene["clip"]) == scene["f1"] - scene["f0"] and overlays.live(ctx, "scenes")
+
+
+DATA = {"kind": "bars", "file": "a.csv", "title": "A", "source": "nobody"}
+
+
+def test_a_step_that_draws_by_hand_is_not_called_off(take):
+    """The plan of a run, its memory and what the studio says of the step ask `stage_enabled`."""
+    from rushes.pipeline import load_stages, placement, stage_enabled
+
+    ctx, step = take(**{"scenes.enabled": False}), load_stages()["scenes"]
+    assert not stage_enabled(ctx, step)
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": [{"t": 1.0, "hide": True}]}))
+    assert not stage_enabled(take(**{"scenes.enabled": False}), step)
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": [{"t": 1.0, "words": 3, "scene": {"data": DATA}}]}))
+    ctx = take(**{"scenes.enabled": False})
+    assert stage_enabled(ctx, step) and not placement(ctx, step).free

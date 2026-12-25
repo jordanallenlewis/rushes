@@ -119,7 +119,9 @@ def test_every_storyboard_edit_is_in_the_table():
     """What each asks of the steps is compared with the storyboard itself in test_undo_storyboard.py."""
     from rushes.storyboard.edits import SECTIONS
 
-    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "seen", "large", "approval"}
+    in_the_file = {"scenes"}  # numbers on a part are an entry of edits.json: they stand among its kinds, not here
+    assert in_the_file == {*SECTIONS} & {*fx.KINDS}
+    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "seen", "large", "approval"} - in_the_file
 
 
 def test_no_kind_of_edit_is_left_out(monkeypatch):
