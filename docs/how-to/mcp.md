@@ -31,7 +31,7 @@ Add these to `args` in the entries below. The agent cannot change them.
 | `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you. |
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
-| `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame and keeps back every frame with private text, or all of them if `rushes[ocr]` is not installed. Without this option the agent only learns where the pictures are. |
+| `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame. If one of them holds private text, it keeps back all frames of that answer, and it sends none without a transcript or without `rushes[ocr]`. Without this option the agent only learns where the pictures are. |
 
 What an agent approved or signed says so, in the project files and in the studio. Signing in to an AI service, pairing or sharing a
 device, publishing, installing somebody's style, emptying the trash and changing how Rushes runs stay with you: there is

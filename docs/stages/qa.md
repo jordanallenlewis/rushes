@@ -4,9 +4,9 @@
 
 ## What it does
 
-Runs deterministic checks on the finished master. If any gate fails, the stage fails and the run stops for the stages that wait for qa. The derived outputs (package, thumbnails, Shorts) are built from the layers, not from the master, so they run beside it and are not held back by its gates. The run exits 1 with `kind: gate_failed`; `out/master.mp4` stays on disk for inspection and `rushes publish` refuses it. When the master passes and `render.keep_mezzanine` is false, `work/render/` is deleted; `work/mezz/` goes at the end of the run once no reframed Short still needs it. It writes a JSON report and a contact sheet (a grid of frames) so a person or a model can glance at the whole video quickly.
+Runs deterministic checks on the finished master. If any gate fails, the stage fails and the run stops for the stages that wait for qa. The derived outputs (package, thumbnails, Shorts) are built from the layers, not from the master, so they run beside it and are not held back by its gates. The run exits 1 with `kind: gate_failed`; `out/master.mp4` stays on disk for inspection and `rushes publish` refuses it. When the master passes, `work/render/` is deleted; `work/mezz/` goes at the end of the run once no reframed Short still needs it, unless `render.keep_mezzanine` is true. It writes a JSON report and a contact sheet (a grid of frames) so a person or a model can glance at the whole video quickly.
 
-The gates come in families, one function each in `rushes/stages/qa.py`, run in order from `GATE_FAMILIES`: master (size, frames, A/V), sound, picture detectors (black, freeze), edit and text, picture layers, notices, overlays, VMAF. A picture stage with its own gate function (`matte_gates`, `skin_gates`, `bokeh_gates`) is listed in `PICTURE_LAYER_GATES` and qa calls it on the stage's artifact when the stage ran; qa never re-implements those measurements. A stage that reports notices is listed in `NOTICE_SOURCES` (camoverlay: the camera mostly lost; skin and bokeh: on but no piece processed, so the master lacks the effect asked for); its notices go to `qa.json` `notices` and never fail the run.
+The gates come in families, one function each in `rushes/stages/qa.py`, run in order from `GATE_FAMILIES`. The main ones: master (size, frames, A/V), storyboard, sound, picture detectors (black, freeze), edit and text, picture layers, notices, overlays, VMAF. A picture stage with its own gate function (`matte_gates`, `skin_gates`, `bokeh_gates`) is listed in `PICTURE_LAYER_GATES` and qa calls it on the stage's artifact when the stage ran; qa never re-implements those measurements. A stage that reports notices is listed in `NOTICE_SOURCES` (camoverlay: the camera mostly lost; skin and bokeh: on but no piece processed, so the master lacks the effect asked for; moves; layout); its notices go to `qa.json` `notices` and never fail the run.
 
 **Opening room.** At the start of a recording with a complete first word, cut rounds the missing part of the
 150 ms quiet head up to whole frames and holds the first picture. The hold precedes the finished mix. The timed
@@ -18,7 +18,7 @@ with a hold. Sound inside the quiet window alone does not prove a clipped word.
 **Skin smoothing.** The skin stage [checks and reduces the blend per piece](skin.md#automatic-repairs) before
 the master is made. QA checks the measurements at each delivered strength and lists adjustments in `notices`.
 
-**Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
+**Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate; a hands-off run may ask for one repair of the voice's lead-in or tail, or of an empty card (below). A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
 **First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
 
@@ -157,8 +157,8 @@ Every gate is a measurement against a number, so the same master always gets the
 | `overlay_captions` | Only when overlays are registered and captions are burned: no caption cue box (`captions.json` placement) overlaps an overlay while both are on screen. Camera cut-outs use their visible `content` crop rather than transparent shadow room. |
 | `overlay_overlap` | Only with overlays: no two overlay boxes (camera picture-in-picture, graphics) overlap while both are on screen. A full-frame overlay is exempt from the overlay gates. |
 | `overlay_text_size` | Only with text overlays (graphics cards, the chapter strip): each one's smallest text (`text_px`, font size in output pixels; a card without the record is measured from its template) is at least `qa.min_text_px` (30, the lower third's second line) x height / 1080. A text overlay whose size cannot be measured fails. `info.overlay_text` lists the floor, the small and the unmeasured overlays. |
-| `broll_overlays_fade` | Only when an overlay is tied to a fading B-roll shot (it names it in `broll`, or shows for exactly its span, as the camera card over a `screen+cam` span): on every output frame of the shot's fade in or out the overlay is either not shown or at the shot's own opacity (within 0.02), from the plan (alpha fades and the clip's own `pop`). `info.broll_overlay_fades` names the overlay, the shot, the worst difference and when. |
-| `card_reading_time` | Only with graphics cards: each card in `work/graphics.json` stays up for its characters (title, subtitle, label, address) at `captions.max_cps` plus `qa.card_reading_margin_s` (0.3 s). A warning; with `qa.end_card_must_read = true` an end card that is too short fails. `info.card_reading_time` lists the short cards with their seconds and the seconds they need. |
+| `broll_overlays_fade` | Only when an overlay is tied to a fading B-roll shot (it names it in `broll`, or shows for exactly its span, as the camera card over a `screen+cam` span): on every output frame of the shot's fade in or out the overlay is either not shown or at the shot's own opacity (within 0.02; a camera card must not show at all), from the plan (alpha fades and the clip's own `pop`). `info.broll_overlay_fades` names the overlay, the shot, the worst difference and when. |
+| `card_reading_time` | Only with graphics cards: each card in `work/graphics.json` stays up for its characters (title, subtitle, label, address) at 17 a second (`captions.max_cps` when that is lower) plus `qa.card_reading_margin_s` (0.3 s). A warning; with `qa.end_card_must_read = true` an end card that is too short fails. `info.card_reading_time` lists the short cards with their seconds and the seconds they need. |
 | `end_card_clear_of_speech` | Only with an end card: it starts at least 120 ms after the last word and no word plays under it. A warning only with `qa.end_card_over_speech = true`. `info.end_card_clear_of_speech` lists the words under it. |
 | `end_card_music` | Only with an end card and a music bed playing at the end of the edit (`work/audio.json`): the card's first half sits within 30 dB of the speech's median level (the bed carries under it, not room air) and its last 50 ms sit at least 15 dB under that (the bed faded out, it did not stop). `info.end_card_music` has the levels. |
 | `broll_seams_clear_of_words` | No matched B-roll seam (`transitions.style = "material"`) starts its way in or finishes its way out inside a spoken word (edit time); the seam is picture only and the audio cut is never moved. |
@@ -177,6 +177,41 @@ Every gate is a measurement against a number, so the same master always gets the
 | `bokeh_subject` | Only when bokeh ran: no stored sample of an alpha-1 pixel differs from the base in the delivered piece (outside the face-sharpen ellipse when that is on); skipped for a ProRes mezzanine. |
 | `subject_step` | Checks cuts within one known camera setup after correction. The limit is `qa.max_subject_step` (18 luma levels by default). With exposure off, violations warn. Under `auto`, a residual step at the correction cap also warns. An uncapped violation can still fail. `info.subject_step` gives the worst failing cut or, if none fails, the largest measured step. |
 | `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
+| `audio_offset` | The delivered sound runs in step with the picture: at most half a frame off the spliced source voice. |
+| `crest` | With the voice chain: the voice keeps at least `qa.min_crest` between its peaks and its average. |
+| `limiter` | With the voice chain: the master limiter takes more than 0.5 dB off for less than `qa.max_limiter_share` of the time. |
+| `pause_floor` | With the voice chain: the room tone between the words is at or under `qa.max_pause_floor`. A warning by default. |
+| `harshness` | The finished voice is at most `qa.max_harshness` brighter than its source ([audio](audio.md#gates)). |
+| `lowmid` | The finished voice's 150-400 Hz share is within `qa.max_lowmid` of its source's. |
+| `boom` | The finished voice's share under 150 Hz is at most `qa.max_boom`, or at most 1 dB over its source's. |
+| `sound_licence` | Only with music, ambience or effects: every one has a licence that allows publishing ([soundscape](soundscape.md#assets-and-licences-content-id-safety)). `info.sound_licence` names the refused ones. |
+| `sfx_speech_band` | Only when the sfx stage recorded peak frames (moments, laughter, or a denser `sound.sfx_density`): during a word near a sound, the change between 300 and 3400 Hz stays at least 12 dB under the mix without effects. |
+| `sting_clear_of_speech` | Only with an intro inside the edit: it starts more than 120 ms after the last word, or the sound before it is already quiet. |
+| `insert_start_jump` | A warning, only with an intro inside the edit: its first frame changes more than twice as much as the frames around it. |
+| `frozen_under_speech` | No camera picture repeats one frame for longer than `qa.max_freeze_speech_s` (0.5 s) under spoken words. B-roll and the end card do not count. |
+| `tail_continuity` | The last second keeps one look (above). |
+| `shot_rhythm` | A warning: four pieces in a row of nearly one length, little variation in length over four or more pieces, or a last shot under 3 s. |
+| `screen_readable` | Only with a screen recording: the median text height in up to 7 sampled frames is at least 1.2 % of the frame height. A warning by default. |
+| `no_os_chrome` | Only with a screen recording: no browser bar, window title bar or taskbar shows in those frames, unless the crop kept it on purpose. |
+| `broll_no_bars` | Only with B-roll: no shot shows black bars, unless `broll.fit = "contain"`. |
+| `broll_not_static` | Only with B-roll: no still picture without a push-in stays longer than `broll.max_static_s`. |
+| `broll_no_flash` | Only with B-roll: no single odd frame inside a shot, and no return to the speaker under 1 s between two shots. |
+| `broll_min_on_screen` | Only with B-roll: every insert stays for at least `broll.min_on_screen_s`, or its own longer minimum. |
+| `broll_readable` | Only with a chart, map or other data visual: it is fully visible for its reading time. |
+| `broll_focus_legible` | Only with a focus box on a screen insert: the box is at least `broll.focus_min_phone_px` wide on a 390 px phone. |
+| `broll_seams` | Only with matched seams: each lasts 6 to 30 frames and leaves its shot a fully visible middle. |
+| `card_broll_text` | Only when text was read in a B-roll clip: no floating card covers it. |
+| `credit_shown` | Only with credited footage: the credit line shows whenever that footage does. |
+| `phrase_cards` | Only with `graphics.phrase_cards`: at most five words and one accent word, inside the title-safe area, clear of the face and the caption band. |
+| `end_screen_clear` | Only with `graphics.end_screen`: 5 to 20 s long, with the areas for the YouTube elements free of text and of the speaker's face. |
+| `final_picture_settled` | Only when a graphic reaches the end: the video does not end in the middle of its animation. |
+| `overlays_not_blank` | Only with graphics: no card is an empty box at its start, middle or end. |
+| `overlay_geometry_stable` | Only with a camera card and `camoverlay.consistent`: one size, and every change of place is an eased move. |
+| `overlay_alpha_stable` | Only with cut-out camera cards: the outline does not flicker and no part of the person drops out. |
+| `camoverlay_fragments` | Only with cut-out camera cards: stray pieces of the background are at most 0.5 % of the picture. |
+| `moves_region_resolution` | Only with region punch-ins: at least 720 lines of the source stay in the crop. |
+| `first_choice` | A tool that could run did its job, and the language model's jobs had their editing skills (above). |
+| `expect_features` | A warning: a name in `qa.expect_features` was not used (below). |
 
 How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
 fail a run (they never do today):
@@ -201,12 +236,14 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`, `cut.fillers`, `cut.repeats`, `cut.false_starts`, `cut.filler_words`, `cut.max_false_start_words`, `cut.max_restart_words`, `transcribe.language`.
+`[qa]`, `[captions]`, `[graphics]`, `[scan]` and, among others, `audio.target_lufs`, `audio.chain`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`, `cut.fillers`, `cut.repeats`, `cut.false_starts`, `cut.filler_words`, `cut.max_false_start_words`, `cut.max_restart_words`, `transcribe.language`.
+
+The main ones; every key is in the [profile reference](../profile-reference.md).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `qa.loudness_tolerance` | `1.0` | Allowed distance from the target, in LU. |
-| `qa.max_true_peak` | `-1.0` | True-peak limit in dBTP. |
+| `qa.max_true_peak` | `"platform"` | True-peak limit in dBTP; `platform` = the first platform's (youtube: -1.0). |
 | `qa.max_black` | `0.5` | Longest allowed black run, seconds. |
 | `qa.max_freeze` | `0.0` | Longest allowed frozen run, seconds; 0 does not check. |
 | `qa.av_sync_ms` | `100.0` | Maximum audio and video duration difference. |
@@ -216,7 +253,7 @@ Alternatives:
 | `qa.caption_min_contrast` | `4.5` | Minimum measured emphasis-card text/plate contrast. |
 | `qa.caption_legible_contrast` | `3.0` | `caption_legibility`: minimum text contrast against the brightest detail under a busy cue, after its scrim. |
 | `qa.contact_sheet` | `true` | Write `out/contact.jpg`. |
-| `qa.warn_only` | `["pause_floor"]` | Gate names that warn instead of failing. |
+| `qa.warn_only` | `["pause_floor", "screen_readable"]` | Gate names that warn instead of failing. A list you set replaces this one. |
 | `qa.expect_features` | `[]` | Features this video type should use (see "Features used" below); a missing one is a warning, never a failure. |
 | `qa.matte_stability` | `0.010` | matte_stability limit. |
 | `qa.matte_min_area` | `0.02` | matte_empty limit. |
@@ -281,11 +318,11 @@ CPU only. The checks use ffmpeg analysis filters and NumPy.
 ```
 rushes run <take> --profile talking-head --only qa
 rushes run <take> --profile talking-head --set qa.max_freeze=2 --only qa
-rushes run <take> --profile talking-head --set 'qa.warn_only=["crest"]' --only qa
+rushes run <take> --profile talking-head --set 'qa.warn_only=["pause_floor", "screen_readable", "crest"]' --only qa
 rushes run <take> --profile talking-head --set 'lint.banned=["\\bsecret project\\b"]' --only qa
 ```
 
-Use `warn_only` sparingly, and only for gates you have looked at and accepted.
+A list for `warn_only` replaces the default one, so repeat the default names. Use it sparingly, and only for gates you have looked at and accepted.
 
 ## How to update the tool
 

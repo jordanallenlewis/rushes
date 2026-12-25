@@ -1,6 +1,6 @@
 # matte
 
-**Layer:** picture (after audio). Off in `base`; on in `talking-head` and `screen-tutorial`.
+**Layer:** picture (after moves, before skin). Off in every built-in profile: turn it on together with what uses it.
 
 ## What it does
 

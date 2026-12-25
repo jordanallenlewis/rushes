@@ -145,12 +145,11 @@ without a corrected copy of the take on disk.
 - A new derived output should read the layers. If it seems to need the composite, it needs a new layer or a new field
   in an overlay manifest instead.
 
-## Open work
+## What the audit changed
 
-The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/issues/383)) found these gaps:
+The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/issues/383)) found two gaps, both closed:
 
-- Overlays are chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
-  (The extra ProRes passes on graphics and card clips are gone: the pad, backdrop and trim are lossless.)
-- `moves` and `scan` can OCR the same screen frames twice
-  ([#387](https://github.com/jordanallenlewis/rushes/issues/387)). (Both now decode their sampled frames in one
-  ffmpeg pass per rush instead of one per frame.)
+- Overlays are blended in 4:4:4, before the chroma is subsampled for delivery
+  ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
+- `moves` and `scan` decode their sampled frames in one ffmpeg pass per rush, and `moves` reuses the text `scan` read in
+  a frame ([#387](https://github.com/jordanallenlewis/rushes/issues/387)).

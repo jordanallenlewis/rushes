@@ -45,10 +45,10 @@ Every `--json` output is one object on stdout (logs go to stderr; nothing ever p
  "warnings": []}
 ```
 
-`error.kind` is one of `usage`, `profile_invalid`, `missing_tool`, `stage_failed`, `gate_failed`, `engine_unavailable`,
+`error.kind` is one of `usage`, `bad_input`, `profile_invalid`, `missing_tool`, `stage_failed`, `gate_failed`, `engine_unavailable`,
 `licence_blocked`, `publish_refused`, `locked`, `internal`, `interrupted` (Ctrl-C). Exit codes, the same with and without
-`--json`: 0 ok, 1 a stage or gate failed, 2 usage or
-profile error, 3 outdated components (`deps check --fail-outdated`: `ok` stays true, the outdated ids are in `warnings`), 4 publish refused, 5 locked, 127 missing external
+`--json`: 0 ok, 1 a stage or gate failed, 2 usage,
+profile or input file error, 3 outdated components (`deps check --fail-outdated`: `ok` stays true, the outdated ids are in `warnings`), 4 publish refused, 5 locked, 127 missing external
 tool, 130 interrupted. `rushes run` reports only the stage that failed in that run (`error.stage`), never an
 older failure still in `state.json`. `rushes contract --json` prints the commands, flags, error kinds and exit codes, generated from
 the code.
@@ -58,7 +58,7 @@ the code.
 | File | Purpose |
 |---|---|
 | `profiles/<name>.toml` | the format: pacing, captions, sound, look, outputs |
-| `<take>/edits.json` | one-video overrides (`rushes.edits/2`; every field optional, v1 files still load): `{"cut": [ids], "keep": [ids], "chapters": [{"id": n, "title": "..."}], "redact": [{"rush": "a.mp4", "t0": 1.0, "t1": 2.5, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}], "overlays": [{"sid": 4, "kind": "lower-third"}], "thumbnail": {"text": "...", "frame": 12.5}, "shorts": [{"from": 2, "to": 6}]}`. `redact` boxes are normalised blur boxes in source seconds, `overlays` are graphic cues by sentence id, `shorts` are sentence-id ranges. In a v2 file (with `"schema": "rushes.edits/2"`) an unknown field is a usage error with a "did you mean" fix; in a v1 file (no `schema`) it is ignored with a warning. |
+| `<take>/edits.json` | one-video overrides (`rushes.edits/2`; every field optional, v1 files still load): `{"cut": [ids], "keep": [ids], "chapters": [{"id": n, "title": "..."}], "redact": [{"rush": "a.mp4", "t0": 1.0, "t1": 2.5, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}], "overlays": [{"sid": 4, "kind": "lower-third"}], "thumbnail": {"text": "...", "frame": 12.5}, "shorts": [{"from": 2, "to": 6}]}`. `redact` boxes are normalised blur boxes in source seconds, `overlays` are graphic cues by sentence id, `shorts` are sentence-id ranges. The other fields (`keep_trims`, `cut_words`, `captions`, `moves`, `graphics`, `broll`, `profile` and more) are in [reference/edits.md](reference/edits.md). In a v2 file (with `"schema": "rushes.edits/2"`) an unknown field is a usage error with a "did you mean" fix; in a v1 file (no `schema`) it is ignored with a warning. |
 | `<take>/transcript.json` | a corrected transcript (`{"words": [{"w", "t0", "t1"}]}`), used instead of ASR |
 
 ## Using a model inside the pipeline
@@ -70,7 +70,7 @@ reply is validated by code; on a bad reply the stage asks once with the reasons,
 ### Using a signed-in program for text
 
 Sign in with Claude Code or Codex itself. In **Settings → AI services**, expand **Use it** on the signed-in
-program and choose **Use for text steps**. That choice applies to profiles that leave the provider to this
+program and press **Use claude-code for text steps** (or codex). That choice applies to profiles that leave the provider to this
 computer. For one profile, set `provider = "cli:claude-code"` or `provider = "cli:codex"` under `[llm]`.
 Profile imports cannot enable a program. Claude Code versions before 2.1.41 only show as installed.
 
@@ -91,4 +91,4 @@ and keeps the rules result.
 ## Skills
 
 `skills/rushes/SKILL.md` is the procedure. The vendored skills (auto-editor, HyperFrames, video-use rules, packaging
-doctrine) carry their own licences and upstream pins in each folder's `UPSTREAM.md`.
+doctrine, agent-video-editor recipes) carry their own licences and upstream pins in each folder's `UPSTREAM.md`.

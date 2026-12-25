@@ -24,15 +24,18 @@ pip install "rushes[face]" && rushes models fetch yunet     # face track for the
 rushes run ./my-tutorial --profile screen-tutorial
 ```
 
-`screen-tutorial` has `camoverlay.enabled = true`. With the default `camoverlay.corner = "auto"`, each sentence
-group's head yaw picks its side so you face into the frame. A deadband keeps small pose changes from making the card
-jitter, and a group with no pose keeps the previous side. Screen edges and motion break a frontal gaze tie. Gaze- and
-busyness-driven moves happen only between sentences and not more often than every `camoverlay.min_dwell` seconds.
-When both bottom corners are busy the automatic overlay ducks out for that group.
+`screen-tutorial` has `camoverlay.enabled = true`. With the default `camoverlay.corner = "auto"`, Rushes compares the two
+bottom corners over the whole take and puts the camera in the calmer one, with one size and one crop. Short changes on the
+screen do not move or hide it. The camera moves only when the screen under it stays busy for at least 20 seconds, and then
+between two sentences.
+
+With `camoverlay.consistent = false` each group of sentences is decided on its own: the direction you look in picks the
+side, a busy screen breaks a tie, a move waits at least `camoverlay.min_dwell` seconds, and the camera leaves the picture
+while both bottom corners are busy.
 
 To pin it, set `camoverlay.corner` to `bottom-left`, `bottom-right`, `top-left` or `top-right`; screen busyness then
-never moves or hides it. `left` and `right` are shorter aliases for the bottom corners. In a coming release, the web
-UI's drag-to-place control will write `camoverlay.corner`; for now, set the key directly.
+never moves or hides it. `left` and `right` are shorter aliases for the bottom corners. In the studio's Review, choose
+**Arrange** and drag the camera to a corner: that sets the corner for this take ([the studio](gui.md)).
 
 ## 3. Choose a look
 
@@ -71,8 +74,8 @@ The camera is skipped, with the reason recorded in `work/camoverlay.json`, for p
 and pieces where no face is found (you looked away, stepped out). A take without a camera file skips the stage: the
 screen is never drawn over itself. When fewer than half the pieces show the camera, qa lists a notice.
 
-The camera picture is only cropped and scaled, never retouched or blurred: skin and bokeh work on the main rush, which
-here is the screen.
+The camera picture is cropped and scaled. In `screen-tutorial` it also has the faint skin evening (`skin.enabled = false`
+turns it off). Background blur never reaches the small picture, only the moments when the camera fills the frame.
 
 Reference: [stages/camoverlay.md](../stages/camoverlay.md), [stages/captions.md](../stages/captions.md),
 [stages/qa.md](../stages/qa.md).

@@ -59,9 +59,9 @@ can be used by name:
 rushes run ~/Videos/takes/my-take --profile my-channel
 ```
 
-The camera corner can be `auto`, `left`, or `right`. `auto` is normally best for a screen tutorial: Rushes scores both
-bottom corners between sentences and moves the camera only when the other corner is clearly calmer. A fixed side keeps
-the chosen corner, while still hiding the camera when both corners are too busy.
+The camera corner can be `auto`, `left`, or `right`. `auto` is normally best for a screen tutorial: Rushes puts the
+camera in the calmer bottom corner of the whole take, and moves it only when that corner stays busy for 20 seconds or
+more. A fixed side always keeps the chosen corner.
 
 For a repeatable or non-interactive setup, put the answers in a JSON object:
 

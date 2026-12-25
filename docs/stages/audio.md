@@ -4,7 +4,7 @@
 
 ## What it does
 
-Cuts the master audio to the edit list, finishes the voice, optionally mixes a ducked music bed and placed sound effects, and brings the result to a loudness target under a true-peak ceiling. It then measures the output and applies the gates. The result is `work/mix.wav`, which `render` muxes into the master with the one AAC encode.
+Cuts the master audio to the edit list, finishes the voice, optionally mixes a ducked music bed and room ambience, and brings the result to a loudness target under a true-peak ceiling. It then measures the output and applies the gates. The result is `work/mix.wav`, which `render` muxes into the master with the one AAC encode.
 
 **Joins** (`audio.joins`, both chains). `crossfade` (default): at every join between pieces that do not touch in the source, the outgoing piece runs on into its handle and the incoming one starts early in its own. They overlap for `audio.crossfade_ms` (10 ms) around the cut with equal-power (quarter-sine) gains. The room tone on the two sides is uncorrelated, so its power stays constant: a cut never drops to digital silence. Every piece keeps exactly its own sample count, so picture timing and the frame-count and A/V gates do not move. Handles clamp to a third of each piece, and pieces that touch in the source pass through untouched. Where no handle fits (a piece at the very start or end of the source), that join gets short in-piece fades instead of a butt splice. The same in-piece fades replace the crossfade where a handle would read a prohibited source interval (a sentence the scan dropped, or a redaction span; `prohibited` in `work/scan.json`), so nothing from it reaches the mix; `roomtone` joins never take a room-tone grain from one either. Ordinary cut gaps keep the crossfade. `roomtone`: the `cut.fade_ms` fades, with the take's own room tone laid under each fade at the complementary power. The room tone is the quietest pause frames, at least 120 ms from any word, joined by sine-window overlap-add (`rushes.audio.chain.room_tone`). `fade`: short fades to and from silence. The head and tail of the edit fade from and to silence in every mode.
 
@@ -16,16 +16,16 @@ the loudness target and true-peak limiting. It skips voice cleanup, shaping and 
 With music, the music carries the film: it is placed against the loudness target, so a completely silent voice track
 works, and the footage's own sound is raised by at most 20 dB, so faint noise is not brought up like a voice. The
 `crest` and `pause_floor` gates judge a voice and are left out here, in `qa` too; loudness, true peak, limiter share
-and clipping are always gated. A film with neither speech nor music nor sound cannot reach a loudness target and fails.
+and clipping are always gated. A film with neither speech nor music nor sound (no peak over -60 dBFS) has no loudness to reach: its loudness is not checked.
 
 **Sparse speech** (`audio.chain = "voice"`). A line here and there in a film needs two things that a talking recording
 does not:
 
-- *Voice levels are read near the words* when words cover under 25 % of the edit (`stages.sparse_speech`). The
-  de-plosive, de-esser and parallel compressor take "loud speech" as a percentile. Over a track that is mostly silence
+- *Voice levels are read near the words* when words cover under 25 % of the edit (`stages.sparse_speech` in
+  `work/audio.json`). The de-plosive, de-esser and parallel compressor take "loud speech" as a percentile. Over a track that is mostly silence
   that percentile is silence, and every word was treated as a burst. The crest measurement follows the same rule. A
   word or two too short to reach the target gets as much level as its peaks allow, never more through the limiter.
-- *The music carries the level between the lines* (`stages.music_carry`). Loudness is integrated over the whole film,
+- *The music carries the level between the lines* (`stages.music_carry` in `work/audio.json`). Loudness is integrated over the whole film,
   so music at its usual distance under the voice pulls the film under the target, and raising the master would push the
   voice into the limiter. When the finished mix would miss the loudness or the limiter gate, the music is lifted
   between the lines by just enough (`lift_db`), at most until it is as loud as the voice there. The music under a line
@@ -44,7 +44,7 @@ For edits with speech, `audio.chain` selects one of two chains.
 5. Downward expander (`audio.expander`): 2:1 below a threshold 12 dB over the measured room tone, kept between the take's loudness -30 and -18 dB so that quiet speech on a noisy take is never expanded. At most -8 dB. It opens 6 ms early, holds 50 ms and closes over about 60 ms, so pauses get quieter without a gate's chop.
 6. Static EQ (`audio.eq`, flat by default): peaking bells `[Hz, Q, gain dB]`.
 6b. Warmth (`audio.warmth`, **on by default**; saturation and parallel compression stay opt-in). The A/B/C listening test on the NASA excerpt (A neutral, B bell + mud cut, C B + saturation) picked B, which is the default. These steps run in order:
-   - A broad bell (Q 0.8) of `audio.warmth_shelf_db` (2 dB) on the chest. It is centred at 1.25 times the voice's own median pitch, clamped to 160-200 Hz (above qa's boom band), so a low voice gets it lower and a high voice higher. With `audio.warmth_guard` (on by default), the bell is eased only when the measured voice is at risk of boom: its median pitch is below 110 Hz or its 150-400 Hz energy share is above -3 dB relative to the whole. A normal 145 Hz voice keeps the configured 2 dB bell; setting the guard to false always keeps the configured gain. The pitch is a deterministic autocorrelation estimate over the loud voiced frames (`chain.voice_f0`). With no measurable pitch (fewer than 5 voiced frames), the bell sits at 160 Hz, `bell_reason` says why, and a measured rise over 0.2 dB under 150 Hz is the fallback boom-risk test.
+   - A broad bell (Q 0.8) of `audio.warmth_shelf_db` (2 dB) on the chest. It is centred at 1.25 times the voice's own median pitch, clamped to 160-200 Hz (above qa's boom band), so a low voice gets it lower and a high voice higher. With `audio.warmth_guard` (on by default), the bell is eased only when the measured voice is at risk of boom: its median pitch is below 110 Hz, its 150-400 Hz energy share is above -3 dB relative to the whole, or its share under 150 Hz is over `qa.max_boom` or would rise about 1 dB over the source's. A normal 145 Hz voice keeps the configured 2 dB bell; setting the guard to false always keeps the configured gain. The pitch is a deterministic autocorrelation estimate over the loud voiced frames (`chain.voice_f0`). With no measurable pitch (fewer than 5 voiced frames), the bell sits at 160 Hz and `bell_reason` says why.
    - With `audio.warmth_mud_cut`, a bell at 300 Hz removes any 150-400 Hz share that sits more than 1 dB over the source's, at most 4 dB. It never cuts a voice that is not muddy.
    - `audio.warmth_saturation` (0-1, default 0, opt-in): light tube-style saturation, an asymmetric tanh run at 4x oversampling, so no harmonic folds back.
    - `audio.warmth_parallel` (0-1, default 0, opt-in): parallel compression, a fast 4:1 copy mixed under the voice.
@@ -55,11 +55,11 @@ For edits with speech, `audio.chain` selects one of two chains.
 9. Speech leveller (`audio.level_lra`): slow gain riding before the compressor. It measures K-weighted three-second windows of timed speech and reduces excess variation toward the target LRA. Words separated by at most 0.5 s form one phrase, so the gain builds to the intended correction instead of returning to unity at every ordinary word gap. Gain is capped at ±6 dB and moves no faster than 3 dB/s (0.6 s attack, 1.5 s release); it returns to unity inside each phrase edge, and samples outside timed phrases are unchanged. Without word timings the leveller is skipped with a warning rather than treating arbitrary loud audio as speech. `0` is off; spoken-format profiles use `4.0` LU because it makes phrase levels even while the existing crest, limiter-share, pause-floor and tone gates still pass.
 10. Compressor (`audio.compress`): RMS 2:1 at the working level (20 ms attack, 300 ms release, soft knee). This catches syllable-scale variation after the slower phrase riding.
 11. Tone match (`audio.tone_match`, on by default): compression and peak catching lift consonants against vowels, which can make the voice brighter than its source. When the processed voice's energy above 5 kHz, relative to the whole band, is more than 0.5 dB over the source (plus any explicit AIR shelf), a high shelf at 4 kHz takes the excess back (at most 4 dB). It never boosts.
-12. Peak catcher: a look-ahead limiter set so that peaks end 16 dB over the loudness that is left, or less where the true-peak ceiling needs it (at -14 LUFS and -1.5 dBTP, about 14.9 dB). Its gain reduction is reported (`gr_max_db`, `gr_p99_db`).
+12. Peak catcher: a look-ahead limiter set so that peaks end 16 dB over the loudness that is left, or less where the true-peak ceiling needs it (at -14 LUFS and -1.5 dBTP, about 14.9 dB). Its gain reduction is reported (`gr_max_db`, `gr_p99_db`). When the voice would still fail the `boom` gate, a low shelf at 150 Hz takes back at most 3 dB (`stages.boom_match`) and the peaks are caught again, at most twice.
 13. Linear gain to `audio.target_lufs` (no dynamic loudness normalisation, so nothing pumps).
 14. Music bed (`audio.music`, kept stereo; a mono file goes on both channels): looped to length, sitting `music_duck_db - duck_db` under the voice. It ducks another `duck_db` while the voice speaks, using the words as the speech mask. Pauses between words shorter than `duck_hold` (1.2 s, measured between the words, not the padded speech mask) are held ducked, so the bed does not swell in every breath; it rises only in real gaps. Then the `duck_attack` and `duck_release` ballistics. With a held tail after the edit (`edl.json` `tail_pad_s`, the end card's room) the mix runs on through it: the bed carries under the end card and fades out over the master's last 3 s, after the last word (in both chains; without a bed the mix ends with the edit and the render fills the hold with room air).
-15. SFX bus: each event is measured on its own (max momentary loudness) and placed a set distance under the voice's 95th-percentile momentary loudness.
-16. Master: a stereo bus, with the mono voice and SFX centred at -3 dB per channel (the same pan law ffmpeg uses, so loudness is unchanged) and the beds as they are. Then a linear gain solved with the limiter in the loop, so it lands within 0.05 LU of the target, then a linked 4x-oversampled look-ahead true-peak limiter at `audio.true_peak` - 0.1 dB as a safety that should rarely act.
+15. SFX bus: silent here. The later `sfx` stage measures each sound on its own (max momentary loudness) and places it a set distance under the voice's 95th-percentile momentary loudness.
+16. Master: a stereo bus, with the mono voice centred at -3 dB per channel (the same pan law ffmpeg uses, so loudness is unchanged) and the beds as they are. Then a linear gain solved with the limiter in the loop, so it lands within 0.05 LU of the target, then a linked 4x-oversampled look-ahead true-peak limiter at `audio.true_peak` - 0.1 dB as a safety that should rarely act.
 
 Loudness is measured with ITU-R BS.1770-4 in numpy and checked against pyloudnorm in the tests.
 
@@ -73,7 +73,7 @@ SFX are mixed later by the `sfx` stage. See [soundscape](soundscape.md).
 
 ## Gates
 
-With the voice chain, `audio` gates the finished mix (and `qa` gates the delivered AAC again):
+With the voice chain, `audio` gates the finished mix (and `qa` gates the delivered AAC again). The simple chain checks `integrated`, `true_peak` and `no_clipping` here:
 
 | Gate | Passes when | Key |
 |---|---|---|
@@ -86,9 +86,9 @@ With the voice chain, `audio` gates the finished mix (and `qa` gates the deliver
 
 `qa` also gates the tone of the finished voice on both chains unless the edit is confirmed to have no speech. It compares `work/voice_bus.wav` (the voice chain's output, before any music bed or SFX) with `work/voice_edit.wav` (the spliced source), on speech frames. The voice bus is used, not the delivered mix: a bed 18 dB under the voice moves the mix's ratios by several dB without saying anything about the voice. The delivered audio's ratios are recorded as information only (`info.tone.mix`).
 
-- `harshness`: the voice may be at most `qa.max_harshness` (1 dB) brighter than its source. Brightness is the speech frames' energy above 5 kHz relative to the whole band (`audiolab.hf_ratio`). A voice more than 2.5 dB darker than its source gets a notice ("may sound dull", naming `audio.deesser` and `audio.eq`), never a failure.
+- `harshness`: the voice may be at most `qa.max_harshness` (1 dB) brighter than its source. Brightness is the speech frames' energy above 5 kHz relative to the energy from 150 Hz up (`audiolab.tone_ratios`). A voice more than 2.5 dB darker than its source gets a notice ("may sound dull", naming `audio.deesser` and `audio.eq`), never a failure.
 - `lowmid`: the 150-400 Hz share within `qa.max_lowmid` (3 dB) of the source's, either way.
-- `boom`: the share under 150 Hz at most `qa.max_boom` (-6 dB), or no more than 1.5 dB over the source's. The latter
+- `boom`: the share under 150 Hz at most `qa.max_boom` (-6 dB), or no more than 1 dB over the source's. The latter
   admits the normal spectral rise from the default 2 dB warmth bell when the warmth guard finds no boom risk.
 
 `out/qa.json` `info.tone` holds the source, voice and mix ratios and the deltas; `info.harshness` holds the harshness numbers.
@@ -101,7 +101,7 @@ Without word timings the measurement is reported as not measured because speech 
 
 `qa` also checks `audio_offset` for both chains. It cross-correlates the delivered audio against the spliced source voice (`work/voice_edit.wav`; without speech but with music, against `work/mix.wav`), which is in sync with the picture by construction, and allows half a frame. It is skipped when an intro or outro is joined.
 
-A failing gate stops the run with a plain-language cause and a concrete fix (`rushes.gatehelp`), then the gate names and the measured values. For example, a NaN crest reads: "The voice track is clipped or corrupted (crest factor not a number)", with the fix "Try ingest.audio_track = 1 ('Mic raw (edit)'), or turn the de-esser off with audio.deesser = false". The other track it suggests comes from the track choice in `work/ingest.json`. The cause and the fix go to the JSON envelope, state.json and the `error` event. Gate names listed in `qa.warn_only` only warn.
+A failing gate stops the run with a plain-language cause and a concrete fix (`rushes.gatehelp`), then the gate names and the measured values. For example, a NaN crest reads: "The voice track is clipped or corrupted (crest factor not a number)", with the fix "Try ingest.audio_track = 1 ('Mic raw (edit)'), or turn the de-esser off with audio.deesser = false". The other track it suggests comes from the track choice in `work/ingest.json`. The cause and the fix go to the JSON envelope, state.json and the `error` event. Gate names listed in `qa.warn_only` only warn; the simple chain's own checks in this stage do not read that list.
 
 `pause_floor` is in `qa.warn_only` by default until real takes show how often the gate is reachable. When denoise and the expander cannot reach it, `work/audio.json` carries `pause_floor: "unreachable (needs X dB, chain max Y dB: ...)"` with a fix: record in a quieter room or closer to the mic, install deep-filter, or raise `qa.max_pause_floor`. A value that could not be measured is recorded as `not measured` and fails its gate: a pause floor without words, or a missing limiter share in `qa`.
 
@@ -148,7 +148,7 @@ but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosin
 
 ## Profile keys it reads
 
-`[audio]`, `cut.fade_ms`, `qa.loudness_tolerance`, `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.warn_only`.
+`[audio]`, `cut.fade_ms`, `qa.loudness_tolerance`, `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.max_boom`, `qa.warn_only`, the music and ambience keys of `[sound]` ([soundscape](soundscape.md#profile-keys)), and `intro.place` with `render.intro` for a sting inside the edit.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -181,6 +181,8 @@ but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosin
 | `audio.duck_hold` | `1.2` | voice chain: pauses shorter than this (s) keep the music ducked. |
 | `audio.music` | `""` | Path to a music bed; empty is none. Record its licence yourself. |
 | `audio.music_duck_db` | `18.0` | Music level under speech, in dB below the voice. |
+| `audio.music_generate` | `""` | A style in words: a bed is made by a music provider of [`[generate]`](../generate.md). Without one there is no bed, and the log says so. |
+| `audio.music_generate_s` | `60.0` | Length of that bed in seconds; it loops. |
 | `cut.fade_ms` | `30` | Fade at every cut with `audio.joins` `roomtone` or `fade`. |
 | `qa.loudness_tolerance` | `1.0` | Output must be within this many LU of the target. |
 | `qa.max_true_peak` | `"platform"` | Delivered true peak must be at or below this (youtube: -1.0). |
@@ -193,7 +195,7 @@ but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosin
 
 ## Inputs and outputs
 
-- Input: `work/voice.wav`, `work/edl.json`, `work/music.json` when the cut was laid on the music (the track to play and where it starts), and `work/words.json` if present (used to measure room tone in pauses).
+- Input: `work/voice.wav`, `work/edl.json`, `work/scan.json` (what must not be heard), `work/sentences.json` and `work/salience.json` (the dip before the peak), `work/music.json` when the cut was laid on the music (the track to play and where it starts), and `work/words.json` if present (used to measure room tone in pauses).
 - `work/mix.wav`: the finished audio, 48 kHz; stereo, the voice centred at -3 dB per channel (both chains). `render` delivers stereo AAC (`-ac 2`, `render.audio_bitrate` 384k); any mono audio is upmixed at -3 dB per channel, so its loudness is kept.
 - `work/audio.json`: measurements before and after (integrated loudness, true peak, loudness range, crest, crest999, window crest, band balance, room-tone floor, clipped samples), every chain stage's numbers (`stages`, including the speech leveller's before/after LRA, gain range and maximum slope), the master limiter's share of time in gain reduction (`limiter_share`), the steps applied, and the gate results.
 - Intermediate files: `work/voice_edit.wav`; voice chain: `work/voice_bus.wav`, `work/fx_bus.wav`; simple chain: `work/voice_clean.wav`, `work/voice_music.wav`.

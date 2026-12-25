@@ -295,15 +295,15 @@ The retained gates are independent of the deleted layout system:
 - face present and eyes open on the selected source frame;
 - source time outside every redaction window and fail-closed privacy checks for screen panels;
 - smallest headline type legible at 320 px;
-- no clipped skin or clipped text, no long straight source-frame edge inside the canvas, and full bottom contact for a
-  bottom-touching subject;
+- no clipped skin or clipped text, no long straight vertical source-frame edge inside the canvas, and no bright halo
+  around the cut-out (`max_edge_halo`);
 - no unintended subject bleed;
 - perceptual distance from earlier candidates.
 
 ### Feed-size score
 
-Every rendered candidate is also scored the way a feed shows it (`rushes.thumbs.score`, deterministic, no model), and
-each measurement is a gate:
+Every face-led and staged candidate is also scored the way a feed shows it (`rushes.thumbs.score`, deterministic, no
+model), and each measurement is a gate. `band` and `poster` cards have their own gates above and no `score`:
 
 | Gate | Measures | Limit key |
 | --- | --- | --- |
@@ -336,7 +336,7 @@ layout side. Gate `distinct_concept`: every candidate differs from each earlier 
 (reordered words count as the same headline). A candidate that does not fails the gate and needs a look, naming the
 candidate it is too close to.
 
-Every run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
+A face-led or staged run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
 judge chose it in `work/thumbs/decisions.json` under id `thumbnails:scores`.
 
 Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
@@ -356,7 +356,9 @@ With `thumbnails.judge.provider = "auto"`, each pair is also put to the model ti
 then a configured hosted one) as text: the two headlines, whether each passes its gates, and the measurements. The
 reply must match a strict schema (`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
 candidate that fails its gates over one that passes; a refused or missing reply leaves the rules' verdict. No picture
-goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies.
+goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies. With saved
+job choices (`llm.routing`, [models](../models.md#choosing-services-by-job)) `llm.frames` decides instead: the judge job
+needs it and then sends both pictures.
 
 `out/thumbnails.json` `judge` records every pair (the rules' verdict and measurements, any model verdict, the
 attempts), the `method` that decided, the `best` index and `flags`. Each item's `judged_best` marks the choice. When
@@ -369,7 +371,7 @@ prints the win rate, writes it with `--record`, and exits 1 under the 40 % bar. 
 to 20 candidates across four concept families with the top three kept, the measured and recorded rate on both public
 benchmark takes, and hero objects.
 
-The compositor's hard gates are clipped skin, clipped text, horizontal or vertical source-frame edges, and bottom contact. Any hard-gate failure, creative fallback, missing
+The compositor's hard gates in this stage are clipped skin, clipped text and vertical source-frame edges. Any hard-gate failure, creative fallback, missing
 face/matte, or unavailable requested panel/plate makes `needs_a_look` true with readable reasons.
 
 ## Profile keys
@@ -377,6 +379,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | Key | Default | Meaning |
 | --- | ---: | --- |
 | `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames or the others are far weaker. |
+| `thumbnails.style` | `face` | `face`, `band`, `poster` or `auto`, see above. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
@@ -390,6 +393,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.min_face_sharpness` | `0.85` | Relative face-sharpness floor. |
 | `thumbnails.skin_finish` | `0.18` | Faint texture-preserving finish in the existing cut-out path. |
 | `thumbnails.defringe_px` | `40` | Matte-edge cleanup width at 2160 lines. |
+| `thumbnails.max_edge_halo` | `3.0` | Most brightness a bright rim around the cut-out may add. |
 | `thumbnails.creative.provider` | `auto` | `auto`, `none`, or `cli:codex`. |
 | `thumbnails.creative.send_frames` | `false` | Explicit opt-in for model frame input; text-only by default. |
 | `thumbnails.creative.timeout_s` | `300` | Creative attempt timeout. |
@@ -412,7 +416,9 @@ once per key as warnings. Other unknown profile keys remain errors.
 
 ## Outputs
 
-- `out/thumbnail_N.jpg`: rendered candidates in picker order.
+- `out/thumbnail_N.jpg`: rendered candidates in picker order. The score and the judge do not rename them:
+  `rushes publish` sends `thumbnail_1.jpg`. To choose the first one, name its frame in `edits.json`
+  ([how-to](../how-to/titles-and-thumbnails.md#choose-the-frame)).
 - `work/thumbs/brief_N.json`: full compositor briefs (frame-and-plate recipe).
 - `work/thumbs/staged_N.json`: a staged candidate's concept, scenes (prompt, provider, model, seed), side and metrics.
 - `out/thumbnails.json` (`rushes.thumbnails/2`): items, creative tier/model/attempts, offered assets, matte evidence,

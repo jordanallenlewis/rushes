@@ -13,8 +13,9 @@ GPU when it passes a quick test, and on the CPU when it does not. No cloud servi
 
 1. Install Rushes with `matte` and the extra for your GPU from [Extras](../how-to/install.md#extras), in one command
    (here `cuda`; use your own): `pipx install "rushes[asr,align,face,matte,cuda]"`. Set up FFmpeg first, see
-   [install](../how-to/install.md). The core models are a one-time download of about 400 MB and the only
-   download `rushes run` depends on; the run itself never fetches anything.
+   [install](../how-to/install.md). The core models are a one-time download of about 400 MB. Two more
+   downloads are separate: the speech model, which the first transcription fetches by itself, and the matte model for
+   background blur and the cut-out camera, which `rushes doctor` names.
 
    ```bash
    rushes models fetch --core
@@ -62,21 +63,26 @@ rushes run ./my-take --set llm.provider=none
 
 ## Local generation
 
-Generated stills, B-roll clips, music and voice lines are opt-in under `[generate]`. Local providers are
-`local:diffusers` and `local:wangp`; a hosted API is used only if you name it ([generate.md](../generate.md),
+Generated stills, B-roll clips, music, sound effects and voice lines are opt-in under `[generate]`. Local providers are
+`local:diffusers`, `local:flux2-klein`, `local:lumen`, `local:earshot` and `local:wangp`; a hosted API is used only if
+you name it ([generate.md](../generate.md),
 [wangp.md](../how-to/wangp.md)).
 
 ## Another machine's GPU
 
 A small always-on box can send matting and transcription to a desktop GPU on the same network: run
-`python -m rushes.worker serve` on the desktop and set `RUSHES_REMOTE_URL` (plus a token) on the editing machine. A
-busy or unreachable worker means a local fallback. Setup, token handling and firewall advice: [remote-workers.md](../remote-workers.md).
+`rushes worker share` on the desktop and pair the two with a code ([two computers](../how-to/two-computers.md)), or run
+`python -m rushes.worker serve` there and set `RUSHES_REMOTE_URL` (plus a token) on the editing machine
+([remote-workers.md](../remote-workers.md)). When the other machine does not answer, the work runs here. When it is busy,
+the run waits for it for up to 30 minutes and then goes on here (`hardware.remote_busy`, `hardware.remote_wait_max`).
 
 ## What leaves the machine
 
-Nothing, unless you configure it ([SECURITY.md](../../SECURITY.md)). `rushes run` contacts only an LLM endpoint your
-profile names and, if `RUSHES_REMOTE_URL` is set, your worker. A remote worker receives whole input files over plain
-HTTP, so keep it on a trusted network. Uploads are private by default and only happen with `rushes publish`.
+No footage, unless you configure it ([SECURITY.md](../../SECURITY.md)). `rushes run` downloads the speech model at the
+first transcription. It contacts an LLM endpoint or a generation service your profile names, a model server on this
+computer, and the computers you paired or named in `RUSHES_REMOTE_URL`. Those computers can receive whole input files:
+paired ones over an encrypted connection, the one in `RUSHES_REMOTE_URL` over plain HTTP, so keep that one on a trusted
+network. Uploads are private by default and only happen with `rushes publish`.
 
 ## Limits today
 

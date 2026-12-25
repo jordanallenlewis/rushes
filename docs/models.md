@@ -1,7 +1,7 @@
 # Model weights
 
 Rushes never hosts weights. `components/registry.yaml` (the `models:` list) points each model at its upstream release
-file with a sha256 and a size. Downloading is a separate, explicit step; `rushes run` never touches the network.
+file with a sha256 and a size. Downloading is a separate, explicit step: by default `rushes run` downloads no model.
 
 ```
 rushes models list                  # id, tier, licence, size, status (fetched | missing | unavailable)
@@ -18,7 +18,7 @@ Store: `$RUSHES_MODELS`, else `<user cache>/models/<id>/` (`$XDG_CACHE_HOME/rush
 
 A fresh install has no models. The **core set** (`core_set: true` in the registry) is the permissively licensed
 models a default run uses: face finding (`yunet`, `mediapipe-face-detector`), face landmarks
-(`mediapipe-face-landmarker`), the MediaPipe segmenters (21 MB together) and the word aligner the built-in profiles'
+(`mediapipe-face-landmarker`, `face-landmarker`), the MediaPipe segmenters (25 MB together) and the word aligner the built-in profiles'
 filler and false-start cuts need (`wav2vec2-base-960h-onnx`, 378 MB; it also needs the `align` extra). About 400 MB in
 all. `rushes models fetch --core` fetches all of them, and `rushes doctor` prints that command while any is missing
 (and whether filler cuts can run).
@@ -46,6 +46,7 @@ A wrong hash or size stores nothing (`stage_failed`). A plugin-tier model is ref
 | yunet | MIT | core | 0.2 MB |
 | mediapipe-face-detector | Apache-2.0 | core | 0.2 MB |
 | mediapipe-face-landmarker | Apache-2.0 | core | 3.8 MB |
+| face-landmarker | Apache-2.0 | core | 3.8 MB |
 | birefnet-portrait | MIT | core | 973 MB |
 | birefnet-general-lite | MIT | core | 224 MB |
 | birefnet-hr-matting | MIT | core | 1.1 GB |
@@ -53,6 +54,7 @@ A wrong hash or size stores nothing (`stage_failed`). A plugin-tier model is ref
 | video-depth-anything-small | Apache-2.0 | core | 116 MB |
 | depth-anything-v2-small | Apache-2.0 | core | 99 MB |
 | wav2vec2-base-960h-onnx | Apache-2.0 | core | 378 MB |
+| ced-base-onnx | Apache-2.0 | core | 87 MB |
 
 Deliberately not registered: rembg's default `u2net` and `bria-rmbg` (non-commercial), and Video Depth Anything
 Base/Large (CC-BY-NC-4.0). Video Depth Anything publishes PyTorch weights only; Depth Anything V2 Small has an ONNX export.
@@ -73,7 +75,7 @@ propose, tier by tier, and code validates every proposal:
    counts, so another service on one of those ports is ignored. The first detection in a run logs the server's URL
    and model id, so you can see where transcripts go. In agent sessions (`RUSHES_AGENT_GUARD=1`) there is no
    detection: a local model is used only when the profile names it (`llm.provider = "openai-compatible"`). The local tier
-   uses `llm.local_model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
+   uses `llm.local_model`, else `llm.model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
    authorization header.
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment
    variable named in `llm.api_key_env`, or the SDK's own login). You can also [choose a signed-in program](agents.md#using-a-signed-in-program-for-text)
@@ -143,16 +145,16 @@ miss. The run's JSON summary carries `replay` (hits, misses, recorded).
 Open **Settings → AI services** and save a job choice. Until you save, your existing single-provider settings
 continue to apply. Choosing a single service again clears the saved job choices.
 
-* **Local only** asks only a server on this computer. If none answers, the editing rules take over.
-* **Local first, ask a service for the hard jobs** tries local first. The content plan, thumbnail concepts,
-  thumbnail judging, draft review and both co-pilot jobs can fall back to approved services. Other jobs stay local unless pinned.
+* **This computer only** asks only a server on this computer. If none answers, the editing rules take over.
+* **This computer first** tries local first. The content plan, thumbnail concepts, thumbnail judging, the
+  storyboard, draft review and both co-pilot jobs can fall back to approved services. Other jobs stay local unless pinned.
 * **Best available** follows measured job results. For unmeasured jobs the local server comes first, followed
   by the services you allowed in the order listed.
 
 Choose an API model first if you want it alongside signed-in text programs. Check each external service you allow.
 **Choose per job** lets you turn a job off, keep it on this computer (it then never goes to a service) or try one
 allowed service first. A failure, sign-out or invalid response moves on to the remaining eligible services, then to
-rules. Local only always excludes external services.
+rules. **This computer only** always excludes external services.
 Stage switches still apply. Saving job choices enables retake proposals unless you switch that job off.
 
 | Job key | Data shared with an eligible service | Result |
@@ -167,6 +169,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `copilot` | Transcript excerpts, scene times, scanned screen text, draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
 | `storyboard` | Words of the light read, clip names and lengths, and optional stills | Point, opening, cuts and pictures per beat, and the check of its own result |
+| `notes` | Notes and style requests in your words | Proposed decisions and settings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. No raw audio is sent. The existing disclosure checks apply to every external

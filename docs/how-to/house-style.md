@@ -24,7 +24,7 @@ rushes profile notes my-style --text "tight cuts, big bold captions, no music"
 
 ```text
 you said "tight cuts", so cut.max_pause goes from 0.9 to 0.5: a lower pause limit tightens the pacing
-you said "big bold captions", so captions.size goes from 0.05 to 0.065: caption font size, as a share of the frame height
+you said "big bold captions", so captions.size goes from 0.078 to 0.0936: a fifth larger than now, as a share of the frame height
 you said "no music", so sound.music goes from "auto" to "none": no music bed
 already: "big bold captions": captions.bold is true
 nothing written: add --write (and --accept key1,key2 to take only some rows)

@@ -12,8 +12,9 @@ can use here, and the CPU otherwise. `rushes doctor` lists what it found and the
 
 **A remote GPU.** Start `rushes worker` on the GPU machine and set `RUSHES_REMOTE_URL` and `RUSHES_REMOTE_TOKEN_FILE`
 here ([remote-workers.md](../remote-workers.md)). With `hardware.remote = "auto"` every stage whose engine the worker
-offers runs there. Media goes only to a worker on your own network. When the worker does not answer, the run says so
-and runs that work here (`hardware.missing = "fallback"`), or stops before any work (`"stop"`).
+offers runs there. Media goes only to a worker on your own network, unless you set `RUSHES_REMOTE_TRUSTED=1` for your own
+machine elsewhere. When the worker does not answer, the run says so and does that work here. To stop before any work
+instead, choose the worker by name: `hardware.remote = "on"` with `hardware.missing = "stop"`.
 
 **CPU only.** `hardware.accel = "cpu"` and `hardware.remote = "off"`. Nothing asks a GPU driver or a worker. The run
 plan gives the CPU time it expects, so a long job is never a surprise.

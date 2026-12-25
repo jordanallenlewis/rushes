@@ -9,10 +9,12 @@ never code.
 
 ```text
 built-in base.toml
+  <- this computer's choices (settings.toml, written by rushes setup and the studio's Settings)
   <- extends chain (e.g. vlog extends talking-head)
     <- your profile
       <- --hardware preset (cpu, nvidia, amd, intel, apple)
         <- --set key=value overrides (one run only)
+          <- "profile" in the take's edits.json (one video only)
 brand.toml fills [brand_values]: fonts, colours, logo, links, credits (shared by all of a creator's profiles)
 platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe zones and packaging
 ```
@@ -24,8 +26,9 @@ Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callo
 an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
 (`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
 file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
-`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
-whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
+`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` on a table replaces it
+whole, so `--set 'broll.inserts={}'` turns every insert off for one run; `--set graphics.lower_third.at=off` changes
+only that setting.
 
 Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of
 same-named files earlier on the search path. For example, `extends = "builtin:talking-head"` always inherits the

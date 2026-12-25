@@ -153,7 +153,8 @@ How each kind of track is treated:
 Every asset used is recorded as the provenance: file, sha256, licence, source, author. The records go in
 `work/audio.json` (`sound.assets`), `work/sfx.json` (`assets`) and `out/qa.json` (`info.sound_assets`).
 
-**AI music is opt-in only.** Most open music models are non-commercial, so Rushes ships no generator. A plugin may
+**AI music is opt-in only.** Most open music models are non-commercial, so Rushes ships no music model.
+`audio.music_generate` asks a music provider you set up yourself ([generate.md](../generate.md)). A plugin may also
 write a track and its licence file into your library, with `"source": "plugin:<id>"` and the model's `terms`. Such a
 track is refused unless `<id>` is in `plugins.allow`. Its terms are then recorded with the asset.
 
@@ -176,8 +177,8 @@ They appear in the review pack's `sound` section and in the agent-mind events:
   the 60-95 range, under speech at 148 words a minute".
 
 To change a choice, set a profile key: from the command line with `--set`, or from an agent or the GUI (every `sound.*`
-key except `sound.library` is in the safe-set allowlist). Only `audio` and `sfx` read these keys, so a swap re-runs
-audio, sfx, render and what follows the master, never a picture stage.
+key except `sound.library` and `sound.sfx_source` is in the safe-set allowlist). Only `audio` and `sfx` read these keys (and the cut,
+when it is laid on the music), so a swap re-runs audio, sfx, render and what follows the master, never a picture stage.
 
 Feedback on the review pack works too: `reject` on a `sfx:` id adds it to `sound.sfx_mute`, on `music:` sets
 `sound.music = "none"`, on `ambience:` sets `sound.ambience = "none"` (docs/how-to/feedback.md). Feedback writes the
@@ -197,7 +198,7 @@ A storyboard can decide the sound of its video (`sound` in the approved storyboa
 
 - A mood picks a track as `sound.music_mood` does, and replaces a track the profile names. When no track fits it, the
   nearest one plays and the record says `adjusted`.
-- `place: up` plays the take's own room tone 10 dB louder in the gaps, at most -40 dBFS. It needs a second of it and at
+- `place: up` plays the take's own room tone 10 dB louder in the gaps, between -48 and -40 dBFS. It needs a second of it and at
   least 3 dB more than the profile's bed; otherwise the usual bed plays and the record says why. `down` plays none.
 - Where nobody speaks, `place` moves the music instead: 6 dB down to hear the place, 18 dB up to cover it.
 
@@ -219,6 +220,9 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | talking-head | auto (light bed, 24 dB under speech) | auto at -58 dBFS, ducked under speech | subtle, graphics only, max 1/min |
 | screen-tutorial | auto, focus mood, one track, 24 dB under speech (very light) | auto at -58 dBFS, ducked under speech | subtle, graphics only, max 1/min |
 | podcast-2cam | none | none | off |
+| news-explainer, gameplay | none | none | off |
+| voiceover-essay | auto, calm mood, 22 dB under speech | auto at -52 dBFS | off |
+| vlog, short-vertical | as talking-head | as talking-head | as talking-head |
 
 ## Profile keys
 
@@ -242,14 +246,16 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.sfx_density` | `"sparse"` | sparse, lively, energetic: the cap per 60 s and the minimum gap. |
 | `sound.sfx_max_per_min` | `1` | Cap per 60 s at sparse density (0 = the style's). |
 | `sound.sfx_mute` | `[]` | SFX decision ids to leave out. |
+| `sound.sfx_source` | `"auto"` | `auto`: a local sound-effect generator when one is installed, else the pack; `pack`: always the pack sounds; or a provider id. |
+| `sound.sfx_character` | `"neutral"` | The character a generated sound is asked for in. |
 
 ## Inputs and outputs
 
 - `audio`: also reads the library's files, which are hashed, so a changed track re-runs the stage (and the cut, when the
   cuts are laid on the music), and `work/music.json`. It writes the beds'
   levels, decisions and assets under `sound` in `work/audio.json`.
-- `sfx`: reads `work/mix.wav`, `work/audio.json`, `work/edl.json`, `work/graphics.json`, `work/camoverlay.json` and
-  `work/moves.json`. It writes `work/sfx.json` (`rushes.sfx/1`), plus `work/mix_sfx.wav` when it placed a sound.
+- `sfx`: reads `work/mix.wav`, `work/audio.json`, `work/words.json`, `work/edl.json`, `work/graphics.json`,
+  `work/camoverlay.json` and `work/moves.json`, and for `jokes` and `moments` the files named above. It writes `work/sfx.json` (`rushes.sfx/1`), plus `work/mix_sfx.wav` when it placed a sound.
 
 ## Why no librosa
 

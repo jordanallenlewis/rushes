@@ -31,8 +31,8 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
 ## Layout
 
 - `src/lib/`: the typed API client (`api.ts`), the event reducers (`runModel.ts`, `agentModel.ts`), the review model
-  (`reviewModel.ts`), design tokens (`tokens.ts`), the appearance settings (`theme.svelte.ts`), sources, keys and the
-  autonomy dial.
+  (`reviewModel.ts`), design tokens (`tokens.ts`), the appearance settings (`theme.svelte.ts`), sources, keyboard
+  shortcuts (`shortcutCatalog.ts`) and the autonomy dial.
 - Design tokens: `src/lib/tokens.ts` computes both themes (OKLCH) and every scale; `vite-tokens.ts` turns them into
   the stylesheet `virtual:tokens.css`, the `theme-color` metas and `dist/tokens.json` (the window background per
   theme, for a native shell). `public/theme.js` puts the saved appearance on `<html>` before the first paint. The
@@ -54,6 +54,7 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Outputs).
   `<html>` carries `data-os`, `data-chrome`, `data-inactive` and what the shell said, and the stylesheet does the
   rest (`tests/e2e/native-shell.spec.ts` stands in for a shell).
-- `src/views/`: project list, new project, first run, take shell (run, review, outputs), profiles, hardware, settings. `src/components/`: everything they are built from.
+- `src/views/`: project list, new project, first run, take shell (storyboard, run, review, outputs), profiles,
+  shared styles, hardware, settings. `src/components/`: everything they are built from.
 - `mock/`: a mock of the serve API (`server.mjs`) and the fixture builder (`make-fixture.mjs`); fixtures are derived
   from the CC0 sample take (see `mock/fixtures/MANIFEST.md`).

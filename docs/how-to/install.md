@@ -13,9 +13,9 @@ Two installs cover almost everything. The extras are explained once, in [Extras]
 | You want to | Install |
 |---|---|
 | Try the sample take, no GPU, no model download | `pipx install rushes`, then download the take (below) |
-| Edit your own footage | `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core` (about 400 MB, once) |
+| Edit your own footage | `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core` (about 400 MB, once). The speech model downloads by itself at the first transcription |
 
-The sample take is not in the wheel. Download it:
+The studio can open the sample take from the installed package. For the command line, download it:
 
 ```bash
 mkdir my-take && cd my-take
@@ -181,13 +181,15 @@ reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` ke
 | `face` | Face finding (YuNet on ONNX Runtime, MediaPipe) | framing and the skin stage |
 | `matte` | Cut-out of the person (ONNX Runtime, MediaPipe) | camera overlay, [background blur](background-blur.md) |
 | `ocr` | Reading on-screen text (RapidOCR, Tesseract) | screen recordings, thumbnail checks |
+| `lan`, `discovery` | Sharing work with another computer over an encrypted connection; finding it on the network | [two computers](two-computers.md) |
 | `serve` | The local web studio (`rushes serve`) | [the studio](gui.md) |
 | `hub` | The signature check of the list of [shared styles](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes profile get` |
 | `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
 | `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
+| `audiotag` | Naming the kinds of sound in an audio library (ONNX Runtime) | `rushes style audio` |
 | `cuda`, `rocm`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |
 | `gpu` | PyTorch for skin and bokeh frames on a GPU | [Hardware](../hardware.md) |
-| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`, `hub`. Not `serve`, `agent`, `cinetic`, `llm-anthropic`, `generate-local` or `gpu`. | |
+| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`, `hub`. Not `serve`, `lan`, `discovery`, `agent`, `audiotag`, `cinetic`, `llm-anthropic`, `generate-local`, `gpu` or a vendor's GPU extra. | |
 
 The use-case pages say which of these they add to the second install, for example "plus `matte` and `ocr`".
 

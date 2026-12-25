@@ -73,7 +73,7 @@ Every cue sits on `captions.position` (clamped above a vertical platform's botto
 so captions never jump when a lower third or a camera card appears. The band is the box the widest possible cue can
 draw there: `captions.lines` rows of `captions.max_chars` characters at `captions.size`, plus the largest outline,
 shadow, halo or box padding. With the shipped keys that is about 0.80-0.90 of the frame height, inside
-title-safe; in emphasis mode it is the emphasis card's box at `captions.emphasis_position`. The band is reserved:
+title-safe; in emphasis mode it is the emphasis card's box, on `captions.position` but never lower than 0.86 of the height. The band is reserved:
 no other element may enter it. Lower thirds, link, chapter and end cards, stat callouts (graphics), the chapter
 strip, the camera card and source cards move instead: beside the band if they fit there, else lifted to sit just
 above it, else (source cards) shrunk into the room above it, else left out with the reason. Each move is a `decided`
@@ -105,7 +105,7 @@ If no candidate is clear, the least-overlapping one is used and a warning is wri
 
 The picture probe samples the picture under the captions at 320 px wide: the main rush (2 frames a second, at each cue's middle) and, while a B-roll span shows, its rendered clip (`work/broll/span-*.mkv`, near the cue's start, middle and end, since a clip's graphics change while the cue shows). Without any picture it is skipped (faces and overlays still apply).
 
-**Clear of text inside the B-roll.** A B-roll clip often carries its own text where the captions sit: an animated map's year counter and timeline, a chart's axis values, a legend. Covering it hides what the viewer needs to read the picture. When an OCR engine is installed (the `ocr` extra: tesseract), the captions stage reads the lower part of each B-roll clip (up to 6 frames, about one a second) and, for a span whose text meets the captions' columns, raises every cue over that span to one baseline just clear of the text (by at most 20% of the frame height and never into an overlay; otherwise the cue stays and carries a placement warning). A lift that lands on more of the clip's text above (a chart's legend or data labels over its axis) rises again until none meets it (#694). Tokens are kept only when they read as type: at least 50% OCR confidence, a type-sized height, and either a neighbour on the same row or 75% confidence, so map and cloud textures do not count. `placement.text_probe` says how the clips were read (`"none"` without OCR: nothing moves), `placement.text_lifted` counts the raised cues, and each cue over B-roll records `text_overlap` (the share of its box over the clip's text). qa gate `caption_broll_text` checks it. Code: `rushes.broll_text`.
+**Clear of text inside the B-roll.** A B-roll clip often carries its own text where the captions sit: an animated map's year counter and timeline, a chart's axis values, a legend. Covering it hides what the viewer needs to read the picture. When tesseract is installed (the program, and the `ocr` extra that calls it), the captions stage reads the lower part of each B-roll clip (up to 6 frames, about one a second) and, for a span whose text meets the captions' columns, raises every cue over that span to one baseline just clear of the text (by at most 20% of the frame height and never into an overlay; otherwise the cue stays and carries a placement warning). A lift that lands on more of the clip's text above (a chart's legend or data labels over its axis) rises again until none meets it (#694). Tokens are kept only when they read as type: at least 50% OCR confidence, a type-sized height, and either a neighbour on the same row or 75% confidence, so map and cloud textures do not count. `placement.text_probe` says how the clips were read (`"none"` without OCR: nothing moves), `placement.text_lifted` counts the raised cues, and each cue over B-roll records `text_overlap` (the share of its box over the clip's text). qa gate `caption_broll_text` checks it. Code: `rushes.broll_text`.
 
 **Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With the optional `captions.scrim = "auto"` a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
@@ -122,8 +122,9 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   in, aerosols"), and inside the same halting phrase. Commas of lists, clauses and asides stay.
 - **Capitals** inside a sentence go (English) when the word is no name: a function word ("All", "Other") or one the
   transcript mostly writes small. A noun it only ever writes with a capital is left alone.
-- **A word broken off and said again** ("a fi- It's the fifth") is shown once, whole. The cut lists it in
-  `caption_dropped_words`; `captions.clean_repeats = false` shows every word.
+- **A word broken off and said again** ("a fi- It's the fifth") is shown once, whole, with
+  `captions.clean_repeats = true`. The default `false` shows every word that is heard, except a filler sound the cut
+  had to keep. The cut lists the hidden words in `caption_dropped_words`.
 - **Words of a cut sentence** that the lead or tail of a kept one still holds (`stray_words` in the EDL) are never shown.
 
 ## Why this tool
@@ -147,7 +148,7 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
     preposition, a subject or a relative "that": "those impacts | in heat waves"), then at the widest pause (a breath over 0.15 s, or an edit cut whatever its gap, so trimming the cut never moves the split), then
     near the middle, preferring balanced halves over tiny fragments. Both rows of a two-row cue break the
     same way (comma first, never after a function word);
-  - a line never exceeds `max_chars`;
+  - a line is longer than `max_chars` only after a forced merge (below);
   - a cue never ends on a dangling function word (a preposition, article, conjunction, auxiliary or pronoun: "of",
     "the", "to", "and", "was", ...) unless it ends the sentence, and never starts on a verb particle after an
     unpunctuated break ("finding | out"); the word moves to the next cue (`DANGLING` and `PARTICLES` in the stage);
@@ -210,6 +211,7 @@ Alternatives:
 |---|---|---|
 | `captions.mode` | `"running"` | `running`: full readable captions; `emphasis`: sparse exact-word cards; `off`: no captions. |
 | `captions.burn` | `true` | Burn captions into the master (read by `render`). |
+| `captions.clean_repeats` | `false` | `true`: a repeated short word, a restart or a broken-off word that is still heard is written once (English). |
 | `captions.style` | `"clean"` | Both styles use spoken highlighting by default. |
 | `captions.highlight` | `"spoken"` | What the running captions emphasise. `spoken`: the active word stays lit until the next word or the end of the cue. `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). `none`: plain lines. Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords); in Shorts it always follows the speech. A value you set applies to Shorts too. |
 | `captions.animate` | `"none"` | How each burned-in caption enters: `none` (no motion), `fade` (a slow 250 ms fade-in, for a calm documentary), `pop` (from 80 % scale to full in 120 ms), `bounce` (from 70 % past full and back in 220 ms, playful) or `rise` (up from 0.6 font sizes below its baseline while it fades in). A running cue animates once as it appears; the active word then only changes colour. With `show = "word"` every word enters on its own. |
@@ -273,7 +275,7 @@ rushes run <take> --profile talking-head --set captions.mode=emphasis --set capt
 rushes run <take> --profile talking-head --set captions.burn=false --only render
 ```
 
-Fix a misheard word in every caption by adding it to `lint.proper` in the profile and re-running from `transcribe`.
+Fix one misheard word in every caption by adding it to `lint.proper` in the profile (heard spelling in small letters -> right spelling) and running again: `transcribe` reads that key.
 
 ## How to update the tool
 

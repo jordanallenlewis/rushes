@@ -103,7 +103,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   `work/graphics.json` when no corner is clear). `edits.json` can ask for one at a sentence too:
   `{"sid": 7, "kind": "quote-card", "params": {"title": "...", "subtitle": "..."}}`.
 - **Spoken-phrase cards**: the key phrase of each section (between chapters) said back on screen as the speaker says
-  it, one line of 2-5 words, each word group arriving in its final place within 2 frames of being spoken:
+  it, one line of up to 5 words, each word group arriving in its final place within 2 frames of being spoken:
 
   ```toml
   [graphics]
@@ -165,9 +165,9 @@ palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the
   `"video+subscribe"` or `"2videos+subscribe"`. A plain end card keeps the closing text centred.
 - **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
   `.otf`, otherwise Cinetic uses the bundled Inter Medium for titles and Inter Regular for secondary text.
-- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
-  are drawn by the built-in renderer. With `graphics.engine = "graphics/cinetic"` the run says so once per card
-  kind (a `notice`); it never fails because of it.
+- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`), quote cards,
+  spoken-phrase cards and source cards are drawn by the built-in renderer. With
+  `graphics.engine = "graphics/cinetic"` the run says so once per card kind (a `notice`); it never fails because of it.
 - **Without Cinetic** the built-in renderer draws the cards, and `out/features.json` `tools` says so with the install
   command. A profile that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
   `graphics.engine = "graphics/hyperframes"`.
@@ -206,8 +206,10 @@ installer only the sign-in that installer reads itself (npm's, pip's and uv's, g
 ## Where cards go
 
 Each card tries its template's anchors, best corner first, and takes the first title-safe box that overlaps neither
-a face (from the analyze face track during the card's window) nor any box another stage registered (the camera
-overlay, earlier cards). A bottom anchor whose box would reach into the caption band (the fixed strip the
+a face (from the analyze face track during the card's window) nor any box an earlier stage registered (the camera
+overlay). Cards are not compared with each other: two cards on screen at the same time can land in the same corner, and
+qa's `overlay_overlap` gate then fails the run. Move or drop one of them with feedback.
+A bottom anchor whose box would reach into the caption band (the fixed strip the
 captions keep for the whole video, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
 it fits there; the move is a `decided` event. A card with no clear box is skipped with the reason in
 `work/graphics.json`. Captions never move for a card; qa's `caption_band`, `overlay_captions` and `overlay_overlap`

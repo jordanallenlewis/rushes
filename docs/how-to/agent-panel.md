@@ -1,6 +1,7 @@
 # Talk to the Agent
 
-Choose **Agent** on Storyboard, Run or Review. The header shows the current step and what comes next.
+Choose **Agent** on Storyboard, Run or Review. On Storyboard and Review the top of the panel shows the current step and
+what comes next; on Run that line is above the video.
 On a phone the Agent button counts open questions. **Pause** stays available while work continues.
 A required sign-off stops the run. Choose **Sign off** to review that group.
 
@@ -10,7 +11,7 @@ run history. Select a time in a sentence to jump there. Open **…** beside a de
 
 ## Answer a question
 
-**Optional, 1 of 2** means you can ignore both questions. Pick the option marked **Current** to keep it.
+**Optional, 1 of 2** means you can ignore both questions. Pick the option with the tick to keep what is there.
 That closes the question locally without sending anything. For scripted takes, compare the reasons and
 play each attempt when source footage and timing are available. **Details** shows the score.
 Choosing the recommended take keeps the existing choice.
@@ -87,8 +88,8 @@ offers are asked, and nothing that you or your profile already said.
   the start of your video with that music, and the storyboard plays what you chose. The mix itself comes with the full edit;
   if your recording has too little sound of the place, or no track fits the mood, the comparison with the storyboard says so.
 - **You decide** hands one question back. **Decide the rest for me** hands over all that are left.
-- **Things decided about the video** lists every choice, who made it and why. **Let me decide this** opens any of them
-  again, at every level.
+- The line that counts the things decided about the video opens a list of every choice, who made
+  it and why. **Let me decide this** opens any of them again, at every level.
 - An answer is an edit like any other: it is in the history, one Undo takes it back, and it touches only the parts it is
   about. What you changed by hand stays where it still fits; an option names what would go.
 - An answer in your own words about what the video is for makes the storyboard again. That needs an AI service; the

@@ -3,11 +3,13 @@
 The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux. It starts the engine for you, so you
 need no terminal and no Python. Your footage stays where it is and is never uploaded.
 
-**Status:** new. The first installers come with Rushes 0.4.
+**Status:** new. The installers are in the test versions of Rushes 0.4, on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases). They are marked Pre-release there.
 
 ## Install
 
-These links always give the newest version. Every version, with its notes and checksums, is on the
+These links give the newest finished version, so they work once Rushes 0.4 is out. Until then take the file of the same
+name from the newest test version. Every version, with its notes and checksums, is on the
 [releases page](https://github.com/jordanallenlewis/rushes/releases).
 
 | Computer | Download | How |
@@ -72,7 +74,7 @@ The app does this by itself, each once:
    [Martin Riedl](https://ffmpeg.martin-riedl.de) (Mac), under the GPL. The app checks the SHA-256 of what it gets.
 3. It downloads the engine: Python, the tools it uses, and Rushes itself. About 2 GB on disk.
 4. On Windows and Linux, if the NVIDIA driver reports a card, the welcome page offers NVIDIA support and shows
-   its download size (about 1.8 GB on Windows or 2.2 GB on Linux). You can skip it even while it downloads.
+   its download size (about 1.8 GB on Windows or 2.1 GB on Linux). You can skip it even while it downloads.
    These are NVIDIA's own libraries from PyPI, under
    [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They are not open source and not part of the installer.
    Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes

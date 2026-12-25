@@ -27,7 +27,7 @@ the opening and tail. `work/broll.json` stores these under `suggestions`. Each g
 suggestion when the window has no usable phrase. Suggestions also work with an empty library.
 They leave the rendered picture and review decisions unchanged.
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).
+Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit`, `transitions.*`, `cut.voice_lead_frames` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
 `broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
@@ -157,7 +157,7 @@ the span's `picture` in `work/broll.json`:
 - When the picture needs space filled on two sides, Rushes samples both edges after cropping across six points
   in the insert. If both edges share a steady plain colour, that colour extends to the frame edges. Otherwise the
   picture blends into a dimmer, less saturated blur over about 2% of the frame width. The choice and reason appear
-  in `picture.fill` and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
+  in `work/broll.json`, in the span's `picture` under `fill`, and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
 - A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
   globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
   `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a

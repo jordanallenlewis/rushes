@@ -48,8 +48,8 @@ need a real model or Node are marked (`slow`, `node`) and skip themselves when i
 optional tools reported as missing are normal.
 
 **Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
-scrub check, the changelog build, the CI-policy tests, action pinning, actionlint and zizmor. These are the gates that
-fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
+scrub check, the showcase hub, the documentation check (`scripts/docs_check.py`), the changelog build, the CI-policy
+tests, action pinning, actionlint and zizmor. These are the gates that fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
 runs one slice), balanced by the times in `tests/times.json` (`scripts/ci/test_times.py` writes them from CI's logs).
 
 Run the checks CI runs (the same commands, in the order CI runs them):
@@ -72,8 +72,8 @@ The selector caps importers and can miss runtime dependencies. CI still runs the
 
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
-The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser
-(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`); GitHub-hosted runs keep the defaults. The draft test counts the
+`RUSHES_E2E_BUDGET_S` and `RUSHES_SMOKE_CPU_BUDGET_S` loosen the budgets on a slow or shared computer; GitHub-hosted
+runs keep the defaults. The draft test counts the
 stages the draft skips instead of timing it, with one loose CPU bound that holds on every runner.
 
 To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
@@ -138,7 +138,7 @@ These are the places Rushes is built to be extended. Each is a small, self-conta
 2. Check it: `uv run rushes profile validate my-style` and `uv run rushes profile explain my-style` (every effective
    value and where it came from).
 3. Run it on the sample take: `uv run rushes run examples/sample-take --profile my-style`, and look at `out/qa.json`.
-4. Add it to the built-in profile table in `README.md` and [docs/profiles.md](docs/profiles.md);
+4. Add it to the built-in profile table in [docs/profiles.md](docs/profiles.md);
    `uv run pytest -q tests/test_profiles.py` checks every built-in loads and validates.
 
 ### Add a graphics template (a card style)
@@ -150,7 +150,7 @@ These are the places Rushes is built to be extended. Each is a small, self-conta
    `src/rushes/templates/lint.py` enforces it and fails the stage otherwise.
 3. Test: `uv run pytest -q tests/test_graphics.py` (lints every built-in template). To see it, set it in a profile
    (`graphics.lower_third = { template = "lower-third/my-style", at = "first_sentence", title = "", subtitle = "" }`) and run the sample take; rendering needs
-   `rushes tools install hyperframes` (Node 22.19+) or falls back to the built-in renderer.
+   `rushes tools install hyperframes` (Node 22.19+); without it the run skips the card and says why.
 4. Rules for motion, placement and sizes: [docs/stages/graphics.md](docs/stages/graphics.md),
    [docs/how-to/graphics.md](docs/how-to/graphics.md).
 
@@ -237,7 +237,7 @@ run again on `main` (full tier). The job names are the same in both tiers:
 
 | Check | What it runs | Locally |
 |---|---|---|
-| `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
+| `lint` | `ruff check` and `ruff format --check` on `src` and `tests`, `uv lock --check`, the changelog build | `scripts/check-fast.sh` |
 | `test (3.11)`, `test (3.13)` | on Python 3.11 and 3.13 (with the model extras and coverage). Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
 | `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced only with `full-ci` (with the end-to-end tests counted); on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
@@ -287,9 +287,8 @@ Suggestions (the check passes, the comment notes them):
 
 ### Where CI runs
 
-On this repository, CI runs on the maintainer's self-hosted Linux runners: every job gets a fresh sandboxed container
-that is destroyed afterwards, with no secrets and an internet-only network. Release and publishing jobs run on a
-separate trusted pool that never takes a pull-request job. On your fork, the same workflows run on GitHub-hosted
-runners, so you can see CI results before opening the PR. macOS and Windows install checks run on GitHub-hosted
-runners, and so do the Windows tests (`windows.yml`): a short set on every pull request, the whole suite after a merge.
+CI runs on GitHub-hosted runners, on this repository and on your fork, so you can see CI results before opening the PR.
+That includes the macOS and Windows install checks and the Windows tests (`windows.yml`): a short set on every pull
+request, the whole suite after a merge. Most release and container image jobs, and the nightly dependency check, run on
+the maintainer's own Linux runners, which never take a pull-request job.
 Workflow changes in a pull request are reviewed with extra care, and every action is pinned by commit SHA.

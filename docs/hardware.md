@@ -24,7 +24,7 @@ on the processor while the chosen GPU was free.
 
 | Key | Values |
 |---|---|
-| `hardware.accel` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`: where models run |
+| `hardware.accel` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`, `mps`: where models run |
 | `hardware.encode` | `auto` (default), `cpu`, `cuda`, `vaapi`, `qsv`, `amf`, `videotoolbox`: the delivery encoder, apart from `accel` |
 | `hardware.schedule` | `dag` (default: stages start as soon as their inputs exist) or `serial` |
 | `hardware.parallel` | stages at once on the CPU lane; 0 (default) = a quarter of the cores, 1 to 4 |
@@ -131,7 +131,8 @@ itself keeps the default, `"fallback"`: the run goes on with a warning.
 | transcribe | whisper.cpp | CUDA, Vulkan, Metal, ROCm/HIP (whichever your build has), CPU |
 | transcribe | faster-whisper (CTranslate2), the `asr` engine family | a remote worker's CUDA, CUDA (float16), CPU (int8) |
 | render, shorts | ffmpeg encode | NVENC (`cuda`), VideoToolbox, QSV, VAAPI, AMF, then libx264 / libx265 / SVT-AV1 |
-| picture (plugins), thumbnails, scan OCR | ONNX Runtime execution providers | CUDA, ROCm/MIGraphX, DirectML, CoreML, OpenVINO, CPU |
+| matte, measured depth, the thumbnail cut-out, audio tagging | ONNX Runtime execution providers | CUDA, ROCm/MIGraphX, CoreML, DirectML, CPU |
+| scan OCR, face finding, matte with MediaPipe | ONNX Runtime, MediaPipe | CPU |
 | skin, bokeh (static-plate frames) | PyTorch device (`rushes[gpu]`) | CUDA, ROCm (HIP), MPS (bokeh also XPU), then each stage's NumPy CPU path |
 | picture plugins (roadmap) | PyTorch device | CUDA, ROCm (HIP), MPS, CPU |
 | audio | ffmpeg filters, DeepFilterNet | CPU (real-time on one core) |
@@ -150,7 +151,7 @@ $USER, then log out and back in`.
 |---|---|---|---|---|
 | NVIDIA | `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (RTX 40+) | faster-whisper CUDA, whisper.cpp `-DGGML_CUDA=1` | ONNX Runtime CUDA EP | `pip install "rushes[cuda]"` (CUDA 13 for ONNX Runtime, cuBLAS 12 for speech) |
 | AMD | VAAPI on Linux (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi` on RDNA3+), AMF on Windows | whisper.cpp `-DGGML_VULKAN=1` or `-DGGML_HIP=1` | ONNX Runtime ROCm / MIGraphX | `pip install "rushes[rocm]"` (wheels from AMD's index; see ONNX Runtime docs) |
-| Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | ONNX Runtime OpenVINO EP | `pip install onnxruntime-openvino` |
+| Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | CPU on Linux (no engine uses OpenVINO yet), DirectML on Windows | `pip install "rushes[directml]"` on Windows |
 | Apple | VideoToolbox | whisper.cpp (Metal by default), mlx-whisper (roadmap) | ONNX Runtime CoreML EP | `pip install "rushes[apple]"` |
 | CPU | libx264, libx265, SVT-AV1 | faster-whisper int8, whisper.cpp | ONNX Runtime CPU | `pip install "rushes[asr]"` |
 

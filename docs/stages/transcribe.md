@@ -47,7 +47,7 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 
 ## Profile keys it reads
 
-`[transcribe]`, `hardware.accel`, and `lint.proper`.
+`[transcribe]`, `hardware.accel`, and `lint.proper`. Also `cut.fillers`, `cut.repeats` and `cut.false_starts` (they switch `verbatim` and `align` on), `screen.source`, and the texts the names are taken from (`transcribe.vocabulary`, below).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -70,12 +70,16 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 ## Inputs and outputs
 
 - Input: `work/voice.wav`, and a sidecar file in the take folder if present. Sidecar names, in order: `transcript.json`, `words.json`, `transcript.srt`, `transcript.vtt`.
-- `work/words.json`: `{schema, words: [{i, w, t0, t1}]}`.
+- `work/words.json`: `{schema, words: [{i, w, t0, t1}]}` (more fields when the words were aligned, below).
 - `work/sentences.json`: `{schema, sentences: [{id, w0, w1, t0, t1, text}]}`.
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.
-- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
+- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they stay in `words.json` marked `unheard`, so the cut protects the sound under them, but no caption or description shows them. `speech_gaps` lists speech with no words under it. `work/voice16.wav` is the 16 kHz copy fed to the engine.
 
 Sidecar formats: JSON as `[{"w", "t0", "t1"}]` or `{"words": [...]}`; SRT and VTT cue text is spread evenly across the cue, so word timing from those is approximate.
+
+With faster-whisper installed, the stage then compares the words with the speech it can hear. Where speech has no words, one
+word lasts 2 s or more, or several are squeezed together, it reads up to four stretches again and keeps the better
+version. What is still wrong is a warning: "Check the transcript at ... seconds".
 
 If no engine is available the stage writes an empty transcript and logs a warning. Word-based stages then fall back to silence detection.
 
@@ -101,7 +105,7 @@ and full stops in one window and write them in the next, which turned the first 
 sentence. A language without a primer, and `transcribe.language = auto`, get none. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
 written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word
 error rate fell from 0.54 to 0.29 with the names as vocabulary. faster-whisper also skips likely hallucinations in
-silences over 2 s (`hallucination_silence_threshold`). Alignment needs onnxruntime (the `align`
+silences over 2 s (`hallucination_silence_threshold`, not in batched decoding). Alignment needs onnxruntime (the `align`
 extra, also in `rushes[all]`) and the model, which is in the core set:
 
 ```

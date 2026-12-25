@@ -9,11 +9,11 @@ exact output rate, e.g. `30000/1001`): a piece starts on source frame `round(src
 frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (checked; a mismatch fails with
 `gate_failed`). Two paths:
 
-- **Fast path** (no mezzanine stage enabled, no overlay in `work/overlays/<stage>.json`, no redaction box in `work/redact.json`, no intro/outro, pieces in source
+- **Fast path** (no mezzanine stage enabled, no overlay in `work/overlays/<stage>.json`, no redaction box in `work/redact.json`, no intro/outro, no held first or last picture, pieces in source
   order): one ffmpeg pass. The kept pieces, the
   picture plan (look, fit, optional camera picture-in-picture), burned captions and the finished audio go to the
   fastest encoder that works on the machine. The picture is encoded once.
-- **Window path** (a pixel-changing stage such as skin or bokeh is enabled, overlays are registered, or redaction boxes exist): the last
+- **Window path** (a pixel-changing stage such as skin or bokeh is enabled, overlays are registered, redaction boxes exist, or any other condition above is not met): the last
   enabled pixel-changing stage (the writer) writes `work/mezz/<piece>.mkv` and the manifest `work/mezz.json`
   (`rushes.mezz/1`: each piece written, with its range cache key, or skipped with a reason). Render reads `work/mezz`
   only when a writer is enabled, and only the pieces the manifest lists; skipped pieces are read from the source. A
@@ -28,8 +28,8 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
   its pieces through the picture plan, adds the camera picture-in-picture, blurs the redaction boxes of `work/redact.json` active in the window on each source piece before the picture plan and fit (24x down, up, Gaussian; windows also split where a box starts or ends), composites only its own overlays bottom to
   top (each shifted so its own frame 0 lands on its start), burns the captions last in output time, and is written as
   a lossless FFV1 part (always FFV1; `render.mezzanine` only sets what the pixel stages write). Intro and outro clips
-  are conformed to FFV1 parts (plan size, exact rate, the master's colour). The intro is at the head by default or in
-  the EDL's frame-exact gap after the hook; the outro remains at the tail. Their audio is
+  are conformed to FFV1 parts (plan size, exact rate, the master's colour). The intro sits in
+  the EDL's frame-exact gap after the hook (the default), or at the head; the outro remains at the tail. Their audio is
   joined to the mix as PCM. Each sting part is trimmed to its counted CFR frame span and its joins dissolve in place
   for `render.bumper_transition_s` (0.3 s by default), changing no part or master frame count; 0 explicitly requests
   hard cuts. An after-hook sting also lets the presenter's natural post-word tail finish under its opening audio. The
@@ -79,8 +79,8 @@ Alternatives:
 | `render.height` | `1080` | Master height in pixels. |
 | `render.fps` | `0.0` | Master frame rate; 0 keeps the source rate. |
 | `render.upscale` | `false` | `false`: a main rush smaller than `width` x `height` in both directions is rendered at its own size (see below). `true`: always `width` x `height`. |
-| `render.audio_bitrate` | `"320k"` | AAC bitrate. |
-| `render.intro` | `""` | Intro clip; joined before the edit unless `intro.place = "after_hook"`. |
+| `render.audio_bitrate` | `"384k"` | AAC bitrate. |
+| `render.intro` | `""` | Intro clip; played after the opening hook, or in front of the edit with `intro.place = "start"` or when the edit is too short for a hook. |
 | `render.outro` | `""` | Outro clip joined after the edit. |
 | `render.bumper_transition_s` | `0.3` | In-place picture dissolve and presenter-tail overlap at sting edges; `0` requests hard cuts. |
 | `render.watermark` | `false` | Lay a brand mark (watermark / corner bug) over the delivered video (below). |
@@ -89,9 +89,9 @@ Alternatives:
 | `render.watermark_size` | `0.1` | The mark's width as a share of the frame's short side. |
 | `render.watermark_opacity` | `0.8` | Opacity of the mark. |
 | `render.watermark_start` / `render.watermark_end` | `0.0` | Seconds of the delivered video the mark shows between; end `0` = to the end. |
-| `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. |
+| `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. `"layered"`: this stage also writes `out/timeline-layered.otio`, every layer on its own track. |
 | `render.mezzanine` | `"ffv1"` | Mezzanine and window-part codec: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). |
-| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine at the end of a run whose own QA passed and that succeeded (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
+| `render.keep_mezzanine` | `false` | Keep `work/mezz/` after the master passes QA, and `work/render/` until then (a pass always removes it). With `false`, window parts go after every render and the mezzanine at the end of a run whose own QA passed and that succeeded (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
 | `hardware.accel` | `"auto"` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`. |
 | `hardware.codec` | `"h264"` | `h264`, `hevc` or `av1`. |
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |
@@ -103,7 +103,7 @@ and file size and adds no detail. The frame keeps the profile's aspect ratio, an
 sizes not below the rush's (a 640x480 rush under 1920x1080 gives 854x480). The cap applies only when the main rush
 (after rotation) is smaller in both directions, so a landscape rush under a vertical profile keeps the profile's size.
 It is applied when the run starts, so every stage, the QA `resolution` gate and the cache keys use the same size, and
-`rushes explain` shows `render.width` from `source size (render.upscale = false)`. A profile or platform that needs a
+the log of the run says it (`render: 640x360 for the 640x360 source (not upscaled to 1920x1080; ...)`). A profile or platform that needs a
 fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
@@ -133,14 +133,14 @@ fade-up and fade-down, so it fades with the picture and adds no pass. It sits `3
 corner, never over an intro or outro sting (a sting carries its own branding). Turned on with no image, or a missing
 one, the render fails with the fix. Shorts do not carry it.
 
-Set `intro.place = "after_hook"` to open on speech. The audio stage makes the EDL's sting span part of the mix timeline and replaces that span—not the whole mix—with the conformed intro audio before finishing, so music starts once under the hook and ambience, captions and later cues keep their final output times. Render inserts the conformed intro picture into the same span and muxes the already-finished mix.
+With `intro.place = "after_hook"` (the default) the video opens on speech. The audio stage makes the EDL's sting span part of the mix timeline and replaces that span—not the whole mix—with the conformed intro audio before finishing, so music starts once under the hook and ambience, captions and later cues keep their final output times. Render inserts the conformed intro picture into the same span and muxes the already-finished mix.
 
 ## Inputs and outputs
 
 - Input: `work/edl.json`, `work/picture.json`, `work/captions.ass`, `work/mix.wav`, `work/ingest.json`, and when present `work/overlays/<stage>.json` (with its clips); with a writer enabled, `work/mezz.json` (the render is keyed on the manifest, not on the folder) and the pieces it lists.
 - `out/master.mp4`: the master (faststart MP4, AAC audio). Like every video Rushes makes, it carries nothing the camera or phone wrote into the recording (location, device, owner, recording time, chapters).
 - `out/master.json`: file, runtime, size, encoder used, whether captions were burned, piece count, path (`fast` or `windows`), frames, and on the window path the window count, mezzanine codec and writer.
-- `work/render/` (window path, kept only with `render.keep_mezzanine`): `window_NNNN.mkv` parts, `intro.mkv`/`outro.mkv`, `joined.ffconcat`, `audio_full.wav` (with bumpers), filter scripts.
+- `work/render/` (window path; kept only with `render.keep_mezzanine`, and only until QA passes): `window_NNNN.mkv` parts, `intro.mkv`/`outro.mkv`, `joined.ffconcat`, `audio_full.wav` (with bumpers), filter scripts.
 - `work/master.filter`: the ffmpeg filter graph, useful when debugging a look.
 
 ## GPU and hardware
@@ -150,7 +150,7 @@ Set `intro.place = "after_hook"` to open on speech. The audio stage makes the ED
 | encode | cuda, videotoolbox, qsv, vaapi, amf, cpu |
 | decode (declared) | cuda, videotoolbox, qsv, vaapi, cpu |
 
-Only the encoder is chosen here. Render decodes in software. Run `rushes doctor` to see which encoders were detected and which passed the live probe.
+Only the encoder is chosen here (`hardware.encode` can name it apart from `hardware.accel`). Render decodes in software. A paired computer can do the last encode ([remote workers](../remote-workers.md)). Run `rushes doctor` to see which encoders were detected and which passed the live probe.
 
 ## How to drive it
 
@@ -159,7 +159,7 @@ rushes run <take> --profile talking-head --only render
 rushes run <take> --profile talking-head --set hardware.accel=cpu --only render
 rushes run <take> --profile talking-head --set hardware.codec=hevc --set hardware.quality=22 --only render
 rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set render.outro=./outro.mp4 --only render
-rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set intro.place=after_hook --from cut
+rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set intro.place=start --from cut
 rushes run <take> --profile vlog --set render.width=3840 --set render.height=2160 --only picture captions render
 ```
 

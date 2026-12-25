@@ -28,11 +28,13 @@ Press **New project** (or `N`):
 1. **Name** it: Rushes makes a folder with that name under the root.
 2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
    appear as they arrive; a file still being copied shows as *copying*.
-3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
+3. Under **Choices**, pick the profile that fits your video. To make your own first, use **Build from questions** in
+   **Profiles**: it is saved for every video after this one.
 4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
-   goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
+   goes to it and back. Then **Make storyboard**: you see the video as a sketch, and nothing is rendered before you
+   approve it. With **Hands-off** there is also **Start run**, which makes the video without that stop.
 
-In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
+**Try the example**, in the menu of the project list, adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
@@ -52,9 +54,9 @@ The conversation shows choices that affect the edit. Use a linked time to see th
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
 A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
-**Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
-**Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
-profile; **What's this?** opens the full sign-off guide.
+**Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
+the profile sets `review.signoff`. **Hands-on** also stops for the cut, look and package. [Sign-off](sign-off.md) says
+what each stop means.
 
 ## Name and delete projects
 
@@ -150,7 +152,7 @@ or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bi
 | A punch-in or push-in | seek into it, then drag the crop to move it, pinch (or the wheel, or `+` / `-`) to zoom | the move's framing: centre and scale |
 | The preview | pinch or Ctrl+wheel to zoom, two fingers to pan; `0` or the zoom label fits it again | nothing: only your view |
 
-A change shows at once on the picture and joins the proposed edits. **Apply and re-run from <stage>** saves your
+A change shows at once on the picture and joins the proposed edits. **Apply** (with the number of changes) saves your
 feedback, applies it and runs the take again; the run redoes every stage that is out of date, starting at the
 earliest one the change touches (for example `captions` for the band, `moves` for a crop), or earlier when an earlier
 Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
@@ -170,7 +172,7 @@ and the studio says so. A sentence split over two pieces counts by its part insi
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
-**Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+**Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.

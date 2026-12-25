@@ -213,11 +213,10 @@ people wrote.
 
 ### What makes it safe
 
-- The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
-  not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
+- The hub signs a list of all versions with their SHA-256. Rushes has the public keys built in (the one in use and the next) and refuses a list that is
+  not signed by one of them, a list with a lower number than one the same key signed before, and a first list that is more than
   three days old. A list past its date is refused, and nothing new is installed until there is a newer one. A list older than three days still counts, but Rushes says how
-  old it is: a site without the key could hold back a newer one that blocks a style. **Until the key
-  exists, Rushes refuses every list and installs nothing.**
+  old it is: a site without the key could hold back a newer one that blocks a style.
 - A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
 - The list also names blocked versions, with a reason. `get`, `try` and `update` say it and stop. A version whose author
   has left is known by its SHA-256. One you have keeps working, offline too, and

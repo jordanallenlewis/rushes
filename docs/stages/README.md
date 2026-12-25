@@ -13,61 +13,80 @@ leave their files in `out/`. `rushes publish` refuses such a run.
 
 ## Index
 
-"Full" means the stage does its whole job today. "Simple" means it works and is deterministic, and a stronger version is planned. Each page says what is still planned.
+"Full" means the stage does its whole job today. "Simple" means it works, with fewer choices so far. "Guide" is the page that
+shows how to use the stage.
 
-| Stage | Layer | What it does | Status | Page |
-|---|---|---|---|---|
-| ingest | source | Finds the media in the take, probes it, extracts the 48 kHz mono master audio, syncs extra files. | Full | [ingest](ingest.md) |
-| analyze | source | Face track (face port) and screen activity per rush, shared by later stages. | Full | [analyze](analyze.md) |
-| transcribe | words | Word-timed transcript and sentences (whisper.cpp, faster-whisper or a sidecar file). | Full | [transcribe](transcribe.md) |
-| retakes | words | Flags dropped takes, false starts, pure filler and talk aimed at the editor. | Full | [retakes](retakes.md) |
-| plan | words | Chapters and a topic line. | Simple | [plan](plan.md) |
-| cut | words | Builds and validates the edit decision list; exports an editable timeline. | Full | [cut](cut.md) |
-| scan | safety | Looks for secrets and personal data in what the edit keeps. | Simple | [scan](scan.md) |
-| picture | picture | Plans layout, fit, denoise, LUT and grade. | Simple | [picture](picture.md) |
-| broll | picture | B-roll inserts: short clips (a screen recording, a data animation) over the A-roll where their phrases are spoken; the voice goes on, the speaker can sit in the camoverlay card over them. Each span a vetoable `broll:` decision. | Full | [broll](broll.md) |
-| cards | picture | Experimental, off by default: presents local HTML, screenshots, or Linux-only network captures as tilted, vetoable source cards with a word-timed marker, source caption and blurred A-roll plate. | Full | [cards](cards.md) |
-| layout | picture | Presenter appearances: the camera full frame for the hook, opinions, section edges and the close of a screen recording, the screen with the card elsewhere; whole sentences, a target share, every beat a vetoable, movable `layout:` decision. | Full | [layout](layout.md) |
-| audio | picture | Cuts, cleans and levels the voice to a loudness target; mixes the soundscape's music and ambience beds ([soundscape](soundscape.md)). | Full | [audio](audio.md) |
-| matte | picture | Soft subject alpha per kept piece with a face (matte port: BiRefNet or MediaPipe + temporal filter). Off by default. | Full | [matte](matte.md) |
-| skin | picture | Very faint deterministic skin evening on the face (frequency separation, guided filter, redness pull; never generative). Off by default. | Full | [skin](skin.md) |
-| bokeh | picture | Background blur behind the subject like a fast lens: clean plate, disc kernels in linear light, edge decontamination, subject bit-exact. Off by default. | Full | [bokeh](bokeh.md) |
-| moves | picture | Camera moves on the base picture: slow push-ins toward the face, punch-ins that hide jump cuts (alternating framing); a screen recording stays whole and still, with close-ups only for text too small to read; crop + one scale, sub-pixel, never on overlays. `subtle` by default. | Full | [moves](moves.md) |
-| camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. Off by default; on in screen-tutorial. | Full | [camoverlay](camoverlay.md) |
-| graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. Off by default; on in screen-tutorial. | Full | [graphics](graphics.md) |
-| chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. Off by default. | Full | [chapter strip](chapter-strip.md) |
-| scenes | picture | Pictures drawn over the whole frame while something is explained, each growing out of the last on its word. Off by default. | Full | [drawn scenes](scenes.md) |
-| spokentype | picture | The spoken words as large type beside the speaker, on a side of the picture that falls into shade. Off by default. | Full | [spoken type](spoken-type.md) |
-| captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) |
-| sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. Off in base; talking-head and screen-tutorial default to graphics only, capped at one per minute. | Full | [soundscape](soundscape.md) |
-| render | picture | Renders the master in one ffmpeg pass. | Full | [render](render.md) |
-| qa | gate | Deterministic gates on the master. | Full | [qa](qa.md) |
-| package | derived | Title variants, description, chapters, tags, upload metadata. | Simple | [package](package.md) |
-| thumbnails | derived | Distinct real frames, cached cut-outs, validated direction, deterministic compositor. | Full | [thumbnails](thumbnails.md) |
-| shorts | derived | Stand-alone 9:16 clips with word-highlight captions. | Simple | [shorts](shorts.md) |
-| publish | (command) | Uploads the passed master to YouTube, private by default. | Full for YouTube | [publish](publish.md) |
+| Stage | Layer | What it does | Status | Page | Guide |
+|---|---|---|---|---|---|
+| ingest | source | Finds the media in the take, probes it, extracts the 48 kHz mono master audio, syncs extra files. | Full | [ingest](ingest.md) | [recordings](../how-to/recordings.md) |
+| analyze | source | Face track (face port) and screen activity per rush, shared by later stages. | Full | [analyze](analyze.md) | [recordings](../how-to/recordings.md) |
+| transcribe | words | Word-timed transcript and sentences (whisper.cpp, faster-whisper or a sidecar file). | Full | [transcribe](transcribe.md) | [words-and-names](../how-to/words-and-names.md) |
+| retakes | words | Flags dropped takes, false starts, pure filler and talk aimed at the editor. | Full | [retakes](retakes.md) | [cuts-and-pauses](../how-to/cuts-and-pauses.md) |
+| plan | words | Chapters and a topic line. | Simple | [plan](plan.md) | [chapters](../how-to/chapters.md) |
+| cut | words | Builds and validates the edit decision list; exports an editable timeline. | Full | [cut](cut.md) | [cuts-and-pauses](../how-to/cuts-and-pauses.md) |
+| scan | safety | Looks for secrets and personal data in what the edit keeps. | Simple | [scan](scan.md) | [hide-secrets](../how-to/hide-secrets.md) |
+| picture | picture | Plans layout, fit, denoise, LUT and grade. | Simple | [picture](picture.md) | [picture-and-size](../how-to/picture-and-size.md) |
+| broll | picture | B-roll inserts: short clips (a screen recording, a data animation) over the A-roll where their phrases are spoken; the voice goes on, the speaker can sit in the camoverlay card over them. Each span a vetoable `broll:` decision. | Full | [broll](broll.md) | [broll-interview](../how-to/broll-interview.md) |
+| cards | picture | Experimental: presents local HTML, screenshots, or Linux-only network captures as tilted, vetoable source cards with a word-timed marker, source caption and blurred A-roll plate. | Full | [cards](cards.md) | [source-cards](../how-to/source-cards.md) |
+| layout | picture | Presenter appearances: the camera full frame for the hook, opinions, section edges and the close of a screen recording, the screen with the card elsewhere; whole sentences, a target share, every beat a vetoable, movable `layout:` decision. | Full | [layout](layout.md) | [presenter](../how-to/presenter.md) |
+| audio | picture | Cuts, cleans and levels the voice to a loudness target; mixes the soundscape's music and ambience beds ([soundscape](soundscape.md)). | Full | [audio](audio.md) | [sound](../how-to/sound.md) |
+| moves | picture | Camera moves on the base picture: slow push-ins toward the face, punch-ins that hide jump cuts (alternating framing); a screen recording stays whole and still, with close-ups only for text too small to read; crop + one scale, sub-pixel, never on overlays. On, and `subtle`, unless a style says otherwise. | Full | [moves](moves.md) | [zooms](../how-to/zooms.md) |
+| matte | picture | Soft subject alpha per kept piece with a face (matte port: BiRefNet or MediaPipe + temporal filter). | Full | [matte](matte.md) | [background-blur](../how-to/background-blur.md) |
+| skin | picture | Very faint deterministic skin evening on the face (frequency separation, guided filter, redness pull; never generative). | Full | [skin](skin.md) | [background-blur](../how-to/background-blur.md) |
+| bokeh | picture | Background blur behind the subject like a fast lens: clean plate, disc kernels in linear light, edge decontamination, subject bit-exact. | Full | [bokeh](bokeh.md) | [background-blur](../how-to/background-blur.md) |
+| camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. | Full | [camoverlay](camoverlay.md) | [camera-overlay](../how-to/camera-overlay.md) |
+| graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. | Full | [graphics](graphics.md) | [graphics](../how-to/graphics.md) |
+| chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. | Full | [chapter strip](chapter-strip.md) | [chapters](../how-to/chapters.md) |
+| scenes | picture | Pictures drawn over the whole frame while something is explained, each growing out of the last on its word. | Full | [drawn scenes](scenes.md) | [drawn-scenes](../how-to/drawn-scenes.md) |
+| spokentype | picture | The spoken words as large type beside the speaker, on a side of the picture that falls into shade. | Full | [spoken type](spoken-type.md) | [drawn-scenes](../how-to/drawn-scenes.md) |
+| captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) | [captions](../how-to/captions.md) |
+| sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. | Full | [soundscape](soundscape.md) | [sound](../how-to/sound.md) |
+| render | picture | Renders the master in one ffmpeg pass. | Full | [render](render.md) | [picture-and-size](../how-to/picture-and-size.md) |
+| qa | gate | Deterministic gates on the master. | Full | [qa](qa.md) | [failed-check](../how-to/failed-check.md) |
+| package | derived | Title variants, description, chapters, tags, upload metadata. | Simple | [package](package.md) | [titles-and-thumbnails](../how-to/titles-and-thumbnails.md) |
+| thumbnails | derived | Distinct real frames, cached cut-outs, validated direction, deterministic compositor. | Full | [thumbnails](thumbnails.md) | [titles-and-thumbnails](../how-to/titles-and-thumbnails.md) |
+| shorts | derived | Stand-alone 9:16 clips with word-highlight captions. | Simple | [shorts](shorts.md) | [shorts](../how-to/shorts.md) |
+| publish | (command) | Uploads the passed master to YouTube, private by default. | Full for YouTube | [publish](publish.md) | [publish](../how-to/publish.md) |
 
-## The tool behind each stage
+## Stages that are off until a style switches them on
 
-| Stage | Default | Alternatives / plugins | Today |
-|---|---|---|---|
-| Transcribe | whisper.cpp, faster-whisper (MIT) | sidecar transcript; WhisperX, Parakeet (roadmap); CrisperWhisper (plugin, non-commercial weights) | full |
-| Retakes and filler | Rushes retake detector (deterministic) + optional LLM | | full |
-| Cut | word-boundary EDL; ffmpeg silencedetect; auto-editor (Unlicense) | | full |
-| Safety scan | built-in patterns, gitleaks (MIT), RapidOCR (Apache-2.0); on-screen secrets blurred | Presidio (roadmap) | full |
-| Audio | ffmpeg voice chain (de-plosive, expander, de-esser, compression, loudness), DeepFilterNet (MIT/Apache), ffmpeg-normalize (MIT) | LSP plugins (plugin) | full |
-| Matte | BiRefNet (MIT, ONNX Runtime; model picked for your hardware), MediaPipe selfie (Apache-2.0) | MatAnyone 2 (opt-in plugin in `plugins/rushes-matanyone2`, non-commercial) | full |
-| Skin | Rushes frequency separation on a MediaPipe face mesh (no generative model) | | full |
-| Background blur | Rushes bokeh: clean plate, disc blur in linear light, edge-aware composite; Video Depth Anything Small (Apache-2.0) for depth | | full |
-| Camera overlay | Rushes corner scorer + ffmpeg composite (rounded, circle, cut-out) | | full |
-| Motion graphics | HyperFrames (Apache-2.0, pinned): lower thirds, link, chapter and end cards | Remotion (plugin, source-available) | full |
-| Captions | pysubs2 (MIT) + libass (ISC), placed clear of faces and overlays | HyperFrames caption blocks (roadmap) | full |
-| Picture | ffmpeg (fit, denoise, LUT, grade) | auto-zoom (roadmap) | simple |
-| Render | ffmpeg, GPU encoder auto-pick with CPU fallback, lossless mezzanine for pixel stages | | full |
-| QA | ffmpeg ebur128 / blackdetect / freezedetect, Rushes gates (matte, skin, bokeh, overlays) | VMAF (informational), lip-sync check (roadmap) | full |
-| Thumbnails | real frames, matte cut-out, HTML templates, 320 px scorecard with RapidOCR | | full |
-| Package / shorts | Rushes packager, window finder | subject reframing with RF-DETR / MediaPipe (roadmap) | simple |
-| Publish | google-api-python-client (Apache-2.0), private by default | other platforms via the Publisher interface (roadmap) | full (YouTube) |
+| Stage | On in |
+|---|---|
+| cards | no built-in style: you switch it on |
+| layout | `news-explainer`, `screen-tutorial` |
+| matte | no built-in style: you switch it on |
+| skin | `screen-tutorial`, `short-vertical`, `talking-head`, `vlog` |
+| bokeh | no built-in style: you switch it on |
+| camoverlay | `screen-tutorial` |
+| graphics | no built-in style: you switch it on |
+| chapterstrip | no built-in style: you switch it on |
+| scenes | no built-in style: you switch it on |
+| spokentype | no built-in style: you switch it on |
+| sfx | `screen-tutorial`, `short-vertical`, `talking-head`, `vlog` |
+
+`rushes profile explain <style> --keys <section>` shows the setting and the file it comes from. Some stages that are on do
+nothing without something to do: `broll` needs a clip, `skin` a face.
+
+## The tools behind the stages
+
+What Rushes calls today. Where nothing else is named, the stage is Rushes' own code on NumPy, OpenCV and FFmpeg.
+
+| Stage | Without asking | When you install or choose it |
+|---|---|---|
+| transcribe | a transcript in the take, else whisper.cpp, else faster-whisper (all MIT) | word times from a wav2vec2 aligner (`align` extra) |
+| retakes, plan, package | rules | a language model: local first, or one you set up ([models](../models.md#text-model-tier)) |
+| cut | word boundaries from the transcript | silence only (FFmpeg), auto-editor (Unlicense), or the liveliest parts (`cut.engine`) |
+| scan | built-in patterns | gitleaks (MIT); RapidOCR (Apache-2.0) for text on screen |
+| audio | FFmpeg | DeepFilterNet (MIT/Apache-2.0) |
+| matte | BiRefNet (MIT), else MediaPipe (Apache-2.0) | MatAnyone 2, a plugin in `plugins/rushes-matanyone2` with non-commercial weights |
+| skin | MediaPipe face landmarks | |
+| bokeh | a flat background | depth from Video Depth Anything Small (Apache-2.0) |
+| analyze (faces) | YuNet (MIT), else MediaPipe | |
+| graphics | HyperFrames (Apache-2.0), installed with `rushes tools install hyperframes` | Cinetic Studio (Apache-2.0) |
+| captions | pysubs2 (MIT) and libass (ISC) | |
+| render | FFmpeg, on the graphics card when it can encode, else on the processor | |
+| qa | FFmpeg filters and Rushes' own measurements | VMAF, for information only, when FFmpeg has it |
+| publish | the YouTube API client (Apache-2.0, `publish` extra) | |
 
 Every component with its licence, hardware and update source is in the [component list](../components/README.md);
 [coverage](../reference/contract-coverage.md) says which ones Rushes calls today.
@@ -79,7 +98,7 @@ Stages run in this order, most fundamental first.
 1. **source**: ingest, analyze.
 2. **words**: transcribe, retakes, plan, cut. These decide what is said and what is kept.
 3. **safety**: scan. It runs on what is kept, before any picture work.
-4. **picture**: picture, broll, cards, layout, audio, matte, skin, bokeh, moves, camoverlay, graphics, chapterstrip, scenes, spokentype, captions, sfx, render. These build the master.
+4. **picture**: picture, broll, cards, layout, audio, moves, matte, skin, bokeh, camoverlay, graphics, chapterstrip, scenes, spokentype, captions, sfx, render. These build the master.
 5. **gate**: qa. A failed gate fails the run.
 6. **derived**: package, thumbnails, shorts. `publish` is a separate command and never runs by itself.
 

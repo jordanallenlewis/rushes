@@ -70,8 +70,8 @@ evidence), checked against the schema, which you accept or reject row by row. No
 accept. This follows the rule that runs through Rushes: a model may propose; code validates and decides.
 
 **From your words** ([#391](https://github.com/jordanallenlewis/rushes/issues/391)). A phrasebook maps common phrases
-deterministically, and the LLM port (any provider, local first) handles the rest. Today `rushes feedback apply
---propose` already does this for one take; this part brings it to the profile.
+deterministically, and the LLM port (any provider, local first) handles the rest. `rushes profile notes` does this for
+the profile, `rushes feedback apply --propose` for one take.
 
 **From your corrections** ([#392](https://github.com/jordanallenlewis/rushes/issues/392)). When you make the same fix
 take after take (reject every punch-in, drag the captions up, shorten every lower third), the feedback logs show it. A
@@ -83,8 +83,8 @@ video; your answer takes the place of the pattern. Only your own choices are lis
 subject.
 
 **From your own finished videos** ([#393](https://github.com/jordanallenlewis/rushes/issues/393)). Rushes measures a
-video you made in your style (shot rhythm, zoom frequency, caption density, music share) and proposes targets and
-settings. Only videos you own or have the rights to. Rushes reads local files you point at, never downloads, and keeps
+video you made in your style (its length, shot rhythm and punch-ins) and proposes targets
+(`rushes profile suggest VIDEO --style`). It does not measure captions or music. Only videos you own or have the rights to. Rushes reads local files you point at, never downloads, and keeps
 numbers only, never frames or audio.
 
 ## Reproducible runs
@@ -97,8 +97,8 @@ made, so the score and your feedback can tell them apart from the settings you p
 ## Versions and sharing
 
 A profile you refine for weeks needs history ([#396](https://github.com/jordanallenlewis/rushes/issues/396)). Every
-write by a Rushes command keeps the previous file. You can list, compare and restore versions, and export one
-self-contained file to share. An export refuses paths, hostnames and secrets.
+write by a Rushes command keeps the previous file. You can list, compare and restore versions, and export a
+style file with its lock file to share. An export leaves out paths, servers and the names of keys, and says so.
 
 ## In the studio
 
@@ -107,7 +107,7 @@ The studio shows this most-important-first ([#397](https://github.com/jordanalle
 1. the last run's score and its targets;
 2. your style notes and their mapping;
 3. pending suggestions from corrections and reference videos;
-4. the dozen settings that shape the look, each with a lock;
+4. the settings that shape the look, each with a lock;
 5. everything else, behind "All settings".
 
 ## What this is not

@@ -37,11 +37,15 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
 | `move:` | vetoes the camera move: edits.json `moves` `{kind, t, hide}`; the moves stage leaves it out (a vetoed punch-in leaves its jump cut uncovered) | `params`: `{"centre": [x, y], "scale": s}` (either or both; x, y 0-1 of the picture, s 1-3): edits.json `moves` `{kind, t, centre, scale}`. The moves stage keeps the move and its id and frames it there, within the source's headroom and inside the picture; a push-in changes only its end framing. On a screen recording that stays whole, `{"kind": "screen-reframe", "t": ..., "centre": [x, y], "scale": s}` in `edits.json` asks for a close-up at that moment |
 | `broll:` | leaves the insert out (`broll` `{insert, t, hide}`) | `hold` (seconds on screen) and `time` (start, output seconds; `edits.json` keeps it in take seconds, so the span stays on its words when a later change recuts the take): `broll` `{insert, t, hold, time}`. The broll stage keeps the span and sets its length and start, stopping at the spans next to it and the end of the video, and never under the span's on-screen floor (`broll.min_on_screen_s`, or the insert's `min_s` when larger); the stage log warns when it had to move or lengthen it, or left the change out for want of room |
+| `cover:` (a quiet zoom or dissolve over a cut) | leaves it out (`moves` `{kind, t, hide}`) | not supported |
+| `card:` (a source card) | hides it (`cards` `{url, t, hide}`) | not supported |
+| `layout:` (the presenter shown large) | stays on the screen there (`layout` `{t, hide}`) | `move`: `{"out0": s, "out1": s}`, output seconds: the veto, plus a pin at the new place |
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
 
-`approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
+The pack also lists `trim:` entries (a filler or a repeat). Feedback takes no `trim:` id: use `words` of the `cut:`, or
+`keep_trims` in `edits.json`. `approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
 
 A top-level `profile` sets per-take profile values, for example `{"captions.position": 0.82}` (where the captions'
 last line sits, as a share of the height). Only the keys the studio may set (`rushes.setkeys.SAFE_SET_KEYS`) are
@@ -79,6 +83,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
+| `history`, `effect`, `dry_run` | the ids of the new rows in `rushes edits list`; with `--dry-run`, what the next run would make again |
 | `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
 
 ## Typed directions
@@ -129,7 +134,7 @@ of the video, a piece up to the end of the take or the next piece. When that is 
 says so ("you asked for 10 s, but the city insert starts at 0:09.0"); a change that cannot happen at all is not
 understood.
 
-`data` holds `understood`, `via` (`rules` or `model`), `message`, and `changes`: each with the `decision` entry (or a
+`data` holds `understood`, `via` (`rules`, `model`, or `null` when it was not understood), `message`, and `changes`: each with the `decision` entry (or a
 `profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
 
 A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
@@ -217,8 +222,8 @@ the mark. The marked notes show again on the frame they were drawn on.
 - **A changed decision is a conflict.** When the pack's `rev` differs from the one you pinned, the decision changed
   since you looked at it (a re-run, another reviewer). It is reported and skipped; `--force` applies it anyway. The
   command still exits 0 when there are conflicts: check `data.conflicts` (each is also in `warnings`).
-- **Notes and free text are never applied.** They are listed for whoever drives Rushes. With `--propose` and an LLM
-  provider configured in the profile (`[llm]`; never from edits.json, which cannot set `llm.*`), the LLM port reads them and proposes decision entries in the same format; each
+- **Free text is never applied, and neither is a note the phrasebook does not understand.** They are listed for whoever drives Rushes. With `--propose` and an LLM
+  provider configured in the profile (`[llm]`; never from edits.json, which cannot set `llm.*`), the language model reads them and proposes decision entries in the same format; each
   proposal is checked like a feedback entry and returned under `proposals`, never applied (ADR 0002). Copy the ones
   you want into `feedback.json`. A note about the whole video's style ("fewer zooms", "tighter pauses", "bigger
   captions") becomes `profile_proposal`: values for the keys a take may set (`rushes.setkeys.SAFE_SET_KEYS`), checked
@@ -244,8 +249,8 @@ the mark. The marked notes show again on the frame they were drawn on.
 
 ## What it writes into edits.json
 
-Besides `cut`, `keep` and `chapters`, feedback uses three optional `edits.json` fields (schema `rushes.edits/2`).
-You can write them by hand too:
+Besides the fields named in the table above, such as `cut`, `keep`, `chapters`, `moves` and `cards`, feedback uses these
+optional `edits.json` fields (schema `rushes.edits/2`). You can write them by hand too:
 
 - `captions: [{"t": 1.53, "text": "New words"}, {"t": 7.2, "hide": true}]`: `t` is the take time of the source word
   the cue starts on (the pack's caption `src`). The cue keeps its source words, so its id stays and its rev changes.

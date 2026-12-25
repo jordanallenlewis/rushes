@@ -2,21 +2,23 @@
 
 Goal: the person on camera stays exactly as filmed, the room behind them goes soft like a fast lens, and optionally
 their skin tone is evened a little. Three stages do it, in this order: **matte** (who is the subject), **skin**
-(optional retouch) and **bokeh** (the blur). All three are off in every built-in profile.
+(optional retouch) and **bokeh** (the blur). Matte and bokeh are off in every built-in profile. Skin is on, very faint
+(`skin.strength = 0.21`), in `talking-head`, `screen-tutorial`, `vlog` and `short-vertical`, and off in the others.
 
 ## 1. Install the extras and the models
 
 ```bash
 pip install "rushes[matte,face]"
 rushes models fetch birefnet-general-lite        # the matte model "auto" picks on CPU or a GPU under 10 GB
-rushes models fetch birefnet-portrait            # GPUs with 10 GB or more
+rushes models fetch birefnet-portrait            # GPUs with 10 GB up to 24 GB
+rushes models fetch birefnet-hr-matting          # GPUs with 24 GB or more
 rushes models fetch mediapipe-face-landmarker    # skin's face mesh
 rushes models fetch mediapipe-selfie-multiclass  # sharpens skin's mask; also the matte/mediapipe engine
 rushes models fetch yunet                        # face track (analyze)
 ```
 
-`rushes models fetch` is the only command that downloads; `rushes run` never does. Each file is checked against its
-sha256. `rushes doctor` then shows which matte model and backend your machine will use.
+`rushes run` does not download these models, unless you set `models.auto_fetch_core = true`. Each file is checked against
+its sha256. `rushes doctor` then shows which matte model and backend your machine will use.
 
 ## 2. Turn the stages on in your profile
 
@@ -32,7 +34,7 @@ enabled = true
 strength = 0.8            # largest blur disc = strength x 2.5 % of the frame width
 
 [skin]
-enabled = true            # optional
+enabled = true            # already on in talking-head; false turns it off
 strength = 0.5            # 0 untouched ... 0.8 at most
 ```
 
@@ -88,8 +90,8 @@ or relights a face (ADR 0010); it only evens tone and redness on the pixels that
 
 ## Things to know
 
-- **Screen plus camera takes** (`screen-tutorial`): skin and bokeh work on the main rush. When the main rush is the
-  screen and you are on a separate camera file, neither touches the camera picture shown in the overlay.
+- **Screen plus camera takes** (`screen-tutorial`): skin and bokeh work on the separate camera file. The small camera
+  picture over the screen shows skin's result. The blur shows only where the camera fills the frame.
 - **Speed**: skin runs about 4x real time on CPU, bokeh about 1.2-1.5 s a frame on CPU (flat depth). Both cache per
   piece, so editing one sentence later re-renders only the pieces that changed.
 - **Depth**: `depth.engine = "depth/flat"` (default) blurs the whole background evenly. `"depth/vda-small"` (fetch

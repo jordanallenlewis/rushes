@@ -46,7 +46,8 @@ Each picture is checked: one thing (or four), on an even ground, nothing touchin
 it (needs the `ocr` extra). One that fails is made again once.
 
 **The whole scene is drawn with icons, never a mix,** when there is no image service, when a picture fails twice, when the
-video is not 16:9, or when the scene has a map, a chart, a share or two things side by side. Rushes says so once, and
+video is not 16:9, or when the scene has a map, a chart, a share, two things side by side, a sign, a number with
+a named source or more than six pictures. Rushes says so once, and
 `work/scenes.json` has the reason in `style_why`.
 
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut
@@ -84,7 +85,7 @@ soon as that is painted, and with icons until then. Looking at a storyboard neve
 (`scene`). Put a changed document in `edits.json`, or leave a scene out:
 
 ```json
-{"scenes": [
+{"schema": "rushes.edits/2", "scenes": [
   {"t": 12.4, "words": 14, "scene": {
     "objects": {"tree": {"icon": "tree"}, "acorn": {"icon": "acorn"}},
     "steps": [
@@ -102,14 +103,17 @@ soon as that is painted, and with icons until then. Looking at a storyboard neve
 | `show` | the first picture is drawn |
 | `next` | another one beside it with an arrow, out of `from`; the words have to say so |
 | `become` | one in its place, out of `from`; the words have to say so |
-| `beside` | another one beside it, with no arrow |
-| `fresh` | the stage is cleared and a new one drawn |
+| `beside` | another one beside it, with no arrow (rules only) |
+| `fresh` | the stage is cleared and a new one drawn (rules only) |
 | `count` | as many of them as the number says |
 | `share` | "nine out of ten" of them stay, the rest step back |
 | `number` | a number that does not count the picture |
 | `label` | words for it |
 | `map`, `place` | a map with the first place, and each next one (an object with `"kind": "map"`) |
 | `bar` | one more value of a chart (`"kind": "chart"`), with its year as the label |
+
+`beside` and `fresh` appear in the scenes the rules make. `edits.json` does not take them yet: a file with one of them
+is refused and the run stops with the reason.
 
 A scene written here is drawn even with `enabled = false`. The same check applies to it. A connected agent changes a
 scene the same way.

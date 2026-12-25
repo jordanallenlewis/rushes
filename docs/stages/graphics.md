@@ -101,13 +101,15 @@ re-renders from graphics onward and checks once more.
   HyperFrames' config, history and locks inside the install folder. Rushes never runs
   `npx <pkg>@latest` or the cloud, share, auto, publish or transcribe commands. Its dependency tree is permissive except
   sharp's prebuilt libvips (LGPL-3.0), loaded only inside the HyperFrames process.
-- Needs Node 22.19 or newer: `node` on `PATH`, or `RUSHES_NODE=/path/to/node` (recorded at install).
+- Needs Node 22.19 or newer: `RUSHES_NODE=/path/to/node` (recorded at install), or `node` on `PATH`. When neither will do,
+  the install command offers to fetch a private, pinned Node (`--yes` fetches it without asking).
 
 Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (thumbnails fallback).
 
 ## Profile keys it reads
 
-`[graphics]`, `brand_values`, `render.width`, `render.height`.
+`[graphics]`, `brand_values`, `render.width`, `render.height`, `captions.max_cps`, `cut.voice_lead_frames`, `qa.card_reading_margin_s` and the keys that
+place the caption band.
 
 | Key | Default | Meaning |
 |---|---|---|

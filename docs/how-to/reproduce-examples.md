@@ -1,7 +1,8 @@
 # Reproduce and compare an example
 
-Rushes keeps example media out of the repository. A checked-in `media.toml` pins every public source file by exact
-byte count and SHA-256; `SOURCE.md` carries its licence and attribution.
+Rushes keeps example media out of the repository. For an example you can download, a checked-in `media.toml` pins every
+public source file by exact byte count and SHA-256; `SOURCE.md` carries its licence and attribution. No such example is
+registered yet: `rushes examples list` says so. The [README example](#the-example-in-the-readme) below is made by hand.
 
 List examples without using the network, then explicitly fetch one:
 
@@ -30,8 +31,9 @@ belongs to a known example, `rushes doctor <run>` prints the check command as a 
 
 The before/after picture in the [README](../../README.md#example) is a reproducible example: one
 complete, unscripted answer from a public-domain NASA science interview, 52 seconds with fillers, false starts, pauses and quiet audio, plus a 30-second temperature-map animation
-as B-roll. Rushes edited it in one run with one profile,
-[`examples/profiles/nasa-interview.toml`](../../examples/profiles/nasa-interview.toml). The clip wipes between the raw take
+as B-roll. Rushes edited it in one run with one profile, an earlier version of
+[`examples/profiles/nasa-interview.toml`](../../examples/profiles/nasa-interview.toml). Today's version of that
+profile draws no cards, so a new run has no link card and its numbers can differ from the table. The clip wipes between the raw take
 and the same moment of the edit, and its strip marks the cuts across the raw take.
 
 | | Raw take | Rushes |
@@ -47,13 +49,14 @@ Visualization Studio, public domain (US government work); map data: NASA GISS GI
 added, and NASA does not endorse Rushes. Full provenance, hashes and credits: [docs/assets/demo/MANIFEST.md](../assets/demo/MANIFEST.md).
 
 Re-make it from a checkout of this repository. `ffmpeg` range-seeks into NASA's file, so you download about the 52
-seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner, the subject
-matte and a link card, so install those extras, their models and the card renderer (Node 22.19+) first:
+seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner and the
+subject matte, so install those extras and their models first (on a GPU with 10 GB or more, fetch the matte model
+`rushes doctor` names instead of `birefnet-general-lite`):
 
 ```bash
-pipx install "rushes[asr,align,matte,face,graphics]"
+pipx install "rushes[asr,align,matte,face]"
 rushes models fetch --core
-rushes tools install hyperframes
+rushes models fetch birefnet-general-lite
 SVS=https://svs.gsfc.nasa.gov/vis
 mkdir -p take
 ffmpeg -y -ss 129.45 -to 181.75 -i "$SVS/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4" \

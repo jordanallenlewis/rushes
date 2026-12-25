@@ -4,11 +4,11 @@
 
 ## What it does
 
-Builds the upload metadata from the edit, without reading the master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. It also writes the short text options the thumbnail stage can use. Every string is checked against platform rules and your banned-word list before the stage succeeds.
+Builds the upload metadata from the edit, without reading the master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. Every string is checked against platform rules and your banned-word list before the stage succeeds.
 
 ## Status
 
-**Simple.** Deterministic title fallback, scoring, chapters, tags and validation are complete. The model tier (a local server first, then a hosted provider only when configured; see [models](../models.md#text-model-tier)) writes title variants, a description lead, tags and thumbnail text, and its output is validated by code.
+**Simple.** Deterministic title fallback, scoring, chapters, tags and validation are complete. The model tier (a local server first, then a hosted provider only when configured; see [models](../models.md#text-model-tier)) writes title variants, a description lead and tags, and its output is validated by code.
 
 ### Title without a model
 
@@ -25,7 +25,7 @@ The deterministic title, in order:
 A title approved in the storyboard comes before all of these and is used as it is. Only two things win over it, and
 Review then gives the reason: a different `package.title`, and a title longer than `package.title_max`.
 
-Model titles are scored together with it; `Untitled video` is only a candidate when there is nothing else. Keyword research and a richer packaging planner are on the roadmap.
+Model titles are scored together with it; `Untitled video` is only a candidate when there is nothing else.
 
 ## Why this tool
 
@@ -48,7 +48,7 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `package.llm` | `true` | Let the model tier propose title variants, a description lead, tags and thumbnail text (all validated). With nothing detected or configured, deterministic copy is used. |
+| `package.llm` | `true` | Let the model tier propose title variants, a description lead and tags (all validated). With nothing detected or configured, deterministic copy is used. |
 | `package.title` | `""` | Fixed title; overrides generated titles. `{topic}` and `{take}` are substituted. |
 | `package.description` | `"{lead}\n\n{chapters}\n\n{links}\n\n{credits}\n\n{hashtags}"` | Description template. |
 | `package.tags` | `[]` | Tags always added. |
@@ -65,10 +65,10 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/words_out.json`, `work/plan.json`, `out/qa.json`.
-- `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths).
+- Input: `work/edl.json`, `work/words.json`, `work/trims.json`, `work/plan.json`, `work/graphics.json`. Not the master or its qa verdict.
+- `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths, and `end_screen` when the graphics stage drew one).
 - `out/description.txt`: title and description as plain text for review.
-- `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile` or `neutral`).
+- `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile`, `storyboard` or `neutral`).
 - `work/copy.json`: always written. The validated model answer when one was used, plus `text_tier` (`{tier, why, attempts}`) and `title_source`: which tier produced the text and why.
 - Events: a `decided` event for the title with every candidate and score.
 - Log: which server and model wrote the copy, or why the rules title was used.

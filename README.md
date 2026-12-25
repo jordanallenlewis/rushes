@@ -5,9 +5,11 @@
   </picture>
 </h1>
 
-<p align="center"><b>The open-source AI video editor that runs on your own machine.</b><br>
-Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
-or hand it the whole run.</p>
+<p align="center"><b>Raw recording in, finished video out.<br>
+See why every cut was made, and change any of them.</b></p>
+
+<p align="center">Rushes is an open-source AI video editor that runs on your own computer.<br>
+No account, no AI plan needed.</p>
 
 <!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
      30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
@@ -56,7 +58,7 @@ You need Python 3.11 or newer, [FFmpeg](https://ffmpeg.org/download.html) and [p
 
 ```bash
 pipx install "rushes[asr,align,face,serve]"
-rushes models fetch --core      # one download, about 400 MB
+rushes models fetch --core      # about 400 MB, once; the first run also fetches the speech model
 rushes serve --open             # the studio, in your browser
 ```
 
@@ -68,7 +70,7 @@ No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) us
 
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
 
-A **desktop app** for Windows, macOS and Linux comes with Rushes 0.4 ([more about it](docs/desktop.md)).
+A **desktop app** for Windows, macOS and Linux is in the test versions of Rushes 0.4 ([how to get it](docs/desktop.md)).
 **[Rushes Cloud](https://rushes.cloud)**, for people without the hardware, opens soon.
 
 If Rushes saved you an edit, a star helps others find it.
@@ -96,7 +98,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
 
 <p align="center">
   <img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."><br>
+    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker cut out in front of it. A strip below marks the 10 cuts across the 52-second raw take."><br>
   <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
 </p>
 

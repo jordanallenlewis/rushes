@@ -46,7 +46,7 @@ render gate: on (review.signoff)
 
 Every command takes `--json` and answers with the v1 envelope; `data` holds `path`, `enforced`, `signed` (the
 group just signed, or null) and `groups`, one entry per sign-off with `state` (`unsigned`, `signed`, `stale`),
-`changed`, `missing`, `drafts_changed`, `can_sign`, `at`, `note` and `sample`.
+`changed`, `missing`, `drafts_changed`, `can_sign`, `at`, `by` (`person` or `agent`), `note` and `sample`.
 
 ## What each sign-off covers
 
@@ -54,7 +54,7 @@ group just signed, or null) and `groups`, one entry per sign-off with `state` (`
 |---|---|---|
 | `cut` | ingest, analyze, transcribe, retakes, plan, cut, scan | the kept pieces, their order and the chapters (scan is included because its redactions rewrite the EDL) |
 | `look` | picture, audio, matte, skin, bokeh, camoverlay | look and sound: grade, the mix, matte, skin, bokeh and the camera overlay, judged on a sample |
-| `package` | graphics, captions | graphics and captions as they will be burned in |
+| `package` | graphics, chapterstrip, scenes, spokentype, captions | graphics, chapter labels, drawn scenes, large spoken words and captions as they will be burned in |
 
 A stage that is skipped (`stages.skip`) is approved as skipped. A stage that has not finished cannot be signed: the
 error tells you how far to run.
@@ -65,11 +65,8 @@ when they exist and `status` lists them under `drafts_changed` when they change,
 settings, QA and shorts are not part of any sign-off.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
-`qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor` and `qa.warn_only`: changing one of
+`qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.max_boom` and `qa.warn_only`: changing one of
 those re-opens `look`.
-
-Planned: title and description drafts made before the final render (so the package sign-off can hold them) are a
-later follow-up, and whether any built-in profile turns sign-off on is decided at the v0.3 release.
 
 ## Rules
 
@@ -97,10 +94,10 @@ When the video is finished and all three are signed, Rushes asks once which of y
 {
  "schema": "rushes.signoff/1",
  "signoffs": {
-  "cut": {"at": "2026-12-09T10:02:11Z", "stages": {"ingest": "<key>", "cut": "<key>", "scan": "<key>"},
+  "cut": {"at": "2026-12-09T10:02:11Z", "by": "person", "stages": {"ingest": "<key>", "cut": "<key>", "scan": "<key>"},
           "drafts": {}, "note": "pieces and chapters ok", "sample": "", "rushes": "0.1.0"}
  },
- "history": [{"at": "2026-12-09T10:02:11Z", "group": "cut", "action": "sign"}]
+ "history": [{"at": "2026-12-09T10:02:11Z", "group": "cut", "action": "sign", "by": "person"}]
 }
 ```
 

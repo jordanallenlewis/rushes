@@ -1,7 +1,7 @@
 # Media generation
 
 Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
-answer. Implemented: `image` (every provider, with a deterministic fallback) and `sfx` (sound effects), and
+answer. Implemented: `image` (with a deterministic fallback) and `sfx` (sound effects), and
 `video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see
 [how-to/wangp.md](how-to/wangp.md); for `voice` also any command-line text-to-speech program, see
 [A text-to-speech program](#a-text-to-speech-program)). These three have no deterministic fallback: when no provider can make the asset,
@@ -91,7 +91,7 @@ with a notice. Ordinary phrases such as `clock face`, `image of New York City`, 
 There is no built-in list of people.
 
 CLI topics are treated as untrusted transcript data. Fixed instructions precede a `<topic>...</topic>` data block; the
-topic is limited to 300 characters after control characters and literal delimiter strings are removed. CLI providers run
+topic is limited to 900 characters after control characters and literal delimiter strings are removed. CLI providers run
 in a fresh empty temporary directory with `workspace-write` and a minimal environment containing only sign-in/runtime
 variables (`PATH`, `HOME`, `USER`, locale variables, `TMPDIR`, `XDG_*`, `CODEX_HOME`) plus names explicitly allowed by
 the provider manifest. The default CLI command does not select a model; it adds `-m` only when that provider's table sets
@@ -171,8 +171,8 @@ timeout_s = 600
 - `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
   (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
   extra, a CUDA or ROCm GPU with at least 10 GB (idle parts stay in system memory; the peak is about 9 GB) and the
-  weights on disk. Rushes never downloads them: fetch them once with `hf download black-forest-labs/FLUX.2-klein-4B`
-  (the `hf` command comes with Diffusers). Until all three are there it is unavailable and says which is missing, in
+  weights on disk. A run never downloads them: fetch them once with `hf download black-forest-labs/FLUX.2-klein-4B`
+  (the `hf` command comes with Diffusers), or let `rushes tools install best` offer them (about 20 GB) on such a GPU. Until all three are there it is unavailable and says which is missing, in
   `rushes doctor` and in the notices of every image request that tried it. `model` in its provider table may name
   another repository or a local folder with the same pipeline. The thumbnails stage tries it, like every local image
   provider, even while `generate.enabled` is false ([thumbnails](stages/thumbnails.md#staged-scenes)).

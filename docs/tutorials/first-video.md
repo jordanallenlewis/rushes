@@ -1,101 +1,140 @@
 # Your first video
 
-This tutorial takes the CC0 sample take that ships with Rushes from raw footage to a checked master, a vertical short
-and thumbnails, then changes one decision and re-runs. It needs no GPU, no model download and no network: the take
-comes with its transcript. It takes about ten minutes, most of it reading.
+In this tutorial you edit a sample recording into a finished video, with a Short and thumbnails. Then you change one
+decision and run it again. You need no recording of your own, no graphics card and no model download: the sample comes
+with its transcript. The commands take a few minutes of computer time.
 
-You need Rushes and `ffmpeg` on your `PATH`: see [Install](../how-to/install.md) (the plain `rushes` install is enough
-here).
+You need Rushes and `ffmpeg`: see [Install](../how-to/install.md). The plain `rushes` install is enough here.
 
-## 1. Check the machine
+## 1. Check the computer
 
 ```bash
 rushes doctor
 ```
 
-`rushes doctor` lists what your machine can use: CPU count, GPUs, the ffmpeg encoders that actually work, optional
-tools and Python extras. Nothing in this tutorial needs more than ffmpeg. (Working from a clone instead: `uv sync`
-then prefix every command with `uv run`.)
+`rushes doctor` lists what your computer can use: processor, graphics cards, the video encoders that work, optional
+tools and Python extras. Many of them will be missing. That is fine: this tutorial needs only ffmpeg.
 
-## 2. Look at the take
+## 2. Get the sample
+
+Go to a folder where you want to work. Then:
 
 ```bash
-ls examples/sample-take
-# MANIFEST.md  take.mp4  transcript.json
+rushes project example first-video
+ls first-video
 ```
 
-`take.mp4` is a 51-second synthetic talking take with deliberate retakes ("let me say that again"), a filler "um" and
-long pauses. A **take** is just a folder with your media; `transcript.json` is optional (without it Rushes
-transcribes the audio itself once you install `rushes[asr]`).
+```text
+MANIFEST.md
+take.mp4
+transcript.json
+```
+
+`take.mp4` is 51 seconds of a made-up voice with mistakes put in on purpose: a sentence said twice, an "um", "let me say
+that again" and long pauses. Rushes calls such a folder a **take**: one folder per video, with your recordings in it.
+`transcript.json` holds the words. For your own recordings Rushes writes the words down itself, once `rushes[asr]` is
+installed.
 
 ## 3. Run it
 
 ```bash
-rushes run examples/sample-take --profile talking-head
+rushes run first-video --profile talking-head
 ```
 
-Each stage prints one line as it starts and finishes. On a laptop CPU the whole run takes well under a minute. The results
-land next to the take:
+Each step prints a line when it starts and when it is done. `--profile` names the style: `talking-head` is for one
+person who talks to the camera. The results are in a folder inside the take:
+
+```bash
+ls first-video/_rushes/talking-head/out
+```
 
 ```text
-examples/sample-take/_rushes/talking-head/
-  out/master.mp4        the finished video, captions burned in
-  out/captions.srt|vtt  caption tracks
-  out/meta.json         title, description with chapters, tags, privacy = private
-  out/thumbnail_1.jpg   the best thumbnail candidate (thumbnails.json has every scorecard)
-  out/short_1.mp4       a vertical clip
-  out/qa.json           every gate with its measured value
-  work/                 what each stage decided: transcript, retake flags, EDL, audio report ...
+captions.srt
+captions.vtt
+...
+master.mp4
+meta.json
+qa.json
+...
+short_1.mp4
+...
+thumbnail_1.jpg
+...
 ```
 
-Open `out/master.mp4`: the retakes, the "um" and the long pauses are gone, the sound is levelled to -16 LUFS and the
-captions follow the words. Then open `out/qa.json` and look at `pass` and `failed`: nothing is derived from a master
-that fails a gate.
+| File | What it is |
+|---|---|
+| `master.mp4` | The finished video, with captions in the picture |
+| `captions.srt`, `captions.vtt` | The captions as files |
+| `meta.json` | Title, description and tags; private until you say otherwise |
+| `thumbnail_1.jpg` | The first thumbnail |
+| `short_1.mp4` | An upright clip |
+| `qa.json` | Every check, with what was measured |
+
+Open `master.mp4`. It is about 31 seconds long. The repeated sentence, the "um" and the long pauses are gone, and the
+captions follow the words.
 
 ## 4. See why it cut what it cut
 
 ```bash
-cat examples/sample-take/_rushes/talking-head/work/transcript.txt
-rushes review examples/sample-take --profile talking-head
+cat first-video/_rushes/talking-head/work/transcript.txt
 ```
 
-`transcript.txt` lists every sentence with its id and source times; `work/edl.json` says which were cut
-(`cut_sentences`: here 2, the false start; 4, the "um"; 5, the first try at the pacing sentence; 6, "let me say that
-again"). `rushes review` writes `out/review/review.md`: a filmstrip and waveform at every cut, the gate table and the
-transcript marked kept or cut with the retake flags, so you can check the edit without scrubbing through the video.
+```text
+[0] 0.6-2.4 Welcome to this short sample take.
+[1] 3.9-8.5 Today I want to show you how a raw recording becomes a finished video.
+[2] 9.4-11.1 The first thing you need to know is that.
+[3] 12.9-17.4 The first thing you need to know is that every cut lands on a word boundary.
+[4] 18.7-18.7 Um.
+[5] 20.8-25.4 Long silences are tightened, so the pacing feels natural instead of rushed.
+[6] 27.9-29.2 Oops, let me say that again.
+[7] 31.0-34.3 Long silences are tightened, so the pacing stays natural.
+...
+[11] 48.3-49.0 Thanks for watching.
+```
 
-## 5. Change one decision and re-run
+Every sentence has a number and its place in the recording. Rushes left out five of them:
 
-Keep a sentence the retake detector cut, or cut one it kept, with an `edits.json` in the take folder (sentence ids from
-`transcript.txt`). Say you prefer the first try at the pacing sentence:
+- 2 is a false start.
+- 4 is only a filler.
+- 5 is the first try of a sentence that was said again.
+- 6 is talk aimed at the editor.
+- 11 is the last line. Rushes took it for a sentence that breaks off, and ended on the one before.
+
+Now make a page that shows this:
 
 ```bash
-echo '{"keep": [5], "cut": [7]}' > examples/sample-take/edits.json
-rushes run examples/sample-take --profile talking-head
+rushes review first-video --profile talking-head
 ```
 
-Only the stages that read the edits and the ones downstream re-run; ingest, analysis, transcription and the retake
-analysis come from the cache. The same goes for a profile change:
+Open `first-video/_rushes/talking-head/out/review/review.md`. It has a strip of pictures and the sound at each cut, every
+check, and the transcript with each sentence marked as kept or cut.
+
+## 5. Change one decision
+
+The goodbye was fine. Take it back. A file called `edits.json` in the take holds your own decisions:
 
 ```bash
-rushes run examples/sample-take --profile talking-head --set cut.max_pause=0.5
+echo '{"keep": [11]}' > first-video/edits.json
+rushes run first-video --profile talking-head
 ```
 
-re-runs the cut and everything after it, nothing before. Delete `edits.json` to go back.
+This run is shorter. The words and the analysis of the picture did not change, so Rushes takes them from the first run and
+makes again only what depends on the cut. The video now ends with "Thanks for watching."
 
-## 6. Make it yours
+`"cut": [8]` in the same file would leave sentence 8 out. Delete `edits.json` to go back to what Rushes chose.
+
+You can also change a rule instead of one sentence. This allows no pause longer than half a second. `rushes draft` makes a
+small, quick version to look at, and leaves the finished video as it is:
 
 ```bash
-rushes profile new my-show --extends talking-head
-rushes profile explain my-show --keys cut
+rushes draft first-video --profile talking-head --set cut.max_pause=0.5
 ```
 
-`profiles/my-show.toml` starts empty except for `extends`: add only what differs (`[cut] max_pause`, `[captions]`,
-`[audio] target_lufs` ...). Every key is in the [profile reference](../profile-reference.md).
+Open `first-video/_rushes/talking-head/work/draft/draft.mp4`.
 
 ## Where next
 
-- Blur the background behind a speaker: [how-to/background-blur.md](../how-to/background-blur.md).
-- Put your camera over a screen recording: [how-to/camera-overlay.md](../how-to/camera-overlay.md).
-- Lower thirds, link cards and end cards: [how-to/graphics.md](../how-to/graphics.md).
-- What each stage does and why it uses the tool it does: [stages/](../stages/README.md).
+- [Your own style](your-own-style.md): the second tutorial. Keep such rules in a file, so every video gets them.
+- [The studio](../how-to/gui.md): the same work in your browser.
+- [How-to guides](../how-to/README.md): one page per task, for your own recordings.

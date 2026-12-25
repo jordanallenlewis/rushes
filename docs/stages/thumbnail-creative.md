@@ -6,8 +6,8 @@ The creative tier writes a small, validated direction for the deterministic thum
 
 `rushes.thumb-creative/2` contains a generic two-to-five-word `plate_topic` and six to ten options. Each option contains:
 
-- one to three uppercase headline lines, totalling two to four grounded words;
-- exactly one emphasized, shortest line for the largest type;
+- one to three uppercase headline lines, totalling two to four grounded words (five for a measured change that names its subject);
+- exactly one emphasized line; code moves the emphasis to the line that carries the meaning;
 - a `white`, `hot`, or `cyan` role for each line;
 - the presenter's `subject_side`, with the headline placed opposite by the assembler;
 - a `warm` or `cool` mood;
@@ -61,8 +61,8 @@ With no usable concept the stage keeps the recipe and records why.
 
 With `thumbnails.creative.provider = "auto"`, Rushes asks a configured local OpenAI-compatible text model first, then an enabled hosted text provider. `"cli:codex"` runs the CLI in an isolated temporary directory with a minimal environment and read-only sandbox. `"none"` skips models.
 
-When no tier returns a valid brief, Rushes uses one deliberately plain direction made from the cleaned title and a cool
-mood. The result is flagged `needs_a_look`; the fallback does not infer hooks or themes. Repeated source frames alternate
+When no tier returns a valid brief, Rushes uses one deliberately plain direction with a cool mood. Its words are
+the next line of the [headline order](thumbnails.md): a stat card, a title card, then the title. The result is flagged `needs_a_look`; the fallback does not infer hooks or themes. Repeated source frames alternate
 subject side or mood. Code—not the creative tier—chooses every plate and panel.
 
 ## Privacy

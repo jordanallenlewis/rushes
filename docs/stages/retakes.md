@@ -26,7 +26,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[retakes]` and `[llm]`.
+`[retakes]` and `[llm]`, plus `transcribe.language` (with a script) and `scan.secrets`, `scan.pii` and `scan.words` (what is hidden from a hosted LLM).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -38,15 +38,15 @@ Alternatives:
 | `retakes.script` | `""` | A text file in the take folder with the script or its key lines: one take of each line is kept. |
 | `retakes.script_pick` | `"last"` | Which one: `last` (the last complete take) or `best` (the best score). |
 | `retakes.llm` | `false` | Ask the configured LLM to flag false starts, tangents, asides and filler too. |
-| `llm.provider` | `"none"` | `none`, `openai-compatible`, `openai` or `anthropic`. |
+| `llm.provider` | `"auto"` | `auto` (a local server if one answers), `none`, `openai-compatible`, `openai`, `anthropic`, `cli:claude-code` or `cli:codex`. |
 | `llm.base_url`, `llm.model`, `llm.api_key_env`, `llm.timeout`, `llm.max_tokens` | see [profile reference](../profile-reference.md) | Provider settings. Keys are read from the named environment variable, never from the profile. |
 
 ## Inputs and outputs
 
 - Input: `work/sentences.json`; with a script also the script, `work/words.json`, `work/ingest.json`, `work/voice.wav` and `edits.json`.
-- `work/flags.json`: `{schema, flags: {"<sentence id>": ["retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "other_take"]}}`, only for flagged sentences. With a script, `script` holds every take of each line, the one kept, the runner-up and why.
+- `work/flags.json`: `{schema, flags: {"<sentence id>": ["retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "other_take"]}}`, only for flagged sentences. `model` lists the labels the LLM added. With a script, `script` holds every take of each line, the one kept, the runner-up and why.
 
-The `cut` stage drops every flagged sentence unless `edits.json` lists it under `keep`.
+The `cut` stage (its `words` engine) drops every flagged sentence unless `edits.json` lists it under `keep`.
 
 ## The best take of each scripted line
 

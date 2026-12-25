@@ -149,7 +149,7 @@ place the metric gain is gone:
 | second refinement (clamped, guided finish) | 5.3e-03 | 2.8e-03 | 1.6e-02 | 1.5e-02 | **1.1e-02** |
 
 (The other four windows were not finished; with the first four already worse than raw they would not change the
-outcome.) Looking at the alpha and the blur at frame 760 (`previews/18-coarse-matte-refine.jpg`, MediaPipe raw,
+outcome.) Looking at the alpha and the blur at frame 760 (MediaPipe raw,
 refined, BiRefNet, with 4x crops of the head, shoulder and hand), the second version is still not better than the raw
 matte: a vertical seam at the side of the crown, slivers along the shoulder, a hole carved into the globe beside the
 hand and stair-stepped wrist edges. Where the subject's and the background's colours overlap, a colour model cannot

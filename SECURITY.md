@@ -12,7 +12,7 @@ possible. We will credit you in the advisory if you want that.
 
 ## Supported versions
 
-Rushes is pre-alpha software. Security fixes go to the latest release (and the `main` branch); older releases are not
+Rushes is in beta. Security fixes go to the latest release (and the `main` branch); older releases are not
 patched.
 
 ## Scope
@@ -41,10 +41,11 @@ each of them off:
 | An AI agent you connect (`rushes agent`, `rushes mcp`) | you start it | what the Rushes tools return, after the same check; files the agent opens by itself are not covered |
 | Publishing | you run `rushes publish` | the finished video and its text |
 | Shared styles | you use one of the `rushes profile` commands for them (`search`, `look`, `get`, `try`, `update`, `fork`, `publish`, `withdraw`, `rate`, `report`, `sign-in`, `sign-out`) or the same in the studio, or open **Settings, Account** while signed in; never by itself and never during a run | the words you search for and the style's name. After you sign in and only for what you confirm: the style you publish, your rating, your report. Signing in sends your system (such as Linux) and the version of Rushes, which the site shows you. After a sign-out the site could not be told of, the ended sign-in goes along with your next request, so that it is ended there too. No take data |
-| Downloads | `rushes models fetch`, `rushes tools install`, example footage, a missing model you choose to download in the studio; a speech model the first time it is used | no take data |
+| Downloads | `rushes models fetch`, `rushes tools install`, example footage, a missing model you choose to download in the studio; the first start of the desktop app (FFmpeg and the engine) and the NVIDIA support it offers; a speech model the first time it is used; missing core models during a run with `models.auto_fetch_core = true` | no take data |
 | Looking for a newer Rushes | the desktop app: soon after it starts and every six hours, unless you switch that off (it asks at the first start), and once more right before it installs an update. Every other installation: when you press **Check for updates** in Settings, and once a day while the studio is open only if you switch that on there | a request to GitHub for the newest release. When there is a newer one, the desktop app also downloads it from GitHub by itself, unless you chose **Later** for it; it installs only when you say so. Nothing about you or your videos is sent. GitHub sees your IP address |
 | Looking for newer versions of the parts (`rushes deps check`) | you run it; Rushes never does by itself | the names of the parts Rushes is built from, to the places they come from: GitHub, GitLab, PyPI, npm, Debian, Docker Hub, Hugging Face and the sites of some models. They see your IP address |
 | Paired devices | when the studio opens and every minute while it is on screen, once a device is paired; also when you open **Hardware** and when an edit starts | the question whether the device is there and what it can do, with the token the two agreed on when you paired them, over their encrypted connection. The device's answer names its version and its parts. A worker you set with `RUSHES_REMOTE_URL` is not asked this |
+| Finding devices (needs `rushes[discovery]`) | you search for devices, with `rushes worker search` or in the studio, or share this one | a search on your local network. A device that is shared answers with its address, its graphics card and memory, and its version of Rushes |
 
 Rushes looks for a language model server on your own machine (ports 8080, 11434 and 1234 on `127.0.0.1`) unless
 `llm.provider = "none"`.
@@ -54,7 +55,8 @@ sign-in half done, is still told to the site, so that the sign-in ends there too
 well). The list that says which styles are real is signed;
 Rushes checks the signature, and every rule for a [shared style](docs/reference/shared-styles.md) again, on your computer.
 
-Rushes has no telemetry. Two libraries it uses do, in their newer releases, and Rushes keeps both quiet: ONNX Runtime
+Rushes sends no usage data. It holds the code for anonymous [usage reports](docs/reference/telemetry.md), but there is no
+address to send them to. Two libraries it uses do send some, in their newer releases, and Rushes keeps both quiet: ONNX Runtime
 reports usage to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set, so Rushes sets it (a value you set yourself is
 kept); MediaPipe reports usage to Google from 0.10.34 on and has no off switch, so Rushes installs 0.10.33.
 

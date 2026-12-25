@@ -1,7 +1,7 @@
 # Changes of a storyboard
 
 `rushes storyboard edit <take> --do '<JSON>'` changes a storyboard, and so does the agent tool `rushes_storyboard_edit`.
-`--do` takes a list. All of it is carried out or none of it, and one undo (`rushes edits undo <take>`) takes it back.
+`--do` takes a list of 1 to 40 changes, also for a single one. All of it is carried out or none of it, and one undo (`rushes edits undo <take>`) takes it back.
 
 ```sh
 rushes storyboard view harbour

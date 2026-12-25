@@ -24,7 +24,7 @@ writes (ADR 0020).
 | source | ingest, analyze | everything else is in master-audio time |
 | words | transcribe, retakes, plan, cut | the edit is decided on words, before any pixel work |
 | safety | scan | secrets and personal data are caught before render (scan may rewrite the EDL) |
-| picture | picture, audio, matte, skin, bokeh, camoverlay, graphics, captions, render | one render pass makes the master |
+| picture | picture, broll, cards, layout, audio, moves, matte, skin, bokeh, camoverlay, graphics, chapterstrip, scenes, spokentype, captions, sfx, render | one render pass makes the master |
 | gate | qa | deterministic gates; a failing master fails the run and cannot be published |
 | derived | package, thumbnails, shorts | prepared beside the master; publishing needs a master that passed the gate |
 
@@ -35,7 +35,7 @@ The layers are the display order and the order of `rushes run --serial`. They ar
 The run order is a graph derived from the declarations: stage B depends on stage A when one of B's `needs` matches a
 file A writes (`rushes.pipeline.stage_graph`). `rushes run` executes it (`rushes.sched`): every stage starts as soon
 as its dependencies have finished, so analyze and transcribe run together right after ingest, package and thumbnails
-are made while the picture layers work, captions run beside matte, skin and bokeh. Shorts reframe from the mezzanine qa keeps, so they follow qa.
+are made while the picture layers work, captions run beside matte, skin and bokeh. Shorts are built from the same layers as the master, so they run beside render and qa.
 
 Each stage gets a **lane**: `cpu` (this machine), `gpu:<backend>` (a local GPU encoder or model backend, such as
 `gpu:vaapi`) or `remote:<machine>` (a [remote worker](remote-workers.md)). An engine stage takes the lane its engine
@@ -60,8 +60,8 @@ in full; a file a stage wrote is keyed by its producer's stage key, recorded in
 `state.json` `files` (a file changed since, by hand, falls back to size + first/last MiB). The decisions in
 `pipeline.CONTENT_KEYED` (sentences, flags, plan, salience, edl) are keyed by their content instead: a step that ran
 again and decided the same re-runs nothing after it. A stage re-runs when its key
-changes or an output is missing. Changing `captions.max_chars` therefore re-runs captions, render, qa and the derived
-stages, but not transcription, cut or audio. `--force` ignores the cache; `--only`, `--from` and `--to` select stages.
+changes or an output is missing. Changing `captions.max_chars` therefore re-runs captions, the stages that keep clear of them (such as broll and
+graphics), render, qa and the derived stages, but not transcription, cut or audio. `--force` ignores the cache; `--only`, `--from` and `--to` select stages.
 Ingest, analyze and transcribe also keep their results in the take (`<take>/_rushes/.stages/`), so another profile of
 the same take reuses them when their key is the same (see [caching](explanation/caching.md)). Every other stage keeps its
 earlier results in the run folder (`<run>/.stages/`), so an undone edit gets them back and runs nothing.
