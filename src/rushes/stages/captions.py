@@ -1015,9 +1015,10 @@ def fits(c: list[list], max_chars: int, lines: int) -> bool:
 
 def _readable(part: list[list], until: float | None, r: Reading) -> bool:
     """Round the available duration once. Rounding absolute endpoints separately can gain or lose a
-    frame when a trim shifts both words and their timestamps are stored to the millisecond (#732)."""
+    frame when a trim shifts both words and their timestamps are stored to the millisecond (#732).
+    It is taken in whole milliseconds, as the words are: the end of the edit is not rounded with them (#961)."""
     frames = _need_f(len(_txt(part)), r) + r.gap_frames
-    return until is None or (until - part[0][0] + EPS_T) * r.fps >= frames - 0.5
+    return until is None or (round(until - part[0][0], 3) + EPS_T) * r.fps >= frames - 0.5
 
 
 def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:

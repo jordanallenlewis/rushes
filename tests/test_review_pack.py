@@ -1185,6 +1185,16 @@ _HALF_961 = [
     [21.41, 21.61, "really", 3],
     [21.71, 21.96, "click", 4],
 ]
+_END_961 = [  # the end of the video is not rounded with the words: here it decides whether the last word stands alone
+    [0.2, 0.6, "now.", 0],
+    [2.0, 2.5, "watch.", 1],
+    [3.5, 4.0, "click.", 2],
+    [5.0, 5.5, "save.", 3],
+    [6.5, 7.0, "here.", 4],
+    [8.0, 8.25, "so.", 5],
+    [8.35, 8.75, "works", 6],
+    [9.25, 9.783, "so.", 7],
+]
 _HALF_TWO_CUTS_961 = [
     [3.108, 3.233, "so", 0],
     [18.113, 18.313, "works.", 1],
@@ -1205,6 +1215,7 @@ _HALF_TWO_CUTS_961 = [
 @example(e=(_PAUSE_961, [0], 0), fps=60.0, shape=(32, 1), frames=1)
 @example(e=(_ROOM_961, [0], 0), fps=60.0, shape=(18, 2), frames=1)
 @example(e=(_HALF_961, [0], 0), fps=25.0, shape=(32, 1), frames=2)
+@example(e=(_END_961, [0], 0), fps=30000 / 1001, shape=(32, 1), frames=1)
 @example(e=(_HALF_TWO_CUTS_961, [0, 1], 0), fps=25.0, shape=(18, 2), frames=1)
 def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, frames):
     """Trim the piece before one cut by 1-2 frames (every later word moves; output words are re-rounded to the
