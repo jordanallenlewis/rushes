@@ -765,7 +765,7 @@ def _check_transcript(
 
     import soundfile as sf  # noqa: PLC0415
 
-    from ..transcript_fit import repair, speech_spans  # noqa: PLC0415
+    from ..transcript_fit import drop_echoes, repair, speech_spans  # noqa: PLC0415
 
     speech = speech_spans(wav)
     duration = sf.info(wav).duration
@@ -794,7 +794,9 @@ def _check_transcript(
                     word[key] += start
         return new
 
-    result, issues = repair(words, speech, duration, decode, primer)
+    words, echoed = drop_echoes(words, speech, duration, decode, primer)
+    result, issues = repair(words, speech, duration, decode)
+    issues = sorted([*echoed, *issues], key=lambda p: p.start)
     for issue in issues[:5]:
         message = f"Check the transcript at {issue.start:.2f}–{issue.end:.2f} seconds: {issue.reason}."
         log(f"transcribe: {message}")

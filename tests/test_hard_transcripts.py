@@ -128,7 +128,7 @@ ECHOED = "And, um, we use the data, and, um, we use the data, and we use"
 @pytest.mark.parametrize("really_said", [False, True])
 def test_the_recogniser_giving_back_its_own_primer_is_heard_again(really_said):
     """Two seconds of "um" became three times "we use the data", words of the text Rushes primes the recogniser with."""
-    from rushes.transcript_fit import repair
+    from rushes.transcript_fit import drop_echoes
 
     before, after = _spread("Long silences are tightened.", 0.5, 2.5), _spread("Thanks for watching.", 7.0, 8.5)
     words = [*before, *_spread(ECHOED, 3.5, 5.5), *after]
@@ -140,7 +140,7 @@ def test_the_recogniser_giving_back_its_own_primer_is_heard_again(really_said):
         heard = _spread(ECHOED, 3.5, 5.5) if really_said else [{"w": "Um.", "t0": 3.6, "t1": 5.2}]
         return sorted([*inside, *heard], key=lambda w: w["t0"])
 
-    out, issues = repair(words, [(0.5, 2.5), (3.5, 5.5), (7.0, 8.5)], 9.0, decode, T.VERBATIM_PROMPTS["en"])
+    out, issues = drop_echoes(words, [(0.5, 2.5), (3.5, 5.5), (7.0, 8.5)], 9.0, decode, T.VERBATIM_PROMPTS["en"])
     assert len(asked) == 1 and asked[0][0] <= 3.5 and asked[0][1] >= 5.5
     text = " ".join(w["w"] for w in out)
     assert text == f"Long silences are tightened. {ECHOED if really_said else 'Um.'} Thanks for watching."
@@ -171,7 +171,7 @@ def test_an_arrow_in_the_text_is_no_time(tmp_path):
 
 
 def test_sentences_that_sound_like_the_primer_take_no_try_from_lost_speech():
-    from rushes.transcript_fit import repair
+    from rushes.transcript_fit import drop_echoes, repair
 
     line = "Every day we use the data here."
     words = [w for k in range(5) for w in _spread(line, 10.0 + 40 * k, 12.2 + 40 * k)]
@@ -181,15 +181,77 @@ def test_sentences_that_sound_like_the_primer_take_no_try_from_lost_speech():
         lost = _spread("This was lost before now.", 200.0, 204.0)
         return [w for w in [*words, *lost] if a <= w["t0"] and w["t1"] <= b]
 
-    out, issues = repair(words, speech, 207.0, decode, T.VERBATIM_PROMPTS["en"])
+    out, open_ = drop_echoes(words, speech, 207.0, decode, T.VERBATIM_PROMPTS["en"])
+    assert out == words and len(open_) <= 1
+    out, issues = repair(out, speech, 207.0, decode)
     assert "lost" in [w["w"] for w in out] and not [p for p in issues if p.missing]
 
 
 @pytest.mark.parametrize(("second", "kept", "told"), [([], False, False), (None, True, True)])
 def test_an_echo_over_noise_goes_and_one_nobody_could_check_is_told(second, kept, told):
     """[]: the second look hears nothing, and neither does the speech detector. None: the second look failed."""
-    from rushes.transcript_fit import repair
+    from rushes.transcript_fit import drop_echoes
 
     before = _spread("Long silences are tightened.", 0.5, 2.5)
-    out, issues = repair([*before, *_spread(ECHOED, 10, 14)], [(0.5, 2.5)], 20.0, lambda a, b: second, T.VERBATIM_PROMPTS["en"])
+    words = [*before, *_spread(ECHOED, 10, 14)]
+    out, issues = drop_echoes(words, [(0.5, 2.5)], 20.0, lambda a, b: second, T.VERBATIM_PROMPTS["en"])
     assert (len(out) > len(before)) is kept and any("primed" in p.reason for p in issues) is told
+
+
+@pytest.mark.parametrize(
+    ("said", "second"),
+    [
+        (  # the second look hears no hesitation and mishears a word
+            "So, um, we use the, uh, data that the customers send us, and, um, it's, uh, basically the same, uh, every week.",
+            "So, we use the update that the customers send us, and it's basically the same every week.",
+        ),
+        (  # ... or makes up words at the start of its window
+            "Here is how the two machines compare. It's basically the same thing, but the second one is quieter.",
+            "When we compare, it's basically the same thing, but the second one is quieter.",
+        ),
+        ("We use the data from both of them, every single day.", "We use the data from both. Of them every single day."),
+    ],
+)
+def test_a_speaker_may_say_the_words_of_the_primer(said, second):
+    """Everyday words, some of them the primer's: the transcript was right and stays as it is, hesitations included."""
+    from rushes.transcript_fit import drop_echoes, echoes
+
+    primer, words = T.VERBATIM_PROMPTS["en"], _spread(said, 1.0, 9.0)
+    assert echoes(words, primer)  # it does look like one
+    out, issues = drop_echoes(words, [(1.0, 9.0)], 10.0, lambda a, b: _spread(second, 1.1, 9.0), primer)
+    assert out == words and issues == []
+
+
+@given(data=st.data())
+def test_words_around_an_echo_are_never_touched(data):
+    from rushes.transcript_fit import drop_echoes
+
+    talk = st.lists(st.sampled_from(["tea", "Press", "stop.", "we", "the", "um,", "data", "red"]), min_size=1, max_size=8)
+    before, after = (_spread(" ".join(data.draw(talk)), *t) for t in ((0.5, 2.5), (7.0, 9.0)))
+    heard = _spread(" ".join(data.draw(talk)), *sorted(data.draw(st.tuples(st.floats(0, 5), st.floats(5.1, 10)))))
+    words = [*before, *_spread(ECHOED, 3.5, 5.5), *after]
+    out, _ = drop_echoes(words, [(0.5, 2.5), (3.5, 5.5), (7.0, 9.0)], 10.0, lambda a, b: heard, T.VERBATIM_PROMPTS["en"])
+    for w in [*before, *after]:
+        if w["w"] not in ("we", "the", "um,", "data"):  # those may belong to the echo
+            assert any(x is w for x in out)
+    assert all(x["t0"] <= y["t0"] for x, y in zip(out, out[1:]))
+
+
+def test_the_transcribe_step_takes_an_echo_out(ctx_factory, monkeypatch):
+    """The step tells the second look which text the first one was given."""
+    import numpy as np
+    import soundfile as sf
+
+    from .test_asr_context import heard_voice
+
+    ctx = ctx_factory(**{"transcribe.language": "en", "transcribe.verbatim": "on", "transcribe.align": "none"})
+    heard_voice(ctx.w("voice.wav"))
+    sf.write(ctx.w("voice16.wav"), np.zeros(16000 * 10, np.float32), 16000)
+    looks = iter([_spread(ECHOED, 3.5, 5.5), [{"w": "Um.", "t0": 2.0, "t1": 3.0}]])
+    monkeypatch.setattr(T, "asr_engine", lambda _ctx: "faster-whisper")
+    monkeypatch.setattr(T, "faster_whisper", lambda *a, **k: next(looks))
+    monkeypatch.setattr(T, "run", lambda *a, **k: None)
+    monkeypatch.setattr(T, "_voice_seconds", lambda _ctx: 10.0)
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda _wav: [(3.5, 5.5)])
+    T.transcribe(ctx)
+    assert [w["w"] for w in json.loads(ctx.w("words.json").read_text())["words"]] == ["Um."]

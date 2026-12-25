@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 
 Span = tuple[float, float]
@@ -35,39 +36,9 @@ class Problem:
     missing: bool = False
 
 
-def _token(w: dict) -> str:
-    return "".join(c for c in w["w"].casefold() if c.isalnum())
-
-
-def echoes(words: list[dict], primer: str) -> list[Problem]:
-    """Where the recogniser gives back the text it was primed with (``primer``) instead of what is said: at least
-    ``ECHO_WORDS`` words in the primer's own order, with every word around them that the primer holds too. It does that
-    over a hesitation, a breath or noise. A speaker can say such words: the look at the place without a primer decides."""
-    said = [t for part in primer.split() if (t := _token({"w": part}))]
-    if len(said) < ECHO_WORDS:
-        return []
-    known, runs = set(said), {tuple(said[k : k + ECHO_WORDS]) for k in range(len(said) - ECHO_WORDS + 1)}
-    # the primer is full of hesitations, which come and go: the same words without them count as well
-    fluent = [t for t in said if len(t) > 2 or t in ("we", "it", "is")]
-    runs |= {tuple(fluent[k : k + ECHO_WORDS]) for k in range(len(fluent) - ECHO_WORDS + 1)}
-    rows = [(k, t) for k, w in enumerate(words) if (t := _token(w))]
-    found, k = [], 0
-    while k < len(rows):
-        end = k
-        while end < len(rows) and rows[end][1] in known:
-            end += 1
-        got = [t for _, t in rows[k:end]]
-        plain = [t for t in got if len(t) > 2 or t in ("we", "it", "is")]
-        if any(tuple(ts[j : j + ECHO_WORDS]) in runs for ts in (got, plain) for j in range(len(ts))):
-            a, b = words[rows[k][0]]["t0"], words[rows[end - 1][0]]["t1"]
-            found.append(Problem(a, b, ECHO, max(b - a, 0.15)))
-        k = max(end, k + 1)
-    return found
-
-
-def problems(words: list[dict], speech: list[Span], primer: str = "") -> list[Problem]:
+def problems(words: list[dict], speech: list[Span]) -> list[Problem]:
     """Count only voiced time inside each gap. A single short word can be a perfectly good 'a' or 'I'."""
-    found = echoes(words, primer)
+    found = []
     cursor = 0.0
     j = 0
     heard = [w for w in words if not w.get("unheard")]
@@ -93,7 +64,7 @@ def problems(words: list[dict], speech: list[Span], primer: str = "") -> list[Pr
         if i >= 2 and b - heard[i - 2]["t0"] <= 0.15:
             found.append(Problem(heard[i - 2]["t0"], b, "several words are squeezed together", 0.15))
         cursor = max(cursor, b)
-    return sorted(found, key=lambda p: p.start)
+    return found
 
 
 def windows(words: list[dict], speech: list[Span], issues: list[Problem], duration: float) -> list[Span]:
@@ -130,12 +101,86 @@ def windows(words: list[dict], speech: list[Span], issues: list[Problem], durati
     return result
 
 
+def _token(w: dict) -> str:
+    return "".join(c for c in w["w"].casefold() if c.isalnum())
+
+
+def _fluent(tokens: list[str]) -> list[str]:
+    """``tokens`` without the hesitations: the words a recogniser writes down without a primer as well."""
+    return [t for t in tokens if len(t) > 2 or t in ("we", "it", "is")]
+
+
+def echoes(words: list[dict], primer: str) -> list[Problem]:
+    """Where the recogniser gives back the text it was primed with (``primer``) instead of what is said: at least
+    ``ECHO_WORDS`` words in the primer's own order, with every word around them that the primer holds too. It does that
+    over a hesitation, a breath or noise. A speaker can say such words: `drop_echoes` finds out."""
+    said = [t for part in primer.split() if (t := _token({"w": part}))]
+    if len(said) < ECHO_WORDS:
+        return []
+    known, runs = set(said), {tuple(said[k : k + ECHO_WORDS]) for k in range(len(said) - ECHO_WORDS + 1)}
+    # the primer is full of hesitations, which come and go: the same words without them count as well
+    fluent = _fluent(said)
+    runs |= {tuple(fluent[k : k + ECHO_WORDS]) for k in range(len(fluent) - ECHO_WORDS + 1)}
+    rows = [(k, t) for k, w in enumerate(words) if (t := _token(w))]
+    found, k = [], 0
+    while k < len(rows):
+        end = k
+        while end < len(rows) and rows[end][1] in known:
+            end += 1
+        got = [t for _, t in rows[k:end]]
+        if any(tuple(ts[j : j + ECHO_WORDS]) in runs for ts in (got, _fluent(got)) for j in range(len(ts))):
+            a, b = words[rows[k][0]]["t0"], words[rows[end - 1][0]]["t1"]
+            found.append(Problem(a, b, ECHO, max(b - a, 0.15)))
+        k = max(end, k + 1)
+    return found
+
+
+def drop_echoes(
+    words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict] | None], primer: str
+) -> tuple[list[dict], list[Problem]]:
+    """Listen again, without the primer, where the words look like an echo of it. The second look only answers one
+    question: were these words said? When it hears at least half of them, nothing changes at all, for it hears no
+    hesitation and can mishear the rest. Else its words take the place of the echo, and of nothing around it. Returns
+    the words and the echoes nobody could judge."""
+    open_ = echoes(words, primer)
+    for a, b in windows(words, speech, open_, duration) if open_ else []:
+        a = min((w["t0"] for w in words if w["t0"] < a < w["t1"]), default=a)
+        b = max((w["t1"] for w in words if w["t0"] < b < w["t1"]), default=b)
+        new = decode(a, b) if a < b <= a + WINDOW_S + 1e-6 else None
+        if new is None:
+            continue
+        for p in [p for p in open_ if a <= p.start and p.end <= b]:
+            inside = [w for w in words if p.start <= w["t0"] and w["t1"] <= p.end]
+            near = [t for w in new if w["t1"] > p.start - 1 and w["t0"] < p.end + 1 and (t := _token(w))]
+            told = _fluent([_token(w) for w in inside])
+            again = sum(m.size for m in SequenceMatcher(None, told, _fluent(near), autojunk=False).get_matching_blocks())
+            if 2 * again >= len(told):
+                open_.remove(p)
+                continue
+            before = [w for w in words if w["t0"] < p.start]
+            after = [w for w in words if w["t0"] >= p.start and w not in inside]
+            lo, hi = max((w["t1"] for w in before), default=a), min((w["t0"] for w in after), default=b)
+            heard = [w for w in new if p.start <= (w["t0"] + w["t1"]) / 2 <= p.end]
+            # the times of the two looks differ a little: a word from beside the echo is no word in it
+            if heard and before and _token(heard[0]) == _token(before[-1]):
+                heard = heard[1:]
+            if heard and after and _token(heard[-1]) == _token(after[0]):
+                heard = heard[:-1]
+            if not heard and not _apart(p, speech):
+                continue  # somebody makes a sound there: words that may be wrong tell more than none
+            fits = [w | {"t0": min(max(w["t0"], lo), hi), "t1": min(max(w["t1"], lo), hi)} for w in heard]
+            words = [*before, *fits, *after]
+            open_.remove(p)
+    return words, open_
+
+
 def _apart(p: Problem, speech: list[Span]) -> bool:
-    return sum(max(0.0, min(b, p.end) - max(a, p.start)) for a, b in speech) < 0.2
+    return bool(speech) and sum(max(0.0, min(b, p.end) - max(a, p.start)) for a, b in speech) < 0.2
 
 
 def _keeps_neighbours(words: list[dict], new: list[dict], issues: list[Problem], a: float, b: float) -> bool:
     """Reliable words must still occur in order, allowing punctuation changes and insertions."""
+
     retry = (_token(w) for w in new if not w.get("unheard"))
     for w in words:
         if w.get("unheard") or w["t0"] < a or w["t1"] > b:
@@ -148,32 +193,19 @@ def _keeps_neighbours(words: list[dict], new: list[dict], issues: list[Problem],
 
 
 def repair(
-    words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict] | None], primer: str = ""
+    words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict] | None]
 ) -> tuple[list[dict], list[Problem]]:
-    """One attempt per suspect region. Compare both versions on the same audio, retaining ties. ``primer``: the text the
-    recogniser was given before ``words``; ``decode`` listens without it, so words it finds again were said. It returns None when it
-    could not listen. Echoes have their own number of tries: they never take one from speech without words."""
-    issues = problems(words, speech, primer)
+    """One attempt per suspect region. Compare both versions on the same audio, retaining ties."""
+    issues = problems(words, speech)
     if not issues:
         return words, []
-    first = windows(words, speech, [p for p in issues if p.reason != ECHO], duration)
-    said_again: list[Span] = []
-    for a, b in first + windows(words, speech, [p for p in issues if p.reason == ECHO], duration):
+    for a, b in windows(words, speech, issues, duration):
         # Never split a word at a splice or silently lose the rest of a boundary word.
         a = min((w["t0"] for w in words if w["t0"] < a < w["t1"]), default=a)
         b = max((w["t1"] for w in words if w["t0"] < b < w["t1"]), default=b)
         if b - a > WINDOW_S + 1e-6 or b <= a:
             continue
         new = decode(a, b)
-        if new is None:
-            continue
-        if new:
-            said_again.append((a, b))
-        elif speech and any(p.reason == ECHO and _apart(p, speech) and a <= p.start and p.end <= b for p in issues):
-            # nothing is heard without the primer, and the speech detector hears nobody there either
-            gone = [p for p in issues if p.reason == ECHO and _apart(p, speech) and a <= p.start and p.end <= b]
-            words = [w for w in words if not any(p.start <= w["t0"] and w["t1"] <= p.end for p in gone)]
-            issues = problems(words, speech, primer)
         if not new or any(not a <= w["t0"] <= w["t1"] <= b for w in new):
             continue
         if any(x["t0"] > y["t0"] for x, y in zip(new, new[1:])):
@@ -181,7 +213,7 @@ def repair(
         if not _keeps_neighbours(words, new, issues, a, b):
             continue
         candidate = [w for w in words if w["t1"] <= a and w["t0"] < a] + new + [w for w in words if w["t0"] >= b and w["t1"] > b]
-        remaining = problems(candidate, speech, primer)
+        remaining = problems(candidate, speech)
         # Never trade a timing glitch for lost speech, or reward one long word for filling a hole.
         if sum(p.seconds for p in remaining if p.missing) > sum(p.seconds for p in issues if p.missing):
             continue
@@ -189,4 +221,4 @@ def repair(
             continue
         if sum(p.seconds for p in remaining) < sum(p.seconds for p in issues):
             words, issues = candidate, remaining
-    return words, [p for p in issues if p.reason != ECHO or not any(a <= p.start and p.end <= b for a, b in said_again)]
+    return words, issues
