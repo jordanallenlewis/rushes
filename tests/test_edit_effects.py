@@ -232,7 +232,15 @@ def test_the_time_ends_at_the_next_question(measured):
 
 def test_the_time_of_a_look_change_ends_at_its_question(measured):
     """Sign-off on and nothing waiting: a changed caption or look is asked about before the final video is made."""
+    from rushes import signoff
+
     measured.profile.values["review.signoff"] = True
+    assert fx.until_the_question(measured, ["sfx", "render", "qa"]) == []  # nobody signed the cut yet
+    said = fx.effect(measured, {}, {"schema": "rushes.edits/2", "captions": [{"t": 0.0, "text": "Hi"}]})
+    assert (said["seconds"], said["say"]) == (0.0, "Nothing is made again before Rushes asks you.")
+    for g in signoff.ORDER:
+        fps = signoff.fingerprints(load_state(measured)["stages"])
+        signoff.save(measured.outdir, signoff.sign(signoff.load(measured.outdir), g, fps, at="now"))
     assert fx.until_the_question(measured, ["bokeh", "render", "qa", "shorts"]) == ["bokeh"]
     assert fx.until_the_question(measured, ["captions", "render", "qa", "shorts"]) == ["captions"]
     # what no sign-off covers asks nothing again: the final video follows at once
