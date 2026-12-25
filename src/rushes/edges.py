@@ -214,8 +214,8 @@ def voice_end(
     if k < end_k:
         quiet = np.append(env[k : end_k + DIP_FRAMES - 1] <= thr, [True] * DIP_FRAMES)  # past the recording all is quiet
         still = np.all([quiet[i : i + end_k - k] for i in range(DIP_FRAMES)], axis=0)
-        if still.any():
-            return min(round((k + int(still.argmax())) * hop, 4), top)
+        if len(first := np.flatnonzero(still)):
+            return min(round((k + int(first[0])) * hop, 4), top)
     return min(round(end_k * hop, 4), top)
 
 

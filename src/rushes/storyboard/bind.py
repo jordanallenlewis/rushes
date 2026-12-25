@@ -175,8 +175,10 @@ def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: l
                     out |= set(said[a : n + 1])
     for one, t0, t1 in light:
         halves = [norm(h) for h in one.split("-")[:-1]]
-        for j in said if any(halves) else []:
+        for j, after in zip(said, said[1:]) if any(halves) else []:
             piece, at = norm(full[j][0]), (full[j][1] + full[j][2]) / 2
+            if norm(full[after][0]).startswith(piece):
+                continue  # "clim- climate-change": a stutter
             if full[j][0].endswith("-") and t0 + add - 0.2 <= at <= t1 + add + 0.2:
                 if any(h[:1] == piece[:1] and 2 * len(piece) >= len(h) for h in halves):
                     out.add(j)

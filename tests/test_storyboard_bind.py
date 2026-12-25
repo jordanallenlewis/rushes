@@ -401,6 +401,10 @@ def test_a_stutter_is_not_taken_for_a_word_written_as_one():
     said, at = script(["I c- can't do it."])
     (row,) = bind.fit(approved([part(1, *at[0])], [w for w in said if w[0] != "c-"]), full(said), ING)
     assert row["sure"] == [0, 2, 3, 4]
+    for line in ("The clim- climate-change plan.", "The wel- well-known plan.", "The t- t-shirt plan."):
+        said, at = script([line], word=0.15, gap=0.05)
+        (row,) = bind.fit(approved([part(1, *at[0])], [w for w in said if not w[0].endswith("-")]), full(said), ING)
+        assert row["sure"] == [0, 2, 3], line
 
 
 def test_a_sentence_a_person_brings_back_keeps_a_piece_that_could_be_a_word(tmp_path):
