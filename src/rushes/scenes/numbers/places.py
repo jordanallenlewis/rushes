@@ -201,7 +201,7 @@ def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
         far = s.table.number(s.rows[k], s.reach) or 0.0
         return (
             digits({"format": fmt}, far),
-            ", ".join(["reach from its middle", *more, *when]),
+            ", ".join(["from the centre", *more, *when]),
             {"column": s.reach, "format": fmt},
         )
     return s.names[k], more[0] if more else s.x, {}
@@ -361,7 +361,7 @@ def closer(
 def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: float, size: float) -> list[dict]:
     """What is told about a place, with its date and clear of the globe; nothing when there is no room."""
     big = size * (0.86 if p.tall else 1.0)
-    left, right = (date[2] + 48, p.area[2]) if p.tall else (words[0], words[2])
+    left, right = (date[2] + 58, p.area[2]) if p.tall else (words[0], words[2])
     if p.wide(value, big, True) > right - left:
         return []
     try:
@@ -369,8 +369,8 @@ def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: f
     except ValueError:
         return []
     high = 0.74 * big + 1.45 * NAME + 1.25 * NAME * (len(rows) - 1) + 0.24 * NAME
-    top = words[1] if p.tall else date[1] - 34 - high
-    if top < words[1] - 1 or p.tall and top + high > words[3] + 40:
+    top = date[3] + 1.2 * AXIS - high if p.tall else date[1] - 34 - high  # upright it ends on the line under the date
+    if top < words[1] - (24 if p.tall else 1):
         return []
     made = [p.text(value, big, left, top + 0.74 * big, bold=True, f=f)]
     for n, r in enumerate(rows):
