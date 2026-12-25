@@ -48,7 +48,8 @@ def test_every_word_that_is_kept_lies_inside_the_recording(rows):
     kept = T.within(words, SECONDS)
     assert all(0 <= w["t0"] <= w["t1"] <= SECONDS for w in kept)
     fits = [w for w in words if 0 <= w["t0"] < w["t1"] <= SECONDS]
-    assert [w for w in kept if w in fits] == fits  # a word that fits is not touched
+    same = {id(w) for w in fits}  # the entry itself: another one can hold the same word and times
+    assert [w for w in kept if id(w) in same] == fits  # a word that fits is not touched
 
 
 def test_subtitles_of_a_longer_version_keep_the_words_that_fit(tmp_path):

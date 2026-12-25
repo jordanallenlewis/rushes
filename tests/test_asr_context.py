@@ -91,7 +91,7 @@ def test_context_text():
     assert tr.asr_context(PRIMER, ["A"]) == PRIMER + " A."
 
 
-def _stage_context(ctx, monkeypatch, tmp_path):
+def _stage_context(ctx, monkeypatch, tmp_path, primers=None):
     """The text every recogniser window of the transcribe stage is given: the first pass, then a second look."""
     heard_voice(ctx.w("voice.wav"))
     sf.write(ctx.w("voice16.wav"), np.zeros(16000, np.float32), 16000)
@@ -101,7 +101,9 @@ def _stage_context(ctx, monkeypatch, tmp_path):
         seen.append(context)
         return [{"w": "Hi.", "t0": 0.1, "t1": 0.3}]
 
-    def second_look(words, _speech, _duration, decode):
+    def second_look(words, _speech, _duration, decode, primer=""):
+        if primers is not None:
+            primers.append(primer)
         decode(0.0, 0.5)
         return words, []
 
@@ -125,8 +127,10 @@ def test_every_window_is_asked_for_written_sentences(ctx_factory, monkeypatch, t
 
 def test_the_verbatim_primer_sets_the_style_itself(ctx_factory, monkeypatch, tmp_path):
     ctx = ctx_factory(**{"transcribe.language": "en", "transcribe.verbatim": "on"})
-    seen, record = _stage_context(ctx, monkeypatch, tmp_path)
+    primers: list[str] = []
+    seen, record = _stage_context(ctx, monkeypatch, tmp_path, primers)
     assert seen == [PRIMER, tr.STYLE_PROMPTS["en"]]  # the second look is never asked for fillers
+    assert primers == [PRIMER]  # and it knows the text the first pass was given, to find it in the answer
     assert record["verbatim"] is True
 
 
