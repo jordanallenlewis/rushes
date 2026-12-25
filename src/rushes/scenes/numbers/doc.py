@@ -20,7 +20,7 @@ from fractions import Fraction
 from typing import Any
 
 from .. import say as Y
-from .table import MONTHS, MOST_DECIMALS, WHERE, Table, cell, month_of
+from .table import MONTHS, MOST_DECIMALS, WHERE, Table, cell, gap, month_of, turns
 
 KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
@@ -140,7 +140,7 @@ def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
     )
     if doc["kind"] in PLACES:
         return x, list(doc.get("y") or [])
-    y = doc.get("y") or [c for c, k in kinds.items() if k == "number" and c != x][:1]
+    y = doc.get("y") or [c for c, k in kinds.items() if k == "number" and c not in (x, *_whereabouts(doc, table))][:1]
     return x, list(y)
 
 
@@ -449,7 +449,7 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     if found := _wrong_places(doc, table):
         return found
     if not y and doc["kind"] not in PLACES:
-        return [f"{table.name} has no column of numbers"]
+        return [f"{table.name} has no column of numbers to draw"]
     found = [
         f"the column {c!r} holds no numbers" + "".join(f" ({w})" for w in list(table.column(c).bad.values())[:1])
         for c in y if table.kind(c) != "number"
@@ -525,6 +525,11 @@ def resolve(doc: dict, table: Table) -> Series:
             rows.append((p, r))
         elif any(table.number(r, c) is not None for c in needed):
             raise ValueError(col.bad.get(r) or f"{table.line(r)} has numbers, and nothing in the column {x!r}")
+    if kind == "number" and (again := turns(x, [table.number(r, x) or 0.0 for _, r in rows])):
+        raise ValueError(
+            f"the rows are not in the order of the column {x!r} ({again[0]:g}, then {again[1]:g}), and which came first is not "
+            "said. Sort them, or write the year with each: 2021-W52, 2021-12, 2021-12-31 or 2021-12-31 23:00"
+        )
     if kind != "text":
         rows.sort(key=lambda q: q[0])
 
@@ -542,6 +547,12 @@ def resolve(doc: dict, table: Table) -> Series:
         raise ValueError(f"{doc['from']} comes after {doc['to']}")
     if wrong := next((w for _, r in rows[first : last + 1] for c in needed if (w := table.column(c).bad.get(r))), ""):
         raise ValueError(wrong)
+    if lost := next((w for _, r in rows[first : last + 1] if (w := _left_out(doc, table, r, x, needed, (lat, lon)))), ""):
+        raise ValueError(lost)
+    if kind == "text" and y and doc["kind"] != "lines" and not _in_order([table.text(r, x) for _, r in rows]):
+        for _, r in rows[first : last + 1]:  # a month keeps its empty place, and a country would only be missing
+            if table.number(r, y[0]) is None:
+                raise ValueError(f"{_nothing(table, r, y[0])} {table.text(r, x)!r}. Fill it in, or take the line out")
     full = [(all if spots else any)(table.number(r, c) is not None for c in needed) for _, r in rows]
     kept = [k for k in range(first, last + 1) if full[k]]
     if kind == "text" and doc["kind"] in ("record", "lines") and backwards([table.text(rows[k][1], x) for k in kept]):
@@ -597,6 +608,23 @@ def resolve(doc: dict, table: Table) -> Series:
         names = (col.names[rows[a][1]], col.names[rows[b][1]])
         s.groups.append({"rows": mine, "names": names, "mean": average(s, mine), "label": g.get("label", "")})
     return s
+
+
+def _nothing(table: Table, r: int, column: str) -> str:
+    return f"{table.line(r)} has nothing in the column {column!r}, and the picture would leave out"
+
+
+def _left_out(doc: dict, table: Table, r: int, x: str, needed: Sequence[str], place: tuple[str, str]) -> str:
+    """Why a row of a map would not be seen on it. One that has nothing beside its year says nothing."""
+    if doc["kind"] not in PLACES or all(gap(table.text(r, c)) for c in table.columns if c != x):
+        return ""
+    for c in (*place, *needed):
+        fix = "Take the line out" + ("" if c in place else f", or leave {c!r} out of the picture")
+        if table.number(r, c) is None:
+            return f"{_nothing(table, r, c)} this place. Write it there. {fix}"
+        if c in doc.get("y", ()) and not table.number(r, c):
+            return f"{table.line(r)} has 0 in the column {c!r}, and a dot of that size cannot be seen. {fix}"
+    return ""
 
 
 _YEAR = re.compile(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)")

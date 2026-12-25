@@ -437,3 +437,79 @@ def test_rows_without_a_sure_place_in_time_are_no_line(cells, says):
 
 def test_a_source_may_be_two_letters():
     assert wrong(source="UN") == [] and wrong(source="EU") == [] and wrong(source="U") != []
+
+
+def numbers_of(raw, **doc):
+    """(what is wrong, the rows as they are drawn)"""
+    t = T.parse("a.csv", raw.encode())
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody", **doc}
+    found = D.problems(doc, t)
+    return "; ".join(found), None if found else D.resolve(doc, t)
+
+
+@pytest.mark.parametrize(
+    "name, cells, says",
+    [
+        ("week", "50 51 52 1 2", "52, then 1"), ("month", "11 12 1 2", "12, then 1"), ("KW", "50 51 52 1", "52, then 1"), ("hour", "22 23 0 1", "23, then 0"),
+        ("day", "30 31 1 2", "31, then 1"), ("month", "3 1 2", "3, then 1"), ("month", "12 1", "12, then 1"), ("month", "11 1 3", "11, then 1"), ("month", "2 1 12 11", "1, then 12"),
+        ("month_no", "11 12 1 2", "12, then 1"), ("Stunde", "20 22 0 2", "22, then 0"), ("quarter", "3 4 1 2", "4, then 1"), ("when", "51 52 1 2", "52, then 1"),
+        ("minute", "30 45 0 15", "45, then 0"), ("week", "50 51  1 2", "51, then 1"),
+        ("week", "1 2 50 51", ""), ("week", "5 4 3 2", ""), ("month", "2 1", ""), ("hour", "0 6 12 18", ""), ("day", "9 8 6 1", ""),
+        ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", ""), ("day", "1 2 3 4", ""),
+    ],
+)  # fmt: skip
+def test_rows_that_begin_again_are_asked(name, cells, says):
+    raw = f"{name},v\n" + "".join(f"{c},{k + 1}\n" for k, c in enumerate(cells.split(" ")) if c)
+    for kind in ("bars", "lines", "record"):
+        wrong_, _ = numbers_of(raw, kind=kind, x=name)
+        assert says in wrong_ and bool(wrong_) == bool(says), wrong_
+    lines = raw.splitlines()
+    raw = "\n".join([f"{lines[0]},lat,lon", *(f"{r},1,{k}" for k, r in enumerate(lines[1:]))])
+    wrong_, _ = numbers_of(raw, kind="map", x=name)
+    assert says in wrong_ and bool(wrong_) == bool(says), wrong_
+
+
+def test_a_stretch_of_rows_that_begin_again_is_asked_too():
+    raw = "week,v\n50,1\n51,2\n52,3\n1,4\n2,5\n"
+    assert "52, then 1" in numbers_of(raw, **{"from": 2, "to": 50})[0]
+    assert "52, then 1" in numbers_of(raw, kind="averages", groups=[{"from": 1, "to": 2}, {"from": 50, "to": 52}])[0]
+
+
+def test_a_place_is_never_drawn_unless_it_is_named():
+    raw = "time,latitude,wind,longitude\n2001,1,5,3\n2002,2,6,4\n"
+    _, s = numbers_of(raw)
+    assert s.y == ["wind"]
+    assert "no column of numbers to draw" in numbers_of("time,latitude,longitude\n2001,1,3\n2002,2,4\n")[0]
+    _, s = numbers_of(raw, y=["latitude"])
+    assert s.y == ["latitude"]
+
+
+@pytest.mark.parametrize("kind", ["map", "globe"])
+@pytest.mark.parametrize(
+    "row, y, says",
+    [
+        ("1960,-39.8,-73.2,,20", ["mag"], "'mag'"), ("1960,-39.8,-73.2,n/a,20", ["mag"], "'mag'"), ("1960,-39.8,-73.2,0,20", ["mag"], "0"),
+        ("1960,,-73.2,9.5,20", None, "'lat'"), ("1960,-39.8,,9.5,20", None, "'lon'"), ("1960,,,9.5,20", None, "'lat'"),
+        ("1960,-39.8,-73.2,,20", None, ""), ("1960,-39.8,-73.2,9.5,20", ["mag"], ""), ("1960,,,,", ["mag"], ""),
+    ],
+)  # fmt: skip
+def test_no_place_is_left_out_without_a_word(kind, row, y, says):
+    raw = f"year,lat,lon,mag,reach (km)\n1952,52.6,159.8,9.0,20\n{row}\n1964,60.9,-147.3,9.2,20\n2011,38.3,142.4,9.1,20\n"
+    found, s = numbers_of(raw, kind=kind, **({"y": y} if y else {}))
+    assert (says in found and "Line 3 of a.csv" in found) if says else not found, found
+    assert says or len(s.rows) == (3 if row.endswith(",,") else 4)
+    assert numbers_of(raw, kind=kind, **{"from": 1964}, **({"y": y} if y else {}))[0] == ""  # it is not among the rows then
+
+
+def test_a_place_without_its_reach_is_named():
+    raw = "year,lat,lon,reach (km)\n1952,52.6,159.8,20\n1960,-39.8,-73.2,\n1964,60.9,-147.3,20\n"
+    assert "Line 3 of a.csv has nothing in the column 'reach (km)'" in numbers_of(raw, kind="globe", reach="reach (km)")[0]
+
+
+@pytest.mark.parametrize("last", ["Chad,\nMali,3\n", "Mali,3\nChad,n/a\n"])
+def test_a_name_without_a_value_is_not_left_out_without_a_word(last):
+    raw = "country,v\nPeru,1\n" + last
+    line = 3 if last.startswith("Chad") else 4
+    assert f"Line {line} of a.csv has nothing in the column 'v'" in numbers_of(raw)[0]
+    assert numbers_of("month,v\nJan,1\nFeb,\nMar,3\nApr,4\n")[0] == ""  # a month keeps its empty place, as a year does
+    assert numbers_of("year,v\n2001,1\n2002,\n2003,3\n")[0] == ""

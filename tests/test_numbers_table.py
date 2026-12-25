@@ -78,3 +78,14 @@ def test_added_with_the_recordings(tmp_path, capsys):
     assert "bad.csv" in json.loads(capsys.readouterr().out)["error"]["message"] and T.names(take) == []
     assert main(["project", "add", str(take), "--file", str(good), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["added"] == ["data/good.csv"] and T.names(take) == ["good.csv"]
+
+
+def test_a_name_too_long_for_a_disk_is_answered_in_words(tmp_path):
+    raw = b"year,v\n2001,1\n2002,2\n"
+    for letters in (79, 85, 110):  # three bytes each: a disk takes 255, and a file is first written beside its place
+        with pytest.raises(T.BadTable, match="shorter"):
+            T.keep(tmp_path, "\u6e29" * letters + ".csv", raw)
+        with pytest.raises(T.BadTable):
+            T.read(tmp_path, "\u6e29" * letters + ".csv")
+        (tmp_path / T.FOLDER).mkdir(exist_ok=True)
+    assert T.keep(tmp_path, "\u6e29" * 78 + ".csv", raw).name in T.names(tmp_path)

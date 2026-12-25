@@ -34,6 +34,7 @@ from typing import Any
 FOLDER = "data"
 MOST_BYTES, MOST_ROWS, MOST_COLUMNS = 2 << 20, 20_000, 60
 MOST_DECIMALS = 12
+MOST_NAME = 240  # bytes: a disk takes 255, and a new file is first written under a name that is 14 longer
 NAME = re.compile(r"[^\W_][\w .()+-]{0,118}\.(?:csv|tsv|txt)", re.IGNORECASE)
 GAPS = {
     "", "-", "--", "\u2013", "\u2014", "\u2026", "na", "n/a", "n.a.", "nan", "null", "none", "nil", ".", "..", "...", ":", "***", "****",
@@ -284,9 +285,7 @@ def _column(t: Table, name: str) -> Column:
         month_of(u) or u in ("AM", "PM") for c in got.values() if (u := c.unit.strip(" .\u00a0")) and len(u) < 10 and u != "mag"
     ):
         got = {}  # 30 Jan and 10 AM are no numbers of anything
-    units = {_points(c) for c in got.values()}
-    where = name.strip().lower().startswith(("lat", "lon", "lng"))
-    if got and (units <= {"N", "S"} or units <= {"E", "W"}) and (where or len(units) == 2):  # 78.6W lies west of Greenwich
+    if _sides(name, list(got.values())):  # 78.6W lies west of Greenwich
         got = {r: _side(c) for r, c in got.items()}
     round_it = Counter((c.before, c.unit.strip()) for c in got.values())
     usual, many = round_it.most_common(1)[0] if round_it else (("", ""), 0)
@@ -300,6 +299,15 @@ def _column(t: Table, name: str) -> Column:
 
 def _points(c: Cell) -> str:
     return c.unit.strip("\u00b0 \u00a0").upper()
+
+
+def _sides(name: str, cells: list[Cell]) -> bool:
+    """Whether letters behind numbers are sides of the globe: both sides, or one in a column of places. 120 s are seconds."""
+    called, units = name.strip().lower(), {_points(c) for c in cells}
+    for key, sides, most in (("latitude", {"N", "S"}, 90), ("longitude", {"E", "W"}, 180)):
+        if units and units <= sides and all(abs(c.point) <= most for c in cells):
+            return len(units) == 2 or (called in WHERE[key] and all(c.unit.isupper() for c in cells))
+    return False
 
 
 def _side(c: Cell) -> Cell:
@@ -409,6 +417,10 @@ _WEEKS = re.compile(
     r"tydzie\u0144|t\u00fdden|hafta)(?![^\W\d_])",
     re.IGNORECASE,
 )
+_AGAIN = re.compile(  # what else begins again and again
+    r"(?<![^\W\d_])(?:days?|hours?|hrs?|minutes?|quarters?|tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d[i\u00ed]as?|horas?|giorn[oi]|or[ae])(?![^\W\d_])",
+    re.IGNORECASE,
+)
 _MONTHLY = re.compile(r"(?<![^\W\d_])(?:months?|monate?|mois|mes|mese|m\u00eas|maand)(?![^\W\d_])", re.IGNORECASE)
 
 
@@ -416,6 +428,22 @@ def _called(name: str, what: re.Pattern[str]) -> bool:
     if what is _WEEKS and _MONTHLY.search(name.replace("_", " ")):
         return False  # "month (4 weeks)" holds months
     return bool(what.search(re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name)))
+
+
+def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
+    """Where the rows of a week, a month, a day or an hour begin again (52, then 1): their numbers alone do not say which came
+    first. In another column only what runs on in even steps from 0 or 1 counts as that."""
+    steps = [b - a for a, b in zip(at, at[1:])]
+    if not steps or min(steps) >= 0 or max(at) > 366:
+        return None
+    back = steps.index(min(steps))
+    if any(_called(name, w) for w in (_WEEKS, _MONTHLY, _AGAIN)):
+        if max(steps) <= 0 and (len(steps) > 1 or steps[0] == -1):
+            return None  # from new to old
+        back = max(range(len(steps)), key=lambda k: abs(steps[k]))
+    elif at[back + 1] not in (0, 1) or len({d for k, d in enumerate(steps) if k != back and d}) != 1 or max(steps) <= 0:
+        return None
+    return at[back], at[back + 1]
 
 
 def _weeks(cells: Sequence[str], name: str) -> tuple[list[float], list[str], str] | None:
@@ -739,7 +767,7 @@ def _too_wide(name: str, mark: str, line: int, row: list[str], names: int, head:
 
 
 def name_ok(name: object) -> bool:
-    return isinstance(name, str) and bool(NAME.fullmatch(name)) and ".." not in name
+    return isinstance(name, str) and bool(NAME.fullmatch(name)) and ".." not in name and len(name.encode()) <= MOST_NAME
 
 
 def path_of(take: Path, name: str) -> Path:
@@ -784,7 +812,9 @@ def room(take: Path, name: str, raw: bytes) -> bool:
     """Whether a table still has to be written: False when it is there. Another one under the same name is refused, for a
     picture may be drawn from the one that is there."""
     if not name_ok(name):
-        raise BadTable(f"{str(name)[:80]!r} cannot be the name of a table. Use letters and digits, and .csv at the end")
+        raise BadTable(
+            f"{str(name)[:80]!r} cannot be the name of a table. Use a shorter one of letters and digits, with .csv at the end"
+        )
     folder = Path(take) / FOLDER
     if folder.is_symlink():
         raise BadTable(f"The project's {FOLDER} folder is a link")

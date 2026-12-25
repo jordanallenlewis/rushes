@@ -1029,7 +1029,10 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
     x, first = D._columns({"kind": "bars"}, table)  # noqa: SLF001
     by = next((c for c, k in kinds.items() if k == "text" and c != x), "") if lat and lon else ""
-    far = next((c for c in table.columns if kinds[c] == "number" and re.search(r"\bkm\b|reach|radius", c, re.IGNORECASE)), "")
+    far = next(
+        (c for c in table.columns if kinds[c] == "number" and re.search(r"^km$|(?<![^\W\d_])(?:reach|radius)", c, re.IGNORECASE)),
+        "",
+    )
 
     if titles and re.match(r"(?:called|named|titled)\b", titles[0][0], re.IGNORECASE):  # "the line called "deaths""
         names = [c for c in table.columns] + [table.text(r, c) for c in (x, by) if c for r in range(len(table.rows))]

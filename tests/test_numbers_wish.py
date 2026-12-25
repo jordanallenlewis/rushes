@@ -696,3 +696,13 @@ def test_ways_to_ask():
     ):
         got = read("years", f"{text}, source NASA")
         assert got is None or got[0]["y"] == ["rain"], text
+
+
+@pytest.mark.parametrize(
+    "column, kind", [("depth (km)", "map"), ("breaches", "map"), ("reach (km)", "globe"), ("radius_km", "globe"), ("km", "globe")]
+)
+def test_only_a_reach_is_drawn_as_one(column, kind):
+    t = T.parse("a.csv", f"year,lat,lon,{column}\n1952,52.6,159.8,20\n1960,-39,-73,25\n1964,60.9,-147.3,30\n".encode())
+    doc = wish.read("show me this, source USGS", t).doc
+    assert doc["kind"] == kind and doc.get("reach") == (column if kind == "globe" else None)
+    assert wish.read("on a globe, source USGS", t).doc.get("reach") == (column if kind == "globe" else None)

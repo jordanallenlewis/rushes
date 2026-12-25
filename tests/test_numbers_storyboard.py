@@ -219,6 +219,11 @@ def test_a_file_as_windows_saves_it(board, client):  # noqa: F811
     assert got["columns"][1] == {"name": "Höhe", "kind": "number", "least": 1.5, "most": 2.5, "gaps": 0}
 
 
+def test_a_name_too_long_for_a_disk_is_answered(board, client):  # noqa: F811
+    r = client.post(URL, json={"table": {"name": "\u6e29" * 100 + ".csv", "text": "a,b\n1,2\n2,3\n"}})
+    assert r.status_code == 400 and "shorter" in r.json()["error"]["message"]
+
+
 def test_a_number_that_can_be_two_is_asked_everywhere(board, client):  # noqa: F811
     table = {"name": "leute.csv", "text": "Jahr;Leute\n2001;1.234\n2002;2.345\n"}
     (got,) = [t for t in client.post(URL, json={"table": table}).json()["data"]["tables"] if t["file"] == "leute.csv"]

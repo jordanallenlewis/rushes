@@ -338,3 +338,22 @@ def test_the_values_read_are_shown_before_anything_is_drawn():
 def test_the_first_cell_of_a_pasted_table_may_be_empty(tmp_path):
     t = T.pasted(tmp_path, "\t2019\t2020\nPeru\t1.5\t2.5\n")
     assert t.columns == ("column 1", "2019", "2020") and t.number(0, "2020") == 2.5
+
+
+@pytest.mark.parametrize(
+    "name, cells, values, unit",
+    [
+        ("latency", ["120 s", "150 s"], [120, 150], "s"), ("Longest use", ["5 W", "7 W"], [5, 7], "W"), ("lateral load", ["120 N", "90 N"], [120, 90], "N"),
+        ("lat", ["30 s", "40 s"], [30, 40], "s"), ("long", ["5 s", "7 s"], [5, 7], "s"), ("lat", ["120 S", "150 S"], [120, 150], "S"), ("lon", ["200 W", "3 W"], [200, 3], "W"),
+        ("lat", ["33.4S", "12 S"], [-33.4, -12], ""), ("Longitude", ["78.6W", "160 W"], [-78.6, -160], ""), ("lng", ["78.6\u00b0 W", "3\u00b0 W"], [-78.6, -3], ""),
+        ("where", ["12N", "7S"], [12, -7], ""),
+    ],
+)  # fmt: skip
+def test_seconds_and_watts_are_no_side_of_the_globe(name, cells, values, unit):
+    col = T.parse("a.csv", f"{name},v\n{''.join(f'{c},1{chr(10)}' for c in cells)}".encode()).column(name)
+    assert list(col.values) == values and col.unit.strip() == unit
+
+
+def test_a_side_beyond_the_globe_is_never_a_minus():
+    t = T.parse("a.csv", "force,v\n500 N,1\n200 S,2\n400 N,3\n".encode())
+    assert min(v for v in t.column("force").values if v is not None) > 0 and "200 S" in t.column("force").bad[1]
