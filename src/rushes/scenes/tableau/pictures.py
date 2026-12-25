@@ -70,6 +70,7 @@ class Need:
     words: str  # what the speaker calls it
     many: bool = False  # a sheet of ``VERSIONS`` of it
     takes: bool = False  # others go into it
+    goes: bool = False  # it travels, to the right in its picture
 
 
 @dataclass(frozen=True)
@@ -95,11 +96,18 @@ def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, i
         raise NoPictures(f"a made scene has no {' and no '.join(other)} yet")
     if resolved["sources"]:
         raise NoPictures("a number with a source of its own is written into the drawn scene")
+    doing = [s["do"] for s in resolved["steps"]]
+    if "map" in doing and set(doing[doing.index("map") + 1 :]) - {"place", "number", "label"}:
+        raise NoPictures("a made scene does not go on after its map yet")
+    if "label" in doing and "map" not in doing:
+        raise NoPictures("a made scene has no label yet")
     if len(resolved["objects"]) > MOST:
         raise NoPictures(f"it needs more than {MOST} pictures")
     out = []
     for id_, o in resolved["objects"].items():
         icon = o.get("icon", "")
+        if o["kind"] == "map":
+            continue  # land and water are drawn from what is known of them
         if PEOPLE.match(icon):
             raise NoPictures("it shows people, and Rushes makes no pictures of people")
         if o["kind"] != "icon" or SIGNS.match(icon):
@@ -110,7 +118,8 @@ def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, i
         many = any(s["do"] == "count" and s["n"] > 1 for s in steps) or any(s["do"] == "flow" and _held(s, words) for s in steps)
         crowds = {s["of"] for s in resolved["steps"] if s["do"] == "count" and s["n"] > 1}
         takes = any(s["do"] == "flow" and not _held(s, words) and s.get("from") in crowds for s in steps)
-        out.append(Need(id_, icon, _called(icon, steps[0]["word"], words), many, takes))
+        goes = "map" in doing and steps[-1] is resolved["steps"][doing.index("map") - 1]
+        out.append(Need(id_, icon, _called(icon, steps[0]["word"], words), many, takes, goes))
     return out
 
 
@@ -167,6 +176,8 @@ def prompt_of(n: Need, look: Look, said: str) -> str:
         *before, noun = head.split(" (")[0].split()
         one = " ".join([*before, Y.single(noun)]) + (f" of {rest}" if rest else "")
         seen = "seen from a little above, so that its open top and what is in it are visible" if n.takes else "seen from the side"
+        if n.goes:
+            seen = "seen exactly from the side, level with it, its front pointing to the right, as if it moves to the right"
         what = f"One single {one}, whole, {seen}, and nothing else."
     return (
         f"{what} The whole object is in view with empty room on every side, on a perfectly flat, even {GROUND} background "
@@ -218,7 +229,8 @@ def _read(path: Path) -> np.ndarray:
 
 # ------------------------------------------------------------------------------------------------- making and keeping
 def key_of(wanted: Sequence[Need], look: Look) -> str:
-    text = json.dumps([RECIPE, look.name, look.says, [asdict(n) for n in wanted]], sort_keys=True)
+    rows = [{k: v for k, v in asdict(n).items() if v is not False} for n in wanted]
+    text = json.dumps([RECIPE, look.name, look.says, rows], sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:20]
 
 
@@ -270,6 +282,8 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
         raise NoPictures(f"the picture of {n.words!r} was no good twice: {wrong}")
 
     root.mkdir(parents=True, exist_ok=True)
+    if not wanted:  # a map alone
+        return []
     style, first = one(wanted[0], prompts[0], None)
     with ThreadPoolExecutor(1 if local else 3) as pool:
         jobs = [

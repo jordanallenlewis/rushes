@@ -34,7 +34,7 @@ ROOM = 10.0  # between a word and anything that flies
 GONE_S = 0.20  # words fade this long
 TAIL_S = 1.9  # what a scene that ends on something made would like after its last change
 HOLDS = frozenset("holds hold contains contain has have".split())
-DOES = frozenset("show fresh become count flow number".split())  # what this stage can play
+DOES = frozenset("show fresh become count flow number map place label".split())  # what this stage can play
 
 
 @dataclass
@@ -314,8 +314,9 @@ class Director:
         nxt = self.later[0] if self.later else {}
         if nxt.get("do") == "count" and nxt["of"] == id_ and nxt["n"] > 1:
             return self.first_of_many(step, f)
-        self.stand(id_, 0.0, h, f - 3, sway=1.0)
-        self.set.start = self.at = 330.0
+        travels = not self.later and self.doc.get("then") == "map" and not (step.get("label") or step.get("value") is not None)
+        self.stand(id_, 0.0, 0.84 * h if travels else h, f - 3, sway=0.0 if travels else 1.0)
+        self.set.start = self.at = 0.0 if travels else 330.0  # in the middle, when it goes off from here
         self.write(step, f, 0.5 * h * self.art.aspect[id_] - 250.0, 400.0, 200.0)
         self.next = 1430.0
         return None

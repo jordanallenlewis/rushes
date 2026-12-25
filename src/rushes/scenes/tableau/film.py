@@ -39,11 +39,15 @@ class Film:
         self.strips = land.strips(look, scene, self.k)
         self.ground = land.ground(look, self.k)
         self.words = [letters.parts(w.text, w.size, w.role, look, self.k) for w in scene.words]
+        self._finish()
+
+    def _finish(self) -> None:
+        """The corners a little darker, and the colour of a shadow."""
         yy, xx = np.mgrid[0 : self.h, 0 : self.w].astype(np.float32)
         r = np.hypot((xx / self.w - 0.5) * 1.05, yy / self.h - 0.47)
         dim = 1 - 0.34 * np.clip(r - 0.36, 0, 1) ** 1.5
         self.dim = cv2.merge([(dim * 255 + 0.5).astype(np.uint8)] * 3)
-        tint = 1 - rgb(look.shadow)
+        tint = 1 - rgb(self.look.shadow)
         self.tint = (255 - np.arange(256)[:, None] * tint[None] + 0.5).astype(np.uint8).reshape(256, 1, 3)
 
     # -------------------------------------------------------------------------------------------- laying one over another
@@ -129,7 +133,7 @@ class Film:
         img[top:] = got
 
     # -------------------------------------------------------------------------------------------- shadows and cut-outs
-    def _shadow(self, imgs: list[np.ndarray], art: str, kind: str, p: Pose, cx: float, z: float) -> None:
+    def _shadow(self, imgs: list[np.ndarray], art: str, kind: str, p: Pose, cx: float, z: float, much: float = 1.0) -> None:
         src = self.soft[art]
         h, w = src.shape
         x, y, zoom = seen(p.x, p.ground, cx, z)
@@ -145,7 +149,7 @@ class Film:
             self._darken(imgs, src, m, self.look.depth * 1.25 * (1 - far) ** 1.5 * p.dark)
             return
         # what stands throws a long shadow along the ground, and a dark one where it touches it
-        near = max(0.0, 1 - p.lift / 300.0)
+        near = much * max(0.0, 1 - p.lift / 300.0)
         foot = h - EDGE
         m = np.array([[s * p.sx, -LEAN[0] * p.sy * s, 0], [0, LEAN[1] * p.sy * s, 0]], np.float64)
         m[:, 2] = np.array([x + math.sin(math.radians(p.turn)) * 0.1 * p.h * k, y - 6 * k]) - m[:, :2] @ (w / 2, foot)

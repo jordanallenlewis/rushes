@@ -22,6 +22,9 @@ class Look:
     cloud: str
     sun: str
     inside: str  # what shows where something breaks open
+    land: tuple[str, ...]  # a map's land, from the coast up to the snow
+    sea: tuple[str, str, str]  # its water, from far out to the shore
+    way: str  # the way that was travelled
     back: str = ""  # the sheet behind a cut letter
     pen: bool = False  # drawn with a pen: contours and hatching
     shadow: str = "#2a1608"
@@ -37,7 +40,7 @@ PAPER = Look(
         "hand-cut edges, each layer lifted a little so soft real shadows fall between them, warm light from the upper left, "
         "photographed in a studio. Colours: deep forest green, warm red, terracotta, cream, dark brown."
     ),
-    face=str(FONTS / "LondrinaSolid-Black.ttf"),
+    face=str(FONTS / "ChauPhilomeneOne-Regular.ttf"),
     number="#1f4a33",
     label="#4a2a1a",
     sky=("#f1dfc0", "#f8ecd6"),
@@ -46,6 +49,9 @@ PAPER = Look(
     cloud="#fdf1da",
     sun="#eebf6d",
     inside="#edcc99",
+    land=("#ecd3a2", "#dfb67c", "#cd8e5b", "#aa5a40", "#f8ecd6"),
+    sea=("#5f938c", "#7fada1", "#a6c8b6"),
+    way="#b3302c",
     back="#f7ead2",
 )
 INK = Look(
@@ -64,6 +70,9 @@ INK = Look(
     cloud="#fdf8e8",
     sun="#f0cd86",
     inside="#efd9ad",
+    land=("#f0dfb0", "#e6cd95", "#d8b679", "#c49a62", "#fbf3dc"),
+    sea=("#d3dfd2", "#c3d4ca", "#a5c1bb"),
+    way="#a3202a",
     pen=True,
     depth=0.40,
 )

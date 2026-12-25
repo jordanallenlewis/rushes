@@ -1,0 +1,746 @@
+"""Places on a made map: the ground the pictures stand on becomes the land, seen from higher and higher, and the thing that
+travels goes the way itself, from place to place as they are said, with the camera behind it.
+
+Lengths are those of a picture whose short side is 1080, places are degrees on the flat map (`shapes.flat_map`), times are
+frames. The camera (`View`) looks down at a slant; near the start it is close to what travels, at the end it shows the
+whole way.
+
+- What travels is seen from the side, turns round when it goes the other way, and leans up or down where the way does.
+- Ships go by sea (`rushes.scenes.sea`), what drives goes over land, everything else in a bow. What cannot go the way
+  does not: then only the line does.
+- A name comes on its word and stays off the way, the traveller, the other names and the captions on every frame.
+
+Invariants:
+- Names are clear of the traveller, of each other and of the way. Test: tests/test_scenes_route.py::test_names_are_clear_on_every_frame
+- It points where it goes. Test: tests/test_scenes_route.py::test_it_points_where_it_goes
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import cv2
+import numpy as np
+
+from .. import sea
+from .. import shapes as S
+from ..build import evenly, travel
+from . import film, letters, relief
+from .cut import Cutout
+from .direct import FOOT, GONE_S, HORIZON, UNIT, Pose, glide, number, out, settle
+from .look import Look, rgb
+
+LONG = 2100.0  # from the eye to what it looks at
+PITCH = math.radians(54)  # how steeply it looks down on the map
+LEAST = 11.0  # degrees across the picture at the end: the land is not known finely enough for less
+CLOSE = 0.40  # of the width at the end is seen at the start
+CRANE_S, LEAD_S = 1.15, 0.50  # the camera rises so long, and so long before the first name
+NAME, NUMBER = 50.0, 190.0  # heights of a capital
+GAP = 16.0  # between a name and what is near it
+POINTS = 700
+MOST = 32e6  # pixels of one sheet of the map
+MOMENTS = 14  # of one frame
+TRIES = (1.0, 1.18, 1.4, 1.7)  # how much wider than needed the last view is
+
+
+class NoWay(Exception):
+    """Why the places cannot be shown, in plain words."""
+
+
+@dataclass(frozen=True)
+class View:
+    """The camera over the flat map: it looks at ``x``, ``y``, which is at ``cx``, ``cy`` in the picture and there ``per``
+    units a degree large; ``pitch``: how steeply it looks down."""
+
+    x: float
+    y: float
+    per: float
+    pitch: float
+    cx: float
+    cy: float
+
+    def __call__(self, p: np.ndarray) -> np.ndarray:
+        """Where points of the map are in the picture, and how much smaller things are there (x, y, scale)."""
+        q = (np.asarray(p, float).reshape(-1, 2) - (self.x, self.y)) * self.per
+        z = np.maximum(LONG - q[:, 1] * math.cos(self.pitch), 1.0)
+        return np.stack([self.cx + LONG * q[:, 0] / z, self.cy + LONG * q[:, 1] * math.sin(self.pitch) / z, LONG / z], 1)
+
+    def back(self, x: Any, y: Any) -> np.ndarray:
+        """The points of the map at points of the picture (below the horizon)."""
+        dy = np.asarray(y, float) - self.cy
+        v = dy * LONG / np.maximum(LONG * math.sin(self.pitch) + dy * math.cos(self.pitch), 1.0)
+        z = LONG - v * math.cos(self.pitch)
+        return np.stack([self.x + (np.asarray(x, float) - self.cx) * z / LONG / self.per, self.y + v / self.per], -1)
+
+    @property
+    def horizon(self) -> float:
+        return self.cy - LONG * math.tan(self.pitch)
+
+    def matrix(self, box: relief.Box, per: float, k: float) -> np.ndarray:
+        """From the pixels of a sheet of ``box`` (``per`` a degree) to those of the picture (``k`` a unit)."""
+        s, c, u = math.sin(self.pitch), math.cos(self.pitch), self.per
+        to = np.array([[1 / per, 0, box[0] - self.x], [0, 1 / per, box[1] - self.y], [0, 0, 1]])
+        eye = np.array(
+            [[LONG * u, -self.cx * c * u, self.cx * LONG], [0, LONG * s * u - self.cy * c * u, self.cy * LONG], [0, -c * u, LONG]]
+        )
+        return np.diag([k, k, 1.0]) @ eye @ to
+
+
+@dataclass
+class Name:
+    text: str
+    f: float
+    at: np.ndarray  # its place on the map
+    size: float
+    box: tuple[float, float, float, float]  # round the words from where they start
+    track: np.ndarray = field(default_factory=lambda: np.zeros((1, 3)))  # when, and how far from the place its middle is
+
+    def off(self, f: Any) -> np.ndarray:
+        return np.stack([np.interp(f, self.track[:, 0], self.track[:, k]) for k in (1, 2)], -1)
+
+    @property
+    def half(self) -> tuple[float, float]:
+        return _half(self.box, self.size)
+
+
+@dataclass
+class Said:
+    """A number and its words, at rest in the picture."""
+
+    text: str
+    size: float
+    x: float
+    y: float
+    f: float
+    role: str
+    until: float
+    box: tuple[float, float, float, float]
+
+
+@dataclass
+class Trip:
+    """Everything the painter needs."""
+
+    frames: int
+    fps: float
+    wide: float
+    high: float
+    middle: float
+    way: np.ndarray  # POINTS places along it
+    names: list[Name]
+    said: list[Said]
+    ports: list[float]  # how far along the way each place is, 0 to 1
+    lands: list[tuple[str, float]]  # countries that were named, and when
+    rises: tuple[float, float]  # the camera, from the stage to the map
+    rider: str | None = None
+    ship: bool = False
+    aspect: float = 1.0  # its width by its height
+    start: tuple[float, float, float] = (960.0, FOOT, 0.0)  # what travels, on the stage: middle, foot and height
+    tall: tuple[float, float] = (0.0, 0.0)  # its height at the start and at the end of the way
+    facts: list[dict] = field(default_factory=list)
+    last: tuple[float, float, float] = (0.0, 0.0, 1.0)  # x, y and units a degree of the last view
+    leaves: float = 0.0  # when it leaves the first place and comes to the last
+    comes: float = 0.0
+    _goes: Any = None
+    _turns: list[tuple[float, int]] = field(default_factory=list)
+
+    def far(self, f: Any) -> Any:
+        """How far along the way it is at ``f``, 0 to 1."""
+        return np.clip(self._goes(f), 0, 1) if self._goes is not None else np.zeros_like(np.asarray(f, float))
+
+    def at(self, s: Any) -> np.ndarray:
+        u = np.linspace(0, 1, len(self.way))
+        return np.stack([np.interp(s, u, self.way[:, 0]), np.interp(s, u, self.way[:, 1])], -1)
+
+    def _share(self, f: float) -> float:
+        """How much of the last view there is at ``f``."""
+        if self._goes is None:
+            return 1.0
+        a, b = self.leaves, self.comes + 0.35 * self.fps
+        return glide((f - a) / max(1.0, b - a)) ** 0.9
+
+    def view(self, f: float) -> View:
+        u = self._share(f)
+        slow = 1.0 + 0.055 * f / self.frames  # it never stands quite still
+        per1 = self.last[2]
+        per0 = per1 / CLOSE if self._goes is not None else per1
+        cx, cy, pitch = self.wide / 2, self.high / 2, PITCH
+        per = math.exp(math.log(per0) * (1 - u) + math.log(per1) * u)
+        here = np.array(self.last[:2])
+        if self._goes is not None:  # what travels is in the middle first, and in the end where the last view has it
+            end = View(*here, per1, PITCH, cx, cy)(self.way[-1:])[0, :2]
+            spot = np.array([cx, 0.62 * self.high]) * (1 - u) + end * u
+            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, PITCH, cx, cy).back(*spot)
+        a, b = self.rises
+        if b > a and f < b:  # up from the ground
+            v = glide((f - a) / (b - a))
+            low = math.atan((FOOT - HORIZON) / LONG)
+            pitch = low + (PITCH - low) * v
+            per *= 2.4 ** (1 - v)
+            spot = np.array(self.start[:2]) * (1 - v) + np.array([cx, 0.62 * self.high]) * v
+            cy = self.start[1] * (1 - v) + cy * v
+            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, pitch, cx, cy).back(*spot)
+        return View(float(here[0]), float(here[1]), per * slow, pitch, cx, cy)
+
+    def facing(self, f: float) -> float:
+        """1: to the right, -1: to the left, between them while it turns round."""
+        now = float(self._turns[0][1]) if self._turns else 1.0
+        for f0, side in self._turns[1:]:
+            u = glide((f - f0) / (0.30 * self.fps))
+            now = now * math.cos(math.pi * u) if side * now < 0 else now
+        return now
+
+    def pose(self, f: float) -> Pose | None:
+        """What travels, in the picture."""
+        if self.rider is None:
+            return None
+        v, s = self.view(f), float(self.far(f))
+        x, y, near = v(self.at(s))[0]
+        u = self._share(f)
+        h = math.exp(math.log(self.tall[0]) * (1 - u) + math.log(self.tall[1]) * u) * (0.6 + 0.4 * near)
+        a, b = self.rises
+        if b > a and f < b:
+            w = out((f - a) / (0.8 * (b - a)))
+            h = self.start[2] * (1 - w) + h * w
+        side = self.facing(f)
+        d = self._goes.derivative()(f) if self._goes is not None else 0.0
+        turn = 0.0
+        if d > 1e-6 and f > a:
+            p = v(self.at(np.clip([s - 0.012, s + 0.012], 0, 1)))
+            slope = math.degrees(math.atan2(p[1, 1] - p[0, 1], abs(p[1, 0] - p[0, 0]) + 1e-6))
+            turn = max(-8.0, min(8.0, 0.28 * slope)) * min(1.0, d * self.fps * 8) * (1 if side > 0 else -1)
+        if self.ship:
+            turn += 1.1 * math.sin(2 * math.pi * f / self.fps / 2.7) * min(1.0, max(0.0, (f - a) / self.fps + 0.0))
+        flip = math.copysign(max(0.07, abs(side)), side)
+        low = 6.0 * (1 if b <= a else glide((f - a) / (b - a)))  # it covers the end of its thread
+        return Pose(float(x), float(y) + low, h, turn, sx=flip, ground=float(y) + low)
+
+
+class Planner:
+    """The trip for the steps of a scene from its map on."""
+
+    def __init__(self, steps: Sequence[dict], on: Sequence[int], frames: int, fps: float, size: tuple[float, float], look: Look,
+                 rider: tuple[str, str, float] | None, start: tuple[float, float, float] | None, floor: float, wider: float = 1.0):  # fmt: skip
+        """``rider``: what travels, its pictogram, its width by its height. ``start``: where it stands on the stage."""
+        self.w, self.h, self.look, self.fps, self.frames, self.floor = *size, look, fps, frames, floor
+        self.wider = wider
+        places = [s for s in steps if s.get("place")]
+        at = [(float(s["place"]["lon"]), float(s["place"]["lat"])) for s in places]
+        icon = rider[1] if rider else ""
+        ways, goes = travel(icon, at)
+        lons = np.array([q[0] for q in [*at, *(q for way in ways or () for q in way)]])
+        middle = float(min(range(-180, 180, 5), key=lambda m: (float(np.ptp((lons - m + 540) % 360)), abs(float(((lons - m + 540) % 360 - 180).mean())))))
+        spots = [np.array(S.flat_map(*q, middle)) for q in at]
+        legs = []
+        for k, (a, b) in enumerate(zip(spots, spots[1:])):
+            if ways:
+                legs.append(np.array([a, *(S.flat_map(*q, middle) for q in ways[k]), b]))
+            else:
+                bow = np.array([-(b - a)[1], (b - a)[0]]) * (0.0 if icon in sea.ROAD else 0.16)
+                bow = -bow if bow[1] > 0 else bow  # it bends to the north
+                u = np.linspace(0, 1, 40)[:, None]
+                legs.append(a + (b - a) * u + bow * 4 * u * (1 - u))
+        long = [float(np.hypot(*np.diff(q, axis=0).T).sum()) for q in legs]
+        if legs and min(long) < 0.02:
+            raise NoWay("two of the places are the same on a map")
+        way = np.vstack([evenly(q, 400) for q in legs]) if legs else np.array([spots[0], spots[0]])
+        ports = [0.0, *np.cumsum(long) / max(sum(long), 1e-9)] if legs else [0.0]
+        words = [float(on[s["word"]]) for s in places]
+        first = words[0]
+        rises = (max(0.0, first - LEAD_S * fps), 0.0)
+        rises = (rises[0], rises[0] + CRANE_S * fps) if start is not None else (0.0, 0.0)
+        self.trip = t = Trip(frames, fps, self.w, self.h, middle, evenly(way, POINTS) if legs else way, [], [], ports, [], rises)
+        if rider is not None and goes:
+            t.rider, t.ship, t.aspect = rider[0], icon in sea.SHIPS, rider[2]
+            t.tall = tuple(min(0.27 * self.h, 0.21 * self.w / rider[2]) * v for v in (1.0, 0.56))  # type: ignore[assignment]
+        if start is not None:
+            t.start = start
+        for s, p, f in zip(places, spots, words):
+            text = " ".join((s.get("label") or {}).get("words", []))
+            t.names.append(Name(text, f, p, NAME, letters.measure(text, NAME, look)))
+            if s["place"]["land"].lower() == text.lower():
+                t.lands.append((s["place"]["land"], f))
+        t.facts = [{"f": float(on[s["word"]]), "word": s["word"], "do": s["do"], "of": s["of"]} for s in steps]
+        if legs:
+            self._go(words)
+        self._last()
+        self._names()
+        for s in steps:
+            if s["do"] in ("number", "label"):
+                self._say(s, float(on[s["word"]]))
+
+    def _go(self, words: list[float]) -> None:
+        """When it is where: at each place on its word, and it only slows down there."""
+        from scipy.interpolate import PchipInterpolator  # noqa: PLC0415
+
+        t, fps = self.trip, self.fps
+        t.leaves = max(words[0] + 0.10 * fps, 0.0)
+        if words[1] - t.leaves < 0.35 * fps:
+            t.leaves = words[1] - 0.35 * fps
+        xs, ys = [t.leaves - 20 * fps, t.leaves], [0.0, 0.0]
+        for f, s in zip(words[1:], t.ports[1:]):
+            xs.append(max(xs[-1] + 2.0, f + 0.12 * fps))
+            ys.append(float(s))
+        t.comes = xs[-1]
+        t._goes = PchipInterpolator([*xs, xs[-1] + 20 * fps], [*ys, 1.0])
+        # which way it points: the way it goes for the next third of a second; short bends do not turn it round
+        fs = np.arange(math.floor(t.leaves), math.ceil(t.comes) + 1)
+        x = t.at(t.far(fs))[:, 0]
+        x = np.convolve(np.pad(x, 6, mode="edge"), np.ones(13) / 13, mode="valid")
+        least = 0.05 * float(np.ptp(t.way[:, 0])) + 1e-6
+        side, low, high, since = 0, x[0], x[0], fs[0]
+        for f, v in zip(fs, x):
+            if side >= 0 and v > high:
+                high = v
+            if side <= 0 and v < low:
+                low = v
+            if side != 1 and v - low > least:
+                t._turns.append((float(since if side else -1e9), 1))
+                side, high = 1, v
+            elif side != -1 and high - v > least:
+                t._turns.append((float(since if side else -1e9), -1))
+                side, low = -1, v
+            if (side == 1 and v >= high) or (side == -1 and v <= low):
+                since = f
+        if not t._turns:
+            t._turns = [(-1e9, 1 if t.way[-1, 0] >= t.way[0, 0] else -1)]
+
+    def _last(self) -> None:
+        """The last view: all of the way, with room for names."""
+        t = self.trip
+        pts = t.way[:: max(1, len(t.way) // 160)]
+        side, top = 0.17 * self.w, 0.24 * self.h
+        room = (side, top, self.w - side, min(self.floor - 0.09 * self.h, 0.80 * self.h))
+        (x, y), per = (pts.min(0) + pts.max(0)) / 2, 8.0
+        cx, cy = self.w / 2, self.h / 2
+        for _ in range(60):
+            q = View(float(x), float(y), per, PITCH, cx, cy)(pts)
+            lo, hi = q[:, :2].min(0), q[:, :2].max(0)
+            much = min((room[2] - room[0]) / max(hi[0] - lo[0], 1e-3), (room[3] - room[1]) / max(hi[1] - lo[1], 1e-3))
+            per = min(per * min(1.25, much), self.w / LEAST)
+            mid = View(float(x), float(y), per, PITCH, cx, cy).back((lo[0] + hi[0]) / 2 + cx - (room[0] + room[2]) / 2, (lo[1] + hi[1]) / 2 + cy - (room[1] + room[3]) / 2)
+            x, y = np.array([x, y]) * 0.4 + mid * 0.6
+        t.last = (float(x), float(y), float(per / self.wider))
+
+    # ------------------------------------------------------------------------------------------- where words can stand
+    def _walls(self, f: np.ndarray) -> tuple[list[View], np.ndarray, list[np.ndarray]]:
+        """The camera, the box of what travels and the points of the way that has been gone, at each of ``f``."""
+        t = self.trip
+        views = [t.view(v) for v in f]
+        box = np.array([_round(t, p) if (p := t.pose(v)) else (1e6, 1e6, 1e6, 1e6) for v in f])
+        ways = []
+        for v, view in zip(f, views):
+            n = int(float(t.far(v)) * (POINTS - 1))
+            ways.append(view(t.way[: n + 1 : 4])[:, :2] if t._goes is not None else np.zeros((0, 2)))
+        return views, box, ways
+
+    def _names(self) -> None:
+        """Each name beside its place; it moves aside when something comes by."""
+        t = self.trip
+        fs = np.unique(np.concatenate([np.arange(max(0.0, t.names[0].f), t.frames, 2.0), [t.frames - 1.0]]))
+        views, box, ways = self._walls(fs)
+        pins = [np.array([v(n.at)[0, :2] for v in views]) for n in t.names]
+        order, wrong = list(range(len(t.names))), ""
+        for _ in range(4):
+            done: dict[int, np.ndarray] = {}  # the boxes of the names that have a place
+            for i in order:
+                n, there = t.names[i], fs >= t.names[i].f
+                walls = [(box, GAP), *((np.where(fs[:, None] >= t.names[k].f, b, 1e6), GAP) for k, b in done.items())]
+                walls += [(np.concatenate([p, p], 1), 20.0) for k, p in enumerate(pins) if k != i]
+                track = self._track(n, fs, there, pins[i], walls, ways)
+                if track is None:
+                    wrong = n.text
+                    order = [i, *(k for k in order if k != i)]  # the hardest first
+                    break
+                n.track = track
+                m = pins[i] + n.off(fs)
+                done[i] = np.concatenate([m - n.half, m + n.half], 1)
+            else:
+                return
+        raise NoWay(f"there is no clear place for {wrong!r} on the map")
+
+    def _track(
+        self, n: Name, fs: np.ndarray, there: np.ndarray, pin: np.ndarray, walls: list, ways: list[np.ndarray]
+    ) -> np.ndarray | None:
+        """Where the name is all the time: the cheapest way through the places that are clear, near its own and seldom moving."""
+        half = np.array(n.half)
+        spots, dear = [], []
+        for far in (26.0, 60.0, 110.0, 170.0, 240.0):
+            for a in np.radians(np.arange(0, 360, 15)):
+                spots.append((math.cos(a) * (half[0] + far), math.sin(a) * (half[1] + far)))
+                dear.append(far + 10 * abs(math.sin(a)) + 5 * (math.sin(a) > 0))
+        off, first = np.array(spots), int(np.argmax(there))
+        time = np.arange(first, len(fs))
+        inner = np.array([28.0, 28.0]), np.array([self.w - 28.0, self.floor - 8.0])
+
+        def bad(m: np.ndarray, j: int, more: float) -> np.ndarray:
+            """Which of the middles ``m`` are not clear at moment ``j``."""
+            b = np.concatenate([m - half, m + half], 1)
+            no = np.zeros(len(m), bool)
+            if -120 < pin[j, 0] < self.w + 120 and -80 < pin[j, 1] < self.h + 80 and fs[j] > n.f + 3:
+                no |= (b[:, :2] < inner[0]).any(1) | (b[:, 2:] > inner[1]).any(1)
+            for w, gap in walls:
+                no |= _meet(b, w[j : j + 1], gap * more)
+            if len(q := ways[j]):
+                dx = np.maximum(np.maximum(b[:, :1] - q[None, :, 0], q[None, :, 0] - b[:, 2:3]), 0)
+                dy = np.maximum(np.maximum(b[:, 1:2] - q[None, :, 1], q[None, :, 1] - b[:, 3:4]), 0)
+                no |= (np.hypot(dx, dy) < 11.0 * more).any(1)
+            return no
+
+        step = np.hypot(*(off[:, None] - off[None]).transpose(2, 0, 1))
+        move = np.where(step > 95.0, np.inf, 0.9 * step + 14.0 * (step > 0))
+        cost = np.where(bad(pin[first] + off, first, 1.0), np.inf, dear)
+        came = []
+        for j in time[1:]:
+            total = cost[:, None] + move
+            came.append(total.argmin(0))
+            cost = total.min(0) + np.where(bad(pin[j] + off, j, 1.0), np.inf, np.array(dear) * 0.12)
+        k = int(np.argmin(cost))
+        if not np.isfinite(cost[k]):
+            return None
+        row = [k]
+        for c in reversed(came):
+            row.append(int(c[row[-1]]))
+        at = off[row[::-1]]
+        for wide in (6, 4, 2, 1, 0):  # round its corners as far as it stays clear
+            soft = np.stack([np.convolve(np.pad(at[:, c], wide, mode="edge"), np.ones(2 * wide + 1) / (2 * wide + 1), "valid") for c in (0, 1)], 1)
+            if not any(bad(pin[j : j + 1] + soft[i : i + 1], j, 0.35)[0] for i, j in enumerate(time)):
+                return np.concatenate([fs[time][:, None], soft], 1)
+        return None
+
+    def _say(self, step: dict, f: float) -> None:
+        """A number where the map has room for it as long as it is there."""
+        t = self.trip
+        for w in t.said:
+            w.until = min(w.until, max(f - GONE_S * self.fps, w.f + 0.5 * self.fps))
+        big = number(step) if step.get("value") is not None else ""
+        words = " ".join((step.get("label") or {}).get("words", []))
+        fs = np.unique(np.concatenate([np.arange(max(0.0, f), t.frames, 3.0), [t.frames - 1.0]]))
+        views, box, ways = self._walls(fs)
+        tags = [_strip(n, v, g) for n in t.names for v, g in zip(views, fs) if g >= n.f]
+        whole = np.vstack([v(t.way[::4])[:, :2] for v in views[:: max(1, len(views) // 6)]])
+        for size in (NUMBER, 160.0, 130.0, 104.0):
+            small = 58.0 if big else 70.0
+            b = self._measure(big, size, "number") if big else (0.0, 0.0, 0.0, 0.0)
+            c = self._measure(words, small, "label") if words else (0.0, 0.0, 0.0, 0.0)
+            hw, hh = _half(c, small) if words else (0.0, 0.0)  # its words are on a strip, as the names are
+            wide = max(b[2], 2 * hw)
+            below = (max(b[3], 0.0) + 24.0 + hh + small / 2) if big else 0.0  # from line to line
+            up, down = (-b[1] if big else hh + small / 2), (below + hh - small / 2 if words else b[3])
+            best = None
+            for x in np.linspace(70, self.w - 70 - wide, 24):
+                for y in np.linspace(60 + up, self.floor - 30 - down, 18):
+                    r = np.array([x, y - up, x + wide, y + down])
+                    if any(_meet(r[None], np.array(q)[None], 26.0)[0] for q in tags) or _meet(np.tile(r, (len(box), 1)), box, 30.0).any():
+                        continue
+                    if (gap := _near(r, whole)) < 22:
+                        continue
+                    cost = 0.35 * abs((r[0] + r[2]) / 2 - self.w / 2) + 0.25 * abs((r[1] + r[3]) / 2 - self.h / 2) - min(gap, 90.0)
+                    if best is None or cost < best[0]:
+                        best = (cost, x, y)
+            if best is None:
+                continue
+            _, x, y = best
+            if big:
+                t.said.append(Said(big, size, x, y, f, "number", 1e9, b))
+            if words:
+                t.said.append(Said(words, small, x + hw - (c[0] + c[2]) / 2, y + below, f + (UNIT if big else 0), "label", 1e9, c))
+            return
+        raise NoWay(f"the map has no room for {big or words!r}")
+
+    def _measure(self, text: str, size: float, role: str) -> tuple[float, float, float, float]:
+        return letters.measure(text, size, self.look)
+
+
+def _half(box: tuple[float, float, float, float], size: float) -> tuple[float, float]:
+    """Half the width and height of the strip for words of that box."""
+    return (box[2] - box[0]) / 2 + 0.50 * size, 0.96 * size
+
+
+def _round(t: Trip, p: Pose) -> tuple[float, float, float, float]:
+    """The box round what travels."""
+    half = 0.5 * p.h * t.aspect
+    lean = 0.06 * p.h * t.aspect + 4
+    return p.x - half - 4, p.y - p.h - lean, p.x + half + 4, p.y + lean
+
+
+def _strip(n: Name, v: View, f: float) -> tuple[float, float, float, float]:
+    x, y, _ = v(n.at)[0]
+    (hw, hh), (dx, dy) = n.half, n.off(f)
+    return x + dx - hw, y + dy - hh, x + dx + hw, y + dy + hh
+
+
+def _meet(a: np.ndarray, b: np.ndarray, gap: float) -> np.ndarray:
+    return (a[:, 0] < b[:, 2] + gap) & (b[:, 0] < a[:, 2] + gap) & (a[:, 1] < b[:, 3] + gap) & (b[:, 1] < a[:, 3] + gap)
+
+
+def _near(b: np.ndarray, q: np.ndarray) -> float:
+    dx = np.maximum(np.maximum(b[0] - q[:, 0], q[:, 0] - b[2]), 0)
+    dy = np.maximum(np.maximum(b[1] - q[:, 1], q[:, 1] - b[3]), 0)
+    return float(np.hypot(dx, dy).min())
+
+
+class Film(film.Film):
+    """Paints a `Trip`: first the stage it begins on, then the land. The shutter's moments are whole pictures here, as many
+    as the fastest point needs."""
+
+    def __init__(self, trip: Trip, stage: film.Film | None, art: dict[str, Cutout], look: Look, size: tuple[int, int]):
+        self.trip, self.stage, self.look, (self.w, self.h) = trip, stage, look, size
+        self.k = size[1] / trip.high
+        if trip.rider is not None:
+            c = art[trip.rider]
+            self.art = {trip.rider: c}
+            self.levels, self.soft = {trip.rider: film._levels(c.rgba)}, {trip.rider: film._soft(c.rgba[..., 3])}
+            self.feet = {trip.rider: film._foot(c.rgba[..., 3], self.soft[trip.rider].shape)}
+        self._finish()
+        self.sheets = self._sheets()
+        self.strips_ = [letters.strip(n.text, n.size, look, self.k, n.half, 5 + i) for i, n in enumerate(trip.names)]
+        self.said = [
+            letters.parts(w.text, w.size, w.role, look, self.k)
+            if w.role == "number" else [self._note(w, 40 + i)] for i, w in enumerate(trip.said)
+        ]  # fmt: skip
+        self.pin = letters.pin(look, self.k)
+        self.lit = [relief.rings_in((-540.0, -180.0, 540.0, 180.0), trip.middle, name) for name, _ in trip.lands]
+
+    def _note(self, w: Said, seed: int) -> letters.Part:
+        half = _half(w.box, w.size)
+        rgba, shade, up = letters.strip(w.text, w.size, self.look, self.k, half, seed)
+        x, y = (w.box[0] + w.box[2]) / 2 - rgba.shape[1] / up / 2, -w.size / 2 - rgba.shape[0] / up / 2
+        return letters.Part(rgba, shade, x, y, up)
+
+    def _sheets(self) -> list[tuple[np.ndarray, relief.Box, float]]:
+        """The map, large near the start of the way and smaller for all of it, each only as far as it is seen."""
+        t = self.trip
+        fs = np.arange(0, t.frames + 1.0)
+        views = [v for f in fs if (v := t.view(f)).pitch > math.radians(14)]
+        most, least = max(v.per for v in views), min(v.per for v in views)
+        steps = max(1, math.ceil(math.log(most / least, 2) - 0.2))
+        thick = 3.6 / math.sqrt(most * least)  # a sheet of paper: degrees
+        out = []
+        for n in range(steps):
+            per = most / 2**n
+            mine = [v for v in views if (n == 0 or v.per <= per * 1.02) and (n == steps - 1 or v.per >= per / 2 * 0.70)]
+            pts = []
+            for v in mine:  # a finer sheet is only laid where the ground is near
+                top = max(0.0, v.horizon + 130)
+                if n < steps - 1:
+                    top = max(top, float(View(0.0, 0.0, 1.0, v.pitch, v.cx, v.cy)(np.array([[0.0, -LONG / math.cos(v.pitch)]]))[0, 1]))
+                pts.append(v.back([0, t.wide, 0, t.wide], [top] * 2 + [t.high] * 2))
+            pts = np.vstack(pts)
+            (x0, y0), (x1, y1) = pts.min(0) - 0.5, pts.max(0) + 0.5
+            y0, y1 = max(y0, -168.0), min(y1, 139.0)
+            x0, x1 = max(x0, -400.0), min(x1, 400.0)
+            per *= self.k * (1.0 if n < steps - 1 else 1.12)
+            per *= min(1.0, math.sqrt(MOST / ((x1 - x0) * (y1 - y0) * per * per)))
+            box = (float(x0), float(y0), float(x1), float(y1))
+            out.append((relief.sheet(self.look, box, t.middle, per, thick), box, per))
+        return out
+
+    # -------------------------------------------------------------------------------------------- the land
+    def _land(self, v: View) -> np.ndarray:
+        rows = self.sheets
+        want = v.per * self.k
+        sea_ = tuple(float(c) * 255 for c in rgb(self.look.sea[0]))
+        size, img = (self.w, self.h), None
+        for sheet, box, per in reversed(rows):  # each finer one over the last, as soon as it says more
+            part = 1.0 if img is None else min(1.0, max(0.0, want / last - 0.80) / 0.18)
+            if part <= 0:
+                break
+            m = v.matrix(box, per, self.k)
+            if img is None:
+                img = cv2.warpPerspective(sheet, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=sea_)
+            else:
+                got = cv2.warpPerspective(sheet, m, size, dst=img.copy(), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_TRANSPARENT)
+                img = got if part >= 1 else cv2.addWeighted(img, 1 - part, got, part, 0)
+            last = per
+        assert img is not None
+        if v.pitch < PITCH - 1e-6:  # far away it fades into the sky
+            y = np.arange(self.h) / self.k - v.cy
+            z = 1 - y * math.cos(v.pitch) / np.maximum(LONG * math.sin(v.pitch) + y * math.cos(v.pitch), 1.0)
+            fade = np.clip((z - 1.9) / 5.0, 0, 1)[:, None, None] ** 0.7
+            img = (img * (1 - fade) + rgb(self.look.sky[1]) * 255 * fade + 0.5).astype(np.uint8)
+        return img
+
+    def _light(self, img: np.ndarray, v: View, t: float) -> None:
+        """A country that was named is lit."""
+        for (_, f), rings in zip(self.trip.lands, self.lit):
+            u = out((t - f) / (0.35 * self.trip.fps))
+            if u <= 0:
+                continue
+            m = np.zeros((self.h, self.w), np.uint8)
+            for q in rings:
+                p = v(q)[:, :2] * self.k
+                if p[:, 0].max() > 0 and p[:, 1].max() > 0 and p[:, 0].min() < self.w and p[:, 1].min() < self.h:
+                    cv2.fillPoly(m, [np.int32(np.clip(p, -9000, 9000) * 16)], 255, cv2.LINE_AA, 4)
+            m = cv2.convertScaleAbs(m, alpha=0.46 * u)
+            film._over(img, cv2.merge([*(cv2.convertScaleAbs(m, alpha=float(c)) for c in rgb(self.look.way)), m]))
+
+    def _way(self, img: np.ndarray, v: View, t: float) -> None:
+        """The thread that lies where it has been: stitches of the same length all the way."""
+        trip, k = self.trip, self.k
+        if trip._goes is None or (s := float(trip.far(t))) <= 0:
+            return
+        long = float(np.hypot(*np.diff(trip.way, axis=0).T).sum())
+        step = 0.0155 * trip.wide / trip.last[2]
+        n = max(6, round(long / step))
+        row = []
+        for i in range(math.ceil(s * n)):
+            a, b = i / n, min(s, (i + 0.64) / n)
+            if b > a:
+                p = v(trip.at(np.linspace(a, b, 6)))
+                row.append((np.int32(p[:, :2] * k * 16), float(p[0, 2])))
+        box = np.zeros((self.h, self.w), np.uint8)
+        wide = lambda z, more=0.0: max(1, round((8.5 * min(1.25, z) + more) * k))  # noqa: E731
+        for p, z in row:
+            cv2.polylines(box, [p + np.int32([round(2.5 * k * 16), round(4 * k * 16)])], False, 255, wide(z), cv2.LINE_AA, 4)
+        dark = cv2.convertScaleAbs(cv2.blur(box, (film._odd(5 * k),) * 2), alpha=0.42)
+        cv2.multiply(img, cv2.LUT(cv2.merge([dark, dark, dark]), self.tint), img, 1 / 255)
+        for colour, more, up in ((self.look.way, 0.0, 0.0), ("#ffffff", -6.0, -1.4)):
+            box[:] = 0
+            for p, z in row:
+                cv2.polylines(box, [p + np.int32([0, round(up * k * 16)])], False, 255, wide(z, more), cv2.LINE_AA, 4)
+            m = box if more == 0 else cv2.convertScaleAbs(box, alpha=0.16)
+            film._over(img, cv2.merge([*(cv2.convertScaleAbs(m, alpha=float(c)) for c in rgb(colour)), m]))
+
+    # -------------------------------------------------------------------------------------------- what stands on it
+    def _flat(self, img: np.ndarray, src: np.ndarray, shade: np.ndarray, x: float, y: float, s: float, turn: float, fade: float,
+              off: float, sy: float = 1.0) -> None:  # fmt: skip
+        """A small sheet round ``x``, ``y`` with its shadow."""
+        h, w = src.shape[:2]
+        a = math.radians(turn)
+        c, q = math.cos(a) * s, math.sin(a) * s
+        m = np.array([[c, -q, 0], [q * sy, c * sy, 0]], np.float64)
+        m[:, 2] = np.array([x * self.k, y * self.k]) - m[:, :2] @ (w / 2, h / 2)
+        d = m.copy()
+        d[:, 2] += (0.7 * off * self.k, off * self.k)
+        self._darken([img], shade, d, 0.62 * fade)
+        self._put(img, src, m, fade)
+
+    def _moment(self, t: float) -> np.ndarray:
+        trip, fps = self.trip, self.trip.fps
+        v = trip.view(t)
+        a, b = trip.rises
+        img = self._rise(v, t) if t < b and self.stage is not None else self._land(v)
+        self._light(img, v, t)
+        self._way(img, v, t)
+        for n in trip.names:
+            u = (t - n.f + 0.5) / (0.22 * fps)
+            if u > 0:
+                x, y, z = v(n.at)[0]
+                self._flat(img, self.pin[0], self.pin[1], x, y, settle(u, 1.5) * min(1.1, 0.5 + 0.5 * z), 0.0, min(1.0, u * 3), 3.0, 0.86)
+        if (p := trip.pose(t)) is not None and trip.rider is not None:
+            self._lies(img, p, t)
+            thing = film.Thing(trip.rider, 0.0, lambda _: None)
+            level, m, _ = self._place(thing, p, 960.0, 1.0, t / fps)
+            self._put(img, self.levels[trip.rider][level], m)
+        for i, n in enumerate(trip.names):
+            u = (t - n.f + 0.5) / (0.24 * fps)
+            if u > 0:
+                x, y, _ = v(n.at)[0]
+                grown = settle(u, 1.4)
+                away = 1 - out(u)
+                src, shade, up = self.strips_[i]
+                dx, dy = n.off(t) * (1 - 0.35 * away)
+                self._flat(img, src, shade, x + dx, y + dy, self.k / up * (0.5 + 0.5 * grown),
+                           (-1.2 if i % 2 else 1.0) * (1 + 6 * away), min(1.0, u * 2.5), 5.0 + 14 * away)  # fmt: skip
+        self._speak(img, t)
+        return img
+
+    def _lies(self, img: np.ndarray, p: Pose, t: float) -> None:
+        """The shadow of what travels: the long one of the stage first, then a dark one close under it."""
+        assert self.trip.rider is not None
+        a, b = self.trip.rises
+        up = 1.0 if t >= b else glide((t - a) / (0.5 * (b - a)))
+        if up < 1:
+            self._shadow([img], self.trip.rider, "stand", p, 960.0, 1.0, 1 - up)
+        src = self.soft[self.trip.rider]
+        h, w = src.shape
+        s = p.h * self.k / film.SOFT
+        a = math.radians(p.turn)
+        for flat, dark, dx, dy in ((0.42, 0.50, 0.12, 0.06), (0.15, 0.75, 0.02, 0.015)):
+            c, q = math.cos(a) * s, math.sin(a) * s
+            m = np.array([[c * p.sx, -q * flat - 0.25 * flat * s, 0], [q * p.sx, c * flat, 0]], np.float64)
+            m[:, 2] = np.array([p.x + dx * p.h, p.y + dy * p.h - 0.45 * flat * p.h]) * self.k - m[:, :2] @ (w / 2, h / 2)
+            self._darken([img], src, m, self.look.depth * dark * up)
+
+    def _speak(self, img: np.ndarray, t: float) -> None:
+        for w, parts in zip(self.trip.said, self.said):
+            gone = 1 - (t - w.until) / (GONE_S * self.trip.fps)
+            if t < w.f - 0.5 or gone <= 0:
+                continue
+            big = w.role == "number"
+            for n, part in enumerate(parts):
+                u = (t - w.f + 0.5 - n * (0.8 if big else 1.6)) / (0.20 * self.trip.fps)
+                if u <= 0:
+                    continue
+                h, wide = part.rgba.shape[:2]
+                x, y = w.x + part.x + wide / part.up / 2, w.y + part.y + h / part.up / 2 + (1 - out(u)) * 46
+                s = self.k / part.up * (0.55 + 0.45 * settle(u, 1.5))
+                turn = (1 - out(u)) * (-14 if n % 2 else 11) if big else 0.0
+                self._flat(img, part.rgba, part.shade, x, y, s, turn, min(1.0, u * 2.5, gone), 5.0 + 3.0 * big + 22 * (1 - out(u)))
+
+    def _rise(self, v: View, t: float) -> np.ndarray:
+        """The camera leaves the stage: the hills sink behind the edge of the land, and the ground becomes the map."""
+        stage, k, trip = self.stage, self.k, self.trip
+        assert stage is not None
+        cx, z = stage.set.camera(t)
+        shift = v.horizon - HORIZON
+        img = stage.sky.copy()
+        if v.horizon > -60:
+            for s in stage.strips:
+                x, y, zoom = film.seen(s.x + s.drift * t, s.y, cx, z, s.par)
+                r = zoom / film.land.WIDE
+                self._put(img, s.rgba, np.array([[r, 0, x * k], [0, r, (y + shift) * k]], np.float64))
+        top = math.floor(max(0.0, v.horizon) * k)
+        ground = self._land(v)
+        new = min(1.0, max(0.0, (t - trip.rises[0]) / (0.30 * (trip.rises[1] - trip.rises[0]))))
+        if new < 1:
+            old = img.copy()
+            stage._ground(old, cx, z, 0.0)
+            at = math.floor(HORIZON * k)
+            old = cv2.resize(old[at:], (self.w, self.h - top), interpolation=cv2.INTER_LINEAR)
+            ground[top:] = cv2.addWeighted(old, 1 - new, ground[top:], new, 0)
+        img[top:] = ground[top:]
+        gone = 1 - out((t - trip.rises[0]) / (0.28 * trip.fps))
+        if gone > 0.02:  # what does not travel lies down
+            for th in sorted(stage.set.things, key=lambda q: (q.row, q.key)):
+                if th.art.split("#")[0] == trip.rider or (p := th.pose(t)) is None or p.h < 1:
+                    continue
+                p.h, p.sx = p.h * (gone if th.kind == "item" else 1.0), p.sx
+                p.sy *= gone if th.kind != "item" else 1.0
+                level, m, under = stage._place(th, p, cx, z, t / trip.fps)
+                stage._put(img, stage.levels[th.art][level], m, under=under)
+        return img
+
+    # -------------------------------------------------------------------------------------------- a frame
+    def paint(self, f: float, open_: float = film.OPEN) -> np.ndarray:
+        if self.stage is not None and f + open_ <= self.trip.rises[0]:
+            return self.stage.paint(f, open_)
+        n = self._many(f, open_)
+        if n == 1:
+            img = self._moment(f + open_ / 2)
+        else:
+            total = np.zeros((self.h, self.w, 3), np.uint16)
+            for i in range(n):
+                cv2.add(total, self._moment(f + open_ * (i + 0.5) / n), total, dtype=cv2.CV_16U)
+            img = cv2.convertScaleAbs(total, alpha=1 / n)
+        cv2.multiply(img, self.dim, img, 1 / 255)
+        return img
+
+    def _many(self, f: float, open_: float) -> int:
+        """How many moments the blur needs."""
+        if open_ <= 0:
+            return 1
+        a, b = self.trip.view(f), self.trip.view(f + open_)
+        low = max(0.0, a.horizon + 60)
+        grid = np.array([[x, y] for x in (0.0, a.cx, self.trip.wide) for y in (low, (low + self.trip.high) / 2, self.trip.high)])
+        far = float(np.hypot(*(b(a.back(grid[:, 0], grid[:, 1]))[:, :2] - grid).T).max())
+        if a.horizon > 0:
+            far = max(far, abs(b.horizon - a.horizon))
+        p, q = self.trip.pose(f), self.trip.pose(f + open_)
+        if p and q:
+            far = max(far, math.hypot(q.x - p.x, q.y - p.y) + 0.5 * p.h * self.trip.aspect * abs(q.sx - p.sx))
+        return int(min(MOMENTS, max(1, math.ceil(far * self.k / (2.0 + 1.4 * self.k)))))
