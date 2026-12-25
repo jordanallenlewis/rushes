@@ -568,8 +568,8 @@ _local("sound", "a place in one music track", "music_start")
 _shared(
     "sound",
     "how much music and how many effects",
-    "music_mood music_sections music_where beat_align ambience sfx sfx_density sfx_character",
-    sfx_on=_at_most(5),
+    "music_mood music_sections music_where beat_align ambience sfx sfx_family sfx_density sfx_character",
+    sfx_on=_at_most(7),
     music=_music,
     bookend_max_s=(8, 60),
     music_under_db=(12, 40),

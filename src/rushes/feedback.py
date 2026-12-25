@@ -1188,8 +1188,10 @@ def model_keys(profile: Any) -> list[str]:
     from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
 
     choose = set(profile.get("style.choose") or []) or set(SAFE_SET_KEYS)
-    # a join is put back by its own decision (split:<join>), so the list behind it takes no room in the question
-    return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []) - {"cut.straight_joins"})
+    choose -= {"sound.sfx_mute", "cut.straight_joins"}  # rejecting a sound or a split join writes them
+    if str(profile.get("sound.sfx") or "off") == "off":
+        choose -= {"sound.sfx_family"}  # there are no effects to belong together
+    return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
 
 
 def notes_provider(provider: Any) -> Any:
