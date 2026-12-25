@@ -5,9 +5,9 @@
 
 [example.readme_hero]
 what = "The moving picture at the top of the README"
-rev = 2
+rev = 3
 file = "docs/assets/demo/hero.webp"
-spokes = { "README.md" = 2 }
+spokes = { "README.md" = 3 }
 
 [example.social_card]
 what = "The link preview card"

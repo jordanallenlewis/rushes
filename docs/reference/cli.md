@@ -50,7 +50,7 @@ minor release.
 | `storyboard` | beta | `action` `take` | `--events` `--hardware` `--json` `--no-improve` `--out` `--profile` `--profile-path` `--set` `--sketch` `-p` | the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat (make: read the recordings and propose one; show: print the last one; approve: the edit follows it from now on; withdraw: take the approval back) |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
-| `serve` | beta | - | `--host` `--json` `--new-token` `--no-account` `--open` `--port` `--profile-path` `--root` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |
+| `serve` | beta | - | `--host` `--json` `--new-token` `--no-account` `--open` `--port` `--profile-path` `--root` `--runner` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |
 | `contract` | beta | - | `--json` `--markdown` | the JSON contract: commands, flags, error kinds, exit codes |
 
 `rushes run --tier draft --json` is `rushes draft --json` under the `run` command: its `data` is the draft record

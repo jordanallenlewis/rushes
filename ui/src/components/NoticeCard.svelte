@@ -114,7 +114,7 @@
   .notice.here { transform: translate3d(var(--drag), var(--y), 0); opacity: 1; }
   .notice.leaving { z-index: -1; transform: translate3d(calc(var(--drag) + 24px), var(--y), 0); opacity: 0; transition: transform var(--m-exit) var(--ease-exit), opacity var(--m-exit) var(--ease-exit); }
   .notice.dragging { transition: none; cursor: grabbing; }
-  .notice:focus-visible { outline: 2px solid var(--c-text); outline-offset: 2px; }
+  .notice:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   .mark { flex: none; display: grid; margin-top: 1px; color: var(--c-muted); }
   .ok .mark { color: var(--c-success); }
   .error .mark { color: var(--c-danger); }

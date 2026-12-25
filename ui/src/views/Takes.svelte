@@ -197,7 +197,7 @@
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if r.on}<span class="on" title="On {r.on.name}"><Icon name="monitor" size={12} /><span class="sr-only">On </span>{r.on.name}</span>{' · '}{:else if r.t.kept}<span class="on" title="Paired devices do not see this project, and its edits run on this device alone"><Icon name="lock" size={12} />Only here</span>{' · '}{/if}{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
+  <p class="meta">{#if r.on}<span class="on" title="On {r.on.name}"><Icon name="monitor" size={12} /><span class="sr-only">On </span>{r.on.name}</span>{' · '}{:else if r.t.kept}<span class="on" title="Paired devices do not see this project, and its edits run on this device alone"><Icon name="lock" size={12} />Only here</span>{' · '}{/if}{#if !r.named.untitled}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
@@ -362,7 +362,7 @@
   .state.run { color: var(--c-text); }
   .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
   .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: var(--c-warning); }
+  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
   .state.ask .dot { background: var(--c-text); }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }

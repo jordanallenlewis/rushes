@@ -38,15 +38,19 @@ def master(run):
 
 
 @pytest.fixture
-def approved_run(sample_run, capsys, started, monkeypatch):  # noqa: F811
+def approved_run(sample_run, capsys, started, monkeypatch, share_run):  # noqa: F811
     """The sample with a storyboard, finished before it, then approved and finished again."""
     monkeypatch.setattr(kept, "FREE_GB", 0)  # how full the disk of the test machine is says nothing here
-    before = {n: r.get("key") for n, r in load_state(ctx_of(sample_run))["stages"].items()}
-    board(sample_run, capsys)
-    assert approve_cli(sample_run) == 0
-    rc, doc = go(sample_run, capsys)
-    assert rc == 0, doc
-    sample_run.before = before
+
+    def make():
+        before = {n: r.get("key") for n, r in load_state(ctx_of(sample_run))["stages"].items()}
+        board(sample_run, capsys)
+        assert approve_cli(sample_run) == 0
+        rc, doc = go(sample_run, capsys)
+        assert rc == 0, doc
+        return before
+
+    sample_run.before = share_run("approved-storyboard", sample_run, make)
     started.clear()
     return sample_run
 

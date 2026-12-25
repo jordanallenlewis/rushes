@@ -3508,6 +3508,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ui", help="folder of the built web UI (default: the packaged one, else a placeholder page)")
     p.add_argument("--profile-path", action="append", default=[], help="extra profile directory (repeatable)")
     p.add_argument(
+        "--runner",
+        metavar="COMMAND",
+        help="start this command instead of rushes for every edit, with the same arguments, for example to queue it on another "
+        "computer; it reports as rushes run --json --events does",
+    )
+    p.add_argument(
         "--no-account",
         action="store_true",
         help="a server others reach through a proxy: nobody signs in, rates or publishes in the studio",

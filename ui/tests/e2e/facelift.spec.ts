@@ -615,6 +615,31 @@ test.describe('review', () => {
     await expect(page.getByRole('button', { name: /^Apply \d+ changes?$/ })).toBeEnabled();
   });
 
+  test('the list stays while the decisions are read again: a key pressed meanwhile acts, and the focus is kept', async ({ page }) => {
+    const gate = () => {
+      let open = () => {};
+      return { shut: new Promise<void>((done) => (open = done)), open: () => open() };
+    };
+    const [cut, second] = [gate(), gate()];
+    let shown = false;
+    // the page asks for the decisions again once it knows the cut: that comes only after the list is there
+    await page.route('**/data/edl*', async (route) => { await cut.shut; await route.continue(); });
+    await page.route('**/review-pack*', async (route) => { if (shown) await second.shut; await route.continue(); });
+    await review(page);
+    shown = true;
+    const asked = page.waitForRequest('**/review-pack*');
+    cut.open();
+    await asked;
+    const row = decisions(page).locator('li.dec[aria-current="true"] button.body');
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    const again = page.waitForResponse('**/review-pack*');
+    second.open();
+    await again;
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+  });
+
   test('Apply is off with the reason while nothing is pending; N puts the caret in the note bar, D in the agent’s one box', async ({ page }) => {
     await review(page);
     const apply = page.getByRole('button', { name: 'Apply', exact: true });
@@ -644,7 +669,7 @@ test.describe('review', () => {
     const head = (await tl.getByTestId('playhead').boundingBox())!;
     const over = (await page.getByTestId('overview').boundingBox())!;
     const notes = (await tl.locator('.lane.pins').boundingBox())!;
-    expect(head.width).toBe(1);
+    expect(head.width).toBe(2); // in the text colour, so it is heavier than a cut line (1 px)
     expect(head.y).toBeLessThanOrEqual(over.y);
     expect(head.y + head.height).toBeGreaterThanOrEqual(notes.y + notes.height - 1);
     // a click on the overview moves the playhead there and the detail window with it
@@ -744,7 +769,7 @@ test.describe('run', () => {
     await expect(steps).toBeHidden();
   });
 
-  test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
+  test('dark mode: nothing on the run screen is blue or purple; colour is only gold and danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
     await page.locator('.phases button').first().click(); // the steps and the lanes too
@@ -769,7 +794,7 @@ test.describe('run', () => {
       };
       // the hues that are allowed to carry colour, read from the tokens themselves
       const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
-      const allowed = ['--c-success', '--c-warning', '--c-danger', '--c-playhead'].map((name) => {
+      const allowed = ['--c-you', '--c-danger'].map((name) => {
         probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         probe.fillRect(0, 0, 1, 1);
         const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;

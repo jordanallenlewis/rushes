@@ -115,7 +115,7 @@
   /* a dot sits where an icon would: the same 16 px column */
   .dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; margin: 0 var(--s-2); border-radius: 50%; background: var(--c-faint); }
   .dot.success { background: var(--c-success); }
-  .dot.warning { background: var(--c-warning); }
+  .dot.warning { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
   .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

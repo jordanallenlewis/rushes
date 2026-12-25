@@ -75,6 +75,8 @@ class AppState {
   /** The other devices of the device mesh and their projects. */
   readonly mesh = new Mesh();
   private readonly there = new Map<string, Client>();
+  /** This server has no sign-off: nothing asks for one and no button offers it. Unknown until the server has answered. */
+  get noSignoff(): boolean { return this.capsLoaded && !this.caps.signoff; }
   capsLoaded = $state(false);
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);

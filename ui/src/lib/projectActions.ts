@@ -22,7 +22,7 @@ export function groupTargets(items: DeleteItem[]): DeleteTarget[] {
   return [...by].map(([take, profiles]) => ({ take, profiles }));
 }
 
-/** Delete each target's projects (one call per take); toasts the outcome with Undo. The results that went through. */
+/** Delete each target's projects (one call per take); toasts the outcome, with Undo where a trash keeps them. The results that went through. */
 export async function deleteProjects(targets: DeleteTarget[], after: () => void = () => undefined, hide = false): Promise<DeleteResult[]> {
   const done: DeleteResult[] = [];
   for (const t of targets) {
@@ -34,7 +34,7 @@ export async function deleteProjects(targets: DeleteTarget[], after: () => void 
     }
   }
   const names = done.flatMap((d) => d.projects.map((p) => p.name));
-  if (names.length) app.toast('ok', deletedText(names), undefined, { label: 'Undo', run: () => void restoreProjects(done, after) });
+  if (names.length) app.toast('ok', deletedText(names), undefined, done.some((d) => !d.permanent) ? { label: 'Undo', run: () => void restoreProjects(done, after) } : undefined);
   after();
   return done;
 }

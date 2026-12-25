@@ -22,7 +22,7 @@ describe('the desktop start page', () => {
   (['dark', 'light', 'chosenLight'] as const).forEach((which) => {
     it(`${which}: every colour is the studio's`, () => {
       const used = blocks[SELECTORS[which]];
-      expect(Object.keys(used)).toHaveLength(9);
+      expect(Object.keys(used)).toHaveLength(10);
       const studio = THEMES[which === 'dark' ? 'dark' : 'light'] as unknown as Record<string, string>;
       expect(used).toEqual(Object.fromEntries(Object.keys(used).map((k) => [k, studio[k as keyof Palette]])));
     });

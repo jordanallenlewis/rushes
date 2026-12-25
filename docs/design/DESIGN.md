@@ -529,23 +529,53 @@ v0.1's `rushes.llm` stays the only path to a model. Additions:
 
 ### 8.10 Web UI look and components
 
-The studio (`rushes serve`, ADR 0019) is monochrome: cool neutral greys, with the accent equal to the text colour, so
-the one primary action of a screen is an inverse fill. Colour is only for success, warning, danger, the playhead and,
-on the timeline, what a person changed and has not applied yet.
-`ui/src/lib/tokens.ts` is the single source (computed in OKLCH; the website, the desktop window and the marketing
-pictures use the same palette); unit tests check every contrast pair (WCAG AA, also with higher contrast on) and that
-components use token variables only. The theme is System, Dark or Light; System follows the OS while the page is open.
+The studio (`rushes serve`, ADR 0019), the desktop window and its setup speak one design language: black, white,
+neutral greys and one accent, the gold of GitHub's star (`#e3b341`). The accent of a button is the text colour, so the
+one primary action of a screen is an inverse fill: white on black in the dark theme, black on white in the light one.
+`ui/src/lib/tokens.ts` is the single source (computed in OKLCH; the website and the marketing pictures use the same
+palette); unit tests check every contrast pair (WCAG AA, also with higher contrast on), that components use token
+variables only, and that no other file names the gold (`ui/tests/unit/one-accent.test.ts`). The theme is System, Dark
+or Light; System follows the OS while the page is open.
+
+**What a mark means.** Nothing is told by hue, so it reads the same in greyscale and with any colour vision:
+
+| It is | Drawn as | Where |
+|---|---|---|
+| built by Rushes and kept | solid, in the text colour (white on dark) | kept pieces and decisions, a finished step, a filled progress bar |
+| cut out, rejected or off | dim grey, and one of: hatched, struck through, hollow, half as high | removed spans, a rejected decision, a long pause |
+| yours, now | gold | the keyboard focus ring (a clicked text field takes a grey one), the one piece you picked on the timeline or the storyboard (a gold ring), an edge you dragged and what it brings back (a gold fill with a dashed edge) or takes away (a gold hatch) until it is applied |
+| needs a look | the text colour with a broken (dashed or open) outline, an icon and a word | an unsure decision, a stale sign-off, a warning |
+| failed, or destroys | red, always with an icon and a word | a failed step or check, an error, the confirm button of a delete |
+
+Rules that keep it readable:
+
+- **Gold is rare.** It is only ever the person: where they are, what they picked, what they changed. A screen at rest
+  shows it at most once or twice; a list's current row, a tab or the current page in the sidebar is a tonal step and
+  weight, not gold. Gold never decorates, never marks a brand element and is never the primary button.
+- **Shape before shade.** Two states never differ by lightness alone: solid or hollow, whole or hatched, plain or
+  struck through, unbroken or dashed carries the difference, and lightness supports it.
+- **Done and warning have no colour.** `success` and `warning` stay as token names, so a component says what it
+  means, but both are the text colour: a tick or a warning icon, the word and the weight tell them apart. Amber would
+  be indistinguishable from the gold.
+- **Red is the one exception**, kept because missing it costs work: something failed, or a button destroys something.
+  It is never the only signal, and nothing else is red (the playhead is the text colour, with its head).
+- **Gold on light.** `#e3b341` on a white pane is 1.9:1, too pale for a line or words. The light theme uses the same
+  hue darker: `you` for rings, edges and fills (at least 3:1 on every pane and on a hovered row) and `youText` for
+  words (at least 4.5:1 on the three panes; never on a hovered row).
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `bg` / `surface` / `raised` / `hover` | `#0b0c0f` / `#121315` / `#18191c` / `#202225` | `#f9fafb` / `#ffffff` / `#f4f5f7` / `#e8e9ee` | sidebar and window, panes, controls and popovers, hover and selection |
 | `line` / `lineStrong` | `#26282b` / `#67696c` | `#dedfe4` / `#85868a` | hairlines between panes, borders that carry meaning |
 | `text` / `muted` / `faint` | `#ecedef` / `#afb1b5` / `#919296` | `#151619` / `#515256` / `#626367` | text by importance |
-| `accent` / `accentText` | `#ecedef` / `#0b0c0f` | `#151619` / `#ffffff` | the primary action, the focus ring |
-| `success` | `#6dc88f` | `#1e7546` | done (with an icon and a word, never colour alone) |
-| `warning` | `#f0ba59` | `#955e00` | needs attention |
-| `changed` | `#2ee6b6` | `#0b8465` | a dragged cut that waits to be applied, on the timeline |
-| `danger` / `dangerFill` | `#f2716a` / `#b63132` | `#b63132` / `#b63132` | errors, the playhead, destructive buttons |
+| `accent` / `accentText` | `#ecedef` / `#0b0c0f` | `#151619` / `#ffffff` | the primary action |
+| `you` / `youText` | `#e3b341` / `#e3b341` | `#a67c00` / `#8e6400` | the person: focus ring (`focus`), the picked piece, a change that is not applied yet; as words |
+| `success` / `warning` | `#ecedef` | `#151619` | done, needs a look: the text colour, told apart by icon, word and shape |
+| `playhead` | `#ecedef` | `#151619` | where the video is: a line with a head |
+| `danger` / `dangerFill` | `#f2716a` / `#b63132` | `#b63132` / `#b63132` | what failed, errors, destructive buttons |
+
+Measured (WCAG 2): gold on the dark panes 10.1 (`bg`), 9.6, 9.0 and 8.2 (`hover`); `you` on the light panes 3.7
+(`bg`), 3.8, 3.5 and 3.2 (`hover`); `youText` on the light panes 5.1, 5.3 and 4.9.
 
 Scales, also from `tokens.ts`: text 11, 12, 13 (body), 15, 18, 22 and 28 px; spacing 2 to 64 px in twelve steps; four
 control heights (24, 28, 32, and 44 for touch); radii 3, 5, 8 and 12 px; motion 120 ms (fast, exit), 180 ms (enter),
@@ -554,7 +584,9 @@ control heights (24, 28, 32, and 44 for touch); radii 3, 5, 8 and 12 px; motion 
 and colours are the scale's and that a screen has one primary action.
 
 Hierarchy comes from contrast, weight, size and spacing, never from hue. Panes are separated by hairlines and one
-tonal step, not by cards. Focus is a 2 px ring in the text colour. The video area keeps its colours in both themes.
+tonal step, not by cards. Focus is a 2 px gold ring; a text field reached with the pointer shows it in the
+strong line grey instead, until Tab is pressed. The video area keeps its colours in both themes, and so do the
+videos people make: caption styles, graphics palettes and brands belong to the profile, not to the program.
 App chrome is not selectable text (no stray caret or selection when clicking around); paths, commands and transcripts
 stay selectable.
 

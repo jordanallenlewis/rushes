@@ -59,5 +59,5 @@
   .thumb:disabled { cursor: default; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); }
-  .line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); pointer-events: none; }
+  .line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-on-media); pointer-events: none; }
 </style>
