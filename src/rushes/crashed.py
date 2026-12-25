@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -49,7 +50,12 @@ def _why(error: BaseException) -> str:
         said = _said(error)
         last = plain(said).strip().splitlines()[-1:]
         return f"exit code {error.returncode}" + (f": {last[0].strip()[:200]}" if last else "")
-    said = plain(" ".join(str(error).split()))
+    whole = str(error)
+    if isinstance(error, OSError):  # a folder has no file name to keep: its own name can be the client's
+        for path in (error.filename, error.filename2):
+            if path and Path(os.fsdecode(path)).is_dir():
+                whole = whole.replace(repr(path), "a folder")
+    said = plain(" ".join(whole.split()))
     return f"{type(error).__name__}: {said[:300]}" if said else type(error).__name__
 
 

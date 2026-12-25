@@ -172,7 +172,8 @@ def scenes(ctx: Ctx) -> None:
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))
         except Exception as e:  # noqa: BLE001 - one scene never costs the edit
             clip.unlink(missing_ok=True)
-            skipped.append(about | {"why": str(e)[:400] or type(e).__name__})
+            crashed = importlib.import_module("rushes.crashed")
+            skipped.append(about | {"why": crashed.plain(str(e))[:400] or type(e).__name__})
             log(f"WARNING: scenes: left out the scene at {s.t0:.1f} s: {str(e)[:200] or type(e).__name__}")
             ctx.events.notice("warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.")
             continue

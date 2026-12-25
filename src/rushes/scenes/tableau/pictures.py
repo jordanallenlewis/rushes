@@ -32,6 +32,7 @@ import cv2
 import numpy as np
 
 from ...cache import atomic_write
+from ...util import log
 from .. import say as Y
 from . import cut
 from .check import reach
@@ -273,6 +274,8 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
                 raise NotAllowed(f"no picture of {n.words!r} may be made: {got.refused}")
             if got.path is None or got.provider == "none":
                 raise NoPictures(f"no picture of {n.words!r} could be made ({'; '.join(got.notices)[-200:]})")
+            for note in got.notices if got.cached else ():  # one made before is used again
+                log(f"scenes: {note}")
             try:
                 look_over(_read(got.path), n)
             except BadPicture as e:

@@ -3,8 +3,6 @@ that its own ending closes the video (#1089)."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import soundfile as sf
@@ -147,7 +145,7 @@ def _made(monkeypatch, files):
 
     def music(style, seconds, *, ctx, seed):
         asked.append(seed)
-        return SimpleNamespace(path=files[min(seed, len(files) - 1)], notices=[], provider="test", model="m", prompt=style)
+        return generate.GenResult(files[min(seed, len(files) - 1)], "test", "m", False, [], style, seed)
 
     monkeypatch.setattr(generate, "music", music)
     return asked

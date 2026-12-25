@@ -171,6 +171,14 @@
                 },
                 "sha256": {
                   "type": "string"
+                },
+                "stand_in": {
+                  "type": "string",
+                  "description": "why one made before for another size or model is used; empty when it is the one asked for"
+                },
+                "refused": {
+                  "type": "boolean",
+                  "description": "a rule of this edit kept the right one from being made"
                 }
               }
             }

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextvars
 import hashlib
+import importlib
 import itertools
 import json
 import shutil
@@ -2550,7 +2551,8 @@ def thumbnails(ctx: Ctx) -> None:
                 raise
             best = max(staged_cards, key=lambda item: item["score"]["total"])
             staged = best["staged"]
-            reason = f"{staged_why}; frame-and-plate failed: {error}; repeated the best staged concept"
+            crashed = importlib.import_module("rushes.crashed")  # words, not part of what a stage makes
+            reason = f"{staged_why}; frame-and-plate failed: {crashed.plain(str(error))}; repeated the best staged concept"
             # Prefer an unused presenter frame, then any usable frame different from the original.
             used_times = {item["source_t"] for item in cards}
             alternatives = [

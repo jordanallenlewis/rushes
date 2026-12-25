@@ -291,6 +291,7 @@ def test_what_was_made_is_used_again(ctx_factory, tmp_path, maker, monkeypatch, 
         maker.refuse = True
     again = ask(tmp_path, ctx=now)
     assert again.path == first.path and again.cached and again.provider == maker.id
+    assert not getattr(again, "stand_in", "")  # it is what was asked for
 
 
 def test_a_still_made_for_another_size_is_fitted(ctx_factory, tmp_path, maker):
@@ -612,3 +613,119 @@ def test_a_fitted_still_is_only_the_last_resort(ctx_factory, tmp_path, maker):
         assert got.provider == other.id and not got.stand_in
     finally:
         generate.unregister(other.id)
+
+
+# ------------------------------------------------------------------------------------------- the real services refuse
+@needs_ffmpeg
+@pytest.mark.parametrize("provider", ["local:wangp", "api:openai-compatible"])
+def test_a_real_service_that_may_not_be_asked_is_refused_and_not_broken(ctx_factory, monkeypatch, provider):
+    from rushes.generate import builtin, wangp
+
+    monkeypatch.setenv("PICTURES_AT", "http://pictures.example:9")
+    monkeypatch.setattr(disclosure, "refusal", lambda *_a, **_k: "the project is restricted (medical)")
+    monkeypatch.setattr(builtin.urllib.request, "build_opener", lambda *_a: pytest.fail("something was sent"))
+    wangp._PROBES.clear()
+    wangp._UNREACHABLE.clear()
+    settings = {"generate.providers": {provider: {"base_url_env": "PICTURES_AT"}}, "broll.inserts": {"sea": STILL}}
+    ctx = ctx_factory(**settings, **{"generate.enabled": True, "generate.provider": provider})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    assert _insert(ctx, STILL) is None and not wangp._UNREACHABLE  # nothing is wrong with the server
+    r = _checked(ctx)
+    row = _row(r, "generated B-roll")
+    assert r.gates["first_choice"] and "restricted" in row["why"] and row["ready"] is False
+
+
+def test_one_service_that_breaks_is_not_excused_by_one_that_is_refused(ctx_factory, maker):
+    class Broken(_Maker):
+        name, quality_rank = "broken2", 9_000
+
+        def generate(self, request):
+            raise RuntimeError("HTTP 500")
+
+    other = generate.register(Broken(), replace=True)
+    try:
+        ctx = ctx_factory(**{"generate.enabled": True, "broll.inserts": {"sea": CLIP}, "audio.music_generate": "calm piano"})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        assert _music(ctx) is None and _insert(ctx, CLIP) is None
+        assert not generate.image("a boat", (320, 180), ctx=ctx, prompted=True, cache_dir=ctx.work).refused
+        failed = _checked(ctx).info["first_choice"]["jobs"]
+        assert "generated music" in failed and "generated B-roll" in failed
+    finally:
+        generate.unregister(other.id)
+
+
+def test_a_wish_for_a_known_face_is_a_rule_and_no_fault(maker, tmp_path):
+    for made in (
+        generate.video_clip("portrait of Ana Lee", (320, 180), 2.0, cache_dir=tmp_path, known_names=["Ana Lee"]),
+        generate.image("portrait of Ana Lee", (320, 180), cache_dir=tmp_path, known_names=["Ana Lee"]),
+    ):
+        assert "blocked" in made.refused and maker.asked == 0
+
+
+# ------------------------------------------------------------------------------------------------- comes, goes and both
+@pytest.mark.parametrize(
+    "had, now, stands",
+    [
+        ({}, {"without": ["a"]}, True),
+        ({"without": ["a"]}, {"without": ["b"]}, False),  # one came while another went
+        ({"without": ["a"]}, {"without": ["a", "b"]}, True),
+        ({"scene_missing": True}, {"without": ["a"]}, False),
+        ({"deep-filter": "1", "ffmpeg-normalize": "2"}, {"ffmpeg-normalize": "2"}, True),
+        ({"deep-filter": "1", "ffmpeg-normalize": "2"}, {"ffmpeg-normalize": "3"}, False),
+        ({"whisper_cpp": ["m", None]}, {"whisper_cpp": ("m", None), "transcribe.align_blocked": True}, True),
+        ({}, {"rapidocr": "3"}, False),
+    ],
+)
+def test_only_what_went_leaves_a_result_standing(had, now, stands):
+    from rushes import pipeline
+
+    assert pipeline._only_went(now, had) is stands
+
+
+def test_an_undone_edit_and_another_profile_get_what_the_tool_made(ctx_factory, monkeypatch):
+    """The kept results and the store of the take are looked through with the tools each result was made with."""
+    from rushes import kept, pipeline, stage_store
+
+    st = load_stages()["ingest"]
+    ctx = ctx_factory(**{"broll.inserts": {"sea": {"generate": "waves"}}, "generate.enabled": True})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+
+    def tool(there):
+        ctx._shared["tool_ready"] = {"a video generator": (there, "")}
+        return {"key": cache_key(ctx, st), "record": {"tools": pipeline.tools_used(ctx, st)}}
+
+    made, poor = tool(True), tool(False)
+    monkeypatch.setattr(kept, "_entries", lambda *_a: [(None, {**made, "asked": made["key"]})])
+    assert kept._found(ctx, st, poor["key"])["key"] == made["key"]
+    rows = [(m["key"], {**m["record"], "status": "done", "key": m["key"]}) for m in (poor, made)]
+    asked = []
+    monkeypatch.setattr(stage_store, "records", lambda *_a: rows)
+    monkeypatch.setattr(stage_store, "restore", lambda _ctx, _name, key: asked.append(key))
+    pipeline._from_store(ctx, st, poor["key"])
+    assert asked == [made["key"]]  # not the poorer one, although its key is the very one
+
+
+def test_a_folder_that_cannot_be_read_is_not_named(tmp_path):
+    from rushes import crashed
+
+    folder = tmp_path / "Secret Client"
+    folder.mkdir()
+    assert crashed.why(PermissionError(13, "Permission denied", str(folder))) == (
+        "PermissionError: [Errno 13] Permission denied: a folder"
+    )
+
+
+@pytest.mark.parametrize("job", ["pictures in drawn scenes", "thumbnails"])
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_stand_in_among_pictures_is_named(ctx_factory, job, refused):
+    old = {"provider": "local:x", "version": "1", "stand_in": "one it made before is used", "refused": refused}
+    cfg = {"scenes.enabled": True, "scenes.style": "paper", "generate.enabled": True, "thumbnails.count": 3}
+    ctx = ctx_factory(**cfg)
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.o("thumbnails.json").parent.mkdir(parents=True, exist_ok=True)
+    ctx.w("scenes.json").write_text(json.dumps({"scenes": [{"id": "s", "pictures": [old]}]}))
+    items = [{"staged": {"scenes": {"scene": old}}}]
+    ctx.o("thumbnails.json").write_text(json.dumps({"items": items, "staged": {"used": True, "reason": ""}}))
+    ready = dict.fromkeys(toolreport.machine(ctx.p), (True, "get it"))
+    row = next(r for r in toolreport.collect(ctx.outdir, ctx.p, ready) if r["job"] == job)
+    assert row["status"] == "fallback" and "made before" in row["why"] and row["ready"] is not refused

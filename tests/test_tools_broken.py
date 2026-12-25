@@ -194,7 +194,7 @@ def test_an_error_is_told_in_one_line():
     except subprocess.CalledProcessError as e:
         assert crashed.why(e) == "exit code 4: last" and crashed.fix(e, "do this") == "do this"
     assert crashed.why(RuntimeError()) == "RuntimeError"
-    assert crashed.why(OSError(f"{Path.home()}/clients/voice.wav")) == "OSError: ~/clients/voice.wav"
+    assert crashed.why(OSError(f"{Path.home()}/clients/voice.wav")) == "OSError: voice.wav"
 
 
 @pytest.mark.parametrize("silent", [True, False])

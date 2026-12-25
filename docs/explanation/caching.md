@@ -49,8 +49,9 @@ decided from the devices present then, under `chosen`: the engine, its backend, 
 inputs and your settings are the same, the stage is a cache hit and no device is needed for it, so a caption change
 with the worker off does not redo the matte. If the stage must run again, the device is chosen fresh.
 
-The same goes for tools and services: the state records which ones a stage had (`tools`). A stage runs again when a tool
-it had to do without is there now, or has another version. It never runs again because a tool is gone, since that would
+The same goes for tools and services: the state records which ones a stage had to do without, and the versions of the
+noise remover, the loudness tool, the sign reader and whisper.cpp (`tools`). A stage runs again when a tool it had to do
+without is there now, or when one of those versions changed. It never runs again because a tool is gone, since that would
 throw away what the tool had made. If something else makes the stage run again, generated pictures, clips, music and
 sounds come from what was made before ([generated media](../generate.md#selection-and-fallback)).
 

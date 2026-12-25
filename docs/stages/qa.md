@@ -297,7 +297,7 @@ nothing. A video encoder is the exception: the next one writes the same picture,
 What is missing is said before the edit starts, in the log and in the `run_start` event (`missing_tools`), with one
 command for everything this computer can run: `rushes tools install best`. A job that command does not cover, such as a
 music service or a cut-out model you chose yourself, keeps its own fix beside it. The reasons in the report name files,
-never the folders they are in. The studio shows the same list with an install
+without the folders they are in. The studio shows the same list with an install
 button when an edit starts, and in **Outputs** with the tool and version of every job.
 
 ## GPU and hardware
