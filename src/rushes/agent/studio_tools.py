@@ -634,6 +634,7 @@ BOARD: dict[str, tuple[str, ...]] = {
     "keep": ("leave_out", "bring_back"), "start": ("start_at", "whole"), "end": ("end_at", "whole"), "camera": ("camera",),
     "seen": ("picture", "no_picture", "proposed_picture"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
     "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest"), "sound": ("music", "place"),
+    "offers": ("take_offer", "leave_offer"),
 }  # fmt: skip
 
 
