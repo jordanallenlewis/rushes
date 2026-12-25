@@ -46,8 +46,9 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
   draw is said under the player.
 - A change that waits for a run is applied as it was when it was sent, each on its own and in the order it was asked. A
   message takes the place of what a change by hand that is still in the feedback file says about the same field, unless
-  that one came later; the other fields of it stay. An Apply sends what is new in the file, not what an Apply
-  that still waits has sent already.
+  that one came later; the other fields of it stay. An Apply sends what is new in the file: what differs from the
+  file of the Apply that waits before it, else what the edit does not have. The same choice sent twice
+  counts once, also when a message came in between.
 - A run that reads the recording or plans the cut makes the light copies meanwhile (`rushes.play_copies`), not only one
   the studio started. A run of later steps alone does not. Until there is a copy, the first picture is a still from the
   recording.

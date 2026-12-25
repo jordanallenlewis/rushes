@@ -359,6 +359,70 @@ def test_a_length_after_a_text_that_waits_does_not_ask_for_that_text_again(root)
     assert not left_to_do(box)["edits_changed"]
 
 
+def test_going_back_to_an_earlier_choice_counts_too(root):
+    """Each Apply waits, and the last one asks for what the edit has now."""
+    box = Box(root, [["transcribe"], []])
+    a, b = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][:2]
+    fb = {"schema": "rushes.feedback/1", "decisions": [hand(a, hold=1.5)], "profile": {"captions.position": 0.5}}
+    assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+    assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+    box.start()
+    no = {"id": b["id"], "rev": b["rev"], "action": "reject"}
+    during(box, hand(a, hold=2.5), no, profile={"captions.position": 0.3})
+    during(box, hand(a, hold=2.5), hand(b, text="Shown"), profile={"captions.position": 0.3})
+    during(box, hand(a, hold=1.5), no, profile={"captions.position": 0.5})
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    ed = box.edits()
+    assert ed["captions"][0]["hold"] == 1.5 and ed["captions"][1].get("hide") and ed["profile"]["captions.position"] == 0.5
+    assert not left_to_do(box)["edits_changed"]
+
+
+def test_a_new_length_never_brings_back_a_text_from_before_a_message(root):
+    box = Box(root, [["transcribe"], []])
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    body = {"mode": "change", "text": 'change this caption to "A"', "id": c["id"], "run": False}
+    assert box.c.post("/api/takes/take1/thread", json=body).json()["ok"]
+    box.start()
+    say(box, 'change this caption to "B"', c["id"])
+    during(box, hand(c, text="A", hold=1.5))  # the studio lists the text of the first message beside it
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    got = box.edits()["captions"][0]
+    assert (got["text"], got["hold"]) == ("B", 1.5) and not left_to_do(box)["edits_changed"]
+
+
+def test_a_choice_saved_after_a_message_asks_only_for_what_is_new_in_it(root):
+    box = Box(root, [["transcribe"], []])
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    box.start()
+    during(box, hand(c, text="Typed"))
+    say(box, 'change this caption to "Said"', c["id"])
+    later = {"schema": "rushes.feedback/1", "decisions": [hand(c, text="Typed", hold=1.5)]}
+    assert box.c.post("/api/takes/take1/feedback", json=later).status_code == 200
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    assert left_to_do(box)["edits_changed"]
+    box.until(lambda: box.c.post("/api/takes/take1/feedback/apply", json={}).status_code == 200)
+    got = box.edits()["captions"][0]
+    assert (got["text"], got["hold"]) == ("Said", 1.5)
+
+
+def test_a_length_that_is_done_does_not_undo_a_message_after_it(root):
+    """The message before it left only the length in the file: that is done too, and the next Apply leaves it."""
+    box = Box(root, [["transcribe"], []])
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    box.start()
+    during(box, hand(c, text="Typed"))
+    say(box, "remove this", c["id"])
+    during(box, hand(c, text="Typed", hold=1.5))
+    say(box, 'change this caption to "Said"', c["id"])
+    say(box, "remove this", c["id"])
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    assert box.edits()["captions"][0].get("hide") and not left_to_do(box)["edits_changed"]
+
+
 def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
     """Apply sends what was there when it was pressed; a later choice in the file is not applied behind your back."""
     box = Box(root, [["transcribe"], []])

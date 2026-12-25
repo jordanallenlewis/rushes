@@ -60,6 +60,7 @@ known author (a file written by hand) has no ``by``.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import math
 import os
@@ -1513,35 +1514,86 @@ class Sent(NamedTuple):
     by: dict[str, str]  # who made its entries
     left: set[str]  # the entries that had left an earlier file: those are asked for anew
     whole: dict  # the feedback file as it was
-    stands_for: dict[str, str]  # an entry of ``doc`` that has less in it -> the entry of the file it is a part of
+    anew: set[str]  # the entries of ``doc`` that are applied whatever the applied-log says
+    already: list[dict]  # what the edit has, for the answer
+
+    @property
+    def asks(self) -> bool:
+        return bool(self.doc["profile"]) or any(d["action"] != "approve" for d in self.doc["decisions"])
 
 
 def as_sent(take: Path, run: Path, before: dict | None = None) -> Sent:
-    """The take's feedback file for an Apply that has to wait. The file also holds what an Apply before it has sent already
-    (``before``: the whole file then) and values the edit has: asking for them once more would undo what a message in between
-    asks, so only the rest is sent."""
-    take, lp = Path(take), Path(run) / LOG_FILE
-    log = read_artifact(lp, "feedback_log") if lp.exists() else {}
-    ep = take / "edits.json"
-    now = (read_artifact(ep, "edits") if ep.exists() else {}).get("profile") or {}
+    """The take's feedback file for an Apply that has to wait. The file also holds what was asked for earlier, and asking for
+    that once more would undo what a message in between asks. So only what is new is sent: what differs from the file of the
+    newest Apply that still waits (``before``), also when it goes back to what the edit has now; without one, what the
+    edit does not have."""
+    take, run = Path(take), Path(run)
+    read = lambda p, kind: read_artifact(p, kind) if p.exists() else {}  # noqa: E731
+    rows = read(run / LOG_FILE, "feedback_log").get("applied") or []
+    left = {r["entry"] for r in rows if r.get("left")}
+    done = {r["entry"] for r in rows if not r.get("left")}
+    edits = {k: v for k, v in read(take / "edits.json", "edits").items() if k != "schema"}
     whole, by = load(take), dict(authors(take))
-    doc, stands_for = copy.deepcopy(whole), {}
+    doc: dict = {**copy.deepcopy(whole), "decisions": []}
+    anew, already = set(), []
     sent = {d["id"]: d for d in (before or {}).get("decisions") or []}
-    doc["decisions"] = []
+    pack = read(run / "work/draft/review.json", "review_pack") if before is None else {}
+    anchors = graphics_anchors(run)
     for d in whole.get("decisions") or []:
-        new = _new_in(sent[d["id"]], d) if d["id"] in sent else d
+        fp = entry_fp(d)
+        if before is not None:
+            new = _new_in(sent[d["id"]], d) if d["id"] in sent else d
+        elif d["action"] == "approve" or fp in done:
+            new = d
+        else:
+            new = _not_in_edit(d, edits, pack, anchors)
+            if new is None:
+                already.append({"id": d["id"], "action": d["action"], "entry": fp, "rev": d.get("rev")})
         if new is None:
             continue
         doc["decisions"].append(new)
         if new != d:
-            stands_for[entry_fp(new)] = entry_fp(d)
-            if who := by.get(entry_fp(d)):
+            if who := by.get(fp):
                 by[entry_fp(new)] = who
-    values = (before or {}).get("profile") or {}
-    doc["profile"] = {
-        k: v for k, v in (whole.get("profile") or {}).items() if (k not in values or values[k] != v) and now.get(k) != v
-    }
-    return Sent(doc, by, {r["entry"] for r in log.get("applied") or [] if r.get("left")}, whole, stands_for)
+        if new != d or d["id"] in sent:
+            anew.add(entry_fp(new))
+    asked = whole.get("profile") or {}
+    old = (edits if before is None else before).get("profile") or {}
+    doc["profile"] = {k: v for k, v in asked.items() if k not in old or old[k] != v}
+    return Sent(doc, by, left, whole, anew, already)
+
+
+def _parts(entry: dict) -> list[dict]:
+    """A change entry in the smallest pieces that say something on their own."""
+    head = {k: v for k, v in entry.items() if k not in ALL_CHANGE_FIELDS}
+    out = []
+    for f in ALL_CHANGE_FIELDS:
+        if f in ("edges", "params") and isinstance(entry.get(f), dict):
+            out += [{**head, f: {k: v}} for k, v in entry[f].items()]
+        elif f == "words" and isinstance(entry.get(f), dict):
+            out += [{**head, f: {k: [r]}} for k, refs in entry[f].items() for r in refs or []]
+        elif f in entry:
+            out.append({**head, f: entry[f]})
+    return out
+
+
+def _not_in_edit(entry: dict, edits: dict, pack: dict, anchors: dict) -> dict | None:
+    """An entry without the parts the edit has already; None when it has them all."""
+    index = _index(pack)
+    if check_entry(entry, index) or entry.get("rev", index[entry["id"]][1]["rev"]) != index[entry["id"]][1]["rev"]:
+        return entry  # the apply says what is wrong with it
+
+    def there(part: dict) -> bool:
+        got = apply(pack, {"decisions": [part]}, edits, graphics_anchors=anchors)
+        return bool(got["applied"]) and got["edits"] == edits
+
+    if entry["action"] == "reject":
+        return None if there(entry) else entry
+    parts = _parts(entry)
+    keep = [p for p in parts if not there(p)]
+    if len(keep) == len(parts):
+        return entry
+    return functools.reduce(added, keep) if keep else None
 
 
 def _new_in(old: dict, new: dict) -> dict | None:
@@ -1668,7 +1720,8 @@ def apply_to_run(
                 doc["decisions"].append(decision)
         seen = log
         if sent:  # what left the file only after Apply was pressed was not asked for anew
-            seen = log | {"applied": [r if r["entry"] in sent.left else {**r, "left": False} for r in log["applied"]]}
+            rows = [r for r in log["applied"] if r["entry"] not in sent.anew]
+            seen = log | {"applied": [r if r["entry"] in sent.left else {**r, "left": False} for r in rows]}
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
@@ -1735,7 +1788,13 @@ def apply_to_run(
 
         recs = [{**r, "at": now(), **in_history(r["changes"])} for r in res["applied"] + res["approved"]]
         if sent:  # what the file holds is done with it
-            recs = [{**r, "entry": sent.stands_for.get(r["entry"], r["entry"])} for r in recs]
+            whole = {d["id"]: d for d in sent.whole.get("decisions") or []}
+            for d in read_doc(take).get("decisions") or []:  # a message can have left less of it there meanwhile
+                if d["id"] in whole and _new_in(whole[d["id"]], d) is None:
+                    whole[d["id"]] = d
+            names = {k: entry_fp(whole[d["id"]]) for d in sent.doc["decisions"] if (k := entry_fp(d))}
+            recs = [{**r, "entry": names.get(r["entry"], r["entry"])} for r in recs]
+            res["already"] += sent.already
         for applied in res["applied"]:
             applied.pop("previous", None)
         recs += [

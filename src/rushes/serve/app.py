@@ -761,10 +761,13 @@ def build_app(cfg: Config) -> Starlette:
                 return *pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile), sent=sent), sent
 
             got, touches, sent = await anyio.to_thread.run_sync(look)
-            if not got["edits_changed"]:
-                again = before and sent.doc["decisions"] != sent.whole["decisions"]  # it was sent already, and waits
-                item = {k: before[k] for k in ("id", "kind", "say", "state", "changes")} if before and again else None
-                return _ok("feedback apply", got | {"waiting": item}, 202 if item else 200)
+            if before and not sent.asks:  # it was sent already, and waits
+                item = {k: before[k] for k in ("id", "kind", "say", "state", "changes")}
+                return _ok("feedback apply", got | {"waiting": item}, 202)
+            if before:  # it can ask for what the edit has now, and has no more once the one before is done
+                touches = touches | before["touches"]
+            elif not got["edits_changed"]:
+                return _ok("feedback apply", got | {"waiting": None})
 
             def write() -> dict:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
