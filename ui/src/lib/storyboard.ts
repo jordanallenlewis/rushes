@@ -577,3 +577,11 @@ export function nextSteps(rows: Operation[], undone: string[]): { undo: string |
   }
   return { undo, redo };
 }
+
+/** The title a message asks for and nothing else; what could be more than a title ("call it something better", "call it Rain and
+ *  leave out part 5") is for the server, which reads whole requests (src/rushes/storyboard/wish_words.py). */
+export function titleAsked(text: string): string | undefined {
+  const title = text.match(/^(?:change (?:the )?title to|title:|call it)\s+([^.,;!?“”"]+)$/i)?.[1];
+  const more = /\b(?:and|but|then|not|instead|rather|something|anything|whatever|better|different|another|more|less|like|quits|please|now)\b|^(?:be|a (?:day|night)|\w+er)$|^be /i;
+  return title && !more.test(title) ? title : undefined;
+}

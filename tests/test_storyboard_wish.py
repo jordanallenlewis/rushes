@@ -536,6 +536,19 @@ def test_a_length_that_is_not_reached_is_not_claimed(it):
     )
 
 
+@pytest.mark.parametrize(
+    "text", ["make this a bit shorter", "cut it in half", "make it 5 seconds long", "make this 10 seconds shorter"]
+)
+def test_with_a_part_selected_this_could_be_the_part(it, text):
+    got = it.ask(text, selected=it.id("The city"))
+    assert not got["ops"] and "the part you selected or the whole video" in got["text"]
+
+
+@pytest.mark.parametrize("text", ["make this about 3 minutes", "make the video a bit shorter", "cut 30 seconds"])
+def test_with_a_part_selected_a_length_of_the_video_is_read(it, text):
+    assert it.ask(text, selected=it.id("The city"))["moved"]
+
+
 def test_it_is_what_was_named_before(it):
     got = it.ask("bring back the way home and put it at the end", selected=it.id("The city"))
     assert it.titles()[-1] == "The way home" and not got["left"]

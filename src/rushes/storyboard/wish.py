@@ -1145,7 +1145,7 @@ def _wishes(f: Finder, text: str) -> list[dict] | None:
                 w = {**w, "why": "say whether these are minutes or seconds"}
             elif about == "out":
                 w = {**w, "why": "say “leave out …” or “bring back …”, so that I know which of the two you mean"}
-        w = _pointed(w, before)
+        w = _this_part(f, _pointed(w, before))
         before = w
         if "each" in w and not _one_name(f, w):
             verb = {"leave_out": "leave out", "bring_back": "bring back", "keep": "keep"}[w["do"]]
@@ -1165,6 +1165,24 @@ def _pointed(w: dict, before: dict | None) -> dict:
             return {"text": w["text"], "do": None, "why": f"I do not know what “{w[k]}” means here. Name the part"}
         w = {**w, k: before["what"], **({"quoted": True} if before.get("quoted") and k == "what" else {})}
     return w
+
+
+def _this_part(f: Finder, w: dict) -> dict:
+    """ "Make this a bit shorter" with a part selected: the part or the video? A length no part could have is the video's."""
+    row = next((r for r in f.t.rows if r["id"] == f.selected), None)
+    if (
+        row is None
+        or w["do"] != "length"
+        or not re.search(r"\b(?:it|this|that)\b(?! (?:whole |entire )?(?:video|film|story|storyboard))", w["text"], re.I)
+    ):
+        return w
+    if "seconds" in w and w["seconds"] > row["s"]:
+        return w
+    return {
+        "text": w["text"],
+        "do": None,
+        "why": "I do not know whether you mean the part you selected or the whole video. Say “the video” if you mean all of it",
+    }
 
 
 def _one_name(f: Finder, w: dict) -> bool:
@@ -1353,7 +1371,10 @@ def _answer(c: Carrier, left: list[tuple[str, str]], told: str, before: float, m
         x["to"]["text"] for r in c.edits for x in r["set"] if x["entry"].startswith("asks/") and x["to"]["do"] == "later"
     ]:
         out.append(f"Only a new storyboard can do this: {quoted(later)}. I noted it. Press Make again to use it.")
-    out += [f"I could not do {quote(text)}: {why}." for text, why in left if why]
+    reasons: dict[str, list[str]] = {}
+    for text, why in left:
+        reasons.setdefault(why, []).append(text)
+    out += [f"I could not do {quoted(texts)}: {why}." for why, texts in reasons.items() if why]
     if unread := [text for text, why in left if not why]:
         out.append(f"I could not do this yet: {quoted(unread)}.")
     if told:

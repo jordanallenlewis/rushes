@@ -216,3 +216,13 @@ describe('the pictures of a part', () => {
     expect(sb.pictured(sb.pictured(board, sb.lay(id, three)), sb.lay(id, [])).beats[0].seen).toEqual(board.beats[0].seen);
   });
 });
+
+describe('a title in a message', () => {
+  it.each([['call it Warm years', 'Warm years'], ['Change the title to Low water', 'Low water'], ['title: One dry night', 'One dry night']])('%s', (text, title) => {
+    expect(sb.titleAsked(text)).toBe(title);
+  });
+  it.each(['call it something better', 'call it Warm years and leave out part 5', 'call it Warm years, not Cold years', 'change the title to be shorter',
+    'change the title to shorter', 'call it a day', "don't call it Warm years", 'call it “Warm years”'])('%s is for the server', (text) => {
+    expect(sb.titleAsked(text)).toBeUndefined();
+  });
+});
