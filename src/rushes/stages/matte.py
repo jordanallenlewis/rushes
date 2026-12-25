@@ -240,7 +240,7 @@ class _Room:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(f"{n}.json") for n in ("ingest", "edl", "analysis", "broll", "layout", "moves")]
-    if _large_type(ctx):  # which sentences: only then is the matte keyed on the words
+    if _large_type(ctx.p):  # which sentences: only then is the matte keyed on the words
         paths += [p for n in ("words", "sentences", "trims", "salience") if (p := ctx.w(f"{n}.json")).exists()]
     try:
         ing = json.loads(read_text_shared(ctx.w("ingest.json")))
@@ -804,10 +804,10 @@ def resolve_stride(value: str | int, rush: dict | None, t0: float, t1: float) ->
     return 2
 
 
-def _large_type(ctx: Ctx) -> bool:
+def _large_type(p: Callable[[str], Any]) -> bool:
     """The spoken words are set as large type (``spokentype``): the shade behind the speaker follows the cut-out."""
-    where = str((ctx.p("graphics.type") or {}).get("where", "off"))
-    return where != "off" and "spokentype" not in (ctx.p("stages.skip") or [])
+    where = str((p("graphics.type") or {}).get("where", "off"))
+    return where != "off" and "spokentype" not in (p("stages.skip") or [])
 
 
 def _scope_ranges(ctx: Ctx, role: str, placed: list, fps: float, rush: dict | None) -> list[dict]:
@@ -839,7 +839,7 @@ def _scope_ranges(ctx: Ctx, role: str, placed: list, fps: float, rush: dict | No
         from .camoverlay import planned_matte_ranges  # noqa: PLC0415
 
         ranges += planned_matte_ranges(ctx, role, placed, fps)
-    if role == "main" and _large_type(ctx):
+    if role == "main" and _large_type(ctx.p):
         from .spokentype import matte_ranges  # noqa: PLC0415
 
         ranges += matte_ranges(ctx, placed)
@@ -907,14 +907,15 @@ def resolve_refine(value: str | None, engine_id: str) -> str:
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The stage key's profile values with ``matte.refine`` resolved for the engine in front; dropped when ``off``."""
     values = {k: v for k, v in values.items() if k != "hardware.remote_busy"}  # policy only
-    if not _large_type(ctx):  # off, the key is the one from before large type existed
+    large = _large_type(values.get)
+    if not large:  # off, the key is the one from before large type existed
         values.pop("graphics.type", None)
     raw = values.get("matte.refine")
     skip = set(values.get("stages.skip") or [])
     consumer = ("bokeh" not in skip and values.get("bokeh.enabled")) or (
         "camoverlay" not in skip and values.get("camoverlay.enabled") and values.get("camoverlay.style") == "cutout"
     )
-    if raw in (None, "off") or not values.get("matte.enabled") or not (consumer or _large_type(ctx)):
+    if raw in (None, "off") or not values.get("matte.enabled") or not (consumer or large):
         # off (the default) never selects an engine: key computation stays free and never touches a remote worker
         return {k: v for k, v in values.items() if k != "matte.refine"}
     if raw != "auto":
@@ -937,7 +938,7 @@ def _uses_engine(ctx: Ctx) -> bool:
         and bool(ctx.p("camoverlay.enabled", False))
         and str(ctx.p("camoverlay.style", "rounded")) == "cutout"
     )
-    return bokeh or cutout or _large_type(ctx)
+    return bokeh or cutout or _large_type(ctx.p)
 
 
 def _sha(path: Path) -> str:

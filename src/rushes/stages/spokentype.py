@@ -34,10 +34,11 @@ from ..artifacts import read_artifact, write_artifact
 from ..bigtype import draw as D
 from ..bigtype import place as P
 from ..bigtype import words as W
+from ..bigtype.saved import is_on
 from ..broll import opaque_frames
 from ..caption_scrim import contrast
 from ..engines.face import FaceReq
-from ..engines.matte import MatteReq, decode_range, read_alpha
+from ..engines.matte import MatteReq, decode_range, display_size, read_alpha
 from ..engines.ports import EngineError
 from ..ffpipe import Pipe
 from ..media import count_frames, fps_rational
@@ -97,10 +98,6 @@ def settings(ctx: Ctx) -> dict[str, Any]:
         "ink": str(t.get("colour", "") or ""),
         "entrance": str(t.get("entrance", "words")),
     }
-
-
-def is_on(profile: Any) -> bool:
-    return str((profile.get("graphics.type") or {}).get("where", "off")) != "off"
 
 
 @dataclass
@@ -554,9 +551,8 @@ def text_under(ctx: Ctx, doc: dict) -> list[tuple[int, tuple[float, float, float
     looked for at other moments than when the places were chosen."""
     ing, edl = read_artifact(ctx.w("ingest.json"), "ingest"), read_artifact(ctx.w("edl.json"), "edl")
     pic = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
-    from .moves import decoded_size  # noqa: PLC0415
 
-    src, fps = decoded_size(ing), float(doc["fps"])
+    src, fps = display_size(Path(str(ing["main"]))), float(doc["fps"])
     fit = Fit.of(src, (int(doc["width"]), int(doc["height"])), str(pic.get("fit", "pad")))
     under = Under(ctx, from_dicts(edl["pieces"], fps), ing, fit, load_segments(ctx), fps, src)
     out = []
@@ -972,9 +968,8 @@ def spokentype(ctx: Ctx) -> None:
     fps = output_fps(edl, ing)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     tall = size[1] > size[0]
-    from .moves import decoded_size  # noqa: PLC0415
 
-    src = decoded_size(ing)
+    src = display_size(Path(str(ing["main"])))
     pieces, segs = from_dicts(edl["pieces"], fps), load_segments(ctx)
     total = max((p.f1 for p in pieces), default=0)
     fit = Fit.of(src, size, str(pic.get("fit", "pad")))
@@ -1485,13 +1480,3 @@ def draw_scene(
             f"spokentype: {clip.name} could not be written: {err[-300:]}", detail="The large words could not be drawn."
         )
     put_in_place(tmp, clip)
-
-
-# ------------------------------------------------------------------------------------------------ for the later stages
-def load(ctx: Ctx) -> dict | None:
-    """work/type.json when it shows something in this profile, else None."""
-    f = ctx.w("type.json")
-    if not is_on(ctx.profile) or "spokentype" in (ctx.profile.get("stages.skip") or []) or not f.exists():
-        return None
-    doc = read_artifact(f, "type")
-    return doc if doc.get("groups") else None

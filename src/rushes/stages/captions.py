@@ -2216,7 +2216,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 def _large_words(ctx: Ctx) -> list[dict]:
     """The word groups shown as large type (work/type.json), none without it."""
-    from .spokentype import load  # noqa: PLC0415
+    from ..bigtype.saved import load  # noqa: PLC0415
 
     return list((load(ctx) or {}).get("groups") or [])
 

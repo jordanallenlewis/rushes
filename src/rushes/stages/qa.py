@@ -4008,8 +4008,9 @@ def large_type_family(r: QARun) -> None:
     ``check.MIN_CONTRAST`` on every frame it is settled, stands clear of every face the face finder sees and of text in the footage, and is large
     enough on a phone; the places were planned clear of the cut-out (``clear``: what is left of a person in a block)."""
     from ..bigtype import check  # noqa: PLC0415
+    from ..bigtype.saved import load  # noqa: PLC0415
     from .matte import decode_range  # noqa: PLC0415
-    from .spokentype import faces_at, load, text_under  # noqa: PLC0415
+    from .spokentype import faces_at, text_under  # noqa: PLC0415
 
     doc = load(r.ctx)
     if doc is None or not r.size:

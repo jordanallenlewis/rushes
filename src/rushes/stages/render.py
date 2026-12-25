@@ -159,7 +159,7 @@ def load_moves(ctx: Ctx) -> list[Seg]:
 
 def load_framing(ctx: Ctx) -> list[Framing]:
     """How the speaker is framed while large type stands beside them (work/type.json); empty without it."""
-    from .spokentype import load  # noqa: PLC0415
+    from ..bigtype.saved import load  # noqa: PLC0415
 
     doc = load(ctx) or {}
     return [

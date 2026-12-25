@@ -12,6 +12,7 @@ import pytest
 
 from rushes import overlays
 from rushes.artifacts import read_artifact, schema_id, write_artifact
+from rushes.bigtype import saved
 from rushes.stages import spokentype as st
 from rushes.stages.captions import step_aside
 from rushes.stages.cut import timeline
@@ -126,7 +127,7 @@ def crosses(a, b) -> bool:  # noqa: ANN001
 def test_off_draws_nothing(run):
     ctx, doc = run(where="off")
     assert doc["groups"] == [] and doc["scenes"] == []
-    assert st.load(ctx) is None and not overlays.load(ctx)
+    assert saved.load(ctx) is None and not overlays.load(ctx)
 
 
 def test_words_come_on_time(run):
