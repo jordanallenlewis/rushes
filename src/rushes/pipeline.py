@@ -1116,6 +1116,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "made_of",
             "waits_for",
             "made_with",
+            "stands",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1345,11 +1346,16 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
 
 
 def finished_record(record: dict | None) -> dict:
-    """What ``state.json`` says of a stage that finished, also while it is held for the storyboard; {} of any other."""
+    """What ``state.json`` says of a stage that finished, also while it waits for its person; {} of any other."""
     record = record or {}
     if record.get("status") == "held":
         record = record.get("before") or {}
     return record if record.get("status") == "done" else {}
+
+
+def _ended(record: dict) -> dict | None:
+    """What a step that is about to wait came to the last time it worked: finished or failed."""
+    return record if record.get("status") in ("done", "failed") else record.get("before")
 
 
 def _unhold(ctx: Ctx, name: str) -> None:
@@ -1383,8 +1389,7 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     gate = ctx._shared.get("storyboard")
     if gate is not None and (err := gate.hold(ctx, name)) is not None:
         old = load_state(ctx)["stages"].get(name, {})
-        before = old if old.get("status") == "done" else old.get("before")
-        _hold(ctx, name, err, "storyboard", before=before)
+        _hold(ctx, name, err, "storyboard", before=_ended(old))
         return False
     _unhold(ctx, name)
     return True
@@ -1420,7 +1425,7 @@ def _signoff_gate(ctx: Ctx, name: str) -> bool:
         return True
     old = load_state(ctx)["stages"].get(name, {})
     waits_for = next((r["group"] for r in signoff.holding(ctx, signoff.before(ctx, name))), None)
-    _hold(ctx, name, err, waits_for, before=old if old.get("status") == "done" else old.get("before"))
+    _hold(ctx, name, err, waits_for, before=_ended(old))
     return False
 
 
@@ -1453,7 +1458,7 @@ def _before_render(ctx: Ctx) -> dict[str, str | None]:
         found |= new
         todo += new
     records = load_state(ctx)["stages"]
-    return {n: result_key(records.get(n)) for n in sorted(found)}
+    return {n: result_key(standing_record(records.get(n))) for n in sorted(found)}
 
 
 def result_key(record: dict | None) -> str | None:
@@ -1466,13 +1471,14 @@ def _note_made_with(ctx: Ctx, *, ran: bool) -> None:
     """The video on disk is that of these steps. Before a run (``ran`` False) it is noted for a video of a version that did
     not: nothing it is made from is newer. After one: a step was made again without changing the video, so
     it stands with the new result; that is looked at, not assumed. A step that failed leaves it as it was."""
-    records = load_state(ctx)["stages"]
+    records = {n: standing_record(r) for n, r in load_state(ctx)["stages"].items()}
     render = records.get("render") or {}
     if render.get("status") != "done" or (not ran and "made_with" in render):
         return
     now_ = _before_render(ctx)
-    if not ran:  # a step without a record was not there when that version made the video
-        now_ = {n: k for n, k in now_.items() if n in records}
+    if not ran:  # a step without a record was not there when that version made the video; one that waits had made its part
+        records = {n: finished_record(r) or r for n, r in records.items()}
+        now_ = {n: result_key(records[n]) for n in now_ if n in records}
     if None in now_.values() or now_ == render.get("made_with"):
         return
     made = [n for n, k in now_.items() if k != "skipped"]
@@ -1486,13 +1492,14 @@ def _note_made_with(ctx: Ctx, *, ran: bool) -> None:
         return
     with STATE_LOCK:
         st = load_state(ctx)
-        st["stages"]["render"]["made_with"] = now_
+        finished_record(st["stages"]["render"])["made_with"] = now_
         write_artifact(state_path(ctx), "state", st)
 
 
 def _stands(ctx: Ctx, st: Stage, record: dict) -> bool:
-    """Whether a run would take the result in place as it is, also one made here while its worker is busy (``_run_stage``)."""
-    if importlib.import_module(".kept", __package__).finished(ctx, st):
+    """Whether a run would take the finished result ``record`` in place as it is, also one made here while its worker is
+    busy (``_run_stage``)."""
+    if importlib.import_module(".kept", __package__).finished(ctx, st, record):
         return True
     planned = record.get("planned_key")
     try:
@@ -1501,42 +1508,104 @@ def _stands(ctx: Ctx, st: Stage, record: dict) -> bool:
         return False
 
 
+def standing_record(record: dict | None) -> dict:
+    """The record of a step as it counts for the video on disk: one that waits, though what it made still stands
+    (``stands``, set by ``_rest_waits``), is what it was before the question."""
+    record = record or {}
+    return finished_record(record) or record if record.get("stands") is True else record
+
+
+def changed_since(stages: dict[str, dict], render: dict) -> list[str]:
+    """The steps the video of the record ``render`` was made from (``made_with``) that have another result now, or wait to
+    be made again."""
+    now_ = {n: standing_record(stages.get(n)) for n in render.get("made_with") or {}}
+    return [n for n, r in now_.items() if r.get("status") == "held" or result_key(r) != render["made_with"][n]]
+
+
+def _same_video(ctx: Ctx, names: list[str], asks: str | None = None) -> bool:
+    """Whether the video on disk is still that of the edit, whatever waits, failed or was signed: the results it was made
+    from are there unchanged, and what the run ``names`` was still to look at, or waited before, is as it would be made now.
+    A change that no run has seen yet is not known here."""
+    records = load_state(ctx)["stages"]
+    render = finished_record(records.get("render"))
+    if not isinstance(render.get("made_with"), dict):
+        return False
+    if asks == "storyboard" and _follows_a_storyboard(ctx):
+        return False  # approved and changed since, so this video is another one. A first storyboard is not in it yet
+    before = _before_render(ctx).keys() | render["made_with"].keys()
+    held = {n for n in {*before, "render"} if (records.get(n) or {}).get("status") == "held"}
+    if held & set(names) and before & ctx._shared.get("ran", set()):
+        return False  # one of them was made again (``--force``), and those after it were not
+    was = {n: {**r, "stands": True} for n, r in records.items()}
+    if changed_since(was, render):
+        return False
+    stages, skip = load_stages(), ctx.p("stages.skip") or []
+    look = {n for n in {*before, "render"} if n in names or (n in held and not records[n].get("stands"))}
+    for n in look & stages.keys():
+        record = finished_record(records.get(n))
+        if (n in skip) == bool(record) or (record and not _stands(ctx, stages[n], record)):
+            return False
+    return True
+
+
+def _follows_a_storyboard(ctx: Ctx) -> bool:
+    """Whether a storyboard was approved for the video on disk, also when the approval was taken back since."""
+    approve = importlib.import_module("rushes.storyboard.approve")
+    return approve.load(approve.run_folder(ctx)) is not None or bool(approve.asked(ctx))
+
+
 def _answered(ctx: Ctx) -> None:
-    """The video is made, so every question before it was answered. A step after it that was not part of the run waits for
-    nobody: it is what it was before the question."""
+    """The run waits for nobody. The video is that of the edit, so what still says that it waits and has no open question
+    is what it was before: a step after the video that was not part of the run, and the video itself."""
+    from . import signoff  # noqa: PLC0415
+
     with STATE_LOCK:
         st = load_state(ctx)
-        stages, before = st["stages"], _before_render(ctx)
-        old = [n for n, r in stages.items() if r.get("status") == "held"]
-        if (stages.get("render") or {}).get("status") != "done" or not old or before.keys() & set(old):
+        stages, board = st["stages"], ctx._shared.get("storyboard")
+        old = {n: r for n, r in stages.items() if r.get("status") == "held"}
+        if not old or not _same_video(ctx, []):
             return
-        for n in old:
-            if was := stages[n].get("before"):
+        settled = board is None or board.settled()
+        for n, r in old.items():
+            if r.get("waits_for") == "storyboard":
+                asked = not settled
+            else:  # nobody has to sign a video that is already there
+                asked = n != "render" and signoff.gate(ctx, n) is not None
+            if asked:
+                continue
+            if was := r.get("before"):
                 stages[n] = was
             else:
                 del stages[n]
         write_artifact(state_path(ctx), "state", st)
 
 
-def _rest_waits(ctx: Ctx, asks: str) -> None:
-    """The run stopped for its person, so what it did not come to waits as well. A video that is there is the one from
-    before the question: it may not be published, whatever happens until it is made again or the change is taken back. And
-    a failure of an earlier run is no news. A step that has to stand before the question keeps its failure: no answer mends
-    that."""
+def _rest_waits(ctx: Ctx, asks: str, names: list[str]) -> None:
+    """The run stopped for its person, so what it did not come to waits as well. A video that is no longer that of the edit
+    may not be published, whatever happens until it is made again or the change is taken back; one that is stays as it is,
+    and so do the steps it was made from (``stands``). And a failure of an earlier run is no news. A step that has to stand
+    before the question can be answered keeps its failure: no answer mends that."""
     if asks == "storyboard":
-        before: tuple[str, ...] = importlib.import_module("rushes.storyboard.approve").LIGHT
+        mended: set[str] = set(importlib.import_module("rushes.storyboard.approve").LIGHT)
     else:
-        before = importlib.import_module(".signoff", __package__).GROUPS["cut"]
+        signoff = importlib.import_module(".signoff", __package__)
+        mended = {n for g in signoff.ORDER[: signoff.ORDER.index(asks) + 1] for n in signoff.GROUPS[g]}
+    _note_made_with(ctx, ran=True)
     with STATE_LOCK:
-        stages = load_state(ctx)["stages"]
-        said = {k: stages.get(ctx.failed or "", {}).get(k) for k in ("error", "kind", "fix")}
-        for n, old in stages.items():
-            if n in before:
-                continue
-            if old.get("status") == "failed":
+        same = _same_video(ctx, names, asks)
+        st = load_state(ctx)
+        said = {k: st["stages"].get(ctx.failed or "", {}).get(k) for k in ("error", "kind", "fix")}
+        for n, r in st["stages"].items():
+            if n in mended and r.get("status") == "held" and (r.get("before") or {}).get("status") == "failed":
+                st["stages"][n] = r["before"]
+            elif r.get("status") == "held" and finished_record(r):
+                r["stands"] = same
+        write_artifact(state_path(ctx), "state", st)
+        for n, old in st["stages"].items():
+            if old.get("status") == "failed" and n not in mended:
                 mark(ctx, n, "held", waits_for=asks, before=old, **said)
-            elif n == "render" and old.get("status") == "done":
-                mark(ctx, n, "held", waits_for=asks, before=old, **said)
+            elif n == "render" and finished_record(old) and not same and n != ctx.failed:
+                mark(ctx, n, "held", waits_for=asks, before=finished_record(old), **said)
 
 
 def waiting_for(ctx: Ctx, failed: str | None, states: dict[str, str]) -> str | None:
@@ -1577,7 +1646,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             finally:  # also after Ctrl-C: what it made until then is made
                 if _edit_is_over(ctx, names, ok):
                     _open_edit().end(ctx)
-            if ok:
+            if not ctx.waits_for:
                 _answered(ctx)
             _note_made_with(ctx, ran=True)  # also when a step after the video failed
             return ok
@@ -2406,7 +2475,7 @@ def _run(
         ok = out.ok
         if not ok and (asks := waiting_for(ctx, ctx.failed, out.states)):
             ctx.waits_for = asks
-            _rest_waits(ctx, asks)
+            _rest_waits(ctx, asks, names)
         from . import job_report  # noqa: PLC0415
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)

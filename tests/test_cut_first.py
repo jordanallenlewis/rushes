@@ -397,6 +397,219 @@ def test_a_step_of_the_cut_that_failed_stays_failed(desk):
     assert load_state(desk.ctx())["stages"]["cut"]["status"] == "failed" and _state(desk.take / "_rushes/t") == "failed"
 
 
+# --------------------------------------------- only what the video was made from decides whether it may be published
+def with_extras(desk) -> None:
+    """A finished video with its covers and shorts."""
+    finished(desk)
+    for n in ("shorts", "thumbnails"):
+        desk.stages[n] = desk.step(n, [n], ["work/qa.json"])
+    desk.mp.setattr(pipeline, "STAGE_NAMES", [*NAMES, "qa", "shorts", "thumbnails"])
+    assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
+def publishable(desk) -> bool:
+    try:
+        check_publishable(desk.take / "_rushes/t")
+    except RushesError as e:
+        assert e.kind == "gate_failed", e
+        return False
+    return True
+
+
+def records(desk) -> dict:
+    return load_state(desk.ctx())["stages"]
+
+
+@pytest.mark.parametrize("signed", [True, False], ids=["signed", "unsigned"])
+@pytest.mark.parametrize("changed", [True, False], ids=["cut changed", "cut unchanged"])
+@pytest.mark.parametrize("then", ["only shorts", "covers failed", "shorts failed", "both failed"])
+@pytest.mark.parametrize("on", [True, False], ids=["sign-off", "no sign-off"])
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+def test_only_what_the_video_was_made_from_holds_it_back(desk, schedule, on, then, changed, signed):
+    """Whatever else waits, failed or was signed: it is held back exactly while the cut is newer than the video."""
+    desk.values["hardware.schedule"] = schedule
+    with_extras(desk)
+    fail = {"covers failed": {"thumbnails"}, "shorts failed": {"shorts"}, "both failed": {"thumbnails", "shorts"}}.get(
+        then, set()
+    )
+    if fail:
+        desk.fail = fail
+        for n in sorted(fail):
+            assert not run(desk.ctx(), only=[n], force=True)
+        assert publishable(desk)
+    desk.values["review.signoff"] = on
+    if changed:
+        desk.values["cut.fade_ms"] = 9
+        run(desk.ctx(), stop="cut")
+        assert not publishable(desk)
+    if signed:
+        desk.sign("cut")
+        run(desk.ctx(), stop="captions")
+        desk.sign("look", "package")
+    for _ in range(2):  # and the same command again changes nothing about it
+        if then == "only shorts":
+            run(desk.ctx(), only=["shorts"], force=True)
+        else:
+            run(desk.ctx())
+        last = {n: len(desk.ran) - desk.ran[::-1].index(n) for n in ("cut", "render")}
+        assert publishable(desk) is (last["render"] > last["cut"])
+    # by hand: what the rule comes to
+    assert publishable(desk) is (not changed or (then != "only shorts" and (signed or not on)))
+
+
+def test_new_shorts_leave_the_finished_video_publishable(desk):
+    """Sign-off is switched on and only shorts are made: they wait, the video is what it was. Signed or not."""
+    with_extras(desk)
+    desk.values["review.signoff"] = True
+    assert not run(desk.ctx(), only=["shorts"], force=True)
+    assert records(desk)["shorts"]["status"] == "held" and records(desk)["render"]["status"] == "done"
+    check_publishable(desk.take / "_rushes/t")
+    desk.sign("cut")
+    check_publishable(desk.take / "_rushes/t")
+    assert run(desk.ctx(), only=["shorts"], force=True)
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_new_video_is_publishable_when_the_covers_fail_again(desk):
+    """Covers and shorts failed, the cut was changed and all is signed. The shorts wait for nobody any more."""
+    with_extras(desk)
+    desk.fail = {"shorts", "thumbnails"}
+    for n in ("shorts", "thumbnails"):
+        run(desk.ctx(), only=[n], force=True)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    run(desk.ctx())
+    assert {records(desk)[n]["status"] for n in ("shorts", "thumbnails", "render")} == {"held"}
+    desk.sign("cut")
+    run(desk.ctx())
+    desk.sign("look", "package")
+    assert not run(desk.ctx(), only=["render", "qa", "thumbnails"])
+    assert {n: records(desk)[n]["status"] for n in ("shorts", "thumbnails")} == dict.fromkeys(("shorts", "thumbnails"), "failed")
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_video_held_for_a_change_is_free_again_without_the_render(desk, monkeypatch):
+    """The change is taken back and only a part is run: nothing has to be rendered to see that the video is right."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    with_extras(desk)
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    run(desk.ctx())
+    refused(desk)
+    desk.values["cut.fade_ms"] = 5
+    desk.ran.clear()
+    assert run(desk.ctx(), stop="captions") and desk.ran == []
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_change_of_the_render_itself_holds_the_video(desk):
+    """Nothing before it changed, and still the video on disk is not the one that is asked for."""
+    with_extras(desk)
+    desk.stages["render"].reads.append("render.crf")
+    desk.own.add("render.crf")
+    desk.values |= {"review.signoff": True, "render.crf": 30}
+    assert not run(desk.ctx())
+    refused(desk)
+    desk.sign("cut")
+    assert run(desk.ctx(), only=["shorts"], force=True)
+    refused(desk)
+
+
+def test_a_look_that_waits_holds_the_video(desk):
+    """The captions were changed and nobody signed the cut yet, so they could not be made: they are not in the video."""
+    with_extras(desk)
+    desk.own.add("captions.max_chars")
+    desk.values |= {"review.signoff": True, "captions.max_chars": 21}
+    assert not run(desk.ctx())
+    assert records(desk)["captions"]["status"] == "held"
+    refused(desk)
+    desk.sign("cut")
+    assert run(desk.ctx(), only=["shorts"], force=True)
+    refused(desk)
+
+
+def test_a_question_about_steps_that_stand_holds_no_video(desk):
+    """``--force`` asks for finished steps again: until they are made, theirs is the video on disk."""
+    with_extras(desk)
+    desk.values["review.signoff"] = True
+    for n in ("matte", "render", "qa"):
+        assert not run(desk.ctx(), only=[n], force=True)
+        assert records(desk)[n]["status"] == "held"
+        check_publishable(desk.take / "_rushes/t")
+    # but a cut that was made again is another one, also under the same key
+    assert not run(desk.ctx(), force=True)
+    refused(desk)
+
+
+class Asks:
+    """The storyboard waits for its person."""
+
+    closed, mode, preflight = True, "ask", None
+
+    def hold(self, ctx, name):
+        if name == "cut":
+            return None
+        return RushesError("gate_failed", "The storyboard is waiting for your approval.", fix="approve it")
+
+    def plain(self):
+        return False
+
+    def settled(self):
+        return False
+
+
+@pytest.mark.parametrize("approved", [False, True])
+@pytest.mark.parametrize("only", [["shorts"], None])
+def test_a_storyboard_holds_the_video_only_when_it_changed(desk, monkeypatch, approved, only):
+    """One asked for the first time is about a new video. One that was approved and changed is an edit of this one."""
+    from rushes.storyboard import approve
+
+    with_extras(desk)
+    monkeypatch.setattr(approve, "LIGHT", ("cut",))
+    monkeypatch.setattr(approve, "open_run", lambda ctx: Asks())
+    monkeypatch.setattr(approve, "load", lambda run: {"parts": []} if approved else None)
+    assert not run(desk.ctx(), only=only, force=bool(only))
+    assert publishable(desk) is not approved
+    assert run(desk.ctx(), stop="cut") and publishable(desk) is not approved  # nobody answered
+    monkeypatch.setattr(approve, "open_run", lambda ctx: None)
+    assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
+@pytest.mark.parametrize(("group", "step"), [("look", "matte"), ("package", "captions")])
+def test_a_failed_step_of_the_group_that_is_asked_for_stays_failed(desk, group, step):
+    """Nobody can sign a look whose cut-out failed: the page has to show the failure, not a question."""
+    from rushes.project_desk import stopped
+    from rushes.serve.app import _state
+
+    where = desk.take / "_rushes/t"
+    desk.go()
+    desk.sign("cut")
+    desk.fail = {step}
+    desk.go()
+    if step == "captions" and records(desk)["matte"]["status"] != "done":
+        run(desk.ctx(), only=["matte"])
+    if group == "package":
+        desk.sign("look")
+    run(desk.ctx(), start="render")
+    assert records(desk)[step]["status"] == "failed" and _state(where) == "failed"
+    assert stopped(records(desk))["stage"] == step
+
+
+def test_a_failure_that_waited_is_one_again_when_its_group_is_asked_for(desk):
+    """The cut-out failed, then the cut was asked for: signing the cut does not mend the cut-out."""
+    desk.values["review.signoff"] = False
+    desk.own.add("cut.fade_ms")
+    desk.fail = {"matte"}
+    desk.go()
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    desk.go()
+    assert records(desk)["matte"]["status"] == "held"
+    desk.sign("cut")
+    run(desk.ctx(), only=["captions"])
+    run(desk.ctx(), start="render")
+    assert records(desk)["matte"]["status"] == "failed"
+
+
 # --------------------------------------------------------------------------------------------------- the real pipeline
 @pytest.mark.e2e
 def test_the_studio_plays_the_cut_when_it_asks_for_it(sample_run, tmp_path, capsys, monkeypatch):

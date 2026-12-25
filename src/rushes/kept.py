@@ -172,18 +172,19 @@ def bring_one(ctx: Ctx, st: Stage, key: str) -> bool:
     return back
 
 
-def finished(ctx: Ctx, st: Stage) -> bool:
-    """Whether the result in place is the one the stage would make now."""
+def finished(ctx: Ctx, st: Stage, record: dict | None = None) -> bool:
+    """Whether the result in place is the one the stage would make now. ``record``: what is known of it, when the step
+    waits for its person and its own record says that instead."""
     try:
-        return _finished(ctx, st)[0]
+        return _finished(ctx, st, record)[0]
     except (OSError, RushesError):
         return False
 
 
-def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
+def _finished(ctx: Ctx, st: Stage, record: dict | None = None) -> tuple[bool, str]:
     """Whether the result in place is the one the stage would make now, and the key it has now."""
     p = _pipeline()
-    rec = p.load_state(ctx)["stages"].get(st.name) or {}
+    rec = record or p.load_state(ctx)["stages"].get(st.name) or {}
     made = [ctx.outdir / o for o in [*st.outputs, *(rec.get("made") or [])]]
     key = p.finished_key(ctx, st, rec) or p.cache_key(ctx, st)
     return rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made), key

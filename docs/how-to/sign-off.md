@@ -35,10 +35,17 @@ says `WAITING FOR YOU` and what it waits for (exit 1, `gate_failed`, and `data.w
 next command. Nothing failed, and the run is not recorded as failed: the event stream ends with `waits_for` and the
 studio shows the run as waiting. Before you sign the cut, watch it: the studio plays it with its sound from a small copy
 of the recording, or make a file with `rushes draft`. When you change the cut, only the cut is made again and you are
-asked again. The first steps that wait are `held` in `rushes status`; those after them follow. A master that is on disk already is the one from before the question, so
-its render is held as well: `rushes publish` refuses while any step waits, and also after you signed, until the new master
-is made. It refuses the same way when a step the master was made from was run again, or failed, after it. Take the change back and run again: when every result is there again, the master on disk is the right one and may be published. A failure of an earlier run is
-no longer shown while the run waits for you.
+asked again. The first steps that wait are `held` in `rushes status`; those after them follow.
+
+A video that is already on disk can be published as long as it is the video of your edit. Whether something else waits,
+failed or was signed does not matter: with new shorts or covers that wait for your sign-off, `rushes publish` still takes
+the finished video. It refuses when a step the video was made from changed, waits to be made again or failed since, also
+after you signed, until the new video is made. Take the change back and run again: when every result is there again, the
+video on disk is the right one and may be published. A change counts once a run has seen it; after an edit, run first and
+then publish. A storyboard you approved and then changed counts as a change as well.
+
+While the run waits for you, a failure of an earlier run is not shown, unless it is in the steps you are asked to sign:
+those have to work before you can sign them.
 
 In the studio you sign in **Run** or in **Review**. When you signed in the menu of Review, press **Continue** there or in
 Run, and the edit goes on.

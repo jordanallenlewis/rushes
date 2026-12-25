@@ -452,6 +452,10 @@ class Gate:
                 self._answer = (self._settle(ctx),)
             return self._answer[0]
 
+    def settled(self) -> bool:
+        """Whether a step of this run asked, and nothing was left to answer."""
+        return self._answer is not None and self._answer[0] is None
+
 
 def _name(part: dict) -> str:
     return f"part {part['n']}" + (f' ("{part["title"]}")' if part["title"] else "")
