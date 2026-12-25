@@ -13,6 +13,8 @@ const BRINGS: { id: RegExp; title: string; text: string }[] = [
 ];
 /** Every edit with speech is better with it: it may be suggested before the first run. */
 export const BEFORE_AN_EDIT = ['wav2vec2-base-960h-onnx'];
+/** The graphics filters (PyTorch), a download of the desktop app. */
+export const FILTERS = 'pytorch';
 /** "Not now" holds this long. */
 export const HUSH_S = 30 * 24 * 3600;
 
@@ -31,7 +33,8 @@ export function suggestion(report: Readiness, wanted: readonly string[], hushed:
     if (!brings || !parts.has(id) || (hushed[id] ?? 0) > now) continue;
     const task = report.tasks?.find((t) => t.state === 'missing' && t.missing.includes(id));
     const all = task?.missing.map((m) => parts.get(m));
-    if (!all || !all.every((p): p is Part => !!p?.download && !!p.size)) continue;
+    // the graphics filters are gigabytes and only make this faster: they are offered in Hardware, never suggested
+    if (!all || all.some((p) => p?.id === FILTERS) || !all.every((p): p is Part => !!p?.download && !!p.size)) continue;
     const size = all.reduce((n, p) => n + p.size!, 0);
     return { ids: all.map((p) => p.id), title: brings.title, text: brings.text, size, detail: `${bytes(size)}, free, licence ${[...new Set(all.map((p) => p.licence))].join(' and ')}. It stays on this device.` };
   }
