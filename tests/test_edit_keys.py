@@ -17,7 +17,7 @@ READERS = {
     "keep_trims": {"cut", "scan"},
     "cut_words": {"cut", "scan"},
     "cut_spans": {"cut", "scan"},
-    "keep_spans": {"cut", "scan"},
+    "keep_spans": {"cut", "scan", "qa"},  # qa: what a person put back is no fault
     "cold_open": {"cut", "scan"},
     "chapters": {"plan"},
     "takes": {"retakes"},
