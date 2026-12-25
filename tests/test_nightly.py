@@ -1,9 +1,11 @@
 """scripts/nightly.py: the nightly build's version, version patch, CI gate, release notes and image pruning."""
 
 import importlib.util
+import io
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -202,12 +204,24 @@ def test_the_walk_belongs_to_the_paths_of_the_installation():
     assert len(walks) == 2 and all(s["if"].startswith("needs.build.outputs.walk == 'true' && ") for s in walks)
 
 
-def test_the_walk_goes_every_way_from_git_too():
-    walk = (ROOT / "scripts/ci/install_walk.py").read_text(encoding="utf-8")
-    ways = re.search(r"^WAYS = \((.+)\)$", walk, re.M)
-    assert ways and {"git", "git-uv", "git-uvx"} <= set(re.findall(r'"([\w-]+)"', ways[1]))
+def test_the_walk_goes_every_way_from_git_too(tmp_path, monkeypatch):
+    """With the arguments that CI gives it, and no ``--only``."""
     walks = [s["run"] for j in FRESH["jobs"].values() for s in j["steps"] if "install_walk.py --python" in s.get("run", "")]
     assert len(walks) == 2 and all('--git "$GIT_REF"' in run and "--only" not in run for run in walks)
+    spec = importlib.util.spec_from_file_location("install_walk", ROOT / "scripts/ci/install_walk.py")
+    walk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(walk)
+    went = []
+    for name in ("pip", "pipx", "uv", "uvx", "git", "git_uv", "git_uvx"):
+        monkeypatch.setattr(walk, f"by_{name}", lambda *a, name=name: went.append(name))
+    for name in ("trouble", "edit"):
+        monkeypatch.setattr(walk, name, lambda *a, name=name: went.append(name))
+    monkeypatch.setattr(
+        sys, "argv", ["x", "--wheel", "rushes-1-py3-none-any.whl", "--git", "git+x", "--work", str(tmp_path / "w")]
+    )
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO()))
+    assert walk.main() == 0
+    assert went == ["pip", "pipx", "uv", "uvx", "git", "git_uv", "git_uvx", "trouble", "edit"]
 
 
 def test_a_fresh_install_run_has_two_jobs_on_macos_at_most():

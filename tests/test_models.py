@@ -155,6 +155,14 @@ def test_what_arrived_stays_for_the_next_command_and_is_said(server, store, wait
     assert asked == ["bytes=5000-"]
 
 
+def test_a_slow_line_that_still_brings_something_is_not_begun_again(server, store, waits):
+    breaks.extend([5000, 0, 0, 100])
+    with pytest.raises(RushesError, match="broke"):
+        models.fetch("toy", registry=_reg(server))
+    assert asked == ["", "bytes=5000-", "bytes=5000-", "bytes=5000-"]
+    assert (store / "toy" / "w.bin.part").stat().st_size == 5100
+
+
 def test_a_slow_line_that_breaks_often_gets_there(server, waits, monkeypatch):
     """Every try that brings the file forward counts the tries anew; only a line that brings nothing gives up."""
     monkeypatch.setattr(models, "CHUNK", 1000)
