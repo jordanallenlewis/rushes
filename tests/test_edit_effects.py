@@ -150,8 +150,15 @@ def test_a_stage_reads_only_the_sections_it_declares():
     assert {"cut", "keep", "captions", "graphics", "overlays", "redact", "chapters", "thumbnail"} <= seen
 
 
-def test_the_pieces_are_the_stages_with_a_range_cache():
-    assert {n for n, st in load_stages().items() if fx.piecewise(st)} == {"layout", "matte", "skin", "bokeh", "camoverlay"}
+def test_the_pieces_are_the_stages_that_keep_them():
+    assert {n for n, st in load_stages().items() if fx.piecewise(st)} == {
+        "layout",
+        "matte",
+        "skin",
+        "bokeh",
+        "camoverlay",
+        "render",
+    }
 
 
 def test_the_docs_show_the_table():
@@ -181,3 +188,9 @@ def test_time_is_measured_or_not_known(project):
 )
 def test_spoken_time(secs, said):
     assert fx.spoken(secs) == said
+
+
+def test_a_twin_taken_out_is_one_change():
+    """Two graphics of one kind on one sentence: the second one did not change because the first one went."""
+    one, two = ({"sid": 3, "kind": "callout", "params": {"text": t}} for t in "AB")
+    assert len(fx._changed({"overlays": [one, two]}, {"overlays": [two]})) == 1

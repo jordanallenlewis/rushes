@@ -9,6 +9,7 @@ pytest.importorskip("httpx")
 
 from rushes import edit_history, edit_log
 from rushes.cache import EditsLock
+from rushes.contract import RushesError
 from rushes.pipeline import STAGE_NAMES, STATE_SCHEMA
 
 from .test_serve_api import AUTH, make_client
@@ -101,6 +102,17 @@ def test_a_change_others_need_is_asked_about(client, take):
     assert done["changed"] and not done["ask"] and on_disk(take).get("keep", []) == [] == on_disk(take).get("captions", [])
 
 
+def test_only_this_one_is_undone_without_a_question(client, take):
+    a = change(take, "First words", "captions/4", WORDS)
+    b = change(take, "Second words", "captions/4", WORDS | {"text": "Ho"})
+    assert [x["op"] for x in step(client, "undo", op=a)["ask"]] == [b]
+    tried = step(client, "undo", op=a, alone=True, dry=True)
+    assert not tried["changed"] and tried["say"].startswith("Undone: First words.") and show(client)["undo"] == b
+    done = step(client, "undo", op=a, alone=True)
+    assert done["changed"] and not done["ask"] and on_disk(take)["captions"][0]["text"] == "Ho"
+    assert [c["state"] for c in done["edits"]["changes"]] == ["undone", "on"]
+
+
 def test_two_pages_at_once(client, take):
     a = change(take, "Cut the second sentence", "cut/2", 2)
     first, second = show(client)["undo"], show(client)["undo"]
@@ -164,6 +176,7 @@ def test_what_is_made_again_and_how_long(client, take):
         {"action": "undo", "op": "unknown"},
         {"action": "undo", "agreed": "all"},
         {"action": "undo", "dry": "yes"},
+        {"action": "undo", "alone": "yes"},
         {"action": "undo", "more": 1},
         {"action": "name", "name": 3},
         {"action": "name", "name": " "},
@@ -189,6 +202,33 @@ def test_the_storyboards_steps_and_these_are_one_history(client, take):
     assert step(client, "undo", op=a, agreed=[b])["changed"]
     r = client.post("/api/takes/harbour/storyboard/edits", json={"operations": [{"op": "x", "undo": [a, b]}], "seen": 0})
     assert r.status_code == 400 and "no storyboard" in r.json()["error"]["message"]
+
+
+def test_the_page_puts_its_edit_back_beside_a_hand_edit_that_stays_undone(take, monkeypatch):
+    """One step took both back. The page names the hand's change only to keep it undone; one in force it may not touch."""
+    from types import SimpleNamespace
+
+    from rushes.serve import storyboard as page
+
+    monkeypatch.setattr(page, "edits", SimpleNamespace(check=lambda *a: None, check_result=lambda *a: None, leans=lambda *a: []))
+    boards = SimpleNamespace(board=lambda *a: ({}, "r", None), said=lambda *a: {}, files=lambda *a: {})
+    own = change(take, "Another title", "title", "New")
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [1, 9]}))
+    hand = edit_log.load(take)["operations"][-1]["op"]
+
+    def send(*undos):
+        rows = [{"op": f"p{n}{len(edit_log.load(take)['operations'])}", "undo": u} for n, u in enumerate(undos)]
+        page.edit(boards, take, take / "_rushes/talking-head", "talking-head", {"operations": rows})
+
+    with pytest.raises(RushesError, match="outside the storyboard"):
+        send([hand])
+    edit_history.act(take, "back", op="start", by="person")
+    rows = edit_history.put_back(edit_log.load(take)["operations"], own)
+    assert rows[0] == [hand]
+    for undo in rows:
+        send(undo)
+    now = edit_log.snapshot(take)
+    assert now["title"] == "New" and "cut/9" not in now
 
 
 def test_the_effect_of_decisions_not_saved_yet(tmp_path):

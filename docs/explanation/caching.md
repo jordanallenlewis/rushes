@@ -99,6 +99,9 @@ computed. The store keeps a small record per entry with its last use and prunes 
 `cache.range_max_gb` (20 GB by default; `rushes cache info`, `rushes cache gc`). Results are handed to a run as hard
 links, so pruning never pulls a file from under it.
 
+The render has no store of its own. It takes the seconds that stay the same out of the last master and makes only the
+others ([how](../stages/render.md#only-what-changed)).
+
 ## Remote workers and the cache
 
 With a remote GPU worker configured, the matte runs there and its result enters the same range cache, keyed with the

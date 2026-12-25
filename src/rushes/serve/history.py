@@ -57,8 +57,9 @@ def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
 
 def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: storyboard.Boards | None = None) -> dict:
     """The answer of ``POST /edits``: what was done or has to be agreed to first, what it makes again, and the list."""
-    agreed, dry = body.get("agreed", []), body.get("dry", False)
-    if body.keys() - {"action", "op", "name", "agreed", "dry", "profile"} or not isinstance(dry, bool):
+    agreed, dry, alone = body.get("agreed", []), body.get("dry", False), body.get("alone", False)
+    known = {"action", "op", "name", "agreed", "alone", "dry", "profile"}
+    if body.keys() - known or not isinstance(dry, bool) or not isinstance(alone, bool):
         raise RushesError("usage", "This step is not one the history knows.", fix='{"action": "undo", "op": "id"}')
     if not isinstance(agreed, list) or len(agreed) > AGREED_MOST or not all(isinstance(x, str) for x in agreed):
         raise RushesError("usage", "agreed is a list of changes", fix='"agreed": ["id"]')
@@ -73,6 +74,7 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: 
         op=_op(body.get("op")),
         name=name,
         agreed=agreed,
+        alone=alone,
         check=check,
         dry=dry,
     )

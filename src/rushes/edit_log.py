@@ -262,6 +262,20 @@ _PLAIN = {
 }  # fmt: skip
 
 
+# The lists of edits.json whose order is kept, as a person calls them.
+_LISTS = {
+    "chapters": "the chapters", "redact": "the hidden areas", "overlays": "the added texts on the picture", "shorts": "the shorts",
+    "captions": "the changed captions", "scenes": "the drawn scenes", "type": "the words shown large", "moves": "the camera moves",
+    "graphics": "the texts on the picture", "broll": "the clips over the voice", "cards": "the cards", "layout": "the layouts",
+    "takes": "the choices of a take",
+}  # fmt: skip
+
+
+def plain_list(section: str) -> str:
+    """A list of edits.json in words a person knows."""
+    return _LISTS.get(section, "the edits")
+
+
 def plain(entry: str, names: dict[str, str] | None = None) -> str:
     """An entry in words a person knows. ``names``: beat id -> what the page calls that part."""
     section, _, rest = entry.partition("/")
@@ -275,7 +289,11 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
 
 def reasons(state: dict, op: str, names: dict[str, str] | None = None, say: dict[str, str] | None = None) -> list[str]:
     """Why an edit is not in force, in plain words. ``say``: operation id -> what History calls it."""
-    result = [f"Waiting: {plain(key, names)} is not in the video now." for key in state["waiting"].get(op, [])]
+    lost = "Waiting: the change it was made on is undone. Put that one back to see it."
+    result = [
+        lost if key in state["entries"] else f"Waiting: {plain(key, names)} is not in the video now."
+        for key in state["waiting"].get(op, [])
+    ]  # there again by another, later change: this one still belongs to the one before
     for key, winner in state["changed"].get(op, {}).items():
         later = (say or {}).get(winner)
         name = plain(key, names)
@@ -301,34 +319,109 @@ _ANCHORS = {
 }
 
 
-def _entries(doc: dict) -> dict:
-    entries = {}
+# Two of these at the same place are two things (two graphics on one sentence); of all others the second replaces the first.
+_TWINS = ("overlays", "shorts")
+
+
+def _base(section: str, item: object) -> str:
+    """The key an item of a list has when it is alone at its place."""
+    anchor = item
+    if isinstance(item, dict):
+        fields = _ANCHORS[section]
+        anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
+    if isinstance(anchor, float) and anchor.is_integer():
+        anchor = int(anchor)
+    return f"{section}/{anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(',', ':'))}"
+
+
+def _same(a: object, b: object) -> bool:
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+def based_on(key: str, value: object) -> str:
+    """The key without the number that tells several things at one place apart, from what the entry holds."""
+    section = key.partition("/")[0]
+    try:
+        return _base(section, value) if section in _ANCHORS else key
+    except (KeyError, TypeError, ValueError):
+        return key
+
+
+def told(history: dict) -> list[tuple[str, object]]:
+    """Every entry a log ever set, undone or not, in order: the keys that belong to something already."""
+    rows = [(c["entry"], c["to"]) for r in history["operations"] for c in r.get("set", []) if "to" in c]
+    return [*history["start"].items(), *rows]
+
+
+def _entries(doc: dict, like: dict | None = None, past: list[tuple[str, object]] | None = None) -> dict:
+    """The entries of an edits.json. Several things at one place are told apart by what they are, never by where they
+    stand in the list: each has the key it has in ``like`` (the entries before), else the one it had in ``past``
+    (``told``), and something new gets a key nothing else ever had. Without the two they are numbered in order."""
+    entries: dict = {}
+    groups: dict[str, dict[str, list[str]]] = {}  # section -> place -> its keys before
+    for key, value in (like or {}).items():
+        section = key.partition("/")[0]
+        if section in _ANCHORS and doc.get(section):
+            groups.setdefault(section, {}).setdefault(based_on(key, value), []).append(key)
     for section, value in doc.items():
         if section == "schema":
             continue
         if section == "profile":
             entries.update({f"profile/{k}": v for k, v in value.items()})
-        elif isinstance(value, list):
-            for item in value:
-                if section in ("cut", "keep"):
-                    entries[f"{section}/{int(item)}"] = int(item)
-                    continue
-                anchor = item
-                if isinstance(item, dict):
-                    fields = _ANCHORS[section]
-                    anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
-                if isinstance(anchor, float) and anchor.is_integer():
-                    anchor = int(anchor)
-                label = anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
-                base = key = f"{section}/{label}"
-                n = 1
-                while key in entries:
-                    n += 1
-                    key = f"{base}#{n}"
-                entries[key] = item
-        else:
+        elif not isinstance(value, list):
             entries[section] = value
+        elif section in _SETS:  # twice the same is once
+            value = [int(item) for item in value] if section in ("cut", "keep") else value
+            entries.update({_base(section, item): item for item in value})
+        else:
+            keys = _keys_of(section, value, groups.get(section, {}), like or {}, past or [])
+            entries.update(zip(keys, value, strict=True))
     return entries
+
+
+def _keys_of(section: str, items: list, known: dict[str, list[str]], like: dict, past: list[tuple[str, object]]) -> list[str]:
+    text = [json.dumps(item, sort_keys=True) for item in items]
+    places: dict[str, list[int]] = {}
+    for n, item in enumerate(items):
+        places.setdefault(_base(section, item), []).append(n)
+    out: dict[int, str] = {}
+    for base, mine in places.items():
+        left = dict.fromkeys(known.get(base, ()))
+        by_text: dict[str, list[str]] = {}
+        for k in left:
+            by_text.setdefault(json.dumps(like[k], sort_keys=True), []).append(k)
+        for n in mine:  # the same thing as before
+            if by_text.get(text[n]):
+                out[n] = by_text[text[n]].pop(0)
+                del left[out[n]]
+        for n, key in zip([n for n in mine if n not in out], left, strict=False):  # changed
+            out[n] = key
+    if len(out) == len(items):
+        return [out[n] for n in range(len(items))]
+    had: dict[str, dict[str, None]] = {}  # place -> its keys
+    held: dict[tuple[str, str], dict[str, None]] = {}  # place and thing -> the keys that ever held it
+    for key, value in past:
+        if key.partition("/")[0] == section:
+            base = based_on(key, value)
+            had.setdefault(base, {})[key] = None
+            held.setdefault((base, json.dumps(value, sort_keys=True)), {})[key] = None
+    taken = {k for k in like if k.partition("/")[0] == section}
+    for base, mine in places.items():
+        before = had.get(base, {})
+        apart = section in _TWINS or len(mine) > 1
+        count = 0
+        for n in mine:  # there once, or new
+            if n in out:
+                continue
+            key = next((k for k in held.get((base, text[n]), ()) if k not in taken), None)
+            while key is None:
+                count += 1
+                key = base if count == 1 else f"{base}#{count}"
+                if key in taken or apart and key in before or count > 1 and key in places:
+                    key = None
+            out[n] = key
+            taken.add(key)
+    return [out[n] for n in range(len(items))]
 
 
 def _file_changes(observed: dict, current: dict) -> list[dict]:
@@ -374,6 +467,11 @@ def document(entries: dict, empty: set[str] | frozenset[str] = frozenset()) -> d
     return {"schema": schema_id("edits"), **{k: doc[k] for k in order if k in doc}}
 
 
+def differ(a: dict, b: dict) -> bool:
+    """Whether two edits.json say something else, the order of their lists included."""
+    return bool(difference(_entries(a), _entries(b)))
+
+
 def _listed(entries: dict) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for key in entries:
@@ -391,6 +489,14 @@ def difference(before: dict, after: dict) -> dict:
     have = _listed(got)
     lists = {section: keys for section, keys in _listed(after).items() if have.get(section) != keys}
     return ({"set": changes} | ({"lists": lists} if lists else {})) if changes or lists else {}
+
+
+def moved(before: dict, after: dict) -> dict:
+    """``difference`` of two states of a log: the storyboard's own entries have no order, the lists of the file have."""
+    got = difference(before, after)
+    known = _validator("edits").schema["properties"]
+    lists = {section: keys for section, keys in got.get("lists", {}).items() if section in known}
+    return {"set": got["set"]} | ({"lists": lists} if lists else {}) if got and (got["set"] or lists) else {}
 
 
 def _open_log(path: str, flags: int) -> int:
@@ -439,6 +545,7 @@ def _update(
     *,
     read_only: bool = False,
     write: bool = False,
+    ordered: bool = False,
 ) -> tuple[dict, dict]:
     path = take / LOG
     lock = take / ".edit-log.lock"
@@ -452,15 +559,15 @@ def _update(
         edits = take / "edits.json"
         if edits.is_symlink():
             raise _error("The edits file cannot be a link.")
-        current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
+        in_file = read_artifact(edits, "edits") if edits.exists() else {}
         count = len(rows)
         if not rows:
-            rows.append({"schema": SCHEMA, "start": current})
+            rows.append({"schema": SCHEMA, "start": _entries(in_file)})
         _check(rows[0])
         if "start" not in rows[0]:
             raise _error("The edit log has no starting entries.")
         start = rows[0]["start"]
-        rows += _hand_edit(start, rows[1:], current, ordered=bool(operations))
+        rows += _hand_edit(start, rows[1:], in_file, ordered=ordered or bool(operations))
         rows += operations
         history = {"start": start, "operations": [r for r in rows[1:] if not (isinstance(r, dict) and "wrote" in r)]}
         for row in rows[1:]:
@@ -471,7 +578,7 @@ def _update(
         if check is not None:
             check(state, history)  # it refuses by raising: nothing is written then
         doc = document(state["entries"], emptied(history["operations"], state))
-        behind = write and bool(difference(current, _entries(doc)))
+        behind = write and differ(in_file, doc)
         if behind:
             _check_artifact("edits", doc, "edits.json")  # an edit the file cannot hold is not recorded either
         _append(path, rows[count:], raw, end, separator)
@@ -482,37 +589,65 @@ def _update(
         return state, history
 
 
-def _hand_edit(start: dict, rows: list, current: dict, *, ordered: bool) -> list[dict]:
-    """The rows that explain edits.json as it is now: none when it is the file seen last. The order alone counts only
-    when something is about to be recorded (``ordered``): logs of earlier versions never kept it."""
+def _hand_edit(start: dict, rows: list, in_file: dict, *, ordered: bool) -> list[dict]:
+    """The rows that explain edits.json as it is now: none when it is the file seen last. A new order alone counts when
+    the log knows the order of the file; an old log that does not hears it when a step is about to be taken
+    (``ordered``)."""
     observed = file_part(start)
     done: list[dict] = []
     for row in rows:
         if not isinstance(row, dict):
             break  # refused below, with the reason
         if "wrote" in row:
-            observed = _entries(document(add_up(start, done)["entries"]))
+            observed = file_part(add_up(start, done)["entries"])
             continue
         done.append(row)
         if row.get("by") == "file":
             _check(row)
             _apply(observed, row)
-    changes = difference(observed, current)
-    if not changes or not (changes["set"] or ordered):
+    if not differ(document(observed), in_file):
         return []
-    if changes["set"]:
-        state = file_part(add_up(start, done)["entries"])
-        since = difference(state, current)
-        if _entries(document(state)) == observed:
-            return [_hand_row(since)]  # nothing was waiting: said in the names the log itself uses
-        if len(since.get("set", [])) < len(changes["set"]):
-            # settled, and stopped before it could say so
-            told = {"schema": SCHEMA, "wrote": True}
-            return [told, _hand_row(since)] if since.get("set") else [told]
+    past = told({"start": start, "operations": done})
+    changes = difference(observed, _entries(in_file, observed, past))
+    knows = _keeps_order(rows)
+    if not changes["set"] and not knows:
+        # nobody moved anything: an old log hears the order, before the file is written from it
+        return [{k: v for k, v in _hand_row(changes).items() if k != "say"}] if ordered else []
+    state = file_part(add_up(start, done)["entries"])
+    since = difference(state, _entries(in_file, state, past))
+    if _size(since) < _size(changes):  # settled, and stopped before it could say so
+        settled = {"schema": SCHEMA, "wrote": True}
+        return [settled, _hand_row(since)] if since else [settled]
     return [_hand_row(changes)]
 
 
+def _size(changes: dict) -> int:
+    return len(changes.get("set", [])) + len(changes.get("lists", {}))
+
+
+def _keeps_order(rows: list) -> bool:
+    """Whether the log says in which order the lists of the file stand. An earlier version noted a list somebody changed
+    by hand without its order."""
+    knows = True
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if "wrote" in r or "lists" in r:
+            knows = True
+        elif r.get("by") == "file" and _ordered_sections(r):
+            knows = False
+    return knows
+
+
+def _ordered_sections(changes: dict) -> set[str]:
+    return {c["entry"].partition("/")[0] for c in changes.get("set", [])} & _ANCHORS.keys()
+
+
 def _hand_row(changes: dict) -> dict:
+    """The row of a change made by hand. A list it touched without moving anything has an empty order, which says that
+    much and moves nothing."""
+    if lists := dict.fromkeys(sorted(_ordered_sections(changes)), []) | changes.get("lists", {}):
+        changes = changes | {"lists": lists}
     return {"schema": SCHEMA, "op": uuid4().hex, "by": "file", "at": now(), "say": "Changed edits.json", **changes}
 
 
@@ -599,10 +734,11 @@ def settle(take: Path) -> bool:
 
     if (before := stamp())[0] is None or _SETTLED.get(str(take)) == before:
         return True
-    state, _ = _update(take, read_only=True)
+    state, history = _update(take, read_only=True)
     edits = take / "edits.json"
     current = _entries(read_artifact(edits, "edits")) if edits.exists() else {}
-    if difference(current, _entries(document(state["entries"]))).get("set"):
+    waits = difference(current, _entries(document(state["entries"])))
+    if waits.get("set") or waits and _keeps_order(history["operations"]):
         return write(take, [])[2]
     if stamp() == before:
         _SETTLED[str(take)] = before

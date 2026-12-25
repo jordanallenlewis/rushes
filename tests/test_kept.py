@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -66,6 +67,74 @@ def test_undo_runs_nothing(project):
     project.edits(redact=[{"rush": "main", "t0": 0.5, "t1": 1.5, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}])
     assert project.run() == set()
     assert project.keys() == changed_keys and project.files() == changed_files
+
+
+@pytest.mark.e2e
+def test_undo_and_redo_in_the_history_run_nothing(project):
+    """The same through the history itself, the way the studio and the commands do it."""
+    from rushes import edit_history, edit_log
+
+    keys, files = project.keys(), project.files()
+    edit_log.write(
+        project.take,
+        [
+            edit_history.row(
+                "person", say="Other words", set=[{"entry": "captions/0.56", "to": {"t": 0.56, "text": "Other words"}}]
+            )
+        ],
+    )
+    assert "render" in project.run()
+    changed = project.keys(), project.files()
+    assert changed[1]["out/master.mp4"] != files["out/master.mp4"]
+    assert edit_history.act(project.take, "undo", by="person")["changed"]
+    assert project.run() == set() and (project.keys(), project.files()) == (keys, files)
+    assert edit_history.act(project.take, "redo", by="person")["changed"]
+    assert project.run() == set() and (project.keys(), project.files()) == changed
+
+
+@pytest.mark.e2e
+def test_a_caption_makes_its_seconds_of_the_video_and_its_undo_none(project):
+    """Through a whole run, by the stage that really makes captions: the rest of the video is copied, the undo starts no
+    step, and the change after it finds the master it can take the rest from."""
+
+    def made() -> dict | None:
+        return json.loads((project.out / "out/master.json").read_text()).get("made_again")
+
+    whole = json.loads((project.out / "out/master.json").read_text())["frames"]
+    files = project.files()
+    assert "work/master-parts.json" in files and made() is None
+    project.edits(captions=[{"t": 0.56, "text": "Other words"}])
+    assert "render" in project.run()
+    first = made()
+    assert first and 0 < first["frames"] < 0.8 * whole and first["ranges"][0][0] == 0 and not first["sound"]
+    (project.take / "edits.json").unlink()
+    assert project.run() == set()
+    assert project.files() == files and made() is None
+    project.edits(captions=[{"t": 0.56, "text": "Again others"}])
+    assert "render" in project.run()
+    assert made() == first
+
+
+@pytest.mark.e2e
+def test_a_clip_taken_out_makes_its_seconds_of_the_video(project, tmp_path):
+    """The step that places clips runs, and of the finished video only the seconds the clip was seen in."""
+    lib = tmp_path / "library"
+    lib.mkdir()
+    shapes = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=8", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    subprocess.run(["ffmpeg", "-v", "error", *shapes, str(lib / "shapes.mp4")], check=True)
+    inserts = 'broll.inserts={shapes={file="shapes*", phrases=["every cut lands"], min_read_s=0, max_s=4}}'
+    on = [x for v in ("broll.enabled=true", f'broll.library="{lib.as_posix()}"', inserts) for x in ("--set", v)]
+    project.run(*on)
+    whole = json.loads((project.out / "out/master.json").read_text())
+    (clip,) = json.loads((project.out / "work/overlays/broll.json").read_text())["overlays"]
+    (span,) = json.loads((project.out / "work/broll.json").read_text())["spans"]
+    assert clip["id"] in whole["overlay_ids"]
+    project.edits(broll=[{"insert": "shapes", "t": span["src"], "hide": True}])
+    assert {"broll", "render"} <= project.run(*on)
+    info = json.loads((project.out / "out/master.json").read_text())
+    (a, _), (_, b) = info["made_again"]["ranges"][0], info["made_again"]["ranges"][-1]
+    assert clip["id"] not in info["overlay_ids"] and a <= clip["out0"] and clip["out1"] <= b
+    assert info["frames"] == whole["frames"] and info["made_again"]["frames"] < 0.8 * whole["frames"]
 
 
 @pytest.mark.e2e

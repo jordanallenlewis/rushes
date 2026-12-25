@@ -60,6 +60,15 @@ def test_a_later_change_that_needs_it_is_named_first(take, edits):
     assert b in edit_log.add_up(**edit_log.load(take))["undone"]
 
 
+def test_undo_only_this_one(take, edits):
+    a = change(take, "First words", "captions/4", WORDS)
+    b = change(take, "Second words", "captions/4", WORDS | {"text": "Ho"})
+    assert "--only" in edits("undo", a, text=True)
+    assert edits("undo", a, "--only")["changed"] and now(take)["captions"][0]["text"] == "Ho"
+    edits("undo", b)
+    assert "captions" not in now(take), "the first words stay undone"
+
+
 def test_name_compare_back_forget(take, edits):
     edits("name", "First", "try")
     change(take, "Cut the second sentence", "cut/2", 2)
@@ -77,6 +86,21 @@ def test_wrong_use_is_said(edits):
     for action in ("back", "name", "forget", "compare"):
         assert edits(action, code=2)["kind"] == "usage"
     assert edits("undo", "nothing-like-it", code=2)["kind"] == "usage"
+
+
+def test_an_option_that_does_nothing_here_is_refused(take, edits):
+    """``back --only`` would undo everything all the same: it is said, and nothing is done."""
+    change(take, "Cut the second sentence", "cut/2", 2)
+    before = now(take)
+    for action, *what in (["back", "start"], ["redo"], ["name", "x"], ["list"], ["forget", "x"], ["compare", "start"]):
+        for option in ("--only", "--together"):
+            assert option in edits(action, *what, option, code=2)["message"]
+    for action, *what in (["list"], ["compare", "start"]):
+        for option in ("--dry-run", "--markdown"):
+            assert option in edits(action, *what, option, code=2)["message"]
+    assert "junk" in edits("list", "junk", code=2)["message"]
+    assert "--only" in edits("undo", "--only", "--together", code=2)["message"]
+    assert now(take) == before and edits("list")["versions"] == []
 
 
 def test_the_table_is_printed(capsys):

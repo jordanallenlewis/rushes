@@ -2831,6 +2831,14 @@ def cmd_edits(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
     from .serve.storyboard import Boards, playable  # noqa: PLC0415
 
+    # an option that would do nothing here is said: `back --only` would undo everything all the same
+    steps = ("undo", "redo", "back", "name", "forget")
+    goes = {"together": ("undo",), "only": ("undo",), "dry_run": steps, "markdown": ("table",)}
+    if wrong := next((k for k, actions in goes.items() if getattr(args, k) and args.action not in actions), None):
+        flag = "--" + wrong.replace("_", "-")
+        raise RushesError("usage", f"{flag} does nothing with {args.action}", fix=f"it goes with {', '.join(goes[wrong])}")
+    if args.what and args.action == "list":
+        raise RushesError("usage", f"list takes the take folder only, not {' '.join(args.what)}", fix="rushes edits list <take>")
     if args.action == "table":
         text = edit_effects.markdown()
         _out(args, {"rows": edit_effects.table(_load(args))}, text.rstrip("\n"))
@@ -2866,7 +2874,8 @@ def cmd_edits(args: argparse.Namespace) -> int:
     prof = _load(args)
     said = {"name": what} if args.action == "name" else {"op": full(what) if what else None}
     out = _outdir(take, prof.name, args.out)
-    step = {"by": origin.who(), **said, "dry": args.dry_run, "check": playable(Boards(), take, out, prof.name)}
+    check = playable(Boards(), take, out, prof.name)
+    step = {"by": origin.who(), **said, "dry": args.dry_run, "alone": args.only, "check": check}
     got = edit_history.act(take, args.action, **step)
     if got["ask"] and args.together:
         got = edit_history.act(take, args.action, **step, agreed=[a["op"] for a in got["ask"]])
@@ -2874,7 +2883,7 @@ def cmd_edits(args: argparse.Namespace) -> int:
     got["effect"] = edit_effects.step(ctx, got.pop("before"), got.pop("after"))
     lines = [got["say"], *(f"  {a['op'][:8]} {a['say']}: {a['why']}" for a in got["ask"])]
     if got["ask"]:
-        lines.append("Nothing was changed. Add --together to undo them all as one step.")
+        lines.append("Nothing was changed. Add --together to undo them all as one step, or --only to undo just this one.")
     elif got["changed"] or args.dry_run:
         lines.append(got["effect"]["say"])
     _out(args, got, "\n".join(lines))
@@ -3434,7 +3443,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("what", nargs="*", help="an id from list (its first characters are enough), `start`, or the new name")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
-    p.add_argument("--together", action="store_true", help="undo: also undo the later changes that need it")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--together", action="store_true", help="undo: also undo the later changes that need it")
+    which.add_argument("--only", action="store_true", help="undo: just this change; every later one stays as it is")
     p.add_argument("--dry-run", action="store_true", help="only say what would change and what would be made again")
     p.add_argument("--markdown", action="store_true", help="table: as docs/reference/edits.md")
     p.set_defaults(fn=cmd_edits)

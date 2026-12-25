@@ -1491,11 +1491,12 @@ def apply_to_run(
                     standing(take, run, pack, base_profile),
                 )
             job_report.keep_notes(ctx)
-        steps = _history_rows(edits, new, res, doc, pack, by, sentences or []) if changed else []
-        row_of = {k: r["op"] for r in steps for k in [c["entry"] for c in r["set"]]}
+        steps = _history_rows(take, edits, new, res, doc, pack, by, sentences or []) if changed else []
+        row_of = {c["entry"]: (r["op"], c) for r in steps for c in r["set"]}
+        made = {k: c for k, (_, c) in row_of.items()}
 
         def in_history(changes: list[dict]) -> dict:
-            op = next((row_of[k] for c in changes for k in edit_history._entry_keys(c) if k in row_of), None)
+            op = next((row_of[k][0] for c in changes for k in edit_history.made_by(c, made)), None)
             return {"edit": op} if op else {}
 
         recs = [{**r, "at": now(), **in_history(r["changes"])} for r in res["applied"] + res["approved"]]
@@ -1583,7 +1584,9 @@ def _effect(ctx: Any, edits: dict, new: dict) -> dict | None:
     return edit_effects.effect(ctx, before, new, was=was, asks=asks, waits=waits)
 
 
-def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]) -> list[dict]:
+def _history_rows(
+    take: Path, before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]
+) -> list[dict]:
     """The rows of the edit history for one apply: each decision that changed something, in the reviewer's words."""
     from . import directions, edit_history, origin  # noqa: PLC0415
 
@@ -1595,7 +1598,7 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
     for n in res["notes"]:
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
-    return edit_history.steps(before, after, decided, origin.who(), sentences)
+    return edit_history.steps(take, before, after, decided, origin.who(), sentences)
 
 
 V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)

@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from rushes import edit_log
+from rushes import edit_history, edit_log
 from rushes.cache import EditsLock
 from rushes.contract import RushesError
 
@@ -22,6 +22,11 @@ def test_examples(case):
     got = edit_log.add_up(case["start"], [OPS[k] for k in case["ops"]])
     assert got == case["expected"]
     assert list(got["entries"]) == case.get("keys", list(got["entries"]))
+
+
+@pytest.mark.parametrize("case", EXAMPLES["put_back"], ids=lambda case: case["name"])
+def test_put_back(case):
+    assert edit_history.put_back(case["rows"], case["op"]) == case["undo"]
 
 
 @st.composite

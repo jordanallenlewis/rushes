@@ -1286,15 +1286,29 @@ function pastStep(take, b) {
   if (b.action === 'undo') {
     if (off.has(b.op)) return { changed: false, say: `Undone already: ${row.say}.` };
     const later = rows.filter((r) => r.set && !off.has(r.op) && r.needs?.some((k) => row.set.includes(k)));
+    if (b.alone) { push({ undo: [b.op] }); return { changed: true, say: [`Undone: ${row.say}.`, ...(later.length ? [`Not in the video until it is back: ${later.map((r) => r.say).join('; ')}.`] : [])].join(' ') }; }
     if (later.some((r) => !(b.agreed ?? []).includes(r.op))) return { changed: false, say: `${row.say}: one later change goes with it.`, ask: later.map((r) => ({ op: r.op, say: r.say, why: 'It needs a sentence that stays, which this change made.' })) };
     push({ undo: [b.op, ...later.map((r) => r.op)] });
     return { changed: true, say: `Undone: ${row.say}${later.length ? ` and ${later.length} later` : ''}.` };
   }
-  const by = row.set ? [...rows].reverse().find((r) => !off.has(r.op) && r.undo?.includes(b.op)) : row;
-  if (!by || off.has(by.op)) return { changed: false, say: 'This is in place already.' };
-  push({ undo: [by.op] });
-  const back = by.undo.map((op) => rows.find((r) => r.op === op)).filter((r) => r.set);
-  return { changed: true, say: `Back in place: ${back.length === 1 ? back[0].say : `${back.length} changes`}.` };
+  if (row.set ? !off.has(row.op) : off.has(row.op)) return { changed: false, say: 'This is in place already.' };
+  if (!row.set) push({ undo: [row.op] });
+  else {
+    const want = new Set([...rows.filter((r) => !r.undo && !off.has(r.op)).map((r) => r.op), row.op]);
+    const lift = [], hold = [];
+    for (;;) {
+      const now = pastOff([...rows, { op: 'hold', undo: hold }, { op: 'lift', undo: lift }]);
+      const above = rows.filter((r) => !now.has(r.op) && r.undo?.some((k) => want.has(k) && now.has(k)));
+      const others = rows.filter((r) => !r.undo && !now.has(r.op) && !want.has(r.op));
+      if (!above.length && !others.length) break;
+      lift.push(...above.map((r) => r.op));
+      hold.push(...others.map((r) => r.op));
+    }
+    for (const undo of [hold, lift]) if (undo.length) push({ undo });
+  }
+  const after = pastOff(rows);
+  const back = rows.filter((r) => r.set && off.has(r.op) && !after.has(r.op));
+  return { changed: true, say: back.length ? `Back in place: ${back.length === 1 ? back[0].say : `${back.length} changes`}.` : 'Nothing is different.' };
 }
 route('GET', '/api/takes/{take}/edits', (req, res, { take }, url) => {
   if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take)));

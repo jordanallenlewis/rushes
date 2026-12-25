@@ -11,9 +11,11 @@ then the camera picture-in-picture, then the overlays bottom to top, each PTS-sh
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
 from .. import exposure_match
@@ -34,7 +36,7 @@ from ..media import (
 from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
-from ..util import filter_script_flag, put_in_place
+from ..util import filter_script_flag, out, put_in_place
 from . import ff, sound_peaks
 from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
@@ -296,13 +298,44 @@ def _is_still(path: str) -> bool:
     return Path(path).suffix.lower() in STILL_SUFFIXES
 
 
+def seek_margin(path: str) -> float:
+    """How far before the first needed frame a read of ``path`` starts, so that the picture shown there was stored after
+    that point. A recording that stores nothing while nothing moves (a screen) needs more than its longest such pause."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return SEEK_MARGIN_S
+    return SEEK_MARGIN_S + _longest_pause(path, (st.st_size, st.st_mtime_ns))
+
+
+@lru_cache(maxsize=4096)
+def _longest_pause(path: str, _ident: tuple) -> float:
+    """Seconds between two stored pictures at most; 0.0 for a steady file. The header is believed only when its count
+    fits its rate to two pictures: a faster stretch can hide a pause, and then every picture's time is read, once."""
+    try:
+        v = video_stream(probe(path)) or {}
+        rate, count = Fraction(v.get("r_frame_rate") or "0/1"), int(v.get("nb_frames") or 0)
+        if rate >= 1 and count and abs(float(v.get("duration") or 0) * rate - count) <= 2:
+            return 0.0
+        show = ("-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0")
+        said = out(["ffprobe", "-v", "error", *show, path])
+        times = sorted(float(x) for x in (line.strip(",") for line in said.split()) if x and x != "N/A")
+    except (OSError, ValueError, ZeroDivisionError, subprocess.CalledProcessError):
+        return 0.0  # the read itself says what is wrong with the file
+    pause = max((b - a for a, b in zip(times, times[1:])), default=0.0)
+    return pause if pause > SEEK_MARGIN_S / 2 else 0.0
+
+
 def _input(path: str, start: int, fps: float) -> list[str]:
     t = start / fps - SEEK_MARGIN_S
+    if t > 1.0:
+        t = start / fps - seek_margin(path)
     return (["-ss", f"{t:.6f}"] if t > 1.0 else []) + ["-i", path]
 
 
-def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path) -> None:
-    """Write window ``w`` as exactly ``w.frames`` frames: base, picture-in-picture, overlays, then captions last."""
+def window_graph(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice) -> tuple[list[list[str]], list[str]]:
+    """The inputs and the filter graph that draw window ``w``: base, picture-in-picture, overlays, then captions last.
+    They say everything about its frames except what is in the files (`rushes.render.splice` compares them)."""
     S, n = sources, w.frames
     W, H, fps = S.width, S.height, S.fps
     inputs: list[list[str]] = []
@@ -442,6 +475,13 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     tail = [ass_filter(ass, S.fontsdir)] if ass is not None else []  # captions last, in output time
     tail.append(("scale=flags=area," if exact else "") + f"format={enc.pix_fmt or S.pix_fmt}")
     g.append(f"[{cur}]" + ",".join(tail) + "[v]")
+    return inputs, g
+
+
+def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path) -> None:
+    """Write window ``w`` as exactly ``w.frames`` frames (`window_graph`)."""
+    S, n = sources, w.frames
+    inputs, g = window_graph(w, sources, ass, enc)
     dst.parent.mkdir(parents=True, exist_ok=True)
     gf = dst.with_suffix(".filter")
     gf.write_text(";\n".join(g), encoding="utf-8")
