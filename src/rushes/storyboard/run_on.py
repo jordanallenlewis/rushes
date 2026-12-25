@@ -93,24 +93,26 @@ def mend(beats: list[dict], files: list[dict]) -> None:
         if not found:
             return
         a, b = found[0]
-        if not _run_on(beats, rows, a, b, length):
-            _leave_out(beats, a, b)
+        if why := _run_on(beats, rows, a, b, length):
+            _leave_out(beats, a, b, why)
 
 
-def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[str, float]) -> bool:
-    """The first picture goes on until the second one starts, also over the start of the next part. False where its file is
-    too short, or a shot that is still to be filmed lies between. Where only a moment of the next part would be left for it
+def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[str, float]) -> str:
+    """The first picture goes on until the second one starts, also over the start of the next part. Else why not: its file is too
+    short, or a shot that is still to be filmed, or a part too short for any picture, lies between. Where only a moment of the next part would be left for it
     (``follow.MIN_S``: the build shows no picture for less), the second picture starts with that part instead."""
     from .follow import MIN_S  # noqa: PLC0415
 
     first, gap = a["seen"], b["at"] - a["end"]
     begin = float(first.get("from") or 0.0)
     if first["kind"] != "still" and begin + (b["at"] - a["at"]) > length.get(first["file"], 0.0) + 0.005:
-        return False
+        return "that clip is too short to run on until then"
     row = {r["id"]: r for r in rows}
     between = range(a["beat"] + 1, b["beat"] + 1)
     if any(beats[k]["seen"]["kind"] == "missing" for k in between):
-        return False
+        return "a shot that is still to be filmed lies between them"
+    if any(0.005 < row[beats[k]["id"]]["s"] < MIN_S for k in between[:-1]):
+        return "the part between them is too short to show a picture"
     mine = row[beats[a["beat"]]["id"]]
     _change(beats, a, hold=round(min(mine["from"] + mine["s"], b["at"]) - a["at"], 2))
     for k in between:
@@ -137,10 +139,10 @@ def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[
             beats[k]["next"] = {"join": "cut", "why": "the same picture runs on" if _over(beats[k]) else "another view"}
     _say(beats[b["beat"]], f"{_name(first)} runs on until {_name(b['seen'])} comes, so that the speaker is not seen for only "
          f"{gap:.1f} s between them.")  # fmt: skip
-    return True
+    return ""
 
 
-def _leave_out(beats: list[dict], a: dict, b: dict) -> None:
+def _leave_out(beats: list[dict], a: dict, b: dict, why: str) -> None:
     beat, gone = beats[b["beat"]], b["seen"]
     rest = [s for s in _over(beat) if s is not gone]
     own = beat["seen"].get("otherwise") or {"kind": "speaker"}
@@ -151,7 +153,7 @@ def _leave_out(beats: list[dict], a: dict, b: dict) -> None:
         beat["seen"] = own
     word = f' at "{gone["start"]["word"]}"' if gone.get("start") else ""
     _say(beat, f"{_name(gone)} is left out{word}: it would come {b['at'] - a['end']:.1f} s after {_name(a['seen'])}, and "
-         "that clip is too short to run on until then.")  # fmt: skip
+         f"{why}.")  # fmt: skip
 
 
 def _change(beats: list[dict], shown: dict, **new: Any) -> None:

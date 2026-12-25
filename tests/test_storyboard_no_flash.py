@@ -175,7 +175,7 @@ def test_the_second_clip_starts_with_its_part_where_only_a_moment_of_it_is_left(
                 {"id": "b", "keep": True, "s": 4.0, "from": 2.0, "spans": [[5.0, 9.0]]}]  # fmt: skip
         ((a, b),) = run_on.flashes([{**x, "seen": {**x["seen"], "otherwise": {"kind": "speaker"}}} for x in beats], rows)
         a["seen"], b["seen"] = beats[0]["seen"], beats[1]["seen"]
-        assert run_on._run_on(beats, rows, a, b, {"a.mp4": 9.0, "b.mp4": seconds})
+        assert run_on._run_on(beats, rows, a, b, {"a.mp4": 9.0, "b.mp4": seconds}) == ""
         assert beats[0]["seen"] == first | {"hold": 2.0}
         assert beats[1]["seen"] == {"kind": "clip", "file": "b.mp4", "from": 1.0, "hold": hold}
 
@@ -244,5 +244,24 @@ def test_a_clip_does_not_run_on_over_a_shot_that_is_still_to_be_filmed():
             {"id": "b", "keep": True, "s": 3.0, "from": 2.0, "spans": [[4.4, 7.4]]}]  # fmt: skip
     a = {"beat": 0, "seen": clip_a, "at": 0.0, "end": 2.0}
     b = {"beat": 1, "seen": clip_b, "at": 2.4, "end": 4.4}
-    assert run_on._run_on(beats, rows, a, b, {"a.mp4": 60.0}) is False
+    assert "still to be filmed" in run_on._run_on(beats, rows, a, b, {"a.mp4": 60.0})
     assert beats[1]["seen"]["kind"] == "missing" and beats[0]["seen"] == clip_a
+
+
+def test_a_clip_does_not_run_on_over_a_part_too_short_for_a_picture():
+    """The build shows no picture there and would say so; the reason on the storyboard is the real one."""
+    seen = {"kind": "clip", "from": 0.0, "otherwise": {"kind": "speaker"}}
+    beats = [
+        {"id": "a", "why": "", "seen": seen | {"file": "a.mp4", "hold": 2.0}},
+        {"id": "m", "why": "", "seen": {"kind": "speaker"}},
+        {"id": "b", "why": "", "seen": seen | {"file": "b.mp4", "hold": 2.0}},
+    ]
+    rows = [
+        {"id": i, "keep": True, "s": s, "from": f, "spans": [[f, f + s]]}
+        for i, f, s in (("a", 0.0, 2.0), ("m", 2.0, 0.4), ("b", 2.4, 3.0))
+    ]
+    ((a, b),) = run_on.flashes(beats, rows)
+    why = run_on._run_on(beats, rows, a, b, {"a.mp4": 60.0, "b.mp4": 60.0})
+    assert "too short to show a picture" in why and beats[1]["seen"] == {"kind": "speaker"}
+    run_on._leave_out(beats, a, b, why)
+    assert beats[2]["seen"] == {"kind": "speaker"} and why in beats[2]["why"] and "clip is too short" not in beats[2]["why"]

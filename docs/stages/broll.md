@@ -115,7 +115,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    `info.broll_flash_frames` lists zero-based master indices including the intro.
    A storyboard never proposes such a gap (`src/rushes/storyboard/run_on.py`): the first clip runs on until the second
    one comes, also over the start of the next part. (Where only a moment of that part would be left, less than
-   0.5 s, the second clip starts with the part instead.) Where its file is too short for that the second clip is left out. The part
+   0.5 s, the second clip starts with the part instead.) Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
    says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
    same way, on the page and in the video.
 
