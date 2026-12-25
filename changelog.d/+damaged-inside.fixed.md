@@ -1,1 +1,1 @@
-A recording that is damaged somewhere inside (a bad memory card, a broken copy) is edited: the pictures that cannot be read are left out and Rushes says so. It used to stop with "ffmpeg produced 30 analyze samples; expected 60".
+A recording that is damaged somewhere inside (a bad memory card, a broken copy) is edited, and Rushes says so: where pictures cannot be read, the last good one stays on the screen. It used to stop with "ffmpeg produced 30 analyze samples; expected 60".

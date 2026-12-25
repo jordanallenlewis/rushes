@@ -5,6 +5,7 @@ Invariants:
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
 - Two sound channels that cancel each other out are never mixed: one of them is the voice. Test: tests/test_hard_sound.py::test_a_microphone_with_one_channel_upside_down_is_heard
+- A burst louder than a recording can be, out of a damaged packet, is silenced. Test: tests/test_hard_sound.py::test_a_burst_that_no_recording_can_hold_is_silenced
 - A recording with very few pictures a second is edited at a whole multiple of its rate. Test: tests/test_hard_pictures.py::test_a_very_slow_recording_is_cut_and_shown_at_a_smooth_rate
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
@@ -762,6 +763,49 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
             ctx.w("voice.wav"),
         ]
     )
+    if str(src_streams[track].get("codec_name")) in EXACT_SOUND:
+        return
+    if bursts := silence_bursts(ctx.w("voice.wav")):
+        where = ", ".join(f"{(a + b) / 2:.1f}" for a, b in bursts[:5]) + (" and later" if len(bursts) > 5 else "")
+        msg = f"the sound of {src_audio.name} is damaged at {where} s (louder than any recording can be): silenced there"
+        info["warnings"].append(msg)
+        log("ingest: WARNING: " + msg)
+
+
+# Codecs that give back the very numbers a recorder wrote, which may lie over full scale: loud there is no damage.
+EXACT_SOUND = ("pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be", "wavpack")
+BURST = 4.0  # times full scale: hard-clipped noise at full scale comes out of a lossy codec at up to 3.4
+BURST_PAD_S = 0.05  # silenced on each side: a damaged packet spoils the one next to it as well
+
+
+def silence_bursts(wav: Path) -> list[tuple[float, float]]:
+    """Silence the places of ``wav`` where a sample is over `BURST` or no number at all, and return them in seconds. A
+    decoder makes them out of damaged packets; one of them would set the loudness of the whole edit."""
+    spans: list[list[int]] = []
+    with sf.SoundFile(wav) as f:
+        rate, total, pad, start = f.samplerate, f.frames, round(BURST_PAD_S * f.samplerate), 0
+        for block in f.blocks(blocksize=1 << 20, dtype="float32"):
+            for k in (start + np.flatnonzero(~(np.abs(block) <= BURST))).tolist():
+                a, b = max(0, k - pad), min(total, k + pad + 1)
+                if spans and a <= spans[-1][1]:
+                    spans[-1][1] = b
+                else:
+                    spans.append([a, b])
+            start += len(block)
+    if spans:
+        clean = wav.with_name(f".{wav.stem}.clean.wav")  # a copy: ffmpeg's own header cannot be written to in place
+        try:
+            with sf.SoundFile(wav) as f, sf.SoundFile(clean, "w", rate, f.channels, f.subtype) as out:
+                start = 0
+                for block in f.blocks(blocksize=1 << 20, dtype="float32"):
+                    for a, b in spans:
+                        block[max(0, a - start) : max(0, b - start)] = 0
+                    out.write(block)
+                    start += len(block)
+            os.replace(clean, wav)
+        finally:
+            clean.unlink(missing_ok=True)
+    return [(a / rate, b / rate) for a, b in spans]
 
 
 @stage(

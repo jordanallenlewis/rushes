@@ -72,7 +72,8 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 - A recording with fewer than 14.5 pictures a second is edited at the first whole multiple of its rate that reaches 24, so
   each of its pictures is shown several frames long (`fps` in `work/ingest.json`, with a warning).
 - `work/voice.wav`: the master audio, 48 kHz mono. Where the two channels of a stereo recording cancel each other out (one
-  is upside down), only the louder one is used, with a warning.
+  is upside down), only the louder one is used, with a warning. A damaged packet can decode to a bang many times louder
+  than a recording can be (over 4 times full scale): it is silenced, with a warning that says where.
 - Helper files `work/cam_audio.wav` or `work/main_audio.wav` (8 kHz copies used for sync) when extra files exist.
 
 A confidence below 1.5 prints a "weak peak" warning in the log. Check such an offset by ear before trusting it.

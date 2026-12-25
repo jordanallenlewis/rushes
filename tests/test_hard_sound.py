@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -190,3 +191,56 @@ def test_the_waveform_shows_a_voice_whose_channels_cancel(tmp_path):
     ctx = _take(tmp_path, v, -v)
     peaks = _base_peaks(ctx.take / "main.mp4", "main.mp4", {}, 0)["peaks"]
     assert max(b for _a, b in peaks) > 0.1
+
+
+def _with_a_burst(folder: Path, name: str, codec: str, loudest: float) -> Path:
+    """Four seconds of a quiet tone with 20 ms of noise at ``loudest`` times full scale from 2 s on."""
+    x = 0.2 * np.sin(2 * np.pi * 300 * np.arange(4 * 48000) / 48000)
+    x[96000:96960] = loudest * np.sign(np.sin(2 * np.pi * 900 * np.arange(960) / 48000))
+    sf.write(folder / "raw.wav", x.astype(np.float32), 48000, subtype="FLOAT")
+    argv = ["ffmpeg", "-v", "error", "-y", "-i", folder / "raw.wav", "-c:a", codec, "-b:a", "256k", folder / name]
+    subprocess.run(argv, check=True)
+    return folder / name
+
+
+def _voice_of(tmp_path, src: Path) -> tuple[np.ndarray, list[str]]:
+    from rushes.media import audio_streams, probe
+    from rushes.stages.ingest import _voice_track
+
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    info: dict = {"warnings": []}
+    _voice_track(ctx, info, src, audio_streams(probe(src)))
+    return sf.read(ctx.w("voice.wav"), dtype="float32")[0], info["warnings"]
+
+
+def test_a_burst_that_no_recording_can_hold_is_silenced(tmp_path):
+    """Damaged sound can decode to a bang 20 times louder than a recording can be."""
+    voice, warnings = _voice_of(tmp_path, _with_a_burst(tmp_path, "card.mp3", "libmp3lame", 20.0))
+    assert np.abs(voice).max() < 1.0
+    assert any("card.mp3" in w and "damaged at 2.0 s" in w for w in warnings)
+    assert np.abs(voice[: int(1.9 * 48000)]).max() > 0.15 and np.abs(voice[int(2.1 * 48000) :]).max() > 0.15
+
+
+@pytest.mark.parametrize(("name", "codec", "loudest"), [("loud.mp3", "libmp3lame", 1.0), ("field.wav", "pcm_f32le", 20.0)])
+def test_a_loud_sound_that_a_recording_can_hold_stays(tmp_path, name, codec, loudest):
+    voice, warnings = _voice_of(tmp_path, _with_a_burst(tmp_path, name, codec, loudest))
+    assert np.abs(voice).max() > 0.8 * loudest and warnings == []
+
+
+@settings(max_examples=40, deadline=None)
+@given(at=st.lists(st.integers(0, 95_999), max_size=6), size=st.sampled_from([4.5, 300.0, float("nan"), float("inf")]))
+def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at, size):
+    from rushes.stages.ingest import BURST_PAD_S, silence_bursts
+
+    wav = tmp_path_factory.mktemp("burst") / "v.wav"
+    x = np.full(96_000, 0.5, np.float32)
+    x[at] = size
+    sf.write(wav, x, 48000, subtype="FLOAT")
+    spans = silence_bursts(wav)
+    y = sf.read(wav, dtype="float32")[0]
+    assert len(y) == len(x) and bool(spans) == bool(at)
+    assert np.isfinite(y).all() and (not at or not y[at].any())
+    far = np.ones(len(x), bool)
+    for k in at:
+        far[max(0, k - round(BURST_PAD_S * 48000)) : k + round(BURST_PAD_S * 48000) + 1] = False
+    assert (y[far] == 0.5).all()
