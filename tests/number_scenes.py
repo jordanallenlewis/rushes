@@ -58,7 +58,7 @@ CASES = {
         "from its middle. Then it turned left, towards the coast, and the whole city behind it went dark.",
         "data": {
             "kind": "globe", "file": "hurricane.csv", "title": "Sandy nears the coast", "reach": "reach (km)", "stay": 0.25, "to": "2012-10-29 18:00",
-            "note": "Circle: how far Hurricane Sandy’s gale-force winds reached at most", "source": "NOAA National Hurricane Center", "trail": True,
+            "note": "Circle: the furthest Hurricane Sandy’s gale-force winds reached at that moment", "source": "NOAA National Hurricane Center", "trail": True,
             "marks": [{"x": "2012-10-29 18:00", "label": "off New Jersey", "word": "coast"}],
         },
     },

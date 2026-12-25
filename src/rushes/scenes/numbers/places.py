@@ -12,7 +12,7 @@ import numpy as np
 from .. import shapes as S
 from ..build import disc
 from ..play import EARTH_KM
-from .base import AXIS, LEAST_S, NAME, SETTLE_S, VALUE, Box, Page, paced
+from .base import AXIS, LEAST_S, NAME, SETTLE_S, SOURCE, VALUE, Box, Page, paced
 from .series import beside
 
 GROW_S = 0.45
@@ -21,6 +21,7 @@ LARGEST = 34.0  # and the one of the largest value
 SMALL = 0.42  # what is left of a dot in a trail
 BACK = 0.7
 CLOCK = 150.0
+LIFT = 30.0  # degrees: upright, the place a globe ends on is seen above the middle of the ball
 _A = (1.340264, -0.081106, 0.000893, 0.003796)
 
 
@@ -335,18 +336,40 @@ def closer(
     sight. Its middle and radius then; None when they lie too far apart for that. ``k``: the place it ends on."""
     from ..play import seen_from  # noqa: PLC0415
 
-    at = seen_from(lon, lat, float(lon[k]), float(lat[k]))
+    lift = LIFT if p.tall else 0.0
+    at = seen_from(lon, lat, float(lon[k]), float(lat[k]) - lift)
     if (at[:, 2] < 0.5).any():
         return None
-    low = p.foot if p.tall else p.area[3]
-    top = words[3] + 50 if p.tall else 0.0
-    y = top + (0.38 if p.tall else 0.46) * (low - top)
-    for big in np.linspace(3.2 if p.tall else 2.0, 1.15, 32) * r:
-        x = p.w / 2 if p.tall else max(box[0] + big, (box[0] + p.w) / 2)  # its left edge stays beside the words
+    if p.tall:  # its upper edge under the words; it runs down behind the captions, and what is told about stays above them
+        top = words[3] + 50
+        for big in np.linspace(0.71 * p.w, 1.1 * r, 24):
+            spots = at[:, :2] * big + (p.w / 2, top + big)
+            if (
+                (np.abs(spots[:, 0] - p.w / 2) < 0.45 * p.w).all()
+                and spots[k, 1] < p.area[3] - 110
+                and spots[:, 1].max() < 0.8 * p.h
+            ):
+                return p.w / 2, top + float(big), float(big)
+        return None
+    low = p.area[3]
+    y = 0.46 * low
+    for big in np.linspace(2.0, 1.15, 32) * r:
+        x = max(box[0] + big, (box[0] + p.w) / 2)  # its left edge stays beside the words
         spots = at[:, :2] * big + (x, y)
-        if x <= 0.81 * p.w and (spots > (box[0] + 40, top + 40)).all() and (spots < (p.w - 60, low - 24)).all():
+        if x <= 0.81 * p.w and (spots > (box[0] + 40, 40)).all() and (spots < (p.w - 60, low - 24)).all():
             return x, y, float(big)
     return None
+
+
+def _source_up(p: Page, words: Box) -> Box:
+    """Upright, the source stands under the title when a large ball fills the rest; the room for the words then."""
+    node = next(n for n in p.nodes if n["id"] == p.source)
+    size, old = node["s"][0][1], node["y"][0][1]
+    k = next(i for i, t in enumerate(p.texts) if abs(t[3] - (old + 0.24 * size)) < 0.5)
+    y = words[1] + 0.9 * size
+    node["y"][0][1] = round(y, 2)
+    p.texts[k] = (p.texts[k][0], y - 0.8 * size, p.texts[k][2], y + 0.24 * size)
+    return words[0], words[1] + 1.5 * size, words[2], words[3] + 1.5 * size
 
 
 def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: float, size: float) -> list[dict]:
@@ -380,20 +403,25 @@ def globe(p: Page) -> None:
     reach = [s.table.number(row, p.doc["reach"]) or 0.0 for row in s.rows] if "reach" in p.doc else [0.0] * len(s.rows)
     size = [0.8 * v for v in sizes(p)]
     come, gone = timeline(p)
+    lower = (*words[:3], words[3] + 1.5 * SOURCE) if p.tall else words
+    near = closer(p, lower, box, r, lon, lat, k)
+    if near and p.tall:
+        words = _source_up(p, words)
     date, _ = clock(p, words, come, 62.0 if p.tall else CLOCK)
     told_ = {m["k"] for m in s.marks}
     (lon0, lat0), (lon1, lat1) = turning(lon, lat, (float(lon[k]), float(lat[k])))
-    if near := closer(p, words, box, r, lon, lat, k):
-        lon0, lat0, lon1, lat1 = float(lon[0]), float(lat[0]), float(lon[k]), float(lat[k])
+    if near:
+        lift = LIFT if p.tall else 0.0
+        lon0, lat0, lon1, lat1 = float(lon[0]), float(lat[0]) - lift, float(lon[k]), float(lat[k]) - lift
     order = sorted(range(len(s.rows)), key=lambda n: n in told_)  # what is pointed out lies on top
     lon, lat, reach, size, come, gone = ([v[n] for n in order] for v in (lon.tolist(), lat.tolist(), reach, size, come, gone))
     f0, f1 = p.spans[0]
     u, frames = paced(24, 0.0, 1.0), np.linspace(f0, f1, 24).round(1)
     if f0 > p.when.fr(0.5):  # it turns a little already while the numbers wait for their word
         u, frames = np.concatenate([[0.0], 0.12 + 0.88 * u]), np.concatenate([[0.0], frames])
-    if near and p.tall:  # upright it fills its window from the start, and comes nearer
-        y = near[1]
-        r = min(near[2], math.hypot(p.w / 2 + 20, p.foot - y))
+    if near and p.tall:  # the whole ball at first
+        r = min(near[2], 0.41 * p.w)
+        x, y = near[0], near[1] - near[2] + r
     way = [(x, y, r) if near is None else tuple(a + (b - a) * float(v) for a, b in zip((x, y, r), near)) for v in u]
     x, y, r = near or (x, y, r)
     p.shapes["place"] = [["paper", [[1.25 * v for v in disc(28)]]], ["mark", [disc(28)]]]
@@ -413,8 +441,6 @@ def globe(p: Page) -> None:
             "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": (1 if s.y else SMALL) if p.doc.get("trail") else 0,
         },
     })  # fmt: skip
-    if near and p.tall:  # it begins under the words and runs down behind the captions
-        node["clip"] = [[[0, v, "lin"]] for v in (-50.0, words[3] + 50, p.w + 50, p.h + 50)]
     p.nodes.insert(0, p.nodes.pop())  # everything that is written lies on it
     for n, row in enumerate(order):
         p.stands_for(node, "ball", row, s.lat, copy=n)
