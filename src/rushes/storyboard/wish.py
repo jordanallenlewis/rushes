@@ -983,6 +983,11 @@ class Carrier:
         fast |= {k for k in self.kept if sheet.speech and not sheet.text(k)}  # a loud moment nobody talks over
         order = {k: n for n, k in enumerate(weak)}
         gone: list[str] = []
+        if self.again:  # first what was out on the version before: the person knows the video without it
+            for k in weak:
+                if k in self.kept and len(self.kept) > 1 and k not in self.held and not _decisions(sheet, k, asked=True):
+                    gone.append(k)
+                    self._set({"entry": f"beats/{k}/keep", "to": {"keep": False}})
         while (total := self.seconds()) > want + near:
             best = None
             for k in self.kept:
@@ -1264,7 +1269,7 @@ def _wishes(f: Finder, text: str) -> list[dict] | None:
                 w = {**w, "why": "say whether these are minutes or seconds"}
             elif about == "out":
                 w = {**w, "why": "say “leave out …” or “bring back …”, so that I know which of the two you mean"}
-        w = _this_part(f, _pointed(w, before))
+        w = _this_part(f, _pointed(w, before), before)
         before = w
         if "each" in w and not _one_name(f, w):
             verb = {"leave_out": "leave out", "bring_back": "bring back", "keep": "keep"}[w["do"]]
@@ -1298,9 +1303,28 @@ def _pointed(w: dict, before: dict | None) -> dict:
     return w
 
 
-def _this_part(f: Finder, w: dict) -> dict:
+def _this_part(f: Finder, w: dict, before: dict | None = None) -> dict:
     """ "Make this a bit shorter" with a part selected: the part or the video? A length no part could have is the video's."""
     row = next((r for r in f.t.rows if r["id"] == f.selected), None)
+    if (
+        w["do"] == "length"
+        and before is not None
+        and before["do"] is None
+        and w.get("seconds", 0.0) <= max(r["s"] for r in f.t.rows)
+        and re.search(r"\b(?:it|this|that)\b", w["text"], re.I)
+    ):
+        # "part 5 is too long. Make it 10 seconds": what was not read just before may name what "it" is
+        said = re.sub(r"^(?:please|shorten|trim|cut|i think|i find)\s+", "", before["text"], flags=re.I)
+        if wish_words.NAMES_PART.search(said) or re.match(
+            r"(?:the|my|our|his|her|this|that)\s+(?!(?:whole |entire )?(?:video|film|length|story|storyboard|cut)\b)\w",
+            said,
+            re.I,
+        ):
+            return {
+                "text": w["text"],
+                "do": None,
+                "why": "I do not know whether you mean the part you just named or the whole video. I can only set the length of the whole video",
+            }
     if (
         row is None
         or w["do"] != "length"
@@ -1673,6 +1697,10 @@ def follow(boards: Any, take: Path, run: Path, prof: str, row: dict) -> list[dic
     brought_spans = f.spans(brought)
     # what somebody took out or put back after a length was asked for: how long it is now is what they wanted
     changed = [n for e, r in sheet.last.items() if e.startswith("beats/") and (n := at[r["op"]]) >= 0 and not _switches(r)]
+    away = f.spans([k for k in f.own() if not next(r for r in t.rows if r["id"] == k)["keep"]])
+    for w, _ in wishes:
+        if w["do"] == "length":
+            w["weak"] = away  # when parts have to go, first those the person knows the video without
     for w, n in wishes:
         if (
             w["do"] == "length"

@@ -208,7 +208,7 @@ _WHERE = re.compile(r"\b(?:before|after|between|until|till|since|following|prece
 _CLAUSE = re.compile(r"\b(?:where|who|whom|which|what|when|about|how)\b|(?<=\w )that\b", re.I)
 # little words that say more than which topic it is: "right to the city", "the city too much", "this without the city"
 _MORE_SAID = re.compile(
-    r"\b(?:to|from|up|down|around|too|much|so|yet|just|even|almost|nearly|right|straight|now|still|also|than|as|onwards?|again|rather|well|everything|all of|sorry|wait|actually|mean|if|because|please|definitely|always|keep|leave|bring|remove|cut|skip|delete|touch|stay|stays|whatever|whenever|however)\b|"
+    r"\b(?:to|from|up|down|around|too|much|so|yet|just|even|almost|nearly|right|straight|now|still|also|than|as|onwards?|again|rather|well|everything|all of|sorry|wait|actually|mean|if|because|please|definitely|always|keep|leave|bring|remove|cut|skip|delete|touch|stay|stays|goes|go|whatever|whenever|however)\b|"
     r"\b(?:in|on|off|over|at|for|with|of|there|here|later|sooner)$",
     re.I,
 )
@@ -224,7 +224,7 @@ _OTHER = re.compile(
     r"cards?|logo|colou?rs?|voice|zooms?|transitions?|effects?|video|film|storyboard|rest|others?|changes?|problems?|going|quiet|calm|short|simple)$|"
     # what somebody thinks of a part is not said in it
     r"^(?:the |my |all |any |some )*(?:(?:boring|dull|bad|worst|good|best|great|long|longest|short|slow|weak|weakest|strong|strongest|whole|entire|middle|main|important|unimportant|"
-    r"unnecessary|nice|funny|sad|same|wrong|right|less|more|few|old|new) )*(?:parts?|bits?|sections?|scenes?|story|stories|things?|stuff)$",
+    r"unnecessary|first|last|next|previous|final|nice|funny|sad|same|wrong|right|less|more|few|old|new) )*(?:parts?|bits?|sections?|scenes?|story|stories|things?|stuff)$",
     re.I,
 )
 _ACTS = (
@@ -232,7 +232,7 @@ _ACTS = (
     "highlight stress focus shift combine merge split repeat reverse mute smooth tighten fill render export publish rewrite improve "
     "polish clean say show write play turn leave tell"
 ).replace(" ", "|")
-_PART = re.compile(rf"\bparts?\s+(?:numbers?\s+)?#?-?(?:\d|(?:{_WORD})\b)", re.I)
+NAMES_PART = _PART = re.compile(rf"\bparts?\s+(?:numbers?\s+)?#?-?(?:\d|(?:{_WORD})\b)", re.I)
 _MASK = re.compile(r"\ue000(\d+)\ue001")
 
 
@@ -414,8 +414,10 @@ _START = (
 )
 _STRESS = r"(?:please|definitely|absolutely|certainly|always|also|just|really|instead|then)"
 _JOIN = re.compile(rf"(\s*,\s*(?:(?:and|but|then|also|plus|just|so|{_STRESS})\s+)*(?={_START})|\s+(?:and then|and also|and|then|but|plus)\s+(?:{_STRESS}\s+)*(?={_START}))", re.I)  # fmt: skip
+# "leave out the boats, the old ones stay", "keep the boats and the harbour goes"
 _STAYS = re.compile(
-    r"\s*,\s*(?=(?:the|my|our|his|her|their|part)\s[^,]{1,40}\s(?:stays?|(?:should|must|can) stay)\s*(?:,|$))", re.I
+    r"\s*(?:,(?:\s*(?:and|but))?|\s(?:and|but))\s+(?=(?:the|my|our|his|her|their|part)\s(?:(?!,|\band\b)[^,])+\s(?:stays?|goes|(?:should|must|can) (?:stay|go))\s*(?:,|$))",
+    re.I,
 )
 _QUOTED = re.compile(r"[“”„\"«]([^“”„\"«»]+)[“”\"»]|(?<!\w)['‘](.+?)['’](?!\w)")
 _POLITE = re.compile(
@@ -496,6 +498,7 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (rf"{_NO}\s+(?:{_GO})\s+(.+)", lambda m: _about("keep", m[1], choice=True)),
         (rf"(?:i\s+|we\s+)?{_NO}\s+(?:want|need|include|show|mention|talk about|use|keep)\s+(.+)", lambda m: _about("leave_out", m[1], choice=True)),
         (rf"(.+?)\s+{_NO}\s+(?:go|(?:be )?(?:cut|removed|dropped|left out|taken out))|(.+?)\s+(?:{_MODAL}\s+)?(?:stays?|be kept)(?: in)?", lambda m: _about("keep", m[1] or m[2])),
+        (r"(.+?)\s+goes(?:\s+(?:out|away))?", lambda m: _about("leave_out", m[1])),
         (rf"(.+?)\s+{_MODAL}\s+(?:go|be (?:cut|removed|dropped|left out|taken out))|(?!{_PUT}|take|keep|leave)(.+?)\s+(?:gone|removed)", lambda m: _about("leave_out", m[1] or m[2])),
         (rf"(?:bring|put|add)\s+(.+?)\s+back(?:\s+in(?:to (?:it|the video))?)?|(?!{_PUT}|take|go|do)(.+?)\s+(?:{_MODAL}\s+come\s+)?back(?: in)?", lambda m: _about("bring_back", m[1] or m[2])),
         (r"(?:bring back|put back|add back|restore|include|add|put in)\s+(.+?)(?:\s+again)?", lambda m: _about("bring_back", m[1])),

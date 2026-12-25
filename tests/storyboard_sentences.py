@@ -148,6 +148,9 @@ PAIRS = [
     ("Leave out the city. Stop.", "? | ?", "Leave out the city, nope", "?"),
     ("Leave out the city. Not that one.", "? | ?", "Leave out the city. Hmm, not sure.", "? | ?"),
     ("Leave out the city. On reflection, keep it", "? | ?", "Leave out the city. No music.", "out the city | music none"),
+    ("Keep my father, the city goes", "keep my father | out the city", "Leave out my father and the city stays", "out my father | keep the city"),
+    ("Bring back the way home, the city goes", "back the way home | out the city", "The city goes", "out the city"),
+    ("Leave out the last stuff", "?", "Keep the first stuff", "?"),
     # conditions, choices, doubts
     ("Leave out part 5 if it is long", "?", "Keep part 5 unless it is long", "?"),
     ("If it is longer than 3 minutes, leave out the satellites", "?", "Unless it is short, keep the satellites", "?"),

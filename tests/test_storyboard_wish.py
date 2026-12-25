@@ -1081,3 +1081,37 @@ def test_a_part_brought_back_by_hand_outlives_a_length_where_the_cuts_moved(it):
     it.by_hand("Back", **{f"beats__{it.id('My father')}__keep": {"keep": True}})
     over(it, "a", together=2, left=(0,))
     assert "My father kept a diary" in " ".join(p["text"] for p in it.view()["parts"])
+
+
+@pytest.mark.parametrize("text", [
+    "Part 5 is too long. Make it 10 seconds.", "Shorten part 5. Make it 10 seconds.", "The city is too long. Make it 10 seconds.",
+    "Part 5 is too long, make it shorter", "The city is too long. Make it 30 seconds shorter.",
+])  # fmt: skip
+def test_it_is_the_part_that_was_just_named_also_for_a_length(it, text):
+    got = it.ask(text)
+    assert not it.ops() and "the whole video" in got["text"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "leave out the city and make it 3 minutes",
+        "The satellites are great, make it 3 minutes",
+        "That looks good. Make it 3 minutes",
+    ],
+)
+def test_a_length_after_a_wish_about_a_part_is_the_videos(it, text):
+    it.ask(text)
+    assert 165 <= it.view()["seconds"] <= 195
+
+
+@pytest.mark.parametrize("does", [lambda it: None, lambda it: it.by_hand("Gone", **{f"beats__{it.id('The institute')}__keep": {"keep": False}}),
+                                  lambda it: it.by_hand("Last", **{f"order__{it.id('The institute')}": {"rank": 5000}})])  # fmt: skip
+def test_a_shortened_video_keeps_its_parts_on_a_new_version(it, does):
+    it.ask("make it 1 minute")
+    does(it)
+    before = it.titles()
+    over(it, "a", left=(0,))
+    assert it.titles() == before
+    over(it, "b", left=())
+    assert it.titles() == before
