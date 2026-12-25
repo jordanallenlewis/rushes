@@ -29,19 +29,20 @@ from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
+from .. import decisions, overlays
 from .. import join_style as J
-from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
+from ..decision_id import decision_key
 from ..hardware import mezzanine_encoder
 from ..media import cfr_filter, count_frames, format_duration, fps_rational, output_colour, probe, video_stream
 from ..picture import transitions as T
 from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
 from ..render.camera import Seg, move_filter, sample, zoom_box
-from ..storyboard import follow, pins
+from ..storyboard import follow, made, pins
 from ..timeline import from_dicts, output_fps
 from ..util import filter_script_flag, log, put_in_place, run
 from .picture import fit_chain
@@ -108,14 +109,15 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 
 def board_files(ctx: Ctx) -> dict[str, Path | None]:
-    """The files the approved storyboard shows, from the take's own folder or the profile's shared one; None: not there."""
+    """The files the approved storyboard shows, from the take's own folder, the pictures made for it or the profile's
+    shared folder; None: not there."""
     from .ingest import library_videos  # noqa: PLC0415
 
     names = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", [])}
     if not names:
         return {}
     shared = {p.name: p for p in library_videos(ctx)}
-    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) for n in sorted(names)}
+    return {n: own if (own := ctx.take / n).is_file() else made.file_of(ctx.take, n) or shared.get(n) for n in sorted(names)}
 
 
 def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
@@ -140,6 +142,8 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         if video_stream(pr) is None:
             continue
         out[name] = {"file": str(path), "duration": format_duration(pr, path)}
+        if (record := made.record_of(ctx.take, name)) and not (ctx.take / name).is_file():
+            out[name]["generated"] = made.provenance(record)
     return out
 
 
@@ -555,7 +559,22 @@ def broll(ctx: Ctx) -> None:
     asked = pins.asks(ctx, "broll")
     wanted = [a for a in asked if a["key"] != "only"]
     odd = _broll(ctx, wanted, bool(asked))
+    _say_generated(ctx)
     pins.record(ctx, "broll", follow.answers(asked, odd, pins.row))
+
+
+def _say_generated(ctx: Ctx) -> None:
+    """``work/decisions.json`` names every picture made for the storyboard that shows now, and none that went."""
+    rows = {}
+    for sp in load_spans(ctx):
+        g = sp.get("generated") or {}
+        if g.get("file"):
+            key = decision_key("generated", [g["provider"], g["file"]])
+            rows[key] = {
+                "id": key, "generated": True, "of": "storyboard", "capability": g["capability"], "provider": g["provider"],
+                "model": g["model"], "prompt": g["prompt"], "request": g["request"], "seed": g["seed"], "asset": g["file"],
+            }  # fmt: skip
+    decisions.replace(ctx.work, lambda d: d.get("generated") is True and d.get("of") == "storyboard", list(rows.values()))
 
 
 def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, str]]:

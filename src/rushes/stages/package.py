@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
@@ -95,6 +97,11 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     return {**values, "llm.local_endpoint": local_endpoint(ctx.profile.section("llm"))}
 
 
+def _set_by_hand(prof: Any, key: str) -> bool:
+    """Whether a profile, a file of the take or the command line says it, and not only the defaults."""
+    return Path(str(prof.source.get(key, "base"))).stem not in ("base", "?")
+
+
 def describe(template: str, lead: str, chapters: list[dict], links: dict, credits: str, hashtags: list[str]) -> str:
     ch = ("Chapters\n" + "\n".join(f"{mmss(c['t'])} {c['title']}" for c in chapters)) if chapters else ""
     ln = ("Links\n" + "\n".join(f"{k}: {v}" for k, v in links.items())) if links else ""
@@ -153,10 +160,46 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
     return out
 
 
+OWN_INPUTS = ["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"]
+
+
+def _inputs(ctx: Ctx) -> list[Path]:
+    """The pictures over the voice count only when one of them was generated: any other leaves the text as it is."""
+    return [ctx.outdir / p for p in OWN_INPUTS] + ([ctx.w("broll.json")] if shown_generated(ctx) else [])
+
+
+def shown_generated(ctx: Ctx) -> list[dict]:
+    """The generated pictures the video shows over the voice, each once, with what made it."""
+    from .broll import load_spans  # noqa: PLC0415
+
+    try:
+        spans = load_spans(ctx)
+    except Exception:  # noqa: BLE001 - a broken artifact is reported by the stage that reads it
+        return []
+    rows: dict[str, dict] = {}
+    for sp in spans:
+        if g := sp.get("generated"):
+            name = str(g.get("file") or sp["insert"])
+            kind = g.get("kind") or ("still" if g.get("capability") == "image" else "clip")
+            rows.setdefault(name, {
+                "file": name, "kind": kind, "name": g.get("name"), "service": g["provider"], "model": g.get("model"), "request": g.get("request") or g["prompt"],
+                "seed": g.get("seed"), "at": [],
+            })["at"].append(round(float(sp["out0"]), 2))  # fmt: skip
+    return list(rows.values())
+
+
+def generated_note(rows: list[dict]) -> str:
+    """One plain sentence about them for the package page."""
+    clips, stills = (sum((r["kind"] == "clip") is c for r in rows) for c in (True, False))
+    parts = [f"{n} generated {what}{'s' if n > 1 else ''}" for n, what in ((clips, "clip"), (stills, "picture")) if n]
+    return f"This video shows {' and '.join(parts)}." if parts else ""
+
+
 @stage(
     "package",
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
-    inputs=["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"],
+    inputs=_inputs,
+    needs=[*OWN_INPUTS, "work/broll.json"],
     outputs=["out/meta.json"],
     writes=["work/followed/package.json", "work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
@@ -316,10 +359,13 @@ def package(ctx: Ctx) -> None:
         rejected=[a for a in tier["attempts"] if not a.get("ok")] + [{"title": t} for t in copy.get("dropped_titles", [])],
     )
     privacy = ctx.p("publish.privacy", "private")
+    generated = shown_generated(ctx)
+    by_hand = _set_by_hand(ctx.profile, "publish.synthetic_media")
     status = {
         "privacyStatus": privacy,
         "selfDeclaredMadeForKids": bool(ctx.p("publish.made_for_kids")),
-        "containsSyntheticMedia": bool(ctx.p("publish.synthetic_media")),
+        # set by hand it stays as it is; else it follows what the video shows
+        "containsSyntheticMedia": bool(ctx.p("publish.synthetic_media")) or (bool(generated) and not by_hand),
         "embeddable": True,
         "license": "youtube",
     }
@@ -343,6 +389,8 @@ def package(ctx: Ctx) -> None:
         "chapters": chapters,
         "runtime": master_runtime(edl),
     }
+    if generated:
+        meta["generated"], meta["generated_note"] = generated, generated_note(generated)
     if (screen := end_screen_meta(ctx, edl)) is not None:
         meta["end_screen"] = screen
     write_artifact(ctx.o("meta.json"), "meta", meta)

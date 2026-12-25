@@ -77,7 +77,7 @@ If Rushes saved you an edit, a star helps others find it.
 
 | Part | What Rushes does |
 |---|---|
-| **Storyboard** | See the video as a sketch and change it before anything is rendered |
+| **Storyboard** | See the video as a sketch, change it, and make a missing clip or picture before anything is rendered |
 | **Cut** | Silences, retakes, false starts and filler words go; you can keep or cut any sentence |
 | **Sound** | A cleaner voice, even loudness, music and effects |
 | **Captions** | One clean line with the spoken word highlighted, plus caption files |

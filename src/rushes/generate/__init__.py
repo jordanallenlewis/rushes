@@ -14,7 +14,7 @@ import tempfile
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 import soundfile as sf
@@ -466,6 +466,7 @@ def image(
     known_names: Iterable[str] = (),
     local_only: bool = False,
     prompted: bool = False,
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> GenResult:
     """Generate an image, trying configured providers in order and always ending at the deterministic plate.
 
@@ -528,8 +529,9 @@ def image(
         if hit := _cached(output, safe_prompt, seed, notices, ctx):
             return hit
         request = Request(
-            Capability.IMAGE, safe_prompt, (width, height), output, negative, seed, refs_for_provider, attempt_settings
-        )
+            Capability.IMAGE, safe_prompt, (width, height), output, negative, seed, refs_for_provider, attempt_settings,
+            progress=progress,
+        )  # fmt: skip
         try:
             generated: Generated = provider.generate(request)
             if not generated.path.is_file():
@@ -641,6 +643,8 @@ def _generate_media(
     seed: int | None,
     cache_dir: Path | str | None,
     blocked_notice: str | None = None,
+    refs: tuple[Path, ...] = (),
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> GenResult:
     """One video-clip, music or voice asset from the first provider that has the capability, else no asset.
 
@@ -667,6 +671,9 @@ def _generate_media(
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
             continue
+        own_refs = refs[: provider.limits.max_refs]
+        if refs and not own_refs:
+            notices.append(f"{provider.id} does not support image references; references were omitted")
         blob = {
             "capability": capability.value,
             "provider": provider.id,
@@ -677,6 +684,7 @@ def _generate_media(
             "options": options,
             "seed": seed,
             "settings": _public_settings(attempt_settings),
+            **({"refs": [_hash_file(path) for path in own_refs]} if own_refs else {}),
         }
         digest = hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
         output = root / provider.id.replace(":", "-") / f"{digest}{suffix}"
@@ -691,9 +699,11 @@ def _generate_media(
                     size,
                     Path(temp_dir) / f"generated{suffix}",
                     seed=seed,
+                    refs=own_refs,
                     settings=attempt_settings,
                     duration_s=float(duration_s),
                     options=dict(options),
+                    progress=progress,
                 )
                 generated: Generated = provider.generate(request)
                 if not generated.path.is_file():
@@ -753,8 +763,12 @@ def video_clip(
     seed: int | None = None,
     cache_dir: Path | str | None = None,
     known_names: Iterable[str] = (),
+    refs: Iterable[Path | str] = (),
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> GenResult:
-    """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could."""
+    """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could.
+
+    ``refs``: pictures Rushes made itself (``was_made``) whose style the clip takes over; any other file is not sent."""
     try:
         width, height = int(size[0]), int(size[1])
     except (TypeError, ValueError, IndexError) as e:
@@ -776,6 +790,8 @@ def video_clip(
         seed=seed,
         cache_dir=cache_dir,
         blocked_notice=blocked,
+        refs=tuple(p for p in map(Path, refs) if was_made(p)),
+        progress=progress,
     )
 
 
@@ -1000,6 +1016,17 @@ def sound(
     return SoundResult(None, "none", None, False, notices, prompt, seed, n / sr)
 
 
+def used_by(settings: dict[str, Any], capability: Capability) -> list[tuple[Provider, dict[str, Any]]]:
+    """Every provider that may draw what a request describes, with its own settings. With ``generate.enabled`` off only
+    local ones: a person who asks for a picture has not allowed a paid service by that."""
+    if settings.get("provider") == "none":
+        return []
+    if not settings.get("enabled", False):
+        settings = {**settings, "enabled": True, "provider": "auto", "preference": []}
+    rows = [p for p in _provider_order(settings) if p.supports(capability) and p.follows_prompt and p.kind != ProviderKind.NONE]
+    return [(p, _provider_settings(settings, p)) for p in rows]
+
+
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
     settings = _nested_provider_settings(settings or {})  # also registers the providers the profile itself defines
@@ -1044,6 +1071,8 @@ __all__ = [
     "sound",
     "sound_providers",
     "unregister",
+    "used_by",
     "video_clip",
+    "was_made",
     "voice",
 ]

@@ -132,6 +132,7 @@ The envelope itself is unchanged.
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
 | `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, title and music. Answer its questions. |
+| `rushes_storyboard_picture` | Make a clip, a photo or a drawing for a part, a few versions to choose from. It says the time and cost first. |
 | `rushes_storyboard_approve` | Approve the version you read, or take that back. |
 | **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |

@@ -3,7 +3,9 @@
   // Rushes offers, from the style or new in the footage folder. Nothing changes until one is taken.
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { addPicture, fileName, holdPicture, laidOver, lay, nameOf, seconds, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
+  import { app } from '../lib/app.svelte';
   import Icon from './Icon.svelte';
+  import MakePicture from './MakePicture.svelte';
 
   let { b, id }: { b: BoardSession; id: string } = $props();
   const beat = $derived(b.beats.get(id)!);
@@ -17,6 +19,8 @@
   let open = $state<number | null>(null);
   /** Which picture is being chosen: the number of one that is replaced, or a new one. */
   let choosing = $state<number | 'new' | null>(null);
+  const makes = $derived(app.caps.storyboard_pictures === true);
+  let making = $state(false);
   const shown = $derived(id); // the same part after a change is no other part: what is open stays open
   $effect(() => { void shown; open = choosing = null; });
 
@@ -55,7 +59,7 @@
 {#snippet chooser()}
   <ul class="choose" aria-label="Your pictures">
     {#each files.filter((f) => typeof choosing !== 'number' || f.file !== rows[choosing]?.seen.file) as f (f.file)}
-      <li><button onclick={() => choose(f)}>{@render thumb(f.file, f.kind)}<span class="text"><b>{fileName(f.file)}</b><small>{f.kind === 'still' ? 'Photo' : seconds(f.seconds)}{f.of === 'the style' ? ', from your style' : ''}</small></span></button></li>
+      <li><button onclick={() => choose(f)}>{@render thumb(f.file, f.kind)}<span class="text"><b>{fileName(f.file)}</b><small>{f.kind === 'still' ? 'Photo' : seconds(f.seconds)}{f.of === 'the style' ? ', from your style' : f.of === 'made here' ? ', made here' : ''}</small></span></button></li>
     {/each}
   </ul>
 {/snippet}
@@ -109,13 +113,15 @@
   {/each}
   {@render offers('From your style', mine.filter((o) => o.of === 'style'))}
   {@render offers('New in your footage', [...mine.filter((o) => o.of === 'folder'), ...loose])}
-  {#if spare || own}
+  {#if spare || own || makes}
     <div class="end">
       {#if spare}<button class="btn sm ghost" aria-expanded={choosing === 'new'} onclick={() => { choosing = choosing === 'new' ? null : 'new'; open = null; }}><Icon name="plus" size={14} />Add a picture</button>{/if}
+      {#if makes}<button class="btn sm ghost" aria-expanded={making} onclick={() => { making = !making; choosing = open = null; }}><Icon name="spark" size={14} />Make a picture</button>{/if}
       {#if own}<button class="btn sm ghost" onclick={() => b.edit(`First pictures again on “${nameOf(beat)}”`, { [`beats/${id}/seen`]: undefined })}>As first proposed</button>{/if}
     </div>
     {#if choosing === 'new'}{@render chooser()}{/if}
   {/if}
+  {#if makes}<MakePicture {b} {id} bind:open={making} />{/if}
 </div>
 
 <style>

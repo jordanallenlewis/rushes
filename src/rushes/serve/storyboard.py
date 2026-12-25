@@ -28,7 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, films, large_type, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, large_type, made, offers, read, strategy
 from ..util import jsonable, log, now
 from . import guard
 
@@ -118,7 +118,7 @@ class Boards:
     def files(self, take: Path, prof: str) -> dict[str, dict]:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
-        found = read.material(take)
+        found = [*read.material(take), *(made.folder(take) / r["file"] for r in made.records(take, deleted=True))]
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
@@ -159,11 +159,14 @@ class Boards:
 
     @staticmethod
     def _there(take: Path, run: Path, prof: Any) -> dict[str, tuple[Path, str]]:
-        """Name -> (path, whose) of every file that can be laid over a part: the take's own and the style's folder."""
+        """Name -> (path, whose) of every file that can be laid over a part: the take's own, those Rushes made for it, and
+        the style's folder."""
         from ..pipeline import Ctx  # noqa: PLC0415
         from ..stages.ingest import library_videos  # noqa: PLC0415
 
         out = {p.name: (p, "this take") for p in read.material(take) if p.suffix.lower() not in read.AUDIO_EXT}
+        for r in made.records(take, deleted=True):
+            out.setdefault(r["file"], (made.folder(take) / r["file"], "deleted" if r.get("deleted") else "made here"))
         if prof is not None:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             for p in library_videos(ctx)[:LIBRARY_MOST]:
@@ -180,7 +183,7 @@ class Boards:
         ]
         known = {r["file"] for r in out}
         for name, (path, whose) in there.items():
-            if name in known:
+            if name in known or whose == "deleted":  # it is only there for an undo
                 continue
             still = path.suffix.lower() in read.STILL_EXT
             seconds = 0.0 if still else self._seconds(path)
@@ -411,7 +414,7 @@ def still(take: Path, key: str, at: float) -> bytes:
         row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
     if row["kind"] == "still":
-        src = next((p for p in read.material(take) if p.name == row["name"]), None)
+        src = next((p for p in read.material(take) if p.name == row["name"]), None) or made.file_of(take, str(row["name"]))
         if src is None or src.is_symlink():
             raise guard.Refused(key)
         cmd = ["-i", str(src)]

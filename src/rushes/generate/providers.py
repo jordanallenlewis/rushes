@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -58,6 +59,9 @@ class Request:
     # video-clip, music and voice: per-capability options such as a voice description ("voice") or a music style
     # caption ("style").
     options: dict[str, Any] = field(default_factory=dict)
+    # Told how far the work is, ``{"share": 0..1 or None}``, by a provider that knows. It raises KeyboardInterrupt when
+    # somebody stopped the work: a provider that works elsewhere then ends the work there too.
+    progress: Callable[[dict[str, Any]], None] | None = None
 
 
 @dataclass
@@ -99,6 +103,16 @@ class Provider(ABC):
     def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
         """Why the provider cannot run here and how to fix it, for a provider that can say (None: unknown or fine)."""
         return None
+
+    def model(self, settings: dict[str, Any], capability: Capability) -> str:
+        """The model that will answer, as far as the settings say."""
+        return str(settings.get("model") or "")
+
+    def look(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """What a person is told before they ask for something: ``ready``, ``why`` not in plain words, and where they are
+        known the ``name`` of the service and the ``capabilities`` it has right now. May ask the service, for seconds."""
+        ready = self.available(settings)
+        return {"ready": ready, "why": "" if ready else self.unavailable_reason(settings) or "It is not set up."}
 
     @abstractmethod
     def generate(self, request: Request) -> Generated:

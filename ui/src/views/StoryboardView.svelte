@@ -13,6 +13,7 @@
   import { BoardSession } from '../lib/boardSession.svelte';
   import { commands } from '../lib/commands.svelte';
   import { undoes } from '../lib/editLog';
+  import { jobText } from '../lib/madePictures';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
   import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
@@ -46,7 +47,9 @@
   function toOffer(rows: Offer[]) {
     const ids = kept.filter((p) => rows.some((o) => o.part === p.id)).map((p) => p.id);
     const id = ids[(ids.indexOf(selected ?? '') + 1) % ids.length] ?? part?.id;
-    if (!id) return;
+    if (id) toPart(id);
+  }
+  function toPart(id: string) {
     if (shell.phone) unfolded = id;
     select(id);
   }
@@ -223,6 +226,7 @@
 
   onMount(() => {
     b.open();
+    if (app.caps.storyboard_pictures) b.made.open();
     const settle = () => b.settle();
     window.addEventListener('pagehide', settle);
     const ready = () => !!b.now;
@@ -318,6 +322,8 @@
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
           {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
+          {#each b.made.active as j (j.id)}<button class="btn sm ghost offered" onclick={() => toPart(j.part)}><span class="spin small" aria-hidden="true"></span>{jobText(j)}{j.part !== part?.id && b.names[j.part] ? ` for “${b.names[j.part]}”` : ''}</button>{/each}
+          {#each b.made.fresh.filter((id) => id !== part?.id && b.beats.has(id)) as id (id)}<button class="btn sm ghost offered" onclick={() => toPart(id)}><Icon name="spark" size={14} />New pictures for “{b.names[id]}”</button>{/each}
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
@@ -421,6 +427,8 @@
   .approved > :global(svg) { color: var(--c-success); }
   .doing { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); color: var(--c-muted); }
   .spin { width: 14px; height: 14px; border: 2px solid var(--c-line-strong); border-top-color: var(--c-text); border-radius: 50%; animation: spin 0.9s linear infinite; }
+
+  .spin.small { width: 12px; height: 12px; }
 
   .middle { flex: 1; min-height: 0; container-type: size; }
   /* the picture as large as it fits, the words right beside it */

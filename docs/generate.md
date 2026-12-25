@@ -8,6 +8,9 @@ answer. Implemented: `image` (every provider, with a deterministic fallback) and
 the caller leaves it out and the run goes on unchanged. `image-edit` and `image-transparent` are declared but not
 implemented yet.
 
+In the studio, a part of the storyboard gets clips and pictures from the same providers without touching a profile file:
+[how-to/make-pictures.md](how-to/make-pictures.md).
+
 ## Generate an image plate
 
 Generation is opt-in. Add a provider to a profile, keeping credentials and service addresses in environment variables:

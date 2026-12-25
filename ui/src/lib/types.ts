@@ -77,6 +77,8 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** Make a clip or a picture for a part of the storyboard (#1099). */
+  storyboard_pictures?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */

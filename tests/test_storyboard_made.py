@@ -1,0 +1,127 @@
+"""The files of the made pictures, and the work under way (#1099)."""
+
+import json
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("starlette")
+
+from rushes import decisions, edit_log, origin
+from rushes.contract import RushesError
+from rushes.profiles import load
+from rushes.serve.storyboard import Boards, edit
+from rushes.stages import broll, package
+from rushes.storyboard import made
+
+from .test_serve_storyboard import A, take  # noqa: F401 - the fixture
+
+GIVEN = {
+    "file": "", "kind": "clip", "part": A, "request": "A pine forest", "look": "Calm.", "prompt": "A pine forest. Calm.", "seed": 7,
+    "service": "local:pictures", "model": "small", "version": "1", "doubts": [], "key": "0" * 20 + "-r1",
+}  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def person():
+    with origin.acting(origin.PERSON):
+        yield
+
+
+def one(take, words="Pine forest", suffix=".mp4", **more):  # noqa: F811
+    n, path = made.new_place(take, words, suffix)
+    path.write_bytes(b"a picture " + str(n).encode())
+    return made.keep(take, n, {**GIVEN, "file": path.name, **more})["file"]
+
+
+def show(take, name):  # noqa: F811
+    seen = {"kind": "clip", "file": name, "from": 0.0, "hold": 2.0, "start": {"word": "The", "t": 2.0}, "shows": "Pines"}
+    body = {"operations": [{"op": f"show-{name[5:8]}", "say": "x", "set": [{"entry": f"beats/{A}/seen", "to": {"seen": seen}}]}]}
+    edit(Boards(), take, take / "_rushes/talking-head", "talking-head", body)
+
+
+def test_every_version_gets_a_number_of_its_own(take):  # noqa: F811
+    a, b = one(take), one(take, "Ünïcode only: ✨")
+    assert a == "made-001-pine-forest.mp4" and b.startswith("made-002-") and made.NAME.fullmatch(b)
+    assert [r["file"] for r in made.records(take)] == [a, b]
+    assert made.record_of(take, "harbour.mov") == {} and made.file_of(take, "../../harbour.mov") is None
+    n, _ = made.new_place(take, "never finished", ".mp4")  # its process was killed
+    assert n == 3 and len(made.records(take)) == 2
+
+
+def test_a_picture_in_the_video_is_not_deleted(take):  # noqa: F811
+    a = one(take)
+    show(take, a)
+    with pytest.raises(RushesError, match="in the video"):
+        made.delete(take, a)
+    assert made.file_of(take, a)
+
+
+def test_a_deleted_picture_an_undo_needs_is_kept(take):  # noqa: F811
+    a, b = one(take), one(take)
+    show(take, a)
+    edit_log.write(take, [{"schema": edit_log.SCHEMA, "op": "back", "by": "person", "at": "2026-01-01T00:00:00Z", "undo": "show-001"}],
+                   lambda state, history: None)  # fmt: skip
+    assert made.delete(take, a) == {"file": a, "kept": True}
+    assert made.delete(take, b) == {"file": b, "kept": False} and made.file_of(take, b) is None
+    assert made.records(take) == [] and made.file_of(take, a) is not None
+    names = [p["file"] for p in Boards().pictures(take, take / "_rushes/talking-head", None, {})]
+    assert a not in names  # it is not offered any more, and an undo would still find it
+    assert a in Boards._there(take, take / "_rushes/talking-head", None)
+    with origin.acting(origin.AGENT):
+        c = one(take)
+        assert made.delete(take, c)["kept"]  # an agent deletes nothing for good
+
+
+def test_work_that_lost_its_process_is_over(take):  # noqa: F811
+    doc = {"id": "0123456789ab", "part": A, "state": "running", "started": 1.0, "made": []}
+    made.save_job(take, doc)
+    assert made.jobs(take)[0]["state"] == "running"
+    assert made.stop(take) == ["0123456789ab"] and made.stopped(take, "0123456789ab")
+    old = time.time() - made.LOST_S - 5
+    os.utime(made.job_path(take, doc["id"]), (old, old))
+    assert made.jobs(take)[0]["state"] == "failed" and "closed" in made.jobs(take)[0]["error"]
+    assert made.stop(take) == []
+
+
+def _video(take, *names):  # noqa: F811
+    """A run whose broll step showed these."""
+    work = take / "_rushes/talking-head/work"
+    spans = [{"insert": n, "out0": 1.5 + k, "generated": made.provenance(r)} if (r := made.record_of(take, n)) else {"insert": n, "out0": 0.0}
+             for k, n in enumerate(names)]  # fmt: skip
+    (work / "broll.json").write_text(json.dumps({"schema": "rushes.broll/1", "spans": spans}))
+    return SimpleNamespace(work=work, take=take, w=lambda n: work / n, outdir=work.parent)
+
+
+def test_the_decisions_name_what_shows_now(take, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(broll, "read_artifact", lambda p, kind: json.loads(p.read_text()))
+    a, b = one(take), one(take, suffix=".png", kind="still")
+    ctx = _video(take, a, b, "harbour.mov")
+    decisions.record(ctx.work, {"id": "generated:other", "generated": True, "capability": "music"})
+    broll._say_generated(ctx)
+    rows = json.loads((ctx.work / "decisions.json").read_text())["decisions"]
+    assert [r.get("asset") for r in rows] == [None, a, b]
+    assert (rows[1]["provider"], rows[1]["request"], rows[1]["seed"]) == ("local:pictures", "A pine forest", 7)
+    broll._say_generated(_video(take, b))  # the first was taken out: nothing says any more that it is in the video
+    rows = json.loads((ctx.work / "decisions.json").read_text())["decisions"]
+    assert [r.get("asset") for r in rows] == [None, b]
+
+
+def test_the_package_page_and_the_upload_details_name_them(take, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(broll, "read_artifact", lambda p, kind: json.loads(p.read_text()))
+    a, b = one(take), one(take, suffix=".png", kind="still")
+    ctx = _video(take, a, a, b, "harbour.mov")
+    rows = package.shown_generated(ctx)
+    assert [(r["file"], r["kind"], r["seed"], len(r["at"])) for r in rows] == [(a, "clip", 7, 2), (b, "still", 7, 1)]
+    assert package.generated_note(rows) == "This video shows 1 generated clip and 1 generated picture."
+    assert ctx.w("broll.json") in package._inputs(ctx)
+    assert ctx.w("broll.json") not in package._inputs(_video(take, "harbour.mov"))  # nothing generated: the text stays as it is
+
+
+def test_a_setting_by_hand_comes_first(tmp_path):
+    mine = tmp_path / "mine.toml"
+    mine.write_text('extends = "talking-head"\n[publish]\nsynthetic_media = false\n')
+    assert package._set_by_hand(load("mine", [str(tmp_path)]), "publish.synthetic_media")
+    assert not package._set_by_hand(load("talking-head"), "publish.synthetic_media")

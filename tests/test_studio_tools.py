@@ -24,6 +24,11 @@ CALLS = {
     "rushes_storyboard": [{}],
     "rushes_storyboard_make": [{}, {"hands_on": False, "sketch": True, "background": True}],
     "rushes_storyboard_edit": [{"changes": [{"do": "title", "text": "--force"}]}],
+    "rushes_storyboard_picture": [
+        {"action": "plan", "part": "2"}, {"action": "list"}, {"action": "stop"}, {"action": "delete", "file": "made-001-a.mp4"},
+        {"action": "make", "part": "2", "kind": "still", "request": "--a wall", "like": "made-001-a.mp4", "versions": 2,
+         "seconds": 3, "service": "local:wangp", "background": True},
+    ],
     "rushes_storyboard_approve": [{"seen": "0123abcd"}, {"action": "withdraw"}],
     "rushes_signoff": [{"action": "status"}, {"action": "cut", "note": "--no-signoff"}],
     "rushes_edits": [{"action": "list"}, {"action": "undo", "together": True}, {"action": "compare", "what": ["start", "one"]}],

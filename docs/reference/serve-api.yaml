@@ -1878,6 +1878,59 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/pictures:
+    get:
+      tags: [serve]
+      summary: "The clips and pictures made for the storyboard, and the work under way: {pictures, jobs, plan?} (capability storyboard_pictures)"
+      description: |
+        pictures: [{file, kind: clip|still|drawing, part, job, request, look, like, seed, name, model, computer, place,
+        at, by, seconds, width, height, key (its light copy under /media/{take}/@light), doubts: [{kind, say}], looked:
+        {model, letters, why}}], oldest first. jobs: [{id, part, state: waiting|running|done|failed|stopped, now,
+        versions, share: 0..1 or null, each_s, made, problems, error, ...}], whoever started them (this server, a terminal,
+        an agent). With ?part= also plan: {part, request, seconds, like, versions, kinds: {clip|still|drawing: {look,
+        services: [{id, name, model, place: here|paired|network|online, computer, local, ready, why, each_s, most_s,
+        cost: {kind: free|priced|unknown|plan, each?, currency?}, style}]}}}: what making one would take. It asks the
+        services whether they are there. A version goes into the video as an ordinary edit (beats/<id>/seen).
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: profile, in: query, schema: {type: string}}
+        - {name: part, in: query, schema: {type: string}, description: "the id of a part"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "Make versions of a clip or a picture for a part in the background, stop that, delete a version, or ask for a first request in words"
+      description: |
+        do make: part, and kind, request, like, versions (1 to 4), seconds, service; a part that is being made is not made
+        twice. A service that is not on the person's own computers is used only when service names it. stop: job, or all.
+        delete: file; one that shows in the video is refused, one the history needs keeps its file. These answer
+        {pictures, jobs}. suggest: part; answers {request, by: model|rules}.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [do]
+              properties:
+                do: {enum: [make, stop, delete, suggest]}
+                profile: {type: string}
+                part: {type: string}
+                kind: {enum: [clip, still, drawing]}
+                request: {type: string, maxLength: 600}
+                like: {type: string, description: "a made picture whose look the new ones share"}
+                versions: {type: integer, minimum: 1, maximum: 4}
+                seconds: {type: number, minimum: 2, maximum: 10}
+                service: {type: string}
+                job: {type: string, pattern: "^[0-9a-f]{12}$"}
+                file: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/live:
     get:
       tags: [serve]

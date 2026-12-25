@@ -206,7 +206,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each "
             '-1 to 1), character and theme. A cli:<name> table with capability = "voice" is a text-to-speech program: '
             "command (an argument list with {text}, {output} and optional {voice} and {workdir}; no shell), env (extra "
-            "environment variable names it may see) and timeout_s; it is tried when listed in generate.preference.",
+            "environment variable names it may see) and timeout_s; it is tried when listed in generate.preference. price (what one "
+            "picture costs you there, 0 = nothing) and currency are shown in the storyboard before a picture is made.",
             {
                 "additionalProperties": {
                     "type": D,
@@ -218,6 +219,8 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "sizes": {"type": L, "items": {"type": S, "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"}},
                         "fields": {"type": L, "items": {"type": S}},
                         "timeout_s": {"type": F, "minimum": 1},
+                        "price": {"type": F, "minimum": 0},
+                        "currency": {"type": S, "maxLength": 8},
                         "url": {"type": S, "x-rushes-connection": True},
                         "templates": {"type": D, "additionalProperties": {"type": S}},
                         "fps": {"type": F, "minimum": 1, "maximum": 120},

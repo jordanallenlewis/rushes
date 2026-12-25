@@ -67,6 +67,8 @@ OK_STATES = {"done", "completed", "complete", "succeeded", "success", "finished"
 # timeout_s bounds an attempt end to end (probe, submit, polling, download). Cancelling a job that ran out of time is
 # the one call made after it, and it gets at most this long.
 CANCEL_GRACE_S = 5.0
+WATCHED_S = 2  # how long one poll waits while somebody watches the progress and may stop it
+LOOK_S = 4.0  # a question whether the server is there, asked while a person waits for the page
 _READ_BYTES = 1 << 20
 
 _LOCK = threading.Lock()
@@ -501,6 +503,21 @@ class WanGPProvider(Provider):
             failed = _UNREACHABLE.get(base)
         return not (failed and time.time() - failed < UNREACHABLE_TTL_S)
 
+    def model(self, settings: dict[str, Any], capability: Capability) -> str:
+        templates = settings.get("templates")
+        return str((templates.get(capability.value) if isinstance(templates, dict) else "") or DEFAULT_TEMPLATES[capability])
+
+    def look(self, settings: dict[str, Any]) -> dict[str, Any]:
+        if not endpoint(settings):
+            return {"ready": False, "why": "It has no address yet."}
+        try:
+            info = probe({**settings, "timeout_s": LOOK_S}, deadline=time.monotonic() + LOOK_S)
+        except (OSError, ValueError, WanGPError):
+            return {"ready": False, "why": "It does not answer. Start it, then look again."}
+        with _LOCK:
+            _UNREACHABLE.pop(info["url"], None)  # it is back
+        return {"ready": True, "why": "", "name": info["server"].get("name"), "capabilities": info["capabilities"]}
+
     def generate(self, request: Request) -> Generated:
         settings = request.settings
         base = endpoint(settings)
@@ -536,25 +553,11 @@ class WanGPProvider(Provider):
         wanted = build_settings(request)
         reply = client.call("wangp_generate", {"settings": wanted, "wait": False})
         job = str(reply.get("job_id") or (reply.get("job") or {}).get("job_id") or "")
-        result = reply
-        while job and not _finished(result):
-            left = deadline - time.monotonic()
-            if left <= 0:
-                client.deadline = None  # the one call past the budget, bounded by its own grace
-                try:
-                    client.call("wangp_session", {"action": "cancel_job", "arguments": {"job_id": job}}, timeout=CANCEL_GRACE_S)
-                except (OSError, ValueError, WanGPError):
-                    pass  # the job is abandoned either way; the timeout is the error to report
-                raise WanGPError(f"WanGP job {job} did not finish within {timeout:.0f}s; cancelled")
-            wait_s = max(1, min(20, int(left)))
-            try:  # the HTTP wait is capped by the deadline too (the client clips it to what is left)
-                result = client.call(
-                    "wangp_session",
-                    {"action": "get_job", "arguments": {"job_id": job, "wait_s": wait_s, "event_limit": 3}},
-                    timeout=wait_s + 60,
-                )
-            except WanGPTimeout:
-                result = {}  # out of time mid-poll: the loop cancels the job
+        try:
+            result = self._wait(client, job, reply, timeout, deadline, request.progress)
+        except (KeyboardInterrupt, SystemExit):
+            self._cancel(client, job)  # stopped by a person: the graphics card stops too
+            raise
         if problem := _failure(result):
             raise WanGPError(f"WanGP job {job or '?'} {problem}")
         want = MEDIA[request.capability]
@@ -572,6 +575,43 @@ class WanGPProvider(Provider):
         _download(_download_url(base, descriptor), target, deadline, token, base)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])
         return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]), version=client.server.get("version"))
+
+    @staticmethod
+    def _cancel(client: McpClient, job: str) -> None:
+        client.deadline = None  # the one call past the budget, bounded by its own grace
+        try:
+            client.call("wangp_session", {"action": "cancel_job", "arguments": {"job_id": job}}, timeout=CANCEL_GRACE_S)
+        except (OSError, ValueError, WanGPError):
+            pass  # the job is abandoned either way
+
+    def _wait(
+        self, client: McpClient, job: str, result: dict[str, Any], timeout: float, deadline: float, tell: Any
+    ) -> dict[str, Any]:
+        """The job as it ended. ``tell``: hears how far it is after every poll, and may raise to stop it."""
+        while job and not _finished(result):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                self._cancel(client, job)
+                raise WanGPError(f"WanGP job {job} did not finish within {timeout:.0f}s; cancelled")
+            wait_s = max(1, min(WATCHED_S if tell else 20, int(left)))
+            try:  # the HTTP wait is capped by the deadline too (the client clips it to what is left)
+                result = client.call(
+                    "wangp_session",
+                    {"action": "get_job", "arguments": {"job_id": job, "wait_s": wait_s, "event_limit": 3}},
+                    timeout=wait_s + 60,
+                )
+            except WanGPTimeout:
+                result = {}  # out of time mid-poll: the loop cancels the job
+            if tell:
+                tell({"share": _share(result)})
+        return result
+
+
+def _share(job: dict[str, Any]) -> float | None:
+    """How far a running job is, 0 to 1, from its ``progress.progress`` (percent); None while it does not say."""
+    row = job.get("progress")
+    value = row.get("progress") if isinstance(row, dict) else None
+    return min(1.0, max(0.0, float(value) / 100)) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def install_wangp_provider() -> None:

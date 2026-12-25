@@ -132,6 +132,18 @@ def _feedback(a: dict) -> str:
     return json.dumps({"schema": "rushes.feedback/1", **doc})
 
 
+def _made_picture(a: dict) -> list[str]:
+    do = a["action"]
+    if do in ("plan", "make"):
+        if "part" not in a:
+            raise RushesError("usage", f"{do} needs `part`", fix="its number or id, as rushes_storyboard shows it")
+        own = ("part", "kind", "request", "like", "versions", "seconds", "service") if do == "make" else ("part", "seconds")
+        return ["picture", a["take"], *_options(a, *own), *(["--plan"] if do == "plan" else [])]
+    if do == "delete" and "file" not in a:
+        raise RushesError("usage", "delete needs `file`", fix="a name from the action list")
+    return ["pictures", a["take"], *({"stop": ["--stop"], "delete": [f"--delete={a.get('file')}"]}.get(do, []))]
+
+
 def _change_style(a: dict) -> list[str]:
     if "restore" in a:
         return ["restore", f"{a['name']}@{a['restore']}"]
@@ -209,6 +221,28 @@ _ALL = [
         {"changes": steer.SCHEMA},
         lambda a: ["edit", a["take"], f"--do={json.dumps(a['changes'])}"],
         ("changes",),
+    ),
+    StudioTool(
+        "rushes_storyboard_picture",
+        "Make a clip, a still or a drawn picture for a part of the storyboard, a few versions to choose from. plan first: it says "
+        "which service on which computer, about how long and what it costs. make: takes minutes, use background; a service that "
+        "is not on the person's own computers must be named, and only after they agreed to its cost. Then look at the versions "
+        "and their doubts, and show one with rushes_storyboard_edit (do picture). list, stop, and delete (it can be undone).",
+        "storyboard",
+        {
+            "action": _pick("What to do.", "plan", "make", "list", "stop", "delete"),
+            "part": _text("plan, make: the part's number or id.", pattern="^[^-]"),
+            "kind": _pick("make: what to make.", "clip", "still", "drawing", default="clip"),
+            "request": _text("make: what is to be seen, in plain words. Default: from what is said there.", 600),
+            "like": _text("make: a made picture whose look the new ones share.", pattern="^[^-]"),
+            "versions": {"type": "integer", "minimum": 1, "maximum": 4, "default": 3, "description": "make: how many."},
+            "seconds": {"type": "number", "minimum": 2, "maximum": 10, "description": "make: the length of a clip."},
+            "service": _text("make: a service id from plan.", pattern="^[^-]"),
+            "file": _text("delete: the name of a made picture.", pattern="^[^-]"),
+            "background": BACKGROUND,
+        },
+        _made_picture,
+        ("action",),
     ),
     StudioTool(
         "rushes_storyboard_approve",
@@ -461,6 +495,8 @@ COVERS: dict[str, str] = {
     "POST /api/takes/{take}/storyboard/make": "rushes_storyboard_make",
     "POST /api/takes/{take}/storyboard/edits": "rushes_storyboard_edit",
     "POST /api/takes/{take}/storyboard/approve": "rushes_storyboard_approve",
+    "GET /api/takes/{take}/storyboard/pictures": "rushes_storyboard_picture",
+    "POST /api/takes/{take}/storyboard/pictures": "rushes_storyboard_picture",
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",
     "GET /api/takes/{take}/edits/compare": "rushes_edits",
