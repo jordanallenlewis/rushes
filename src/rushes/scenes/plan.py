@@ -6,6 +6,8 @@ comes out of the last. `choose` tries every stretch of whole sentences and keeps
 Invariants:
 - Words that name nothing to draw get no scene. Test: tests/test_scenes_plan.py::test_plain_talk_gets_no_scene
 - What the rules make always passes the check. Test: tests/test_scenes_plan.py::test_a_planned_scene_is_sound
+- A chart is drawn at an ordinary pace of speech, not only when it is hurried.
+  Test: tests/test_scenes_plan.py::test_a_chart_is_found_at_an_ordinary_pace
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ BETWEEN_S = 0.26  # two changes are at least this far apart
 ROOM_S = 0.7  # and this far when a picture has to leave for the next one
 MIN_S, MAX_S = 3.9, 24.0
 QUIET_S = 4.5  # a longer time without a change is dull
+PACE_S, BAR_PACE_S = 1.9, 4.2  # a change this often keeps a scene alive; every value of a chart has a sentence of its own
 HOLD_S = 0.9  # the last picture stays at least this long after its last change
 ENOUGH = 3.2  # what a scene must be worth
 INTO = {"into", "become", "becomes", "became", "turns", "turn", "turned"}
@@ -251,8 +254,9 @@ def _finish(got: tuple[dict, float, str], words: Sequence[Y.Word], i0: int, end:
     longest = max([b - a for a, b in zip(ts, ts[1:])] or [0.0])
     if not MIN_S <= t1 - t0 <= MAX_S or longest > QUIET_S + 1.5:
         return None
-    worth -= 0.5 * max(0.0, longest - 3.0) + 0.35 * max(0.0, t1 - ts[-1] - 3.5)
-    worth -= 0.12 * max(0.0, (t1 - t0) - 1.9 * len(steps))
+    chart = steps[-1]["do"] == "bar"
+    worth -= 0.5 * max(0.0, longest - (QUIET_S if chart else 3.0)) + 0.35 * max(0.0, t1 - ts[-1] - 3.5)
+    worth -= 0.12 * max(0.0, (t1 - t0) - (BAR_PACE_S if chart else PACE_S) * len(steps))
     return Scene(t0, t1, i0, i0 + len(words) - 1, doc, round(worth, 2), why)
 
 
