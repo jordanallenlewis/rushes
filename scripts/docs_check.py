@@ -31,12 +31,13 @@ import sys
 import tempfile
 import tomllib
 import urllib.parse
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -257,29 +258,25 @@ def _placeholder(value: str) -> bool:
 
 
 @contextlib.contextmanager
-def _reading(mention: bool) -> Iterator[None]:
+def _reading(mention: bool) -> Generator[None]:
     """argparse that reports instead of exiting and takes placeholders for any value. ``mention``: the text names a
     command without spelling it out, so arguments may be missing."""
     P = argparse.ArgumentParser
-    old = P.error, P._get_value, P._check_value, P.exit, P.print_help  # noqa: SLF001
+    old = P._get_value, P._check_value
 
     def error(self: argparse.ArgumentParser, message: str) -> None:
         raise Refused(message)
 
     def get_value(self: argparse.ArgumentParser, action: argparse.Action, value: str) -> object:
-        return value if _placeholder(value) else old[1](self, action, value)
+        return value if _placeholder(value) else old[0](self, action, value)
 
     def check_value(self: argparse.ArgumentParser, action: argparse.Action, value: object) -> None:
         if isinstance(action, argparse._SubParsersAction) or not _placeholder(str(value)):  # noqa: SLF001
-            old[2](self, action, value)
+            old[1](self, action, value)
 
-    P.error, P._get_value, P._check_value = error, get_value, check_value  # type: ignore[method-assign, assignment]  # noqa: SLF001
-    P.print_help = lambda self, file=None: None  # type: ignore[method-assign, assignment]
-    P.exit = lambda self, status=0, message=None: None  # type: ignore[method-assign, assignment]
-    try:
+    quiet = {"print_help": lambda self, file=None: None, "exit": lambda self, status=0, message=None: None}
+    with mock.patch.multiple(P, error=error, _get_value=get_value, _check_value=check_value, **quiet):
         yield
-    finally:
-        P.error, P._get_value, P._check_value, P.exit, P.print_help = old  # type: ignore[method-assign]  # noqa: SLF001
 
 
 def _relax(parser: argparse.ArgumentParser) -> None:
