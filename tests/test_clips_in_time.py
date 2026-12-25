@@ -57,6 +57,9 @@ def test_words_about_now(text):
     ("In the 20s it was cool.", (1920, 1929)), ("In the twenties it was cool.", (1920, 1929)),
     ("This decade is the warmest one since 1880.", (NOW, NOW)), ("Today it is much warmer than in 1950.", (NOW, NOW)),
     ("The last 30 years compared with 1950.", (NOW - 30, NOW)), ("Unlike today it was cooler in 1950.", (1950, 1950)),
+    ("Today's temperatures are higher than those of the 1940s.", (NOW, NOW)), ("What we see now is nothing like 1900.", (NOW, NOW)),
+    ("The world is one degree warmer than it was in 1900.", (NOW, NOW)), ("Compared to 1990, it is up a lot.", (NOW, NOW)),
+    ("In the early nineties the ice began to retreat.", (1990, 1999)), ("At the turn of the century it was cool.", (2000, 2000)),
     ("In 1950 it was cooler than today.", (1950, 1950)),
     ("In nineteen hundred and fifty it rose.", (1950, 1950)), ("In nineteen oh five it rose.", (1905, 1905)), ("The mid-1950s.", (1950, 1959)),
     ("In the fifties it was cool.", (1950, 1959)), ("In twenty-ten it rose.", (2010, 2010)), ("In 2000 scientists found it.", (2000, 2000)),
@@ -70,7 +73,9 @@ def test_a_year_is_heard_however_it_is_said(text, years):
 
 @pytest.mark.parametrize("text", [
     "The ocean current flows north.", "2000 people came.", "By 2,000 stations.", "Now, let us start.", "Temperatures in the 80s.",
-    "Now you can see the map.", "Today we look at ice.", "Now we go to the map.", "So now let us look at the map.", "Every now and then it rains.", "From now on we look at the map.", "Today I want to show you a map.",
+    "Okay so now click on the map.", "Now this is where it gets interesting.", "And now for something different.",
+    "Hey guys, today is all about maps.", "I made this map last week.", "The file has 1950 rows.", "The video is 1920 by 1080.",
+    "Ten thousand and forty years ago.", "Now you can see the map.", "Today we look at ice.", "Now we go to the map.", "So now let us look at the map.", "Every now and then it rains.", "From now on we look at the map.", "Today I want to show you a map.",
     "In today's video we look at ice.", "A million years ago it was hot.", "Two thousand years ago.", "Years ago it was cold.",
     "2000 trees fell.", "Two thousand of them.", "It rose 2.5 degrees.", "Give me a moment.", "One at a time.", "It lasted a long time.",
 ])  # fmt: skip
@@ -434,6 +439,24 @@ def test_the_maker_and_the_page_use_the_years_in_the_picture(tmp_path, monkeypat
     me = SimpleNamespace(reader=SimpleNamespace(take=tmp_path, root=tmp_path))
     of = propose.Maker._counter(me, {"files": [], "library": [{"name": "map.mp4", "path": str(tmp_path / "map.mp4")}]})
     assert of("map.mp4") == run == of("map.mp4") and asked == ["map.mp4"]
+
+
+def test_a_new_storyboard_looks_for_the_years_in_the_picture(tmp_path, monkeypatch):
+    """``make`` lays the storyboard out once more with what the pictures say, also without a model."""
+    from .storyboard_look import profile
+
+    insert = {k: v for k, v in MAP.items() if k != "years"}
+    clip = row("map.mp4", "footage", shots=[shot(0, 20, None)], duration=20.0)
+    look = spoken(["Hello and welcome back to the workshop .", "Look at the map , because this decade is the warmest ."], [clip])
+    m = propose.Maker(tmp_path, profile(**{"broll.inserts": {"map": insert}}), tmp_path / "run", lambda *a, **k: None, 1)
+    monkeypatch.setattr("rushes.storyboard.read.give_roles", lambda rows: None)
+    monkeypatch.setattr(propose, "library", lambda ctx: [])
+    monkeypatch.setattr(m, "_counter", lambda look: lambda name: [[0.0, 1880], [1.0, 2023]])
+    m.reader.read = lambda on_words=None: {"files": look["files"], "seconds": {}}
+    m.reader.seconds["read"] = 1.0
+    doc = m.make(model=False)
+    (pic,) = [s for b in doc["beats"] for s in bind._shown(b)]
+    assert pic["from"] + pic["hold"] == pytest.approx(20.0, abs=0.02)
 
 
 def test_the_pages_files_know_the_years_in_the_picture(take):  # noqa: F811

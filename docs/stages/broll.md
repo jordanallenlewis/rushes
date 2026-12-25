@@ -121,7 +121,9 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
      "nineteen fifty"), a decade ("the 1950s"), a time counted back ("forty years ago"), or the clip's end for words
      about now ("today", "this decade", "in recent years"). With two years spoken ("from 1880 to 1950"), the earlier
      one is where it starts at the latest. An early year bounds the window: the clip plays up to it and then holds (or
-     slows), never past it. "2,000", "2.5" and "2000 people" are no years (`rushes.clip_time`).
+     slows), never past it. "2,000", "2.5" and "2000 people" are no years, and a year
+     something is compared with does not count beside words about now ("warmer today than in 1950"). "Since 1950" alone
+     ends at 1950 (`rushes.clip_time`).
    - `window = "end"`, or `"auto"` with `cumulative = true` (an animation that builds up, such as a map of warming
      over time): the window ends at the clip's end, where the data is latest.
    - Otherwise the clip plays from its `playback` position.
