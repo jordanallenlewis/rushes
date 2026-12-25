@@ -53,6 +53,8 @@ def stop_group(p: subprocess.Popen, grace: float = GRACE_S) -> None:
     still hold the group); a group with no members left is ignored (ESRCH)."""
     try:
         _signal(p, signal.SIGTERM)
+        if hasattr(signal, "SIGCONT"):
+            _signal(p, signal.SIGCONT)  # a paused process cannot handle SIGTERM
         try:
             p.wait(grace)
         except subprocess.TimeoutExpired:
@@ -73,6 +75,14 @@ def _signal(p: subprocess.Popen, sig: int) -> None:
                     jobs.terminate_job(job)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+def hold(p: subprocess.Popen, on: bool) -> bool:
+    """Pause the child's whole group, or let it go on. False: this system has no signal for it (Windows)."""
+    if not hasattr(signal, "SIGSTOP"):  # pragma: no cover - Windows
+        return False
+    _signal(p, signal.SIGSTOP if on else signal.SIGCONT)
+    return True
 
 
 def reap_group(p: subprocess.Popen) -> None:

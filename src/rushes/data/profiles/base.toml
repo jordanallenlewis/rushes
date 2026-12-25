@@ -359,6 +359,7 @@ style = "subtle"
 cover_screen_cuts = true
 flow = true
 min_cut_step = 0.12
+close_up = 1.0  # 1 = off; 1.15 to 1.35 = a held close-up on a key point at a cut
 idle_s = 0.0
 max_per_min = 0.0
 min_gap_s = 0.0

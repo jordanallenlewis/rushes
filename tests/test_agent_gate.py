@@ -20,7 +20,16 @@ from .test_agent import needs_mcp
 from .test_disclosure import SECRET
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample-take"
-TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE)
+TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE - gate.NAMES)
+NEEDS = {  # what a call must have beside its take
+    "rushes_run_stage": {"stage": "plan"},
+    "rushes_storyboard_edit": {"changes": [{"do": "title", "text": "A title"}]},
+    **dict.fromkeys(("rushes_edits", "rushes_versions"), {"action": "list"}),
+    "rushes_project": {"action": "show"},
+    "rushes_signoff": {"action": "status"},
+    "rushes_say": {"text": "shorter"},
+    "rushes_feedback": {"action": "show"},
+}
 
 
 def _take(root: Path, *texts: str) -> Path:
@@ -42,8 +51,7 @@ def _answers(monkeypatch, data: dict, ok: bool = True) -> None:
 
 
 def _call(root: Path, tool: str, **args) -> dict:
-    extra = {"stage": "plan"} if tool == "rushes_run_stage" else {}
-    return tools.call_tool(tool, {"take": "take", **extra, **args}, root=root)
+    return tools.call_tool(tool, {"take": "take", **NEEDS.get(tool, {}), **args}, root=root)
 
 
 def _withheld(env: dict, *why: str) -> bool:
@@ -54,7 +62,7 @@ def _withheld(env: dict, *why: str) -> bool:
 
 def test_every_tool_names_its_take_or_is_listed_as_having_none():
     for name, spec in tools.TOOLS.items():
-        assert (name in gate.NO_TAKE) != ("take" in spec.schema["required"]), name
+        assert (name in gate.NO_TAKE | gate.NAMES) != ("take" in spec.schema["required"]), name
     assert gate.refusal("rushes_new_tool", {}, {"ok": True})  # an unlisted tool without a take fails closed
 
 
@@ -128,9 +136,75 @@ def test_a_check_that_fails_withholds(tmp_path, monkeypatch):
 
 
 def test_tools_without_a_take_need_none(tmp_path):
-    for tool in sorted(gate.NO_TAKE):
-        env = tools.call_tool(tool, {}, root=tmp_path)
+    calls = {"rushes_styles": {"action": "list"}, "rushes_projects": {}}
+    calls |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor", "rushes_devices"), {})
+    calls |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {})
+    assert set(calls) == (gate.NO_TAKE | gate.NAMES) - {"rushes_style_new", "rushes_style_change"}  # these two write
+    for tool, args in calls.items():
+        env = tools.call_tool(tool, args, root=tmp_path)
         assert env["ok"], env["error"]
+
+
+def test_a_private_name_in_the_list_of_projects_withholds_it(tmp_path):
+    (tmp_path / "call 415 555 0133").mkdir()
+    (tmp_path / "call 415 555 0133" / "a.mp4").write_bytes(b"x")
+    assert _withheld(tools.call_tool("rushes_projects", {}, root=tmp_path), "personal data")
+
+
+def _board_words(take: Path, *texts: str) -> None:
+    work = take / "_rushes" / "talking-head" / "work" / "storyboard" / "work"
+    work.mkdir(parents=True)
+    sents = [{"id": i, "t0": 2.0 * i, "t1": 2.0 * i + 1.5, "text": t} for i, t in enumerate(texts)]
+    write_artifact(work / "sentences.json", "sentences", sents)
+
+
+def test_a_storyboard_is_checked_against_its_own_transcript(tmp_path, monkeypatch):
+    """Before the first run only the storyboard has heard the recording."""
+    take = _take(tmp_path)
+    _answers(monkeypatch, {"parts": [{"text": "a clean line"}]})
+    assert _withheld(_call(tmp_path, "rushes_storyboard"), "unchecked")
+    _board_words(take, "a clean line")
+    assert _call(tmp_path, "rushes_storyboard")["ok"]
+
+
+@pytest.mark.parametrize("run", [("a clean line",), ()])
+def test_a_secret_only_the_storyboard_heard_withholds_every_result(tmp_path, monkeypatch, run):
+    _board_words(_take(tmp_path, *run), f"the key is {SECRET}")
+    _answers(monkeypatch, {"x": "clean"})
+    for tool in ("rushes_storyboard", "rushes_run", "rushes_project"):
+        assert _withheld(_call(tmp_path, tool), "sentence 0 (aws-access-key)")
+
+
+class _Reads:
+    """An OCR engine that finds the text a test put in the file."""
+
+    def __call__(self, path: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(txts=[Path(path).read_text()], boxes=None)
+
+
+def test_a_picture_needs_leave_a_transcript_and_clean_text(tmp_path, monkeypatch):
+    from rushes.stages import scan
+
+    take, clean, secret = _take(tmp_path), tmp_path / "a.jpg", tmp_path / "b.jpg"
+    clean.write_text("a sign")
+    secret.write_text(f"key {SECRET}")
+    args = {"take": str(take)}
+    monkeypatch.delenv(gate.PICTURES_ENV, raising=False)
+    assert "has not allowed" in gate.pictures_refusal(args, [clean])
+    monkeypatch.setenv(gate.PICTURES_ENV, "1")
+    assert "no transcript" in gate.pictures_refusal(args, [clean])
+    _board_words(take, "a clean line")
+    monkeypatch.setattr(scan, "_ocr_engine", lambda: None)
+    assert "rushes[ocr]" in gate.pictures_refusal(args, [clean])
+    monkeypatch.setattr(scan, "_ocr_engine", _Reads)
+    assert gate.pictures_refusal(args, [clean]) is None
+    why = gate.pictures_refusal(args, [clean, secret])
+    assert "aws-access-key" in why and SECRET not in why
+    box = {"rush": "main", "t0": 0.0, "t1": 1.0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}
+    (take / "edits.json").write_text(json.dumps({"redact": [box]}))
+    assert "restricted" in gate.pictures_refusal(args, [clean])
 
 
 def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):

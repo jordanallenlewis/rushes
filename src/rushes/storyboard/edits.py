@@ -5,7 +5,8 @@ does the same sum in ``ui/src/lib/storyboard.ts`` so that an edit shows at once;
 holds the examples both must agree on.
 
 Entries, each one small thing so that every change can be undone on its own, in any order:
-``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still}, ``order/<id>`` {rank}, ``title`` text,
+``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
+``beats/<id>/seen`` {seen: the picture over the part, or ``{kind: filmed}`` for none}, ``order/<id>`` {rank}, ``title`` text,
 ``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
@@ -13,6 +14,7 @@ under their hands.
 Invariants:
 - The page and this module give the same result. Test: tests/test_storyboard_edits.py::test_examples
 - Undoing every edit gives the proposal's own order, parts and lengths. Test: tests/test_storyboard_edits.py::test_no_edits_is_the_proposal
+- A picture chosen by hand replaces the proposal's, and taking it back gives that one again. Test: tests/test_storyboard_steer.py::test_a_picture_is_added_swapped_and_removed
 - An edit never reaches outside the part the proposal chose, and at least one part stays. Test: tests/test_storyboard_edits.py::test_refused
 """
 
@@ -32,6 +34,7 @@ TITLE_MOST = 120
 CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
 CAPTION_CHARS_TALL = 18  # and of short-vertical
 BRIEF_MOST = 2000
+PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound")
 
 
@@ -91,6 +94,27 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
     return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost}
 
 
+def filmed(seen: dict | None) -> dict:
+    """What a part shows without a picture laid over it."""
+    seen = seen or {"kind": "speaker"}
+    return seen.get("otherwise") or seen.get("until_then") or seen
+
+
+def pictured(doc: dict, entries: dict[str, Any]) -> dict:
+    """The storyboard with the pictures somebody chose by hand in place of the proposed ones."""
+    chosen = {k.split("/")[1]: v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")}
+    if not chosen:
+        return doc
+
+    def part(b: dict) -> dict:
+        if (new := chosen.get(b["id"])) is None:
+            return b
+        own = filmed(b.get("seen"))
+        return {**b, "seen": own if new["kind"] == "filmed" else {**new, "otherwise": own}}
+
+    return {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
+
+
 def _spans(said: dict | None, t0: float, t1: float, trims: list[list[float]]) -> list[list[float]]:
     """What is played of a recording between two word edges: with a little air, without the pauses taken out."""
     a, b = t0, t1
@@ -137,12 +161,15 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
             continue
-        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera"}.get(what)
+        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}.get(what)
         if field is None or (value is not None and set(value) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]
         if value is not None and field in ("t0", "t1") and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:
             raise _no("A part can only be shortened inside what Rushes chose.")
+        start = value["seen"].get("start") if value is not None and field == "seen" else None
+        if start and not at["t0"] - EPS <= start["t"] <= at["t1"] + EPS:
+            raise _no("A picture starts on a word of its own part.")
 
 
 def leans(entries: dict[str, Any], changes: list[dict]) -> list[str]:

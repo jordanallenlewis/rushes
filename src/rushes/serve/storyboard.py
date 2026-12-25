@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, procs
+from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -106,8 +106,8 @@ class Boards:
         want = rev or (entries.get(f"storyboard/{prof}") or {}).get("rev")
         if want and want != new[1] and REV.fullmatch(want):
             if got := self._doc(run / "work" / "storyboard" / "boards" / f"{want}.json"):
-                return got[0], want, new[1]
-        return *new, new[1]
+                return edits.pictured(got[0], entries), want, new[1]
+        return edits.pictured(new[0], entries), new[1], new[1]
 
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
@@ -329,7 +329,13 @@ def _operation(x: Any) -> dict:
         raise RushesError("usage", "This edit is not one the storyboard knows.", fix="Reload the page and try again.")
     if "say" in x and (not isinstance(x["say"], str) or len(x["say"]) > SAY_MOST):
         raise RushesError("usage", "The description of the edit is too long.", fix=f"Use at most {SAY_MOST} characters.")
-    return {"schema": edit_log.SCHEMA, "op": x["op"], "by": "person", "at": now(), **{k: v for k, v in x.items() if k != "op"}}
+    return {
+        "schema": edit_log.SCHEMA,
+        "op": x["op"],
+        "by": origin.at_page(),
+        "at": now(),
+        **{k: v for k, v in x.items() if k != "op"},
+    }
 
 
 # --------------------------------------------------------------------------------------------------------------- media

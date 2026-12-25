@@ -79,6 +79,34 @@ one. The framing change still covers the jump; the dissolve (`dissolves[]` with 
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
 neighbours. qa's `moves_cut_step` measures the instant scale step at every cut and fails above 7% (below).
 
+### Close-ups (`moves.close_up`, off by default)
+
+One 4K recording is usually cut as if there were a second camera. `moves.close_up` gives a style that cut: a number from
+1 (off) to 1.5, the scale of a deliberate closer framing. A step of 4 to 10% looks like a mistake; one of 15 to 35% reads
+as another shot.
+
+- **When.** A sentence that matters (the same score as every moment) starts within 2.5 s of a cut between two face
+  pieces. Its piece opens in the close-up and holds it; the next cut goes back to wide. The face does not have to jump at
+  the cut: the new framing is the point. Never two in a row, never on a chapter start, never on a piece under 1 s, and
+  within `max_per_min`, `min_gap_s` and the headroom cap. The eye line sits on the upper third.
+- **Clear steps only.** Into and out of a close-up the scale changes by at least `moves.min_cut_step` (12% when that is 0
+  or no more than the 7% qa allows any cut). So `close_up` has to be at least `1 + min_cut_step`. A push-in or the flow
+  before it ends at most 6% above wide, and always that clear step below the close-up; the flow after it starts wide. A
+  close-up that still has no clear step is dropped, and the edit is planned again without it.
+- **It stays a cut.** No soft cut, morph cut, cover or storyboard dissolve mixes the frames around it.
+- **Yours to change.** It is a `punch-in` move with `close: true`, so a review veto or framing works as on any punch-in. A
+  reviewed scale too near the framing beside it is raised to the smallest clear step, and the reason says so; dragged out
+  to the whole picture it is a veto. The approved storyboard's still and move wishes win.
+- **It says when it cannot.** `warnings` names a recording without the room, a close-up smaller than asked, a value under
+  `1 + min_cut_step`, and an edit where none could be placed, with the reasons.
+
+While it is on, close-ups take the place of the small hard punch-ins. The reason reads
+`close-up on a key point: 'The key thing to take away...'; held at 1.30x until the next cut`.
+
+```
+rushes run <take> --set moves.close_up=1.3 --set moves.max_upscale=1.35
+```
+
 ### Region and reaction punch-ins (`moves.style = "energetic"`, #412)
 
 On the main camera, a sentence whose loudness is at least two standard deviations above the take average
@@ -335,7 +363,9 @@ why.
   visible cuts on screen-main takes.
 - `moves_cut_step`: the instant scale step at every cut (the scale on the cut's first frame against the frame before)
   is at most 0.07. The planner keeps every step at 0.06 or less (hard punches at 1.06x; flow steps 0.05), so the
-  defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. Screen cuts, cuts into or out of a
+  defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. The one exception is a cut into or
+  out of a close-up the plan marks (`close: true`), when its step is at least the plan's `min_cut_step`
+  (`info.moves.close_ups`, `max_close_up_step`; `max_cut_step` leaves these out). Screen cuts, cuts into or out of a
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.
 - `moves_soft_pose`: no dissolve (soft cut or morph cut) whose two sides' face boxes differ by more than 8 px at

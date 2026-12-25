@@ -1,0 +1,57 @@
+"""rushes look: small pictures of a video, its draft, an older version, a recording or the storyboard."""
+
+from __future__ import annotations
+
+import pytest
+
+from rushes import looks
+from rushes.contract import RushesError
+from rushes.profiles import load
+
+from .conftest import has_ffmpeg
+
+pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+
+
+@pytest.fixture
+def look(tmp_path, sample_take):
+    take = sample_take
+    run = take / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "out" / "master.mp4").write_bytes((take / "take.mp4").read_bytes())
+    return take, run, lambda **kw: looks.take_look(take, run, load("talking-head"), **kw)
+
+
+def test_a_sheet_and_single_frames(look):
+    from PIL import Image
+
+    _, run, at = look
+    sheet = at()
+    assert sheet["of"] == "video" and len(sheet["pictures"][0]["times"]) == 12
+    with Image.open(run / sheet["pictures"][0]["path"]) as im:
+        assert im.format == "JPEG" and im.width == 1920
+    two = at(of="recording", file="take.mp4", at=[1.0, 2.5])
+    assert [p["at"] for p in two["pictures"]] == [1.0, 2.5]
+    assert all((run / p["path"]).stat().st_size > 1000 for p in two["pictures"])
+
+
+def test_only_known_files_are_read(look, tmp_path):
+    take, run, at = look
+    (tmp_path / "secret.mp4").write_bytes((take / "take.mp4").read_bytes())
+    (take / "link.mp4").symlink_to(tmp_path / "secret.mp4")
+    for file in ("../secret.mp4", str(tmp_path / "secret.mp4"), "link.mp4", "gone.mp4", ".hidden"):
+        with pytest.raises(RushesError) as e:
+            at(file=file)
+        assert e.value.kind == "usage", file
+    for bad in ({"of": "draft"}, {"at": [9999.0]}, {"at": [-1.0]}, {"at": [1.0] * 13}, {"frames": 0}, {"frames": 99}):
+        with pytest.raises(RushesError):
+            at(**bad)
+
+
+def test_old_pictures_go(look, monkeypatch):
+    _, run, at = look
+    monkeypatch.setattr(looks, "KEEP", 2)
+    for t in (1.0, 2.0, 3.0, 4.0):
+        last = at(at=[t])
+    left = {p.name for p in (run / "work" / "looks").iterdir()}
+    assert len(left) == 2 and last["pictures"][0]["path"].rpartition("/")[2] in left

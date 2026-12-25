@@ -44,6 +44,13 @@ _name = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_./", min_size=1, 
 _sets = st.lists(st.sampled_from(["cut.max_pause=0.6", "render.width=640", "captions.max_chars=20"]), max_size=3)
 
 
+def _cli_tools() -> dict:
+    """The tools whose schema is the command's own; the others are checked in tests/test_studio_tools.py."""
+    from rushes.agent.tools import TOOLS, ToolSpec
+
+    return {n: t for n, t in TOOLS.items() if isinstance(t, ToolSpec)}
+
+
 def _args_for(tool: str):
     from rushes.agent.tools import TOOLS
     from rushes.pipeline import STAGE_NAMES
@@ -71,15 +78,15 @@ def _args_for(tool: str):
         "height": st.sampled_from([480, 720]),
         "frames": st.integers(min_value=1, max_value=20),
         "dest": _name,
+        "background": st.booleans(),
+        "hands_on": st.booleans(),
     }
     return st.fixed_dictionaries({k: strat[k] for k in props if k in req}, optional={k: strat[k] for k in props if k not in req})
 
 
 @st.composite
 def _calls(draw):
-    from rushes.agent.tools import TOOLS
-
-    tool = draw(st.sampled_from(sorted(TOOLS)))
+    tool = draw(st.sampled_from(sorted(_cli_tools())))
     return tool, draw(_args_for(tool))
 
 
@@ -106,8 +113,10 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
     assert {a.split("=")[0] for a in argv if a.startswith("--")} <= set(cmd["flags"])
     if "take" in args:
         assert Path(ns.take) == (root / args["take"]).resolve()  # resolved, under the root
+    if args.pop("hands_on", False):
+        args["set"] = [*args.get("set", []), "review.storyboard=ask", "review.signoff=true"]
     for key, value in args.items():
-        if key not in ("take", "out", "dest", "stage"):
+        if key not in ("take", "out", "dest", "stage", "background"):  # background is the server's, not the command's
             assert getattr(ns, "from_" if key == "from" else key) == value
     if tool == "rushes_run_stage":
         assert ns.only == [args["stage"]]
@@ -115,7 +124,7 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
         assert ns.only == ["render"]
     if tool == "rushes_feedback_apply":
         assert ns.action == "apply"
-    assert argv[0] != "signoff" and "--no-signoff" not in argv  # sign-off is the human's gate, never an agent's
+    assert "--no-signoff" not in argv  # nothing goes round a sign-off
 
 
 def _free_strings(schema: dict) -> list[tuple[str, bool]]:
@@ -132,8 +141,9 @@ def _free_strings(schema: dict) -> list[tuple[str, bool]]:
 @settings(max_examples=60, deadline=None)
 @given(st.data())
 def test_dash_led_values_rejected_for_every_free_string(data):
-    from rushes.agent.tools import TOOLS, argv_for
+    from rushes.agent.tools import argv_for
 
+    TOOLS = _cli_tools()
     tool = data.draw(st.sampled_from(sorted(t for t in TOOLS if _free_strings(TOOLS[t].schema))))
     spec = TOOLS[tool]
     key, is_array = data.draw(st.sampled_from(_free_strings(spec.schema)))
@@ -457,16 +467,16 @@ def test_mcp_list_prints_the_tool_table(capsys):
     env = json.loads(capsys.readouterr().out)
     assert env["ok"] and env["command"] == "mcp"
     names = [t["name"] for t in env["data"]["tools"]]
-    assert names == sorted([*TOOLS, "rushes_guide"])
+    assert names == sorted([*TOOLS, "rushes_guide", "rushes_progress", "rushes_job"])
     assert {"rushes_run", "rushes_run_stage", "rushes_contract", "rushes_qa_result", "rushes_review_pack"} <= set(names)
-    assert not any("signoff" in n for n in names)
     assert all(t["inputSchema"]["type"] == "object" and t["description"] for t in env["data"]["tools"])
     assert main(["mcp", "--list"]) == 0
     assert "rushes_run_stage" in capsys.readouterr().out
 
 
 def test_mcp_schemas_match_cli_contract(capsys):
-    from rushes.agent.tools import _OMIT, TOOLS
+    from rushes.agent.studio_tools import SERVER_TOOLS, STUDIO
+    from rushes.agent.tools import _OMIT, BACKGROUND, TOOLS
 
     assert main(["contract", "--json"]) == 0
     commands = json.loads(capsys.readouterr().out)["data"]["commands"]
@@ -477,13 +487,17 @@ def test_mcp_schemas_match_cli_contract(capsys):
             assert schema == {
                 "type": "object",
                 "properties": {
-                    "task": {"type": "string", "enum": ["edit", "feedback", "export", "recipes"]},
+                    "task": {"type": "string", "enum": ["edit", "feedback", "storyboard", "export", "recipes"]},
                     "skill": {"type": "string"},
                 },
                 "required": ["task"],
                 "additionalProperties": False,
             }
             continue
+        if name in SERVER_TOOLS or name in STUDIO:
+            continue
+        for extra, there in (("background", name in BACKGROUND), ("hands_on", name == "rushes_run")):
+            assert (schema["properties"].pop(extra, None) is not None) == there, (name, extra)
         spec = TOOLS[name]
         cmd = commands[spec.command]
         cli = cmd["inputSchema"]
@@ -515,15 +529,14 @@ def test_mcp_schemas_match_cli_contract(capsys):
 
 def test_a_new_cli_option_reaches_agents_only_on_purpose():
     """The schemas follow the CLI, so a new flag would appear in a tool by itself. Decide: add it here, or to ``_OMIT``."""
-    from rushes.agent.tools import TOOLS
-
+    TOOLS = _cli_tools()
     where = {"take", "profile", "out", "hardware", "set"}
-    run = where | {"force", "serial", "replay", "no_report"}  # no_report only keeps more private
+    run = where | {"force", "serial", "replay", "no_report", "background"}  # no_report only keeps more private
     want = dict.fromkeys(("rushes_status", "rushes_qa_result"), where)
     want |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor"), set())
     want |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {"name", "hardware", "set"})
     want |= {
-        "rushes_run": run | {"from", "to", "only", "tier", "height"},
+        "rushes_run": run | {"from", "to", "only", "tier", "height", "hands_on"},
         "rushes_run_stage": run | {"stage"},
         "rushes_export": run,
     }
@@ -554,11 +567,10 @@ def test_mcp_server_over_stdio(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             await client.initialize()
             listed = await client.list_tools()
-            from rushes.agent.tools import GUIDE_TOOL
+            from rushes.agent.tools import tool_table
 
-            assert {t.name: t.input_schema for t in listed.tools} == {n: t.schema for n, t in TOOLS.items()} | {
-                "rushes_guide": GUIDE_TOOL["inputSchema"]
-            }
+            assert {t.name: t.input_schema for t in listed.tools} == {t["name"]: t["inputSchema"] for t in tool_table()}
+            assert set(TOOLS) < {t.name for t in listed.tools}
             qa = await client.call_tool("rushes_qa_result", args)
             assert not qa.is_error and qa.structured_content["data"]["failed"] == ["true_peak"]
             preview = await client.call_tool("rushes_feedback_apply", args | {"dry_run": True})
@@ -1020,7 +1032,8 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_fake_agent_matches_headless_run(sample_run, tmp_path):
-    """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`."""
+    """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`,
+    beside the note that an agent started the project."""
     from rushes.agent.fake import FakeAgent
 
     base = tmp_path / "agent"
@@ -1042,6 +1055,7 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     agent = base
     a = _normalised_tree(sample_run.out, {str(head): "<ROOT>"})
     b = _normalised_tree(base / "out", {str(agent): "<ROOT>"})
+    assert json.loads(b.pop("project.json"))["started_by"] == "agent"
     assert a.keys() == b.keys(), sorted(set(a) ^ set(b))
     differ = [k for k in a if a[k] != b[k]]
     first = next(iter(differ), None)

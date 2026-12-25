@@ -411,6 +411,7 @@ _shared(
     "how the camera moves",
     "style cover_screen_cuts flow over_headroom",
     min_cut_step=(0, 0.5),
+    close_up=(1, 1.5),
     idle_s=(0, 60),
     max_per_min=(0, 30),
     min_gap_s=(0, 120),
