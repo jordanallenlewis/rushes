@@ -644,6 +644,10 @@ test('a clip that runs through years shows its first and last picture, and the s
   await expect(row.getByTestId('part-shown').locator('.thumb')).toHaveCount(2);
   const at = await row.getByTestId('part-shown').locator('img').evaluateAll((all) => all.map((i) => (i as HTMLImageElement).alt));
   expect(at[1]).toBe('Last picture, 2023');
+  // the two pictures are asked for at the first and the last moment that shows
+  const asked = await row.getByTestId('part-shown').locator('img').evaluateAll((all) => all.map((i) => Number(new URL((i as HTMLImageElement).src).searchParams.get('at'))));
+  expect(asked[0]).toBeCloseTo(shown().from, 0);
+  expect(asked[1]).toBeGreaterThan(24.5);
   await row.click();
   await box.getByRole('button', { name: 'Shorter' }).click();
   await expect.poll(() => shown().from + shown().hold).toBeCloseTo(25, 1); // still up to the end

@@ -176,7 +176,7 @@ def test_without_a_storyboard_the_words_choose_the_part_too():
 
 
 # ------------------------------------------------------------------------------------------- what the profile says of a clip
-def test_the_least_time_of_the_profile_is_kept(tmp_path):
+def test_the_least_time_setting_of_the_profile_is_kept(tmp_path):
     text = "All of this we can read very well and quite easily from the map here ."
     st, plan = told(tmp_path, text, {**MAP, "years": []})
     late, short, _ = pic_of(st, plan)
@@ -217,7 +217,7 @@ def test_long_words_without_full_stops_stay_small():
     assert max(len(p.get("times", [])) for p in said.values()) <= 3
 
 
-def test_the_part_the_profile_chose_is_kept(tmp_path):
+def test_the_part_and_layout_settings_of_the_profile_are_kept(tmp_path):
     st, plan = told(tmp_path, "Look at the map , because this decade is the warmest .", {**MAP, "at_s": 7.5, "layout": "screen"})
     s, _, _ = pic_of(st, plan)
     assert s["from"] == 7.5 and s["layout"] == "screen"
@@ -231,7 +231,7 @@ def spans_of(s, inserts, start=0.0, hold=2.0, frames=600):
     )
 
 
-def test_an_approval_keeps_the_settings_of_the_profiles_clip():
+def test_an_old_approval_keeps_the_transition_and_other_settings_of_the_profile():
     ins = {"map": {**MAP, "layout": "screen", "transition_s": 0.6, "min_s": 1.0}}
     (sp,), odd = spans_of({}, ins)  # an old approval: nothing was written down about the speaker
     assert not odd and (sp["layout"], sp["transition_s"], sp["kind"], sp["ease"]) == ("screen", 0.6, "data", "smooth")
@@ -250,8 +250,8 @@ def test_a_clip_of_the_storyboard_keeps_the_default():
 
 def test_a_clip_that_ends_with_its_file_never_runs_out():
     """The full words make the part a few tenths longer than the storyboard thought: it starts that much earlier."""
-    (sp,), odd = spans_of({}, {}, start=16.0, hold=3.8)
-    assert sp["f1"] - sp["f0"] == 120 and sp["clip_f0"] + 120 == 600 and not odd
+    (sp,), odd = spans_of({}, {}, start=16.2, hold=3.8)
+    assert sp["f1"] - sp["f0"] == 120 and sp["clip_f0"] == 480 and not odd
     want = {"from": 16.2, "still": False}
     assert check._starts(sp, want, 30.0) == pytest.approx(16.0)
     assert check._starts({**sp, "clip_f0": 300}, want, 30.0) == 16.2, "another part of the clip is no such thing"
@@ -322,6 +322,130 @@ def test_the_film_plays_the_end_of_the_clip(tmp_path):
     assert mid[1] > 180 and mid[0] < 80
 
 
+@needs_ffmpeg
+def test_from_the_words_to_the_finished_film(tmp_path, capsys, monkeypatch):
+    """The whole way: a project whose words say "today", a map of the profile that runs from 1880 to 2023 (red, then lime for
+    its last years) with ``layout = "screen"``, a storyboard, its approval, the film and its upload details."""
+    from rushes.cli import main
+
+    from .test_broll_stage import _ff, _frames, _run, _take
+
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    folder = _take(tmp_path)
+    spec = json.loads((folder / "transcript.json").read_text())
+    for k, w in {6: "the", 7: "map", 10: "today", 14: "warm."}.items():
+        spec["words"][k]["w"] = w
+    (folder / "transcript.json").write_text(json.dumps(spec))
+    (folder / "screen-map.mp4").unlink()
+    (clips := tmp_path / "clips").mkdir()
+    halves = "color=c=red:s=640x360:r=30:d=6[a];color=c=lime:s=640x360:r=30:d=4[b];[a][b]concat=n=2:v=1"
+    _ff("-f", "lavfi", "-i", halves, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", clips / "map.mp4")
+    (clips / "map.mp4.json").write_text(json.dumps({"generated": True, "provider": "local:x"}))
+    toml = tmp_path / "br.toml"
+    head = toml.read_text().split("[broll.inserts.map]")[0]
+    toml.write_text(
+        head + 'library = "../clips"\n[broll.inserts.map]\nfile = "map.mp4"\nphrases = ["the map"]\nyears = [1880, 2023]\nmax_s = 3.0\nmin_s = 1.0\n'
+        'layout = "screen"\ntransition_s = 0\n[camoverlay]\nenabled = true\nstyle = "rounded"\n[captions]\nburn = false\n'
+        "[thumbnails]\ncount = 0\n[retakes]\nenabled = false\n"
+    )
+    prof = ["--profile", str(toml), "--out", str(tmp_path / "out"), "--json"]
+    assert main(["storyboard", "make", str(folder), *prof, "--sketch"]) == 0
+    doc = json.loads((tmp_path / "out/work/storyboard/proposal.json").read_text())
+    (pic,) = [s for b in doc["beats"] for s in bind._shown(b)]
+    assert pic["layout"] == "screen" and pic["from"] + pic["hold"] == pytest.approx(10.0, abs=0.02)
+    assert main(["storyboard", "approve", str(folder), *prof]) == 0
+    capsys.readouterr()
+    out = _run(tmp_path, folder, "review.storyboard=ask")
+    (sp,) = read_artifact(out / "work/broll.json", "broll")["spans"]
+    assert (sp["layout"], sp["transition_s"], sp["fade"], sp["joins"]) == ("screen", 0.0, 0.0, {"in": "cut", "out": "cut"})
+    film = _frames(out / "out/master.mp4")
+    shown = film[sp["f0"] + 1 : sp["f1"] - 1]
+    lime = (shown[..., 1] > 180) & (shown[..., 0] < 80) & (shown[..., 2] < 80)
+    assert lime.mean() > 0.99, "only the last years of the map, over the whole frame, without the speaker"
+    args = ["run", str(folder), *prof, "--hardware", "cpu", "--only", "package"]
+    main(
+        [
+            *args,
+            *(
+                x
+                for s in ("cut.lead_in=0", "cut.tail=0", "qa.min_lead_s=0", "qa.min_tail_s=0", "review.storyboard=ask")
+                for x in ("--set", s)
+            ),
+        ]
+    )
+    meta = read_artifact(out / "out/meta.json", "meta")
+    assert meta["status"]["containsSyntheticMedia"] is True and "the clip “map” at 0:02" in meta["generated"]["say"]
+
+
+@needs_ffmpeg
+def test_focus_and_screen_of_the_profile_reach_the_picture(tmp_path):
+    from .test_broll_stage import _run, _take
+
+    folder = _take(tmp_path, extra='screen = "tilt"\nfocus = [0, 0, 320, 180]')
+    out = _run(tmp_path, folder, "cut.max_pause=5")
+    ctx = _ctx_of(out, folder, tmp_path)
+    pins.write(
+        ctx.work, {"broll": [{"key": "only", "id": ""}, ask(shows("screen-map.mp4", at=3.0, hold=1.9), spans=((2.0, 6.0),))]}
+    )
+    assert run_stage(ctx, load_stages()["broll"])
+    (sp,) = read_artifact(ctx.w("broll.json"), "broll")["spans"]
+    assert sp["picture"]["screen"]["mode"] == "tilt" and sp["picture"]["focus"]["source"]
+
+
+@needs_ffmpeg
+def test_the_years_in_a_picture_are_looked_for_once(tmp_path, monkeypatch):
+    """A clip that gets brighter, and a reader that reads the brightness as a year."""
+    from .test_broll_stage import _ff
+
+    clip, look = tmp_path / "clip.mp4", tmp_path / "look"
+    _ff("-f", "lavfi", "-i", "color=c=black:s=320x180:r=30:d=4,geq=lum='20+50*T':cb=128:cr=128", "-pix_fmt", "yuv420p", clip)
+    reads = []
+
+    def read(im):
+        reads.append(1)
+        return ["Global map", str(1880 + round(float(np.asarray(im).mean()) / 2))]
+
+    monkeypatch.setattr(in_time, "_reader", lambda: read)
+    run = in_time.counter(clip, look, 4.0)
+    assert run[0][0] == 0.0 and run[-1][0] == 1.0 and run[-1][1] - run[0][1] > 50 and len(reads) == CT.READS
+    assert in_time.counter(clip, look, 4.0) == run == in_time.kept_counter(look) and len(reads) == CT.READS
+    monkeypatch.setattr(in_time, "_reader", lambda: lambda im: ["no year"])
+    assert in_time.counter(clip, tmp_path / "other", 4.0) == [] == in_time.kept_counter(tmp_path / "other")
+
+
+def test_the_maker_and_the_page_use_the_years_in_the_picture(tmp_path, monkeypatch):
+    run = [[0.0, 1880], [1.0, 2023]]
+    (tmp_path / "map.mp4").write_bytes(b"x")
+    monkeypatch.setattr(
+        "rushes.storyboard.read.look_at_file", lambda p, *a: {"kind": "video", "dir": str(tmp_path / "look"), "duration": 9.0}
+    )
+    asked = []
+    monkeypatch.setattr(in_time, "counter", lambda path, folder, s: asked.append(path.name) or run)
+    me = SimpleNamespace(reader=SimpleNamespace(take=tmp_path, root=tmp_path))
+    of = propose.Maker._counter(me, {"files": [], "library": [{"name": "map.mp4", "path": str(tmp_path / "map.mp4")}]})
+    assert of("map.mp4") == run == of("map.mp4") and asked == ["map.mp4"]
+
+
+def test_the_pages_files_know_the_years_in_the_picture(take):  # noqa: F811
+    from rushes.serve.storyboard import Boards
+
+    (folder,) = (d for d in (take / "_rushes/.look").iterdir() if d.is_dir())
+    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}')
+    boards = Boards()
+    files = boards.files(take, "talking-head")
+    assert boards.pictures(take, take / "_rushes/talking-head", None, files)[0]["fit"] == {"run": [[0.0, 1880], [1.0, 2023]]}
+
+
+def test_the_check_of_the_film_knows_whether_the_speaker_was_approved():
+    want = {**shows("map.mp4", at=1.0), "layout": "screen"}
+    clk = clock((0.0, 5.0))
+    (sp,), _ = follow.pictures([ask(want)], clk, {"map.mp4": 600}, [], [], layout="screen+cam", floor_s=2.5)
+    look = SimpleNamespace(docs={"broll": {"spans": [sp]}}, clock=clk, at=clk.stretches, _shown=lambda a, mine: "")
+    assert check._Look._broll(look, ask(want), "followed") == ""
+    sp["layout"] = "screen+cam"
+    assert "the speaker is over map.mp4" in check._Look._broll(look, ask(want), "followed")
+
+
 # ------------------------------------------------------------------------------------------------ to see and to change
 pytest.importorskip("starlette")
 from .test_serve_storyboard import A, take  # noqa: E402, F401 - the fixture
@@ -350,6 +474,10 @@ def test_the_view_says_which_part_shows_first_and_last(dated):
     (offer,) = dated.page()["offers"]
     dated.do({"do": "take_offer", "offer": offer["id"]})
     got = dated.first()
+    assert (
+        offers.pictures({"seen": edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"] | {"more": []}})[0]["layout"]
+        == "screen"
+    )
     assert got["to"] == pytest.approx(9.0) and got["years"][1] == 2023 and got["speaker"] is False
     assert "to 9.0 of the clip" in steer.text_of(dated.view()) and "without the speaker" in steer.text_of(dated.view())
     row_ = next(p for p in dated.page()["pictures"] if p["file"] == "map.mp4")
