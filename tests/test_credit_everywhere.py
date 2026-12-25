@@ -186,7 +186,7 @@ def test_a_rendered_short_names_whom_it_owes(tmp_path, capsys):
     _package(ctx)
     _pass(ctx)
     items = read_artifact(ctx.o("shorts.json"), "shorts")
-    del items[0]["credits"], items[0]["description"]
+    del items[0]["credits"], items[0]["description"], items[0]["shown"]
     write_artifact(ctx.o("shorts.json"), "shorts", items)
     _names_all(_published(ctx, capsys, "--short", 1))
     items[0]["overlays"] = [o for o in items[0]["overlays"] if o["id"] != "broll-0001"]  # this one had no room
@@ -326,6 +326,95 @@ def test_too_many_credits_are_said_and_not_cut(tmp_path):
     write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": many})
     with pytest.raises(StageFailed, match="credits the footage asks for"):
         _package(ctx)
+
+
+def _made(ctx) -> None:  # noqa: ANN001
+    """What the render writes beside the video it made: which pictures are in it."""
+    write_artifact(ctx.o("master.json"), "master", {**MASTER, "shown": owed.of_run(ctx.outdir, ctx.p)})
+
+
+MASTER = {"file": "master.mp4", "runtime": 10.0, "width": 960, "height": 540, "captions_burned": True, "pieces": 1}
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("then", ["went back", "work is gone", "work is gone, old run"])
+def test_what_the_video_was_made_of_counts_not_what_was_planned_later(then, tmp_path, capsys):
+    from rushes import montage
+
+    ctx = _finished(tmp_path)
+    _run_shorts(ctx)
+    meta = _package(ctx)
+    _pass(ctx)
+    if then != "work is gone, old run":
+        _made(ctx)
+    if then == "went back":  # to the version with the pictures, after a newer plan without them
+        write_artifact(ctx.w("broll.json"), "broll", {"spans": [], "dropped": [], "inserts": {}})
+    else:
+        ctx.w("broll.json").unlink()
+    if then != "work is gone, old run":
+        _names_all(_published(ctx, capsys))
+        _names_all(_published(ctx, capsys, "--short", 1))
+        _names_all(owed.write_beside(tmp_path / "w.mp4", montage.sources_shown([ctx.o("master.mp4")])))
+        kept = ctx.outdir / "versions" / "1" / "out"
+        shutil.copytree(ctx.o("x").parent, kept)
+        for f in (kept / "master.mp4", kept / "cards" / "still.png"):
+            _names_all(owed.write_beside(tmp_path / "w.mp4", montage.sources_shown([f])))
+        _names_all(owed.block(owed.of_file(ctx.o("master.mp4"))))  # the video as somebody's intro
+    write_artifact(ctx.o("meta.json"), "meta", {**meta, "snippet": {**meta["snippet"], "description": "My own words."}})
+    assert _cli(capsys, "publish", ctx.take, "--dry-run")[0] != 0
+
+
+@needs_ffmpeg
+def test_an_old_run_without_found_footage_is_published_as_before(tmp_path, capsys):
+    ctx = _finished(tmp_path)
+    ctx.w("broll.json").unlink()
+    shutil.rmtree(sources.folder(ctx.take))
+    _package(ctx)
+    _pass(ctx)
+    assert "Footage" not in _published(ctx, capsys)
+
+
+@needs_ffmpeg
+def test_no_timeline_goes_with_a_picture_nobody_knows(tmp_path):
+    ctx = _finished(tmp_path)
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": {**broll["sources"], "walk.mkv": None}})
+    ctx.stage = None
+    with pytest.raises(RushesError, match="nobody knows where walk.mkv is from"):
+        nle.export_zip(ctx, "resolve", tmp_path / "x.zip")
+    assert not (tmp_path / "x.zip").exists()
+
+
+@needs_ffmpeg
+def test_the_final_check_looks_at_an_opener_too(tmp_path):
+    from rushes.stages import qa
+
+    ctx = _finished(tmp_path)
+    write_artifact(ctx.w("broll.json"), "broll", {"spans": [], "dropped": [], "inserts": {}})
+    opener = sources.folder(ctx.take) / "boat.mkv"
+    ctx.profile.values["render.intro"] = str(opener)
+    ctx.stage = "qa"
+
+    def gates() -> dict:
+        r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+        qa.picture_sources_gate(r)
+        qa.credit_gate(r)
+        return r.gates
+
+    assert gates() == {"picture_sources": True}
+    ctx.profile.values["graphics.credit"] = {"found": True}  # nothing draws a line over an opener: say so, do not pass
+    assert gates() == {"picture_sources": True, "credit_shown": False}
+    ctx.profile.values["graphics.credit"] = {}
+    sources.beside(opener).unlink()
+    assert gates() == {"picture_sources": False}
+
+
+def test_a_reel_used_as_an_opener_brings_its_credits(tmp_path):
+    reel = tmp_path / "reel.mp4"
+    reel.write_bytes(b"x")
+    shown = {"walk.mkv": _doc("walk.mkv")}
+    jsave(reel.with_suffix(".json"), {"schema": "rushes.showcase/1", "file": str(reel), "sources_shown": shown})
+    _names_all(owed.block(owed.of_file(reel)), ["walk.mkv"])
 
 
 # ------------------------------------------------------------------------------------------- nobody adds a way unseen

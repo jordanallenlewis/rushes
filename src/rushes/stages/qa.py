@@ -124,6 +124,7 @@ from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
+from ..footage import owed
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
@@ -687,12 +688,15 @@ def credit_gate(r: QARun) -> None:
     need = CR.needed(broll.get("spans") or [], broll.get("inserts") or {}, float(r.edl["runtime"]), bool(cfg["main"]))
     spans, noted = broll.get("spans") or [], (broll.get("sources") or {}) if cfg["found"] else {}
     own = CR.found(spans, noted)
-    if not need and not own:
+    # a found intro or outro, or a recording with a source: no line is drawn over those
+    bare_files = [n for n, d in owed.others(r.ctx.outdir, r.ctx.p).items() if owed.S.wants_credit(d)] if cfg["found"] else []
+    if not need and not own and not bare_files:
         return
     tol = 1.0 / fps + 1e-6
     lines = [o for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
     shown = [(float(o["out0"]), float(o["out1"])) for o in lines if not o.get("credit")]
     bare = CR.uncovered(need, shown, tol) + CR.unfound(spans, noted, lines, tol)
+    bare += [{"t0": 0.0, "t1": 0.0, "sources": [n]} for n in bare_files]
     r.gates["credit_shown"] = not bare
     need += [(a, b, (n,)) for a, b, n, _ in own]
     r.info["credit"] = {"text": cfg["text"], "needed": [[a, b, list(s)] for a, b, s in need][:50], "uncovered": bare[:50]}
@@ -4405,6 +4409,8 @@ def picture_sources_gate(r: QARun) -> None:
     broll = r.art("work/broll.json", "broll", {}) or {}
     noted, inserts = broll.get("sources") or {}, broll.get("inserts") or {}
     names = list(dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")))
+    noted = {**noted, **(more := owed.others(r.ctx.outdir, r.ctx.p))}
+    names += [n for n in more if n not in names]
     if not names:
         return
     lost = [n for n in names if n in noted and noted[n] is None]

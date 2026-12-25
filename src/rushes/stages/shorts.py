@@ -390,6 +390,7 @@ def shorts(ctx: Ctx) -> None:
 def _owe(ctx: Ctx, k: int, item: dict) -> None:
     """Note whom the Short owes a credit, and write the text that goes with it for a person who uploads it by hand."""
     shown = owed.of_short(ctx.outdir, item, ctx.p)
+    item["shown"] = shown
     own = _own_credit(ctx, item)
     if not own and not any(d is None or owed.S.wants_credit(d) for d in shown.values()):
         return

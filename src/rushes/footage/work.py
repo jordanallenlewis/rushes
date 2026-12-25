@@ -8,6 +8,13 @@ from collections.abc import Callable
 
 from .net import Stopped
 
+MOST_S, LEAST_S, BYTES_S = 600.0, 20.0, 500_000
+
+
+def budget(size: int) -> float:
+    """How long a program may work on a file of ``size`` bytes: a small file cannot hold the computer up for long."""
+    return min(MOST_S, LEAST_S + size / BYTES_S)
+
 
 def run(cmd: list[str], seconds: float, stop: Callable[[], bool] | None = None) -> tuple[int, bytes]:
     """``(exit code, what it printed)``. Raises ``subprocess.TimeoutExpired`` after ``seconds`` and ``Stopped`` as soon as

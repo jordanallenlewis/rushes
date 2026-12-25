@@ -2072,7 +2072,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
         # the text may have been edited by hand since: no video goes out without the credit its footage asks for
         text = str((meta.get("snippet") or {}).get("description") or "")
         fix = f"put them back, or: rushes run {args.take} --profile {prof.name} --from package"
-        owed.check(text, owed.of_run(outdir, prof.get), fix)
+        owed.check(text, owed.of_video(outdir, prof.get), fix)
     privacy = args.privacy or prof.get("publish.privacy", "private")
     screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:

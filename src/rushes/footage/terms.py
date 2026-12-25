@@ -30,13 +30,21 @@ _PORTS = frozenset(
     "nz pe ph pl pr pt ro rs scotland se sg si th tw ug uk us vn za".split()
 )
 _BAD = (
-    (re.compile(r"\bnc\b|non[- ]?commercial|by-?nc|nc-?(sa|nd)"), "its terms forbid paid use"),
-    (re.compile(r"\bnd\b|no[- ]?deriv|by-?nd"), "its terms forbid changes"),
+    (
+        re.compile(
+            r"\bnc\b|non[- ]?commercial|by-?nc|nc-?(sa|nd)|not for commercial|personal use|private use|educational use|editorial use"
+        ),
+        "its terms forbid paid use",
+    ),
+    (
+        re.compile(r"\bnd\b|no[- ]?deriv|by-?nd|no (?:modif|chang|alter|edit)|not be (?:modif|chang|alter|edit)"),
+        "its terms forbid changes",
+    ),
     (re.compile(r"\bsa\b|share[- ]?alike|by-?sa|copyleft"), "its terms would bind your whole video"),
 )
 _BY = re.compile(r"(?:cc|creative commons)[ -]+(?:by|attribution)[ -]+(\d\.\d)(?:[ -]+([a-z]+))?")
 _ZERO = re.compile(r"(?:cc[ -]?0|(?:cc|creative commons)[ -]zero)(?:[ -]1\.0)?(?: universal)?(?:,? public domain dedication)?")
-_FREE = re.compile(r"public domain(?: mark)?(?: 1\.0)?|pd|pd-[a-z0-9 .-]+")
+_FREE = re.compile(r"(?:creative commons )?public domain(?: mark)?(?: 1\.0)?(?: licen[cs]e| dedication)?|pd|pd-[a-z0-9 .-]+")
 _LINK = re.compile(r"https?://(?:www\.)?creativecommons\.org/([a-z]+)/([a-z-]+)(?:/(\d\.\d))?(?:/([a-z]+))?(?:/[a-z._-]*)?/?")
 NOT_KNOWN, DIFFER = "its terms are not known", "the name of its terms and the link do not agree"
 
@@ -102,18 +110,15 @@ def _read(sign: str) -> dict[str, Any] | None:
 
 def of(name: str, url: str = "", *others: str) -> tuple[dict[str, Any] | None, str]:
     """``(terms, "")`` of a licence that allows the use, or ``(None, why)``. ``name`` and ``url``: as the library calls it
-    and links it; what is given must be understood. ``others``: whatever else it says about the terms; that is held
-    against the rest where it can be read."""
-    clean = lambda x: " ".join(str(x or "").lower().replace("_", "-").split())  # noqa: E731
-    firm = [s for s in (clean(name), *re.split(r"[,;\s]+", clean(url))) if s]
-    loose = [s for s in map(clean, others) if s]
+    and links it. ``others``: whatever else it says about the terms. All that is given must be understood and agree."""
+    clean = lambda x: " ".join(str(x or "").lower().replace("_", "-").split()).rstrip(".")  # noqa: E731
+    signs = [s for s in (clean(name), *re.split(r"[,;\s]+", clean(url)), *map(clean, others)) if s]
     for pattern, why in _BAD:
-        if any(pattern.search(s) for s in firm + loose):
+        if any(pattern.search(s) for s in signs):
             return None, why
-    said = [_read(s) for s in firm]
-    if not said or None in said:
+    all_ = [t for s in signs if (t := _read(s))]
+    if not signs or len(all_) < len(signs):
         return None, NOT_KNOWN
-    all_ = [t for t in said if t] + [t for s in loose if (t := _read(s))]
     ids = {t["id"] for t in all_}
     if len(ids) > 1:  # "3.0 de" beside a link to 3.0: the same licence, once with its country
         whole_, *more = sorted(ids, key=len, reverse=True)

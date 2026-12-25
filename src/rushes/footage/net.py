@@ -113,12 +113,16 @@ def _connect(host: str, end: float, owner: Any) -> http.client.HTTPSConnection:
 
 
 @contextmanager
-def _open(url: str, hosts: tuple[str, ...], seconds: float) -> Iterator[tuple[http.client.HTTPResponse, float]]:
+def _open(
+    url: str, hosts: tuple[str, ...], seconds: float, stop: Callable[[], bool] | None = None
+) -> Iterator[tuple[http.client.HTTPResponse, float]]:  # fmt: skip
     from ..cards import _SocketOwner  # noqa: PLC0415
 
     end = time.monotonic() + seconds
     for _ in range(HOPS + 1):
         u = checked(url, hosts)
+        if stop is not None and stop():  # also before each redirect
+            raise Stopped
         owner = _SocketOwner()
         conn = _connect(u.hostname or "", end, owner)
 
@@ -173,14 +177,16 @@ def _blocks(r: http.client.HTTPResponse, end: float, most: int, stop: Callable[[
         raise Refused("The file did not arrive whole.")
 
 
-def read(url: str, hosts: tuple[str, ...], *, most: int = JSON_MOST, seconds: float = JSON_S) -> bytes:
-    with _open(url, hosts, seconds) as (r, end):
-        return b"".join(_blocks(r, end, most))
+def read(
+    url: str, hosts: tuple[str, ...], *, most: int = JSON_MOST, seconds: float = JSON_S, stop: Callable[[], bool] | None = None
+) -> bytes:  # fmt: skip
+    with _open(url, hosts, seconds, stop) as (r, end):
+        return b"".join(_blocks(r, end, most, stop))
 
 
-def read_json(url: str, hosts: tuple[str, ...], *, seconds: float = JSON_S) -> Any:
+def read_json(url: str, hosts: tuple[str, ...], *, seconds: float = JSON_S, stop: Callable[[], bool] | None = None) -> Any:
     try:
-        return json.loads(read(url, hosts, seconds=min(seconds, JSON_S)))
+        return json.loads(read(url, hosts, seconds=min(seconds, JSON_S), stop=stop))
     except (ValueError, RecursionError):
         raise Refused("The library gave an answer Rushes cannot read.") from None
 
@@ -192,7 +198,7 @@ def download(
     """Bring one file to ``dst``: ``{bytes, sha256, sha1}``. On any fault nothing is left there."""
     long, short, got = hashlib.sha256(), hashlib.sha1(usedforsecurity=False), 0
     try:
-        with _open(url, hosts, seconds) as (r, end), open(dst, "xb") as out:
+        with _open(url, hosts, seconds, stop) as (r, end), open(dst, "xb") as out:
             said = r.headers.get("Content-Length") or ""
             total = int(said) if said.isdigit() else 0
             for data in _blocks(r, end, most, stop):

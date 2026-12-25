@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -122,7 +123,15 @@ def name(doc: dict[str, Any]) -> str:
 
 def short(doc: dict[str, Any]) -> str:
     """The credit on the picture itself: the maker and the terms."""
-    return f"{plain(doc['maker'], 120)}, {(T.whole(doc['licence']) or {})['label']}"
+    return f"{name(doc)}, {(T.whole(doc['licence']) or {})['label']}"
+
+
+def _ours(path: Path) -> bool:
+    """Whether a file was found by Rushes: it lies in a take's ``found`` folder, or has a name Rushes gives. A take or a
+    folder of the person's own may be called "found" as well."""
+    if path.parent.name != FOLDER:
+        return False
+    return (path.parent.parent / "_rushes").is_dir() or bool(re.fullmatch(r"[a-z]+-.+-[0-9a-f]{8}\.(mkv|jpg)", path.name))
 
 
 def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
@@ -132,7 +141,7 @@ def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
         doc = known(path)
         if doc is not None:
             out[name] = {k: doc[k] for k in ("title", "maker", "page", "licence", "sha256", "kind") if k in doc}
-        elif path.parent.name == FOLDER or beside(path).exists():
+        elif _ours(path) or beside(path).exists():
             out[name] = None
     return out
 

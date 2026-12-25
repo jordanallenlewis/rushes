@@ -1234,7 +1234,7 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
     return rec
 
 
-CREDIT_MAX_H = 0.3  # share of the frame's height the line of a found picture may take
+CREDIT_MAX_H = 0.35  # share of the frame's height the line of a found picture may take
 
 
 def _credit_line(

@@ -59,12 +59,20 @@ def _broll(run: Path) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------------------------------ what is in it
 def of_file(path: Path) -> Shown:
-    """The source of one file, and of the outputs a wall (``rushes montage``) was built from: its manifest names them."""
+    """What one file shows: a picture with a source; a wall or a reel, whose manifest names them; or an output of a run,
+    also of a version that was kept."""
     out = S.shown({path.name: path})
     doc = _json(path.with_suffix(".json"))
-    if isinstance(doc, dict) and doc.get("clip") and isinstance(doc.get("sources_shown"), dict):
+    if isinstance(doc, dict) and isinstance(doc.get("sources_shown"), dict):
         out |= doc["sources_shown"]
-    return out
+    folder = next((f for f in path.parents if f.name == "out"), None)
+    if folder is None or not ((folder / "master.json").is_file() or (folder.parent / "work").is_dir()):
+        return out
+    shorts = folder / "shorts.json"
+    items = read_artifact(shorts, "shorts") if shorts.is_file() else []
+    item = next((s for s in items if Path(str(s.get("file"))).name == path.name), None)
+    get = recorded(folder.parent)
+    return out | (of_short(folder.parent, item, get) if item else of_video(folder.parent, get))
 
 
 def files_with_a_source(run: Path, get: Get) -> list[Path]:
@@ -86,7 +94,8 @@ def notes(run: Path, get: Get) -> list[Path]:
     return [f for p in there for f in (S.beside(p), p.with_suffix(".json")) if f.is_file()]
 
 
-def _others(run: Path, get: Get) -> Shown:
+def others(run: Path, get: Get) -> Shown:
+    """What the recordings, the intro and the outro show of others."""
     out: Shown = {}
     for p in files_with_a_source(run, get):
         out |= of_file(p)
@@ -94,13 +103,28 @@ def _others(run: Path, get: Get) -> Shown:
 
 
 def of_run(run: Path, get: Get) -> Shown:
-    """Every picture of others in the video of a run."""
-    return {**(_broll(run).get("sources") or {}), **_others(run, get)}
+    """Every picture of others that the plan of a run shows (``work/``): what a stage makes its output from."""
+    return {**(_broll(run).get("sources") or {}), **others(run, get)}
+
+
+def of_video(run: Path, get: Get) -> Shown:
+    """Every picture of others in the finished video (``out/``). The render wrote down what it put in; the plan can be a
+    newer one (after going back to an older version) or gone. A video older than that note goes by the plan, and without
+    a plan nobody can tell: then a take with found footage has an unknown picture."""
+    made = _json(Path(run) / "out" / "master.json")
+    now = of_run(run, get)
+    if isinstance(made, dict) and isinstance(made.get("shown"), dict):
+        return {n: now.get(n) or d for n, d in made["shown"].items()}
+    if not (Path(run) / "work" / "broll.json").is_file() and any(S.files(p) for p in Path(run).parents[:4]):
+        return {**now, "a found picture (work/broll.json is gone)": None}
+    return now
 
 
 def of_short(run: Path, item: dict[str, Any], get: Get) -> Shown:
     """Every picture of others in one Short (an item of out/shorts.json): the pictures laid over the voice that it kept,
     and the recordings. Only a reframed Short shows the former; where it does not say which, all that show meanwhile."""
+    if isinstance(item.get("shown"), dict):
+        return dict(item["shown"])  # what was put in when it was made
     doc = _broll(run)
     known = doc.get("sources") or {}
     a, b = float(item.get("t0") or 0.0) - NEAR_S, float(item.get("t1") or 0.0) + NEAR_S
@@ -112,7 +136,7 @@ def of_short(run: Path, item: dict[str, Any], get: Get) -> Shown:
             here = str(sp.get("overlay")) in kept if kept is not None and sp.get("overlay") else sp["out0"] < b and sp["out1"] > a
             if name in known and here:
                 out[name] = known[name]
-    return {**out, **_others(run, get)}
+    return {**out, **others(run, get)}
 
 
 # ------------------------------------------------------------------------------------------------------ how it is said
@@ -178,13 +202,17 @@ def beside(video: Path) -> Path:
     return video.with_name(f"{video.stem}.credits.txt")
 
 
-def write_beside(video: Path, shown: Shown) -> str:
-    """Put the credits next to a video that has no description of its own; "" (and no old file) where none is owed."""
+def refuse_unknown(shown: Shown) -> None:
     if lost := [n for n, d in shown.items() if d is None]:
         raise RushesError(
             "gate_failed", f"nobody knows where {', '.join(lost)} is from, so nobody can say what its terms ask for",
             fix="find the picture again (rushes footage), or leave it out",
         )  # fmt: skip
+
+
+def write_beside(video: Path, shown: Shown) -> str:
+    """Put the credits next to a video that has no description of its own; "" (and no old file) where none is owed."""
+    refuse_unknown(shown)
     text, path = block(shown, 1 << 30), beside(video)
     if text:
         path.write_text(text + "\n", encoding="utf-8")

@@ -36,7 +36,7 @@ from . import sources
 from . import terms as T
 from .libraries import PHOTO, Library
 from .net import Progress, Refused, Stopped, download
-from .work import run
+from .work import budget, run
 
 VIDEO_MOST, VIDEO_S = 2 << 30, 30 * 60.0
 PHOTO_MOST, PHOTO_S = 200 << 20, 5 * 60.0
@@ -44,8 +44,6 @@ PREVIEW_MOST, PREVIEW_S = 120 << 20, 3 * 60.0
 PICTURE_MOST, PICTURE_S = 8 << 20, 30.0
 SIDE_MOST, PIXELS_MOST = 8192, 120_000_000
 STILL_SIDE = 7680  # a kept photo is at most this long
-WORK_S = 600.0  # a program that works on a file from outside ends after this
-WORK_LEAST_S, WORK_BYTES = 20.0, 500_000  # or sooner: this long, and a second more for so many bytes of the file
 ANEW_SIDE = 4096  # a video that must be written once more is at most this long
 SQUEEZE_MOST = 4.0  # points of real films are not further from square
 OPENS_S = 60.0
@@ -61,7 +59,7 @@ BAD = "This file does not open as a {}. It was not kept."
 Stop = Callable[[], bool]
 
 
-def _ffmpeg(args: list[str], seconds: float = WORK_S, stop: Stop | None = None) -> bool:
+def _ffmpeg(args: list[str], seconds: float, stop: Stop | None = None) -> bool:
     try:
         return run(["ffmpeg", "-v", "error", "-nostdin", "-y", *args], seconds, stop)[0] == 0
     except subprocess.TimeoutExpired:
@@ -92,7 +90,7 @@ def clean_video(src: Path, dst: Path, form: str = "matroska", stop: Stop | None 
     upright = _upright(vs)
     if upright is None:
         raise bad
-    seconds = min(WORK_S, WORK_LEAST_S + src.stat().st_size / WORK_BYTES)
+    seconds = budget(src.stat().st_size)
     same = not upright and _ffmpeg([*head, "-c", "copy", *tail], seconds, stop) and _opens(dst, stop)
     if not same:  # or an old container without times of its own: written once more, as near to it as the eye can tell
         dst.unlink(missing_ok=True)
@@ -167,7 +165,9 @@ def clean_photo(src: Path, dst: Path, side: int = STILL_SIDE, quality: int = 95)
     return {"width": upright.width, "height": upright.height}
 
 
-def look(row: dict[str, Any], lib: Library, what: str, dst: Path, *, may: Callable[[], None] | None = None) -> Path:
+def look(
+    row: dict[str, Any], lib: Library, what: str, dst: Path, *, may: Callable[[], None] | None = None, stop: Stop | None = None
+) -> Path:
     """The small picture or the preview of a search result, brought in and checked like the file itself, kept at ``dst``.
     ``may`` is called right before the library is asked; what it raises keeps that from happening."""
     if dst.is_file():
@@ -182,7 +182,7 @@ def look(row: dict[str, Any], lib: Library, what: str, dst: Path, *, may: Callab
         with lib.room:
             if may is not None:
                 may()
-            download(url, lib.hosts, raw, most=most, seconds=seconds)
+            download(url, lib.hosts, raw, most=most, seconds=seconds, stop=stop)
         if what == "picture":
             clean_photo(raw, new, side=640, quality=85)
         else:

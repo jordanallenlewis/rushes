@@ -108,10 +108,10 @@ def clean_words(words: str, prof: Any) -> str:
     from ..detect import scan_text  # noqa: PLC0415
 
     private = prof.get("scan.words") if prof is not None else None
-    if scan_text(str(words), True, True, private):
-        raise RushesError("usage", "These words look private. They were not sent.", fix="search with other words")
     text = " ".join(re.sub(r"[^\w\s'’-]|_", " ", str(words)).split())
     text = " ".join(w for w in (x.strip("-'’") for x in text.split()) if w)
+    if any(scan_text(t, True, True, private) for t in (str(words), text, text.replace("-", " "))):  # as typed, and as sent
+        raise RushesError("usage", "These words look private. They were not sent.", fix="search with other words")
     if not text:
         raise RushesError("usage", "There are no words to search with.", fix="type one to three words")
     if len(text) > WORDS_CHARS or len(text.split()) > WORDS_MOST:
@@ -160,8 +160,13 @@ def _keep(take: Path, found: libraries.Found) -> dict[str, Any]:
 
 def _prune(take: Path) -> None:
     fetch.tidy(scratch(take))
-    old = sorted((scratch(take) / "answers").glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP]
-    for p in old:
+    dated = []
+    for p in (scratch(take) / "answers").glob("*.json"):
+        try:
+            dated.append((p.stat().st_mtime, p))
+        except OSError:
+            pass  # another search tidied it away
+    for _, p in sorted(dated)[:-KEEP]:
         p.unlink(missing_ok=True)
         shutil.rmtree(scratch(take) / "looks" / p.stem, ignore_errors=True)
 
@@ -204,7 +209,7 @@ def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VID
             refuse_private(take, run)
             if (left := end - time.monotonic()) <= 0:
                 raise net.Refused("The library took too long.")
-            return net.read_json(url, lib.hosts, seconds=left)
+            return net.read_json(url, lib.hosts, seconds=left, stop=lambda: projects.is_private(run, take))
 
         try:
             answer = lib.search(text, kind, ask)
@@ -216,6 +221,7 @@ def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VID
 
     with ThreadPoolExecutor(len(to)) as pool:
         got = list(pool.map(one, to))
+    refuse_private(take, run)
     left: Counter[str] = Counter()
     lists = []
     for answer, _ in got:
@@ -240,18 +246,26 @@ def look(take: Path, run: Path, key: str, what: str) -> str:
     rel = f"{SCRATCH}/looks/{key}/{name}"
     if not (Path(take) / rel).is_file():
         may = lambda: refuse_private(take, run)  # noqa: E731
-        fetch.look(row, libraries.of(row["library"]), what, Path(take) / rel, may=may)
+        fetch.look(row, libraries.of(row["library"]), what, Path(take) / rel, may=may, stop=_marked_since(take, run, None))
     return rel
 
 
-def _said(take: Path, run: Path, row: dict[str, Any], lib: libraries.Library) -> list[tuple[float, float, str]]:
+def _said(
+    take: Path, run: Path, row: dict[str, Any], lib: libraries.Library, stop: Callable[[], bool] | None = None
+) -> list[tuple[float, float, str]]:
     """The library's captions of a clip, kept beside its other looks; none is no trouble."""
     p = scratch(take) / "looks" / row["id"] / "captions.txt"
     if not p.is_file():
         if not row["captions"] or projects.is_private(run, take):
             return []
         try:
-            text = net.read(row["captions"], lib.hosts, most=2 << 20).decode("utf-8", errors="replace")
+            text = net.read(row["captions"], lib.hosts, most=2 << 20, stop=_marked_since(take, run, stop)).decode(
+                "utf-8", errors="replace"
+            )
+        except net.Stopped:
+            if stop is not None and stop():
+                raise
+            return []
         except net.Refused:
             return []
         with atomic_write(p) as tmp:
@@ -272,7 +286,9 @@ def get(
         if row["kind"] == libraries.PHOTO:
             return []
         hold = max(0.5, float(about["seconds"]))
-        return stretch.suggest(path, float(facts["seconds"]), hold, words or about["words"], _said(take, run, row, lib), stop)
+        return stretch.suggest(
+            path, float(facts["seconds"]), hold, words or about["words"], _said(take, run, row, lib, stop), stop
+        )
 
     there = fetch.there(take, row)
     if there is None:

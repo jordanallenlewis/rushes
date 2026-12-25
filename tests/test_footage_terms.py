@@ -79,6 +79,12 @@ def test_text_of_a_library_is_one_plain_line():
         (("CC BY 4.0", "https://example.com/?x=creativecommons.org/licenses/by/4.0/"), "not known"),
         (("CC BY 3.0 atlantis", ""), "not known"),
         (("", CC + "by/4.0/, " + CC + "by-nc/4.0/"), "paid use"),
+        (("", CC + "publicdomain/", "Not for commercial use"), "paid use"),
+        (("CC BY 4.0", "", "Free for personal use only"), "paid use"),
+        (("CC BY 4.0", "", "No modifications allowed"), "changes"),
+        (("", CC + "publicdomain/", "All rights reserved."), "not known"),
+        (("Public domain", "", "In copyright"), "not known"),
+        (("CC BY 4.0", "", "Ask the maker first"), "not known"),
     ],
 )
 def test_one_bad_sign_or_two_that_differ_are_enough(signs, why):
@@ -94,6 +100,8 @@ def test_one_bad_sign_or_two_that_differ_are_enough(signs, why):
         (("CC BY 3.0 igo", CC + "by/3.0/igo/"), "CC-BY-3.0-IGO", "CC BY 3.0 IGO", CC + "by/3.0/igo/"),
         (("CC BY 4.0", CC + "by/4.0/deed.de"), "CC-BY-4.0", "CC BY 4.0", CC + "by/4.0/"),
         (("CC BY 4.0", CC + "by/4.0", "cc-by-4.0", "Creative Commons Attribution 4.0"), "CC-BY-4.0", "CC BY 4.0", CC + "by/4.0/"),
+        (("", CC + "by/2.0/", "Creative Commons Attribution 2.0 Generic"), "CC-BY-2.0", "CC BY 2.0", CC + "by/2.0/"),
+        (("", CC + "publicdomain/", "Creative Commons Public Domain license."), "public-domain", "Public domain", ""),
         (("CC BY 2.0", "http://creativecommons.org/licenses/by/2.0/legalcode"), "CC-BY-2.0", "CC BY 2.0", CC + "by/2.0/"),
     ],
 )

@@ -778,7 +778,9 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         text, timeline = xmeml(tl, urls), "timeline.xml"
     else:
         text, timeline = otio_json(tl, urls), "timeline.otio"
-    credits = owed.block(owed.of_run(ctx.outdir, ctx.p), 1 << 30)
+    shown = owed.of_run(ctx.outdir, ctx.p)
+    owed.refuse_unknown(shown)
+    credits = owed.block(shown, 1 << 30)
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:

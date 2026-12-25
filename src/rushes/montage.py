@@ -51,7 +51,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .artifacts import read_artifact
 from .contract import RushesError
 from .ffpipe import Pipe
 from .footage import owed
@@ -664,12 +663,6 @@ def sources_shown(files: Iterable[str | Path]) -> owed.Shown:
     out: owed.Shown = {}
     for f in map(Path, files):
         out |= owed.of_file(f)
-        run = f.parent.parent
-        if f.parent.name != "out" or not (run / "work").is_dir():
-            continue
-        items = read_artifact(run / "out" / "shorts.json", "shorts") if (run / "out" / "shorts.json").is_file() else []
-        item = next((s for s in items if Path(str(s.get("file"))).name == f.name), None)
-        out |= owed.of_short(run, item, owed.recorded(run)) if item else owed.of_run(run, owed.recorded(run))
     return out
 
 

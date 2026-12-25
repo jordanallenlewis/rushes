@@ -259,7 +259,7 @@ def test_the_time_to_work_on_a_file_goes_by_its_size(film, tmp_path, monkeypatch
     monkeypatch.setattr(fetch, "run", lambda cmd, seconds, stop=None: given.append(seconds) or (1, b""))
     with pytest.raises(net.Refused):
         fetch.clean_video(film, tmp_path / "new.mkv")
-    assert given and max(given) < fetch.WORK_LEAST_S + 5 < fetch.WORK_S
+    assert given and max(given) < 25 < fetch.budget(1 << 30)
 
 
 def test_a_large_film_written_once_more_keeps_a_sane_size(tmp_path):

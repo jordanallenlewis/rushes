@@ -163,6 +163,18 @@ def _take_closed(take: Path) -> str:
         return "unreadable"
 
 
+def _on_the_way(link: Path) -> set[Path]:
+    """The folder of every step from a link to its file: a link may lead there over a private take."""
+    out: set[Path] = set()
+    at = link
+    for _ in range(41):  # as many as a system follows
+        if not at.is_symlink():
+            return out | {link.resolve().parent}
+        at = Path(os.path.abspath(at.parent.resolve() / os.readlink(at)))
+        out.add(at.parent)
+    raise OSError("links that go round in a circle")
+
+
 def private_why(outdir: Path, take: Path | None = None) -> str:
     """Why Rushes asks no library on the internet here (``rushes.footage``): ``marked``, ``unreadable`` (a project file
     that is damaged may have said so), or "" when it may ask.
@@ -173,7 +185,9 @@ def private_why(outdir: Path, take: Path | None = None) -> str:
         places = {Path(p) for p in (outdir, take) if p is not None}
         if take is not None and Path(take).is_dir():
             with os.scandir(take) as it:
-                places |= {Path(e.path).resolve().parent for e in it if e.is_symlink()}
+                for e in it:
+                    if e.is_symlink():
+                        places |= _on_the_way(Path(e.path))
         places |= {p.resolve() for p in places} | {Path(os.path.abspath(p)) for p in places}
     except (OSError, RuntimeError):  # RuntimeError: links that go round in a circle
         return "unreadable"

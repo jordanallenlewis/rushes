@@ -154,3 +154,35 @@ def test_the_space_agency_is_named_wherever_its_pictures_are_kept():
     assert f.terms == L.Space.TERMS
     (f,) = _commons(**facts, Artist="Jane Doe").found
     assert not f.terms["credit"]
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        {"photographer": "Alex Smith/Getty Images"}, {"photographer": "AP Photo/Jane Doe"}, {"photographer": "Jane Doe/University of X"},
+        {"secondary_creator": "European Space Agency"}, {"secondary_creator": "Japan Aerospace Exploration Agency"},
+        {"photographer": "National Geographic"}, {"photographer": "Blue Origin"}, {"description": "Image credit: Jane Doe"},
+    ],
+)  # fmt: skip
+def test_what_others_made_is_not_the_agencys(made):
+    import copy
+
+    space = copy.deepcopy(ANSWERS["nasa"]["search"])
+    space["collection"]["items"][0]["data"][0].update(made)
+    web = Web()
+    got = L.Space().search("x", L.VIDEO, lambda u: space if "search" in u else web.json(u, L.Space.hosts))
+    assert not got.found and got.left_out == {"others hold rights in it": 2}
+
+
+def test_the_agencys_own_people_and_centres_are_its_own():
+    import copy
+
+    for made in (
+        {"photographer": "NASA/Ben Smith"},
+        {"photographer": "NASA/JPL-Caltech/University of Arizona"},
+        {"description": "Credit: NASA"},
+    ):
+        space = copy.deepcopy(ANSWERS["nasa"]["search"])
+        space["collection"]["items"][0]["data"][0].update(made)
+        web = Web()
+        assert L.Space().search("x", L.VIDEO, lambda u, s=space, w=web: s if "search" in u else w.json(u, L.Space.hosts)).found

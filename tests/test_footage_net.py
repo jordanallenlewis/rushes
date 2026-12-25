@@ -174,3 +174,37 @@ def test_a_proxy_is_asked_for_the_host_only(monkeypatch):
         443,
     ) or (conn._tunnel_host == "api.example.org")
     assert conn._tunnel_headers["Proxy-Authorization"].startswith("Basic ")
+
+
+def test_no_redirect_is_followed_after_a_stop(monkeypatch, tmp_path):
+    asked, stopped = [], []
+
+    class Answer:
+        status, headers = 302, {"Location": "/next"}
+
+    class Line:
+        sock = None
+
+        def request(self, how, path, headers):
+            asked.append(path)
+            stopped.append(1)
+
+        def getresponse(self):
+            return Answer()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(net, "_connect", lambda *a: Line())
+    stop = lambda: bool(stopped)  # noqa: E731
+    hosts = ("example.org",)
+    for call in (
+        lambda: net.download("https://example.org/0", hosts, tmp_path / "f", most=10, seconds=5, stop=stop),
+        lambda: net.read("https://example.org/0", hosts, stop=stop),
+        lambda: net.read_json("https://example.org/0", hosts, stop=stop),
+    ):
+        asked.clear()
+        stopped.clear()
+        with pytest.raises(net.Stopped):
+            call()
+        assert asked == ["/0"]

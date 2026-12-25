@@ -640,14 +640,15 @@ def build_showcase(
                 "cache_hit": hit,
             }
         )
-    said = owed.write_beside(target, owed.of_run(run, owed.recorded(run)))  # first the credits: no reel without them
+    shown = owed.of_run(run, owed.recorded(run))
+    said = owed.write_beside(target, shown)  # first the credits: no reel without them
     assemble(clips, [layer.label for layer in layers], target)
     manifest = {
         "schema": "rushes.showcase/1",
         "file": str(target),
         "requested_length": int(length),
         "layers": records,
-        **({"credits_file": str(owed.beside(target))} if said else {}),
+        **({"credits_file": str(owed.beside(target)), "sources_shown": shown} if said else {}),
     }
     jsave(target.with_suffix(".json"), manifest)
     return manifest

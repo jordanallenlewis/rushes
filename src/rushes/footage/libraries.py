@@ -164,7 +164,14 @@ class Space(Library):
     TERMS = T.named(asks)
     OTHERS = re.compile(
         r"copyright|©|\(c\)|all rights reserved|courtesy|permission|licen[cs]ed|creative commons"
-        r"|\b(ESA|JAXA|Roscosmos|SpaceX|Boeing|Inc|Corp|LLC|Ltd|GmbH)\b",
+        r"|\b(ESA|JAXA|Roscosmos|SpaceX|Boeing|Inc|Corp|LLC|Ltd|GmbH)\b"
+        r"|European Space Agency|Japan Aerospace|Canadian Space Agency|\bcredits?: *(?!.{0,4}NASA)",
+        re.I,
+    )
+    # and whoever made it, where that names somebody else than its own people
+    MAKERS = re.compile(
+        r"getty|\bAP\b|associated press|reuters|\bAFP\b|shutterstock|alamy|national geographic|blue origin|lockheed|northrop"
+        r"|united launch|\bULA\b|virgin|axiom|rocket lab|sierra (space|nevada)|\bCSA\b",
         re.I,
     )
     PEOPLE = re.compile(
@@ -177,7 +184,9 @@ class Space(Library):
         rows = []
         for item in get(f"https://images-api.nasa.gov/search?{urlencode(query)}")["collection"]["items"]:
             about = item["data"][0]
-            if self.OTHERS.search(" ".join(str(v) for v in about.values())):
+            made = str(about.get("photographer") or about.get("secondary_creator") or "")
+            alien = self.MAKERS.search(made) or ("/" in made and "nasa" not in made.lower())
+            if alien or self.OTHERS.search(" ".join(str(v) for v in about.values())):
                 out.without("others hold rights in it")
             else:
                 rows.append((item, about))

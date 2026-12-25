@@ -28,6 +28,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..failed_checks import failed_checks
 from ..fonts import BOLD, INTER_DIR, REGULAR
+from ..footage import owed
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
@@ -719,7 +720,15 @@ def in_source_order(pieces: list[dict]) -> bool:
             "work/cards/**",
             "work/scenes/**",
         ),  # overlay clips in manifests
-        *("work/moves.json", "work/broll/**", "work/sfx.json", "work/mix_sfx.wav", "work/type.json", "work/spokentype/**"),
+        *(
+            "work/moves.json",
+            "work/broll.json",
+            "work/broll/**",
+            "work/sfx.json",
+            "work/mix_sfx.wav",
+            "work/type.json",
+            "work/spokentype/**",
+        ),
     ],
     writes=[
         "out/master.json",
@@ -798,6 +807,7 @@ def render(ctx: Ctx) -> None:
         "expected_frames": info["frames"],
         "colour": {"space": colour.space, "primaries": colour.primaries, "trc": colour.trc, "range": "tv"},
         **info,
+        "shown": owed.of_run(ctx.outdir, ctx.p),  # whose pictures are in this very file (rushes.footage.owed)
     }
     write_artifact(ctx.o("master.json"), "master", out)
     if layered := nle.write_layered(ctx):  # render.export_timeline = "layered": every decision on its own track

@@ -59,12 +59,13 @@ encoded once, because the later steps would show it squeezed. A photo is saved a
 - **Shorts.** A Short gets the credits of the pictures it shows. `rushes publish --short` sends them. If you upload a Short
   yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`.
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
-  (`rushes montage`) have a `.credits.txt` beside them. A found file, or a wall, that you use as intro or outro is credited
-  as well.
+  (`rushes montage`) have a `.credits.txt` beside them. A found file, a reel or a wall that you use as intro or outro is credited
+  as well. None of them is made while a picture in it has lost its source.
 - **On screen.** Set `graphics.credit = { found = true }` with `graphics.enabled = true`
   ([credit footage](credit-footage.md)). A Short then shows the line too, or leaves the picture out where the line has no
-  room.
-- **Publishing.** `rushes publish` refuses a description that lost a credit, for example by an edit of yours.
+  room. Nothing draws a line over a found file used as intro or outro, so the final check then fails (`credit_shown`).
+- **Publishing.** `rushes publish` refuses a description that lost a credit, for example by an edit of yours. It goes by the
+  video that is there, also after you went back to an older version.
 - **Final check.** `picture_sources` fails when a found picture has lost its source or was replaced by another file. The
   check also names every other picture over the voice whose source nobody wrote down. That is no failure: it can be yours.
 
@@ -75,7 +76,8 @@ these recordings, whoever asks it to: not in another style, not with `--out`, no
 and not from a folder whose recordings are links to these. A mark set during a search or a download stops it. A project file
 that is damaged counts as private too. `--clear` takes the mark off for all of them; an agent cannot.
 
-A copy of the recordings in another folder is a new project to Rushes. Mark it as well.
+Rushes cannot see from another folder that it holds the same recordings: a copy of them, or the originals your recordings
+are links to. Mark that folder as well.
 
 ## Limits
 

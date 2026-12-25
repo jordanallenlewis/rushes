@@ -44,6 +44,16 @@
       "type": "integer",
       "minimum": 0,
       "description": "Frames of the intro at the head of the master (qa measures the audio offset after them)."
+    },
+    "shown": {
+      "type": "object",
+      "description": "The pictures of others in this file, by name, each with its source (rushes.footage.owed). null: nobody knows it",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
     }
   },
   "additionalProperties": true

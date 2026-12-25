@@ -212,3 +212,17 @@ def test_what_is_there_already_can_be_used(take, prof, tmp_path, monkeypatch):  
     private(take)
     web.asked.clear()
     assert find.get(take, run, prof, row["id"], 1)["stretches"] and not web.asked
+
+
+def test_a_chain_of_links_through_a_private_take_counts(take, web, tmp_path):  # noqa: F811
+    (origin_ := tmp_path / "originals").mkdir()
+    (origin_ / "walk.mp4").write_bytes(b"x")
+    (take / "walk.mp4").symlink_to(origin_ / "walk.mp4")
+    (other := tmp_path / "other").mkdir()
+    (other / "walk.mp4").symlink_to("../root/harbour/walk.mp4")
+    private(take)
+    assert (other / "walk.mp4").exists() and ask(other) == 2 and not web.asked
+    (loop := tmp_path / "loop").mkdir()
+    (loop / "a.mp4").symlink_to(loop / "b.mp4")
+    (loop / "b.mp4").symlink_to(loop / "a.mp4")
+    assert ask(loop) == 2 and not web.asked

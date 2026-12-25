@@ -115,3 +115,20 @@ def test_the_line_says_what_was_done_and_keeps_the_whole_name():
     assert many in said and "…" not in said
     assert "shortened" in said and "shortened" not in sources.line({**DOC, "kind": "photo"})
     assert "changed" in sources.line({**DOC, "kind": "photo"})
+
+
+def test_only_the_found_folder_of_a_take_makes_a_file_a_found_one(tmp_path):
+    """A take or a folder of one's own that happens to have that name is nobody's library."""
+    own = tmp_path / "found" / "take.mp4"
+    own.parent.mkdir()
+    own.write_bytes(b"x")
+    assert sources.shown({"take.mp4": own}) == {}
+    (tmp_path / "_rushes").mkdir()  # now it is <take>/found
+    assert sources.shown({"take.mp4": own}) == {"take.mp4": None}
+
+
+def test_the_name_on_the_picture_is_whole():
+    many = (
+        "Example Archive of the Old Harbour Town, collection of moving pictures, gift of the family, with thanks, Foto: Jane Doe"
+    )
+    assert sources.short({**DOC, "maker": many}) == f"{many}, CC BY 4.0"

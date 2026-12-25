@@ -176,7 +176,7 @@ def test_a_search_takes_twenty_seconds_at_most(take, run, prof, monkeypatch):  #
     web = stand_in(monkeypatch)
     given = []
 
-    def slow(url, hosts, *, seconds):
+    def slow(url, hosts, *, seconds, **_):
         given.append(seconds)
         if "asset" in url:
             time.sleep(min(seconds, 0.2))
@@ -210,3 +210,18 @@ def test_a_broken_character_does_not_stop_the_search(take, run, prof, monkeypatc
     got = find.find(take, run, prof, "glacier")
     assert "Bro ken" in [r["title"] for r in got["results"]] and len(got["results"]) >= 3 and web.asked
     assert got["left_out"]["its entry is damaged"] == 1
+
+
+@pytest.mark.parametrize("words", ["acme_corp", "acme/corp", "acme  corp", "ACME-corp", "acme corp"])
+def test_a_private_word_is_seen_however_it_is_written(words):
+    with pytest.raises(RushesError, match="look private"):
+        find.clean_words(words, {"scan.words": ["acme corp"]})
+
+
+def test_two_searches_at_once_tidy_up_together(take, run, prof, monkeypatch):  # noqa: F811
+    from concurrent.futures import ThreadPoolExecutor
+
+    stand_in(monkeypatch)
+    monkeypatch.setattr(find, "KEEP", 1)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: find.find(take, run, prof, "glacier"), range(40)))

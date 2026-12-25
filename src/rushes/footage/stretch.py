@@ -23,7 +23,7 @@ import numpy as np
 from ..contract import RushesError
 from ..phrases import is_function, stem
 from .net import Stopped
-from .work import run
+from .work import budget, run
 
 RATE = 2.0  # pictures looked at per second
 SIDE = (64, 36)
@@ -42,7 +42,7 @@ def pictures(path: Path, seconds: float, stop: Callable[[], bool] | None = None)
     cmd = ["ffmpeg", "-v", "error", "-nostdin", *fast, "-t", f"{LOOK_MOST_S:.0f}", "-i", str(path)]
     cmd += ["-vf", f"fps={RATE},scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"]
     try:
-        raw = run(cmd, WORK_S, stop)[1]
+        raw = run(cmd, min(WORK_S, budget(path.stat().st_size)), stop)[1]
     except subprocess.TimeoutExpired:
         raw = b""
     n = len(raw) // (w * h)
