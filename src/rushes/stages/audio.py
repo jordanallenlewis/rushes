@@ -165,7 +165,8 @@ def splice_pcm(
         b0, a1 = bd[i][1], bd[i + 1][0]
         if a1 == b0:
             continue  # contiguous in the source: already continuous
-        hj = min(h, tail_room[i], lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
+        # where speech runs on to the cut there is no pause to stay in, and a hard cut inside a wave is heard as a click
+        hj = min(h, tail_room[i] or h, lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
         j = int(offs[i + 1])
         if any(a < b0 + hj and b > b0 or a < a1 and b > a1 - hj for a, b in banned):
             hj = 0  # a handle would read a prohibited interval: fade inside the pieces instead
@@ -392,6 +393,15 @@ def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> 
 
 def _words_out(ctx: Ctx, pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[tuple[float, float]]:
     return _edit_times(soundrun.transcript(ctx.w("words.json")), pieces, trimmed)
+
+
+def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
+    """The words of the recording (seconds) the joins keep whole: not the ones the cut took out, and a word the cut found
+    to end sooner than written (``word_ends``) ends there."""
+    gone = set(edl.get("trimmed_words") or [])
+    ends = {(a, b): end for p in edl["pieces"] for a, b, end in p.get("word_ends") or []}
+    times = [(float(w["t0"]), float(w["t1"])) for k, w in enumerate(source) if w.get("i", k) not in gone]
+    return [(a, ends.get((a, b), b)) for a, b in times]
 
 
 def _edit_times(source: list[dict] | None, pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[tuple[float, float]]:
@@ -714,7 +724,7 @@ def _audio(ctx: Ctx) -> None:
     source = soundrun.transcript(ctx.w("words.json"))
     src_words = None
     if joins != "fade" and source is not None:
-        src_words = [(float(w["t0"]), float(w["t1"])) for w in source]
+        src_words = _spoken(source, edl)
     splice(
         ctx.w("voice.wav"),
         edl["pieces"],

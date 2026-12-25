@@ -223,6 +223,27 @@
           "text": {
             "type": "string"
           },
+          "words": {
+            "type": "array",
+            "description": "the words of the piece's sentences: what it plays and, at their place, what is out of it. A change of the piece takes them out or puts them back (feedback words)",
+            "items": {
+              "type": "object",
+              "required": ["ref", "text", "src0", "src1"],
+              "properties": {
+                "ref": {"type": "string", "pattern": "^word:", "description": "word:<rush>:<start>-<end> in milliseconds of the recording: what feedback words and edits.json cut_words name"},
+                "text": {"type": "string"},
+                "src0": {"type": "number"},
+                "src1": {"type": "number"},
+                "out": {"enum": ["hand", "trim", "left"], "description": "why it does not play: taken out by a person, by the cut itself (trims), or left out by the approved storyboard; absent: it plays"},
+                "entry": {"type": "string", "description": "hand: the edits.json cut_words entry"},
+                "trim": {"type": "string", "description": "trim: the trim that took it out (keep_trims)"},
+                "sid": {"type": "integer", "description": "left: its sentence"},
+                "rest": {"const": true, "description": "trim, left: a piece ends or starts right beside it, so a part of its sound can still be heard. A change can take it out by hand as well"},
+                "join": {"enum": ["close", "silent"], "description": "hand: close = it ran into its neighbour, listen to the cut; silent = it had no sound of its own"}
+              },
+              "additionalProperties": false
+            }
+          },
           "sentences": {
             "type": "array",
             "description": "the piece's sentences with their whole take times: a dragged edge (feedback edges) keeps a sentence when it passes the middle of the part inside the piece",
