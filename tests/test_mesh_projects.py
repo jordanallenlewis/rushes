@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import sys
@@ -481,6 +482,40 @@ def test_answers_hold_no_folder_of_the_holder(two):
         assert str(pc.home) not in text and str(pc.root) not in text and "mesh_studio" not in text, text[:600]
     assert run["argv"] == [] and run["pid"] is None and run["stderr_tail"] == ""
     pc.post(f"/api/runs/{run['run_id']}/cancel")
+
+
+def test_the_planned_edit_plays_from_another_device(two, sample_run):
+    """What the page plays before there is a video: the plan, its sound, the large words' faces and the captions' font."""
+    from rushes.bigtype import draw
+
+    pc, book, at = two
+    take = pc.root / "planned"
+    run = take / "_rushes" / "talking-head"
+    shutil.copytree(sample_run.take, take)
+    shutil.copytree(sample_run.out, run)
+    ingest = run / "work" / "ingest.json"
+    ingest.write_text(ingest.read_text().replace(str(sample_run.take), str(take)))
+    sound = CLIP[: 5 << 20]  # two pieces
+    (run / "work" / "mix.wav").write_bytes(sound)
+    ask = "/api/takes/planned/live?profile=talking-head"
+    end = time.monotonic() + 60
+    while (plan := book.get(at + ask)).get("making") and time.monotonic() < end:
+        time.sleep(0.2)
+    here, text = pc.get(ask), json.dumps(plan)
+    assert str(pc.home) not in text and str(pc.root) not in text and "mesh_studio" not in text
+    assert plan["state"] == here["state"] == "ready" and plan["rev"] == here["rev"]
+    assert book.get(f"{at}{ask}&rev={plan['rev']}")["same"] is True
+    r = book.http.get(f"{at}/media/planned/talking-head/@sound/mix.wav?v=1")
+    assert r.status_code == 200 and r.content == sound and r.headers["content-type"] == "audio/wav"
+    assert book.http.get(f"{at}/media/planned/talking-head/@sound/voice.wav").status_code == 404
+    pair = next(iter(draw.PAIRS))
+    r = book.http.get(f"{at}/media/planned/@type/{pair}/big")
+    assert r.status_code == 200 and r.content == (draw.FONTS / draw.PAIRS[pair].big).read_bytes()
+    assert r.headers["content-type"] == "font/ttf" and "content-disposition" not in r.headers
+    assert book.http.get(f"{at}/media/planned/@font/none").status_code == 404
+    font = f"/media/planned/@font/{next(iter(plan['captions']['styles'].values()))['font']}"
+    r = book.http.get(at + font)
+    assert r.status_code == 200 and r.content == pc.http.get(font).content and r.headers["content-type"].startswith("font/")
 
 
 def test_hosted_ai_needs_both_owners_to_say_it_is_theirs(two):

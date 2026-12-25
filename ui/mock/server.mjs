@@ -621,6 +621,52 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
   send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
 });
+// Footage the server fetches itself (capabilities.imports): `--imports google,dropbox` names the places, `--imports ""` has
+// none switched on. `rushes serve` has no such thing. The start page stands in for the place's own window.
+const IMPORTS = argv.includes('--imports') ? opt('--imports', '').split(',').filter(Boolean) : null;
+CAPS.imports = IMPORTS !== null;
+const importFiles = []; // newest first
+// `--here`: a recording that arrived before there was a project for it.
+const importHere = argv.includes('--here') ? [{ id: 'up1', name: 'garden walk.mp4', bytes: 8_801_252, until: Math.floor(Date.now() / 1000) + 80_000 }] : [];
+const IMPORTABLE = {
+  'interview.mp4': { bytes: 36_912_209, takes: 1500 }, 'long talk.mov': { bytes: 734_003_200, takes: 600_000 },
+  'view only.mp4': { refused: "The owner of this file doesn't allow downloading it. Ask them to allow it, or for a copy of your own." },
+};
+/** The file as it is now: it waits a moment, moves at a steady pace, and is footage of the project once it is whole. */
+function importNow(f) {
+  const { bytes, takes, refused } = IMPORTABLE[f.name]; const ms = Date.now() - f.at;
+  const base = { id: f.id, source: f.source, project: f.take, name: f.name, bytes: bytes ?? null, moved: 0, retrying: false, message: null };
+  if (ms < 400) return { ...base, name: null, bytes: null, state: 'waiting' };
+  if (refused) return { ...base, state: 'failed', message: refused };
+  if (ms < 400 + takes) return { ...base, state: 'moving', moved: Math.max(1, Math.floor((bytes * (ms - 400)) / takes)) };
+  if (!f.kept) { f.kept = true; const file = { name: f.name, size: bytes, mtime: Date.now() / 1000, kind: kindOf(f.name) }; if (created.has(f.take)) created.get(f.take).files.set(f.name, file); else overlay.set(f.take, [...(overlay.get(f.take) ?? []), file]); }
+  return { ...base, state: 'done', moved: bytes };
+}
+route('GET', '/api/imports', (req, res) => {
+  if (!IMPORTS) return fail(res, 404, 'serve', 'usage', 'not found', 'this server imports nothing');
+  const take = new URL(req.url, 'http://x').searchParams.get('take');
+  send(res, 200, env('serve imports', { sources: IMPORTS, files: importFiles.filter((f) => f.take === take).map(importNow), here: importHere }));
+});
+route('POST', '/api/imports', async (req, res) => {
+  const b = (await body(req)) ?? {}; if (!IMPORTS || !takeOk(res, b.take)) return;
+  const at = importHere.findIndex((f) => f.id === b.id); if (at < 0) return fail(res, 404, 'serve', 'usage', 'That recording is no longer here, or another project uses it.', '');
+  const [f] = importHere.splice(at, 1); const file = { name: f.name, size: f.bytes, mtime: Date.now() / 1000, kind: kindOf(f.name) };
+  if (created.has(b.take)) created.get(b.take).files.set(f.name, file); else overlay.set(b.take, [...(overlay.get(b.take) ?? []), file]);
+  send(res, 200, env('serve imports', {}));
+});
+route('DELETE', '/api/imports/{id}', (req, res, { id }) => {
+  const at = importFiles.findIndex((f) => f.id === id); if (at >= 0) importFiles.splice(at, 1);
+  send(res, 200, env('serve imports', {}));
+});
+route('GET', '/api/imports/start/told.js', (req, res) => { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end("new BroadcastChannel('rushes-import').postMessage({ r: 'ok' });"); });
+route('GET', '/api/imports/start/{place}', (req, res, { place }) => {
+  if (!IMPORTS?.includes(place)) return fail(res, 404, 'serve', 'usage', 'not found', 'this server imports nothing');
+  const q = new URL(req.url, 'http://x').searchParams; const take = q.get('take'); const pick = q.get('pick');
+  if (!takeOk(res, take)) return;
+  if (pick in IMPORTABLE) importFiles.unshift({ id: `im${crypto.randomBytes(4).toString('hex')}`, source: place, take, name: pick, at: Date.now() });
+  q.delete('pick'); res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><title>Choose a file</title><h1>${pick ? 'You can close this window' : 'Choose a file'}</h1>${pick ? '<script src="told.js"></script>' : Object.keys(IMPORTABLE).map((n) => `<p><a href="?${new URLSearchParams([...q, ['pick', n]]).toString().replace(/&/g, '&amp;')}">${n}</a></p>`).join('')}`);
+});
 route('POST', '/__mock/drop', async (req, res) => {
   const b = (await body(req)) ?? {}; if (!created.has(b.take)) return fail(res, 404, 'mock', 'usage', 'no such created take', 'create it first');
   created.get(b.take).files.set(b.name, { name: b.name, size: b.size ?? 1000, mtime: Date.now() / 1000, kind: kindOf(b.name) }); send(res, 200, env('mock drop', { ok: true }));

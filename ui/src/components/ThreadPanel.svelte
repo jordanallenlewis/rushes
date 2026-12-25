@@ -15,6 +15,7 @@
   import type { ThreadMessage } from '../lib/types';
   import { place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import { stepInSentence } from '../lib/stepNames';
+  import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
 
   const client = app.client; // of the device this project is on, also when the page has moved on meanwhile
@@ -60,7 +61,8 @@
   const board = $derived(s?.board);
   // After a reload, a change waits until the page knows whether a run is going (and a storyboard change, for its board).
   const unknown = $derived(!!kept.queue.length && !!s && (!s.runKnown || (!!queue[0]?.point?.part && !board?.now)));
-  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || phase !== 'ready' || !!failed));
+  const during = $derived(!!app.caps.live_edit && !!s);
+  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
   const said = $derived(messages.length + queue.length > 0 || !!undecided);
   const confirm = $derived(!!undecided || !!minutes || !!failed);
   const target = $derived(!confirm && !point && answering?.id === replyId ? answering : null);
@@ -83,8 +85,8 @@
     try {
       messages = (await client.thread(take)).messages;
       if (!sending && !failed) {
-        for (const turn of queue.filter(q => arrived(q, messages))) done(turn);
-        failed = queue.find(q => q.sent !== undefined) ?? null;
+        for (const turn of queue.filter(q => !q.held && arrived(q, messages))) done(turn);
+        failed = queue.find(q => q.sent !== undefined && !q.held) ?? null;
         interrupted = !!failed;
       }
       phase = 'ready';
@@ -98,6 +100,29 @@
     if (s && enabled && app.caps.ai_services) void client.aiServices(profile).then(data => {
       noService = data.none.in_use || (data.provider === 'auto' && !data.local.in_use && !data.routing?.available.length);
     }).catch(() => {});
+  });
+  // A change said while a run works: when the run has picked it up, the message and its answer are in the conversation.
+  // A server that started again knows nothing of it: it is sent once more.
+  $effect(() => {
+    if (!during || !s?.live.known) return;
+    const now = s.live.waiting;
+    untrack(() => {
+      let took = false;
+      for (const turn of queue.filter(q => q.held)) {
+        const w = now.find(x => x.id === turn.held);
+        if (w?.state === 'waiting') continue;
+        turn.held = undefined;
+        if (!w) turn.sent = undefined;
+        else if (w.state === 'refused' && !w.result) { turn.why = w.why ?? 'It could not be applied.'; turn.sent = undefined; }
+        else { done(turn); took = true; }
+      }
+      if (took) void load();
+    });
+  });
+  // The run is asked about them, wherever the person is.
+  $effect(() => {
+    if (!during || !queue.some(q => q.held)) return;
+    return whileVisible(() => void s!.live.refresh(), 1500);
   });
   // Newest at the bottom: the log follows what arrives while the reader is at the bottom; scrolled up, it stays where
   // it is and a small "New" button says that something arrived below.
@@ -231,14 +256,14 @@
           if (!text) text = turn.text;
           return;
         }
-        if (!confirmed && seconds >= 60 && s) {
+        if (!confirmed && seconds >= 60 && s && !active) {
           // Only count the steps downstream of a known change. Unknown directions
           // use the last whole run as an upper estimate, before any write.
           const parsed = await client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
           const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
-            const pack = parsed?.understood ? await app.client.reviewPack(take, profile).catch(() => null) : null;
+            const pack = parsed?.understood ? await client.reviewPack(take, profile).catch(() => null) : null;
             understood = understoodLine(parsed, pack);
             minutes = Math.ceil(duration / 60);
             unsure = parsed?.understood === false; // the server reads it again and may find a change
@@ -247,7 +272,12 @@
         }
       }
       turn.sent = messages.length;
-      const said = await client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words });
+      const said = await client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
+      if (said.waiting) {
+        turn.held = said.waiting.id;
+        void s?.live.refresh();
+        return;
+      }
       messages = appendPair(messages, said.message, said.reply);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
@@ -310,6 +340,8 @@
       {#each queue as q, i}
         <div class="msg you">{q.words ?? q.text}
           {#if q === sending}<small>Reading…</small>
+          {:else if q.held}<small>The run picks this up</small>
+          {:else if q.why}<small>Not applied: {q.why}</small><button class="btn sm ghost" onclick={() => cancel(i)}>Dismiss</button>
           {:else if q !== failed && (i || !minutes)}
             <small>Queued</small><button class="btn sm ghost" onclick={() => cancel(i)}>Cancel</button>
           {/if}
@@ -346,7 +378,7 @@
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>{s?.stop ? 'Messages cannot be sent now.' : 'Choose an installed profile to send messages.'}</small>{/if}
     {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
-    {#if enabled && active}<small>Changes wait until this run ends</small>{/if}
+    {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}
       <button class="chip" type="button" aria-label="Remove reference to {label}" onclick={() => { if (s) s.point = null; box?.focus(); }}><span>About {label}</span><Icon name="x" size={12} /></button>
@@ -358,7 +390,7 @@
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
     }}></textarea>
     <div class="send">
-      <button class="btn go" disabled={!text.trim() || readOnly}>{!enabled ? 'Save note' : active && !willAsk ? 'Queue' : 'Send'}</button>
+      <button class="btn go" disabled={!text.trim() || readOnly}>{!enabled ? 'Save note' : active && !willAsk && !during ? 'Queue' : 'Send'}</button>
     </div>
   </form>
 {/if}

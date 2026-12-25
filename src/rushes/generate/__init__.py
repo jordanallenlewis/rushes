@@ -321,6 +321,15 @@ def _metadata_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".json")
 
 
+def was_made(path: Path) -> bool:
+    """Whether ``path`` is a picture that ``image`` made (its record lies beside it and names this very file)."""
+    try:
+        data = json.loads(_metadata_path(path).read_text(encoding="utf-8"))
+        return data.get("generated") is True and data.get("sha256") == _hash_file(path)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
     notices: list[str] = []
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -334,6 +343,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
             pnginfo.add_text("rushes.generate", text)
             with atomic_write(path) as temp:
                 image.save(temp, format="PNG", pnginfo=pnginfo)
+        data = {**data, "sha256": _hash_file(path)}  # of the file as it is kept, with its record inside
     except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
         notices.append(f"could not embed generation metadata in {path.name}: {e}")
     try:
@@ -384,6 +394,16 @@ def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
     if work is None:
         return
     record_decision(Path(work), decision)
+
+
+def record_use(path: Path, ctx: Any) -> None:
+    """A picture made earlier is used again: this run's decisions name it as they name a new one."""
+    try:
+        metadata = json.loads(_metadata_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if metadata.get("generated") is True:
+        _record_decision(ctx, metadata)
 
 
 def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:
@@ -485,8 +505,9 @@ def image(
         safe_prompt = f"{SAFETY_CLAUSE}\n\n{_replace_known_names(' '.join(str(prompt).split()), known_names)}"
         notices.append(f"generation prompt blocked: {e}; used the deterministic plate")
         blocked = True
-    sent_refs = requested_refs if settings.get("send_frames", False) else ()
-    if requested_refs and not sent_refs:
+    # a picture Rushes made itself shows nothing of the footage: it may always be the style reference of the next one
+    sent_refs = tuple(p for p in requested_refs if settings.get("send_frames", False) or was_made(p))
+    if len(sent_refs) < len(requested_refs):
         notices.append("reference frames were not sent because generate.send_frames is false")
     providers = [get("none")] if blocked else _image_providers(settings, local_only)
     maximum = max(0, int(settings.get("max_per_run", 0) or 0))

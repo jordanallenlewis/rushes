@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from rushes import disclosure, generate, hosted, llm, roles
+from rushes import disclosure, generate, hosted, llm, roles, wake
 from rushes.agent import text
 from rushes.serve.runs import Runs
 from rushes.serve.storyboard import Makers
@@ -81,6 +81,18 @@ def test_only_local_generators(monkeypatch):
     with hosted.kept_local():
         assert "cli:paid" not in [p.id for p in generate._provider_order(chosen)]
         assert generate.sound_providers("cli:paid") == []
+
+
+def test_a_run_for_somebody_else_wakes_no_other_computer(monkeypatch):
+    """Waking a model sends its key: for somebody else only a model on this computer is woken."""
+    woken = []
+    monkeypatch.setattr(wake.Model, "begin", lambda self: woken.append(self.base))
+    monkeypatch.setattr(llm, "detect_local", lambda cfg, announce=True: ("http://127.0.0.1:9/v1", "m", "found"))
+    away = {"provider": "openai-compatible", "base_url": "https://example.invalid/v1", "api_key_env": "K"}
+    wake.start(away)
+    with hosted.kept_local():
+        wake.start(away)
+    assert woken == ["https://example.invalid/v1", "http://127.0.0.1:9/v1"]
 
 
 def test_what_is_started_gets_the_same_answer(tmp_path):

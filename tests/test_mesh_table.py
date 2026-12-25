@@ -58,7 +58,7 @@ def test_a_changed_table_is_a_decision():
     rows = sorted(
         f"{m} {p} {r.kind} {r.changes} {r.query} {sorted(r.must.items())}" for (m, p), r in TABLE.items() if isinstance(r, Pass)
     )
-    assert (PROJECTS_V, len(rows), hashlib.sha256("\n".join(rows).encode()).hexdigest()[:12]) == (1, 53, "9b35f9403792")
+    assert (PROJECTS_V, len(rows), hashlib.sha256("\n".join(rows).encode()).hexdigest()[:12]) == (1, 57, "4160e9989183")
 
 
 @pytest.mark.parametrize(

@@ -48,6 +48,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.engines.room",
         "rushes.runplan",
         "rushes.wake",
+        "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
     }
 )
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its

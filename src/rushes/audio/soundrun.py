@@ -56,7 +56,8 @@ def no_speech(source: list[dict] | None, edited: list) -> bool:
 def has_music(rep: dict) -> bool:
     """Whether the audio stage's mix (``work/audio.json``) holds a music bed, explicit or from the soundscape."""
     chosen = any(d.get("kind") == "music" and d.get("chosen") for d in (rep.get("sound") or {}).get("decisions") or [])
-    return chosen or "music" in (rep.get("stages") or {})
+    simple = any(str(s).startswith("music bed ") for s in rep.get("steps") or [])  # the simple chain's bed is only a step
+    return chosen or simple or "music" in (rep.get("stages") or {})
 
 
 def section(ctx: Ctx) -> dict:

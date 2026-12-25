@@ -52,7 +52,9 @@ WORK_S = 900.0
 LINE_MAX = 4 << 20  # one event
 KEEP_S = 30.0  # the kept list is written at most this often
 DEVICE_RE = re.compile(r"[0-9a-f]{16}")
-TYPES = re.compile(r"(?:video|audio)/[a-z0-9.+-]{1,60}|image/(?:jpeg|png|webp|gif|avif|bmp)|text/plain(?:; ?charset=utf-8)?")
+TYPES = re.compile(
+    r"(?:video|audio)/[a-z0-9.+-]{1,60}|image/(?:jpeg|png|webp|gif|avif|bmp)|font/(?:ttf|otf)|text/plain(?:; ?charset=utf-8)?"
+)
 SANDBOX = "default-src 'none'; sandbox"
 
 

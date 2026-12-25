@@ -121,6 +121,8 @@
     } catch (error) { app.error(error, `Could not sign off the ${group}`); }
     finally { busy = false; }
   }
+  // from the first step on: finished steps are skipped when nothing about them changed, also after an update
+  const resume = () => startRun();
   async function rerun() {
     if (!selected) return;
     try { await client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
@@ -140,7 +142,7 @@
         {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
         allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
         ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}
-        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
+        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
       />
       {#if s.active?.started_by}<p class="by" data-testid="started-by">Started by {s.active.started_by}</p>{/if}
     {/if}
@@ -167,6 +169,9 @@
   summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
   .run-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-5); min-height: 0; flex: 1; container-type: size; }
   .top { min-width: 0; max-height: min(38dvh, 48cqh); overflow: auto; }
+  /* it scrolls, so it clips what is outside it: the focus ring of a button at its edge is drawn inside the button */
+  .top :global(.btn:focus-visible) { outline-offset: -2px; }
+  .top :global(.btn.primary:focus-visible) { outline-offset: -4px; outline-color: var(--c-accent-text); }
   /* what went wrong comes before the picture: it gets the room it needs */
   .top.open { max-height: 72cqh; }
   .preview { min-height: 0; }

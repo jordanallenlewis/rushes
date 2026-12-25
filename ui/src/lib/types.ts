@@ -41,6 +41,8 @@ export interface Capabilities {
   upload?: boolean;
   /** PUT with Content-Range and GET of the upload URL: large uploads resume (#44). */
   upload_resume?: boolean;
+  /** GET /api/imports?take=, POST /api/imports {take, id}, DELETE /api/imports/{id} and the page /api/imports/start/{place}?take=: footage the server fetches itself. */
+  imports?: boolean;
   /** GET /api/doctor: `rushes doctor` in the first run (#44). */
   doctor?: boolean;
   example?: boolean;
@@ -77,6 +79,8 @@ export interface Capabilities {
   storyboard?: boolean;
   /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
   storyboard_approval?: boolean;
+  /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
+  live_edit?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }
@@ -626,6 +630,26 @@ export interface CutEntry extends EntryBase {
   /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
    * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
   sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
+  /** The words of its sentences: what it plays and, at their place, what is out of it. */
+  words?: PackWord[];
+}
+export interface PackWord {
+  /** word:<rush>:<start>-<end>, milliseconds of the recording. */
+  ref: string;
+  text: string;
+  src0: number;
+  src1: number;
+  /** Why it does not play: taken out by a person, by the cut itself, or left out by the approved storyboard. */
+  out?: 'hand' | 'trim' | 'left';
+  /** trim, left: a piece ends right beside it, so a part of its sound can still be heard. */
+  rest?: true;
+  /** It plays and runs into the word beside it: taken out, the cut may be heard. */
+  tight?: true;
+  /** hand: it ran into its neighbour, or had no sound of its own. */
+  join?: 'close' | 'silent';
+  entry?: string;
+  trim?: string;
+  sid?: number;
 }
 export interface RemovedEntry extends EntryBase {
   /** Absent for a stretch without words that a person left out. */
@@ -698,6 +722,10 @@ export interface OverlayEntry extends EntryBase {
   box?: Box;
   ref?: string;
 }
+/** broll, card, layout: a picture over the edit, or the presenter full frame, for a time. */
+export interface SpanEntry extends EntryBase { out0: number; out1: number; kind?: string; phrase?: string; text?: string; reason?: string; ref?: string }
+/** music, ambience, sfx: what is heard under or on the edit; no times when nothing was chosen. */
+export interface SoundEntry extends EntryBase { out0: number | null; out1: number | null; kind: string; choice: string; reason?: string; ref?: string }
 export interface DraftFinding {
   kind: string; time: number; reason: string; decision?: FeedbackDecision;
 }
@@ -719,6 +747,10 @@ export interface ReviewPack {
   overlays: OverlayEntry[];
   trims?: TrimEntry[];
   moves?: MoveEntry[];
+  broll?: SpanEntry[];
+  cards?: SpanEntry[];
+  layout?: SpanEntry[];
+  sound?: SoundEntry[];
   warnings: string[];
   links: { draft: string | null; review: string | null };
   path?: string;
@@ -758,6 +790,8 @@ export interface ChangeFields {
   place?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'top-center' | 'bottom-center' | 'center';
   /** A kept piece's dragged start and/or end, take seconds (cut: ids). */
   edges?: { src0?: number; src1?: number };
+  /** Words of a kept piece to take out or to put back, by their `ref` (cut: ids). */
+  words?: { out?: string[]; back?: string[] };
   /** A graphic's or a B-roll span's start, output seconds. */
   time?: number;
 }
@@ -796,11 +830,13 @@ export interface ThreadMessage {
   decisions?: string[];
   rerun_from?: string | null;
 }
-export interface Thread { messages: ThreadMessage[] }
+export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
   message: ThreadMessage;
   reply: ThreadMessage;
+  /** Said while a run works: the run picks it up, and the message and its answer come then. */
+  waiting?: { id: string } | null;
   rerun_from: string | null;
   next: string | null;
   run: Run | null;
@@ -839,6 +875,8 @@ export interface FeedbackApplied {
   conflicts: { id: string; message: string; fix?: string }[];
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
+  /** Sent while a run works: what the run picks up (null: nothing in the edit changes). */
+  waiting?: { id: string } | null;
   next: string | null;
   /** The earliest stage the applied changes touch (null when nothing changed). The re-run itself starts at the first
    * stage that is out of date, which can be earlier (an earlier Apply whose run failed). */

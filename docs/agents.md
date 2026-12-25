@@ -3,6 +3,16 @@
 Rushes is built so an agent can take raw footage to a finished, gated video without writing code and without a model
 in the loop at run time.
 
+## A prompt to start with
+
+Paste this into your agent:
+
+```text
+Install Rushes (pip install "rushes[asr]"), run `rushes doctor --json`, then read skills/rushes/SKILL.md from the
+Rushes package or repository. Edit my take in ./footage with the talking-head profile. Change profiles or edits.json,
+never code, and stop when out/qa.json passes. Do not publish.
+```
+
 ## The loop
 
 1. `rushes doctor --json`: know what the machine can do. Its `agents` list names the agent programs on

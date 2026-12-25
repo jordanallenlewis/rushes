@@ -38,7 +38,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from . import cut_spans
+from . import cut_spans, word_cuts
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
 from .decision_id import HASH_LEN, ID_SCHEME, REV_LEN, _ord_key, assign_ids, canon, decision_key, digest, ms, rev_of  # noqa: F401
@@ -289,6 +289,8 @@ def pack(
     layout: list[dict] | None = None,
     plan_source: str | None = None,
     model_flags: dict | None = None,
+    hand: list[dict] | None = None,
+    tight: list[int] | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -300,9 +302,10 @@ def pack(
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
     ``cut_out``: the stretches it leaves out (``cut_spans``);
+    ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
-    from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
+    from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
 
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
@@ -311,7 +314,7 @@ def pack(
     W = {int(w.get("i", k)): w for k, w in enumerate(words or [])}
     stale = set(stale or ())
     # Surface timed cut decisions in the draft without copying unrelated export or chapter warnings.
-    warnings = [w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, "short release ", "kept trim "))]
+    warnings = [w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, WORD_CUT, "short release ", "kept trim "))]
     flags = {int(k): list(v) for k, v in (flags or {}).items()}
     by_model = {int(k): set(v) for k, v in (model_flags or {}).items()}
 
@@ -325,7 +328,14 @@ def pack(
         return sorted(set(flags.get(sid, [])) & CUT_FLAGS)
 
     cuts = []
-    for p, raw in zip(pieces, edl["pieces"]):
+    sid_of = {i: sid for sid, s in S.items() if "w0" in s for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    gone = set(edl.get("trimmed_words") or [])
+    said = (
+        word_cuts.listed(edl["pieces"], sid_of.get, words, gone, trims or [], hand or [], set(tight or []))
+        if words and sid_of
+        else []
+    )
+    for n, (p, raw) in enumerate(zip(pieces, edl["pieces"])):
         sids = [int(x) for x in raw.get("sids") or []]
         e = entry(
             [p.rush, ms(p.src0), ms(p.src1), *(["cold_open"] if p.copy else [])],
@@ -356,6 +366,8 @@ def pack(
                 for s in sids
                 if s in S
             ]
+        if said and said[n]:
+            e["words"] = said[n]
         cuts.append(e)
 
     # removed: every sentence not in the kept list (the words engine keeps all but the cut ones; the silence and
@@ -1067,6 +1079,8 @@ def build(
         stale=stale,
         sound=sound or None,
         trims=(trims or {}).get("items") if trims else None,
+        hand=(trims or {}).get("hand"),
+        tight=(trims or {}).get("tight_words"),
         moves=(mvs or {}).get("moves") or None,
         broll=(brs or {}).get("spans") or None,
         cards=(cards_doc or {}).get("cards") or None,

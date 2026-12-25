@@ -12,6 +12,11 @@
     short?: string;
     /** The cut's own decisions sit in the upper row, everything laid over it in the lower one. */
     lane?: 0 | 1;
+    /** With `tracks`: the row it is in, and whether it can be dragged to another time and length. */
+    track?: string;
+    timed?: boolean;
+    /** A change of it waits to be applied. */
+    changed?: boolean;
   }
   export const TIMELINE = { min: 140, max: 360, base: 200 };
   const STORE = 'rushes.timeline.height';
@@ -30,6 +35,7 @@
   import type { ProposedEdge } from '../lib/cutEdges';
   import { bars, between, edgeAt, loudest, movesOf, openings, sourceTop, toEdit, toView, type Move, type Opening } from '../lib/openCuts';
   import { cubicBezier, reducedMotion } from '../lib/motion';
+  import { dragged } from '../lib/tracks';
   import { editToSource, sourceToEdit, type SourceBlock, type SourceLayout } from '../lib/sourceTime';
 
   let {
@@ -40,6 +46,9 @@
     words = null,
     pieces = [],
     markers = [],
+    tracks = [],
+    holdOn = [],
+    onlayer,
     notes = [],
     flags = { pauses: [], jumps: [] },
     editCuts = false,
@@ -64,6 +73,12 @@
     words?: WordsOut | null;
     pieces?: EdlPiece[];
     markers?: Marker[];
+    /** A row for each of these instead of one for all decisions (#1050); a marker names its row. */
+    tracks?: readonly string[];
+    /** Where a dragged layer takes hold: words, cuts and beats, in order. */
+    holdOn?: number[];
+    /** A layer was dragged to another time (seconds) or another end. */
+    onlayer?: (id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') => void;
     notes?: { t: number; text: string }[];
     flags?: Flags;
     editCuts?: boolean;
@@ -92,10 +107,11 @@
 
   /** `t` is the edge in edit time and `t0` where it was; `win0` / `len0` are the view and the opening the drag began with. */
   interface CutDrag { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; t0: number; x: number; perPx: number; off: number; moved: boolean; slop: number; at: number; win0: number; len0: number; near: { t0: number; t1: number } }
+  interface LayerDrag { kind: 'layer'; id: string; mode: 'move' | 'end'; from: { t0: number; t1: number }; to: { t0: number; t1: number }; x: number; perPx: number; moved: boolean; slop: number }
   let track = $state<HTMLDivElement | null>(null);
   let over = $state<HTMLDivElement | null>(null);
   let laneW = $state(0);
-  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | CutDrag>(null);
+  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | CutDrag | LayerDrag>(null);
   let skimT = $state<number | null>(null);
   // the overview in source time: the whole take, the removed spans open with their reason (#459)
   const inSrc = $derived(sourceView && !!source);
@@ -253,15 +269,31 @@
     if (!dragging) return skim(e);
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
     if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
-    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: clampT(clampT(dragging.t0 + dragging.off + (e.clientX - dragging.x) * dragging.perPx) - dragging.off) };
+    else if (dragging.kind === 'layer') {
+      const dx = e.clientX - dragging.x;
+      if (dragging.moved || Math.abs(dx) > dragging.slop) dragging = { ...dragging, moved: true, to: dragged(dragging.from, dragging.mode, dx * dragging.perPx, holdOn, e.altKey ? 0 : 8 * dragging.perPx, dur) };
+    } else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: clampT(clampT(dragging.t0 + dragging.off + (e.clientX - dragging.x) * dragging.perPx) - dragging.off) };
   }
   function up(e?: PointerEvent) {
     if (dragging?.kind === 'cut') {
       if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
       else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
     }
+    if (dragging?.kind === 'layer' && dragging.moved) {
+      if (e?.type === 'pointerup') onlayer?.(dragging.id, dragging.to, dragging.mode);
+      dropped = performance.now();
+    }
     dragging = null;
   }
+  let dropped = 0; // the click that ends a drag picks nothing
+  function layerDown(e: PointerEvent, m: Marker, mode: 'move' | 'end') {
+    if (!m.timed || !onlayer || e.button) return;
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const from = { t0: m.t0, t1: m.t1 };
+    dragging = { kind: 'layer', id: m.id, mode, from, to: from, x: e.clientX, perPx: shown / Math.max(1, laneW), moved: false, slop: e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other };
+  }
+  const placed = (m: Marker) => (dragging?.kind === 'layer' && dragging.id === m.id ? dragging.to : m);
   /** How far a press on a cut handle must travel before the handle moves (#458): less is a click, which seeks. */
   const SLOP = { mouse: 4, other: 10 };
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
@@ -380,6 +412,29 @@
   }
 </script>
 
+{#snippet layer(m: Marker)}
+  {@const at = placed(m)}
+  {@const [a, b] = [toView(open, at.t0, dur), at.t1 > at.t0 ? toView(open, at.t1 - 1e-3, dur) + 1e-3 : 0]}
+  <button
+    class="mark {m.state}"
+    class:current={m.current}
+    class:unsure={m.unsure && m.state === 'open'}
+    class:point={m.t1 <= m.t0}
+    class:timed={m.timed}
+    class:changed-mark={m.changed}
+    class:held={dragging?.kind === 'layer' && dragging.id === m.id}
+    data-mark={m.id}
+    style="left:{(a / dur) * 100}%;{b > a ? `width:${((b - a) / dur) * 100}%` : ''}"
+    title={m.timed ? `${m.label}. Drag to move it, drag its end to make it longer or shorter` : m.label}
+    aria-label={m.label}
+    tabindex="-1"
+    onpointerdown={(e) => layerDown(e, m, 'move')}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={up}
+    onclick={() => { if (performance.now() - dropped > 50) onmarker?.(m.id); }}
+  >{#if (m.t1 - m.t0) * pxPerS >= 48}{m.short ?? m.label}{/if}{#if m.timed && onlayer}<i class="end" role="presentation" onpointerdown={(e) => layerDown(e, m, 'end')}></i>{/if}</button>
+{/snippet}
 {#snippet mark(m: Marker, place: string)}
   <button
     class="mark {m.state}"
@@ -412,7 +467,7 @@
   </div>
 {/if}
 
-<section class="tl" class:sizing={!!sizing} aria-label="Timeline" style:--tl-h="{height}px">
+<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="{Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0)}px" style:--tracks={tracks.length || 1}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">
@@ -539,6 +594,15 @@
         </div>
       </div>
 
+      {#if tracks.length}
+        {#each tracks as name (name)}
+          <span class="lab">{name}</span>
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div class="lane marks" data-track={name} onclick={tapMark}>
+            <div class="strip" style={strip}>{#each stacked as m (m.id)}{#if m.track === name}{@render layer(m)}{/if}{/each}</div>
+          </div>
+        {/each}
+      {:else}
       <span class="lab">Decisions</span>
       <!-- the marks themselves are buttons; a tap beside one is the row's -->
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -554,6 +618,7 @@
         </div>
       </div>
 
+      {/if}
       <span class="lab">Notes</span>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="lane pins" class:some={notes.length > 0} onclick={tapMark}>
@@ -659,6 +724,14 @@
   .mark:hover { background: color-mix(in srgb, var(--c-text) 24%, var(--c-raised)); }
   .mark.kept:hover { background: color-mix(in srgb, var(--c-text) 76%, var(--c-raised)); }
   .mark.current { z-index: 1; box-shadow: 0 0 0 1px var(--c-you), inset 0 0 0 1px var(--c-you), inset 0 0 0 2px var(--c-surface); }
+  .tracks .detail { grid-template-rows: 20px minmax(20px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
+  .tracks .mark { top: 1px; }
+  /* a layer that can be moved shows its end as something to hold; a change that waits has the colour of a person's change */
+  .mark.timed { cursor: grab; touch-action: pan-y; }
+  .mark.held { z-index: 2; cursor: grabbing; }
+  .mark.changed-mark { box-shadow: inset 0 0 0 1px var(--c-you); }
+  .mark .end { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; }
+  .mark .end::after { content: ''; position: absolute; top: 5px; right: 3px; bottom: 5px; width: 2px; background: var(--c-muted); }
   .pins { background: transparent; }
   .pin { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50% 50% 50% 0; background: var(--c-warning); transform: rotate(-45deg); }
   .headwrap { position: absolute; top: var(--s-2); right: var(--s-5); bottom: var(--s-2); left: var(--lab); pointer-events: none; }
@@ -684,6 +757,9 @@
     .handle.moved { background: transparent; }
     .handle.moved::before { background: var(--c-you); }
     .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
+    .tracks .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
+    .mark.timed.current { pointer-events: auto; } /* a finger picks a layer first, then drags it */
+    .mark .end { width: 28px; }
     .tl:has(.srct) { --over: 44px; }
     .srct { height: 44px; min-width: 44px; right: 0; }
   }
@@ -692,6 +768,7 @@
     .tl { height: auto; }
     .rows { grid-template-rows: var(--over) auto; height: auto; }
     .detail { grid-template-rows: 20px 64px 24px auto auto; }
+    .tracks .detail { grid-template-rows: 20px 64px 24px repeat(var(--tracks), auto) auto; }
     .marks { height: var(--h-touch); }
     .marks .mark { top: 12px; }
     .marks.two { height: calc(2 * var(--h-touch)); }

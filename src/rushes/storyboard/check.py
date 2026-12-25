@@ -29,7 +29,7 @@ from ..trims import envelope
 from . import bind, follow
 
 OWNERS = {"cut": "The cut", "broll": "The extra pictures", "graphics": "The cards", "moves": "The camera", "captions": "The captions",
-          "audio": "The sound"}  # fmt: skip
+          "audio": "The sound", "spokentype": "The large words"}  # fmt: skip
 STAGE = {"cut": "scan"}  # the step that writes the record of an owner, where it has another name
 WHOLE = {"chapters": "Chapters", "end": "The room for the end card", "only": "What else is shown", "spelling": "Names",
          "music": "Music", "sound": "Music and the sound of the place"}  # fmt: skip

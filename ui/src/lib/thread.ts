@@ -18,6 +18,8 @@ export interface ThreadSay {
   propose?: boolean;
   signoff?: true;
   no_signoff?: true;
+  /** While a run works, that run picks the change up. */
+  during?: boolean;
   /** false: apply only, start no run. */
   run?: boolean;
 }

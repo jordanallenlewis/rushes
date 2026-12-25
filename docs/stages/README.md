@@ -36,6 +36,8 @@ leave their files in `out/`. `rushes publish` refuses such a run.
 | camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. Off by default; on in screen-tutorial. | Full | [camoverlay](camoverlay.md) |
 | graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. Off by default; on in screen-tutorial. | Full | [graphics](graphics.md) |
 | chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. Off by default. | Full | [chapter strip](chapter-strip.md) |
+| scenes | picture | Pictures drawn over the whole frame while something is explained, each growing out of the last on its word. Off by default. | Full | [drawn scenes](scenes.md) |
+| spokentype | picture | The spoken words as large type beside the speaker, on a side of the picture that falls into shade. Off by default. | Full | [spoken type](spoken-type.md) |
 | captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) |
 | sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. Off in base; talking-head and screen-tutorial default to graphics only, capped at one per minute. | Full | [soundscape](soundscape.md) |
 | render | picture | Renders the master in one ffmpeg pass. | Full | [render](render.md) |
@@ -45,6 +47,31 @@ leave their files in `out/`. `rushes publish` refuses such a run.
 | shorts | derived | Stand-alone 9:16 clips with word-highlight captions. | Simple | [shorts](shorts.md) |
 | publish | (command) | Uploads the passed master to YouTube, private by default. | Full for YouTube | [publish](publish.md) |
 
+## The tool behind each stage
+
+| Stage | Default | Alternatives / plugins | Today |
+|---|---|---|---|
+| Transcribe | whisper.cpp, faster-whisper (MIT) | sidecar transcript; WhisperX, Parakeet (roadmap); CrisperWhisper (plugin, non-commercial weights) | full |
+| Retakes and filler | Rushes retake detector (deterministic) + optional LLM | | full |
+| Cut | word-boundary EDL; ffmpeg silencedetect; auto-editor (Unlicense) | | full |
+| Safety scan | built-in patterns, gitleaks (MIT), RapidOCR (Apache-2.0); on-screen secrets blurred | Presidio (roadmap) | full |
+| Audio | ffmpeg voice chain (de-plosive, expander, de-esser, compression, loudness), DeepFilterNet (MIT/Apache), ffmpeg-normalize (MIT) | LSP plugins (plugin) | full |
+| Matte | BiRefNet (MIT, ONNX Runtime; model picked for your hardware), MediaPipe selfie (Apache-2.0) | MatAnyone 2 (opt-in plugin in `plugins/rushes-matanyone2`, non-commercial) | full |
+| Skin | Rushes frequency separation on a MediaPipe face mesh (no generative model) | | full |
+| Background blur | Rushes bokeh: clean plate, disc blur in linear light, edge-aware composite; Video Depth Anything Small (Apache-2.0) for depth | | full |
+| Camera overlay | Rushes corner scorer + ffmpeg composite (rounded, circle, cut-out) | | full |
+| Motion graphics | HyperFrames (Apache-2.0, pinned): lower thirds, link, chapter and end cards | Remotion (plugin, source-available) | full |
+| Captions | pysubs2 (MIT) + libass (ISC), placed clear of faces and overlays | HyperFrames caption blocks (roadmap) | full |
+| Picture | ffmpeg (fit, denoise, LUT, grade) | auto-zoom (roadmap) | simple |
+| Render | ffmpeg, GPU encoder auto-pick with CPU fallback, lossless mezzanine for pixel stages | | full |
+| QA | ffmpeg ebur128 / blackdetect / freezedetect, Rushes gates (matte, skin, bokeh, overlays) | VMAF (informational), lip-sync check (roadmap) | full |
+| Thumbnails | real frames, matte cut-out, HTML templates, 320 px scorecard with RapidOCR | | full |
+| Package / shorts | Rushes packager, window finder | subject reframing with RF-DETR / MediaPipe (roadmap) | simple |
+| Publish | google-api-python-client (Apache-2.0), private by default | other platforms via the Publisher interface (roadmap) | full (YouTube) |
+
+Every component with its licence, hardware and update source is in the [component list](../components/README.md);
+[coverage](../reference/contract-coverage.md) says which ones Rushes calls today.
+
 ## Layers
 
 Stages run in this order, most fundamental first.
@@ -52,7 +79,7 @@ Stages run in this order, most fundamental first.
 1. **source**: ingest, analyze.
 2. **words**: transcribe, retakes, plan, cut. These decide what is said and what is kept.
 3. **safety**: scan. It runs on what is kept, before any picture work.
-4. **picture**: picture, broll, cards, layout, audio, matte, skin, bokeh, moves, camoverlay, graphics, chapterstrip, captions, sfx, render. These build the master.
+4. **picture**: picture, broll, cards, layout, audio, matte, skin, bokeh, moves, camoverlay, graphics, chapterstrip, scenes, spokentype, captions, sfx, render. These build the master.
 5. **gate**: qa. A failed gate fails the run.
 6. **derived**: package, thumbnails, shorts. `publish` is a separate command and never runs by itself.
 

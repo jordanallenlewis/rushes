@@ -53,6 +53,7 @@ class Run:
     exit_code: int | None = None
     events_run: str | None = None
     last_event: dict | None = None
+    going: set = field(default_factory=set)  # the steps it is doing now
     envelope: dict | None = None
     log: Any = None  # the run's stderr: an unnamed temporary file (a pipe nobody reads could stall the run)
     cancelled: bool = False
@@ -180,6 +181,7 @@ class Runs:
         self._held: dict[str, int] = {}  # takes a server-side writer (feedback apply) holds: no run of them starts
         self._held_dirs: dict[str, int] = {}  # run folders a delete holds (``_key``): no run of them starts
         self.prefix = [sys.executable, "-m", "rushes"]  # the CLI (tests put a stand-in here)
+        self.on_done: Any = None  # called with the run and the step it finished
 
     def list(self) -> list[Run]:
         with self._lock:
@@ -348,6 +350,12 @@ class Runs:
                 if ev.get("type") == "run_start":
                     run.events_run = ev.get("run")
                     unneeded = set(ev.get("unneeded") or {})
+                if ev.get("type") == "start":
+                    run.going = {*run.going, ev.get("stage")}
+                elif ev.get("type") in ("done", "error"):
+                    run.going = run.going - {ev.get("stage")}
+                if ev.get("type") == "done" and self.on_done is not None:
+                    self.on_done(run, str(ev.get("stage")))
                 if ev.get("type") == "done":
                     unneeded.update(ev.get("nothing_to_do") or {})
                 if ev.get("stage") not in unneeded:

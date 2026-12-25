@@ -41,11 +41,12 @@ to look things up, explanations for the reasons.
 | [how-to/card-template.md](how-to/card-template.md) | Write a card template of your own from a built-in one, and make the template lint pass |
 | [how-to/credit-footage.md](how-to/credit-footage.md) | Burn a credit line on screen while credited footage is visible (`graphics.credit`) |
 | [how-to/draft.md](how-to/draft.md) | Review a fast 480p/720p draft (placeholder graphics, final captions) before the full render |
+| [how-to/add-ons.md](how-to/add-ons.md) | Optional add-ons: motion cards, shader backdrops, made-up sound effects, generated B-roll |
 | [how-to/nle-export.md](how-to/nle-export.md) | Finish an edit in Premiere Pro, Resolve, Final Cut Pro or Kdenlive: every decision on its own track (`rushes export`) |
 | [how-to/write-an-engine.md](how-to/write-an-engine.md) | Add an engine: in process (permissive) or as an opt-in plugin executable |
 | [remote-workers.md](remote-workers.md) | Run heavy engines on another machine's GPU over the LAN |
 | [agents.md](agents.md) | Drive Rushes from an AI agent |
-| [how-to/mcp.md](how-to/mcp.md) | Connect a local MCP client, run a take and fix a failed check |
+| [how-to/mcp.md](how-to/mcp.md) | Connect an agent program over MCP, let it make a video, and choose what it may sign off |
 | [review.md](review.md) | Check an edit with `rushes review` (filmstrip + waveform at each cut, gate table) |
 | [how-to/nightly.md](how-to/nightly.md) | Try the latest `main`: the rolling nightly wheel and container image, with checksum and attestation checks |
 | [how-to/sign-off.md](how-to/sign-off.md) | Sign off cut, look and package before the final render (`rushes signoff`) |
@@ -79,7 +80,7 @@ to look things up, explanations for the reasons.
 | [explanation/caching.md](explanation/caching.md) | How Rushes decides what to re-run: stage keys, the range cache, remote workers |
 | [explanation/matting.md](explanation/matting.md) | Mattes on video: engines, temporal filtering, how stability and halo are judged |
 | [explanation/matting-benchmark.md](explanation/matting-benchmark.md) | A real `rushes bench matte` run: speed, memory, stability and halo per engine |
-| [explanation/agent-sessions.md](explanation/agent-sessions.md) | Spike: your own agent CLI driving Rushes through `rushes mcp` and the `agent` port |
+| [explanation/agent-sessions.md](explanation/agent-sessions.md) | Your own agent program driving Rushes through `rushes mcp` and the `agent` port |
 | [explanation/comparison.md](explanation/comparison.md) | Rushes next to cloud editors, desktop NLEs, AI shorts tools and cut-only CLI tools: what each kind does, and what each does better |
 | [profiles.md](profiles.md) | The profile concept: one file per video type, `extends`, brand, platform and hardware layers |
 | [explanation/house-style.md](explanation/house-style.md) | House style: a profile you refine until Rushes edits like you (settings, measurable targets, learning, locks) |

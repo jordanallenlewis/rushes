@@ -12,6 +12,8 @@ import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
 import type { Stop } from './mesh.svelte';
+import { LiveEdit } from './live.svelte';
+import type { Waiting } from './livePlan';
 import { whileVisible } from './whileVisible';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
@@ -90,6 +92,8 @@ export class Session {
   canRedo = $state(false);
   /** Every change that was applied, by you or the agent (#850). Unsaved decisions above are undone first. */
   readonly edits: EditHistory;
+  /** The planned edit as it plays before it is rendered (#1050). */
+  readonly live: LiveEdit;
   /** Which of the two the last steps back were in, so that Redo returns them in the same order. */
   private wentBack: ('here' | 'applied')[] = [];
   get canUndoAny(): boolean { return this.canUndo || this.edits.undoable; }
@@ -109,6 +113,7 @@ export class Session {
   ) {
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
+    this.live = new LiveEdit((rev) => this.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
     this.edits.onstep = () => void this.board?.refresh();
   }
 
@@ -428,8 +433,10 @@ export class Session {
     const done = new Set(ids);
     const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
     const left: Change[] = [];
+    // changed again since it was sent: that one is not in the edit yet
+    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
     for (const c of this.changes) {
-      if (done.has(c.id)) continue;
+      if (done.has(c.id) && !newer(c)) continue;
       if (!c.profile) {
         left.push(c);
         continue;
@@ -444,6 +451,24 @@ export class Session {
     this.redoStack = [];
     this.canUndo = this.canRedo = false;
     return this.saveFeedback();
+  }
+
+  /** The changes as they were when Apply sent them. */
+  sent: Change[] | null = null;
+  /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
+  async written(r: FeedbackApplied): Promise<void> {
+    const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
+    const before = this.changes;
+    await this.dropApplied(ids, r.changes ?? []);
+    this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));
+  }
+  /** A run took a change that was made while it worked, or could not. */
+  private async pickedUp(w: Waiting): Promise<void> {
+    if (w.kind === 'review' && w.result) await this.written(w.result as FeedbackApplied);
+    if (w.why) app.toast('info', `Not applied: ${w.why}`);
+    else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
+    void this.edits.refresh();
+    if (w.kind === 'chat') await this.loadFeedback();
   }
 
   /** #352: the run's profile is not installed here, so the run is read-only (it shows; it does not re-run). */

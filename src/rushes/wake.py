@@ -10,6 +10,7 @@ Invariants:
 - A model that loads beside the first steps costs the plan no wait. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
 - Waking sends one short word and nothing of the recording. Test: tests/test_model_wake.py::test_the_model_loads_beside_the_first_steps
 - With ``llm.routing = "local"`` no other computer is asked. Test: tests/test_model_wake.py::test_local_only_wakes_no_other_computer
+- A run for somebody else wakes no other computer. Test: tests/test_hosted.py::test_a_run_for_somebody_else_wakes_no_other_computer
 - A run whose model steps are finished wakes nothing. Test: tests/test_model_wake.py::test_a_finished_project_wakes_nothing
 - Steps the edit does not depend on have a wait of their own. Test: tests/test_model_wake.py::test_steps_beside_the_edit_have_a_wait_of_their_own
 """
@@ -25,7 +26,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from . import llm
+from . import hosted, llm
 from .job_report import STAGE_JOBS
 from .util import is_loopback, log
 
@@ -151,8 +152,10 @@ class Model:
 
 def start(cfg: dict[str, Any], tell: Callable[[str, float], None] | None = None) -> None:
     """Ask the local model of ``cfg`` for one token, in the background. Returns at once. With detection the first server
-    that is there is asked, as ``llm.detect_local`` picks it."""
-    if cfg.get("provider") == "openai-compatible" and cfg.get("base_url"):
+    that is there is asked, as ``llm.detect_local`` picks it; so it is for somebody else's work (`rushes.hosted`) when the
+    settings name an address off this computer."""
+    away = hosted.off() and llm._leaves(cfg)
+    if cfg.get("provider") == "openai-compatible" and cfg.get("base_url") and not away:
         if cfg.get("routing") != "local" or is_loopback(cfg["base_url"]):  # "local" asks no other computer
             _begin(cfg, cfg["base_url"], tell)
         return

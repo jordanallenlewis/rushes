@@ -1,0 +1,507 @@
+"""The storyboard as plain data to read, and one call that changes it: ``rushes storyboard view`` and ``edit``.
+
+The page draws the storyboard and sends finished edits; a program or a person at a terminal says what should change in
+words: "end part 3 at 'the wall'", "show low-water.mp4 on part 2". ``change`` turns such a list into one edit of the
+same kind and hands it to the function the page uses (``serve.storyboard.edit``), so both have one set of checks. All of
+a call is one entry in the history: one undo takes it back.
+
+A change in free words ("tell it more calmly") is not one of ``CHANGES``: it needs a model (#1034). It belongs here, as
+one more ``do`` that ends in the same edit.
+
+Invariants:
+- A call that holds one wrong change changes nothing. Test: tests/test_storyboard_steer.py::test_one_wrong_change_changes_nothing
+- One undo takes a whole call back. Test: tests/test_storyboard_steer.py::test_one_undo_takes_the_whole_call_back
+- Every setting a storyboard is made from is in ``STYLE_KEYS``. Test: tests/test_storyboard_steer.py::test_every_setting_the_storyboard_reads_is_compared
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .. import edit_log, origin
+from ..broll import norm, phrase_tokens
+from ..contract import RushesError
+from . import approve, edits, strategy
+
+ABOUT_ONE_PART = (
+    "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
+)  # fmt: skip
+CHANGES = (*ABOUT_ONE_PART, "title", "brief", "music", "place", "answer", "decide_rest", "use_newest")
+MUSIC = ("none", "calm", "warm", "upbeat", "focus")
+CHANGES_MOST = 40
+PICTURE_MIN_S = 0.5
+WORDS_MOST = 2000
+
+# What a storyboard is made from in a style. Another value makes the storyboard on disk an old one.
+STYLE_KEYS = (
+    "audio.music", "broll.enabled", "broll.inserts", "broll.library", "cut.false_starts", "cut.filler_words",
+    "cut.fillers", "cut.loud_max_s", "cut.loud_moments", "cut.max_pause", "cut.repeats", "cut.selector", "cut.selector_target_s", "cut.shot_max_s", "cut.target_s",
+    "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.enabled", "plan.chapter_every",
+    "retakes.editor_phrases", "retakes.enabled", "retakes.filler_words", "retakes.min_shared_words", "sound.music",
+    "sound.music_mood", "sound.music_where", "style.notes", "transcribe.language", "transcribe.sentence_gap",
+    "transitions.style",
+)  # fmt: skip
+
+SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": CHANGES_MOST,
+    "description": "The changes, all or none, in order; one undo takes the whole call back.",
+    "items": {
+        "type": "object",
+        "required": ["do"],
+        "additionalProperties": False,
+        "properties": {
+            "do": {
+                "enum": list(CHANGES),
+                "description": "leave_out, bring_back, whole (undo a shortening), proposed_picture (back to Rushes' own) and "
+                "no_picture (what was filmed) need `part`. move: `part` and `after`, `before` or `to` first|last. start_at, "
+                "end_at: `part` and `word`, a word or phrase said in the part it then starts or ends with. camera: `part` and "
+                "`to` push-in|still|auto. picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`. title, "
+                "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
+                "`to` up|down|auto. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
+                "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
+            },
+            "part": {
+                "type": ["string", "integer"],
+                "description": "The part's number or id, as `view` shows it before this call.",
+            },
+            "after": {"type": ["string", "integer"]},
+            "before": {"type": ["string", "integer"]},
+            "to": {"type": "string", "maxLength": 40},
+            "word": {"type": "string", "minLength": 1, "maxLength": 200},
+            "file": {"type": "string", "minLength": 1, "maxLength": 255, "description": "A name from `pictures`."},
+            "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
+            "seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "How long it shows (default: to the end of the part).",
+            },
+            "question": {"type": "string", "maxLength": 200},
+            "option": {"type": "string", "maxLength": 200},
+            "text": {"type": "string", "maxLength": WORDS_MOST},
+        },
+    },
+}
+
+
+def _no(message: str, fix: str) -> RushesError:
+    return RushesError("usage", message, fix=fix + ". Nothing was changed.")
+
+
+# ------------------------------------------------------------------------------------------ the style it was made with
+def style_of(ctx: Any) -> dict[str, Any]:
+    """What the storyboard is made from, kept with it: the settings and the clips of the style's own folder."""
+    from ..stages.ingest import library_videos  # noqa: PLC0415
+
+    return {"style": {k: ctx.p(k) for k in STYLE_KEYS}, "clips": [p.name for p in library_videos(ctx)]}
+
+
+def style_changes(doc: dict, ctx: Any) -> list[str]:
+    """What is different in the style since the storyboard was made, in words; nothing for one from before this was kept."""
+    from ..util import jsonable  # noqa: PLC0415
+
+    was, now = doc["made"], style_of(ctx)
+    if "style" not in was:
+        return []
+    out = [k for k in STYLE_KEYS if was["style"].get(k) != jsonable(now["style"][k])]
+    new = [n for n in now["clips"] if n not in was.get("clips", [])]
+    gone = [n for n in was.get("clips", []) if n not in now["clips"]]
+    return out + [f"new clip {n}" for n in new] + [f"clip {n} is gone" for n in gone]
+
+
+# --------------------------------------------------------------------------------------------------- the board as it is
+class Table:
+    """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
+
+    def __init__(self, take: Path, run: Path, prof: Any):
+        from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
+
+        self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, Boards()
+        self.history = {"start": {}, "operations": []}
+        if (self.take / edit_log.LOG).exists() or (self.take / "edits.json").exists():
+            self.history = edit_log.load(self.take)
+        self.start = len(self.history["operations"])
+        self.files = self.boards.files(self.take, prof.name)
+        self.read()
+        # parts keep these numbers for a whole call, also after an earlier change of it moved them
+        self.numbers = {str(r["n"]): r["id"] for r in self.rows if r["keep"]}
+
+    @property
+    def entries(self) -> dict[str, Any]:
+        return self.state["entries"]
+
+    def read(self) -> None:
+        self.state = edit_log.add_up(**self.history)
+        got = self.boards.board(self.run, self.prof.name, self.entries)
+        if got is None:
+            where = f"{self.take} --profile {self.prof.name}"
+            raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
+        self.doc, self.rev, self.newest = got
+        self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
+        self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
+        self.rows = edits.resolve(self.doc, self.said, self.entries)["parts"]
+
+    def pictures(self) -> list[dict]:
+        """Every file that can be laid over a part: the take's own and the clips of the style's folder."""
+        from ..pipeline import Ctx  # noqa: PLC0415
+        from .propose import library  # noqa: PLC0415
+
+        own = [
+            {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
+            for n, r in self.files.items()
+            if r["kind"] in ("still", "video")
+        ]
+        names = {r["file"] for r in own}
+        ctx = Ctx(take=self.take, outdir=self.run / "work" / "storyboard", profile=self.prof)
+        clips = [r for r in library(ctx) if r["name"] not in names]
+        return own + [{"file": r["name"], "kind": "clip", "seconds": r["duration"], "of": "the style"} for r in clips]
+
+    # -- the words of a change
+    def part(self, value: Any) -> dict:
+        """The row of a part named by its number or its id."""
+        text = str(value).strip()
+        row = next((r for r in self.rows if r["id"] == self.numbers.get(text, text)), None)
+        if row is None:
+            names = f"the parts in the video are 1 to {len(self.numbers)}; one that was left out is named by its id"
+            raise _no(f"There is no part {text!r}.", names)
+        return row
+
+    def phrase(self, row: dict, phrase: str) -> tuple[list, list]:
+        """The first and the last word of ``phrase`` in the part, each ``[text, t0, t1]``."""
+        trims = self.beats[row["id"]]["heard"]["trims"]
+        words = [w for w in self.said[row["id"]]["words"] if not any(a <= (w[1] + w[2]) / 2 <= b for a, b in trims)]
+        words = [w for w in words if norm(w[0])]
+        want, have = phrase_tokens(phrase), [norm(w[0]) for w in words]
+        found = [k for k in range(len(have) - len(want) + 1) if have[k : k + len(want)] == want] if want else []
+        if len(found) == 1:
+            return words[found[0]], words[found[0] + len(want) - 1]
+        heard = " ".join(w[0] for w in words)
+        if not found:
+            raise _no(f"{phrase!r} is not said in this part.", f"use words from it: {strategy.clip(heard, 300)}")
+        raise _no(f"{phrase!r} is said {len(found)} times in this part.", "name it with the words next to it")
+
+
+def _before(spans: list[list[float]], t: float) -> float:
+    """How much of these stretches has played when second ``t`` of the recording is heard."""
+    return sum(max(0.0, min(b, t) - a) for a, b in spans)
+
+
+def _laid(b: dict, row: dict, length: dict[str, float]) -> list[dict]:
+    """The pictures over a part as the video will show them: where each lands, how long, and what does not fit."""
+    from .bind import _shown  # noqa: PLC0415 - the same pictures the build is asked for
+
+    shown, out = _shown({"seen": b.get("seen") or {"kind": "speaker"}}), []
+    starts = [_before(row["spans"], s["start"]["t"]) if s.get("start") else 0.0 for s in shown]
+    for k, (s, at) in enumerate(zip(shown, starts)):
+        room = max(0.0, min([row["s"], *starts[k + 1 : k + 2]]) - at)
+        wanted = min(float(s.get("hold") or row["s"]), room)
+        clip = None if s["kind"] == "still" else length.get(s["file"])
+        left = None if clip is None else max(0.0, clip - float(s.get("from") or 0.0))
+        plays = wanted if left is None else min(wanted, left)
+        pic = {
+            "file": s["file"], "kind": s["kind"], "from": s.get("from") or 0.0, "at": edits.r3(row["from"] + at),
+            "seconds": edits.r3(plays), "word": (s.get("start") or {}).get("word", ""), "clip_seconds": clip,
+        }  # fmt: skip
+        if plays < PICTURE_MIN_S:
+            pic["note"] = "there is no time to show it: it starts too late in the part or in the clip"
+        elif left is not None and left < wanted - 0.05:
+            pic["note"] = f"the clip ends {wanted - left:.1f} s before the moment you chose"
+        elif left is not None and left > plays + 0.5:
+            pic["note"] = f"{left - plays:.1f} s of the clip after that do not show"
+        out.append(pic)
+    return out
+
+
+def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
+    from .board import seen_text  # noqa: PLC0415
+
+    b = t.beats[row["id"]]
+    seen = b.get("seen") or {"kind": "speaker"}
+    out: dict[str, Any] = {
+        "id": row["id"], "n": row["n"], "title": b.get("title") or "", "text": text, "why": b.get("why") or "",
+        "at": row["from"] if row["keep"] else None, "seconds": row["s"],
+        "source": {"file": b["at"]["file"], "from": row["t0"], "to": row["t1"]},
+    }  # fmt: skip
+    if row["keep"]:
+        out |= {"shows": seen_text(seen), "pictures": _laid(b, row, length), "join": row["join"]}
+        if seen["kind"] == "missing":
+            out["shot_needed"] = seen["say"]
+        if cards := [{"kind": c["kind"], "text": c["text"]} for c in b.get("cards") or []]:
+            out["cards"] = cards
+        if camera := row.get("camera") or (b.get("camera") or {}).get("kind"):
+            out["camera"] = camera
+    if row["cut"]:
+        out["shortened"] = True
+    return out
+
+
+def _question(r: dict) -> dict:
+    options = [{k: o[k] for k in ("id", "label", "why", "now", "recommended", "seconds")} for o in r["options"]]
+    own = {"title": "your own title", "brief": "your own words"}.get(r["free"])
+    return {"id": r["id"], "ask": r["ask"], "about": r["depends"], "options": options, **({"text": own} if own else {})}
+
+
+def view(take: Path, run: Path, prof: Any) -> dict:
+    """The storyboard as it stands: its parts in order, what each shows and why, what waits for an answer, where the
+    approval is, and what to know before the slow steps start."""
+    from ..pipeline import Ctx  # noqa: PLC0415
+
+    t = Table(take, run, prof)
+    playing = {p["id"]: p["text"] for p in approve.parts_of(t.doc, t.entries, t.said)}
+    pictures = t.pictures()
+    length = {p["file"]: p["seconds"] for p in pictures if p["kind"] == "clip"}
+    ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
+    parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
+    plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
+    state = approve.state(t.run, t.doc, t.entries, t.said)
+    used: dict[str, list[int]] = {}
+    for p in parts:
+        for s in p.get("pictures", []):
+            used.setdefault(s["file"], []).append(p["n"])
+    notices = []
+    if changed := style_changes(t.doc, ctx):
+        notices.append(
+            f"The style changed since this storyboard was made: {', '.join(changed[:8])}"
+            + (f" and {len(changed) - 8} more" if len(changed) > 8 else "")
+            + ". The video follows the storyboard. Make it again, or add the pictures to the parts by hand."
+        )
+    if t.newest != t.rev:
+        notices.append("There is a newer storyboard; your changes are on this one. Change it with use_newest.")
+    if unused := [p["file"] for p in pictures if p["of"] == "the style" and p["file"] not in used]:
+        notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
+    notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
+    notices += t.doc["problems"]
+    note = str(t.doc["made"].get("note") or "")
+    return {
+        "title": everything["title"], "point": t.doc["point"], "seconds": edits.r3(sum(r["s"] for r in t.rows if r["keep"])),
+        "brief": t.entries.get("brief", ""), "music": everything["music"], "sound": everything.get("sound", {}),
+        "made": {"by": t.doc["made"]["by"], **({"note": note} if note else {})},
+        "parts": [p for p in parts if p["n"] is not None],
+        "left_out": [p for p in parts if p["n"] is None],
+        "pictures": [{**p, "parts": used.get(p["file"], [])} for p in pictures],
+        "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
+        "decided": [
+            {k: r[k] for k in ("id", "about", "chosen", "why", "by")} for r in plan["decisions"] if r["state"] != "open"
+        ],
+        "approval": {k: state[k] for k in ("state", "seen", "at", "by", "changes")},
+        "notices": notices,
+    }  # fmt: skip
+
+
+def text_of(d: dict) -> str:
+    """``view`` for a terminal."""
+    from .board import clock_text  # noqa: PLC0415
+
+    lines = [d["title"] or "Untitled", f"{clock_text(d['seconds'])}, {len(d['parts'])} parts, {d['approval']['state']}", ""]
+    for p in d["parts"]:
+        lines.append(f"{p['n']:>3}  {clock_text(p['at'])}  {p['seconds']:.1f} s  {p['title'] or strategy.clip(p['text'], 60)}")
+        lines += [
+            f"       {s['file']} at {clock_text(s['at'])} for {s['seconds']:.1f} s" + (f" ({s['note']})" if s.get("note") else "")
+            for s in p["pictures"]
+        ]
+    lines += [f"  -  {p['id']}  left out: {strategy.clip(p['text'] or p['title'], 60)}" for p in d["left_out"]]
+    lines += [""] + [f"? {q['id']}: {q['ask']}" for q in d["questions"]] + [f"! {n}" for n in d["notices"]]
+    return "\n".join([*lines, f"version {d['approval']['seen']}"])
+
+
+# --------------------------------------------------------------------------------------------------------- changing it
+def _place(t: Table, key: str, to: int) -> dict[str, float]:
+    """The ranks that put a part at place ``to`` of the parts that play (``place`` in ui/src/lib/storyboard.ts)."""
+    rest = [r for r in t.rows if r["keep"] and r["id"] != key]
+    a, b = (rest[to - 1]["rank"] if to else None), (rest[to]["rank"] if to < len(rest) else None)
+    if a is None:
+        return {key: (b or 0) - 1}
+    if b is None:
+        return {key: a + 1}
+    mid = (a + b) / 2
+    if a < mid < b:
+        return {key: mid}
+    ids = [r["id"] for r in rest]
+    return {k: float(i) for i, k in enumerate([*ids[:to], key, *ids[to:]], 1)}
+
+
+def _need(c: dict, *names: str) -> None:
+    if missing := [n for n in names if n not in c]:
+        raise _no(f"{c['do']} needs {' and '.join(missing)}.", "see `rushes storyboard edit --help`")
+
+
+def _one_of(c: dict, choices: tuple[str, ...]) -> str:
+    _need(c, "to")
+    if c["to"] not in choices:
+        raise _no(f"{c['do']} to {c['to']!r} is not possible.", f"use one of {', '.join(choices)}")
+    return c["to"]
+
+
+def _set(t: Table, entry: str, to: Any) -> list[dict]:
+    """The change of one entry; ``None`` takes it away where it is there."""
+    if to is not None:
+        return [{"entry": entry, "to": to}]
+    return [{"entry": entry, "drop": True}] if entry in t.entries else []
+
+
+def _move(t: Table, c: dict, row: dict) -> list[dict]:
+    if sum(k in c for k in ("after", "before", "to")) != 1:
+        raise _no("move needs one of after, before or to.", 'for example {"do": "move", "part": 5, "after": 2}')
+    if not row["keep"]:
+        raise _no("This part is left out.", "bring it back first")
+    ids = [r["id"] for r in t.rows if r["keep"] and r["id"] != row["id"]]
+    if "to" in c:
+        to = 0 if _one_of(c, ("first", "last")) == "first" else len(ids)
+    else:
+        near = t.part(c["after"] if "after" in c else c["before"])
+        if near["id"] not in ids:
+            raise _no("A part can only be moved next to another part of the video.", "name another part")
+        to = ids.index(near["id"]) + ("after" in c)
+    return [{"entry": f"order/{k}", "to": {"rank": r}} for k, r in _place(t, row["id"], to).items()]
+
+
+def _picture(t: Table, c: dict, row: dict) -> list[dict]:
+    _need(c, "file")
+    clip = next((p for p in t.pictures() if p["file"] == c["file"]), None)
+    if clip is None:
+        raise _no(f"There is no picture {c['file']!r} here.", "use a name from `pictures` in `rushes storyboard view`")
+    seen = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
+    left = row["s"]
+    if "word" in c:
+        first, _ = t.phrase(row, c["word"])
+        if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
+            raise _no(f"{c['word']!r} was cut off this part.", "choose a word that is still in it")
+        seen["start"] = {"word": first[0].strip(".,;:!?"), "t": first[1]}
+        left -= _before(row["spans"], first[1])
+    if clip["kind"] == "clip":
+        seen["from"] = float(c.get("from", 0.0))
+        left = min(left, clip["seconds"] - seen["from"])
+    seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
+    if seen["hold"] < PICTURE_MIN_S:
+        raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
+    return _set(t, f"beats/{row['id']}/seen", {"seen": seen})
+
+
+def _answer(t: Table, c: dict) -> list[dict]:
+    """An option as the page sends it, or the person's own words where the question takes them."""
+    _need(c, "question")
+    rows = strategy.decisions(t.doc, t.said, t.history, t.prof)
+    d = next((r for r in rows if r["id"] == c["question"]), None)
+    if d is None:
+        raise _no(f"There is no question {c['question']!r}.", f"the questions are {', '.join(r['id'] for r in rows)}")
+    if ("option" in c) == ("text" in c):
+        raise _no("An answer is an option or a text.", "give one of them")
+    if "option" in c:
+        if c["option"] == "you_decide" and d["options"]:
+            return strategy.handed(d)
+        pick = next((o for o in d["options"] if c["option"] in (o["id"], o["label"])), None)
+        if pick is None:
+            raise _no(
+                f"{c['option']!r} is not an answer to this.", f"use {', '.join(o['id'] for o in d['options'])} or you_decide"
+            )
+        return pick["set"]
+    text = " ".join(c["text"].split())
+    if not text or d["free"] not in ("title", "brief"):
+        raise _no(
+            "This question takes no words of your own.", "choose an option, or make the change itself: move, leave_out, end_at"
+        )
+    entry, own = d["free"], f"strategy/{d['id']}"
+    to = text if entry == "title" or d["id"] == "point" else "\n".join(x for x in (d["brief"], f"{d['ask']} {text}") if x)
+    rest = [x for x in d["clear"] if x["entry"] not in (entry, own)]
+    return [
+        *rest, {"entry": entry, "to": to},
+        {"entry": own, "to": {"choice": "own", "by": origin.PERSON, "words": text, "entries": [entry]}},
+    ]  # fmt: skip
+
+
+def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
+    """What one change sets, and how the history calls it."""
+    do = c["do"]
+    if do in ABOUT_ONE_PART:
+        _need(c, "part")
+        row = t.part(c["part"])
+        key, name = row["id"], strategy.clip(t.beats[row["id"]].get("title") or t.beats[row["id"]]["heard"]["text"], 40)
+        if do in ("leave_out", "bring_back"):
+            keep = do == "bring_back"
+            return _set(t, f"beats/{key}/keep", {"keep": keep}), f"{'Brought back' if keep else 'Left out'} “{name}”"
+        if do == "move":
+            return _move(t, c, row), f"Moved “{name}”"
+        if do == "whole":
+            both = [x for side in ("start", "end") for x in _set(t, f"beats/{key}/{side}", None)]
+            return both, f"All of “{name}” again"
+        if do in ("start_at", "end_at"):
+            _need(c, "word")
+            first, last = t.phrase(row, c["word"])
+            side, to = ("start", {"t0": first[1]}) if do == "start_at" else ("end", {"t1": last[2]})
+            return _set(t, f"beats/{key}/{side}", to), f"“{name}” {side}s with “{strategy.clip(c['word'], 30)}”"
+        if do == "camera":
+            to = _one_of(c, ("push-in", "still", "auto"))
+            return _set(t, f"beats/{key}/camera", None if to == "auto" else {"camera": to}), f"The camera in “{name}”: {to}"
+        if do == "picture":
+            return _picture(t, c, row), f"“{name}” shows {strategy.clip(c['file'], 40)}"
+        to = {"seen": {"kind": "filmed"}} if do == "no_picture" else None
+        return _set(t, f"beats/{key}/seen", to), f"“{name}” shows " + ("what was filmed" if to else "the proposed picture")
+    if do in ("title", "brief"):
+        _need(c, "text")
+        text = c["text"].strip()
+        return _set(t, do, text or None), f"The title: {strategy.clip(text, 60)}" if do == "title" else "What the video is for"
+    if do in ("music", "place"):
+        to = _one_of(c, (*MUSIC, "auto") if do == "music" else ("up", "down", "auto"))
+        now = {k: v for k, v in (t.entries.get("sound") or {}).items() if k != do} | ({} if to == "auto" else {do: to})
+        return _set(t, "sound", now or None), f"{'Music' if do == 'music' else 'The sound of the place'}: {to}"
+    if do == "answer":
+        return _answer(t, c), f"Answered {strategy.clip(c['question'], 40)}"
+    if do == "decide_rest":
+        return strategy.rest(t.doc, t.said, t.history, t.prof), "Left the open questions to Rushes"
+    if t.newest == t.rev:
+        raise _no("This is the newest storyboard.", "make it again for a newer one")
+    return _set(t, f"storyboard/{t.prof.name}", {"rev": t.newest}), "Went on with the newest storyboard"
+
+
+def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
+    """Carry out a list of changes (``SCHEMA``) as one edit: ``{changed, say, questions, seen, make_again}``."""
+    import jsonschema  # noqa: PLC0415
+
+    from ..serve.storyboard import SAY_MOST, edit  # noqa: PLC0415
+
+    try:
+        jsonschema.validate(given, SCHEMA)
+    except jsonschema.ValidationError as e:
+        where = "/".join(str(p) for p in e.absolute_path) or "the list"
+        raise _no(
+            f"{where}: {strategy.clip(e.message, 200)}", 'a list of changes such as [{"do": "leave_out", "part": 3}]'
+        ) from None
+    t = Table(take, run, prof)
+    by, rev, wanted, said = origin.who(), t.rev, {}, []
+    for c in given:
+        rows, say = _changes(t, c)
+        if not rows:
+            continue
+        for x in rows:
+            if x["entry"].startswith("strategy/") and (x.get("to") or {}).get("by") == origin.PERSON:
+                x = {**x, "to": {**x["to"], "by": by}}  # noqa: PLW2901 - an answer says who gave it
+            wanted[x["entry"]] = x
+        said.append(say)
+        step = {"schema": edit_log.SCHEMA, "op": f"step-{len(said)}", "by": by, "at": "2026-01-01T00:00:00Z", "set": rows}
+        t.history = {**t.history, "operations": [*t.history["operations"], step]}
+        t.read()
+    before = edit_log.add_up(t.history["start"], t.history["operations"][: t.start])["entries"]
+    final = [x for x in wanted.values() if "to" in x or x["entry"] in before]
+    if not final:
+        raise _no("The storyboard is like this already.", "look at it with `rushes storyboard view`")
+    pin, rows = f"storyboard/{prof.name}", []
+    # as on the page: the first change notes which version it was made on; what the video is for asks for a new one
+    purpose = all(x["entry"] == "brief" or x["entry"].startswith("strategy/") for x in final)
+    if not purpose and pin not in before and pin not in wanted:
+        rows.append({"op": uuid4().hex, "set": [{"entry": pin, "to": {"rev": rev}}]})
+    rows.append({"op": uuid4().hex, "say": strategy.clip("; ".join(said), SAY_MOST - 1), "set": final})
+    with origin.acting(by):
+        edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start})
+    now = Table(take, run, prof)
+    plan = strategy.view(now.doc, now.said, now.history, prof)
+    return {
+        "changed": said,
+        "seconds": edits.r3(sum(r["s"] for r in now.rows if r["keep"])),
+        "parts": len([r for r in now.rows if r["keep"]]),
+        "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
+        "seen": approve.state(now.run, now.doc, now.entries, now.said)["seen"],
+        "make_again": "brief" in wanted and plan["again"],  # the new purpose only counts in a storyboard made with it
+    }

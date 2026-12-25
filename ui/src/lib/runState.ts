@@ -13,7 +13,7 @@ export type PhaseId = 'watch' | 'cut' | 'look' | 'package' | 'deliver';
 export const PHASES: { id: PhaseId; name: string; stages: string[] }[] = [
   { id: 'watch', name: 'Watching the footage', stages: ['ingest', 'analyze', 'transcribe'] },
   { id: 'cut', name: 'Choosing the moments', stages: ['retakes', 'plan', 'cut', 'scan'] },
-  { id: 'look', name: 'Picture and sound', stages: ['picture', 'broll', 'cards', 'layout', 'audio', 'moves', 'matte', 'skin', 'bokeh', 'camoverlay', 'graphics', 'chapterstrip', 'captions', 'sfx'] },
+  { id: 'look', name: 'Picture and sound', stages: ['picture', 'broll', 'cards', 'layout', 'audio', 'moves', 'matte', 'skin', 'bokeh', 'camoverlay', 'graphics', 'chapterstrip', 'scenes', 'spokentype', 'captions', 'sfx'] },
   { id: 'package', name: 'Putting it together', stages: ['render', 'package', 'thumbnails', 'shorts'] },
   { id: 'deliver', name: 'Final check', stages: ['qa'] },
 ];
@@ -135,8 +135,6 @@ export interface RunSummary {
   failure: Failure | null;
   finishing: boolean;
   needsYou: NeedsYou | null;
-  /** The stage a stopped (not failed) run can resume from. */
-  stoppedStage: string | null;
 }
 
 // Only a pending confirmation or disambiguation needs a reply. Sign-off has its own action.
@@ -398,7 +396,6 @@ export function summarize(i: {
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,
     needsYou,
-    stoppedStage: kind === 'stopped' && i.stopped ? i.stopped.stage : null,
   };
 }
 

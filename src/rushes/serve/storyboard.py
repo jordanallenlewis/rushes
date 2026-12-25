@@ -24,16 +24,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, hosted, procs
+from .. import edit_log, hosted, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, edits, read, strategy
+from ..storyboard import approve, drawn, edits, films, large_type, read, strategy
 from ..util import log, now
 from . import guard
 
 KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
-PART = re.compile(r"light/\d{3}\.mp4|voice24\.wav")
+PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g|webp)")
 REV = re.compile(r"[0-9a-f]{8}")
 STILL_WIDTH = 480
 KEEP_BOARDS = 40
@@ -50,6 +50,8 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
+        self.films = films.Films()
+        self.large = large_type.Maker()
         self._lock = threading.Lock()
 
     def _doc(self, path: Path) -> tuple[dict, str] | None:
@@ -106,8 +108,8 @@ class Boards:
         want = rev or (entries.get(f"storyboard/{prof}") or {}).get("rev")
         if want and want != new[1] and REV.fullmatch(want):
             if got := self._doc(run / "work" / "storyboard" / "boards" / f"{want}.json"):
-                return got[0], want, new[1]
-        return *new, new[1]
+                return edits.pictured(got[0], entries), want, new[1]
+        return edits.pictured(new[0], entries), new[1], new[1]
 
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
@@ -194,7 +196,7 @@ def _shown(seen: dict) -> list[dict]:
 
 def _log_stamp(take: Path, run: Path) -> list:
     out = []
-    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE):
+    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE, run / "work/storyboard" / large_type.FILE):
         try:
             st = path.stat()
             out.append([st.st_mtime_ns, st.st_size])
@@ -214,7 +216,8 @@ def view(
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files])
+    painted = boards.films.done
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
@@ -224,15 +227,21 @@ def view(
     p = _profile(prof, dirs)
     boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
+    large, said = boards.large.view(take, run, p, doc, said, entries, files)
+    captions = _captions_on(prof, dirs)
     return {
         "state": "ready",
-        "stamp": rev_of([new[1], rev, _log_stamp(take, run), files]),  # the first look at edits.json may have made the log
+        "stamp": rev_of(
+            [new[1], rev, _log_stamp(take, run), files, painted]
+        ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
         "newest": newest,
         "board": doc,
         "words": said,
-        "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if _captions_on(prof, dirs) else {},
+        **({"type": large} if large else {}),
+        "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
         "files": files,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
@@ -242,8 +251,12 @@ def view(
 
 def _tall(doc: dict, files: dict[str, dict]) -> bool:
     """Whether the sketch is upright: its first part's recording is."""
-    first = files.get(doc["beats"][0]["at"]["file"]) if doc["beats"] else None
-    return bool(first) and (first.get("height") or 0) > (first.get("width") or 0)
+    first = _first(doc, files)
+    return (first.get("height") or 0) > (first.get("width") or 0)
+
+
+def _first(doc: dict, files: dict[str, dict]) -> dict:
+    return (files.get(doc["beats"][0]["at"]["file"]) if doc["beats"] else None) or {}
 
 
 def _profile(prof: str, dirs: list[str]) -> Any:
@@ -262,7 +275,7 @@ def _captions_on(prof: str, dirs: list[str]) -> bool:
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
 
 
-def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
+def decide(take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
     """The person approves exactly what the page shows (``seen``), or takes the approval back."""
     if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
         approve.withdraw(run)
@@ -270,7 +283,7 @@ def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
     seen = body.get("seen")
     if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:
         raise RushesError("usage", "This is not a version of the storyboard.", fix="Reload the page and look at it again.")
-    got = approve.approve(take, run, prof, seen=seen)
+    got = approve.approve(take, run, prof, seen=seen, profile=_profile(prof, dirs or []))
     return {"approved": True, "at": got["at"], "parts": len(got["parts"])}
 
 
@@ -323,7 +336,13 @@ def _operation(x: Any) -> dict:
         raise RushesError("usage", "This edit is not one the storyboard knows.", fix="Reload the page and try again.")
     if "say" in x and (not isinstance(x["say"], str) or len(x["say"]) > SAY_MOST):
         raise RushesError("usage", "The description of the edit is too long.", fix=f"Use at most {SAY_MOST} characters.")
-    return {"schema": edit_log.SCHEMA, "op": x["op"], "by": "person", "at": now(), **{k: v for k, v in x.items() if k != "op"}}
+    return {
+        "schema": edit_log.SCHEMA,
+        "op": x["op"],
+        "by": origin.at_page(),
+        "at": now(),
+        **{k: v for k, v in x.items() if k != "op"},
+    }
 
 
 # --------------------------------------------------------------------------------------------------------------- media

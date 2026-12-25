@@ -166,6 +166,7 @@ TABLE: dict[tuple[str, str], Pass | Stays] = {
     ("POST", "/api/takes/{take}/edits"): _change(P),
     ("GET", "/api/takes/{take}/edits/compare"): _look(P, "a", "b"),
     ("GET", "/api/takes/{take}/data/{name}"): _look(P, "n"),
+    ("GET", "/api/takes/{take}/live"): _look(P, "rev"),
     # ---- styles: the names a run can use, nothing of what is in them
     ("GET", "/api/profiles"): _look(),
     ("GET", "/api/profiles/{profile}/explain"): STYLE,
@@ -182,6 +183,9 @@ TABLE: dict[tuple[str, str], Pass | Stays] = {
     ("GET", "/media/{take}/source/{name}"): _media(),
     ("GET", "/media/{take}/source/{name}/poster.jpg"): _media("at"),
     ("GET", "/media/{take}/@music/{mood}"): _media(P),
+    ("GET", "/media/{take}/@type/{pair}/{level}"): _media(),
+    ("GET", "/media/{take}/@font/{key}"): _media(),
+    ("GET", "/media/{take}/{profile}/@sound/{name}.wav"): _media(),
     ("GET", "/media/{take}/@light/{key}/still.jpg"): _media("at"),
     ("GET", "/media/{take}/@light/{key}/{path:path}"): _media(),
     ("GET", "/media/{take}/{profile}/master"): _media(),

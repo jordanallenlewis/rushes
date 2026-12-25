@@ -59,7 +59,7 @@ dependencies = [
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.2", "requests>=2.32"]   # MIT; CPU int8 or CUDA. requests (Apache-2.0): faster-whisper imports it undeclared, and huggingface-hub 1.0+ no longer brings it
 cut = ["auto-editor>=29"]                           # Unlicense
-audio = ["ffmpeg-normalize>=1.30", "pyloudnorm>=0.1.1"]  # MIT, MIT
+audio = ["ffmpeg-normalize>=1.33", "pyloudnorm>=0.1.1"]  # MIT, MIT
 cinetic = ["skia-python>=87.6", "uharfbuzz>=0.39"]  # BSD-3-Clause, Apache-2.0; Cinetic Studio itself is installed from its upstream (graphics/cinetic)
 # mediapipe stays below 0.10.34: later builds send usage data to Google and have no off switch (INV-54; Google's answer:
 # github.com/google-ai-edge/mediapipe/issues/6291). The same models give the same results on 0.10.33. It has no wheels

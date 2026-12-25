@@ -1,0 +1,1 @@
+A drawn scene opens on the word of its first picture with that picture already on the way, instead of on a few empty frames that failed the check for blank frames. One that would open or end on an empty stage is left out with the reason.

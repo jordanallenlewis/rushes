@@ -41,6 +41,8 @@ PARTS = ("cut", "broll", "graphics", "moves", "qa")
 STORYBOARD = {
     "beats": ("Leave a part out, bring one back, or shorten it", PARTS),
     "camera": ("Decide the camera in a part", ("moves", "qa")),
+    "seen": ("Add, change or take away the picture on a part", ("broll", "qa")),
+    "large": ("Change the large words in a part", ("spokentype", "qa")),
     "order": ("Move a part", PARTS),
     "title": ("Change the title", ("package", "qa")),
     "sound": ("Decide the music or the sound of the place", ("audio", "cut", "qa")),
@@ -51,12 +53,13 @@ STORYBOARD = {
 }
 KINDS = {
     "cut": "Take a sentence out", "keep": "Keep a sentence, or bring one back", "keep_trims": "Keep a word or a pause",
+    "cut_words": "Take a word out",
     "cut_spans": "Take a stretch of the recording out", "keep_spans": "Put a stretch of the recording in",
     "cold_open": "Choose the opening", "takes": "Choose another take of a script line", "chapters": "Set the chapters",
     "redact": "Hide an area (the first one, or taking the last one away)", "overlays": "Add a graphic", "graphics": "Change, move or hide a graphic",
     "captions": "Change or hide a caption", "moves": "Change or leave out a camera move", "broll": "Change or leave out a clip over the voice",
     "cards": "Change or leave out a source card", "layout": "Change the layout for a moment", "thumbnail": "Change the thumbnail",
-    "shorts": "Choose the shorts",
+    "shorts": "Choose the shorts", "scenes": "Draw, change or leave out a scene", "type": "Change, move or leave out words shown large",
 }  # fmt: skip
 
 

@@ -15,6 +15,7 @@ READERS = {
     "cut": {"cut", "scan"},
     "keep": {"cut", "scan", "captions"},
     "keep_trims": {"cut", "scan"},
+    "cut_words": {"cut", "scan"},
     "cut_spans": {"cut", "scan"},
     "keep_spans": {"cut", "scan"},
     "cold_open": {"cut", "scan"},
@@ -24,8 +25,10 @@ READERS = {
     "graphics": {"graphics", "qa"},
     "overlays": {"graphics", "qa"},
     "moves": {"moves"},
+    "type": {"spokentype"},
     "broll": {"broll"},
     "cards": {"cards"},
+    "scenes": {"scenes"},
     "layout": {"layout"},
     "thumbnail": {"thumbnails"},
     "shorts": {"shorts"},
@@ -36,6 +39,7 @@ VALUES = {
     "cut": [1],
     "keep": [1],
     "keep_trims": ["trim:0123456789"],
+    "cut_words": ["word:main:1000-1200"],
     "cut_spans": ["main:1000-2000"],
     "keep_spans": ["main:1000-2000"],
     "cold_open": 1,
@@ -45,8 +49,10 @@ VALUES = {
     "graphics": [{"kind": "callout", "t": 1.0, "hide": True}],
     "overlays": [{"sid": 1, "kind": "lower-third"}],
     "moves": [{"kind": "push-in", "t": 1.0, "hide": True}],
+    "type": [{"t": 1.0, "off": True}],
     "broll": [{"insert": "field", "t": 1.0, "hide": True}],
     "cards": [{"phrase": "the site", "url": "https://example.com"}],
+    "scenes": [{"t": 1.0, "hide": True}],
     "layout": [{"t": 1.0, "hide": True}],
     "thumbnail": {"text": "Changed"},
     "shorts": [{"from": 0, "to": 1}],
@@ -55,7 +61,9 @@ VALUES = {
 
 
 def _ctx(ctx_factory):
-    ctx = ctx_factory(**{"retakes.script": "script.txt", "cards.enabled": True})
+    ctx = ctx_factory(
+        **{"retakes.script": "script.txt", "cards.enabled": True, "scenes.enabled": True, "graphics.type": {"where": "all"}}
+    )
     (ctx.take / "script.txt").write_text("One line.\n")
     return ctx
 

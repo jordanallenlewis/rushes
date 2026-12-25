@@ -3,6 +3,7 @@
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
+  import { saidOf, withCut } from '../lib/words';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
@@ -39,6 +40,11 @@
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import FirstPicture from '../components/FirstPicture.svelte';
+  import LivePlayer, { type Playable } from '../components/LivePlayer.svelte';
+  import { changed, notShown } from '../lib/livePlan';
+  import { notApplied } from '../lib/live.svelte';
+  import { holds, placeNow, timed, trackOf, TRACKS } from '../lib/tracks';
+  import { whileVisible } from '../lib/whileVisible';
   import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
 
@@ -65,7 +71,8 @@
   let packError = $state<{ title: string; text: string } | null>(null);
   let packOf = ''; // which video `pack` belongs to
   let signoff = $state<SignoffStatus | null>(null);
-  let source = $state<'draft' | 'master' | 'ba'>('master');
+  let source = $state<'live' | 'draft' | 'master' | 'ba'>('master');
+  let chose = false; // somebody picked a picture: nothing here changes it any more
   let draftOk = $state(false);
   let draftN = $state(0); // bumps the draft URL after a new draft render
   let baStage = $state('render');
@@ -97,7 +104,9 @@
       keeping = false;
     }
   }
-  let video = $state<HTMLVideoElement | null>(null);
+  let element = $state<HTMLVideoElement | null>(null);
+  let player = $state.raw<Playable | null>(null);
+  const video = $derived<Playable | null>(source === 'live' ? player : element);
   let t = $state(0);
   let playing = $state(false);
   let filter = $state<FilterId>('all');
@@ -125,7 +134,7 @@
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
   const markers = $derived<Marker[]>(shownList.map((d) => ({
-    id: d.id, t0: d.t0, t1: d.t1, state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
+    id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
@@ -136,7 +145,7 @@
   const duration = $derived(pack?.runtime ?? s.duration);
   const fps = $derived(pack?.out_fps ?? 30);
   // The player shows the master, which can start with a held lead-in picture or an intro: every time here is edit time.
-  const off = $derived(pack?.master_offset_s ?? 0);
+  const off = $derived(source === 'live' ? 0 : pack?.master_offset_s ?? 0);
   const src = $derived(source === 'draft' && draftOk ? client.media(s.take, s.profile, 'draft', { n: draftN || undefined }) : client.media(s.take, s.profile, 'master'));
   const boxes = $derived(
     pack
@@ -149,12 +158,85 @@
   // #459: the take in source time, for the overview's toggle (null when it cannot be drawn on one line)
   let srcView = $state(false);
   const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
-  const activeBoxes = $derived(boxes.filter((b) => (arrange ? !!b.ar : t >= b.t0 && t < b.t1)));
+  // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
+  const activeBoxes = $derived(boxes.filter((b) => {
+    if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
+    const at = placeNow(b, s.changes);
+    return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
+  }));
 
   const runId = $derived(s.run.run);
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
-  const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
+  // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
+  const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
+  const plan = $derived(app.caps.live_edit ? s.live.plan : null);
+  const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
+  const urls = $derived(client.liveUrls(s.take, s.profile));
+  const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], s.fb.votes));
+  const missing = $derived((plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
+  $effect(() => {
+    if (!app.caps.live_edit) return;
+    void s.edl; void activeId; void ended; void s.edits.view;
+    void s.live.refresh();
+  });
+  $effect(() => {
+    if (!app.caps.live_edit || !(activeId || s.live.busy)) return;
+    return whileVisible(() => void s.live.refresh(), 1000);
+  });
+  let ran = false; // a run that ended has everything that was applied: what is kept on top goes
+  $effect(() => {
+    if (activeId) ran = true;
+    else if (ran) { ran = false; void s.live.refresh().then(() => s.live.forget()); }
+  });
+  // It is the first picture while there is no finished one, and the one that shows a change that is not rendered.
+  $effect(() => {
+    if (!chose && plan && !plan.ready.film && source !== 'ba') source = 'live';
+    else if (source === 'live' && s.live.known && !plan) source = 'master';
+  });
+  let had = 0;
+  $effect(() => {
+    const n = pending;
+    if (n > had && plan && source !== 'ba') untrack(() => show('live'));
+    had = n;
+  });
+  function show(to: typeof source, byHand = false) {
+    if (byHand) chose = true;
+    if (source === to) return;
+    video?.pause();
+    playing = false;
+    resume = t; // every version of the edit opens at the moment the last one was on
+    source = to;
+  }
+  let resume = 0;
+  function opened() {
+    videoAspect = element && element.videoHeight ? element.videoWidth / element.videoHeight : undefined;
+    if (element && resume > 0) element.currentTime = resume + off;
+    resume = 0;
+  }
+  $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
+  const rows = $derived(app.caps.live_edit ? TRACKS.filter((name) => list.some((d) => trackOf(d) === name)) : []);
+  const holdOn = $derived(rows.length ? holds(pack, s.words, plan?.beats) : []);
+  /** A layer dragged on its track: graphics and extra footage take a time and a length. */
+  function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') {
+    const d = list.find((x) => x.id === id);
+    if (!d) return;
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.5 / fps;
+    s.edit((fb, changes) => {
+      const old = changes.find((c) => c.id === id);
+      const { time: _t, hold: _h, ...rest } = old?.fb ?? {};
+      const [time, hold] = [near(to.t0, d.t0) ? undefined : r3(to.t0), near(to.t1 - to.t0, d.t1 - d.t0) ? undefined : r3(to.t1 - to.t0)];
+      const fields: ChangeFields = { ...rest, ...(time !== undefined ? { time } : {}), ...(hold !== undefined ? { hold } : {}) };
+      const others = changes.filter((c) => c.id !== id);
+      if (!Object.keys(fields).length) return { fb, changes: others };
+      const label = [`${d.label}`, time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
+      return { fb, changes: [...others, { id, rev: d.rev, fb: fields, t: d.t0, stage: id.startsWith('graphic:') ? 'graphics' : 'broll', label }] };
+    });
+    picked = id;
+    if (mode === 'move') seek(Math.min(to.t0 + 0.4, (to.t0 + to.t1) / 2));
+  }
+  const cuts = $derived(canEdit ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
   // a dragged edge stays where it was dragged, until it is applied, dropped or undone
   const edgesNow = $derived(proposedEdges(cuts, s.changes));
   // how far each edge can go, and the recording's own waveform: what a dragged edge brings back is drawn from it
@@ -204,7 +286,7 @@
       fetch(c.media(s.take, s.profile, 'draft'), { method: 'GET', headers: { Range: 'bytes=0-0' } })
         .then((r) => {
           draftOk = r.ok;
-          if (r.ok) source = 'draft';
+          if (r.ok && source === 'master' && !chose) source = 'draft';
         })
         .catch(() => (draftOk = false));
     }
@@ -256,6 +338,11 @@
     return () => off.forEach((f) => f());
   });
 
+  /** Play from just before a moment, to hear a cut. */
+  function hear(at: number) {
+    seek(at - 1);
+    if (video?.paused && source !== 'ba') void video.play();
+  }
   function toggle() {
     if (!video || source === 'ba') return;
     unskim();
@@ -398,6 +485,10 @@
   const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
   const rejectCount = $derived(openRejects(s.fb, list));
+  // sent to the run already: the button does not ask for them again
+  let sent = $state('');
+  const now = $derived(JSON.stringify([s.changes, s.fb.votes]));
+  const waits = $derived(s.live.waiting.some((w) => w.kind === 'review' && w.state === 'waiting') && sent === now);
   const rejects = $derived(rejectCount > 0);
   // what Apply will act on: the proposed changes and the rejects (keeps and notes are saved, and change nothing)
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
@@ -428,13 +519,25 @@
     saving = true;
     try {
       await asking; // it reads the same files
+      s.sent = s.changes;
+      const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
-      const r = await client.applyFeedback(s.take, s.profile);
+      const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
+      const r = await client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
+      if (during && r?.waiting !== undefined) {
+        // the run picks it up; the picture shows it already
+        if (r.waiting) sent = as;
+        else await s.written(r);
+        const why = notApplied(r);
+        if (why) app.toast('info', `Not applied: ${why}`);
+        else app.toast('ok', r.waiting ? 'The run picks your change up.' : 'Nothing in the edit changes.');
+        return void (await s.live.refresh());
+      }
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
-      await s.dropApplied([...(r?.applied ?? []), ...(r?.already ?? [])].map((a) => a.id), r?.changes ?? []);
+      if (r) await s.written(r);
       if (r?.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
@@ -464,14 +567,13 @@
     const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
-      if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
-      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+      if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { words: saidOf(prev).words }, prev.t ?? piece.out0) })); // dragged back: no change
+      return app.toast('info', prev?.fb?.edges ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
-      const said = { ...((prev?.value as Record<string, string> | undefined) ?? {}), [edge]: d.label }; // one line per edge
-      const label = [said.in, said.out].filter(Boolean).join('; ');
-      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges: d.edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
+      const said = { ...saidOf(prev), [edge]: d.label }; // one line per edge
+      return { fb, changes: withCut(changes, piece, { ...prev?.fb, edges: d.edges }, said, edge === 'in' ? piece.out0 : piece.out1) };
     });
     const now = edge === 'in' ? d.edges.src0! : d.edges.src1! - 1 / fps; // the last picture that is in, at an end
     showMoment(now, `Recording ${fmtTime(now, true)}, the new ${edge === 'in' ? 'start' : 'end'}`, piece.id);
@@ -800,14 +902,14 @@
   {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={s.readOnly} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending || s.readOnly} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <button class="btn primary" disabled={saving || !pending || waits || s.readOnly} data-command="review.apply" onclick={apply} title={waits ? 'The run picks your changes up' : applyTitle}><Icon name="rerun" size={14} />{waits ? 'Sent to the run' : pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
   {:else}
     <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}
 {/snippet}
 
 {#snippet item()}
-  <DecisionItem {s} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
+  <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
 {#snippet tools()}
@@ -826,9 +928,10 @@
     <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
   {/if}
   <div class="seg" role="tablist" aria-label="Picture">
-    <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
-    <button role="tab" aria-selected={source === 'master'} onclick={() => (source = 'master')}>Master</button>
-    <button role="tab" aria-selected={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
+    {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
+    <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => show('draft', true)}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
+    <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
+    <button role="tab" aria-selected={source === 'ba'} onclick={() => show('ba', true)}>Before / after</button>
   </div>
 {/snippet}
 
@@ -866,8 +969,11 @@
             {:else}
             <div class="content" style="transform: translate({view.x * 100}%, {view.y * 100}%) scale({view.z})">
               <!-- svelte-ignore a11y_media_has_caption -->
+              {#if source === 'live' && plan && planNow}
+              <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => (playing = true)} onpause={() => (playing = false)} onclick={videoClick} />
+              {:else}
               <video
-                bind:this={video}
+                bind:this={element}
                 {src}
                 {poster}
                 onloadeddata={() => (loaded = true)}
@@ -877,9 +983,10 @@
                 onplay={() => (playing = true)}
                 onpause={() => (playing = false)}
                 onclick={videoClick}
-                onloadedmetadata={() => (videoAspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : undefined)}
+                onloadedmetadata={opened}
               ></video>
               <FirstPicture {src} from={off} shown={untouched} />
+              {/if}
               <MarkLayer {marking} shape={markShape} aspect={videoAspect} bind:draft={markDraft} shown={playing ? [] : marksAt(s.fb.notes, t)} />
               {#if curMove}
                 {@const f = framingNow(curMove)}
@@ -955,7 +1062,7 @@
                 {/each}
               </div>
             {/if}
-            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
+            {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'live' ? 'planned edit' : source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
 
@@ -966,6 +1073,9 @@
           {:else}{@render tools()}{/if}
         </Transport>
 
+        {#if source === 'live' && (missing.length || later)}
+          <p class="standins" role="status" data-testid="stand-ins">{[later, ...missing].filter(Boolean).join(' ')}</p>
+        {/if}
         <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
@@ -993,6 +1103,9 @@
     onback={cuts ? bringBack : undefined}
     {onskim}
     {markers}
+    tracks={rows}
+    {holdOn}
+    onlayer={canEdit ? onlayer : undefined}
     onmarker={(id) => {
       const d = list.find((x) => x.id === id);
       if (d) pick(d);
@@ -1006,6 +1119,7 @@
   .sp { flex: 1; }
   .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
+  .standins { flex: none; margin: 0; padding: var(--s-2) var(--s-5); border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .effect { flex: none; padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .fill { flex: 1; display: grid; place-items: center; }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }

@@ -15,7 +15,7 @@ const NEAR = 0.75;
 const KINDS: Partial<Record<FilterId, DecisionKind[]>> = {
   cuts: ['cut', 'removed', 'trim'],
   captions: ['caption'],
-  graphics: ['graphic', 'overlay', 'chapter', 'move'],
+  graphics: ['graphic', 'overlay', 'chapter', 'move', 'picture'],
 };
 
 export const FILTERS: { id: FilterId; label: string }[] = [
@@ -94,5 +94,5 @@ export function nextOpen(shown: Decision[], fb: FeedbackState, from: string): De
 
 /** A short word for the kind, as the list's first line says it. */
 export const KIND_WORD: Record<DecisionKind, string> = {
-  cut: 'Cut', removed: 'Cut', trim: 'Trim', caption: 'Caption', chapter: 'Chapter', graphic: 'Graphic', overlay: 'Overlay', move: 'Camera',
+  cut: 'Cut', removed: 'Cut', trim: 'Trim', caption: 'Caption', chapter: 'Chapter', graphic: 'Graphic', overlay: 'Overlay', move: 'Camera', picture: 'Picture', sound: 'Sound',
 };

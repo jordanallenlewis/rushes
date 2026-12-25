@@ -43,7 +43,13 @@ def test_full(tmp_path):
     ctx = context(
         tmp_path,
         **{f"{name}.enabled": True for name in pipeline.STAGE_NAMES},
-        **{"ingest.cam": "cam.*", "chapters.strip": True, "sound.sfx": "subtle", "broll.inserts": {"clip": {"file": "clip.mp4"}}},
+        **{
+            "ingest.cam": "cam.*",
+            "chapters.strip": True,
+            "sound.sfx": "subtle",
+            "graphics.type": {"where": "key"},
+            "broll.inserts": {"clip": {"file": "clip.mp4"}},
+        },
     )
     assert work_report(ctx, pipeline.STAGE_NAMES)["unneeded"] == {}
 

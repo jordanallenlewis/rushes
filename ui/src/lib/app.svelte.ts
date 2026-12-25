@@ -1,6 +1,7 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
 import { Client, capabilitiesOf } from './api';
 import { Mesh } from './mesh.svelte';
+import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
 import type { NoticeAction, Tone } from './noticeModel';
 import { notices } from './notices.svelte';
@@ -78,6 +79,10 @@ class AppState {
   /** This server has no sign-off: nothing asks for one and no button offers it. Unknown until the server has answered. */
   get noSignoff(): boolean { return this.capsLoaded && !this.caps.signoff; }
   capsLoaded = $state(false);
+  private seen = capsSeen();
+  /** Draw what depends on a capability of this device? Before the server answers, as it answered last time: nothing jumps in
+   *  later. The shell and the settings ask it, also while a project of another device is open. */
+  has(key: LayoutCap): boolean { return drawn(key, this.hereCaps, this.capsLoaded, this.seen); }
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
   /** The device that holds the open project; null for this one. */
@@ -116,6 +121,7 @@ class AppState {
     }
     try {
       const caps = await this.here.capabilities();
+      rememberCaps(caps);
       this.here.resumable = caps.upload_resume === true; // an older serve takes whole files only
       if (this.route.device && caps.mesh_projects) await this.mesh.refresh(this.here); // the page opens on that device
       this.hereCaps = caps;

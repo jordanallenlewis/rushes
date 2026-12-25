@@ -142,7 +142,7 @@ Alternatives:
 | `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
 | `cut.loud_moments` | `true` | `words` engine: a wait in which something much louder than the voice happens stays in ([below](#loud-moments-without-words)). `false` closes it like any other wait. |
-| `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), counted from where the sound rises. |
+| `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), around where the sound rises. |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
 | `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. `0` starts on the first breath. |
@@ -184,11 +184,11 @@ Every number is a profile key; `short-vertical` keeps its tighter values.
 
 ### Loud moments without words
 
-An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. A stretch longer than `cut.loud_max_s` ends at the quietest instant of the last second before the limit, and its sound fades out over 0.4 s.
+An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. Of a stretch longer than `cut.loud_max_s` only that much is kept, from its start; when the sound rises once more (6 dB or more) in the second half of that, the kept part moves on until this is in its middle. It ends at the quietest instant of the last second before the limit, or before the picture goes black for 1 s or longer (a shorter fade in the footage stays), and its sound fades out over 0.4 s. When the video ends there while it is still loud, the picture does not fade.
 
 The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
 
-It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). An approved storyboard decides by itself; the storyboard maker names the loud moments its parts do not play.
+It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). The storyboard goes by the same rule (`loud_moments.moments`): each such stretch is a part of its own, and what the cut would not play is under "Left out", to be brought back. An approved storyboard then decides by itself; only privacy and damage come before it.
 
 ### Pauses the edit keeps on purpose
 
@@ -346,6 +346,35 @@ then falls back to a candidate of the same reason, with words in common, whose e
 item it named in the last `trims.json` (the item with that anchor or id, or the one the entry kept before,
 `vetoed_by`). Without that item nothing says which words or kind the entry meant, so there is no fallback. An entry
 that still names nothing is logged and listed in `trims.json` `unmatched_vetoes`; it is never silently dropped.
+
+### One word at a time
+
+Take single words out with `cut_words`, by their place in the recording (`word:<rush>:<ms0>-<ms1>`, the word's times in
+milliseconds; the review pack lists them under `words` of each cut):
+
+```json
+{"schema": "rushes.edits/2", "cut_words": ["word:main:264300-264340"]}
+```
+
+What a person takes out comes before everything the cut decides by itself: an approved storyboard, the reasons that keep
+a filler in (`unaligned`, `tight`, `min_piece`) and `cut.max_cuts_per_min`. It is taken out of the finished pieces, so
+nothing else in the edit moves. The cut points come from the sound, because the aligned times mark letters and not
+where a sound begins: the quiet beside the word, else the place where the level falls or the sound changes most, never
+inside the word next to it. Three things can happen, and `trims.json` `hand` says which (`join`):
+
+| `join` | Meaning |
+|---|---|
+| `quiet` | the cut is in the quiet between the words |
+| `close` | the word runs into its neighbour without a gap. It is cut at the best place, and a warning asks you to listen there |
+| `silent` | no sound belongs to the word: the recogniser wrote one word twice. It leaves the captions, the sound stays, and a warning says so |
+
+`trims.json` `tight_words` lists the words that play and run into a neighbour, so Review can warn before one is taken out.
+It is read from the level of the sound alone, which is quick; the cut itself looks closer.
+
+A piece left too short to be seen joins its neighbour or grows into the quiet beside it. A sentence that loses all its
+words leaves the edit. After a new transcription an entry finds its word again as a trim does (up to 150 ms); one that
+finds none is warned about and listed in `unmatched_words`. In Review and by feedback a word is either taken out or held
+in, whichever was chosen last. If a file written by hand names it in both `cut_words` and `keep_trims`, it goes out.
 
 When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in profile says so (no profile of yours,
 and no `--set`, set it), the cut logs one line naming the profile and the keys that opt out.

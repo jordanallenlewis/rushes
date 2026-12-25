@@ -10,7 +10,9 @@ decision            reject                                               change
 ==================  ===================================================  ===============================================
 ``cut:``            its sentences into ``cut`` (out of ``keep``)         ``edges`` ``{src0, src1}`` (take s, a dragged
                                                                          start / end): the sentences (and cut fillers)
-                                                                         it passes the middle of, kept or cut
+                                                                         it passes the middle of, kept or cut;
+                                                                         ``words`` ``{out, back}``: words of the piece
+                                                                         out of it (``cut_words``) or back in
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
@@ -69,12 +71,18 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
-from . import cut_spans, hosted, notes
+from . import cut_spans, hosted, notes, word_cuts
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
 
-SETS = ("cut", "keep", *cut_spans.FIELDS)  # edits.json lists whose items are put in and taken out one by one
+SETS = (
+    "cut",
+    "keep",
+    "keep_trims",
+    word_cuts.FIELD,
+    *cut_spans.FIELDS,
+)  # edits.json lists whose items are put in and taken out one by one
 FILE = "feedback.json"
 BY_FILE = "feedback_by.json"  # beside it: who made each entry
 LOG_FILE = "feedback_log.json"
@@ -88,7 +96,7 @@ SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
 SECTION["cold_open"] = "cold_open"
 CHANGE_FIELDS = {
-    "cuts": ("edges",),
+    "cuts": ("edges", "words"),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -102,7 +110,7 @@ CHANGE_FIELDS = {
     "layout": ("move",),
     "cold_open": ("sid",),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "sid")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
@@ -112,9 +120,11 @@ MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (
 # The stage that reads each edits.json section (``profile`` values go by the stages' declared ``reads``): after apply,
 # a re-run starts at the earliest one the changes touch; the cache still keys every stage after it.
 EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "cold_open": "cut", "chapters": "plan", "redact": "scan"}
-EDIT_STAGE |= dict.fromkeys(cut_spans.FIELDS, "cut")
+EDIT_STAGE |= dict.fromkeys((word_cuts.FIELD, *cut_spans.FIELDS), "cut")
 EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
 EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
+EDIT_STAGE |= {"scenes": "scenes"}
+EDIT_STAGE |= {"type": "spokentype"}
 EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from retakes
 
 
@@ -234,6 +244,16 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             n0, n1 = float(g.get("src0", e["src0"])), float(g.get("src1", e["src1"]))
             if n0 >= n1:
                 errs.append(f"decision {i}: edges start {n0:g} s is not before the end {n1:g} s (reject the piece to cut it)")
+    if sec == "cuts" and act == "change" and "words" in entry:
+        asked = entry["words"] if isinstance(entry["words"], dict) else {}
+        refs = [*(asked.get("out") or []), *(asked.get("back") or [])]
+        known = {w["ref"] for kind, c in index.values() if kind == "cuts" for w in c.get("words") or []}
+        if not refs:
+            errs.append(f"decision {i}: words names neither a word to take out nor one to put back")
+        elif bad := [str(r) for r in refs if r not in known]:
+            errs.append(f"decision {i}: {', '.join(bad)}: no such word in the edit (the review pack lists them: cuts words ref)")
+        elif both := sorted(set(asked.get("out") or []) & set(asked.get("back") or [])):
+            errs.append(f"decision {i}: {', '.join(both)} cannot go out and come back at once")
     if sec == "broll" and act == "change":
         for f in ("hold", "time"):
             v = entry.get(f)
@@ -351,7 +371,10 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         sid = int(e["sid"])
         _set(ed, "keep", add={sid})
         _set(ed, "cut", drop={sid})
-        return [{"path": "keep", "op": "add", "value": [sid]}, {"path": "cut", "op": "remove", "value": [sid]}], None
+        ch = [{"path": "keep", "op": "add", "value": [sid]}, {"path": "cut", "op": "remove", "value": [sid]}]
+        if word_cuts.WORDS_GONE in (e.get("reasons") or []):  # it is out because its words are
+            ch += word_cuts.edit(ed, back=[word_cuts.name("main", float(e["src0"]), float(e["src1"]))])
+        return ch, None
     if sec == "chapters":
         psid = e.get("plan_sid")
         if psid is None:
@@ -664,6 +687,37 @@ def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str 
     return changes, None, warn
 
 
+def _words(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str | None]:
+    """Words of a kept piece taken out or put back. One that the cut itself took out comes back by keeping that trim away,
+    one that the storyboard left out by keeping its sentence; what else that would bring back is then taken out by
+    name, so only the asked word changes."""
+    if e.get("cold_open"):
+        return [], COPY
+    asked = entry["words"]
+    row = {w["ref"]: w for c in pack.get("cuts") or [] for w in c.get("words") or []}
+    back, out = set(asked.get("back") or []), set(asked.get("out") or [])
+    held = {str(x) for x in ed.get("keep_trims") or []}
+    let_go = set()  # a trim held away by its review id names no place: found here by the words it is about
+    for t in pack.get("trims") or []:
+        if held & {t["id"], t.get("ref")} and any(row[r]["src0"] < t["src1"] and t["src0"] < row[r]["src1"] for r in out):
+            let_go |= held & {t["id"], t.get("ref")}
+    hold = {row[r]["trim"] for r in back if row[r].get("out") == "trim"}
+    sids = {row[r]["sid"] for r in back if row[r].get("out") == "left"}
+    stays = {
+        r for r, w in row.items() if r not in back and (w.get("trim") in hold or w.get("out") == "left" and w["sid"] in sids)
+    }
+    entries = {row[r]["entry"] for r in back if row[r].get("entry")}
+    stays |= {r for r, w in row.items() if r not in back and w.get("entry") in entries}  # an entry that names several words
+    if let_go:
+        _ids(ed, "keep_trims", drop=let_go)
+    changes = [{"path": "keep_trims", "op": "remove", "value": sorted(let_go)}] if let_go else []
+    if sids:
+        _ids(ed, "keep", add=sids)
+        changes.append({"path": "keep", "op": "add", "value": sorted(sids)})
+    done = word_cuts.edit(ed, out=out | stays, back=back | entries, hold=hold)
+    return changes + done, None
+
+
 def _to_take(pack: dict, t: float) -> float | None:
     """Output time ``t`` -> take time, through the pack's kept pieces (``cuts``), or None between them."""
     for c in pack.get("cuts") or []:
@@ -902,7 +956,7 @@ def apply(
         fp = entry_fp(entry)
         if fp in done:
             # A reverse drag can have a different piece id after a recut. Check the actual set edits.
-            if "edges" not in entry or i not in index or _superseded(fp, decisions, log):
+            if not entry.keys() & {"edges", "words"} or i not in index or _superseded(fp, decisions, log):
                 continue
             for change in done[fp].get("changes") or []:
                 current = set((edits or {}).get(change["path"]) or [])
@@ -973,8 +1027,11 @@ def apply(
             continue
         before = copy.deepcopy(ed) if scoped else None
         if sec == "cuts" and entry["action"] == "change":
-            ch, why, warn = _edges(e, entry, ed, pack)
+            ch, why, warn = _edges(e, entry, ed, pack) if "edges" in entry else ([], None, [])
             warnings += [f"{i}: {w}" for w in warn]
+            if "words" in entry:
+                more, no = _words(e, entry, ed, pack)
+                ch, why = ch + more, no
         else:
             ch, why = map_decision(sec, e, entry)
         if why:
@@ -1093,10 +1150,12 @@ def apply(
 def proposal_schema() -> dict:
     """The reply the LLM port must give: ``{"decisions": [...], "profile": {...}}``, each decision item the feedback
     file's own decision schema plus an optional ``why`` (a proposal is checked like a feedback entry), and an optional
-    ``profile``: per-take values for whole-video style notes, the feedback file's own ``profile`` object."""
+    ``profile``: per-take values for whole-video style notes, the feedback file's own ``profile`` object. Without
+    ``words``: a model is not shown the words' refs, and "take out the uh at 1:44" is read without one."""
     from .artifacts import _schema  # noqa: PLC0415
 
     item = copy.deepcopy(_schema("feedback")["properties"]["decisions"]["items"])
+    del item["properties"]["words"]
     item["properties"]["why"] = {"type": "string"}
     return {
         "type": "object",
@@ -1166,7 +1225,10 @@ def propose(
                 what = ""
                 if not isinstance(t, (int, float)):
                     t = None
-            lines.append((float(t or 0.0), f"{e['id']} [{sec}] at {t}: {what}"))
+            line = f"{e['id']} [{sec}] at {t}: {what}"
+            if sec == "cuts" and not structure_only and e.get("words"):
+                line += " | words: " + " ".join(f"{w['text']}={w['ref']}{' (out)' if w.get('out') else ''}" for w in e["words"])
+            lines.append((float(t or 0.0), line))
 
     lines.sort(key=lambda row: row[0])
 
@@ -1188,7 +1250,8 @@ def propose(
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
         "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
         "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
-        "take seconds, cut: ids). Removed sentences, camera moves and source cards take only approve or reject. "
+        "take seconds, cut: ids) or words {out, back} (single words of a kept piece to take out or put back, cut: ids, by the "
+        "word: refs listed with it). Removed sentences, camera moves and source cards take only approve or reject. "
     )
     settings = ""
     if profile is not None:
@@ -1283,11 +1346,13 @@ def apply_to_run(
     copilot_action: str | None = None,
     direction: dict | None = None,
     take_choice: tuple[int, int] | None = None,
+    peek: bool = False,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
-    without the take's own values (they are checked again on top of it). Returns the command's data."""
+    without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
+    holds the folder, without its locks. Returns the command's data."""
     from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
@@ -1316,8 +1381,12 @@ def apply_to_run(
     outsider = agent or hosted.guest()
     if hosted.guest() and _always_notes(doc):
         raise _owners_own()
-    edit_log.settle(take)  # an edit made while a run was reading the file comes first
-    with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
+    if peek and not dry_run:
+        raise RushesError("internal", "a look without the locks writes nothing: peek needs dry_run")
+    if not peek:
+        edit_log.settle(take)  # an edit made while a run was reading the file comes first
+    held = nullcontext() if peek else RunLock(run)
+    with held, nullcontext() if peek else EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
 
         def build() -> dict:
             return review_pack.build(

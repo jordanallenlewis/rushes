@@ -321,6 +321,8 @@ def test_undoing_a_change_by_hand_gives_the_approved_cut_back(tmp_path):
 EXAMPLES = {
     "beats": lambda b: {f"beats/{b[0]['id']}/keep": {"keep": False}},
     "camera": lambda b: {f"beats/{b[0]['id']}/camera": {"camera": "push-in"}},
+    "seen": lambda b: {f"beats/{b[0]['id']}/seen": {"seen": {"kind": "clip", "file": "take.mp4", "from": 0.0, "hold": 1.0}}},
+    "large": lambda b: {f"beats/{b[0]['id']}/type@500": {"type": {"size": 1.1}}},
     "order": lambda b: {f"order/{b[-1]['id']}": {"rank": 0.01}},
     "title": lambda b: {"title": "Another title"},
     "sound": lambda b: {"sound": {"music": "none", "place": "up"}},
@@ -346,5 +348,5 @@ def test_the_table_of_the_storyboard_is_what_it_asks(sample_run, capsys):
         assert set(rows[name]["after"]) == fx.after(ctx.profile, load_stages(), set(rows[name]["direct"])) - set(
             rows[name]["direct"]
         )
-    assert fx.pinned(load_stages(), {}, was) <= set(rows["approval"]["direct"]) == {*bind.STEPS, "scan", "qa"}
+    assert fx.pinned(load_stages(), {}, was) <= set(rows["approval"]["direct"]) == {*bind.STEPS, "matte", "scan", "qa"}
     assert approve.wanted(ctx_of(run, "review.storyboard=off"), entries(run)) == ({}, False)

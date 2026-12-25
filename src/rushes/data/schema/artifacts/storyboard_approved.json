@@ -8,7 +8,7 @@
   "properties": {
     "schema": { "const": "rushes.storyboard_approved/1" },
     "at": { "type": "string" },
-    "by": { "enum": ["person", "profile"] },
+    "by": { "enum": ["person", "agent", "profile"] },
     "profile": { "type": "string" },
     "proposal": { "type": "string", "description": "The version of the proposal the storyboard was on." },
     "title": { "type": "string" },
@@ -28,7 +28,7 @@
           "about": {"type": "string"},
           "choice": {"type": "string"},
           "why": {"type": "string"},
-          "by": {"enum": ["person", "rushes"]}
+          "by": {"enum": ["person", "agent", "rushes"]}
         },
         "additionalProperties": false
       }
@@ -78,8 +78,13 @@
         "text": { "type": "string" },
         "words": { "type": "array", "description": "The words that play, as first heard: [text, t0, t1]." },
         "seconds": { "type": "number" },
+        "large": { "type": "array", "items": { "type": "object", "required": ["t"] }, "description": "What a person changed about its large words." },
+        "type": {
+          "type": "array", "items": { "type": "object", "required": ["t", "n", "words", "lines", "levels", "base", "place", "side"] },
+          "description": "Its words set as large type, where the profile does that: t is the first word's time in the recording, places are shares of the frame."
+        },
         "rev": { "type": "string", "description": "Hash of what was approved about this part." },
-        "approved": { "type": "object", "required": ["at", "by"], "properties": { "at": { "type": "string" }, "by": { "enum": ["person", "profile"] } }, "additionalProperties": false }
+        "approved": { "type": "object", "required": ["at", "by"], "properties": { "at": { "type": "string" }, "by": { "enum": ["person", "agent", "profile"] } }, "additionalProperties": false }
       },
       "additionalProperties": false
     }

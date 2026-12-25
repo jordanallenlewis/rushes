@@ -118,6 +118,25 @@ Use the browser's **Add to Home Screen** action for a standalone window. Rushes 
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
 
+## Play and change the edit before it is made
+
+As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
+extra footage and sound, on top of a light copy of your recording. You do not have to wait for the video. The line under
+the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
+of these appears as soon as it is made. **Master** plays the finished video.
+
+The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
+
+- Click a part to select it and go to it. **Reject** (`R`) turns it off.
+- Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
+  and beats of the music. Hold `Alt` to place it freely.
+- **Edit cuts** moves the start and end of a piece.
+- The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
+
+A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
+up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
+of the old one until the update is there, and the studio says so.
+
 ## Arrange the picture by hand
 
 In the review view, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,
@@ -156,6 +175,28 @@ draft](feedback.md)) and runs the take again; the captions, sound, B-roll and gr
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
 
+## Take out one word, or put it back
+
+Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.
+
+- Click a word to take it out, or to put it back. Drag over several, or click one and `Shift`-click another, to switch
+  all of them. On a phone, tap.
+- With the keys: `Tab` into the words, the arrow keys to walk, `Shift` with them to mark several, `Space` or `Enter` to
+  switch.
+- The line below says what happens to the word you touched. **Listen** plays from a second before it.
+- Some words run into the word beside them without a gap, and you may hear that cut. The studio says so before you apply
+  it, and **Only out of the captions** leaves the sound as it is.
+- **Cut it closer** is there for a word that the cut left out but that can still be heard a little.
+
+**Live** plays without the word at once. The final cut is made from the sound when you apply it, so it can lie a few
+frames beside what Live shows. This also works for a part of a storyboard you have approved.
+
+## Correct a caption
+
+Select the caption, change its text under **Caption** and press `Enter`. `Escape` puts back what was there. Only the
+caption changes, not the sound. An empty caption is refused; **Hide caption** takes it away instead. The video, the SRT
+and the VTT show the new words after **Apply**.
+
 ## Undo anything, in any order
 
 **History** in the right pane (press `H`; on a phone it is in the **More** menu) lists every change of the edit, newest
@@ -193,7 +234,7 @@ Remove the chip to clear the reference. Rushes understands directions such as th
 The whole direction must be one of these forms ("please" is fine). A sentence with more in it, such as "do not remove
 this" or "why did you remove this?", or a name that is not in the video, is not read as a change.
 
-Send the direction and check the outcome. During a run, changes wait in the queue and questions go through
+Send the direction and check the outcome. A run that is working picks the change up. Questions go through
 immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
 For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
 

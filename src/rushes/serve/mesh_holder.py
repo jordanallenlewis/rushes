@@ -99,8 +99,10 @@ class Holder:
         folder: Path,
         makers: Any = None,
         going: Going | None = None,
+        pickup: Any = None,
     ):
         self.root, self.runs, self.makers = Path(os.path.realpath(root)), runs, makers
+        self.pickup = pickup  # the changes that wait for a run
         self.going = going or Going()  # what stopping this engine would end; it takes nothing new while it is closed
         self.pairs = folder / "pairs.json"
         self.kept = Kept(folder)
@@ -154,18 +156,30 @@ class Holder:
     # ---------------------------------------------------------------------------------------- what they started
     def stop_ended(self) -> None:
         """Stop what a paired device started here once its pair is gone, or once it uses this owner's AI services and is no
-        longer called their own."""
+        longer called their own. A change of theirs that still waits for a run goes with the permission."""
         mine = [r for r in self.runs.list() if r.by and r.state in LIVE and not r.exited]
         making = [m for m in (self.makers.going() if self.makers else []) if m[2].by]
-        if not mine and not making:
+        waits = bool(self.pickup and self.pickup.guests())
+        if not mine and not making and not waits:
             return
         try:
-            own = {p["id"]: p.get("own") is True for p in lan.pair_rows(lan.read_doc(self.pairs)) if "pending" not in p}
+            rows = [p for p in lan.pair_rows(lan.read_doc(self.pairs)) if "pending" not in p]
+            own = {p["id"]: p.get("own") is True for p in rows}
+            open_to = {p["id"] for p in rows if p.get("projects") is True}
         except OSError:
             return  # it cannot be read now: nothing is known to have changed
 
+        def over(by: dict, ai: bool) -> bool:
+            return by["id"] not in own or (ai and not own[by["id"]])
+
         def ends(x: Any) -> bool:
-            return x.by["id"] not in own or (x.hosted and not own[x.by["id"]])
+            return over(x.by, x.hosted)
+
+        if waits:
+            self.pickup.refuse(
+                lambda c: over(c["by"], c["hosted"]) or c["by"]["id"] not in open_to,
+                "The device it came from may no longer change this project.",
+            )
 
         for run in filter(ends, mine):
             with contextlib.suppress(RushesError):  # it ended meanwhile

@@ -241,6 +241,13 @@ def test_no_reason_names_an_internal_key():
         assert said != "something else" and "/" not in said and "_" not in said and "@" not in said, entry
 
 
+def test_the_large_words_of_a_part_have_a_name():
+    assert edit_log.plain("beats/a/type@11415", {"a": "Records"}) == "the large type in \u201cRecords\u201d"
+    for bad in ({}, "x", None):
+        with pytest.raises(RushesError):
+            edit_log.add_up({}, [OPS["words"] | {"set": [{"entry": "beats/a/type@1", "to": {"type": bad}}]}])
+
+
 def test_several_at_once_or_none(tmp_path):
     state, history = edit_log.record(tmp_path, [OPS["show"], OPS["hide"]])
     assert state["entries"] == {"beats/a": {"keep": False}} and len(history["operations"]) == 2
