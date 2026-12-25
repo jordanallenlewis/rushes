@@ -32,6 +32,7 @@ if (
         pass
 
 if os.path.isfile(os.path.join(sys.prefix, "rushes-engine.json")):  # the desktop app's own engine
-    from . import filters
+    import importlib
 
-    filters.sync()
+    # by name: where a step runs is not part of any stage's code fingerprint (`rushes.cache.fingerprint_modules`)
+    importlib.import_module("rushes.filters").sync()
