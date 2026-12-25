@@ -71,7 +71,7 @@ def test_a_read_that_starts_while_nothing_changes_shows_the_picture_that_stood(t
 @pytest.mark.parametrize("rate", ["30000/1001", "24000/1001", "25/1", "60000/1001"])
 def test_other_frame_rates_read_the_same_pictures(tmp_path, rate):
     a, b = map(int, rate.split("/"))
-    rec = screen(tmp_path / "screen.mkv", 9.3)
+    rec = screen(tmp_path / "screen.mkv", 13)
     whole = grey("-i", rec, "-vf", cfr_filter(a / b))
     for f0 in (37, 200):
         want = (whole + [whole[-1]] * 900)[f0 : f0 + 90]
@@ -120,8 +120,51 @@ def test_a_window_past_the_last_picture_holds_it_and_says_so(tmp_path, monkeypat
     rec = screen(tmp_path / "screen.mkv", 9.3)
     assert window(rec, 249, 40, tmp_path / "w.mkv") == wanted(rec, 249, 40)
     assert len(said) == 1 and "WARNING" in said[0] and "screen.mkv" in said[0] and "held for" in said[0]
+    for n in range(25, 34):  # around the frame where the planned hold is used up
+        assert window(rec, 249, n, tmp_path / "w.mkv") == wanted(rec, 249, n), n
+    said.clear()
     late = screen(tmp_path / "late.mkv", 14)
     assert window(late, 330, 60, tmp_path / "w2.mkv") == wanted(late, 330, 60)  # all of it after the last picture
+
+
+@pytest.mark.parametrize("name", ["screen.mp4", "screen.mkv"])
+def test_a_plan_far_past_the_end_of_a_recording_fails(tmp_path, name):
+    """A recording replaced by a shorter one: no finished video that shows a still where the rest should be."""
+    rec = screen(tmp_path / name, 9.3)
+    for f0, n, hold in ((6000, 60, False), (270, 90, False), (6000, 60, True), (0, 6000, False)):
+        S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source(str(rec), f0, n, hold=hold))])
+        with pytest.raises(StageFailed, match=f"needs {name} up to .* but it is 9.3 s long") as e:
+            compose_window(Window(0, n / FPS, 0, n, ()), S, None, mezzanine_encoder("ffv1", "yuv420p"), tmp_path / "w.mkv")
+        assert e.value.kind == "gate_failed" and "ingest" in e.value.fix and not (tmp_path / "w.mkv").exists()
+
+
+def test_the_warning_names_the_recording_that_ends_and_the_frames_it_is_held_in(tmp_path, monkeypatch):
+    """Two recordings in one window, the one that ends early first: the complete one is not blamed."""
+    said, told = [], []
+    monkeypatch.setattr("rushes.render.compose.log", said.append)
+    early, whole = screen(tmp_path / "early.mkv", 14), tmp_path / "whole.mp4"
+    _ff("-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=30:d=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", whole)
+    base = [(0, Source(str(whole), 200, 100)), (100, Source(str(early), 247, 90)), (190, Source(str(whole), 0, 60))]
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, warn=told.append)
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    shown = grey("-copyts", "-start_at_zero", "-i", early, "-vf", f"{cfr_filter(FPS)}:start_time=0")
+    end = len(shown)  # what the recording gives without holding anything
+    for f0, f1 in ((0, 250), (150, 200)):
+        compose_window(Window(f0 / FPS, f1 / FPS, f0, f1, ()), S, None, enc, tmp_path / "w.mkv")
+    assert len(said) == 2 and all(f"early.mkv ends at {end / FPS:.2f} s" in s and "whole.mp4" not in s for s in said)
+    assert f"held for {(337 - end) / FPS:.2f} s (frames {100 + end - 247}-190)" in said[0] and "(frames 150-190)" in said[1]
+    assert len(told) == 1 and "early.mkv" in told[0]  # once for the user, however many windows it touches
+
+
+def test_a_window_beside_a_dissolve_holds_the_picture_the_dissolve_needs(tmp_path):
+    """The window ends at the cut, but it reads on to the end of the mix, where the next recording has no picture."""
+    early = screen(tmp_path / "early.mkv", 14)
+    base = [(0, Source(str(early), 0, 60)), (60, Source(str(early), 330, 60))]
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, dissolves={60: 6})
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    compose_window(Window(0, 2, 0, 60, ()), S, None, enc, tmp_path / "a.mkv")
+    compose_window(Window(0, 4, 0, 120, ()), S, None, enc, tmp_path / "all.mkv")
+    assert grey("-i", tmp_path / "a.mkv") == grey("-i", tmp_path / "all.mkv")[:60]
 
 
 def test_a_recording_that_cannot_be_decoded_still_fails(tmp_path):
@@ -134,7 +177,7 @@ def test_a_recording_that_cannot_be_decoded_still_fails(tmp_path):
 
 
 @pytest.mark.parametrize("path", ["fast", "windows"])
-def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, path):
+def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, monkeypatch, path):
     from rushes import overlays
     from rushes.stages.cut import timeline
     from rushes.stages.ingest import ingest
@@ -165,9 +208,16 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, path):
         ctx.stage = "graphics"
         overlays.register(ctx, "g", "graphic", 0.3, 0.6, (0.1, 0.1, 0.2, 0.2), still, 0)
     ctx.stage = "render"
+    noticed = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: noticed.append(message))
     render(ctx)
     master = json.loads(ctx.o("master.json").read_text())
     assert master["path"] == path
+    assert not [m for m in noticed if "last picture is held" in m]  # planned by the ingest, and said there
+    if path == "windows":  # an older version's project does not know where the picture ends
+        ctx.w("ingest.json").write_text(json.dumps({k: v for k, v in ing.items() if k != "picture_end"}))
+        render(ctx)
+        assert len([m for m in noticed if "screen.mkv ends at 9.2" in m]) == 1
     assert count_frames(ctx.o("master.mp4")) == master["frames"] == round(runtime * fps)
 
 

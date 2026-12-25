@@ -357,6 +357,7 @@ def window_path(
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
+        warn=lambda text: ctx.events.notice("warning", text),
         fps=fps,
         rate=f"{r.numerator}/{r.denominator}",
         width=int(plan["width"]),

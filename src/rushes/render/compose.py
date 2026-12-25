@@ -10,11 +10,13 @@ then the camera picture-in-picture, then the overlays bottom to top, each PTS-sh
 
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from math import ceil
 from pathlib import Path
 from types import MappingProxyType
 
@@ -30,6 +32,7 @@ from ..media import (
     count_frames,
     fps_rational,
     grid_start_s,
+    last_picture,
     output_colour,
     probe,
     seek_args,
@@ -44,7 +47,11 @@ from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
 from .windows import Window
 
-SEEK_MARGIN_S = 0.5  # seek this far before the first needed frame (and on to the keyframe before): the index decides the cut
+SEEK_MARGIN_S = (
+    0.5  # the read starts from a keyframe shown this long before the first needed frame, or earlier (`media.seek_args`)
+)
+
+PAST_END_S = 0.5  # a plan may ask for this much past a file's end (containers round their lengths): more is another file
 
 
 @dataclass(frozen=True)
@@ -92,6 +99,8 @@ class WindowSources:
     moves: list[Seg] = field(default_factory=list)  # camera moves on the base picture only (output frames)
     dissolves: Mapping[int, int] | frozenset[int] = field(default_factory=dict)  # cut frame -> mixed frames on each side
     hwdec: dict[str, tuple[list[str], str]] = field(default_factory=dict)  # recordings the GPU decodes (`render.hwdec`)
+    warn: Callable[[str], None] | None = None  # tells the user something while the step goes on (the run's event stream)
+    held: set[str] = field(default_factory=set)  # recordings whose early end the user was told
 
     @property
     def col(self) -> Colour:
@@ -203,7 +212,6 @@ def run_chain(
     *,
     tail_clone: int = TAIL_CLONE,
     hold: bool = False,
-    to_the_end: bool = False,
 ) -> str:
     """``[inp]`` -> exactly ``frames`` frames from index ``start`` of the CFR stream -> ``[out]`` (PTS from 0).
 
@@ -212,11 +220,8 @@ def run_chain(
     ``tpad`` clones the last frame through the caller's delay-aware tail allowance so a run that ends on or just past
     the file's last frame is never short;
     ``colour`` tags the frames with the master's colour (and converts full range to limited).
-    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still). ``to_the_end``: the last frame is held for as
-    long as the run asks, wherever the picture ends."""
+    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still)."""
     tag = f",{colour.tag()}" if colour else ""
-    if to_the_end:
-        tail_clone = max(tail_clone, start + frames)
     start_s = grid_start_s(start - tail_clone - 1, fps)
     end, still = (start + 1, f",tpad=stop_mode=clone:stop={frames - 1}") if hold else (start + frames, "")
     return (
@@ -323,31 +328,115 @@ def compose_window(
 ) -> None:
     """Write window ``w`` as exactly ``w.frames`` frames: base, picture-in-picture, overlays, then captions last.
 
-    A recording whose picture ends earlier than its file says (uneven frame times, a project read by an older version)
-    leaves the window short. It is then made once more, read from the start and with the last picture held to the planned
-    length, and the log says so. A read that reports errors is damage, not an early end: it fails. ``threads``: at most
-    this many for each decoder, the filters and the encoder (windows side by side, `rushes.render.several`)."""
+    A recording whose picture ends earlier than its file does (uneven frame times, a project read by an older version)
+    leaves the window short. It is then made once more, read from the start and with that recording's last picture held to
+    the planned length, and the log and the event stream say so. A picture is not held past the end of its file (``PAST_END_S``): a plan
+    that asks for more (a recording replaced by a shorter one) fails, and so does a read that reports errors, which is
+    damage, not an early end. ``threads``: at most this many for each decoder, the filters and the encoder (windows side
+    by side, `rushes.render.several`)."""
     n, card = w.frames, sources.hwdec
+    asked, held = sources, []
+    if _read_span(w, sources, "base") != (w.f0, w.f1):  # half of a dissolve: its count is right without the other half too
+        sources, held = _held_to_the_end(w, asked)
     r, got = _write_window(w, sources, ass, enc, dst, threads=threads, hwdec=card)
     if (r.returncode != 0 or got != n) and card:  # this window asked the card, whatever one beside it found out meanwhile
         log(f"render: window {w.f0}-{w.f1} did not come out with the GPU's decoder; the rest is decoded in software")
-        sources.hwdec = {}
+        asked.hwdec = {}
         r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
     if r.returncode == 0 and got < n:
-        again, whole = _write_window(w, sources, ass, enc, dst, threads=threads, to_the_end=True)
-        if again.returncode == 0 and whole == n and not again.stderr.strip():
-            names = sorted({Path(s.path).name for which in ("base", "cam") for s in sources.runs(which, w.f0, w.f1)})
-            log(
-                f"WARNING: render: the picture of {' or '.join(names)} ends before its file does; its last picture is "
-                f"held for {(n - got) / sources.fps:.2f} s (frames {w.f0 + got}-{w.f1})"
-            )
-            return
         dst.unlink(missing_ok=True)
+        sources, held = _held_to_the_end(w, asked)
+        again, whole = _write_window(w, sources, ass, enc, dst, threads=threads, seek=False)
+        if again.returncode == 0 and whole == n and not again.stderr.strip():
+            _say_held(held, asked)
+            return
         raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
     if r.returncode != 0:
         raise WindowFailed(f"window {w.f0}-{w.f1} failed:\n{r.stderr[-1500:]}", r.returncode)
     if got != n:
         raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
+    _say_held(held, asked)
+
+
+@dataclass(frozen=True)
+class _Held:
+    """Output frames ``[f0, f1)`` that show the last picture of a recording, which comes ``ends_s`` seconds into it."""
+
+    path: str
+    ends_s: float
+    f0: int
+    f1: int
+
+
+def _read_span(w: Window, sources: WindowSources, which: str) -> tuple[int, int]:
+    """The output frames window ``w`` reads of the ``base`` or ``cam`` runs. A window that intersects a crossfade reads the
+    whole crossfade; it is trimmed back after the mix. This also makes a many-frame dissolve identical whether an overlay
+    split put its cut on a window boundary or inside it."""
+    lo, hi = w.f0, w.f1
+    if which == "base" and sources.dissolves:
+        cuts = sources.dissolves
+        spans = list(cuts.items() if isinstance(cuts, Mapping) else ((f, 1) for f in cuts))
+        changed = True
+        while changed:
+            changed = False
+            for cut, side in spans:
+                if int(cut) - int(side) < hi and lo < int(cut) + int(side):
+                    nlo, nhi = min(lo, int(cut) - int(side)), max(hi, int(cut) + int(side))
+                    changed = changed or (nlo, nhi) != (lo, hi)
+                    lo, hi = nlo, nhi
+    return lo, hi
+
+
+def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, list[_Held]]:
+    """``sources`` with the last picture of each recording that ends too early in window ``w`` held as long as the window
+    asks, and where that is. Raises StageFailed when the window asks for more than the recording's file holds."""
+    fps, held = sources.fps, []
+    longer: dict[str, list[tuple[int, Source]] | None] = {"base": sources.base, "cam": sources.cam}
+    for which, runs in longer.items():
+        new = []
+        lo, hi = _read_span(w, sources, which)
+        for at, s in runs or []:
+            a, b = max(lo, at), min(hi, at + s.frames)  # the part of the run this window reads
+            first, last = (s.start, s.start + 1) if s.hold else (s.start + a - at, s.start + b - at)
+            if b > a:
+                st = Path(s.path).stat()
+                pictures, whole, length = _frames_in(s.path, st.st_size, st.st_mtime_ns, fps)
+                if last > whole + s.tail_clone:
+                    name = Path(s.path).name
+                    raise StageFailed(
+                        f"window {w.f0}-{w.f1}: the plan needs {name} up to {last / fps:.1f} s, but it is {length:.1f} s long",
+                        kind="gate_failed",
+                        fix="if the recording was replaced by another one, run the edit again from the ingest step",
+                    )
+                if last > pictures + s.tail_clone:
+                    k = a if s.hold else max(a, a + pictures - first)
+                    held.append(_Held(s.path, pictures / fps, k, b))
+                    s = replace(s, tail_clone=last - pictures + s.tail_clone)  # more than enough: the run is cut to length
+            new.append((at, s))
+        longer[which] = new if runs is not None else None
+    return replace(sources, base=longer["base"] or [], cam=longer["cam"], hwdec={}), held
+
+
+@functools.lru_cache(maxsize=256)
+def _frames_in(path: str, size: int, mtime_ns: int, fps: float) -> tuple[int, int, float]:  # noqa: ARG001 - the same file still
+    """``(frames before the last picture, frames a plan may ask for, the file's length in seconds)`` at ``fps``."""
+    pr = probe(path)
+    fmt = pr.get("format") or {}
+    length = float(fmt.get("duration") or 0.0)
+    last = last_picture(path, pr)
+    if last is None:
+        raise StageFailed(f"{Path(path).name} has no picture that can be read", kind="gate_failed")
+    pictures = round(max(0.0, last - float(fmt.get("start_time") or 0.0)) * fps)
+    return pictures, max(pictures, ceil((length + PAST_END_S) * fps)), max(length, pictures / fps)
+
+
+def _say_held(held: list[_Held], sources: WindowSources) -> None:
+    for h in held:
+        text = f"the picture of {Path(h.path).name} ends at {h.ends_s:.2f} s, before its file does; its last picture is held"
+        log(f"WARNING: render: {text} for {(h.f1 - h.f0) / sources.fps:.2f} s (frames {h.f0}-{h.f1})")
+        if sources.warn is not None and h.path not in sources.held:  # once for each recording, not for each window
+            sources.held.add(h.path)
+            sources.warn(f"{text} from there on")
 
 
 def _part(dst: Path) -> Path:
@@ -362,50 +451,36 @@ def _write_window(
     dst: Path,
     *,
     threads: int | None = None,
-    to_the_end: bool = False,
+    seek: bool = True,
     hwdec: Mapping[str, tuple[list[str], str]] = MappingProxyType({}),
 ) -> tuple[subprocess.CompletedProcess, int]:
     """One attempt at `compose_window`: ffmpeg's result and the frames it wrote. ``dst`` stands only when both are right.
-    ``to_the_end``: the recordings are read from their start and their last picture is held as long as it takes."""
+    ``seek``: False reads every recording from its start."""
     S, n = sources, w.frames
     W, H, fps = S.width, S.height, S.fps
     inputs: list[list[str]] = []
     g: list[str] = []
 
-    def add(path: str, start: int = 0, still: bool = False, seek: bool = True) -> int:
+    def add(path: str, start: int = 0, still: bool = False) -> int:
         # a still image is looped at the output rate (no seek: every frame is the same picture)
         inputs.append(["-loop", "1", "-framerate", S.rate, "-i", path] if still else _input(path, start, fps, seek))
         return len(inputs) - 1
 
     def picture(which: str, per_run: str | Callable[[int, int], str]) -> str:
-        # A window that intersects a crossfade reads the whole crossfade; it is trimmed back after the mix. This also
-        # makes a many-frame dissolve identical whether an overlay split put its cut on a window boundary or inside it.
-        lo, hi = w.f0, w.f1
-        if which == "base" and S.dissolves:
-            spans = S.dissolves.items() if isinstance(S.dissolves, Mapping) else ((f, 1) for f in S.dissolves)
-            spans = list(spans)
-            changed = True
-            while changed:
-                changed = False
-                for cut, side in spans:
-                    if int(cut) - int(side) < hi and lo < int(cut) + int(side):
-                        nlo, nhi = min(lo, int(cut) - int(side)), max(hi, int(cut) + int(side))
-                        changed = changed or (nlo, nhi) != (lo, hi)
-                        lo, hi = nlo, nhi
+        lo, hi = _read_span(w, S, which)
         runs = S.runs(which, lo, hi)
         if sum(r.frames for r in runs) != hi - lo:
             raise StageFailed(f"window {w.f0}-{w.f1}: the {which} runs cover {sum(r.frames for r in runs)} of {hi - lo} frames")
         labels, counts = [], []
         at = lo
         for k, r in enumerate(runs):  # per run: exact frames, then the plan (fit, LUT...) to a common W x H for concat
-            i, pfx = add(r.path, r.start, seek=not to_the_end), f"{which}{k}_"
+            i, pfx = add(r.path, r.start), f"{which}{k}_"
             inp = f"{i}:v"
             if r.path in hwdec:  # back from the card in its own layout: the file's format again, bit for bit
                 inputs[i] = [*hwdec[r.path][0], *inputs[i]]
                 g.append(f"[{i}:v]format={hwdec[r.path][1]}[{pfx}sw]")
                 inp = f"{pfx}sw"
-            keep = {"tail_clone": r.tail_clone, "hold": r.hold, "to_the_end": to_the_end}
-            g.append(run_chain(inp, r.start, r.frames, fps, f"{pfx}in", S.col, **keep))
+            g.append(run_chain(inp, r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone, hold=r.hold))
             g.append(_labels(per_run(at, r.frames) if callable(per_run) else per_run, pfx))
             labels.append(f"[{pfx}out]")
             counts.append(r.frames)
