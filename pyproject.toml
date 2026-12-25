@@ -46,7 +46,7 @@ dependencies = [
   "scipy>=1.11",        # BSD-3-Clause
   "soundfile>=0.12",    # BSD-3-Clause
   "pysubs2>=1.7",       # MIT
-  "pyyaml>=6.0",        # MIT
+  "pyyaml>=6.0.5",        # MIT
   "jsonschema>=4.20",   # MIT
   "pillow>=10.0",       # MIT-CMU (HPND)
   # Apache-2.0; the thumbnail compositor, picker and scorer. Core OpenCV only: no contrib module (cv2.saliency,
@@ -59,7 +59,7 @@ dependencies = [
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.2", "requests>=2.32"]   # MIT; CPU int8 or CUDA. requests (Apache-2.0): faster-whisper imports it undeclared, and huggingface-hub 1.0+ no longer brings it
 cut = ["auto-editor>=29"]                           # Unlicense
-audio = ["ffmpeg-normalize>=1.33", "pyloudnorm>=0.1.1"]  # MIT, MIT
+audio = ["ffmpeg-normalize>=1.46.6", "pyloudnorm>=0.1.1"]  # MIT, MIT
 cinetic = ["skia-python>=87.6", "uharfbuzz>=0.39"]  # BSD-3-Clause, Apache-2.0; Cinetic Studio itself is installed from its upstream (graphics/cinetic)
 # mediapipe stays below 0.10.34: later builds send usage data to Google and have no off switch (INV-54; Google's answer:
 # github.com/google-ai-edge/mediapipe/issues/6291). The same models give the same results on 0.10.33. It has no wheels
@@ -74,11 +74,11 @@ thumbs = ["pymatting>=1.1.12"]                       # MIT; optional ML foregrou
 # `rushes tools install hyperframes` (Node >= 22.19), never a Python dependency.
 graphics = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0
 cards = ["playwright>=1.66.0,<1.67", "h11>=0.14,<1"]  # Apache-2.0, MIT; browser installed explicitly by the user
-publish = ["google-api-python-client>=2.204.1", "google-auth-oauthlib>=1.2"]  # Apache-2.0
-llm-anthropic = ["anthropic>=2.20.0"]                 # MIT
+publish = ["google-api-python-client>=2.204.1", "google-auth-oauthlib>=1.6.0"]  # Apache-2.0
+llm-anthropic = ["anthropic>=2.22.0"]                 # MIT
 # generate-local: local image generation, incl. the thumbnail scene model (local:flux2-klein; weights via `hf download`)
-generate-local = ["diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10"]  # Apache-2.0, BSD-3-Clause, Apache-2.0 x2
-gpu = ["torch>=2.2"]                                # BSD-3-Clause; skin and bokeh frames on a GPU (CUDA, ROCm, MPS, XPU builds from pytorch.org)
+generate-local = ["diffusers>=0.43", "torch>=2.16.0", "transformers>=4.56", "accelerate>=1.10"]  # Apache-2.0, BSD-3-Clause, Apache-2.0 x2
+gpu = ["torch>=2.16.0"]                                # BSD-3-Clause; skin and bokeh frames on a GPU (CUDA, ROCm, MPS, XPU builds from pytorch.org)
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
 discovery = ["zeroconf>=0.154.1"]  # LGPL-2.1-or-later, optional local mDNS announcements and search
 lan = ["cryptography>=42", "spake2>=0.9"]           # Apache-2.0 OR BSD-3-Clause, MIT; share and pair: the TLS certificate, the code exchange
@@ -88,7 +88,7 @@ rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wh
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]
 apple = ["onnxruntime>=1.18"]                        # CoreML EP ships in the default macOS wheel
 all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish,hub]"]
-serve = ["starlette>=0.46", "uvicorn>=0.34", "websockets>=14", "segno>=1.6", "cryptography>=42"]  # BSD-3 x3, BSD-3 (QR), Apache-2.0 OR BSD-3 (the signed list of shared styles); scripts/licence_check.py
+serve = ["starlette>=0.46", "uvicorn>=0.58.0", "websockets>=14", "segno>=1.6", "cryptography>=42"]  # BSD-3 x3, BSD-3 (QR), Apache-2.0 OR BSD-3 (the signed list of shared styles); scripts/licence_check.py
 
 [project.urls]
 Homepage = "https://rushes.cloud/"
@@ -184,7 +184,7 @@ markers = [
 # cuBLAS 12.9.3 has no wheel for Windows; scripts/desktop_stage.py refuses such a version.
 desktop-cuda = [
   "nvidia-cublas; sys_platform == 'linux' or sys_platform == 'win32'",
-  "nvidia-cublas-cu12<12.9.3; sys_platform == 'linux' or sys_platform == 'win32'",
+  "nvidia-cublas-cu12<12.9.4; sys_platform == 'linux' or sys_platform == 'win32'",
   "nvidia-cuda-nvrtc; sys_platform == 'linux' or sys_platform == 'win32'",
   "nvidia-cuda-runtime; sys_platform == 'linux' or sys_platform == 'win32'",
   "nvidia-cudnn-cu13; sys_platform == 'linux' or sys_platform == 'win32'",
@@ -192,7 +192,7 @@ desktop-cuda = [
   "nvidia-curand; sys_platform == 'linux'",
   "nvidia-nvjitlink; sys_platform == 'linux' or sys_platform == 'win32'",
 ]
-dev = ["pytest>=8", "ruff>=0.17.7", "hypothesis>=6.173.2", "ty", "pytest-xdist>=3.9.0", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
+dev = ["pytest>=8", "ruff>=0.17.8", "hypothesis>=6.177.1", "ty", "pytest-xdist>=3.9.0", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
 # The optional earshot sound-effect provider (MIT, docs/generate.md), installed from its upstream repository at the
 # v1.0.0 commit: `uv sync --group earshot`. A dependency group, not an extra: PyPI rejects a published package whose
 # metadata names a git URL, and the PyPI project called "earshot" is an unrelated library. Nothing of it is vendored.
