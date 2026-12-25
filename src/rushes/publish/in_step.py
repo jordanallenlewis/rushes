@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 PARTS = {"package": ["the title", "the description", "the chapters"], "thumbnails": ["the thumbnails"]}
 FILES = {"package": "out/meta.json", "thumbnails": "out/thumbnail_1.jpg"}  # the thumbnail that is uploaded
 VIDEO = "out/master.mp4"
+EDL = "work/edl.json"
 # What says which edit a result is of: the cut, the words, the recording, what is blurred, the picture and the added
 # clips. Not the cards and the camera moves. A step that was made again counts as changed, also when it came out the same
 # (the added clips are laid around the captions): then one short command too many, never a clip that is no longer there.
@@ -47,7 +48,7 @@ def outdated(ctx: Ctx, command: str) -> dict | None:
         return _outdated(ctx, command)
     except (AttributeError, LookupError, TypeError, ValueError):  # records that are damaged, or were changed by hand
         why = f"{_listed([*PARTS['package'], *PARTS['thumbnails']])} cannot be compared with the video, because state.json is damaged"
-        return {"why": why, "fix": f"{command} --force", "run": {"force": True}}
+        return {"why": why, "fix": f"delete {ctx.outdir / 'state.json'}, then {command}"}  # a run stops at it as well
 
 
 def before_publishing(ctx: Ctx, command: str) -> dict | None:
@@ -68,32 +69,49 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     now = pipeline.load_state(ctx)
     known = [now, *_versions(out)]
     film, film_known = _state_of(out, VIDEO, known)
-    video = {**_inputs(film["stages"].get("qa")), **_inputs(film["stages"].get("render"))}
     text_s, film_s = _runtime(out / FILES["package"]), _runtime(out / "out/master.json")
     same_length = text_s is None or film_s is None or abs(text_s - film_s) <= SAME_S
-    if not film_known and _size_differs(out, VIDEO, now):  # a version that was kept without its records: the lengths say it
+    if not film_known:  # a version that was kept without its records: the lengths say it
         if same_length:
             return None
-        left = kept.finished(ctx, pipeline.load_stages()["cut"])  # the runner sees no difference
-        return _answer(ctx, {"package": OTHER}, command, only=False, force=left)
-    unsure = "work/edl.json" not in video
-    if unsure:  # an older Rushes made the video: it is of the cut that is there, unless that came later
-        if _cut_at(film) <= _at(film, "render"):
-            video, unsure = {rel: fp for rel in EDIT if (fp := _now(out, now, rel))}, False
-    moved = unsure or any(_now(out, now, rel) != video[rel] for rel in EDIT if rel in video)
+        return _answer(ctx, {"package": OTHER}, command, only=False, force=_stands(ctx))
+    video = {**_inputs(film["stages"].get("qa")), **_inputs(film["stages"].get("render"))}
+    if (
+        EDL not in video and film is now and _cut_at(now) <= _at(now, "render")
+    ):  # made by an older Rushes, of the cut that is there
+        video = {rel: fp for rel in EDIT if (fp := _now(out, now, rel))}
+    moved = EDL not in video or any(_now(out, now, rel) != video[rel] for rel in EDIT if rel in video)
     faults, force = {}, False
     for name, rel in FILES.items():
         if name != "package" and not (out / rel).is_file():
             continue
-        state, _ = _state_of(out, rel, known)
-        why = UNKNOWN if unsure else _fault(ctx, now, state, name, video, moved)
+        state, state_known = _state_of(out, rel, known)
+        if name == "package" and not state_known and not same_length:  # it came back with a version without records
+            why, state = OTHER, {"stages": {}}
+        else:
+            why = _fault(ctx, now, film, state, name, video, moved)
         if why:
             faults[name] = why
             # where the runner itself would find nothing to do
             force = force or state is not now or not _inputs(state["stages"].get(name))
-    if moved:  # with an older render that the runner would leave as it is, nothing would be noted
-        force = unsure and kept.finished(ctx, pipeline.load_stages()["render"])
-    return _answer(ctx, faults, command, only=not moved, force=force) if faults else None
+    if not faults:
+        return None
+    if moved:
+        force = (film is not now or EDL not in video) and _stands(ctx)
+    return _answer(ctx, faults, command, only=not moved, force=force)
+
+
+def _stands(ctx: Ctx) -> bool:
+    """Whether a run would leave the video as it is: the runner goes by the steps, and sees no file that was put back."""
+    stages, todo, seen = pipeline.load_stages(), ["render"], set(ctx.p("stages.skip") or [])
+    deps = pipeline.stage_graph(ctx.profile, stages)
+    while todo:
+        if (n := todo.pop()) not in seen:
+            seen.add(n)
+            if not kept.finished(ctx, stages[n]):
+                return False
+            todo += deps[n]
+    return True
 
 
 def _answer(ctx: Ctx, faults: dict[str, str], command: str, *, only: bool, force: bool) -> dict:
@@ -102,12 +120,13 @@ def _answer(ctx: Ctx, faults: dict[str, str], command: str, *, only: bool, force
         parts.setdefault(why, []).extend(PARTS[n])
     said = ", and ".join(f"{_listed(what)} {why}" for why, what in parts.items())
     skip = ctx.p("stages.skip") or []
-    if off := [n for n in skip if n in PARTS]:  # the last --set counts
+    steps = [n for n in PARTS if n in faults or n not in skip]
+    if off := [n for n in skip if n in faults]:  # the last --set counts
         said += f" ({_listed(off)} {'is' if len(off) == 1 else 'are'} switched off in stages.skip)"
-        word = f"stages.skip={json.dumps([n for n in skip if n not in PARTS])}"
+        word = f"stages.skip={json.dumps([n for n in skip if n not in off])}"
         command += " --set " + (subprocess.list2cmdline([word]) if os.name == "nt" else shlex.quote(word))
-    run: dict[str, Any] = ({"only": list(PARTS)} if only else {}) | ({"force": True} if force else {})
-    fix = command + (f" --only {' '.join(PARTS)}" if only else "") + (" --force" if force else "")
+    run: dict[str, Any] = ({"only": steps} if only else {}) | ({"force": True} if force else {})
+    fix = command + (f" --only {' '.join(steps)}" if only else "") + (" --force" if force else "")
     return {"why": said, "fix": fix} | ({} if off else {"run": run})
 
 
@@ -128,19 +147,16 @@ def _versions(run: Path) -> list[dict]:
 
 
 def _state_of(run: Path, rel: str, known: list[dict]) -> tuple[dict, bool]:
-    """The records that describe the file ``rel`` as it is there now, and whether there are any: `rushes version revert`
-    puts an earlier file in its place. Else the records of the last run: a file changed by hand, or a copied project."""
-    there = pipeline._file_id(run / rel)
-    for state in known:
-        if there and ((state.get("files") or {}).get(rel) or {}).get("id") == there:
-            return state, True
-    return known[0], False
-
-
-def _size_differs(run: Path, rel: str, state: dict) -> bool:
-    """By the size alone: a copied project has new times."""
-    made, there = ((state.get("files") or {}).get(rel) or {}).get("id"), pipeline._file_id(run / rel)
-    return bool(made and there) and made[0] != there[0]
+    """The records that describe the file ``rel`` as it is there now (`rushes version revert` puts an earlier one in its
+    place), and whether they do. By size and time, then by the size alone: a copied project has new times. Else the
+    records of the last run: it was changed by hand, or came back with a version without records."""
+    there = pipeline._file_id(run / rel) or [0, 0]
+    made = [((state.get("files") or {}).get(rel) or {}).get("id") for state in known]
+    for same in (lambda m: m == there, lambda m: m[0] == there[0]):
+        for state, m in zip(known, made):
+            if m and same(m):
+                return state, True
+    return known[0], not made[0]
 
 
 def _inputs(record: dict | None) -> dict[str, str]:
@@ -162,16 +178,19 @@ def _cut_at(state: dict) -> str:
     return max(_at(state, "cut"), _at(state, "scan")) or "~"
 
 
-def _fault(ctx: Ctx, now: dict, state: dict, name: str, video: dict[str, str], moved: bool) -> str:
-    """What is wrong with what the step ``name`` made, as the end of a sentence; "" when it belongs to the video.
-    ``now``: the records of the last run; ``state``: those that describe the file; ``moved``: the project is at a later
+def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[str, str], moved: bool) -> str:
+    """What is wrong with what the step ``name`` made, as the end of a sentence; "" when it belongs to the video. The
+    records: ``now`` of the last run, ``film`` of the video, ``state`` of the file. ``moved``: the project is at a later
     edit than the video by now."""
     record = state["stages"].get(name) or {}
     if record.get("status") not in ("done", "skipped"):  # skipped: an earlier run made it, and it can still be right
         return "are not finished"
     made = _inputs(record)
-    if not made:  # an older Rushes: then only the times can say that the cut came first, and only the cut that is there
-        return UNKNOWN if moved or _at(state, name) < _cut_at(state) else ""
+    if EDL not in made:  # an older Rushes: then only the times can say it, where all is of one run folder at one time
+        one = state is film and _cut_at(state) <= min(_at(state, "render"), _at(state, name))
+        return "" if one else UNKNOWN
+    if EDL not in video:
+        return UNKNOWN
     if any(made[rel] != video[rel] for rel in EDIT if rel in made and rel in video):
         return OTHER
     title = made.get("out/meta.json", "")  # the thumbnails have the title on them

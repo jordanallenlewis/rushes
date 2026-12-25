@@ -229,7 +229,7 @@
     busy = true;
     try {
       await autonomy.ready(app.client);
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, 'off', app.caps.storyboard_approval), ...what });
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, 'off', app.caps.storyboard_approval), ...(app.caps.stage_devices ? { set: deviceSet(take) } : {}), ...what });
       await s.refreshRun(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }

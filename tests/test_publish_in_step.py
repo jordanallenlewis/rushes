@@ -263,6 +263,15 @@ def test_a_step_that_is_switched_off(publish, project):
     assert publish("--set", skip) is None
 
 
+def test_thumbnails_that_are_switched_off_stay_off(publish, project):
+    """Only the text is old: the command makes no thumbnail that nobody wants."""
+    (project.run / "out/thumbnail_1.jpg").unlink()
+    project.edits(cut=[3])
+    project.make(to="qa")
+    fix = refused(publish("--set", 'stages.skip=["thumbnails"]'), "the title, the description and the chapters")["fix"]
+    assert fix.endswith("--only package") and "stages.skip=[]" not in fix
+
+
 # ------------------------------------------------------------------------------------------------------ still right
 
 
@@ -355,8 +364,48 @@ def test_a_version_put_back_is_judged_by_its_own_records(publish, project, versi
     project.make(to="qa")  # the video is made again; the text is still its own
     assert publish() is None
     versions.back(2)
-    error = refused(publish(), "the thumbnails")
-    project.command(error["fix"])
+    refused(publish(), "the thumbnails")
+    first = project.take
+    other = project.take.parent / "copy"
+    shutil.copytree(first, other, copy_function=shutil.copyfile)  # new times
+    project.take, project.run = other, other / "_rushes" / P
+    refused(publish(), "the thumbnails")
+    project.take, project.run = first, first / "_rushes" / P
+    project.command(publish()["fix"])
+    assert publish() is None
+
+
+def test_a_version_of_other_settings_put_back(publish, project, versions):
+    """The runner sees nothing to do: its own video is finished, and the one that is there is not its own."""
+    project.make(to="qa", **{"picture.exposure": "off"})
+    (project.run / "out/master.mp4").write_bytes(b"another size")
+    project.state(lambda d: d["files"]["out/master.mp4"].update(id=pipeline._file_id(project.run / "out/master.mp4")))
+    versions.keep()
+    project.make()
+    versions.keep()
+    versions.back(1)
+    fix = refused(publish(), "the thumbnails")["fix"]
+    assert fix.endswith(" --force") and "--only" not in fix
+    project.command(fix)
+    assert publish() is None
+
+
+def test_an_older_version_put_back_over_a_newer_cut(publish, project, versions):
+    """Its records name no edit, and the working files are of another one: the text alone would be of that."""
+    project.edits(cut=[3])
+    project.make(to="qa")
+    project.state(without_inputs)
+    project.state(lambda d: [d["stages"][n].update(at="2020-01-01T00:00:00Z") for n in ("package", "thumbnails")])
+    versions.keep()
+    project.edits(cut=[3, 4])
+    project.make()
+    versions.keep()
+    versions.back(1)
+    fix = refused(publish(), WORDS, "were made by an older Rushes, which did not note the edit they belong to")["fix"]
+    assert "--only" not in fix
+    project.make("package", "thumbnails", force=True)  # not what it said
+    assert publish()["kind"] == "gate_failed"
+    project.command(publish()["fix"])
     assert publish() is None
 
 
@@ -369,6 +418,11 @@ def test_an_earlier_version_of_the_same_video_put_back(publish, project, version
     versions.keep()
     assert publish() is None
     versions.back(1)
+    state = project.run / "versions/1/state.json"
+    records = state.read_text()
+    state.unlink()  # as an older Rushes kept it: the length says it
+    assert publish()["fix"].endswith("--only package thumbnails --force")
+    state.write_text(records)
     fix = refused(publish())["fix"]
     assert fix.endswith("--only package thumbnails --force")
     project.command(fix)
@@ -458,7 +512,7 @@ def test_records_that_say_nothing(publish, project, records):
 # ------------------------------------------------------------------------------------- the command, and who shows it
 
 
-@pytest.mark.parametrize("how", ["to-qa", "failed", "older", "newer", "damaged"])
+@pytest.mark.parametrize("how", ["to-qa", "failed", "older", "newer"])
 def test_the_command_ends_the_refusal(publish, project, how):
     project.edits(cut=[3])
     if how == "newer":
@@ -470,8 +524,6 @@ def test_the_command_ends_the_refusal(publish, project, how):
     elif how == "older":
         project.state(without_inputs)
         project.state(lambda d: d["stages"]["cut"].update(at="2098-01-01T00:00:00Z"))
-    elif how == "damaged":
-        project.state(lambda d: d["stages"]["package"]["inputs"].update({"work/edl.json": None}))
     error = publish()
     project.command(error["fix"])
     assert publish() is None
@@ -501,6 +553,10 @@ def test_damaged_records_are_no_traceback(publish, project, capsys, damage):
     project.state(damage)
     error = publish()
     assert error is None or error["kind"] == "gate_failed"
+    if error:
+        (project.run / "state.json").unlink()  # as it says: a run stops at such a file
+        project.command(error["fix"])
+        assert publish() is None
 
 
 def test_the_studio_and_the_agent_tools_say_it_before(project, capsys):
