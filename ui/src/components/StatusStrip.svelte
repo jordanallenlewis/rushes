@@ -87,6 +87,7 @@
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
       {#if summary.needsYou.group === 'cut'}<button class="btn watch" onclick={onreview}><Icon name="play" />Watch the cut</button>{/if}
       {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else if summary.needsYou.answered}<button class="btn primary" disabled={busy} onclick={onresume}>Continue</button>
       {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>

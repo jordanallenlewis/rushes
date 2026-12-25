@@ -85,7 +85,7 @@
       when: () => !document.activeElement?.closest('button, summary, a[href]'), run: () => togglePreview() },
     { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
     { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
-    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void signOff() },
+    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!(summary.needsYou?.group || summary.needsYou?.answered) && !readOnly, run: () => void (summary.needsYou?.answered ? resume() : signOff()) },
     { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected && !readOnly, run: () => void rerun() },
   ]));
 

@@ -11,7 +11,8 @@
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
+  import { nextToSign, addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
+  import { isAnswered } from '../lib/runState';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime, headline } from '../lib/runModel';
@@ -171,18 +172,23 @@
   // the sign-off the run stopped for: signed here it goes on, and a change made here is asked about again
   const asks = $derived(s.run.ended && s.run.waitsFor && s.run.waitsFor !== 'storyboard' ? s.run.waitsFor : null);
   const asksAgain = $derived(asks || (autonomy.level === 'hands-on' && app.caps.signoff) ? { signoff: true as const } : {});
+  // signed in the menu already: the next one that can be signed, or none, and then only the run is left to go on
+  const toSign = $derived(!asks || isAnswered(asks, signoff) ? null : nextToSign(signoff?.groups ?? [])?.group ?? asks);
   let signing = $state(false);
   async function signAndGoOn() {
     if (!asks || signing) return;
     signing = true;
+    const group = toSign;
     try {
-      s.signoff = signoff = await app.client.sign(s.take, s.profile, asks, '');
-      app.toast('ok', `Signed off the ${asks}`);
+      if (group) {
+        s.signoff = signoff = await app.client.sign(s.take, s.profile, group, '');
+        app.toast('ok', `Signed off the ${group}`);
+      }
       await app.client.run(s.take, { profile: s.profile, signoff: true });
       await s.refreshRun();
       app.go({ view: 'run' });
     } catch (e) {
-      app.error(e, `Could not sign off the ${asks}`);
+      app.error(e, group ? `Could not sign off the ${group}` : 'Could not go on');
     } finally {
       signing = false;
     }
@@ -917,7 +923,7 @@
 </script>
 
 {#snippet actions()}
-  {#if asks && !pending && !shell.phone && !s.profileMissing}<button class="btn primary" disabled={saving || signing || !!activeId} data-command="review.sign" onclick={signAndGoOn}><Icon name="check" size={14} />Sign off the {asks}</button>{/if}
+  {#if asks && !pending && !shell.phone && !s.profileMissing}<button class="btn primary" disabled={saving || signing || !!activeId} data-command="review.sign" onclick={signAndGoOn}><Icon name={toSign ? 'check' : 'play'} size={14} />{toSign ? `Sign off the ${toSign}` : 'Continue'}</button>{/if}
   {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>

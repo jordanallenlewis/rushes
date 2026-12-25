@@ -393,6 +393,7 @@
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
   {:else if summary.needsYou && !readOnly}
     {#if summary.needsYou.group}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
+    {:else if summary.needsYou.answered}<button class="btn primary primary-control" disabled={busy} onclick={() => void startRun()}><Icon name="play" />Continue</button>
     {:else}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>

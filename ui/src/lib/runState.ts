@@ -2,6 +2,7 @@ import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, remedyFor } from './remedies';
+import { nextToSign } from './reviewModel';
 import { stepName } from './stepNames';
 import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 
@@ -105,8 +106,10 @@ export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neut
 export interface NeedsYou {
   title: string;
   covers: string;
-  /** null: the storyboard waits for the person, not a sign-off. */
+  /** null: the storyboard waits for the person, not a sign-off, or the question is answered. */
   group: SignoffGroupName | null;
+  /** What the run asked for is signed already, in Review or elsewhere: nothing is left but to go on. */
+  answered?: true;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -172,6 +175,11 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
     steps,
   };
 }
+
+/** Whether the group a run asked for is signed, and none after it can be signed before the run goes on. */
+export const isAnswered = (group: SignoffGroupName, signoff: SignoffStatus | null): boolean =>
+  !!signoff && signoff.groups.some((g) => g.group === group && g.state === 'signed') && !nextToSign(signoff.groups);
+const answered = (group: SignoffGroupName): NeedsYou => ({ title: `The ${group} is signed off`, covers: 'Nothing is left to answer here. Continue, and the edit goes on.', group: null, answered: true, steps: [] });
 
 /** What the run asks, before the sign-offs themselves are read. */
 const asked = (group: SignoffGroupName): NeedsYou => ({ title: `Waiting for you to sign off the ${group}`, covers: GROUP_COVERS[group], group, steps: [] });
@@ -305,7 +313,8 @@ function capitalize(text: string): string {
 // The one-run signoff flag does not change the saved profile returned by signoff status.
 // Only a held render or an explicit sign-off error proves the gate actually stopped this run.
 function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): NeedsYou | null {
-  if (r.waitsFor) return r.waitsFor === 'storyboard' ? null : signoffNeed(signoff) ?? asked(r.waitsFor);
+  if (r.waitsFor === 'storyboard') return null;
+  if (r.waitsFor) return isAnswered(r.waitsFor, signoff) ? answered(r.waitsFor) : signoffNeed(signoff) ?? asked(r.waitsFor);
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
   const gate = [r.endError, r.stages.render?.error].some(e =>
     e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message)));

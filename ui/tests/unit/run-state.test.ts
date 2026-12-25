@@ -288,3 +288,21 @@ it('a run that waits for its person says so, and nothing failed', () => {
   const board = summarize({ r: { ...r, waitsFor: 'storyboard' }, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
   expect(board.headline).toBe('Waiting for you to approve the storyboard');
 });
+
+describe('a question answered elsewhere', () => {
+  const waits = (group: 'cut' | 'look' | 'package') => fold([start(['cut', 'matte']), event('run_end', null, { ok: false, failed: null, waits_for: group })]);
+  const say = (group: 'cut' | 'look' | 'package', status: SignoffStatus) => summarize({ ...baseInput(waits(group)), signoff: status }).needsYou;
+  const early = (status: SignoffStatus): SignoffStatus => ({ ...status, groups: status.groups.map((g) => (g.group === 'cut' ? g : { ...g, missing: [g.group === 'look' ? 'camoverlay' : 'captions'], can_sign: false })) });
+
+  it('goes on when the cut is signed and the look is not made yet', () => {
+    expect(say('cut', early(signoff(['signed', 'unsigned', 'unsigned'])))).toMatchObject({ group: null, answered: true, title: 'The cut is signed off' });
+  });
+  it('asks as before while it is open', () => {
+    expect(say('cut', early(signoff(['unsigned', 'unsigned', 'unsigned'])))).toMatchObject({ group: 'cut' });
+    expect(say('cut', early(signoff(['stale', 'unsigned', 'unsigned'])))).toMatchObject({ group: 'cut' });
+  });
+  it('asks for the next one when that can be signed, and for none when all are', () => {
+    expect(say('look', signoff(['signed', 'signed', 'unsigned']))).toMatchObject({ group: 'package' });
+    expect(say('look', signoff(['signed', 'signed', 'signed']))).toMatchObject({ group: null, answered: true });
+  });
+});
