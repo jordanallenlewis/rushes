@@ -69,13 +69,18 @@ give yours. So each one records who gave it (`by`: `person` or `agent`), the stu
 `rushes mcp --sign-off` what an agent may sign:
 
 - `own` (default): the storyboard and the sign-offs of projects an agent session started. A project is yours when you
-  worked on it before, when its style asks for the sign-offs, or from the moment you start a run in it with Hands-on (or `rushes storyboard make --ask`).
+  worked on it before, as soon as its style asks for the storyboard or the sign-offs, or from the moment you start a run in it with Hands-on (or `rushes storyboard make --ask`).
 - `all`: those of your projects too.
 - `none`: nothing, and the final video of the agent waits for you.
 
 Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what you asked for once (a run with Hands-on, or
 `--set review.signoff=true`) holds for each later run of an agent on that project, until you take it back
-([how](../how-to/sign-off.md#turn-it-on)). The rules are in `rushes/agent_rights.py` and `rushes/signoff.py`.
+([how](../how-to/sign-off.md#turn-it-on)). One rule (`rushes/agent_rights.py`) answers three questions: who may sign, which
+signatures count and are shown, and which finished video an agent may put in place. So an agent that is no longer allowed to
+sign is refused at once, and what it signed before no longer counts. A finished video counts as signed only for the steps it
+was made from: where the sign-offs are yours, an agent goes back to no version, restores no project and brings back no kept
+result that you did not sign, and it cannot write into a folder inside your project either. What an agent asks for itself
+(`hands_on`) holds its own runs, never yours.
 
 ## What the agent's model sees
 
@@ -97,7 +102,9 @@ stopped there, the refusal says so and how to go on.
 A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
 the text found. If a step failed, `data.failed_step` names it. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
-command in a terminal to see them. `scan.words` entries are blanked in every result.
+command in a terminal to see them. `scan.words` entries are blanked in every result, also in the message about an entry
+that is written wrong. The words you hid in one style count for every style an agent uses with the same recordings, and a project whose folder name holds one is left
+out of the list of projects.
 
 Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks
 that too. If it cannot read it (`rushes[ocr]` is not installed), there is no transcript, or the project is restricted, the
@@ -110,6 +117,7 @@ result names the files and the reason, and holds no picture.
 - Claude Code started by `rushes agent` has no built-in tools, but your own user-level hooks still run. If you add
   `rushes mcp` to an interactive session, that session has its usual file and shell tools.
 - An agent that runs `rushes ... --json` in a shell gets no check at all.
+- `scan.words` belong to a style. An agent that works on recordings you never used with that style does not know them.
 - The detectors find patterns, not meaning: a clean transcript goes to the model as it is. So do your prompt, file and
   folder names, and your profile settings (except `scan.words`).
 

@@ -28,7 +28,7 @@ Add these to `args` in the entries below. The agent cannot change them.
 
 | Option | Meaning |
 |---|---|
-| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you, and where you started a run with Hands-on its final video waits for you. |
+| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself, until you ask to do that there or in their style. In your projects it asks you, and where you started a run with Hands-on its final video waits for you. |
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
 | `--shared-styles` | The agent may get a style that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a style of yours. Without this option it can only search and look, and you get the style. |
@@ -102,9 +102,10 @@ gets from an empty folder to the finished video by following it, and a mistake l
    All changes are in [storyboard changes](../reference/storyboard-changes.md).
 4. `rushes_run` with `hands_on` and `background`. `rushes_progress` says how far it is.
    The final video waits for the sign-offs.
-5. `rushes_run` with `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
+5. `rushes_run` with `hands_on` and `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
-7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better.
+7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better. Where the
+   sign-offs are the person's, it goes back only to a version they signed (`may_go_back`).
 
 If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
 
