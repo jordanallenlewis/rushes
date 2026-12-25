@@ -901,6 +901,16 @@ def _moves(out: dict, v: Video, got: shots.Shots) -> None:
         [t for t, _ in got.steps],
         f"{len(got.steps)} steps closer or back",
     )
+    if len(got.steps) >= 2:
+        close = float(np.median([max(s, 1 / s) for _, s in got.steps]))
+        _put(
+            out,
+            "camera.step",
+            round(close, 2),
+            camera * _enough(len(got.steps)),
+            [t for t, _ in got.steps],
+            f"{len(got.steps)} steps",
+        )
     pushes = len(got.pushes)
     _put(
         out,

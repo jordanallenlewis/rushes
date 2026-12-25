@@ -28,7 +28,7 @@ CAPTIONS = {
         "text.size": _v(0.05), "text.y": _v(0.72), "text.side": _v("middle"), "text.lines": _v(1), "text.chars": _v(26), "text.single": _v(False),
         "text.outline": _v(0.09), "text.box": _v(0.0), "text.entrance": _v("rise"), "colour.ink": _v("#ffeecc"), "colour.accent": _v("#ff0066"),
         "colour.job": _v("spoken"), "colour.ground": _v("#334455"), "rhythm.cuts_per_min": _v(12.0), "rhythm.mean_piece_s": _v(5.0),
-        "rhythm.zooms_per_min": _v(3.0), "rhythm.pushes_per_min": _v(0.0), "sound.music": _v(True), "sound.under_db": _v(18.0), "sound.hits": _v(False),
+        "rhythm.zooms_per_min": _v(3.0), "change.kind": _v("cut"), "rhythm.pushes_per_min": _v(0.0), "sound.music": _v(True), "sound.under_db": _v(18.0), "sound.hits": _v(False),
     },
 }  # fmt: skip
 
@@ -138,7 +138,7 @@ def test_the_differences_wanted_are_kept(tmp_path):
 def test_the_command_reads_asks_and_saves(tmp_path, monkeypatch, capsys):
     d = copy.deepcopy(CAPTIONS)
     d["values"]["sound.hits"]["sure"] = 0.4
-    monkeypatch.setattr(R, "read", lambda p: d)
+    monkeypatch.setattr(R, "read", lambda p, stop=None: d)
     assert main(["profile", "suggest", "v.mp4", "--look"]) == 0
     said = capsys.readouterr().out
     assert "? hits" in said and "--answer hits=on|off" in said and "nothing was written" in said
@@ -165,3 +165,54 @@ def test_the_command_reads_asks_and_saves(tmp_path, monkeypatch, capsys):
     for bad in (["--answer", "hits"], ["--answer", "hits=on"], ["--style"]):
         assert main(["profile", "suggest", "v.mp4", "--look", *bad]) == 2
     assert main(["profile", "suggest", "https://example.com/v.mp4", "--look"]) == 2
+
+
+def test_the_base_profile_keeps_what_the_look_does_not_set(tmp_path):
+    """#1049, MUST 4: a setting that holds several values was written anew, and the others of the base were lost."""
+    (tmp_path / "house.toml").write_text(
+        'extends = "talking-head"\n[graphics.type]\nwhere = "key"\nsize = 1.4\nfonts = "poster"\nside = "left"\n'
+        '[transitions]\nbroll_in = { style = "dip", duration_s = 0.7 }\n[style.targets]\ncuts_per_min = { value = 3.0, tolerance = 2.0 }\n'
+    )
+    for reading, own in ((CAPTIONS, {"letters": "leave"}), (CAPTIONS, {}), (_large(), {"size": "leave", "place": "leave"})):
+        got = save.save(
+            reading, f"my-{len(own)}-{reading['phrases']}-{len(reading['values'])}", "house", own, tmp_path, [str(tmp_path)]
+        )
+        prof = profiles.load(got["name"], [str(tmp_path)])
+        typ = prof.get("graphics.type")
+        assert typ["size"] == 1.4 and typ["side"] == "left", typ
+        if "letters" in own:
+            assert typ["fonts"] == "poster"
+        assert prof.get("transitions.broll_in")["duration_s"] == 0.7
+        assert prof.get("style.targets")["cuts_per_min"] == {"value": 12.0, "tolerance": 2.0}
+
+
+def test_the_colours_have_names_a_person_would_use():
+    names = {"#4c4e36": "olive", "#808000": "olive", "#6b4a1f": "brown", "#ffd400": "yellow", "#ff9a1f": "orange", "#39ff14": "green",
+             "#ffb0c8": "pink", "#f2f2f2": "white", "#101010": "black", "#9a9a90": "grey", "#1a2340": "dark blue"}  # fmt: skip
+    assert {h: P.named(h).split(" (")[0] for h in names} == names
+
+
+def test_the_command_that_is_printed_finds_the_profile(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(R, "read", lambda p, stop=None: CAPTIONS)
+    folder = tmp_path / "my styles"
+    assert main(["profile", "suggest", "v.mp4", "--look", "--as", "mine", "--dir", str(folder)]) == 0
+    said = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("use it: "))
+    import shlex
+
+    argv = shlex.split(said.removeprefix("use it: rushes "))
+    at = argv.index("--profile-path")
+    assert profiles.load(argv[argv.index("--profile") + 1], [argv[at + 1]]).get("captions.position") == 0.72
+
+
+def test_a_soft_change_and_a_frame_are_said_and_set():
+    d = copy.deepcopy(CAPTIONS)
+    d["values"] |= {
+        "change.kind": _v("dissolve"), "change.seconds": _v(0.6), "frame.split": _v("side by side"), "frame.border": _v("#efe9dc"), "frame.where": _v("all round"),
+        "camera.step": _v(1.28), "order.parts": _v([{"kind": "filmed", "from": 0.0, "to": 8.0}, {"kind": "drawn", "from": 8.0, "to": 20.0}]),
+    }  # fmt: skip
+    doc = P.propose(d)
+    keys = P.merged(P.chosen(doc)[0])
+    assert keys["transitions.broll_in"]["style"] == "dissolve" and keys["transitions.broll_in"]["duration_s"] == 0.6
+    assert keys["moves.close_up"] == 1.28
+    said = " ".join(c["what"] for c in doc["cannot"])
+    assert "side by side" in said and "#efe9dc" in said and "drawn" in said

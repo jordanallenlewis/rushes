@@ -575,12 +575,20 @@ def build_app(cfg: Config) -> Starlette:
         if shutil.disk_usage(tempfile.gettempdir()).free - int(n) < UPLOAD_RESERVE:
             raise _Answer(507, "usage", "not enough free disk space to read this video", "free some space, then try again")
         uploading[0] += 1
+        coming = [True]
+
+        def arrived() -> None:  # the place is for the way here; the reading has its own turn
+            if coming:
+                coming.clear()
+                uploading[0] -= 1
+
         try:
-            return _ok("profile suggest", await looks.take_in(request.stream(), int(n), Path(name).suffix.lower()))
-        except ClientDisconnect:
+            got = await looks.take_in(request.stream(), int(n), Path(name).suffix.lower(), arrived, request.is_disconnected)
+            return _ok("profile suggest", got)
+        except (ClientDisconnect, look_mod.Gone):
             raise _Answer(400, "usage", "the video did not arrive whole", "choose the file again") from None
         finally:
-            uploading[0] -= 1
+            arrived()
 
     async def look_body(request: Request, *more: str) -> tuple[dict, str, dict]:
         body = await _small_body(request)

@@ -6,6 +6,8 @@ music) counts little when both have it: agreeing there proves little.
 
 Invariants:
 - A video scores 100 against itself; two unlike looks score under 40. Test: tests/test_look_match.py::test_the_score_is_honest
+- What could not be read or was asked and not answered is unknown: it is no difference wanted, and where little is left to
+  compare there is no score. Test: tests/test_look_match.py::test_a_look_that_could_hardly_be_read_gives_no_score
 - What the person chose differently, or Rushes has no setting for, is listed as kept on purpose and not held against the
   edit. Test: tests/test_look_match.py::test_a_difference_kept_on_purpose_is_named_and_not_counted
 """
@@ -18,18 +20,19 @@ from typing import Any
 from .read import apart, rgb_of
 
 SCHEMA = "rushes.look-match/1"
+ENOUGH = 0.5  # with less of the look compared than this share of its weight, a score would say nothing
 COMMON = 0.25  # the weight of agreeing on what nearly every video has
 TITLES = {
     "words": "How words are shown", "letters": "Letters", "case": "Capitals", "size": "Size of the letters", "place": "Where they stand",
     "ink": "Colour of the words", "accent": "Second colour", "edge": "Edge of the letters", "entrance": "How they come in",
-    "shape": "Shape of the picture", "pace": "Pace", "music": "Music", "hits": "Sounds on changes",
+    "shape": "Shape of the picture", "changes": "From one picture to the next", "pace": "Pace", "music": "Music", "hits": "Sounds on changes",
 }  # fmt: skip
-WEIGHT = {"words": 3, "letters": 4, "ink": 3, "accent": 2, "place": 2, "entrance": 2, "case": 1.5, "edge": 1, "size": 1, "shape": 1, "pace": 0.5, "music": 1, "hits": 0.5}  # fmt: skip
+WEIGHT = {"words": 3, "letters": 4, "ink": 3, "accent": 2, "place": 2, "entrance": 2, "case": 1.5, "edge": 1, "size": 1, "shape": 1, "changes": 0.5, "pace": 0.5, "music": 1, "hits": 0.5}  # fmt: skip
 
 # what each part is judged by: where one of these could not be told in either video, the part is not counted
 FROM = {
     "words": ["text.kind"], "letters": ["text.serif"], "case": ["text.upper"], "size": ["text.size"], "place": ["text.side"], "ink": ["colour.ink"],
-    "accent": ["colour.accent"], "edge": ["text.outline", "text.box"], "entrance": ["text.entrance"], "music": ["sound.music"], "hits": ["sound.hits"],
+    "accent": ["colour.accent"], "edge": ["text.outline", "text.box"], "entrance": ["text.entrance"], "music": ["sound.music"], "hits": ["sound.hits"], "changes": ["change.kind"], "pace": ["rhythm.cuts_per_min"],
 }  # fmt: skip
 TOLD = 0.45
 
@@ -102,6 +105,9 @@ def _part(name: str, a: Callable, b: Callable) -> tuple[float, bool] | None:  # 
         return (1.0 if x == y else 0.5 if {x, y} <= soft else 0.0), x == "none"
     if name == "shape":
         return _fall(_ratio(a("frame.shape"), b("frame.shape")), 1.03, 1.3), abs(a("frame.shape") - 16 / 9) < 0.03
+    if name == "changes":
+        x, y = a("change.kind", "cut"), b("change.kind", "cut")
+        return (1.0 if x == y else 0.4 if "cut" not in (x, y) else 0.0), x == "cut"
     if name == "pace":
         x, y = a("rhythm.cuts_per_min", 0.0), b("rhythm.cuts_per_min", 0.0)
         return _fall(abs(x - y) / max(4.0, x), 0.2, 1.0), False
@@ -116,21 +122,23 @@ def _part(name: str, a: Callable, b: Callable) -> tuple[float, bool] | None:  # 
 
 def compare(look: dict, edit: dict, kept: list[dict] | None = None) -> dict:
     """``{schema, score, parts, kept}``: the reading of an edit held against the reading of the look it follows. ``kept``:
-    ``[{part, what, why}]``, the differences wanted (`rushes.look.save` writes them)."""
+    ``[{part, what, why}]``, the differences wanted, and with ``unknown`` what nobody could tell (`rushes.look.save`)."""
 
     def of(doc: dict) -> Callable:
         return lambda name, default=None: doc["values"][name]["value"] if name in doc["values"] else default
 
     a, b = of(look), of(edit)
-    wanted: dict[str, dict] = {k["part"]: k for k in kept or [] if k.get("part")}
-    parts, total, full = [], 0.0, 0.0
+    wanted: dict[str, dict] = {k["part"]: k for k in kept or [] if k.get("part") and not k.get("unknown")}
+    asked = {k["part"] for k in kept or [] if k.get("unknown")}
+    parts, total, full, compared, might = [], 0.0, 0.0, 0.0, 0.0
     for name, title in TITLES.items():
         got = _part(name, a, b)
         if got is None:
             continue
         like, common = got
         told = all(x["values"][k]["sure"] >= TOLD for x in (look, edit) for k in FROM.get(name, []) if k in x["values"])
-        if not told and name not in wanted:
+        might += WEIGHT[name]
+        if name in asked or (not told and name not in wanted):
             parts.append({"part": name, "title": title, "score": None, "on_purpose": False})
             continue
         on_purpose = name in wanted and like < 0.95
@@ -139,13 +147,17 @@ def compare(look: dict, edit: dict, kept: list[dict] | None = None) -> dict:
             row["why"] = wanted[name]["why"]
         else:
             w = WEIGHT[name] * (COMMON if common and like > 0.5 else 1.0)
-            total, full = total + w * like, full + w
+            total, full, compared = total + w * like, full + w, compared + WEIGHT[name]
         parts.append(row)
-    return {"schema": SCHEMA, "score": round(100 * total / full) if full else None, "parts": parts, "kept": list(kept or [])}
+    out = {"schema": SCHEMA, "score": round(100 * total / full) if full else None, "parts": parts, "kept": list(kept or [])}
+    known = {p["part"] for p in parts if p["score"] is not None and not p["on_purpose"]}
+    if compared < ENOUGH * might or "words" not in known:
+        out |= {"score": None, "why": "Too little of the look could be read, or is wanted, to give a score."}
+    return out
 
 
 def text_report(d: dict) -> str:
-    lines = [f"look: {d['score']}/100"]
+    lines = [f"look: {d['score']}/100" if d["score"] is not None else f"look: no score. {d['why']}"]
     lines += [
         f"  {p['title']}: {'could not be told' if p['score'] is None else p['score']}"
         + (f" (not counted: {p['why']})" if p["on_purpose"] else "")

@@ -2650,6 +2650,8 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
 
 def _profile_look(args: argparse.Namespace) -> int:
     """``profile suggest <video> --look``: the look of a finished video, and with ``--as`` a new profile that follows it."""
+    import shlex  # noqa: PLC0415
+
     from .look import propose, read, save  # noqa: PLC0415
 
     if args.other or args.more or args.style:
@@ -2679,8 +2681,10 @@ def _profile_look(args: argparse.Namespace) -> int:
     lines += [f"  not looked at: {x}" for x in doc["not_read"]]
     if args.as_name:
         folder = Path(args.dir).expanduser() if args.dir else None
-        d["saved"] = save.save(reading, args.as_name, args.extends or "talking-head", answers, folder)
-        lines += ["", f"saved: {d['saved']['path']}", f"use it: rushes run <take> --profile {d['saved']['name']}"]
+        d["saved"] = save.save(reading, args.as_name, args.extends or "talking-head", answers, folder, args.profile_path)
+        # a folder of their own is not where profiles are looked for: the command has to name it
+        where = f" --profile-path {shlex.quote(str(Path(d['saved']['path']).parent))}" if folder else ""
+        lines += ["", f"saved: {d['saved']['path']}", f"use it: rushes run <take> --profile {d['saved']['name']}{where}"]
         if d["saved"]["open"]:
             lines.append("left as they were, because nobody answered: " + ", ".join(d["saved"]["open"]))
     else:
@@ -2693,7 +2697,7 @@ def _look_match(take: Path, prof: Any, out: str | None) -> dict:
     """The finished video of a run held against the look its profile was made from."""
     from .look import match, read, save  # noqa: PLC0415
 
-    look = save.load(prof.path)
+    look = save.load(prof.path, prof.get)
     if look is None:
         raise RushesError(
             "usage",
@@ -2742,7 +2746,7 @@ def cmd_style_match(args: argparse.Namespace) -> int:
         warns += p2["warnings"]
     from .look import save  # noqa: PLC0415
 
-    r["has_look"] = save.look_file(prof.path).is_file()
+    r["has_look"] = save.load(prof.path) is not None
     text = style_match.text_report(r)
     if args.look:
         from .look import match  # noqa: PLC0415

@@ -5,6 +5,8 @@ are kept in memory, a few at a time, and go when the server stops.
 
 Invariants:
 - Nothing of the video is left when the answer comes, whatever went wrong. Test: tests/test_serve_look.py::test_the_video_is_gone_when_the_answer_comes
+- When the person goes away the reading stops, and the upload's place is free as soon as the file is here.
+  Test: tests/test_serve_look.py::test_a_person_who_goes_away_stops_the_reading_and_frees_the_upload
 - The page names a reading by its id and sends answers; it never sends a reading. Test: tests/test_serve_look.py::test_a_look_is_read_answered_and_saved
 """
 
@@ -14,8 +16,9 @@ import base64
 import io
 import secrets
 import tempfile
+import threading
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,19 +27,33 @@ from PIL import Image
 
 from .. import profiles
 from ..contract import RushesError
-from ..look import propose, read, save, sketch
+from ..look import frames, propose, read, save, sketch
 from . import media, spec
 
 KEPT = 8
 MOST = 8 << 30  # bytes of one video
+AT_ONCE = 2  # readings at a time: each keeps the processor busy
+
+
+class Gone(Exception):
+    """The person who sent the video went away before it was read."""
 
 
 class Looks:
     def __init__(self) -> None:
         self._kept: OrderedDict[str, dict] = OrderedDict()
+        self._turn = anyio.Semaphore(AT_ONCE)
 
-    async def take_in(self, stream: AsyncIterator[bytes], length: int, suffix: str) -> dict:
-        """Read the video in the request's body: ``{id, rows, cannot, not_read, summary}``."""
+    async def take_in(
+        self,
+        stream: AsyncIterator[bytes],
+        length: int,
+        suffix: str,
+        arrived: Callable[[], object] = lambda: None,
+        gone: Callable[[], Awaitable[bool]] | None = None,
+    ) -> dict:
+        """Read the video in the request's body: ``{id, rows, cannot, not_read, summary}``. ``arrived`` is called once all of it
+        is here; ``gone`` says whether the person still waits."""
         with tempfile.TemporaryDirectory(prefix="rushes-look-") as tmp:
             file, got = Path(tmp) / f"video{suffix}", 0
             async with await anyio.open_file(file, "wb") as f:
@@ -47,12 +64,38 @@ class Looks:
                     await f.write(chunk)
             if got != length:
                 raise RushesError("usage", "the video did not arrive whole", fix="choose the file again")
-            reading = await anyio.to_thread.run_sync(read.read, file)
+            arrived()
+            reading = await self._read(file, gone)
         key = secrets.token_hex(12)
         self._kept[key] = reading
         while len(self._kept) > KEPT:
             self._kept.popitem(last=False)
         return {"id": key, **propose.propose(reading)}
+
+    async def _read(self, file: Path, gone: Callable[[], Awaitable[bool]] | None) -> dict:
+        stop, got, wrong = threading.Event(), [], []
+
+        async def watch() -> None:
+            while gone and not await gone():
+                await anyio.sleep(0.3)
+            stop.set()
+
+        async with anyio.create_task_group() as tasks:
+            if gone:
+                tasks.start_soon(watch)
+            try:
+                async with self._turn:
+                    got.append(await anyio.to_thread.run_sync(read.read, file, stop.is_set))
+            except Exception as e:  # noqa: BLE001 - raised again below, outside the group, which would wrap it
+                wrong.append(e)
+            finally:
+                stop.set()
+                tasks.cancel_scope.cancel()
+        if wrong and isinstance(wrong[0], frames.Stopped):
+            raise Gone
+        if wrong:
+            raise wrong[0]
+        return got[0]
 
     def _of(self, key: object) -> dict:
         got = self._kept.get(key) if isinstance(key, str) else None

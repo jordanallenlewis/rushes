@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 
+from rushes import profiles
+from rushes.look import save
 from rushes.look.match import compare, text_report
 
 from .test_look_propose import CAPTIONS, _v
@@ -52,3 +54,67 @@ def test_what_could_not_be_told_is_not_counted():
     d["values"]["text.outline"] = _v(0.0, sure=0.3)
     got = compare(CAPTIONS, d)
     assert got["score"] == 100 and next(p for p in got["parts"] if p["part"] == "edge")["score"] is None
+
+
+def _unread(*names: str) -> dict:
+    d = copy.deepcopy(CAPTIONS)
+    for n in names:
+        d["values"][n]["sure"] = 0.5
+    return d
+
+
+def test_a_look_that_could_hardly_be_read_gives_no_score(tmp_path):
+    """#1049, MUST 2: questions nobody answered were taken for differences wanted, and any video scored 100."""
+    look = _unread(*CAPTIONS["values"])
+    save.save(look, "mine", directory=tmp_path)
+    kept = save.load(tmp_path / "mine.toml")["kept"]
+    none = copy.deepcopy(CAPTIONS)
+    none["values"] = {k: v for k, v in none["values"].items() if not k.startswith(("text", "colour"))} | {"text.kind": _v("none")}
+    for edit in (OTHER, none, look):
+        got = compare(look, edit, kept)
+        assert got["score"] is None and got["why"] and "no score" in text_report(got)
+        assert not [p for p in got["parts"] if p["on_purpose"]]
+
+
+def test_an_open_question_is_unknown_and_not_wanted(tmp_path):
+    look = _unread("text.serif")
+    save.save(look, "mine", directory=tmp_path)
+    got = compare(look, CAPTIONS, save.load(tmp_path / "mine.toml")["kept"])
+    row = next(p for p in got["parts"] if p["part"] == "letters")
+    assert row["score"] is None and not row["on_purpose"] and got["score"] == 100
+
+
+def test_words_that_are_gone_are_never_praised():
+    """Nothing of the words can be alike where the edit has none, however much of the look was wanted differently."""
+    d = copy.deepcopy(CAPTIONS)
+    d["values"]["text.kind"] = _v("none")
+    kept = [
+        {"part": p, "what": p, "why": "You chose."}
+        for p in ("letters", "ink", "accent", "place", "entrance", "size", "case", "edge")
+    ]
+    got = compare(CAPTIONS, d, kept)
+    assert got["score"] is None or got["score"] < 40
+    assert compare(CAPTIONS, d)["score"] < 40
+
+
+def test_a_setting_changed_later_is_named(tmp_path):
+    save.save(CAPTIONS, "mine", directory=tmp_path)
+    file = tmp_path / "mine.toml"
+    assert not save.load(file, _settings(file))["kept"]
+    file.write_text(file.read_text().replace('text_color = "#ffeecc"', 'text_color = "#3060ff"'))
+    kept = save.load(file, _settings(file))["kept"]
+    assert [k["part"] for k in kept] == ["ink"] and "changed" in kept[0]["why"]
+    d = copy.deepcopy(CAPTIONS)
+    d["values"]["colour.ink"] = _v("#3060ff")
+    assert compare(CAPTIONS, d, kept)["score"] == 100
+
+
+def _settings(file):
+    return profiles.load(file.stem, [str(file.parent)]).get
+
+
+def test_the_look_of_a_deleted_profile_does_not_come_back(tmp_path):
+    save.save(CAPTIONS, "mine", directory=tmp_path)
+    assert save.load(tmp_path / "mine.toml")
+    (tmp_path / "mine.toml").write_text('extends = "talking-head"\nchangelog = ["a new one"]\n')
+    assert save.load(tmp_path / "mine.toml") is None

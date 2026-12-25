@@ -16,6 +16,7 @@ import colorsys
 import functools
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -42,11 +43,15 @@ PAIRS = {
     "clean": ("Inter", False, "Plain letters, the big word bold: Inter"),
     "poster": ("Inter", False, "Plain letters, the big word heavy and narrow: Inter and Anton"),
 }
-NOT_READ = [
-    "Who is in the picture, how large and on which side",
-    "Which parts come in which order",
-    "Soft changes between two pictures (only hard cuts are counted)",
-]
+NOT_READ = ["Who is in the picture, how large and on which side"]
+ORDER = "Which parts come in which order (only told for a video of up to 2 minutes)"
+WHOLE = (
+    "graphics.type",
+    "transitions.broll_in",
+    "transitions.broll_out",
+    "transitions.layout",
+)  # settings of several values: written as one, so what the base profile has there comes along
+SOFT = {"dissolve": "One picture melts into the next", "dip": "The picture goes dark and comes back"}
 
 
 def _file(family: str, bold: bool) -> Path:
@@ -115,13 +120,17 @@ def _c(id: str, label: str, **keys: Any) -> dict:
 def named(h: str) -> str:
     """A colour in plain words with its code: "light blue (#7cddfb)"."""
     hue, light, full = colorsys.rgb_to_hls(*(v / 255 for v in rgb_of(h)))
-    if light > 0.96:
+    if light > 0.94:
         return f"white ({h})"
     if light < 0.09:
         return f"black ({h})"
     spread = max(rgb_of(h)) - min(rgb_of(h))
     if full < 0.12 or spread < 22:
         return f"{'light ' if light > 0.75 else 'dark ' if light < 0.3 else ''}grey ({h})"
+    if light < 0.42 and 20 <= hue * 360 < 80:
+        return f"{'brown' if hue * 360 < 48 else 'olive'} ({h})"
+    if light > 0.7 and (hue * 360 < 14 or hue * 360 >= 330):
+        return f"pink ({h})"
     names = (
         (14, "red"),
         (42, "orange"),
@@ -154,8 +163,12 @@ def propose(reading: dict) -> dict:
         _coming_in(r, kind, cannot)
     _picture(r, reading, cannot)
     _sound(r)
-    doc = {"rows": r.rows, "cannot": cannot, "not_read": list(NOT_READ)}
+    doc = {"rows": r.rows, "cannot": cannot, "not_read": NOT_READ + ([] if "order.parts" in r.v else [ORDER])}
     return doc | {"summary": summary(doc)}
+
+
+def _not(cannot: list[dict], what: str, instead: str) -> None:
+    cannot.append({"part": None, "what": what, "instead": instead})
 
 
 def _words(r: _Rows, kind: str) -> None:
@@ -364,21 +377,46 @@ def _picture(r: _Rows, reading: dict, cannot: list[dict]) -> None:
     r.add("shape", "Picture", "Shape of the picture", says, ["frame.shape"], pick, [
         _c(k, label, render__width=w, render__height=h) for k, (_, w, h, label) in SHAPES.items()
     ])  # fmt: skip
+    where = r.get("frame.where", "")
     if r.get("frame.bars"):
-        cannot.append(
-            {
-                "part": None,
-                "what": f"Black bars, {round(100 * r.get('frame.bars'))} % on each side",
-                "instead": "The picture fills the frame.",
-            }
+        _not(
+            cannot,
+            f"Black bars {where or 'at the edges'}, {round(100 * r.get('frame.bars'))} % on each side",
+            "The picture fills the frame.",
         )
+    if r.get("frame.border"):
+        _not(cannot, f"A frame of {named(r.get('frame.border'))} {where or 'round the picture'}", "The picture fills the frame.")
+    if r.get("frame.split"):
+        what = "Two pictures " + r.get("frame.split")
+        _not(cannot, what if r.sure("frame.split") >= SURE else f"Perhaps: t{what[1:]}", "One picture fills the frame at a time.")
+    parts = r.get("order.parts", [])
+    if len(parts) > 1:
+        said = ", then ".join(f"{p['kind']} for {round(p['to'] - p['from'])} s" for p in parts[:6]) + (
+            " and so on" if len(parts) > 6 else ""
+        )
+        _not(cannot, f"Filmed and drawn parts in this order: {said}", "Your recording keeps its own order.")
     drawn = r.get("picture.drawn", 0.0)
     moves = r.get("rhythm.zooms_per_min", 0.0) + r.get("rhythm.pushes_per_min", 0.0)
     pick = "off" if moves < 0.7 else "subtle" if moves <= 6 else "energetic"
-    r.add("camera", "Picture", "Camera moves", "The camera keeps its distance." if pick == "off" else f"It goes closer or further about {round(moves)} times a minute.",
+    step = r.get("camera.step", 1.0)  # a hard step closer at a cut, as a second camera would show it
+    near = {"moves__close_up": round(min(1.35, max(1.15, step)), 2)} if step >= 1.1 else {}
+    said = f"It goes closer or further about {round(moves)} times a minute" + (
+        f", at cuts by {round(100 * (step - 1))} %." if near else "."
+    )
+    r.add("camera", "Picture", "Camera moves", "The camera keeps its distance." if pick == "off" else said,
           ["rhythm.zooms_per_min", "rhythm.pushes_per_min"], pick, [
-        _c("off", "None", moves__style="off"), _c("subtle", "A few, soft", moves__style="subtle"), _c("energetic", "Many", moves__style="energetic"),
+        _c("off", "None", moves__style="off", moves__close_up=1.0), _c("subtle", "A few, soft", moves__style="subtle", **near), _c("energetic", "Many", moves__style="energetic", **near),
     ], sure=min(r.sure("rhythm.zooms_per_min", "rhythm.pushes_per_min"), 0.6 if drawn > 0.5 else 1.0))  # fmt: skip
+    how, lasts = r.get("change.kind", "cut"), round(min(1.5, max(0.1, r.get("change.seconds", 0.4))), 2)
+    if "change.kind" in r.v and r.get("rhythm.cuts_per_min", 0.0):
+        both = lambda style: {
+            f"transitions__broll_{side}__{k}": v for side in ("in", "out") for k, v in (("style", style), ("duration_s", lasts))
+        }  # noqa: E731
+        r.add("changes", "Picture", "From one picture to the next", "The picture changes at once." if how == "cut" else f"{SOFT[how]}, in {lasts:g} s.", ["change.kind"], how, [
+            _c("cut", "At once", transitions__broll_in__style="none", transitions__broll_out__style="none", transitions__layout__style="none"),
+            _c("dissolve", "Melt into each other", **both("dissolve"), transitions__layout__style="dissolve", transitions__layout__duration_s=lasts),
+            _c("dip", "Through black", **both("dip")),
+        ])  # fmt: skip
     paper = r.get("colour.paper")
     if paper and drawn >= 0.08:
         r.add("paper", "Colours", "Ground of drawn pictures", f"{round(100 * drawn)} % of the video is drawn on {named(paper)}.", ["colour.paper"], "same", [
@@ -450,25 +488,46 @@ def chosen(doc: dict, answers: dict[str, Any] | None = None) -> tuple[dict[str, 
     return keys, own, left
 
 
-def merged(keys: dict[str, Any]) -> dict[str, Any]:
-    """The settings as a profile holds them: ``graphics.type`` is one value there."""
-    out = {k: v for k, v in keys.items() if not k.startswith("graphics.type.")}
-    typ = {k[len("graphics.type.") :]: v for k, v in keys.items() if k.startswith("graphics.type.")}
-    if typ:
-        out["graphics.type"] = {"entrance": "words", "accent": "none"} | typ
-    targets = out.pop("style.targets", None)
-    return out | ({f"style.targets.{k}": v for k, v in targets.items()} if targets else {})
+def merged(keys: dict[str, Any], base: Callable[[str], Any] | None = None) -> dict[str, Any]:
+    """The settings as a profile holds them: those of several values are one there, and keep what ``base`` has beside ours."""
+    out: dict[str, Any] = {}
+    for k, v in keys.items():
+        whole = next((w for w in WHOLE if k.startswith(f"{w}.")), None)
+        if whole:
+            if whole not in out:
+                out[whole] = dict(
+                    (base(whole) if base else None)
+                    or ({"entrance": "words", "accent": "none"} if whole == "graphics.type" else {})
+                )
+            out[whole][k[len(whole) + 1 :]] = v
+        elif k == "style.targets":
+            had = (base(k) if base else None) or {}
+            out |= {f"{k}.{m}": {**had.get(m, {}), **t} for m, t in v.items()}
+        else:
+            out[k] = v
+    return out
+
+
+def value_of(get: Callable[[str], Any], key: str) -> Any:
+    """What a profile has for one of our settings, also for one that is part of another."""
+    whole = next((w for w in (*WHOLE, "style.targets") if key.startswith(f"{w}.")), None)
+    got = get(whole) if whole else get(key)
+    if whole:
+        got = (got or {}).get(key[len(whole) + 1 :])
+    return got
 
 
 def _inline(v: Any) -> str:
     return "{ " + ", ".join(f"{k} = {_inline(x)}" for k, x in v.items()) + " }" if isinstance(v, dict) else toml_value(v)
 
 
-def profile_text(doc: dict, name: str, extends: str, answers: dict[str, Any] | None = None) -> tuple[str, dict]:
+def profile_text(  # noqa: PLR0913
+    doc: dict, name: str, extends: str, answers: dict[str, Any] | None = None, paths: list[str] | None = None, key: str = ""
+) -> tuple[str, dict]:
     """(the profile, what became of the rows). Checked against the schema; holds settings and nothing else."""
     keys, own, left = chosen(doc, answers)
-    base = profiles.load(extends, None)
-    flat = merged(keys)
+    base = profiles.load(extends, paths)
+    flat = merged(keys, base.get)
     if errs := profiles.value_errors(base, {k: v for k, v in flat.items() if not k.startswith("style.targets.")}):
         raise RushesError("usage", "the look does not fit the settings: " + "; ".join(errs[:3]), fix="choose another answer")
     whence = {}
@@ -476,7 +535,7 @@ def profile_text(doc: dict, name: str, extends: str, answers: dict[str, Any] | N
     for row in doc["rows"]:
         for c in row["choices"]:
             for k in c["keys"]:
-                k = "graphics.type" if k.startswith("graphics.type.") else k
+                k = next((w for w in WHOLE if k.startswith(f"{w}.")), k)
                 if k in flat and k not in whence:
                     at = f" at {row['at'][0]:g} s" if row["at"] else ""
                     whence[k] = (
@@ -490,16 +549,21 @@ def profile_text(doc: dict, name: str, extends: str, answers: dict[str, Any] | N
         f"# {name}: the look of a finished video, as settings. Change any line; docs/how-to/copy-a-look.md says how it was read.",
         f"description = {toml_value(about)}",
         f"extends = {toml_value(ref)}",
-        'changelog = ["made from the look of a finished video"]',
+        f"changelog = {toml_value(['made from the look of a finished video' + (f' ({key})' if key else '')])}",
     ]
     tables: dict[str, list[str]] = {}
     for k, v in sorted(flat.items()):
         table, _, last = k.rpartition(".")
-        if k == "graphics.type":
+        if k in WHOLE:
             tables.setdefault(k, []).extend(f"{a} = {_inline(b)}" for a, b in v.items())
         else:
             tables.setdefault(table, []).append(f"{last} = {_inline(v)}")
     tables["provenance"] = [f"{json.dumps(k)} = {toml_value(v)}" for k, v in sorted(whence.items())]
     for table, rows in tables.items():
         lines += ["", f"[{table}]", *rows]
-    return "\n".join(lines) + "\n", {"own": own, "open": left, "keys": flat}
+    said_of = {}
+    for row in doc["rows"]:
+        mine = {k for c in row["choices"] for k in c["keys"] if k != "style.targets"} | {k for k in row.get("sets", [])}
+        if row["id"] not in said and (now := {k: keys[k] for k in sorted(mine) if k in keys}):
+            said_of[row["id"]] = {"title": row["title"], "keys": now}
+    return "\n".join(lines) + "\n", {"own": own, "open": left, "keys": flat, "rows": said_of}
