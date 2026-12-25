@@ -352,7 +352,7 @@ def window_path(
         cam_tail = video_tail_clone_frames(ing, "cam", fps)
         cam = [(p.f0, Source(ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, cam_tail)) for p in pieces if p.frames > 0]
     overlays = load_overlays(ctx)
-    vs = video_stream(probe(ing["main"]))
+    vs = video_stream(probe(ing["main"])) or {}
     src_pix = vs.get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))

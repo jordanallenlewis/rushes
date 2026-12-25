@@ -310,6 +310,14 @@ def _input(path: str, start: int, fps: float, seek: bool = True) -> list[str]:
     return seek_args(path, t) + ["-i", path]
 
 
+class WindowFailed(StageFailed):
+    """ffmpeg did not finish a window. ``returncode`` tells a program the system stopped from one that failed."""
+
+    def __init__(self, message: str, returncode: int) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+
+
 def compose_window(
     w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path, *, threads: int | None = None
 ) -> None:
@@ -337,9 +345,7 @@ def compose_window(
         dst.unlink(missing_ok=True)
         raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
     if r.returncode != 0:
-        failed = StageFailed(f"window {w.f0}-{w.f1} failed:\n{r.stderr[-1500:]}")
-        failed.returncode = r.returncode  # a program the system stopped is told from one that failed
-        raise failed
+        raise WindowFailed(f"window {w.f0}-{w.f1} failed:\n{r.stderr[-1500:]}", r.returncode)
     if got != n:
         raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
 

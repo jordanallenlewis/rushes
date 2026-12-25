@@ -2219,7 +2219,7 @@ def _take_cache(args: argparse.Namespace) -> int:
     names = {str(d): d.name if d == top else f"{top.name} (draft)" for d, top in folders}
     lines = [] if folders else [f"{take.name} has no projects with working files"]
     if args.action == "info":
-        rows = [{"outdir": str(d), **workfiles.usage(d)} for d, _top in folders]
+        rows: list[dict[str, Any]] = [{"outdir": str(d), **workfiles.usage(d)} for d, _top in folders]
         for r in rows:
             for part, what in (("scratch", "being made"), ("ranges", "matte and depth ranges")):
                 u = r[part]
@@ -3517,11 +3517,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_project)
 
-    p = sub.add_parser("cache", help="the shared range cache of heavy engines, or one take's working files: info, or gc")
+    p = sub.add_parser("cache", help="the range cache of heavy engines, or one take's working files: info, or gc")
     p.add_argument("action", choices=["info", "gc"])
-    p.add_argument(
-        "take", nargs="?", help="a take folder: its projects' work/scratch and work/ranges instead of the shared cache"
-    )
+    p.add_argument("take", nargs="?", help="a take folder: its projects' work/scratch and work/ranges instead of the range cache")
     common(p)
     p.add_argument("--out", help="with a take: this output folder only (default: every project of the take)")
     p.add_argument("--dry-run", action="store_true", help="gc of a take: only list what would go and the space it frees")

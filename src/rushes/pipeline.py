@@ -2130,9 +2130,10 @@ def _run(
     else:
         ctx.w("utilization.json").unlink(missing_ok=True)
     slots = cpu_slots(ctx)
+    budget_gb = max_memory_gb(ctx.p("hardware.max_memory_gb", 0))
     rules = {
         "slots": lambda lane: slots if lane_kind(lane) == "cpu" else 1,
-        "budget_gb": max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+        "budget_gb": budget_gb,
     }
     # only of steps that may start: a run that waits for the storyboard promises no time or device for the others
     plan = runplan.begin(ctx, stages, now_names, deps, done, plans, inventory, sched.set_plan, serial=mode == "serial", **rules)
@@ -2164,7 +2165,7 @@ def _run(
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
         sctx.claim_gb = lambda gb: ex.claim(n, max(gb, pl.mem_gb))
-        sctx.room_gb = lambda: rules["budget_gb"] - sum(p.mem_gb for m, p in ex.running().items() if m != n and not p.free)
+        sctx.room_gb = lambda: budget_gb - sum(p.mem_gb for m, p in ex.running().items() if m != n and not p.free)
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):

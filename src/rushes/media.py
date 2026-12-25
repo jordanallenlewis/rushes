@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from .contract import RushesError
 from .util import out, stderr_of
@@ -102,9 +103,9 @@ def last_picture(path: str | Path, pr: dict) -> float | None:
     return None
 
 
-def _seconds(v: object) -> float | None:
+def _seconds(v: Any) -> float | None:
     try:
-        return float(v)  # type: ignore[arg-type]
+        return float(v)
     except (TypeError, ValueError):
         return None
 

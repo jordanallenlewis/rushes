@@ -132,8 +132,10 @@ def _items(paths: Iterable[Path]) -> list[Item]:
 def _started(pid: int) -> float | None:
     """When the process with this number started (Linux; None elsewhere)."""
     try:
-        ticks = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19])
-        boot = next(int(x.split()[1]) for x in Path("/proc/stat").read_text().splitlines() if x.startswith("btime"))
+        ticks = int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()[19])
+        boot = next(
+            int(x.split()[1]) for x in Path("/proc/stat").read_text(encoding="utf-8").splitlines() if x.startswith("btime")
+        )
         return boot + ticks / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, IndexError, StopIteration, AttributeError):
         return None
