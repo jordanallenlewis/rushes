@@ -173,7 +173,34 @@ def short(path, rec, tmp_path, name, monkeypatch=None):
     return shown(dst)
 
 
+PIP = dict(corner="top-left", size=1.0, margin=0.0, offset=0.0)
+
+
+def fast_pip(path, rec, tmp_path, name):
+    """The camera over a screen recording, here as large as the picture."""
+    col = output_colour(video_stream(probe(path)))
+    plan = dict(pre=[], width=640, height=360, fit="pad", pip=PIP, exposure=dict(roles={"cam": rec} if rec else {}))
+    graph = video_graph(frame_pieces([(0, 1)], FPS), FPS, plan, None, None, True, colour=col)
+    dst = tmp_path / f"{name}.mkv"
+    cmd = [*FF, "-i", str(path), "-i", str(path), "-filter_complex", graph, "-map", "[v]", "-c:v", "ffv1", *col.args(), str(dst)]
+    subprocess.run(cmd, check=True)
+    return shown(dst)
+
+
+def window_pip(path, rec, tmp_path, name):
+    from rushes.hardware import mezzanine_encoder
+
+    col = output_colour(video_stream(probe(path)))
+    runs = [(0, Source(str(path), 0, 10))]
+    match = [(0, 10, rec["stretches"][0]["start"])] if rec else []
+    sources = WindowSources(FPS, "10", 640, 360, "yuv420p", runs, cam=runs, pip=PIP, cam_match=match, colour=col)
+    dst = tmp_path / f"{name}.mkv"
+    compose_window(Window(0, 1, 0, 10, ()), sources, None, mezzanine_encoder("ffv1", "yuv420p"), dst)
+    return shown(dst)
+
+
 CALLERS = dict(cover=cover, overlay=overlay, close_up=close_up, window=window, fast=fast, short=short)
+CALLERS |= dict(fast_pip=fast_pip, window_pip=window_pip)
 
 
 def spots(rgb):
@@ -191,8 +218,6 @@ def test_the_curve_changes_the_brightness_and_no_colour(caller, recording, tmp_p
         if "bt2020" in str(video_stream(probe(recording)).get("color_space"))
         else [0.2126, 0.7152, 0.0722]
     )
-    if caller == "cover" and not video_stream(probe(recording)).get("color_space"):
-        weights = [0.299, 0.587, 0.114]
     for name in ("red", "skin", "blue"):
         y = 16 + 219 * float(plain[name] @ weights) / 255
         up = (_level(y, CURVE) - y) * 255 / 219
@@ -202,6 +227,8 @@ def test_the_curve_changes_the_brightness_and_no_colour(caller, recording, tmp_p
 @pytest.mark.parametrize("caller", CALLERS)
 def test_a_corrected_picture_has_the_colours_of_the_recording_times_the_gain(caller, recording, tmp_path):
     plain, got = (spots(CALLERS[caller](recording, rec, tmp_path, name)) for rec, name in ((None, "a"), (record(), "b")))
+    for name in ("red", "skin", "blue"):
+        assert abs(plain[name] - COLOURS[name]).max() <= 3, "the recording itself is read right"
     print("\n", caller, {k: (plain[k].tolist(), got[k].tolist()) for k in got})
     for name in ("red", "skin", "blue"):
         assert abs(got[name] - plain[name] * GAIN).max() <= 5, name

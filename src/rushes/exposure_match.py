@@ -7,7 +7,7 @@ Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white, except a window that is white in the reference. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
-- Matching does no worse than it did before windows and people were told apart; where a measure is unsure, the old way counts. Test: tests/test_light_against_main.py::test_no_case_is_worse_than_before
+- No case of a review comes out worse than before windows and people were told apart, by the rule of the test; where a measure is unsure, the old way counts. Test: tests/test_light_against_main.py::test_no_case_is_worse_than_before
 - Light over the end of the range takes its colour with it; below that every colour is kept to the code. Test: tests/test_light_match.py::test_near_white_loses_its_colour_softly_and_the_middle_keeps_it
 - White is what reaches the end in all three colours, and it comes down only where the reference shows one level for all of it. Test: tests/test_light_match.py::test_a_window_that_is_white_in_every_part_stays_white_and_the_blown_wall_is_named
 - A corrected frame keeps the tags of the frame it was. Test: tests/test_light_callers.py::test_a_corrected_frame_keeps_everything_else_it_carries
@@ -43,8 +43,20 @@ SPREAD = (5, 20, 35, 50, 65, 80, 90, 98)
 # The darker and the brighter walls (0: not measured) tell whether the whole room changed by one factor.
 # The darkest tenth of what is blown out elsewhere, and its brightest level if white may come down to that: 0 where this
 # picture is that bright itself somewhere, or where a wall and a window are blown out elsewhere and differ here.
-# At last the level of the whole side strips, with every window in it.
-PLACES = ("window", "window_u", "window_v", "room", "beside", "walls_low", "walls_high", "window_low", "window_high", "strips")
+# At last the level of the whole side strips, with every window in it, and the clipped share without the windows.
+PLACES = (
+    "window",
+    "window_u",
+    "window_v",
+    "room",
+    "beside",
+    "walls_low",
+    "walls_high",
+    "window_low",
+    "window_high",
+    "strips",
+    "lost",
+)
 LEVELS = len(FIELDS) + len(SPREAD)
 TOLERANCE = np.array([12, 13, 6, 6])
 # What may stay between two matched parts without a word, in video-range codes: what the planner calls the same light,
@@ -81,12 +93,13 @@ NIGHT = 24  # video-range code: a picture darker than this is black, and no back
 SMALL = 0.55  # of a tolerance: a difference of the room that is matched once there is anything to match
 STEADY = np.array([1.0, 0.55, 1.0, 1.0, 1.0])  # of the tolerances: how far one held correction reaches along a ramp
 SHORTER = 2  # a look with less clipping is followed unless another one lasts more than this many times as long
+UNSURE = 1.8  # the same where only windows differ
 ALONE = 0.5  # the room moved less than this share of what the person's change would do to it: the light of the room is the same
 PLAIN = -1  # in place of a setup number: a backdrop without structure, which cannot tell one camera position from another
 FAINT = 1.0  # 8-bit codes: a backdrop with less structure than ``CLEAR`` founds no view, but above this it can belong to one
 CLEAR = 4.0
-DIMMED = 1.15  # a smaller even gain is no fade; the curve handles it ...
-FAINTER = 1.065  # ... and this much less downwards, where the curve leaves more behind
+DIMMED = 1.14  # a smaller even gain is no fade; the curve handles it ...
+FAINTER = 1.055  # ... and this much less downwards, where the curve leaves more behind
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
 SAME = float(
     TOLERANCE[0]
@@ -94,6 +107,7 @@ SAME = float(
 # Median likeness of neighbouring samples in one view. A tripod holds over 0.995 whatever the light does; a camera walking
 # with its subject stays near 0.97 even while the view as a whole looks the same.
 STILL_VIEW = 0.99
+SLIGHT = 0.2  # stops: a match smaller than this gives way to a lift of the whole take
 JUMP_S = 0.6  # the shortest exposure jump the median over five samples lets through
 
 
@@ -225,7 +239,7 @@ def _beside(
     window is white in a good exposure too. ``white``: the share of this picture
     that is blown out."""
     y = _luma(cells)
-    extra = [0.0, 0.0, 0.0, row[1 + FIELDS.index("headroom")], *[0.0] * 5, row[2]]
+    extra = [0.0, 0.0, 0.0, row[1 + FIELDS.index("headroom")], *[0.0] * 5, row[2], row[1 + FIELDS.index("clipped")]]
     side = np.zeros_like(window)
     side[:, _side(y.shape[1])] = True
     walls = side & ~without
@@ -406,7 +420,7 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
                     out[i][1], out[i][6], out[i][7] = round(subject, 3), round(face, 3), round(surround, 3)
         for i, rest in clipped.items():
             if rest is not None:
-                out[i][1 + FIELDS.index("clipped")] = rest
+                out[i][1 + LEVELS + PLACES.index("lost")] = rest
     return out
 
 
@@ -431,17 +445,33 @@ def _reference(values: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, str
         part = max(1, len(own) // 4)
         return bool(np.max(abs(np.median(own[-part:], axis=0) - np.median(own[:part], axis=0)) / TOLERANCE[:2]) <= 0.8)
 
-    enough = max(min(1, weights.sum() * 0.1), best[0] / SHORTER - 1e-6)
-    alternatives = [c for c in candidates if c[2] + 0.05 < best[2] and c[0] >= enough and steady(c[1])]
+    lost = np.bincount(inverse.ravel(), weights * values[:, LEVELS + PLACES.index("lost")]) / duration
+    lost = [float(np.average(lost[near], weights=duration[near])) for near in (np.max(abs(bins - b), axis=1) <= 2 for b in bins)]
+    least = min(1, weights.sum() * 0.1)
+
+    def better(seconds: float, i: int, clipped: float) -> bool:
+        """What is lost beside the windows says that the exposure was too high. A window that is white in one part and not in
+        the other does not: that part may as well be the good one, so the other one must last clearly longer than half of it."""
+        real = lost[i] + 0.05 < lost[best[1]] and seconds >= best[0] / SHORTER - 1e-6
+        return (real or (clipped + 0.05 < best[2] and seconds > best[0] / UNSURE)) and seconds >= least
+
+    alternatives = [c for c in candidates if better(*c) and steady(c[1])]
     if alternatives:
         best = max(alternatives)
         reason = "less clipping than the dominant look"
-    # Closer than what counts as one look above, and the longest of them, or the middle between two looks or a moment of
-    # a fade would lead, which nobody held.
+    # Closer than what counts as one look above, or the middle between two looks or a moment of a fade would lead, which
+    # nobody held: the one that was held for the most seconds, noise and all, and of two alike the brighter.
     around = np.flatnonzero(np.max(abs(bins - bins[best[1]]), axis=1) <= 2)
-    close = {int(k): np.max(abs(bins - bins[k]), axis=1) <= 1 for k in around}
-    centre = max(around, key=lambda k: (duration[close[int(k)]].sum(), duration[k], k))  # the brighter of two
-    near = close[int(centre)][inverse.ravel()]
+    levels = {int(k): np.median(values[inverse.ravel() == k][:, :4], axis=0) for k in around}
+    held = {
+        k: round(
+            float(sum(duration[i] * np.clip((0.6 - np.max(abs(at - own) / TOLERANCE)) / 0.35, 0, 1) for i, at in levels.items())),
+            3,
+        )
+        for k, own in levels.items()
+    }
+    centre = max(held, key=lambda k: (held[k], k))
+    near = np.max(abs(values[:, :4] - levels[centre]) / TOLERANCE, axis=1) <= 0.5
     return np.median(values[near], axis=0), reason
 
 
@@ -665,18 +695,23 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     if (blown or by_room) and max(now[1], want[1]) > 219 * NEARLY_BLOWN:
         return None
     k = 1 + int(np.where(known[1:], now[1:], 0.0).argmax())
-    if known[1] and (blown or (dim and abs(219 * gain * share[k] ** bend - want[k]) > SAME / 2)):
-        gain = float(want[k] / 219 / (now[k] / 219) ** bend)
-    if max(gain, FAINTER / gain) < DIMMED or limit <= 0:
-        return None
-    if gain < 1 and not wide and not by_room:
-        return None  # levels this close to each other do not tell what becomes of the brighter ones
     slack = np.maximum(EVEN * want, SAME)
 
     def fits(lifted: np.ndarray) -> bool:
         off = (abs(lifted - want) > slack) & known
         return bool(off.sum() <= may and not off[-2:].any())  # never the brightest: a lamp that did not follow
 
+    if known[1] and (dim or blown):
+        whole = float(want[k] / 219 / (now[k] / 219) ** bend)
+        off = [219 * float(abs(g * share**bend - want / 219)[known].mean()) for g in (gain, whole)]
+        # Under a cast the brightest colour is another one in each part, so the levels of the picture do not compare.
+        cast = np.max(abs(ref[2:4] - row[2:4])) > TOLERANCE[2]
+        surely = not cast and off[0] > off[1] + 2 and max(whole, 1 / whole) >= DIMMED and fits(219 * whole * share**bend)
+        gain = whole if blown or surely else gain
+    if max(gain, FAINTER / gain) < DIMMED or limit <= 0:
+        return None
+    if gain < 1 and not wide and not by_room:
+        return None  # levels this close to each other do not tell what becomes of the brighter ones
     light = gain * share**bend
     if not fits(219 * light):
         return None
@@ -795,6 +830,11 @@ def _boundary(previous: float, t: float, upper: float, scenes: list[float], fps:
     return t
 
 
+def _size(params: tuple) -> float:
+    """How much a correction changes the light, in stops."""
+    return abs(params[0]) + abs(math.log2(params[4]))
+
+
 def outdated(rows: list[list[float]]) -> bool:
     """Whether the light was measured by an older Rushes, in rows this planner cannot read."""
     return bool(rows) and len(rows[0]) != LEVELS + len(PLACES) + 2
@@ -852,6 +892,7 @@ def plan_match(
         named["setup"] = max(0, named["setup"])
     return dict(
         matched=any(s["start"] != IDENTITY or s["end"] != IDENTITY for s in stretches),
+        slight=all(_size(s[end]) < SLIGHT and s[end][2:4] == (0, 0) for s in stretches for end in ("start", "end")),
         setups=setups,
         reference=setups[0]["reference"] if len(setups) == 1 else {},
         reference_reason=setups[0]["reference_reason"] if len(setups) == 1 else "per setup",
@@ -1010,7 +1051,17 @@ def _plan_setup(
                 elif opposite:
                     toward = np.r_[row[0], ref[1:]]  # following the person would take the room further away
         correction = _correction(row, toward, strength, limit) if match and toward is not None else IDENTITY
-        corrections.append(undone or _within(correction, most))
+        before, correction = correction[0], undone or _within(correction, most)
+        # A curve that is held to its highlights keeps its tilt, and that alone can take the person and the room further away:
+        # then the part stays as it was recorded.
+        if ref is not None and not undone and correction[0] < before:
+            person, rest = (
+                [f(p) for p in (IDENTITY, correction)]
+                for f in (lambda p, row=row: abs(_level(float(row[0]), p) - ref[0]), lambda p, row=row: _left(row, ref, p))
+            )
+            if person[1] > person[0] and rest[1] > rest[0]:
+                correction = IDENTITY
+        corrections.append(correction)
     # A ramp passes through light of its own: hold back both of its ends until every sample on it keeps its highlights.
     for k, (left, right) in enumerate(zip(groups, groups[1:])):
         a, b = left[-1], right[0]
@@ -1266,13 +1317,20 @@ def _filter(name: str, table: dict[tuple, str]) -> str:
     the colour near white by another one of brightness and colour together. Every frame stays the frame it was, with all of
     its tags: whatever scales it afterwards reads the matrix and the range from them."""
     tables = "".join(f",{_lut(params)}{enable}" for params, enable in table.items())
-    masks = {params: (mask, table[params]) for params in table if (mask := _mask(params))}
+    # A ramp has a correction for every step of its light. The colour near white follows it in coarser steps, always the same
+    # ones, or a render that starts elsewhere would show a seam.
+    masks: dict[str, list[str]] = {}
+    for params, enable in table.items():
+        stops, gamma, u, v, even, white = _full(params)
+        even = math.ceil(even * 2**stops * 50 - 1e-6) / 50 if even != 1 and even * 2**stops > 1 else even
+        if mask := _mask((0.0, round(gamma * 50) / 50, u, v, even, white)):
+            masks.setdefault(mask, []).append(enable.removeprefix(":enable='").removesuffix("'"))
     if not masks:
         return tables
     whole, light, done, over = (f"[{name}{x}]" for x in ("w", "l", "d", "o"))
-    where = [enable.removeprefix(":enable='").removesuffix("'") for _, enable in masks.values()]
-    shown = f":enable='{any_of(where)}'" if all(where) else ""
-    chain = ",".join(f"pseudocolor=c0=0:c1='{mask}':c2='{mask}':i=0{enable}" for mask, enable in masks.values())
+    when = lambda ranges: f":enable='{any_of(ranges)}'" if all(ranges) else ""  # noqa: E731
+    shown = when([x for ranges in masks.values() for x in ranges])
+    chain = ",".join(f"pseudocolor=c0=0:c1='{mask}':c2='{mask}':i=0{when(ranges)}" for mask, ranges in masks.items())
     out = f",format={TABLE_FORMATS},split{whole}{light};{light}{chain}{over};{whole}{tables[1:]}{done}"
     return out + f";{done}{over}lut2=c0=x:c1='{_pale(0)}':c2='{_pale(1)}'{shown}"
 

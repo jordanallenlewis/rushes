@@ -467,7 +467,7 @@ def raw(vf, frame, n=1, pix="yuv420p", size=64):
 RAMP = [(k, k + 1, (0.0, 1.0, 0, 0, round(1.1 + 0.05 * k, 3), 1.05)) for k in range(6)]
 
 
-@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p", "yuv420p10le", "yuv444p10le", "yuv440p"])
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p", "yuv420p10le", "yuv444p10le", "yuv444p12le", "yuv440p"])
 def test_a_ramp_is_the_same_whole_and_in_parts(pix):
     """A render window may start anywhere, so a film of windows shows no seam."""
     of = pix
@@ -896,12 +896,14 @@ def test_only_the_three_longest_steps_are_said(ctx_factory, monkeypatch):
 
 def test_a_look_that_only_passes_by_does_not_lead():
     """The long part has lost a white wall; the only other light is one on its way, which nothing can be matched to."""
-    from rushes.exposure_match import _reference
+    from rushes.exposure_match import LEVELS, PLACES, _reference
 
-    values = np.zeros((100, 25))
+    lost = LEVELS + PLACES.index("lost")
+    values = np.zeros((100, LEVELS + len(PLACES)))
     values[:, :4], values[:, 4] = (200, 200, 0, 0), 0.4
+    values[:, lost] = 0.4
     values[:40, 0] = values[:40, 1] = np.linspace(100, 122, 40)
-    values[:40, 4] = 0
+    values[:40, 4] = values[:40, lost] = 0
     assert _reference(values, np.full(100, 0.2))[1] == "most recorded seconds"
     values[:40, :2] = 110
     assert "less clipping" in _reference(values, np.full(100, 0.2))[1]
@@ -1003,3 +1005,60 @@ def test_the_rim_of_a_window_is_no_blown_wall(monkeypatch):
     wears(monkeypatch, "light", "white")
     rgb = film(lambda s: seen(s, 1.6), seen)
     assert planned(rgb)[0]["steps"] == []
+
+
+def test_only_what_is_at_the_top_in_every_colour_is_white():
+    """A cream wall and a yellow lamp are blown out for the measure of the room, and are no windows."""
+    from rushes.exposure_match import _Places
+
+    for colour, white in (((255, 255, 255), True), ((253, 253, 252), True), ((252, 248, 235), False), ((255, 255, 240), False)):
+        places = _Places((18, 32))
+        for _ in range(4):
+            cells = np.full((18, 32, 3), 120, np.uint8)
+            cells[2:8, 1:5] = colour
+            places.add(cells, None)
+        assert places.windows()[1].any() == white, colour
+
+
+def test_a_long_ramp_needs_few_corrections_of_the_colour():
+    """One for every step of the light would take a minute to set up, and a render may start anywhere."""
+    ramp = [(k, k + 1, (0.0, 1.0, 0, 0, round(1.0 + 0.005 * (k + 1), 3), 1.05)) for k in range(100)]
+    chain = filters(ramp, 0, 100)
+    assert chain.count("lutyuv=") == 100 and chain.count("pseudocolor=") <= 26
+    part = filters(ramp, 40, 1)
+    assert part.split("pseudocolor=")[1].split(";")[0].split(":enable")[0] in chain
+
+
+def test_a_match_nobody_would_see_does_not_replace_the_lift_of_a_dark_take(ctx_factory, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages import picture as stage
+
+    track = dict(faces=[dict(t=0.0, box=BOX)], light=[[0.0]], scenes=[])
+    inputs = dict(ingest=dict(main="x.mp4", duration=18, fps=FPS), analysis=dict(rushes=dict(main=track)))
+    monkeypatch.setattr(stage, "read_artifact", lambda path, name: inputs[name])
+    monkeypatch.setattr(stage, "outdated", lambda rows: False)
+    values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "auto"}
+    ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("analysis.json").touch()
+    lift = dict(mode="auto", strength=1.0, samples=7, applied=True, stops=1.0, gain=2.0, reason="dark")
+    for lifted, want in ((lift, False), (dict(lift, applied=False, gain=1.0), True)):
+        monkeypatch.setattr(stage, "measure", lambda *_, lifted=lifted: dict(lifted))
+        monkeypatch.setattr(
+            stage,
+            "plan_match",
+            lambda rows, how, *_: dict(
+                matched=how != "off", slight=True, stretches=[], setups=[], steps=[], reference_reason="x"
+            ),
+        )
+        stage.picture(ctx)
+        got = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
+        assert got["matched"] is want and got["gain"] == (1.0 if want else 2.0)
+
+
+def test_a_small_correction_is_slight_and_a_visible_one_or_a_tint_is_not():
+    from rushes.exposure_match import SLIGHT, _size
+
+    assert not planned(darker(0.55))[0]["slight"] and _size((0.0, 1.0, 0, 0, 1.2, 1.05)) > SLIGHT > _size(
+        (0.16, 1.05, 0, 0, 1.0, 1.05)
+    )

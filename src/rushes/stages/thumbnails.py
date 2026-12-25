@@ -43,7 +43,7 @@ from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
-from ..media import NOT_FULL
+from ..media import NOT_FULL, output_colour, probe, video_stream
 from ..models import degraded
 from ..phrases import NEUTRAL_TITLE, needs_context
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -370,8 +370,11 @@ def _title(ctx: Ctx) -> str:
 def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height: int = 0) -> Path:
     """The frame at ``at`` as a PNG; with ``work_height`` at most that many lines tall (aspect kept)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
-    exposure = source_filter(exposure, at)
-    filters = [f"scale=out_range=tv,{NOT_FULL},setparams=range=tv,{exposure}"] if exposure else []
+    exposure, video = source_filter(exposure, at), video_stream(probe(src)) or {}
+    # A recording that does not say which colours it uses is read as the video is, by its size.
+    unsaid = str(video.get("pix_fmt")).startswith("yuv") and video.get("color_space") in (None, "unknown")
+    filters = [output_colour(video).tag()] if unsaid else []
+    filters += [f"scale=out_range=tv,{NOT_FULL},setparams=range=tv,{exposure}"] if exposure else []
     if work_height > 0:
         filters.append(f"scale=-2:'min({int(work_height)},ih)'")
     if filters:

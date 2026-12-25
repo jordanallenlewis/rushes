@@ -1,1 +1,1 @@
-Recordings in full range (many phones, webcams and screen recorders) no longer come out with too much contrast, and the camera picture laid over a screen recording has the right colours also when its light is corrected and the file does not say which colours it uses.
+Recordings in full range (many phones, webcams and screen recorders) no longer come out with too much contrast. Covers, and the camera picture laid over a screen recording, have the right colours also when the recording does not say which colours it uses.

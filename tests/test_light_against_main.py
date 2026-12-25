@@ -7,7 +7,8 @@ in 8-bit RGB, surface by surface: how far each part is from the good exposure, a
 - A surface is worse when it is further off than before by more than a tenth and 2 codes, and by more than 10 codes at all.
   One that the camera had blown out has lost its colour for good; it is judged by its mean and, where the part is named, may
   be 11 codes further off, because no curve can know what was there.
-- The worst surface and the average of all may not be worse either.
+- The worst surface and the average of all may not be worse either, and never may the average distance from the good light
+  grow by more than 5 codes, however well the two parts agree: then the wrong one leads.
 - A surface that is left as it was recorded is not worse if the whole picture is better: before, a face was made brighter by
   making the room wrong. The average decides."""
 
@@ -217,6 +218,8 @@ def worse(name):
         out.append("the worst surface")
     if mean(e1) > mean(e0) + 1 and mean(s1) > max(3, mean(s0) + 1):
         out.append("the average")
+    if mean(e1) > mean(e0) + 5 and not better:
+        out.append("the part that leads")  # evened out, but towards the wrong one
     rounded = [{k: round(v) for k, v in d.items()} for d in (s0, s1)]
     return f"{name}: worse in {', '.join(out)}\n  before {rounded[0]}\n  today  {rounded[1]}" if out else ""
 

@@ -156,20 +156,20 @@ def picture(ctx: Ctx) -> None:
                 "The light in this recording was measured by an older Rushes, so darker and brighter parts are not evened out.",
                 fix="run the project again: that measures the light anew",
             )
-        result = plan_match(
-            track.get("light") or [],
-            mode,
-            strength,
-            float(P.get("match_max_stops", 0.9)),
-            offset,
-            fps,
-            track.get("scenes") or [],
-            left_out,
-        )
-        if mode == "auto" and not result.get("matched"):
-            # Nothing to match: the take-wide lift, exactly as without matching.
+        rows, scenes, most = track.get("light") or [], track.get("scenes") or [], float(P.get("match_max_stops", 0.9))
+
+        def plan(how: str, rows=rows, scenes=scenes, most=most, offset=offset) -> dict:  # noqa: ANN001
+            return plan_match(rows, how, strength, most, offset, fps, scenes, left_out)
+
+        result = plan(mode)
+        record = None
+        if mode == "auto" and (not result.get("matched") or result.pop("slight", False)):
+            # Nothing to match: the take-wide lift, exactly as without matching. It also goes before a match nobody would see.
             good = without_spans(whole, take_spans(track, pad=0.05))
             record = measure(path, good, track, offset, mode, strength)
+            if result.get("matched"):
+                record, result = (record, plan("off")) if record.get("applied") else (None, result)
+        if record is not None:
             report_static(result, record)
         else:
             active = bool(result.get("matched"))
@@ -187,6 +187,7 @@ def picture(ctx: Ctx) -> None:
                 gain=1.0,
                 reason=reason,
             )
+        result.pop("slight", None)
         exposure[role] = record | result | {"role": role}
         _say_steps(ctx, result.get("steps") or [], fps)
     main_exposure = filter_for(exposure.get("main"))
