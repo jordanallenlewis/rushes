@@ -95,7 +95,7 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
         await expect(page.locator('.status-strip h1')).toHaveText('Waiting for your storyboard');
         await expect(page.locator('.status-strip')).toContainText(end === 'board' ? 'waiting for your approval' : 'There is no storyboard yet');
         if (phone) await expect(page.getByRole('tab', { name: 'Storyboard, waiting for you' })).toBeVisible();
-        else await expect(page.locator('.statusbar .state')).toHaveText('Waiting for you');
+        else await expect(page.locator('.statusbar .state')).toHaveText('Waiting for your storyboard');
         expect(await page.locator('body').innerText()).not.toMatch(/\bfailed\b|stopped/i);
         await page.locator('.status-strip').getByRole('button', { name: button }).click();
         await expect(page).toHaveURL(/\/storyboard$/);

@@ -12,7 +12,12 @@ appearance.init();
 
 // The saved choices come first, so the first screen shows them; a server that does not answer never leaves it blank.
 const choices = Promise.all([stageDevices.connect(app.client), profileStore.connect(app.client)]);
-void Promise.race([choices, new Promise((done) => setTimeout(done, 3000))]).then(() => {
-  mount(App, { target: document.getElementById('app')! });
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+// The two fonts come with the first picture: a line of text that gets its font later moves (#1094).
+const fonts = document.fonts ? Promise.all(['Inter Variable', 'JetBrains Mono Variable'].map((name) => document.fonts.load(`12px "${name}"`))).catch(() => undefined) : undefined;
+void Promise.all([Promise.race([choices, wait(3000)]), Promise.race([fonts, wait(1500)])]).then(() => {
+  const target = document.getElementById('app')!;
+  target.replaceChildren(); // "Rushes is starting"
+  mount(App, { target });
   void sayShown(app.client);
 });

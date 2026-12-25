@@ -147,6 +147,11 @@ describe('run summaries', () => {
     expect(summarize(baseInput(waits('gate_failed', 'The plan failed', 'x'))).kind).toBe('failed');
   });
 
+  it('claims nothing before the server has said how the project stands', () => {
+    expect(summarize({ ...baseInput(emptyRun()), heard: false })).toMatchObject({ kind: 'loading', headline: 'Loading the project', pill: { label: 'Loading' } });
+    expect(summarize({ ...baseInput(emptyRun()), heard: true }).headline).toBe('Not started');
+  });
+
   it('how the last run ended is no news of the one that has just started', () => {
     seq = 0;
     const last = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'stage_failed', message: 'x', fix: '' }), end(false, 'render')]);

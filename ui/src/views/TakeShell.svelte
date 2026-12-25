@@ -173,7 +173,7 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, master: !!row?.master, hasBoard: row?.storyboard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run ?? null : undefined }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, master: !!row?.master, hasBoard: row?.storyboard, heard: s.heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run ?? null : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -288,7 +288,7 @@
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
   const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
   const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const said = $derived(!own && summary.kind === 'failed' ? summary.verdict : null); // the bar has room for the whole sentence
+  const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou?.board ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
   const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';

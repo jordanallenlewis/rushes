@@ -19,4 +19,11 @@
   {#if at.startsWith('share:')}{#key at}<ShareStyle profile={at.slice(6)} />{/key}
   {:else if at.includes('/')}{#key at}<StylePage id={at} />{/key}
   {:else}{#key at}<BrowseStyles person={at.startsWith('@') ? at.slice(1) : ''} />{/key}{/if}
+{:else}
+  <Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: 'Shared styles' }]} />
+  <div class="wait skeleton" aria-busy="true"></div>
 {/if}
+
+<style>
+  .wait { height: 200px; margin: var(--s-6); border-radius: var(--r-md); }
+</style>

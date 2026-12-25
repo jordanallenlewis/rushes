@@ -102,7 +102,8 @@ export function currentPhase(ps: PhaseView[]): PhaseView | null {
     ?? null;
 }
 
-export type RunKind = 'idle' | 'starting' | 'running' | 'paused' | 'needs-you' | 'failed' | 'stopped' | 'done';
+/** `loading`: the server has not said yet how the project stands. */
+export type RunKind = 'loading' | 'idle' | 'starting' | 'running' | 'paused' | 'needs-you' | 'failed' | 'stopped' | 'done';
 export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
 export interface NeedsYou {
@@ -346,6 +347,7 @@ function etaView(r: RunView, lastSecs: Record<string, number>, now: number, enab
 }
 
 const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
+  loading: { label: 'Loading', tone: 'neutral' },
   idle: { label: 'Not started', tone: 'neutral' },
   starting: { label: 'Running', tone: 'running' },
   running: { label: 'Running', tone: 'running' },
@@ -372,6 +374,8 @@ export function summarize(i: {
   hasBoard?: boolean;
   /** The id in the events of the run that is going; null while it has written none. */
   activeRun?: string | null;
+  /** False while the server has not answered about this project. */
+  heard?: boolean;
 }): RunSummary {
   // a run that has just started has no events yet, and those on the page are still the last one's: how that one ended
   // is no news of this one
@@ -391,7 +395,7 @@ export function summarize(i: {
   } else if (i.active && i.paused) kind = 'paused';
   else if (i.active) kind = r.order.length ? 'running' : 'starting';
   else if (r.ended && r.ok === true) kind = 'done';
-  else kind = 'idle';
+  else kind = i.heard === false ? 'loading' : 'idle';
 
   const current = leadStage(r, i.lastSecs) ?? (r.current ? r.stages[r.current] : null) ?? null;
   let text = '';
@@ -408,7 +412,7 @@ export function summarize(i: {
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
     if (verdict?.text) parts.push(verdict.text);
     text = parts.join(' · ');
-  } else text = 'Not started';
+  } else text = kind === 'loading' ? 'Loading the project' : 'Not started';
 
   const pill = { ...PILLS[kind] };
   if (verdict?.short) pill.label = kind === 'done' ? `${pill.label} · ${verdict.short}` : verdict.short;

@@ -235,14 +235,15 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   const run = '#/take/sample-take/talking-head/run';
 
-  /** What moved while the page loaded, as "what: from -> to", for the parts of the page named by `within`. */
+  /** What moved while the page loaded, as "what [its words]: x,y -> x,y", for the parts of the page named by `within`. */
   async function jumps(page: Page, hash: string, within: string): Promise<string[]> {
     await page.addInitScript(() => {
-      const w = window as unknown as { __moved: { node: Node | null; from: number; to: number }[] };
+      const w = window as unknown as { __moved: { node: Node | null; from: string; to: string }[] };
       w.__moved = [];
+      const at = (r: DOMRect) => `${Math.round(r.x * 10) / 10},${Math.round(r.y * 10) / 10}`; // a tenth: a rounded pixel hides what moved
       new PerformanceObserver((list) => {
         for (const e of list.getEntries() as unknown as { hadRecentInput: boolean; sources: { node: Node | null; previousRect: DOMRect; currentRect: DOMRect }[] }[]) {
-          if (!e.hadRecentInput) for (const s of e.sources) w.__moved.push({ node: s.node, from: Math.round(s.previousRect.y), to: Math.round(s.currentRect.y) });
+          if (!e.hadRecentInput) for (const s of e.sources) w.__moved.push({ node: s.node, from: at(s.previousRect), to: at(s.currentRect) });
         }
       }).observe({ type: 'layout-shift', buffered: true });
     });
@@ -251,14 +252,41 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
     await page.reload();
     await expect(page.getByTestId('version')).toBeVisible();
     await page.waitForTimeout(600);
-    return page.evaluate((sel) => (window as unknown as { __moved: { node: Node | null; from: number; to: number }[] }).__moved.flatMap((m) => {
+    return page.evaluate((sel) => (window as unknown as { __moved: { node: Node | null; from: string; to: string }[] }).__moved.flatMap((m) => {
       const el = m.node instanceof Element ? m.node : m.node?.parentElement;
-      return el?.closest(sel) && m.from !== m.to ? [`${el.className}: ${m.from} -> ${m.to}`] : [];
+      const y = (p: string) => Math.round(Number(p.split(',')[1])); // what counts is a line that goes up or down; x says why
+      return el?.closest(sel) && y(m.from) !== y(m.to) ? [`${el.className} [${el.textContent!.trim().slice(0, 30)}]: ${m.from} -> ${m.to}`] : [];
     }), within);
   }
 
   test('the sidebar and the project list are in their place from the first picture', async ({ page }) => {
     expect(await jumps(page, '#/', '.sidebar, main.home, .display')).toEqual([]);
+  });
+
+  // #1094: the folder's name under a project is set in a second font. When that came late, the line went up by 1 px.
+  test('a line of the project list does not move when its font comes late', async ({ page }) => {
+    await page.route(/jetbrains.*woff2/, async (r) => { await new Promise((done) => setTimeout(done, 500)); await r.continue(); });
+    await page.goto('#/');
+    const line = page.locator('article[data-take="sample-take"] .meta');
+    const tops = () => line.evaluate((el) => [...el.childNodes].filter((n) => n.textContent!.trim()).map((n) => { const range = document.createRange(); range.selectNodeContents(n); return range.getBoundingClientRect().y; }));
+    await line.waitFor();
+    const first = await tops();
+    await page.evaluate(() => document.fonts.load('12px "JetBrains Mono Variable"'));
+    await page.waitForTimeout(700);
+    expect(await tops()).toEqual(first);
+  });
+
+  test('the project list does not move, and claims nothing, when the server says late what it can do', async ({ page }) => {
+    await page.goto('#/'); // the first visit notes what this server can do
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    await page.route('**/api/contract', async (r) => { await new Promise((done) => setTimeout(done, 800)); await r.continue(); });
+    await page.reload();
+    const card = page.locator('article[data-take]').first();
+    await card.waitFor();
+    const y = (await card.boundingBox())!.y;
+    await expect(page.getByText('Creating projects is not available')).toHaveCount(0);
+    await page.waitForTimeout(1200);
+    expect((await card.boundingBox())!.y).toBe(y);
   });
 
   test('the parts and rows of the settings do not move when the server has answered', async ({ page }) => {

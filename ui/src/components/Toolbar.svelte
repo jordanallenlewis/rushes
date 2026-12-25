@@ -12,6 +12,8 @@
   export interface Crumb { label: string; href?: string; title?: string; testid?: string }
   // `badge`: the state of this place in a word or two, beside the breadcrumbs and on a phone under the name
   let { crumbs, label = 'Where you are', tail, badge, centre, trailing }: { crumbs: Crumb[]; label?: string; tail?: Snippet; badge?: Snippet; centre?: Snippet; trailing?: Snippet } = $props();
+  // the letters a line needs when the name has two of them: its longest word, or half of it
+  const letters = $derived.by(() => { const name = crumbs.at(-1)?.label ?? ''; return Math.max(...name.split(/\s+/).map((w) => w.length), Math.ceil(name.length / 2) + 1); });
   const keys = $derived(commands.shown('view.sidebar', 'Mod+\\'));
 </script>
 
@@ -19,7 +21,7 @@
   <div class="lead">
     <button class="btn icon ghost side-toggle" data-command="view.sidebar" aria-label="{shell.rail ? 'Show' : 'Hide'} the sidebar" aria-expanded={!shell.rail} title="{shell.rail ? 'Show' : 'Hide'} the sidebar ({keys})" onclick={() => shell.toggleSidebar()}><Icon name="sidebar" /></button>
     <button class="btn icon ghost nav-open" aria-label="Open navigation" onclick={() => (shell.navOpen = true)}><Icon name="sidebar" /></button>
-    <div class="where" style:--letters={crumbs.at(-1)?.label.length}><nav class="crumb" aria-label={label}>
+    <div class="where" style:--letters={letters}><nav class="crumb" aria-label={label}>
       {#each crumbs as c, i (i)}
         {#if i}<Icon name="chevron-right" size={12} />{/if}
         {#if c.href && i < crumbs.length - 1}<a class="c" href={c.href} title={c.title}>{c.label}</a>
@@ -71,7 +73,7 @@
        buttons (larger text), these go under it */
     .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-4); }
     .lead { flex: 1 1 min-content; min-width: min-content; max-width: 100%; }
-    .where { display: grid; flex: 1; justify-items: start; min-width: min(9em, var(--letters) * 0.7em); }
+    .where { display: grid; flex: 1; justify-items: start; min-width: min(9em, var(--letters) * 0.62em); }
     .crumb { max-width: 100%; }
     .c.here { display: -webkit-box; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
     .trail { margin-left: auto; }

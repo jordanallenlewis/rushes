@@ -1,5 +1,5 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
-import { Client } from './api';
+import { ApiError, Client } from './api';
 import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
 import type { NoticeAction, Tone } from './noticeModel';
@@ -68,6 +68,34 @@ class AppState {
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
 
+  /** The server does not answer (`away`) or cannot even say what it can do (`error`). Asked again until it does. */
+  lost = $state<false | 'away' | 'error'>(false);
+  /** The server has said what it can do: without that a page would claim that things are missing here. */
+  known = $state(false);
+  private again: ReturnType<typeof setTimeout> | null = null;
+
+  /** Ask what the server can do; while it does not say, ask again every few seconds. */
+  async connect(): Promise<void> {
+    if (this.again) clearTimeout(this.again);
+    this.again = setTimeout(() => undefined, 0); // one at a time: a request that fails meanwhile starts no second one
+    try {
+      this.caps = await this.client.capabilities();
+      rememberCaps(this.caps);
+      this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
+      this.known = true;
+      this.lost = false;
+      this.again = null;
+    } catch (e) {
+      this.lost = e instanceof ApiError && e.status !== 0 ? 'error' : 'away';
+      this.again = setTimeout(() => void this.connect(), 3000);
+    }
+  }
+  /** A request got no answer: one can be lost on its way, so the server is asked once more before the page says so. */
+  private reached(answered: boolean): void {
+    if (answered || this.again || !this.known) return;
+    this.again = setTimeout(() => void this.connect(), 800);
+  }
+
   async init(): Promise<void> {
     if (typeof window !== 'undefined') {
       window.addEventListener('hashchange', () => (this.route = parseHash(location.hash)));
@@ -78,15 +106,9 @@ class AppState {
         history.replaceState(null, '', u.toString());
       }
     }
-    try {
-      this.caps = await this.client.capabilities();
-      rememberCaps(this.caps);
-      this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
-    } catch (e) {
-      this.error(e, 'Could not reach Rushes');
-    } finally {
-      this.capsLoaded = true;
-    }
+    this.client.onreach = (answered) => this.reached(answered);
+    await this.connect();
+    this.capsLoaded = true;
   }
 
   go(r: Partial<Route>): void {

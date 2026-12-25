@@ -30,6 +30,7 @@
   let texts = $state<Record<string, string>>({});
   let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
 
+  let noPicture = $state<Record<string, boolean>>({}); // it did not come: the row shows its icon, not a broken picture
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
   async function read(f: OutputFile) {
@@ -296,7 +297,7 @@
               {#each rows as it (it.id)}
                 <li>
                   <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
-                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
+                    <span class="pic">{#if it.thumb && !noPicture[it.thumb]}<img src={thumbOf(it.thumb)} alt="" loading="lazy" onerror={() => (noPicture[it.thumb!] = true)} />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
                     <span class="size num">{itemSize(it)}</span>
                   </button>
@@ -353,7 +354,7 @@
       </header>
 
       {#if !current}
-        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
+        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : s.heard ? 'No output is selected.' : 'Loading the project'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
         <div class="stage">
           {#key videoUrl}

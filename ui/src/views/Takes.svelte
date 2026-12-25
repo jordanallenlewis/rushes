@@ -35,7 +35,7 @@
     try {
       takes = await app.client.takes(); failed = false;
       for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
-    } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes) app.error(e, 'Could not list the projects'); }
+    } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes && failed === 'error') app.error(e, 'Could not list the projects'); } // not reachable is said above every page
   }
   const recall = readPref;
   const keep = writePref;
@@ -221,7 +221,7 @@
     </section>
   {:else if takes}
     <h1 class="sr-only">Projects</h1>
-    {#if !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
+    {#if app.capsLoaded && !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
     {#if !shown.length}
       <p class="none">No project is in this state. <button class="btn sm" onclick={() => (filter = 'all')}>Show all</button></p>
     {:else if layout === 'grid'}
@@ -332,7 +332,7 @@
   .row .body { flex: 1; }
   .row .actions { flex: none; opacity: 0; }
   .row:hover .actions, .row:focus-within .actions { opacity: 1; }
-  .row .state { width: 132px; margin-left: 0; }
+  .row .state { width: 188px; margin-left: 0; }
   .row .bar { position: absolute; left: calc(80px + var(--s-4) + var(--s-5)); right: var(--s-4); bottom: 4px; margin: 0; }
 
   .pick { position: absolute; z-index: 2; top: var(--s-6); left: var(--s-6); display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-sm); background: var(--c-media-scrim); }

@@ -89,7 +89,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly envelope: Envelope | null,
   ) {
-    super(envelope?.error?.message ?? `HTTP ${status}`);
+    super(envelope?.error?.message ?? (status === 0 ? 'Rushes is not reachable' : status >= 500 ? 'Rushes had a problem' : `HTTP ${status}`));
     this.name = 'ApiError';
   }
   get kind(): string {
@@ -135,6 +135,8 @@ export class Client {
   readonly base: string;
   readonly token: string | null;
   private readonly f: Fetch;
+  /** Told whether the server answered, whatever it said. */
+  onreach: ((answered: boolean) => void) | null = null;
 
   constructor(opts: ClientOptions) {
     this.base = opts.base;
@@ -168,8 +170,10 @@ export class Client {
         ...(signal ? { signal } : {}),
       });
     } catch {
+      if (!signal?.aborted) this.onreach?.(false);
       throw new ApiError(0, null);
     }
+    this.onreach?.(true);
     let env: Envelope<T> | null = null;
     try {
       env = (await res.json()) as Envelope<T>;
