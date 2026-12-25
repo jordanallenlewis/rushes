@@ -305,6 +305,8 @@ def test_a_stop_right_after_the_new_short_is_in_place_leaves_no_old_text(tmp_pat
     real = shorts.put_in_place
 
     def stops(new, video):  # noqa: ANN001, ANN202
+        listed = [Path(i["file"]).name for i in read_artifact(ctx.o("shorts.json"), "shorts")]
+        assert listed == ["short_2.mp4"] and not ctx.o("short_1.txt").exists()  # nothing old is there, whenever it is killed
         real(new, video)
         raise KeyboardInterrupt
 
@@ -360,6 +362,10 @@ def test_a_short_no_list_names_is_only_unknown_where_somebody_may_be_owed(tmp_pa
     short = run / "out" / "short_1.mp4"
     short.write_bytes(b"x")
     assert owed.of_file(short) == {}  # a project without pictures of others: as before
+    many = short.with_name("short_12.mp4")
+    many.write_bytes(b"x")
+    many.with_suffix(".txt").write_text("Footage\n", encoding="utf-8")
+    assert owed.of_file(many) == {"short_12.mp4": None}
     short.with_suffix(".txt").write_text("Title\n\nWords.\n\nMy own credit line\n", encoding="utf-8")
     assert owed.of_file(short) == {}
     short.with_suffix(".txt").write_text("Title\n\nWords.\n\nFootage\n“Walk” by Jane Doe\n", encoding="utf-8")

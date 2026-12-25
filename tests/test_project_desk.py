@@ -75,7 +75,43 @@ def test_a_copy_keeps_whom_it_owes(tmp_path):
     assert sources.read(take / "walk.mkv")["sha256"] == doc["sha256"]
 
 
-def test_a_copy_that_was_cut_off_can_be_made_again(tmp_path, monkeypatch):
+def test_two_files_never_share_one_list(tmp_path):
+    take = tmp_path / "take"
+    take.mkdir()
+    for d, name in (("a", "wall.mp4"), ("b", "wall.mkv")):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / name).write_bytes(b"x")
+        jsave(tmp_path / d / "wall.json", {"file": name, "sources_shown": {"walk": None}})
+    with pytest.raises(RushesError, match="two files need it"):
+        project_desk.add(take, [str(tmp_path / "a/wall.mp4"), str(tmp_path / "b/wall.mkv")])
+    assert not list(take.iterdir())
+
+
+def test_a_source_beside_a_link_goes_along_and_first(tmp_path, monkeypatch):
+    from rushes.serve import home
+
+    clip, link, take = tmp_path / "walk.mkv", tmp_path / "links" / "walk.mkv", tmp_path / "take"
+    take.mkdir()
+    link.parent.mkdir()
+    clip.write_bytes(b"x")
+    try:
+        link.symlink_to(clip)
+    except OSError:
+        pytest.skip("no links here")
+    doc = {"title": "Walk", "maker": "Jane Doe", "page": "https://commons.wikimedia.org/wiki/File:Walk.webm"}
+    sources.write(link, doc | {"kind": "video", "licence": of("CC BY 4.0")[0], "sha256": sources.sha256(clip)})
+    real = home.copy_new
+
+    def copies(into, src, name):
+        assert (take / "walk.json").is_file()  # a copy never lies there without it
+        real(into, src, name)
+
+    monkeypatch.setattr(home, "copy_new", copies)
+    project_desk.add(take, [str(link)])
+    assert [d["maker"] for d in owed.of_file(take / "walk.mkv").values()] == ["Jane Doe"]
+
+
+def test_a_copy_that_was_cut_off_can_be_made_again(tmp_path):
     clip, take = tmp_path / "walk.mkv", tmp_path / "take"
     take.mkdir()
     clip.write_bytes(b"x")

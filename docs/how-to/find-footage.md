@@ -58,7 +58,7 @@ encoded once, because the later steps would show it squeezed. So is an old film 
   never a name. If they still do not fit, the step stops and says so.
 - **Shorts.** A Short gets the credits of the pictures it shows. `rushes publish --short` sends them. If you upload a Short
   yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`. After a build that stopped while it made the
-  Shorts, each one still has the text that belongs to it, and `--short` refuses until a build has finished them.
+  Shorts, none has the text of another one, and `--short` refuses until a build has finished them.
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
   (`rushes montage`) have a `.credits.txt` beside them. A take made with `rushes voiceover` keeps the source of its
   recording, and `rushes project add` copies the source along with a file. A found file, a reel or a wall that you use as intro, as outro or as a picture over the voice is credited as

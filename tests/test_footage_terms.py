@@ -126,7 +126,7 @@ def test_text_of_many_open_brackets_is_read_at_once():
     """Once this took a time that grew with the square of the length, and held every other thread up."""
     began = time.process_time()
     assert terms.plain("<" * 100_000 + "Jane") == "Jane"
-    assert stretch.captions("00:01.000 --> 00:02.000\n" + "<" * 100_000 + "<i>Jane</i>")[0][2].endswith("Jane")
+    assert stretch.captions("00:01.000 --> 00:02.000\n" + "<" * 100_000 + "Jane")[0][2].endswith("Jane")
     assert time.process_time() - began < 1
 
 

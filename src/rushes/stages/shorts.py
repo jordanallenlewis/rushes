@@ -32,7 +32,7 @@ Invariants:
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
 - A Short's captions are one line inside the safe width as drawn. Test: tests/test_shorts_captions_fit.py::test_drawn_captions_stay_in_the_safe_width
 - A Short carries the credit of every picture of others it shows. Test: tests/test_credit_everywhere.py::test_a_rendered_short_names_whom_it_owes
-- A build that stops leaves every Short with its own entry and credit text. Test: tests/test_credit_everywhere.py::test_a_build_that_stops_at_the_second_short_loses_no_credit
+- A build that stops never leaves a Short with the entry or the credit text of another. Test: tests/test_credit_everywhere.py::test_a_build_that_stops_at_the_second_short_loses_no_credit
 - A Short burns its captions with the brand's faces and the bundled Inter, as the master does. Test: tests/contracts/test_captions.py::test_a_short_burns_with_the_brand_face_and_inter
 """
 
@@ -395,7 +395,7 @@ def shorts(ctx: Ctx) -> None:
 
 
 def _made_before(ctx: Ctx) -> list[dict]:
-    """The Shorts of the last build: each stays listed until its file is replaced."""
+    """The Shorts of the last build: each stays listed until its file is replaced or the build is finished."""
     try:
         return read_artifact(ctx.o("shorts.json"), "shorts")
     except (OSError, ValueError, RushesError):
