@@ -124,7 +124,7 @@ def test_the_date_beside_the_globe_is_the_one_that_is_pointed_out(tmp_path):
             shown = [
                 n["_text"] for n in score["nodes"] if n["on"][0] <= last < n["on"][1] and n.get("_text", "").endswith("2012")
             ]
-            assert set(shown) == {want}
+            assert {t for t in shown if " to " not in t} == {want}
         else:
             clock = next(n for n in score["nodes"] if n["kind"] == "number")
             assert play.value(clock["value"], last) == want

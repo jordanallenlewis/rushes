@@ -130,3 +130,11 @@ def test_a_reach_that_is_not_the_file_s_is_found(faulty):
         nodes[_of(score, "ball")]["spots"]["lon"][5] += 1
 
     assert "a reach of" in faulty(further, "globe") and "another place" in faulty(elsewhere, "globe")
+
+
+def test_a_dot_that_comes_before_its_year_is_found(faulty):
+    def early(nodes, score):  # every dot is there as soon as the first one leaves
+        form = nodes[_of(score, "spot")]["forms"][2]
+        form["_w"][:] = 0
+
+    assert "before its time" in faulty(early, "map")

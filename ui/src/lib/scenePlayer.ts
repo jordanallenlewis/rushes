@@ -145,8 +145,9 @@ function globeSpots(n: Node, op: Op, f: number): number[] {
     const here = ease('out', (f - come[i]) / dur);
     const left = gone[i] >= 0 ? ease('io', (f - gone[i]) / dur) : 0;
     const dim = value(n.dim, f) * (1 - told[i]);
+    const less = Math.max(left, small ? dim : 0);
     return [
-      op.x + x * op.s, op.y + y * op.s, size[i] * here * (1 - (1 - small) * left) * unit(5 * z), Math.max(0.4 * left, 0.6 * dim),
+      op.x + x * op.s, op.y + y * op.s, size[i] * here * (1 - (1 - small) * less) * unit(5 * z), Math.max(0.4 * left, 0.6 * dim),
       reach[i] * here * (1 - left) * (1 - dim), z,
     ];
   });

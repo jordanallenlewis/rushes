@@ -11,7 +11,7 @@ import numpy as np
 
 from .. import shapes as S
 from ..build import disc
-from .base import LEAST_S, NAME, SETTLE_S, VALUE, Box, Page, paced
+from .base import AXIS, LEAST_S, NAME, SETTLE_S, VALUE, Box, Page, paced
 from .series import beside
 
 GROW_S = 0.45
@@ -69,6 +69,8 @@ class World:
         self.one = min(w / (view[2] - view[0]), h / (view[3] - view[1]))
         self.dx = (box[0] + box[2]) / 2 - (view[0] + view[2]) / 2 * self.one
         self.dy = (box[1] + box[3]) / 2 - (view[1] + view[3]) / 2 * self.one
+        if self.whole and frame[1] > frame[0]:  # upright there is height to spare: under the map, for what is told
+            self.dy = box[1] - float(view[1]) * self.one
         if not self.whole:  # a part of the world runs out of the frame, and stops before the words
             tall = frame[1] > frame[0]
             self.clip = (
@@ -126,16 +128,29 @@ def timeline(p: Page) -> tuple[list[float], list[float]]:
     return come, gone
 
 
-def clock(p: Page, words: Box, come: list[float]) -> None:
-    """Large, on the left: the year or the day of the row that came last; when a row is pointed out, that one's."""
+def _period(names: list[str]) -> str:
+    """From when to when the rows are: "1905 to 2021", "22 October to 31 October 2012"."""
+    a, b = names[0], names[-1]
+    if a.count(" ") and a.rsplit(" ", 1)[1] == b.rsplit(" ", 1)[-1]:
+        a = a.rsplit(" ", 1)[0]
+    return f"{a} to {b}"
+
+
+def clock(p: Page, words: Box, come: list[float], most: float = CLOCK) -> tuple[Box, bool]:
+    """Large, on the left: the year or the day of the row that came last; when a row is pointed out, that one's. Under it, from
+    when to when the rows are. Where it stands, and whether it ticks through every year."""
     names = p.s.names
-    size = min(CLOCK, (words[2] - words[0]) / max(p.wide(n, 1.0, True) for n in names))
-    low = words[3] - (60 if p.tall else 24)
+    size = min(most, (words[2] - words[0]) / max(p.wide(n, 1.0, True) for n in names))
+    low = words[3] - 60
+    period = _period(names)
+    if names[0] != names[-1] and p.wide(period, AXIS) <= words[2] - words[0]:
+        p.text(period, AXIS, words[0] + 2, low + 1.45 * AXIS, "quiet")
     if low - 0.8 * size < words[1]:
         raise ValueError("the title and the note leave no room for the year. Make them shorter")
     rows = list(zip(names, come))
     first, last = p.s.at[0], p.s.at[-1]
-    if all(re.fullmatch(r"\d{4}", n) for n in names) and p.spans[0][1] - p.spans[0][0] > 2 * (last - first):
+    ticks = all(re.fullmatch(r"\d{4}", n) for n in names) and p.spans[0][1] - p.spans[0][0] > 2 * (last - first)
+    if ticks:
         f0, f1 = p.spans[0][0], max(come)  # years without a dot pass as well
         rows = [
             (str(y), f0 + (y - first) / (last - first) * (f1 - f0) if y > first else -1.0)
@@ -146,6 +161,7 @@ def clock(p: Page, words: Box, come: list[float]) -> None:
         if not frames or frames[-1][0] != n:
             frames.append((n, max(0.0, float(math.floor(f)))))
     p.ticker([n for n, _ in frames], [f for _, f in frames], size, words[0], low, 0.0)
+    return p.texts[-1], ticks
 
 
 def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
@@ -156,12 +172,15 @@ def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
     s, more = p.s, [m["label"]] if m.get("label") else []
     if (column := p.doc.get("name")) and not more:
         more = [s.table.text(s.rows[k], column)]
+    when = [s.names[k]] if len(s.marks) > 1 else []  # one alone has its date in large beside it
     if s.y:
-        return p.write(s.value(k) or 0.0), ", ".join([*more, s.names[k]]), {"column": s.y[0], "format": p.format()}
+        fmt = p.format()
+        what = [] if fmt["before"] or fmt["after"] else [s.y[0]]  # a figure without a unit says nothing by itself
+        return p.write(s.value(k) or 0.0), ", ".join([*what, *more, *when] or [s.names[k]]), {"column": s.y[0], "format": fmt}
     if s.reach:
         fmt = {"before": "", "after": " km", "decimals": s.decimals(s.reach), "group": False}
         far = s.table.number(s.rows[k], s.reach) or 0.0
-        return digits({"format": fmt}, far), ", ".join([*more, s.names[k]]), {"column": s.reach, "format": fmt}
+        return digits({"format": fmt}, far), ", ".join(["from its middle", *more]), {"column": s.reach, "format": fmt}
     return s.names[k], more[0] if more else s.x, {}
 
 
@@ -186,7 +205,7 @@ def flat(p: Page) -> None:
     if world.clip:
         land["clip"] = [[[0, v, "lin"]] for v in world.clip]
     come, gone = timeline(p)
-    clock(p, words, come)
+    _, ticks = clock(p, words, come)
     order = sorted(range(len(s.rows)), key=lambda k: k in {m["k"] for m in s.marks})  # what is pointed out lies on top
     at, size = world.at(lon, lat)[order], np.array(sizes(p))[order]
     come, gone = [come[k] for k in order], [gone[k] for k in order]
@@ -212,9 +231,12 @@ def flat(p: Page) -> None:
     now, back = size.copy(), none.copy()
     if leaves.any():
         first = min(g for g in gone if math.isfinite(g))
-        now[leaves] = size[leaves] * SMALL if p.doc.get("trail") else 0.0
-        back[leaves] = 0.35 if p.doc.get("trail") else 0.0
-        forms.append(form(now, back, first, "io", np.where(leaves, np.array(gone) - first, 0.0), p.when.fr(0.6)))
+        # a dot whose size says something keeps it and only steps back: a small one would read as a small value
+        now[leaves] = size[leaves] * (1.0 if s.y else SMALL) if p.doc.get("trail") else 0.0
+        back[leaves] = (0.6 if s.y else 0.35) if p.doc.get("trail") else 0.0
+        # the ones that stay have nothing to do here, and those among them that are still to come wait for their time
+        wait = np.where(leaves, np.array(gone) - first, np.maximum(0.0, np.array(come) + d + 1 - first))
+        forms.append(form(now, back, first, "io", wait, p.when.fr(0.6)))
     shown: set[int] = set()
     for m, f in zip(s.marks, p.when.marks):
         shown.add(m["k"])
@@ -232,14 +254,15 @@ def flat(p: Page) -> None:
         }
     )
     for n, k in enumerate(order):
-        p.stands_for(node, "spot", k, s.lat, copy=n, frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=gone[n])
+        p.stands_for(
+            node, "spot", k, s.lat, copy=n, come=come[n], fades=bool(p.doc.get("trail") and s.y), frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=gone[n])  # fmt: skip
     p.scale = {"middle": world.middle, "one": world.one, "dx": world.dx, "dy": world.dy}
     p.happens("start", f0)
     dots = [(x - z / 2 - 6, y - z / 2 - 6, x + z / 2 + 6, y + z / 2 + 6) for (x, y), z in zip(at.tolist(), now.tolist()) if z > 0]
     room = (box[0], p.area[1], p.area[2], p.foot + NAME)
     landed = sorted((max(f, p.spans[0][0]), i) for i, f in enumerate(come))
     for (a, i), (b, _) in zip(landed, landed[1:]):  # a long time in which nothing happened
-        if b - a > p.when.fr(1.2):
+        if not ticks and b - a > p.when.fr(1.2):
             p.ring(*at[i].tolist(), round(a + d), round(b), 1.3 * max(PLAIN, float(size[i])))
     for a, b in p.quiet():  # while time stands still: round what is pointed out, or what came last
         n = max((n for n, f in enumerate(p.when.marks) if f <= a + p.when.fr(0.5)), default=None)
@@ -279,9 +302,29 @@ def turning(lon: np.ndarray, lat: np.ndarray, end: tuple[float, float]) -> tuple
     return (end[0] - 220, tilt(end[1]) / 3), (end[0], tilt(end[1]))
 
 
+def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: float, size: float) -> list[dict]:
+    """What is told about a place, with its date and clear of the globe; nothing when there is no room."""
+    big = size * (0.86 if p.tall else 1.0)
+    left, right = (date[2] + 48, p.area[2]) if p.tall else (words[0], words[2])
+    if p.wide(value, big, True) > right - left:
+        return []
+    try:
+        rows = p.wrap(name, NAME, right - left)
+    except ValueError:
+        return []
+    high = 0.74 * big + 1.45 * NAME + 1.25 * NAME * (len(rows) - 1) + 0.24 * NAME
+    top = words[1] if p.tall else date[1] - 34 - high
+    if top < words[1] - 1 or p.tall and top + high > words[3] + 40:
+        return []
+    made = [p.text(value, big, left, top + 0.74 * big, bold=True, f=f)]
+    for n, r in enumerate(rows):
+        made.append(p.text(r, NAME, left, top + 0.74 * big + 1.45 * NAME + 1.25 * NAME * n, "ink", f=f + p.when.fr(0.12)))
+    return made
+
+
 def globe(p: Page) -> None:
     s = p.s
-    words, box = beside(p, 0.34, 300)
+    words, box = beside(p, 0.34, 235)
     top = box[1] if p.tall else 0.04 * p.h
     r = min((box[2] - box[0]) / 2, ((p.foot if p.tall else p.area[3]) - top) / 2)
     x, y = (box[0] + box[2]) / 2, top + r
@@ -289,7 +332,7 @@ def globe(p: Page) -> None:
     reach = [s.table.number(row, p.doc["reach"]) or 0.0 for row in s.rows] if "reach" in p.doc else [0.0] * len(s.rows)
     size = [0.8 * v for v in sizes(p)]
     come, gone = timeline(p)
-    clock(p, words, come)
+    date, _ = clock(p, words, come, 62.0 if p.tall else CLOCK)
     told_ = {m["k"] for m in s.marks}
     k = s.marks[0]["k"] if s.marks else len(s.rows) - 1
     (lon0, lat0), (lon1, lat1) = turning(lon, lat, (float(lon[k]), float(lat[k])))
@@ -313,7 +356,7 @@ def globe(p: Page) -> None:
         "spots": {
             "lon": lon, "lat": lat, "size": [round(v, 2) for v in size], "reach": reach,
             "come": [round(f, 1) for f in come], "gone": [round(f, 1) if math.isfinite(f) else -1 for f in gone],
-            "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": SMALL if p.doc.get("trail") else 0,
+            "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": (1 if s.y else SMALL) if p.doc.get("trail") else 0,
         },
     })  # fmt: skip
     for n, row in enumerate(order):
@@ -329,8 +372,10 @@ def globe(p: Page) -> None:
     f = p.when.marks[0]
     dots = [(a - z / 2 - 6, b - z / 2 - 6, a + z / 2 + 6, b + z / 2 + 6) for a, b, z, *_ in spots.tolist() if z > 0]
     value, name, cell = told(p, k, s.marks[0])
-    room = (box[0], p.area[1], p.area[2], p.foot + NAME)
-    made = p.callout(value, name, (float(spots[-1, 0]), float(spots[-1, 1])), room, dots, f, VALUE if cell else 64.0)
+    made = _beside_the_date(p, value, name, words, date, f, VALUE if cell else 64.0)
+    if not made:
+        room = (box[0], p.area[1], p.area[2], p.foot + NAME)
+        made = p.callout(value, name, (float(spots[-1, 0]), float(spots[-1, 1])), room, dots, f, VALUE if cell else 64.0)
     if cell:
         p.stands_for(made[0], "text", k, **cell)
     p.happens("mark", f)

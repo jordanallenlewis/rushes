@@ -54,7 +54,7 @@ rushes storyboard view talks/climate                        # the parts, and the
 rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "data": {
   "kind": "bars", "file": "temperature.csv", "y": ["change"],
   "title": "The world is getting warmer",
-  "note": "Yearly temperature against the 1951 to 1980 average",
+  "note": "Global yearly temperature against the 1951 to 1980 average",
   "unit": " °C", "source": "NASA GISTEMP v4",
   "marks": [{"x": 2024, "label": "the warmest year", "word": "2024"}]}}]'
 rushes look talks/climate --of storyboard --part 2          # how it ends, as a picture

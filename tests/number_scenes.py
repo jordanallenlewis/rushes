@@ -14,7 +14,7 @@ CASES = {
         "warmest year we have ever measured.",
         "data": {
             "kind": "bars", "file": "temperature.csv", "title": "The world is getting warmer", "unit": " °C",
-            "note": "Yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
+            "note": "Global yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
             "marks": [{"x": 2024, "label": "the warmest year", "word": "2024"}],
         },
     },
@@ -23,7 +23,7 @@ CASES = {
         "get here, and then the steps came faster and faster.",
         "data": {
             "kind": "record", "file": "temperature.csv", "title": "The record keeps climbing", "unit": " °C",
-            "note": "Yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
+            "note": "Global yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
         },
     },
     "averages": {
@@ -31,7 +31,7 @@ CASES = {
         "That is a different planet, and we did it in one lifetime.",
         "data": {
             "kind": "averages", "file": "temperature.csv", "title": "Two different worlds", "unit": " °C", "decimals": 2,
-            "note": "Yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
+            "note": "Global yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
             "groups": [{"from": 1885, "to": 1914, "word": "1900"}, {"from": 1996, "to": 2025, "word": "thirty"}],
         },
     },
@@ -57,7 +57,7 @@ CASES = {
         "text": "It was born in the warm water south of Jamaica. For six days it moved north, and its winds reached further and further "
         "from its middle. Then it turned left, towards the coast, and the whole city behind it went dark.",
         "data": {
-            "kind": "globe", "file": "hurricane.csv", "title": "A storm that kept growing", "reach": "reach (km)", "stay": 0.25,
+            "kind": "globe", "file": "hurricane.csv", "title": "The storm that turned left", "reach": "reach (km)", "stay": 0.25, "to": "2012-10-29 18:00",
             "note": "Hurricane Sandy, and how far its strong winds reached", "source": "NOAA National Hurricane Center", "trail": True,
             "marks": [{"x": "2012-10-29 18:00", "label": "the day it turned", "word": "turned"}],
         },

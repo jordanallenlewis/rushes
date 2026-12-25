@@ -195,3 +195,37 @@ def test_ten_thousand_rows_are_shown_in_part(tmp_path):
 def test_a_last_row_without_a_value_is_not_the_last_value(tmp_path):
     score = small(tmp_path, "year,v\n" + "".join(f"{2001 + k},{k * 3 + 1}\n" for k in range(15)) + "2016,\n")
     assert "43" in texts(score) and "2015" in texts(score) and "2016" not in texts(score)
+
+
+def test_no_dot_is_there_before_its_year(tmp_path):
+    """On every frame the map shows the earthquakes up to the year beside it, and no later one."""
+    from rushes.scenes import play
+
+    score = play.ready(made(tmp_path, "map", marks=[]).score)
+    dots, clock = (next(n for n in score["nodes"] if n["kind"] == kind) for kind in ("many", "number"))
+    rows = [(d["copy"], d["row"]) for d in score["_drawn"] if d["how"] == "spot"]
+    years = [int(r.split(",")[0]) for r in (tmp_path / "data" / "earthquakes.csv").read_text().split("\n")[1:] if r]
+    for f in range(0, score["frames"], 5):
+        size, now = play.formation(dots, f)[:, 2], play.value(clock["value"], f)
+        assert not [years[r] for n, r in rows if size[n] > 1 and years[r] > now + 1], f
+
+
+def test_a_dot_whose_size_says_something_keeps_it(tmp_path):
+    from rushes.scenes import play
+
+    for change, small in (({}, False), ({"y": None, "note": None}, True)):
+        score = play.ready(made(tmp_path, "map", marks=[], **change).score)
+        dots = next(n for n in score["nodes"] if n["kind"] == "many")
+        size = play.formation(dots, score["frames"] - 1)[:, 2]
+        assert (size.min() < 0.5 * size.max()) == small
+
+
+@pytest.mark.parametrize("size, floor", [((1920, 1080), 0.8), ((1080, 1920), 0.65)])
+def test_a_line_has_its_first_and_its_last_value(tmp_path, size, floor):
+    assert {"315.98 ppm", "427.35 ppm"} <= set(texts(made(tmp_path, "lines", size, floor).score))
+
+
+def test_a_figure_on_a_map_says_what_it_is(tmp_path):
+    assert {"9.5", "magnitude, Chile", "1905 to 2021"} <= set(texts(made(tmp_path, "map").score))
+    said = " ".join(texts(made(tmp_path, "globe").score))
+    assert "778 km" in said and "from its middle" in said and "22 October to 29 October 2012" in said

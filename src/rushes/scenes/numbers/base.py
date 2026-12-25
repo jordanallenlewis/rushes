@@ -359,7 +359,7 @@ class Page:
         high = 0.74 * big + 1.45 * NAME + 1.25 * NAME * (len(rows) - 1) + 0.24 * NAME
         x0, y0, x1, y1 = within
         blocks = (
-            np.array([*taken, *((a - 16, b - 16, c + 16, d + 16) for a, b, c, d in self.texts)]) if taken or self.texts else None
+            np.array([*taken, *((a - 16, b - 26, c + 16, d + 26) for a, b, c, d in self.texts)]) if taken or self.texts else None
         )
         best: tuple[float, float, float] | None = None
         for left in np.linspace(x0, x1 - wide, 60) if x1 - wide > x0 else [x0]:

@@ -200,8 +200,9 @@ def globe_spots(node: dict, op: dict, f: float) -> np.ndarray:
     p = seen_from(rows[:, 0], rows[:, 1], op["lon"], op["lat"])
     here = ease("out", (f - rows[:, 4]) / n["dur"])
     left = ease("io", (f - rows[:, 5]) / n["dur"]) * (rows[:, 5] >= 0)
-    size = rows[:, 2] * here * (1 - (1 - n["small"]) * left) * np.clip(5 * p[:, 2], 0, 1)
     dim = value(node["dim"], f) * (1 - rows[:, 6])  # when one is told about, the others step back and reach nowhere
+    small = np.maximum(left, dim if n["small"] else 0.0)
+    size = rows[:, 2] * here * (1 - (1 - n["small"]) * small) * np.clip(5 * p[:, 2], 0, 1)
     back = np.maximum(0.4 * left, 0.6 * dim)
     return np.stack(
         [

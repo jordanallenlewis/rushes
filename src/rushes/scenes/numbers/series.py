@@ -183,8 +183,8 @@ class Bars:
         p, n = self.p, max(1, len(self.nodes) - 1)
         for a, b in p.quiet():
             b -= p.when.fr(0.3)  # and is gone on the last frames
-            one = max(p.when.fr(WAVE_S), (b - a) / 12)
-            times = max(1, math.ceil((b - a) / one))
+            times = min(12, max(1, round((b - a) / p.when.fr(WAVE_S))))
+            one = (b - a) / times
             for k, node in enumerate(self.nodes):
                 if node["on"][0] > a:
                     continue
@@ -519,11 +519,14 @@ def lines(p: Page) -> None:
         begin = p.write(v)
         right, y = max(x0, plane.x[0] - 14) + p.wide(begin, 44.0, True), plane.y(v)
         near = [q for q in ways if q[0] < right + 24]
-        spots = [(top, top + 44.0) for top in (y - 90, y - 118, y + 38, y + 66)]
+        spots = [(top, top + 44.0) for top in (y - 90, y - 118, y - 150, y - 190, y - 230, y + 38, y + 66)]
         for top, low in spots:
             if low < plane.box[3] + 6 and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head]):
                 made = p.text(begin, 44.0, right - p.wide(begin, 44.0, True), low - 6, bold=True)
                 p.stands_for(made, "text", 0, format=p.format())
+                # its own point: the pen has gone on already
+                p.add({"id": p.id("begin"), "kind": "shape", "shape": "point-0", "x": [[0, round(plane.x[0], 2), "lin"]],
+                       "y": [[0, round(y, 2), "lin"]], "s": [[0, 20.0, "lin"]]})  # fmt: skip
                 break
     if not one:
         _ends(p, plane, ends, float(at[-1]))
