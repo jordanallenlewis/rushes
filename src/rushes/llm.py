@@ -309,11 +309,14 @@ class Provider:
             raise NoAnswer(f"{p} model at {base} gave no answer within {float(self.cfg.get('timeout', 300)):.0f} s") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
-        msg = choice.get("message") or {}
-        content = msg.get("content") or ""
-        calls = msg.get("tool_calls") or []
-        if self.constraint["mode"] == "tool" and calls:
-            content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
+        try:
+            msg = choice.get("message") or {}
+            content = _said(msg.get("content"))
+            calls = msg.get("tool_calls") or []
+            if self.constraint["mode"] == "tool" and calls:
+                content = _said(((calls[0] or {}).get("function") or {}).get("arguments")) or content
+        except (AttributeError, KeyError, TypeError) as e:
+            raise LLMError(f"{p} model at {base} answered in a form Rushes does not know") from e
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
                 f"{p} model at {base} answered with reasoning only (finish_reason {choice.get('finish_reason')}): "
@@ -372,6 +375,16 @@ class Provider:
         if schema is not None:
             self.constraint = {"mode": "none", "why": "anthropic answered without the reply tool call; free text used"}
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+
+
+def _said(content: Any) -> str:
+    """The text of a reply: one text, or a list of parts as some servers send it. Anything else is a TypeError."""
+    if not content or isinstance(content, str):
+        return content or ""
+    texts = [part["text"] for part in content if part.get("type") == "text"]
+    if not texts:
+        raise TypeError("no text in the reply")
+    return "".join(texts)
 
 
 LETTERS_PER_TOKEN = 12  # more than any plain text reaches (English has 4 to 5), so a full read never looks cut

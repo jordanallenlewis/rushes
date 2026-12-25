@@ -4,8 +4,8 @@ Transcript text (or any payload built from the take) sent to a hosted model, to 
 loopback, to a signed-in CLI, or to the agent program of ``rushes agent`` / ``rushes mcp`` as a tool result
 (``rushes.agent.gate``) is a disclosure. ``refusal`` runs local discovery first (the text detectors of
 ``rushes.detect`` over the whole transcript and over the outgoing payload, a coverage record) and refuses while the
-transcript is unchecked, either holds a secret or a personal datum, a payload holds pictures without complete OCR
-coverage, or the project is restricted (``rushes.privacy``). It fails closed: with no run bound it refuses. The
+transcript is unchecked, either holds a secret or a personal datum, a payload holds pictures of the footage without
+complete OCR coverage, or the project is restricted (``rushes.privacy``). It fails closed: with no run bound it refuses. The
 pipeline binds every stage run (``rushes.pipeline.RUN``); a command that sends take data outside a stage binds its
 own (``bound``). A model on loopback under the user's control is not a disclosure.
 """
@@ -205,6 +205,20 @@ def words_of_the_style() -> Iterator[None]:
         _STYLE.reset(token)
 
 
+_MADE: contextvars.ContextVar[bool] = contextvars.ContextVar("rushes_pictures_made_here", default=False)
+
+
+@contextlib.contextmanager
+def pictures_made_here() -> Iterator[None]:
+    """Every picture sent in this block was made by a service from a request in words (``rushes.storyboard.made``): nothing of
+    the footage is in it, so the OCR of the footage says nothing about it. All other checks stay."""
+    token = _MADE.set(True)
+    try:
+        yield
+    finally:
+        _MADE.reset(token)
+
+
 def _elsewhere(ctx: Ctx, transcript: Path) -> dict:
     from .pipeline import Ctx as Run  # noqa: PLC0415
 
@@ -215,7 +229,7 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
     not only the transcript it came from); a payload holding pictures (``FRAMES_KEY``) also needs complete OCR
-    coverage."""
+    coverage, unless Rushes had them made (``pictures_made_here``)."""
     ctx = ctx or current()
     if ctx is None:
         return f"no take is bound to this call, so nothing can be checked before it goes to the {target}"
@@ -239,7 +253,7 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
         rules, state = _text_hits(ctx, text)
         if rules or state == "failed":
             return f"the outgoing text holds secrets or personal data ({', '.join(rules) or 'gitleaks failed'})"
-        if FRAMES_KEY in text and not ocr_complete(ctx):
+        if FRAMES_KEY in text and not _MADE.get() and not ocr_complete(ctx):
             return "the request holds pictures, and OCR coverage of the take is not complete (sampled at best)"
     if why := restricted(ctx):
         return f"the project is restricted ({why})"
