@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from rushes import llm
-from tests.fake_llm import FakeLLM, closed_port_url
+from tests.fake_llm import FakeLLM, closed_port_url, record_looks
 
 SCHEMA = {"type": "object", "required": ["topic"], "properties": {"topic": {"type": "string"}}}
 
@@ -177,17 +177,19 @@ def test_requests_made_together_all_wait_for_the_model(detect_on, fake, waking):
     assert got == ["local"] * 3
 
 
-def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking):
+def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking, monkeypatch):
     """A model that loads for longer than the full wait: later requests look again briefly and find it."""
     fake.replies = [json.dumps({"topic": "three good words"})]
-    waking.delay = 1.0
+    waking.delay = 3600.0
+    looks = record_looks(monkeypatch)
     cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 0.5}
-    t0 = time.perf_counter()
     for _ in range(3):
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
-    assert 0.5 < time.perf_counter() - t0 < 0.95, "one long wait, then only brief looks"
-    time.sleep(0.7)
+    assert [round(x, 2) for x in looks if x > 0.05] == [0.5], "one long wait, then only brief looks"
+    assert len(looks) == 5
+    waking.delay = 0.0
+    cfg["detect_timeout"] = 10  # it is there now; a slow computer may take its time to say so
     assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
 
 

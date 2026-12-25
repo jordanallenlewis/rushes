@@ -92,3 +92,19 @@ def closed_port_url() -> str:
     port = s.getsockname()[1]
     s.close()
     return f"http://127.0.0.1:{port}/v1"
+
+
+def record_looks(monkeypatch) -> list[float]:
+    """How long each request to a server on this computer may take, in order: what a caller was ready to wait. It says the
+    same on a busy computer, where the time that really went by does not (Windows takes seconds to refuse a connection)."""
+    from rushes import llm
+
+    looks: list[float] = []
+    real = llm._DIRECT.open  # noqa: SLF001
+
+    def look(request, *args, timeout, **kw):
+        looks.append(timeout)
+        return real(request, *args, timeout=timeout, **kw)
+
+    monkeypatch.setattr(llm._DIRECT, "open", look)  # noqa: SLF001
+    return looks

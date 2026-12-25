@@ -11,7 +11,7 @@ from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
-from tests.fake_llm import FakeLLM, closed_port_url
+from tests.fake_llm import FakeLLM, closed_port_url, record_looks
 
 PLAN = json.dumps(
     {
@@ -220,10 +220,10 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
     assert project.ran == [], "nothing is left to repeat"
 
 
-def test_nothing_answers_is_said_at_once(project):
-    t0 = time.monotonic()
-    ctx, plan, events = project(closed_port_url())()
-    assert time.monotonic() - t0 < 5
+def test_nothing_answers_is_said_at_once(project, monkeypatch):
+    looks = record_looks(monkeypatch)
+    ctx, plan, events = project(closed_port_url(), **{"llm.detect_timeout": 0.5, "llm.timeout": 300})()
+    assert looks and len(looks) <= 6 and max(looks) <= 0.5, "a few brief looks, never the 300 s of a question"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 
