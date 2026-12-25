@@ -633,7 +633,7 @@ def caption_only(
 
 
 _SUBJECTS = frozenset("it this that these those there here he she we they i you".split())
-_BEGUN = frozenset("is are was were am be been has have had will would just also really about".split())
+_BEGUN = frozenset("is are was were am be been has have had".split())
 
 
 def _words(table: dict[str, str], lang: str) -> set[str]:

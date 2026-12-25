@@ -265,6 +265,7 @@ def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trim
     assert said == captions == shown == " ".join(BROKEN)
 
 
+FILLED = ["Hello there everyone.", "We saw um a thing there.", "And then it worked."]
 DOUBLED = ["Hello there everyone.", "I saw it a fi- a fifth time.", "And then it worked."]
 
 
@@ -274,6 +275,8 @@ DOUBLED = ["Hello there everyone.", "I saw it a fi- a fifth time.", "And then it
         (BROKEN, set(), "edit_no_repeats", True),
         (BROKEN, {7, 8}, "edit_no_repeats", True),
         (DOUBLED, {7}, "edit_no_doubles", True),  # only "fi-" was not heard: the "a a" that is left was shown
+        (FILLED, set(), "captions_no_fillers", True),
+        (FILLED, None, "captions_no_fillers", False),
         (BROKEN, None, "edit_no_repeats", False),  # nobody approved it: still a fault
     ],
 )
@@ -330,6 +333,16 @@ def test_a_piece_that_could_be_a_word_goes_only_where_the_storyboard_did_not_sho
         (folder := tmp_path / name).mkdir()
         shown, said, captions = _heard_again(folder, hidden, trims=trims, lines=WHOLE)
         assert said == captions == shown
+
+
+def test_a_piece_the_storyboard_hides_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path):
+    shown, said, captions = _heard_again(tmp_path, {5, 6, 7}, voice=False, lines=WHOLE)
+    assert "scho-" in said and captions == shown
+
+
+def test_a_sentence_a_person_brings_back_keeps_a_piece_that_could_be_a_word(tmp_path):
+    _, said, captions = _heard_again(tmp_path, set(), trims="remove", back=1, lines=WHOLE)
+    assert said == captions == " ".join(WHOLE)
 
 
 def test_a_word_kept_before_the_cut_took_the_words_in_front_of_it_stays(tmp_path):
