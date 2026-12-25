@@ -79,8 +79,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from .. import closed, overlays, tools
 from .. import credit as CR
+from .. import logos as LG
 from .. import phrase_cards as PC
 from .. import voice_lead as VL
 from ..align import spell_number
@@ -922,7 +925,14 @@ def _overlay_files(ctx: Ctx) -> list[Path]:
 
 def _overlay_boxes(ctx: Ctx, out0: float, out1: float) -> list[tuple]:
     """Overlay boxes produced before graphics; later stale manifests must not move cards."""
-    return overlays.boxes_between(ctx, out0, out1, owners=_PRIOR_OVERLAY_OWNERS)
+    return overlays.boxes_between(ctx, out0, out1, owners=_PRIOR_OVERLAY_OWNERS) + _page_lines(ctx, out0, out1)
+
+
+def _page_lines(ctx: Ctx, out0: float, out1: float) -> list[tuple]:
+    """The marked line of every page shown meanwhile (``rushes.pages``): it is what the viewer is asked to read."""
+    spans = (_read(ctx, "broll", {}) or {}).get("spans") or []
+    rows = [(s, ((s.get("picture") or {}).get("page") or {}).get("line")) for s in spans]
+    return [tuple(line) for s, line in rows if line and float(s["out0"]) < out1 and out0 < float(s["out1"])]
 
 
 def _brand_templates(ctx: Ctx) -> list[str]:
@@ -938,6 +948,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fd = ctx.p("brand_values.font_dir")
     brand_fonts = sorted(p for p in Path(fd).iterdir() if p.is_file()) if fd and Path(fd).is_dir() else []
     tpl += [p for d in _brand_templates(ctx) for p in sorted(Path(d).rglob("*")) if p.is_file()]
+    brand_fonts += LG.files(ctx.p("graphics.logos"), _logo_home(ctx)) if ctx.p("graphics.enabled", False) else []
     edits = [ctx.take / TAKE_EDITS.removeprefix("<take>/")]
     return [ctx.w(f"{n}.json") for n in names] + [ctx.w("qa-heal.json")] + moves_input(ctx) + edits + others + tpl + brand_fonts
 
@@ -1190,8 +1201,103 @@ def graphics(ctx: Ctx) -> None:
     doc = _cards(ctx)
     if ctx.p("graphics.enabled", False) and (rec := _credit(ctx, doc["cues"])) is not None:
         doc["credit"] = rec
+    if ctx.p("graphics.logos") and ctx.p("graphics.enabled", False):
+        doc["logos"] = _logos(ctx, doc["cues"])
     _record(ctx, doc)
     _follow_board(ctx, doc)
+
+
+def _logo_home(ctx: Ctx) -> Path:
+    return LG.folder(str(ctx.p("graphics.logo_dir", "") or ""), ctx.profile.path.parent)
+
+
+def _logos(ctx: Ctx, cards: list[dict]) -> dict:
+    """The logos of ``graphics.logos`` (`rushes.logos`), each once at the first mention that has room for it: beside the
+    speaker, clear of the face, the captions, the other overlays and the text of the B-roll."""
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    fps = output_fps(edl)
+    pieces, runtime = from_dicts(edl["pieces"], fps), float(edl["runtime"])
+    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
+    overrides = (ctx.edits() if (ctx.take / "edits.json").exists() else {}).get("graphics") or []
+    logos = LG.registered(ctx.p("graphics.logos"), _logo_home(ctx))
+    said = LG.mentions(words_in_pieces(_read(ctx, "words", []), pieces), logos)
+    segs, band = load_segments(ctx), reserved(ctx, "graphics")
+    text = _BrollText(ctx) if ctx.p("graphics.avoid_text", True) else None
+    taken = [(c["out0"], c["out1"], tuple(c["box"][k] for k in ("x", "y", "w", "h"))) for c in cards]
+    shown: list[dict] = []
+    skipped: list[dict] = []
+
+    def leave(logo: dict, why: str, fix: str = "") -> None:
+        skipped.append({"name": logo["name"], "reason": why})
+        log(f"{'WARNING: ' if fix else ''}graphics: logo {logo['name']!r} not shown: {why}")
+        if fix:
+            ctx.events.notice("warning", f"graphics: the logo of {logo['name']} is not shown: {why}", fix=fix)
+
+    for logo in sorted(logos, key=lambda x: said[x["name"]][:1] or [(math.inf, "")]):
+        rows = said[logo["name"]]
+        if not rows:
+            leave(logo, "its name is not said in the edit")
+            continue
+        if logo["problem"]:
+            leave(
+                logo,
+                logo["problem"],
+                "put the picture in graphics.logo_dir, and a <name>.licence.txt that says why you may show it",
+            )
+            continue
+        try:
+            plate = LG.card(logo["path"], W, H)
+        except (OSError, ValueError, Image.DecompressionBombError) as e:
+            leave(logo, f"{logo['path'].name} does not open ({e})", "use a PNG with a transparent ground")
+            continue
+        w, h, why = plate.width / W, plate.height / H, ""
+        for t, phrase in rows:
+            f0 = math.ceil(t * fps - 1e-6)
+            f1 = min(round(runtime * fps), f0 + round(float(ctx.p("graphics.logo_hold", 3.0)) * fps))
+            out0, out1 = round(f0 / fps, _NDIGITS), round(f1 / fps, _NDIGITS)
+            src = to_take(pieces, t)
+            if (_override(overrides, LG.KIND, {"t": round(src, 6)} if src is not None else None) or {}).get("hide"):
+                why = "you took it out in Review"
+                break
+            if out1 - out0 < LG.MIN_S:
+                why = why or "the video ends right after its name"
+                continue
+            faces = [(x - FACE_PAD, y - FACE_PAD, a + 2 * FACE_PAD, b + 2 * FACE_PAD) for x, y, a, b in
+                     _faces(ctx, pieces, out0, out1, segs)]  # fmt: skip
+            others = _overlay_boxes(ctx, out0, out1) + [b for a, z, b in taken if a < out1 and out0 < z]
+            others += [b for _, _, b in text.blocks(out0, out1)] if text is not None else []
+            box = None
+            for x, y, _, _ in LG.beside(faces, w, h, (MARGIN_X, MARGIN_Y)):
+                at = (round(x * W / 2) * 2 / W, round(y * H / 2) * 2 / H, w, h)
+                cleared, how = clear_of(at, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+                if cleared is None:
+                    continue
+                at = (math.floor(cleared[0] * W) / W, math.floor(cleared[1] * H) / H, w, h) if how else at
+                if not any(_overlaps(at, b) for b in faces + others):
+                    box = at
+                    break
+            if box is None:
+                why = "no place clear of the face, the captions and the other overlays"
+                continue
+            oid, clip = f"logo-{len(shown):03d}", ctx.w(DIR) / f"logo-{len(shown):03d}.mkv"
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            LG.clip(plate, f1 - f0, fps, str(fps_arg(fps)), clip)
+            if (got := count_frames(clip)) != f1 - f0:
+                raise StageFailed(f"{clip.name}: {got} frames, the logo needs {f1 - f0}", kind="gate_failed", reportable=True,
+                                  detail="A processed clip no longer matches the length of the original.")  # fmt: skip
+            overlays.register(ctx, oid, LG.KIND, out0, out1, box, clip, Z, reason=f"logo: {logo['name']} is named")
+            taken.append((out0, out1, box))
+            shown.append(
+                {"id": oid, "name": logo["name"], "file": logo["path"].name, "phrase": phrase, "licence": str(logo["note"]["licence"]),
+                 "src": None if src is None else round(src, 6), "out0": out0, "out1": out1, "frames": f1 - f0,
+                 "box": dict(zip("xywh", box)), "clip": str(clip)}
+            )  # fmt: skip
+            why = ""
+            break
+        if why:
+            leave(logo, why)
+    log(f"graphics: {len(shown)} logo(s) shown, {len(skipped)} not")
+    return LG.record(shown, skipped)
 
 
 def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:

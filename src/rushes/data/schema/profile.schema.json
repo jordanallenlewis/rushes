@@ -2128,6 +2128,38 @@
       }
      }
     },
+    "logos": {
+     "type": "object",
+     "description": "Logos of your own that show beside the speaker the first time their name is said, once each: name -> { file, aliases }, e.g. \"Harbour Paint\" = { file = \"harbour-paint.png\", aliases = [\"the paint app\"] }. A PNG, WebP or JPEG in graphics.logo_dir; each file needs a note beside it that says why you may show it: <name>.licence.json (licence, source, terms) or <name>.licence.txt. Rushes brings no logos. Needs graphics.enabled.",
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "file"
+      ],
+      "properties": {
+       "file": {
+        "type": "string"
+       },
+       "aliases": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "logo_dir": {
+     "type": "string",
+     "description": "Folder of the files in graphics.logos, relative to this profile file (empty = its own folder)."
+    },
+    "logo_hold": {
+     "type": "number",
+     "description": "Seconds a logo stays.",
+     "minimum": 1.2,
+     "maximum": 10
+    },
     "link_cards": {
      "type": "boolean",
      "description": "Show a link card when a phrase in graphics.links is spoken (once per link)."

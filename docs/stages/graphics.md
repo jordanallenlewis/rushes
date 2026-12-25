@@ -33,6 +33,11 @@ browser never touches camera or screen footage (ADR 0008).
    reading time, for `card_reading_time`) and leaves in 7 frames. A phrase whose window meets another card waits for the
    section's next sentence. qa's `phrase_cards` gate checks at most 5 words, at most one accent word, and a box inside
    title-safe, off the face boxes seen while it shows and out of the caption band.
+   With `graphics.logos` a logo you supply shows beside the speaker the first time its name is said, once per logo, and
+   leaves after `graphics.logo_hold` seconds. It stands next to the face at its height, on the side with more room, clear of the
+   face, the caption band, other cards and the text of a B-roll clip; without room at one mention it waits for the next. The logo
+   is never recoloured, stretched or cut: it stands on a light or a dark plate, whichever it reads on. It needs no card
+   renderer. `work/graphics.json` `logos` lists each logo with its licence note, and why one did not show.
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
    another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
@@ -117,6 +122,9 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.lower_third` | `{ template = "", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
 | `graphics.link_cards` | `false` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
+| `graphics.logos` | `{}` | Name -> `{ file, aliases }`: your own logos ([how-to](../how-to/graphics.md#show-a-logo-when-its-name-is-said)). |
+| `graphics.logo_dir` | `""` | Their folder, relative to the profile file. |
+| `graphics.logo_hold` | `3.0` | Seconds a logo stays. |
 | `graphics.chapter_cards` | `false` | A card at each chapter after the first. |
 | `graphics.phrase_cards` | `false` | One spoken-phrase card per section, its words arriving as they are spoken. |
 | `graphics.type` | `{ entrance = "words", accent = "none" }` | With phrase cards enabled, HyperFrames draws phrases, built-in lower thirds, stats and chapters with the same entrance (`words`, `line`, `none`) and one zero-based accent index. Untimed groups arrive 0.1 s apart. |

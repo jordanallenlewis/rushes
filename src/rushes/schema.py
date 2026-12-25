@@ -1297,6 +1297,23 @@ SPEC: dict[str, dict[str, tuple]] = {
                 }
             },
         ),
+        "logos": (
+            D,
+            "Logos of your own that show beside the speaker the first time their name is said, once each: name -> { file, "
+            'aliases }, e.g. "Harbour Paint" = { file = "harbour-paint.png", aliases = ["the paint app"] }. A PNG, WebP or JPEG '
+            "in graphics.logo_dir; each file needs a note beside it that says why you may show it: <name>.licence.json (licence, "
+            "source, terms) or <name>.licence.txt. Rushes brings no logos. Needs graphics.enabled.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["file"],
+                    "properties": {"file": {"type": S}, "aliases": {"type": "array", "items": {"type": S}}},
+                }
+            },
+        ),
+        "logo_dir": (S, "Folder of the files in graphics.logos, relative to this profile file (empty = its own folder).", {}),
+        "logo_hold": (F, "Seconds a logo stays.", {"minimum": 1.2, "maximum": 10}),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
         "links": (
             D,

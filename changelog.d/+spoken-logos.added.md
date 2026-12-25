@@ -1,0 +1,1 @@
+`graphics.logos` shows a logo of your own beside the speaker the first time its name is said, clear of the face and the captions. Each file needs a note that says why you may show it; Rushes brings no logos.

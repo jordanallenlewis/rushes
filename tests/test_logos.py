@@ -1,0 +1,182 @@
+"""A logo of the user's own beside the speaker when its name is first said (graphics.logos, #566)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+from rushes import logos as LG
+from rushes import overlays
+from rushes.artifacts import read_artifact
+from rushes.caption_band import reserved
+from rushes.pipeline import load_stages
+
+from .conftest import has_ffmpeg
+from .test_graphics import CAPTION_KEYS, _ctx
+
+FACE = [0.38, 0.12, 0.2, 0.36]
+SAID = "today the tern desk meets harbour paint and the tern desk is quicker than harbour paint".split()
+NAMES = {"Tern Desk": {"file": "tern.png"}, "Harbour Paint": {"file": "paint.png", "aliases": ["the paint app"]}}
+
+
+def draw(path, colour=(20, 30, 40, 255), size=(400, 200), note="We make it."):
+    im = Image.new("RGBA", size)
+    ImageDraw.Draw(im).ellipse((20, 20, size[0] - 20, size[1] - 20), fill=colour)
+    im.save(path)
+    if note:
+        path.with_name(path.stem + ".licence.txt").write_text(note, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def show(ctx_factory, tmp_path):
+    folder = tmp_path / "logos"
+    folder.mkdir()
+    draw(folder / "tern.png")
+    draw(folder / "paint.png", (250, 250, 250, 255), (300, 300))
+
+    def run(logos, said=SAID, faces=(FACE,), step=1.0, runtime=20.0, **keys):
+        words = [{"i": k, "w": w, "t0": 1 + k * step, "t1": 1.4 + k * step} for k, w in enumerate(said)]
+        cfg = {"graphics.logos": logos, "graphics.logo_dir": str(folder), "graphics.logo_hold": 3.0}
+        face = list(faces[0]) if faces else None
+        ctx = _ctx(ctx_factory, runtime=runtime, words=words, face=face, **{**CAPTION_KEYS, **cfg, **keys})
+        ctx.stage = "graphics"
+        load_stages()["graphics"].fn(ctx)
+        ctx.stage = None
+        return ctx, read_artifact(ctx.w("graphics.json"), "graphics")
+
+    run.folder = folder
+    return run
+
+
+def corners(box):
+    x, y, w, h = (box[k] for k in "xywh")
+    return x, y, x + w, y + h
+
+
+def apart(a, b):
+    return a[2] <= b[0] + 1e-6 or b[2] <= a[0] + 1e-6 or a[3] <= b[1] + 1e-6 or b[3] <= a[1] + 1e-6
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("faces", [(FACE,), ([0.05, 0.1, 0.25, 0.4],), ([0.7, 0.1, 0.25, 0.4],), ()])
+def test_two_products_show_each_logo_once_clear_of_face_and_captions(show, faces):
+    ctx, doc = show(NAMES, faces=faces)
+    rows = doc["logos"]["shown"]
+    assert [(r["name"], r["out0"]) for r in rows] == [("Tern Desk", 3.0), ("Harbour Paint", 6.0)]
+    assert not doc["logos"]["skipped"] and all(r["licence"] == "We make it." for r in rows)
+    band = reserved(ctx)
+    on = {o["id"]: o for o in overlays.load(ctx) if o["kind"] == LG.KIND}
+    assert len(on) == 2
+    for r in rows:
+        x0, y0, x1, y1 = corners(r["box"])
+        assert band is not None and not band.hits((x0, y0, x1 - x0, y1 - y0))
+        assert x0 >= 0.039 and y0 >= 0.059 and x1 <= 0.961 and y1 <= 0.941
+        assert all(apart((x0, y0, x1, y1), (f[0], f[1], f[0] + f[2], f[1] + f[3])) for f in faces)
+        assert on[r["id"]]["out1"] == r["out1"] == pytest.approx(r["out0"] + 3.0)  # it leaves again
+    if faces:  # beside the face, at its height
+        face, box = faces[0], rows[0]["box"]
+        assert abs(box["y"] + box["h"] / 2 - face[1] - face[3] / 2) < 0.05
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_clip_comes_in_stands_and_leaves(show):
+    _, doc = show(NAMES)
+    r = doc["logos"]["shown"][0]
+    w, h = round(r["box"]["w"] * 1280), round(r["box"]["h"] * 720)
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", r["clip"], "-f", "rawvideo", "-pix_fmt", "rgba", "-"], capture_output=True, check=True
+    ).stdout
+    alpha = np.frombuffer(raw, np.uint8).reshape(-1, h, w, 4)[:, h // 2, w // 2, 3].astype(int)
+    assert len(alpha) == r["frames"] and alpha[0] < 120 and alpha[-1] < 120 and set(alpha[12:-10]) == {255}
+    assert all(np.diff(alpha[:9]) >= 0) and all(np.diff(alpha[-6:]) <= 0)
+
+
+def test_nothing_registered_nothing_shown(show):
+    ctx, doc = show({})
+    assert "logos" not in doc and not overlays.load(ctx)
+
+
+def test_a_logo_whose_name_is_not_said_is_not_shown(show):
+    ctx, doc = show({"Gull Notes": {"file": "tern.png"}})
+    assert doc["logos"]["shown"] == [] and "not said" in doc["logos"]["skipped"][0]["reason"] and not overlays.load(ctx)
+
+
+def test_nothing_shows_while_cards_are_off(show):
+    ctx, doc = show(NAMES, **{"graphics.enabled": False})
+    assert "logos" not in doc and not overlays.load(ctx)
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "why"),
+    [
+        (None, "", "has no licence note"),
+        ("bare.licence.txt", "  ", "is empty"),
+        ("bare.licence.json", '{"licence": "CC-BY-NC-4.0", "source": "x"}', "non-commercial"),
+        ("bare.licence.json", '{"licence": "written permission", "source": "x"}', "without its terms"),
+        ("bare.licence.json", "nonsense", "cannot be read"),
+    ],
+)
+def test_a_logo_without_a_note_is_not_shown_and_the_run_says_so(show, name, content, why):
+    draw(show.folder / "bare.png", note="")
+    if name:
+        (show.folder / name).write_text(content, encoding="utf-8")
+    ctx, doc = show({"Tern Desk": {"file": "bare.png"}})
+    assert doc["logos"]["shown"] == [] and why in doc["logos"]["skipped"][0]["reason"] and not overlays.load(ctx)
+
+
+@pytest.mark.parametrize("file", ["none.png", "mark.svg", "broken.png"])
+def test_a_file_that_cannot_be_shown_is_named(show, file):
+    (show.folder / "broken.png").write_bytes(b"no picture")
+    (show.folder / "broken.licence.txt").write_text("ours")
+    _, doc = show({"Tern Desk": {"file": file}})
+    assert doc["logos"]["shown"] == [] and file in doc["logos"]["skipped"][0]["reason"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_mention_without_room_waits_for_the_next(show):
+    names = {"Tern Desk": NAMES["Tern Desk"]}
+    everywhere = [0.0, 0.0, 1.0, 0.95]
+    ctx, doc = show(names, faces=(everywhere,))
+    assert doc["logos"]["shown"] == [] and "no place clear" in doc["logos"]["skipped"][0]["reason"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_one_can_be_taken_out_in_review(show):
+    ctx, doc = show(NAMES)
+    src = doc["logos"]["shown"][0]["src"]
+    (ctx.take / "edits.json").write_text(json.dumps({"graphics": [{"kind": LG.KIND, "t": src, "hide": True}]}))
+    ctx.stage = "graphics"
+    load_stages()["graphics"].fn(ctx)
+    got = read_artifact(ctx.w("graphics.json"), "graphics")["logos"]
+    assert [r["name"] for r in got["shown"]] == ["Harbour Paint"] and "Review" in got["skipped"][0]["reason"]
+
+
+def test_the_longer_name_is_meant():
+    logos = [
+        {"name": n, "phrases": p}
+        for n, p in (("Tern", ["Tern"]), ("Tern Desk", ["Tern Desk"]), ("Paint", ["paint", "the brush"]))
+    ]
+    words = [[k, k + 0.5, w] for k, w in enumerate("The Tern Desk, and Tern's brush. The brush!".split())]
+    got = LG.mentions(words, logos)
+    assert got == {"Tern Desk": [(1.0, "Tern Desk")], "Tern": [(4.0, "Tern")], "Paint": [(6.0, "the brush")]}
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (3840, 2160)])
+@pytest.mark.parametrize("shape", [(400, 400), (1200, 150), (150, 1200)])
+def test_the_logo_is_shown_whole_and_stands_out(tmp_path, size, shape):
+    W, H = size
+    for colour, ground in (((10, 20, 30, 255), LG.LIGHT), ((255, 250, 240, 255), LG.DARK)):
+        im = LG.card(draw(tmp_path / "x.png", colour, shape), W, H)
+        assert im.getpixel((im.width // 2, 2))[:3] == ground and im.getpixel((im.width // 2, im.height // 2))[:3] == colour[:3]
+        assert im.width <= 0.42 * W + 2 and im.height <= 0.3 * min(W, H) and im.getpixel((0, 0))[3] < 20
+        rgb = np.asarray(im.convert("RGB")).astype(int)
+        ink = np.argwhere(np.abs(rgb - np.array(colour[:3])).sum(-1) < 30)
+        (y0, x0), (y1, x1) = ink.min(0), ink.max(0) + 1
+        want = (shape[0] - 40) / (shape[1] - 40)
+        assert (x1 - x0) / (y1 - y0) == pytest.approx(want, rel=0.12)  # never stretched or cut
+        assert x0 > 0 and y0 > 0 and x1 < im.width and y1 < im.height

@@ -486,6 +486,7 @@ _shared(
     style=_template,
     min_gap=(0, 600),
     hold=(1, 20),
+    logo_hold=(1.2, 10),
 )
 _shared("graphics.lower_third", "the card's template and place", "at", template=_template)
 _shared("graphics.title_card", "the card's template and time", template=_template, hold=(0, 15))
@@ -506,6 +507,7 @@ for _card in ("lower_third", "title_card", "end_card", "end_screen"):
     _local(f"graphics.{_card}", "the text of one video", "title subtitle")
 _local("graphics.credit", "names the footage of one video", "text main")
 _local("graphics", "texts and web addresses of one video", "callouts quotes links")
+_local("graphics", "logos of others, which you may show and other people may not", "logos logo_dir")
 _shared(
     "scenes", "where explained things are drawn, and how", "enabled style paper ink accent fonts", most=(0, 20), apart_s=(0, 600)
 )

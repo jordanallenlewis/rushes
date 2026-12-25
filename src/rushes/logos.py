@@ -1,0 +1,206 @@
+"""A logo the user supplies, beside the speaker when its name is first said (#566, ``graphics.logos``).
+
+The profile names each logo, its file and the other ways to say it; Rushes brings none. Every file needs a note beside it
+that says why it may be shown: ``<name>.licence.json`` (``licence``, ``source`` and, unless it is free for everybody,
+``terms``: the same note as for sounds) or ``<name>.licence.txt`` in your own words. A logo without one is not shown,
+and the run says so.
+
+Invariants:
+- Each logo shows once, at its first mention. Test: tests/test_logos.py::test_two_products_show_each_logo_once_clear_of_face_and_captions
+- Without a registered logo nothing is drawn and nothing is recorded. Test: tests/test_logos.py::test_nothing_registered_nothing_shown
+- A file without a licence note is never shown. Test: tests/test_logos.py::test_a_logo_without_a_note_is_not_shown_and_the_run_says_so
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from .audio.soundscape import licence_problem
+from .cache import read_text_shared
+from .engines.graphics import LOSSLESS
+
+KIND = "logo-card"
+EXTENSIONS = (".png", ".webp", ".jpg", ".jpeg")
+AREA = 0.24  # a card's height and width, as one number, in short sides of the frame
+SHAPES = (0.8, 3.2)  # the plate is never narrower or longer than this
+PAD = 0.16  # ground around the logo, in heights of the plate
+ENTER_S, LEAVE_S = 0.3, 0.22
+MIN_S = 1.2
+LIGHT, DARK = (246, 246, 244), (22, 24, 28)  # the plate: the one the logo stands out from
+GAP = 0.02  # to the face, in widths of the frame
+PIXELS = 60_000_000
+
+
+def folder(cfg_dir: str, profile_dir: Path) -> Path:
+    path = Path(str(cfg_dir or "")).expanduser()
+    return path if path.is_absolute() else Path(profile_dir) / path
+
+
+def note_of(logo: Path) -> tuple[dict | None, str]:
+    """The licence note of a logo and what is wrong with it ("" when it may be shown)."""
+    doc, text = logo.with_name(logo.stem + ".licence.json"), logo.with_name(logo.stem + ".licence.txt")
+    try:
+        if doc.is_file():
+            meta = json.loads(read_text_shared(doc))
+            if not isinstance(meta, dict):
+                return None, f"{doc.name} is not a licence note"
+            why = licence_problem(meta)
+            return meta, f"{doc.name}: {why}" if why else ""
+        if text.is_file():
+            said = " ".join(read_text_shared(text).split())
+            return ({"licence": said[:400]}, "") if said else (None, f"{text.name} is empty")
+    except (OSError, ValueError):
+        return None, f"the licence note of {logo.name} cannot be read"
+    return None, f"{logo.name} has no licence note"
+
+
+def registered(cfg: dict[str, dict] | None, home: Path) -> list[dict]:
+    """Every logo of the profile: ``{name, phrases, path, note, problem}``."""
+    out = []
+    for name, raw in (cfg or {}).items():
+        file = Path(str((raw or {}).get("file") or "")).expanduser()
+        path = file if file.is_absolute() else home / file
+        note, problem = None, ""
+        if path.suffix.lower() not in EXTENSIONS:
+            problem = f"{path.name or 'the logo'} is not a PNG, WebP or JPEG picture"
+        elif not path.is_file():
+            problem = f"{path.name} is not there"
+        else:
+            note, problem = note_of(path)
+        phrases = [str(p) for p in [name, *((raw or {}).get("aliases") or [])] if str(p).strip()]
+        out.append({"name": str(name), "phrases": phrases, "path": path, "note": note, "problem": problem})
+    return out
+
+
+def files(cfg: dict[str, dict] | None, home: Path) -> list[Path]:
+    """What the cards depend on: the pictures and their notes that are there."""
+    rows = [r["path"] for r in registered(cfg, home)]
+    rows += [p.with_name(p.stem + end) for p in rows for end in (".licence.json", ".licence.txt")]
+    return [p for p in dict.fromkeys(rows) if p.is_file()]
+
+
+def _tokens(text: str) -> list[str]:
+    return [t.removesuffix("'s") for t in re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower().replace("’", "'"))]
+
+
+def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float, str]]]:
+    """Name -> every ``(output time, the words)`` it is said at, in order. ``words``: ``[[t0, t1, text]]`` of the edit. Where
+    one name begins or holds another ("Tern", "Tern Desk"), the longer one is meant."""
+    said = [(t, w) for w in words for t in _tokens(str(w[2]))]
+    tokens, hits = [t for t, _ in said], []
+    for logo in logos:
+        for phrase in logo["phrases"]:
+            if want := _tokens(phrase):
+                n = len(want)
+                hits += [(k, k + n, logo["name"], phrase) for k in range(len(tokens) - n + 1) if tokens[k : k + n] == want]
+    out: dict[str, list[tuple[float, str]]] = {logo["name"]: [] for logo in logos}
+    for a, b, name, phrase in sorted(hits, key=lambda h: (h[0], h[0] - h[1])):
+        if not any(x <= a and b <= y and y - x > b - a and other != name for x, y, other, _ in hits):
+            out[name].append((float(said[a][1][0]), phrase))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------- the card
+def _open(path: Path) -> Image.Image:
+    with Image.open(path) as im:
+        if im.width * im.height > PIXELS:
+            raise ValueError("it is too large")
+        logo = im.convert("RGBA")
+    box = logo.getchannel("A").getbbox()
+    if box is None:
+        raise ValueError("it is empty")
+    return logo.crop(box)
+
+
+def card(path: Path, W: int, H: int) -> Image.Image:
+    """The logo as it is, never recoloured or cut, on a plate it stands out from. Its own opaque ground is the plate."""
+    logo = _open(path)
+    opaque = min(logo.getchannel("A").tobytes()) > 250
+    if opaque:
+        ground, pad = logo.getpixel((0, 0))[:3], 0.0
+        corners = [logo.getpixel((x, y))[:3] for x in (0, logo.width - 1) for y in (0, logo.height - 1)]
+        if max(max(abs(a - b) for a, b in zip(c, ground)) for c in corners) < 12:
+            pad = PAD / 2
+    else:
+        small = logo.resize((64, 64))
+        rows = [(p[0] * 0.21 + p[1] * 0.72 + p[2] * 0.07, p[3]) for p in small.get_flattened_data()] if hasattr(
+            small, "get_flattened_data") else [(p[0] * 0.21 + p[1] * 0.72 + p[2] * 0.07, p[3]) for p in small.getdata()]  # fmt: skip
+        light = sum(v * a for v, a in rows) / max(1, sum(a for _, a in rows))
+        ground, pad = (DARK if light > 140 else LIGHT), PAD
+    shape = min(SHAPES[1], max(SHAPES[0], (logo.width / logo.height + 2 * pad) / (1 + 2 * pad)))
+    side = AREA * min(W, H)
+    h = side / math.sqrt(shape)
+    if (w := h * shape) > 0.42 * W:
+        w, h = 0.42 * W, 0.42 * W / shape
+    w, h = max(2, round(w / 2) * 2), max(2, round(h / 2) * 2)
+    k = min((w - 2 * pad * h) / logo.width, (h - 2 * pad * h) / logo.height)
+    size = max(1, round(logo.width * k)), max(1, round(logo.height * k))
+    plate = Image.new("RGBA", (w, h), (*ground, 255))
+    mark = logo.resize(size, Image.Resampling.LANCZOS)
+    plate.alpha_composite(mark, ((w - size[0]) // 2, (h - size[1]) // 2))
+    plate.putalpha(_round(w, h, round(h * 0.12)))
+    return plate
+
+
+def _round(w: int, h: int, r: int) -> Image.Image:
+    from PIL import ImageDraw  # noqa: PLC0415
+
+    mask = Image.new("L", (w * 4, h * 4))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * 4 - 1, h * 4 - 1), r * 4, fill=255)
+    return mask.resize((w, h), Image.Resampling.BOX)
+
+
+def beside(faces: list[tuple], w: float, h: float, margin: tuple[float, float]) -> list[tuple[float, float, float, float]]:
+    """Where a card of this size may go, best first: next to the face at its height, on the side with more room; then the
+    edges and corners of the frame. All in shares of the frame, inside its margins."""
+    mx, my = margin
+    out = []
+    if faces:
+        x0, y0 = min(f[0] for f in faces), min(f[1] for f in faces)
+        x1, y1 = max(f[0] + f[2] for f in faces), max(f[1] + f[3] for f in faces)
+        y = min(1 - my - h, max(my, (y0 + y1) / 2 - h / 2))
+        left = (max(mx, min((x0 - w) / 2, x0 - 3 * GAP - w)), y, w, h)
+        right = (min(1 - mx - w, max((x1 + 1 - w) / 2, x1 + 3 * GAP)), y, w, h)
+        out += [left, right] if x0 > 1 - x1 else [right, left]
+        out += [(x, my, w, h) for x, *_ in out]
+    for y in (my, (1 - h) / 2, 1 - my - h):
+        out += [(1 - mx - w, y, w, h), (mx, y, w, h)]
+    return out
+
+
+def clip(plate: Image.Image, frames: int, fps: float, rate: str, out: Path) -> None:
+    """The card coming in, standing and leaving, as a lossless clip with alpha of exactly ``frames`` frames."""
+    enter, leave = max(1, round(ENTER_S * fps)), max(1, round(LEAVE_S * fps))
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{plate.width}x{plate.height}", "-r", rate]
+    still = plate.tobytes()
+    with subprocess.Popen([*cmd, "-i", "-", *LOSSLESS, str(out)], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as proc:  # noqa: S603
+        try:
+            for k in range(frames):
+                inn, off = min(1.0, (k + 1) / enter), min(1.0, (frames - k) / leave)
+                a = 1 - (1 - inn) ** 3
+                b = 1 - (1 - off) ** 3
+                proc.stdin.write(still if a >= 1 and b >= 1 else _at(plate, 0.9 + 0.1 * a if a < 1 else 0.96 + 0.04 * b, a * b))  # type: ignore[union-attr]
+        except BrokenPipeError:
+            pass  # ffmpeg stopped: its own words say why
+        _, said = proc.communicate()
+    if proc.returncode:
+        raise RuntimeError(f"the logo could not be drawn: {said.decode('utf-8', 'replace')[-300:]}")
+
+
+def _at(plate: Image.Image, scale: float, alpha: float) -> bytes:
+    w, h = plate.size
+    dx, dy = w * (1 - 1 / scale) / 2, h * (1 - 1 / scale) / 2
+    out = plate.transform((w, h), Image.Transform.AFFINE, (1 / scale, 0, dx, 0, 1 / scale, dy), Image.Resampling.BICUBIC, fillcolor=(0, 0, 0, 0))  # fmt: skip
+    out.putalpha(out.getchannel("A").point(lambda v: round(v * alpha)))
+    return out.tobytes()
+
+
+def record(shown: list[dict], skipped: list[dict]) -> dict[str, Any]:
+    return {"shown": shown, "skipped": skipped}
