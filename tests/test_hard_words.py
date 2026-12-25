@@ -50,6 +50,29 @@ def test_an_edit_cut_by_its_sound_writes_no_filler(tmp_path):
     assert _written(ctx, build_edl(ctx)) == ["We", "um,", "start."]
 
 
+def _judged(tmp_path, engine: str, said: str):
+    """The checks on fillers and repeats for a finished edit whose captions say ``said``."""
+    from .test_trims import _qa
+
+    ctx = _cut_ctx(tmp_path, [("We", 1.0, 1.4)], [(1.0, 1.4)], 5.0)
+    ctx.profile.values |= {"cut.fillers": "remove", "cut.repeats": "remove", "cut.false_starts": "remove"}
+    return _qa(ctx, said, engine=engine)
+
+
+def test_repeats_in_an_edit_cut_by_its_sound_are_a_warning(tmp_path):
+    said = "we need to go we need to go home home now."
+    for engine, warns in (("words", False), ("silence", True)):
+        r = _judged(tmp_path / engine, engine, said)
+        assert r.gates["edit_no_repeats"] is False and r.gates["edit_no_doubles"] is False
+        assert ({"edit_no_repeats", "edit_no_doubles"} <= r.warn_only) is warns
+
+
+def test_a_written_filler_fails_whatever_cut_the_edit(tmp_path):
+    for engine in ("words", "silence"):
+        r = _judged(tmp_path / engine, engine, "we um start now.")
+        assert r.gates["captions_no_fillers"] is False and "captions_no_fillers" not in r.warn_only
+
+
 @pytest.mark.parametrize(
     ("said", "written"),
     [
@@ -144,6 +167,8 @@ def _ends(tail: list[float], word_t1: float) -> bool:
         ([-60.0] * 9, True),  # stop pressed right after the last word: its voice is over
         ([-35.0, -50.0, *[-58.0] * 7, -120.0], True),
         ([-20.0] * 9, False),  # still speaking
+        ([-60.0] * 8, True),
+        ([-60.0] * 7, False),
         ([-60.0] * 3, False),  # too little to tell a finished word from the pause inside one
         ([-120.0] * 9, False),  # cut off in the word, and padded with nothing
     ],

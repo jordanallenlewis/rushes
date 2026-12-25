@@ -1013,7 +1013,7 @@ def test_marker_double_before_a_function_word_is_a_repeat():
     assert detect(seq("it was so so good")) == []
 
 
-def _qa(ctx, caption_words, trims_doc=None):
+def _qa(ctx, caption_words, trims_doc=None, engine="words"):
     """The disfluency gates on ``caption_words`` (the final words_out text, 0.4 s apart)."""
     from pathlib import Path as _P
 
@@ -1023,7 +1023,7 @@ def _qa(ctx, caption_words, trims_doc=None):
     ctx.w("sentences.json").unlink()  # captions alone: no transcript behind them
     ctx.w("words.json").unlink()
     ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
-    edl = {"engine": "words", "fps": 30.0, "out_fps": 30.0, "source": "take.mp4", "source_duration": 1.0, "runtime": 1.0}
+    edl = {"engine": engine, "fps": 30.0, "out_fps": 30.0, "source": "take.mp4", "source_duration": 1.0, "runtime": 1.0}
     edl["pieces"] = [{"rush": "main", "src0": 0.0, "src1": 1.0, "out0": 0.0, "out1": 1.0, "f0": 0, "f1": 30}]
     edl |= {k: [] for k in ("cut_sentences", "kept_sentences", "chapters", "reject", "warnings")}
     ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", **edl}))
