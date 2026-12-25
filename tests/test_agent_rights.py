@@ -140,7 +140,82 @@ def test_asking_for_what_the_style_asks_for_gives_an_agent_no_right(project, mon
     assert not agent_rights.started_by_agent(run)
     assert signoff.counted(Ctx(take=take, outdir=run, profile=prof), signed)["signoffs"] == {}
     plain = Ctx(take=take, outdir=take / "_rushes" / "talking-head", profile=load("talking-head", None, None, hands_on))
+    agent_rights.claim(take, plain.outdir, plain.profile)
     assert signoff.counted(plain, signed) == signed  # its own request, in a style that does not ask
+
+
+def test_who_may_sign_and_what_counts_is_one_answer(tmp_path, monkeypatch, capsys):
+    """The person makes the style ask after an agent started: it is not sent round and round signing for nobody."""
+    from rushes import project_desk
+    from rushes.cli import main
+    from rushes.pipeline import Ctx
+
+    from .test_signoff import _folder, _styles
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    style = _styles(tmp_path, monkeypatch, mine="") / "mine.toml"
+    take = tmp_path / "take"
+    run = take / "_rushes" / "mine"
+    take.mkdir()
+    (take / "a.mp4").write_bytes(b"x")
+
+    def says() -> tuple:
+        """(may it sign, does show say so, does its signature count)"""
+        prof = load("mine")
+        doc = signoff.counted(Ctx(take=take, outdir=run, profile=prof), signoff.load(run))
+        shown = project_desk.show(take, prof, run)
+        return agent_rights.may_sign(run, take, prof), shown["agent_may_sign"], "cut" in doc["signoffs"]
+
+    _agent(monkeypatch)
+    agent_rights.claim(take, run, load("mine"))
+    _folder(run)
+    sign = lambda g: main(["signoff", g, str(take), "--profile", "mine", "--json"])  # noqa: E731
+    assert sign("cut") == 0 and says() == (True, True, True)
+    for asks in ("signoff = true", 'storyboard = "ask"'):
+        style.write_text(f'extends = "talking-head"\n[review]\n{asks}\n')
+        assert says() == (False, False, False)
+        assert sign("cut") == 2 and "the person's" in capsys.readouterr().out
+        shown = project_desk.show(take, load("mine"), run)
+        assert {r["state"] for r in shown["signoff"]} == {"unsigned"}
+    monkeypatch.setenv(agent_rights.ENV, "all")
+    assert sign("cut") == 0 and says() == (True, True, True)
+    capsys.readouterr()
+
+
+def test_an_approval_of_the_agent_ends_where_the_person_asks_to_look(tmp_path, monkeypatch):
+    """The same for the storyboard: it approved it, then the person asks to see storyboards first."""
+    from rushes.pipeline import Ctx
+    from rushes.storyboard import approve
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    run, prof = tmp_path / "_rushes" / "talking-head", load("talking-head")
+    ctx = Ctx(take=tmp_path, outdir=run, profile=prof)
+    _agent(monkeypatch)
+    agent_rights.claim(tmp_path, run, prof)
+    mine, theirs = {"by": "agent"}, {"by": "person"}
+    approve.remember(tmp_path, prof.name, "ask", own=True)
+    assert approve.counts(ctx, run, mine)
+    approve.remember(tmp_path, prof.name, "ask")
+    assert not approve.counts(ctx, run, mine) and approve.counts(ctx, run, theirs) and approve.counts(ctx, run, None)
+    with pytest.raises(RushesError, match="the person's"):
+        approve.withdraw(run, tmp_path, prof)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert approve.counts(ctx, run, mine)  # the person's own run follows what is there
+
+
+def test_asking_for_what_a_lock_holds_already(tmp_path, monkeypatch):
+    from rushes.profiles import ProfileError
+
+    from .test_signoff import _styles
+
+    lock = 'locks = ["review.signoff"]\n[review]\nsignoff = '
+    _styles(tmp_path, monkeypatch, on=f"{lock}true\n", off=f"{lock}false\n")
+    _agent(monkeypatch)
+    want = ["review.storyboard=ask", "review.signoff=true"]
+    assert load("on", None, None, want).get("review.signoff") is True and agent_rights.hands_on_fits(load("on"))
+    with pytest.raises(ProfileError, match="blocked_by_lock: review.signoff"):
+        load("off", None, None, want)
+    assert not agent_rights.hands_on_fits(load("off")) and agent_rights.hands_on_fits(load("talking-head"))
 
 
 @pytest.mark.parametrize("mode", ["none", "whatever"])

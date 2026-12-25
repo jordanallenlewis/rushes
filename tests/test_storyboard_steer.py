@@ -252,3 +252,32 @@ def test_places_agree_with_the_page(it):
         entries = {f"order/{k}": {"rank": r} for k, r in ranks.items()}
         kept = [r["id"] for r in edits.resolve(t.doc, t.said, entries)["parts"] if r["keep"]]
         assert kept.index(A) == to
+
+
+def test_an_approval_of_an_agent_does_not_stand_in_for_the_persons(it, monkeypatch):
+    """The agent approved its own project; then the person asks to see the storyboard first."""
+    from rushes import agent_rights, project_desk
+    from rushes.pipeline import Ctx
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    agent_rights._save(it.run, {"started_by": "agent", "profile": "talking-head"})
+    seen = it.view()["approval"]["seen"]
+    say = lambda by: approve.approve(it.take, it.run, "talking-head", seen=seen, profile=it.prof, by=by)["by"]  # noqa: E731
+    ctx = Ctx(take=it.take, outdir=it.run, profile=it.prof)
+    shown = lambda: project_desk.show(it.take, it.prof, it.run)  # noqa: E731
+    assert say("person") == "agent" and it.view()["approval"]["state"] == "approved"
+    assert approve.Gate(ctx, "ask")._refusal(ctx) is None
+    approve.remember(it.take, "talking-head", "ask")
+    assert (
+        it.view()["approval"]["state"] == "none" and "waiting for your approval" in approve.Gate(ctx, "ask")._refusal(ctx).message
+    )
+    assert (shown()["storyboard"]["state"], shown()["step"], shown()["agent_may_sign"]) == ("made", "approve", False)
+    with pytest.raises(RushesError, match="the person's"):
+        say("person")
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert say("person") == "person"
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert it.view()["approval"]["state"] == "approved" and shown()["step"] == "run"
+    monkeypatch.setenv(agent_rights.ENV, "all")
+    assert say("person") == "person"  # exactly this was approved by the person, and stays so

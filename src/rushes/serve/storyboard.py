@@ -329,7 +329,7 @@ def _captions_on(prof: str, dirs: list[str]) -> bool:
 def decide(take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
     """The person approves exactly what the page shows (``seen``), or takes the approval back."""
     if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
-        approve.withdraw(run)
+        approve.withdraw(run, take, prof)
         return {"approved": False}
     seen = body.get("seen")
     if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:

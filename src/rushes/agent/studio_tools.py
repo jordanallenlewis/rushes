@@ -242,7 +242,7 @@ _ALL = [
         "rushes_signoff",
         "Sign off the cut, then the look, then the package (titles, captions, graphics), each after looking at it; the final video "
         "waits for all three in a hands-on run. status: which are signed, by whom, and which changed since. A run with tier draft makes a small video to look at first. Refused where the "
-        "person keeps the sign-off.",
+        "sign-off is the person's: then ask them.",
         "signoff",
         {
             "action": _pick("What to sign, or status.", "status", "cut", "look", "package"),
@@ -341,7 +341,7 @@ _ALL = [
     StudioTool(
         "rushes_versions",
         "The finished versions of the video. list; compare two: what changed; revert to one: its video and its edits come back as "
-        "the newest version.",
+        "the newest version. Where the sign-offs are the person's, only to one they signed (may_go_back in list).",
         "version",
         {
             "action": _pick("What to do.", "list", "compare", "revert"),

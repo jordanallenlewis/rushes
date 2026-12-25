@@ -131,9 +131,11 @@ def _prune(ctx: Ctx) -> None:
 
 
 # -------------------------------------------------------------------------------------------------------- bringing back
-def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]]) -> list[str]:
+def bring_back(
+    ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], *, wait: frozenset[str] = frozenset()
+) -> list[str]:
     """Put back every kept result this run would make again, in stage order, each only when everything it depends on
-    stands. The names of the stages brought back."""
+    stands. ``wait``: stages whose sign-offs are looked at first, when it is their turn. The names of the stages brought back."""
     if not wanted(ctx) or not folder(ctx).is_dir():
         return []
     skip = ctx.p("stages.skip") or []
@@ -145,7 +147,7 @@ def bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[
             try:
                 stood, key = _finished(ctx, stages[n])
                 if not stood:
-                    if not _restore(ctx, stages[n], key):
+                    if n in wait or not _restore(ctx, stages[n], key):
                         continue
                     back.append(n)
             except (OSError, RushesError) as e:  # an input that cannot be read: the stage itself reports it

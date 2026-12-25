@@ -616,6 +616,123 @@ def test_a_draft_with_the_request_hands_the_project_over(tmp_path, monkeypatch):
     assert not agent_rights.may_sign(run, tmp_path, "talking-head") and not agent_rights.started_by_agent(run)
 
 
+def _styles(tmp_path, monkeypatch, **styles: str):
+    """Styles of the person, where an agent session finds them too."""
+    from .programs import set_home
+
+    folder = tmp_path / "home" / ".config" / "rushes" / "profiles"
+    folder.mkdir(parents=True)
+    set_home(monkeypatch, tmp_path / "home")
+    for name, text in styles.items():
+        (folder / f"{name}.toml").write_text(f'extends = "talking-head"\n{text}')
+    return folder
+
+
+@pytest.mark.parametrize("first", [("--no-signoff",), (), ("--set", "review.signoff=false")])
+def test_an_old_hands_off_opens_no_style_that_asks(tmp_path, monkeypatch, capsys, first):
+    """Once without, then held again: the agent's own style, sent to that folder, is held too."""
+    from rushes import pipeline
+    from rushes.cli import main
+
+    _styles(tmp_path, monkeypatch, mine="[review]\nsignoff = true\n")
+    take = tmp_path / "take"
+    run = take / "_rushes" / "mine"
+    _folder(run)
+    pipeline.load_stages()
+    made = []
+    monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", lambda ctx: made.append(ctx.outdir))
+    only = ["run", str(take), "--only", "render", "--force", "--json"]
+    main([*only, "--profile", "mine"])
+    main([*only, "--profile", "mine", *first])
+    signoff.remember(take, "mine", False)  # and as an older Rushes wrote it down
+    theirs = len(made)
+    assert main([*only, "--profile", "mine", "--set", "captions.max_chars=22"]) == 1
+    assert signoff._modes(take).get("mine") is not False  # the last word of the person is that it waits
+    _as_agent(monkeypatch)
+    for style in ("talking-head", "mine"):
+        assert main([*only, "--profile", style, "--out", str(run), "--set", "captions.max_chars=22"]) == 1, style
+    assert len(made) == theirs
+    capsys.readouterr()
+
+
+def test_a_style_that_asks_since_today_holds_its_folder(tmp_path, monkeypatch):
+    """No run since then: neither an old note nor the last run knows it, only the style."""
+    folder = _styles(tmp_path, monkeypatch, mine="")
+    run = tmp_path / "_rushes" / "mine"
+    _folder(run)
+    signoff.remember(tmp_path, "mine", False)
+    _as_agent(monkeypatch)
+    assert not signoff.asked(tmp_path, "talking-head", run)
+    (folder / "mine.toml").write_text('extends = "talking-head"\n[review]\nsignoff = true\n')
+    assert signoff.asked(tmp_path, "talking-head", run) and signoff.asked(tmp_path / "other", "vlog", run)
+    (folder / "mine.toml").write_text("not a style")  # nobody can say: the person looks
+    assert signoff.asked(tmp_path, "talking-head", run)
+
+
+def test_hands_off_in_a_style_that_asks_is_about_that_run(tmp_path, monkeypatch):
+    from rushes.profiles import load
+
+    _styles(tmp_path, monkeypatch, mine="[review]\nsignoff = true\n")
+    run = tmp_path / "_rushes" / "mine"
+    signoff.settle_request(tmp_path, run, load("mine"), no_signoff=True)
+    assert "mine" not in signoff._modes(tmp_path)
+    _as_agent(monkeypatch)
+    assert signoff.asked(tmp_path, "talking-head", run)
+
+
+def test_an_agents_own_hands_on_is_no_request_of_the_person(tmp_path, monkeypatch, capsys):
+    """In a project the person runs without questions: the next plain run, of either, is as before."""
+    from rushes import project_desk
+    from rushes.cli import main
+    from rushes.profiles import load
+    from rushes.storyboard import approve
+
+    take = tmp_path / "take"
+    run = take / "_rushes" / "talking-head"
+    take.mkdir()
+    (take / "a.mp4").write_bytes(b"x")
+    _folder(run)
+    from rushes import pipeline
+
+    pipeline.load_stages()
+    monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", lambda ctx: None)
+    only = ["run", str(take), "--only", "render", "--force", "--json"]
+    assert main(only) == 0
+    _as_agent(monkeypatch)
+    assert main([*only, "--set=review.signoff=true"]) == 1  # it waits, as the agent wanted
+    assert not signoff.asked(take, "talking-head", run)
+    assert main(only) == 0 and "talking-head" not in signoff._modes(take)
+    approve.remember(take, "talking-head", "ask", own=True)
+    ctx = pipeline.Ctx(take=take, outdir=run, profile=load("talking-head"))
+    assert approve.mode_of(ctx) == "ask"  # it goes on waiting for what it wanted to look at
+    _as_agent(monkeypatch, False)
+    assert approve.mode_of(ctx) == "off" and approve.asked_by_person(take, "talking-head") is None
+    assert not project_desk.show(take, load("talking-head"), run)["asks_first"]
+    assert main(only) == 0
+    assert main([*only, "--set=review.signoff=true"]) == 1  # now the person asks
+    _as_agent(monkeypatch)
+    assert signoff.asked(take, "talking-head", run)
+    approve.remember(take, "talking-head", "auto")
+    approve.remember(take, "talking-head", "ask", own=True)
+    assert approve.asked_by_person(take, "talking-head") == "auto"  # what the person said stays
+    capsys.readouterr()
+
+
+def test_an_agents_hands_on_run_leaves_the_persons_storyboard_setting(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+    from rushes.storyboard import approve
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
+    _as_agent(monkeypatch)
+    assert main([*run, "--set=review.storyboard=ask", "--set=review.signoff=true"]) == 1
+    _as_agent(monkeypatch, False)
+    assert approve.asked_by_person(take, "talking-head") is None
+    capsys.readouterr()
+    assert main(run) == 0, capsys.readouterr().out
+    capsys.readouterr()
+
+
 def test_a_request_that_cannot_be_kept_stops_no_run(tmp_path):
     (tmp_path / "_rushes").write_text("a file where the folder would be")
     signoff.remember(tmp_path, "vlog", True)

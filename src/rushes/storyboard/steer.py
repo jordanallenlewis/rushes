@@ -298,7 +298,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
-    state = approve.state(t.run, t.doc, t.entries, t.said)
+    state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
     used: dict[str, list[int]] = {}
     for p in parts:
         for s in p.get("pictures", []):

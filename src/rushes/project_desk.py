@@ -105,6 +105,21 @@ def add(take: Path, files: list[str]) -> dict:
     return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
 
 
+def check_restore(take: Path, trash_id: str) -> None:
+    """An agent session brings back no finished video from the trash that the person did not sign, where they asked to."""
+    from . import agent_rights, profiles  # noqa: PLC0415
+
+    run = Path(take) / "_rushes" / projects.TRASH_DIR / str(trash_id)
+    if not agent_rights.origin.guarded() or run.parent.name != projects.TRASH_DIR or not (run / "out" / "master.mp4").is_file():
+        return
+    name = run.name.partition("~")[0]
+    try:
+        prof: Any = profiles.load(name, validate_it=False)
+    except profiles.ProfileError:
+        prof = name
+    agent_rights.check_video(run, take, prof, agent_rights.video_steps(run), "bring this project back")
+
+
 # ------------------------------------------------------------------------------------------------------ where it stands
 def _state(run: Path) -> dict[str, Any]:
     got = projects._read_json(run / "state.json").get("stages")  # noqa: SLF001
@@ -119,8 +134,12 @@ def stopped(stages: dict[str, Any]) -> dict | None:
     """Why the last build stopped: the step, what it said and what to do. ``interrupted``: somebody stopped it, or its
     process ended in the middle of a step (no run is there any more, and a step still says it is running)."""
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
+    from .signoff import SAYS, VIDEOS  # noqa: PLC0415
 
     failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held", "running")]
+    waits = [r for r in failed if r[1] in VIDEOS and r[2]["status"] == "held" and str(r[2].get("error") or "").startswith(SAYS)]
+    if len(waits) == len(failed):  # nothing but the sign-offs is missing: the final video says it for the vertical cuts too
+        failed.sort(key=lambda r: r[1] != "render")
     if (stages.get("render") or {}).get("status") == "held":  # what failed after it was about the video before this one
         after = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]
         failed = [r for r in failed if r[1] not in after or r[2]["status"] == "running"]
@@ -251,15 +270,16 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     take, run = Path(take), Path(run)
     ctx = Ctx(take=take, outdir=run, profile=prof)
     stages = load_state(ctx)["stages"] if (run / "state.json").is_file() else {}
+    new = (
+        not ((run / projects.PROJECT_FILE).is_file() or stages or agent_rights.persons(take, prof, run))
+        and agent_rights.mode() == "own"
+    )
     out: dict[str, Any] = {
         "take": take.name, "profile": prof.name, "sources": sources(take), "running": run.is_dir() and projects._live(run),  # noqa: SLF001
         "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
         "steps": {n: s.get("status") for n, s in stages.items()}, "outputs": [],
         # null before the work starts: only then is it known whose project it is
-        "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run, take, prof.name)
-                                                                  and not signoff.asked(take, prof.name, run))
-        if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"
-        else None,
+        "agent_may_sign": None if new else agent_rights.agent_may_sign(run, take, prof),
     }  # fmt: skip
     out["stopped"] = None if out["running"] else stopped(stages)
     if (run / "work/storyboard/proposal.json").is_file():
@@ -268,17 +288,17 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             out["storyboard"] = {"state": "unreadable"}  # made by another version of Rushes: it can be made again
         else:
             doc, _, entries, said, _ = got
-            state = approve.state(run, doc, entries, said)
+            state = approve.state(run, doc, entries, said, ctx=ctx)
             out["storyboard"] = {k: state[k] for k in ("state", "at", "by")}
             if state["state"] == "none":  # nobody approved it, and it is there
-                out["storyboard"]["state"] = _board(run)
+                out["storyboard"]["state"] = "made" if _board(run) == "approved" else _board(run)
             board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
             out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
     if (run / "out").is_dir():
         out["outputs"] = [
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
         ]
-    signed = signoff.group_status(signoff.counted(ctx, signoff.load(run)), signoff.fingerprints(stages)) if stages else []
+    signed = signoff.standing(ctx)[1] if stages else []
     out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
     out["draft"] = _draft(run, stages)
     out["changes_waiting"] = _waiting(ctx) if any(o["path"] == "out/master.mp4" for o in out["outputs"]) else None
@@ -310,7 +330,7 @@ def _next(d: dict) -> tuple[str, str]:
         return "run", "The last run was stopped. Run it again: the finished steps are kept."
     if stop and stop["state"] == "failed":
         return "fix", f"The step {stop['stage']} failed. Read why, fix it and run again."
-    if stop and stop["stage"] == "render" and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):
+    if stop and stop["stage"] in ("render", "shorts") and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):
         if not r["can_sign"]:
             return "run", "Some steps the sign-off covers have not finished. Run it."
         if d.get("edits_newer"):

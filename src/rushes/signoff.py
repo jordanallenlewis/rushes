@@ -8,7 +8,11 @@ Each sign-off says who signed: a ``person`` or an ``agent``, which may only wher
 
 What a person asked for once (hands-on in the studio, ``--set review.signoff=true``) is kept per take and profile in
 ``<take>/_rushes/signoff-modes.json``. It holds every later run of an agent session, which cannot take it back; a person's
-own run does what it says itself, and ``--no-signoff`` or ``--set review.signoff=false`` takes the request back.
+own run does what it says itself, and ``--no-signoff`` or ``--set review.signoff=false`` takes the request back. In a
+style that asks by itself these two are about that one run, and what was taken back before counts no more.
+
+A sign-off is for the keys it was given for. One that was given for these keys before (``earlier``) counts again when they
+come back, by an undone edit or an earlier version.
 
 The record is ``<run>/signoff.json`` (``rushes.signoff/1``). Title/description drafts and thumbnails are made after the
 master in the stage order (they read qa.json and meta.json), so the package sign-off records their keys as ``drafts``
@@ -16,6 +20,7 @@ when they exist and reports a change, but they never hold the render that produc
 
 Invariants:
 - An agent session never renders past a sign-off a person asked for. Test: tests/test_signoff.py::test_an_agent_never_runs_past_a_sign_off_a_person_asked_for
+- No earlier ``--no-signoff`` leads an agent past a style that asks. Test: tests/test_signoff.py::test_an_old_hands_off_opens_no_style_that_asks
 """
 
 from __future__ import annotations
@@ -40,13 +45,16 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # look and sound: grade/picture plan, the mix (audio; its key holds the qa loudness thresholds it checks), matte,
     # skin, bokeh, camera overlay
     "look": ("picture", "audio", "matte", "skin", "bokeh", "camoverlay"),
-    # what is packaged before the master: graphics, the chapter strip and captions
-    "package": ("graphics", "chapterstrip", "scenes", "spokentype", "captions"),
+    # what is packaged before the master: graphics, the chapter strip, captions and the sound effects on them
+    "package": ("graphics", "chapterstrip", "scenes", "spokentype", "captions", "sfx"),
 }
+ADDED = frozenset({"sfx"})  # covered since later: a sign-off of before that does not name it still counts for a person
 DRAFTS: dict[str, tuple[str, ...]] = {"package": ("package", "thumbnails")}  # after the master: recorded, not gating
 GATED_STAGE = "render"
+VIDEOS = ("render", "shorts")  # what an agent session makes only when it is signed; a person's sign-off holds the first
 FILE = "signoff.json"
 HISTORY_MAX = 200
+EARLIER_MAX = 60
 MODES_FILE = "signoff-modes.json"  # <take>/_rushes: per profile whether a person asked for the sign-offs
 SAYS = "review.signoff is on"  # how the reason of a held render starts
 _LOCK = threading.Lock()
@@ -95,14 +103,22 @@ def fingerprints(stages: dict) -> dict[str, str | None]:
     return out
 
 
-def _one(rec: dict | None, group: str, fps: dict) -> dict:
-    stages = GROUPS[group]
+def _differs(rec: dict, group: str, fps: dict) -> list[str]:
+    signed = rec.get("stages") or {}
+    return [n for n in GROUPS[group] if signed.get(n) != fps.get(n) and (n in signed or n not in ADDED)]
+
+
+def _one(doc: dict, group: str, fps: dict) -> dict:
+    """The sign-off that is for these keys, else the newest one with what changed since."""
+    stages, rec = GROUPS[group], (doc.get("signoffs") or {}).get(group)
+    if not rec or _differs(rec, group, fps):
+        before = [r for r in doc.get("earlier") or [] if r.get("group") == group]
+        rec = next((r for r in reversed(before) if not _differs(r, group, fps)), rec)
     missing = [n for n in stages if fps.get(n) is None]
     row: dict[str, Any] = {"group": group, "stages": list(stages), "missing": missing}
     if not rec:
         return {**row, "state": "unsigned", "changed": [], "drafts_changed": [], "at": None, "by": None, "note": "", "sample": ""}
-    signed = rec.get("stages") or {}
-    changed = [n for n in stages if signed.get(n) != fps.get(n)]
+    changed = _differs(rec, group, fps)
     drafts = rec.get("drafts") or {}
     drafts_changed = [n for n in DRAFTS.get(group, ()) if n in drafts and drafts[n] != fps.get(n)]
     return {
@@ -122,7 +138,7 @@ def group_status(doc: dict, fps: dict) -> list[dict]:
     yet), ``drafts_changed`` and ``can_sign`` (members all have fingerprints and every earlier group is signed)."""
     rows, earlier_ok = [], True
     for g in ORDER:
-        r = _one((doc.get("signoffs") or {}).get(g), g, fps)
+        r = _one(doc, g, fps)
         r["can_sign"] = earlier_ok and not r["missing"]
         earlier_ok = earlier_ok and r["state"] == "signed"
         rows.append(r)
@@ -141,9 +157,11 @@ def sign(
     run_args: str = "<take>",
     by: str = "person",
     leave: bool = False,
+    record: dict | None = None,
 ) -> dict:
     """Record ``group`` as signed for the current fingerprints (pure: returns the new record). Usage errors: an unknown
-    group, an earlier group not signed for the current fingerprints, a member stage that has not run."""
+    group, an earlier group not signed for the current fingerprints, a member stage that has not run. ``record``: the whole
+    record, where ``doc`` is only what counts of it."""
     if group not in GROUPS:
         raise RushesError(
             "usage", f"unknown sign-off {group!r}; sign-offs: {', '.join(ORDER)}", fix="rushes signoff cut|look|package"
@@ -178,7 +196,16 @@ def sign(
         rec["leave"] = True  # an agent, with the person's leave to sign for them
     if review_pack:
         rec["review_pack"] = review_pack
+    doc = doc if record is None else record  # what does not count for this session is not taken away
+    old = (doc.get("signoffs") or {}).get(group)
     out = {**doc, "signoffs": {**(doc.get("signoffs") or {}), group: rec}}
+    if old and old.get("stages") != rec["stages"]:  # it stays good for the video it was given for
+        kept = [
+            r
+            for r in doc.get("earlier") or []
+            if (r.get("group"), r.get("stages")) not in ((group, s["stages"]) for s in (old, rec))
+        ]
+        out["earlier"] = [*kept, {**old, "group": group}][-EARLIER_MAX:]
     out["history"] = [*(doc.get("history") or []), {"at": at, "group": group, "action": "sign", "by": by}][-HISTORY_MAX:]
     return out
 
@@ -208,15 +235,15 @@ def _modes(take: Path) -> dict[str, bool] | None:
     return {k: v for k, v in got.items() if isinstance(v, bool)} if isinstance(got, dict) else None
 
 
-def remember(take: Path, prof: str, asks: bool) -> None:
-    """Keep whether a person wants to sign off before the final video of this take and profile."""
+def remember(take: Path, prof: str, asks: bool | None) -> None:
+    """Keep whether a person wants to sign off before the final video of this take and profile (None: nothing was said)."""
     from .cache import atomic_write  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
     with _LOCK:
         modes = _modes(take)
-        new = {**(modes or {}), prof: asks}
-        if new == modes or modes is None and asks:  # a damaged note holds everything already, and says no less
+        new = {k: v for k, v in (modes or {}).items() if k != prof} | ({} if asks is None else {prof: asks})
+        if new == modes or modes is None and asks is not False:  # a damaged note holds everything already, and says no less
             return
         try:
             with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
@@ -228,7 +255,7 @@ def remember(take: Path, prof: str, asks: bool) -> None:
 def _waits(run: Path, take: Path, prof: str) -> bool:
     """Whether the last run of a person's project asked for the sign-offs, by its style or before requests were kept, and
     nobody took that back for the style it was made in."""
-    from .agent_rights import recorded, started_by_agent  # noqa: PLC0415
+    from .agent_rights import asked_itself, recorded, started_by_agent  # noqa: PLC0415
 
     state = recorded(run, "state.json")
     stages, values = state.get("stages"), state.get("profile_values")
@@ -236,48 +263,74 @@ def _waits(run: Path, take: Path, prof: str) -> bool:
     waits = isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
     if not waits and not (isinstance(values, dict) and values.get("review.signoff") is True):
         return False
-    return (_modes(take) or {}).get(str(state.get("profile") or prof)) is not False and not started_by_agent(run)
+    taken_back = (_modes(take) or {}).get(str(state.get("profile") or prof)) is False
+    return not taken_back and not started_by_agent(run) and not asked_itself(run)
 
 
 def asked(take: Path, prof: str, run: Path) -> bool:
-    """Whether a person asked for the sign-offs here: of this take and profile, or of what is made in this run folder,
-    whatever take and profile a call names with it. A note that cannot be read counts as yes."""
-    from .agent_rights import asks_sign_off  # noqa: PLC0415
+    """Whether a person asked for the sign-offs here: of this take and profile, or of what is made in this run folder or
+    in the one around it, whatever take and profile a call names with it. A note that cannot be read counts as yes."""
+    from . import agent_rights  # noqa: PLC0415
 
     run, own = Path(run), _modes(take)
-    if own is None or own.get(prof) or asks_sign_off(run):
+    if own is None or own.get(prof):
         return True
-    if run.parent.name == "_rushes":  # the folder of a take and a profile of its own
-        owner = _modes(run.parent.parent)
-        if owner is None or owner.get(run.name):
+    for folder, style in agent_rights.run_folders(run):
+        if agent_rights.asks_sign_off(folder):
             return True
-    return any(_waits(r, take, prof) for r in (run, Path(take) / "_rushes" / prof))
+        if style:  # the folder of a take and a profile of its own
+            owner = _modes(folder.parents[1 if folder.name == style else 2])
+            if owner is None or owner.get(style) or agent_rights.style_asks(style):
+                return True
+        made_in = agent_rights.recorded(folder, "state.json").get("profile")
+        if made_in != style and isinstance(made_in, str) and agent_rights.style_asks(made_in) or _waits(folder, take, prof):
+            return True
+    return _waits(Path(take) / "_rushes" / prof, take, prof)
+
+
+def _note(write: Any, folder: Path, *said: bool) -> None:
+    from .util import log  # noqa: PLC0415
+
+    try:
+        write(folder, *said)
+    except (OSError, RushesError) as e:
+        log(f"sign-off: the request could not be kept in the project ({type(e).__name__})")
 
 
 def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False) -> None:
     """At the start of a run: keep what a person says about the sign-offs, and give the run of an agent session what a
     person asked for, as if it said so itself (the cut reads the setting, so without it the agent would make another one)."""
     from . import agent_rights  # noqa: PLC0415
-    from .util import log  # noqa: PLC0415
 
     key = "review.signoff"
     if agent_rights.origin.guarded():
-        if not prof.get(key) and asked(take, prof.name, run):
+        theirs = asked(take, prof.name, run)
+        if not prof.get(key) and theirs:
             prof.values[key], prof.source[key] = True, MODES_FILE
+        elif prof.get(key) and prof.source.get(key) == "--set" and not theirs:
+            _note(agent_rights.note_own_request, run, True)
         if prof.name not in (_modes(take) or {}) and _waits(Path(take) / "_rushes" / prof.name, take, prof.name):
             remember(take, prof.name, True)  # so far only the held render says so
         return
-    asks = False if no_signoff else bool(prof.get(key)) if prof.source.get(key) == "--set" else None
+    if prof.get(key) and agent_rights.asked_itself(run):
+        _note(agent_rights.note_own_request, run, False)  # now a person's run waits for them
+    said = prof.source.get(key) == "--set"
+    asks = False if no_signoff else bool(prof.get(key)) if said else None
+    home = Path(take) / "_rushes" / prof.name
+    if prof.get(key) and not said:  # the style asks, each time anew: hands-off is about this run only
+        if no_signoff or (_modes(take) or {}).get(prof.name) is False:
+            remember(take, prof.name, None)
+        if no_signoff:
+            for folder in {Path(run), home}:
+                _note(agent_rights.note_request, folder, False)
+        return
     if asks is None or not asks and not asked(take, prof.name, run):
         return
     remember(take, prof.name, asks)
-    try:
-        for folder in {Path(run)} if asks else {Path(run), Path(take) / "_rushes" / prof.name}:
-            agent_rights.note_request(folder, asks)
-        if asks:
-            agent_rights.hand_over(run)
-    except (OSError, RushesError) as e:
-        log(f"sign-off: the request could not be kept in the project ({type(e).__name__})")
+    for folder in {Path(run)} if asks else {Path(run), home}:
+        _note(agent_rights.note_request, folder, asks)
+    if asks:
+        _note(agent_rights.hand_over, run)
 
 
 def keep_request(take: Path, prof: str) -> None:
@@ -288,26 +341,59 @@ def keep_request(take: Path, prof: str) -> None:
         remember(take, prof, True)
 
 
-def enforced(ctx: Ctx) -> bool:
+def enforced(ctx: Ctx, stage: str = GATED_STAGE) -> bool:
+    """Whether ``stage`` waits for the sign-offs. The vertical cuts wait only in an agent session, where they are the
+    person's: beside a signed video it puts no other one."""
     from . import agent_rights  # noqa: PLC0415
+
+    if stage != GATED_STAGE:
+        guarded = agent_rights.origin.guarded()
+        return stage in VIDEOS and guarded and agent_rights.persons(ctx.take, ctx.profile, ctx.outdir)
 
     if ctx.p("review.signoff", False) or agent_rights.reserved():
         return True
     return agent_rights.origin.guarded() and asked(ctx.take, ctx.profile.name, ctx.outdir)
 
 
-def counted(ctx: Ctx, doc: dict) -> dict:
-    """The record without the signatures that do not count here: where a person asked to sign off, an agent's counts only
-    when the person let it sign for them (``rushes mcp --sign-off all``), whenever and through whatever folder it came."""
+def count(doc: dict, *, agents: bool) -> dict:
+    """The record without the signatures that do not count. ``agents``: an agent may sign here. Where it may not, only what
+    it signed with the person's leave (``rushes mcp --sign-off all``) counts."""
     from . import agent_rights  # noqa: PLC0415
 
-    key = "review.signoff"
-    own = agent_rights.origin.guarded() and ctx.profile.source.get(key) == "--set"  # an agent that asks itself for a hands-on run
-    theirs = bool(ctx.p(key, False)) and not own or agent_rights.reserved()
-    if not theirs and not asked(ctx.take, ctx.profile.name, ctx.outdir):
+    if agents:
         return doc
-    good = {g: r for g, r in (doc.get("signoffs") or {}).items() if r.get("by") != agent_rights.origin.AGENT or r.get("leave")}
-    return {**doc, "signoffs": good}
+    session = agent_rights.origin.guarded()
+
+    def good(group: str, r: dict) -> bool:
+        if session and any(n not in (r.get("stages") or {}) for n in ADDED.intersection(GROUPS[group])):
+            return False  # nobody can say whether the person signed what this session would make now
+        return r.get("by") != agent_rights.origin.AGENT or bool(r.get("leave"))
+
+    out = {**doc, "signoffs": {g: r for g, r in (doc.get("signoffs") or {}).items() if good(g, r)}}
+    return out | ({"earlier": [r for r in doc["earlier"] if good(r["group"], r)]} if doc.get("earlier") else {})
+
+
+def counted(ctx: Ctx, doc: dict) -> dict:
+    """The record without the signatures that do not count here: an agent's counts where an agent may give one
+    (``agent_rights.agents``), whenever and through whatever folder it came."""
+    from . import agent_rights  # noqa: PLC0415
+
+    return count(doc, agents=agent_rights.agents(ctx.outdir, ctx.take, ctx.profile))
+
+
+def standing(ctx: Ctx, doc: dict | None = None) -> tuple[dict, list[dict]]:
+    """``(keys, rows)`` of what there is to sign now: the edit as the last run made it, or after somebody went back to an
+    earlier version the steps of that one. What was signed for another version is never shown beside it."""
+    from . import agent_rights  # noqa: PLC0415
+    from .pipeline import load_state  # noqa: PLC0415
+
+    back = agent_rights.put_back_steps(ctx.outdir)
+    doc = counted(ctx, load(ctx.outdir)) if doc is None else doc
+    if back is None:
+        fps = fingerprints(load_state(ctx)["stages"])
+        return fps, group_status(doc, fps)
+    fps = {n: back.get(n) for g in ORDER for n in (*GROUPS[g], *DRAFTS.get(g, ()))}
+    return fps, group_status(doc if back else {}, fps)
 
 
 def holding(ctx: Ctx) -> list[dict]:
@@ -326,10 +412,10 @@ def describe(bad: list[dict]) -> str:
     )
 
 
-def gate(ctx: Ctx, *, override: bool = True) -> RushesError | None:
+def gate(ctx: Ctx, *, override: bool = True, stage: str = GATED_STAGE) -> RushesError | None:
     """Why the render may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
     ``override=False``), or all three signed for the current stage keys."""
-    if not enforced(ctx) or (override and getattr(ctx, "no_signoff", False)):
+    if not enforced(ctx, stage) or (override and getattr(ctx, "no_signoff", False)):
         return None
     bad = holding(ctx)
     if not bad:
@@ -339,6 +425,6 @@ def gate(ctx: Ctx, *, override: bool = True) -> RushesError | None:
     return RushesError(
         "gate_failed",
         f"{SAYS} and the final render needs cut, look and package signed for the current stage keys: {describe(bad)}",
-        stage=GATED_STAGE,
+        stage=stage,
         fix=f"review, then `rushes signoff {first} {at}` (see `rushes signoff status {at}`), or pass --no-signoff",
     )

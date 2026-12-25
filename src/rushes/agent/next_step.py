@@ -183,7 +183,7 @@ class Guide:
 
     def _show(self, args: dict) -> dict | None:
         """Where the project of a call stands, as ``rushes project show`` says it."""
-        from .. import profiles, project_desk  # noqa: PLC0415
+        from .. import agent_rights, profiles, project_desk  # noqa: PLC0415
 
         folder, key = self._folder(args), self._key(args)
         if folder is None or key in self._shown:
@@ -193,7 +193,8 @@ class Guide:
         with gate._agent_env():  # noqa: SLF001 - the style as the tools read it, and the rights of an agent
             prof = profiles.load(args.get("profile", "talking-head"))
             run = (self.root / args["out"]).resolve() if "out" in args else folder / "_rushes" / prof.name
-            self._shown[key] = project_desk.show(folder, prof, run)
+            fits = agent_rights.hands_on_fits(prof)
+            self._shown[key] = {**project_desk.show(folder, prof, run), "hands_on_fits": fits}
         return self._shown[key]
 
     def _running(self, args: dict) -> dict | None:
@@ -204,8 +205,11 @@ class Guide:
 
     def _run(self, args: dict, why: str, **more: Any) -> dict:
         """A run as this project was run last. The first one is hands-on where the sign-offs are the agent's to give."""
-        may = (self._show(args) or {}).get("agent_may_sign") is not False
+        d = self._show(args) or {}
+        may = d.get("agent_may_sign") is not False
         base = {**self._own(args), "hands_on": True if may else None, **self.memory.run_args.get(self._key(args), {})}
+        if d.get("hands_on_fits") is False:  # a lock of the person's style says who is asked
+            base.pop("hands_on", None)
         return step("rushes_run", {**base, **more, "background": True}, why)
 
     def _stand(self, args: dict) -> list[dict]:
@@ -629,6 +633,8 @@ class Guide:
                 {**own, "action": "revert", "versions": [older]},
                 f"Go back to version {older}, if it was better.",
             )
+            if any(v.get("n") == older and v.get("may_go_back") is False for v in (d.get("a") or {}, d.get("b") or {})):
+                go_back = ask(f"Only the person can go back to version {older}: it does not have their sign-off.")
             return [*self._stand(args), go_back, step("rushes_look", {**own, "version": older}, f"Look at version {older}.")]
         return self._stand(args)
 
@@ -855,6 +861,9 @@ class Guide:
                     "The same without `hardware`: Rushes chooses by itself.",
                 )
             ]
+        if kind == "profile_invalid" and args.get("hands_on") and "blocked_by_lock: review." in said:
+            why = "The same without `hands_on`: this style says itself who is asked, and the person locked that."
+            return [step(tool, {k: v for k, v in args.items() if k != "hands_on"}, why)]
         if kind == "profile_invalid" and args.get("set") and "--set" in said:
             return [
                 step(

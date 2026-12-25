@@ -781,6 +781,45 @@ def test_an_empty_session_folder_is_no_project(tmp_path):
     assert it._folder({"take": "."}) is None
 
 
+def _good(data: dict) -> dict:
+    return envelope("c", True, data)
+
+
+def test_a_lock_on_the_sign_off_gets_no_hands_on(tmp_path, monkeypatch):
+    from rushes import agent_rights
+
+    from .test_signoff import _folder, _styles
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    root = tmp_path / "videos"
+    _styles(tmp_path, monkeypatch, mine='locks = ["review.signoff"]\n[review]\nsignoff = false\n')
+    run = root / "harbour" / "_rushes" / "mine"
+    run.mkdir(parents=True)
+    (root / "harbour" / "a.mp4").write_bytes(b"x")
+    agent_rights._save(run, {"started_by": "agent", "profile": "mine"})
+    _folder(run)
+    it = next_step.Guide(root.resolve(), next_step.Memory(), lambda task: None, lambda: [])
+    own = {"take": "harbour", "profile": "mine"}
+    for steps in (it.after("rushes_project", {**own, "action": "show"}, _good({})), it._stand(own)):
+        assert steps[0]["tool"] == "rushes_run" and "hands_on" not in steps[0]["args"]
+    it.memory.run_args[it._key(own)] = {**own, "hands_on": True}  # the lock is newer than the last run
+    assert "hands_on" not in it._run(own, "")["args"]
+    refused = tools.call_tool("rushes_run", {**own, "hands_on": True}, root=root)
+    assert refused["error"]["kind"] == "profile_invalid"
+    steps = it.after("rushes_run", {**own, "hands_on": True, "tier": "full"}, refused)
+    assert steps[0]["args"] == {**own, "tier": "full"} and "locked" in steps[0]["why"]
+
+
+def test_only_the_person_goes_back_to_what_they_did_not_sign(ways, monkeypatch):
+    compared = {k: {"n": n, "may_go_back": n == 2} for k, n in (("a", 1), ("b", 2))}
+    steps = ways().after("rushes_versions", {"take": "harbour", "action": "compare", "versions": [1, 2]}, _good(compared))
+    assert any("version 1" in s.get("ask_person", "") for s in steps)
+    assert not any(s.get("args", {}).get("action") == "revert" for s in steps)
+    compared["a"]["may_go_back"] = True
+    steps = ways().after("rushes_versions", {"take": "harbour", "action": "compare", "versions": [1, 2]}, _good(compared))
+    assert any(s.get("args", {}).get("action") == "revert" for s in steps)
+
+
 def test_being_content_with_what_one_read_leads_to_the_persons_sign_off(ways, monkeypatch):
     from rushes import project_desk
 

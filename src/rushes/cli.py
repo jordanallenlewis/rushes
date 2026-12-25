@@ -2188,6 +2188,7 @@ def cmd_project(args: argparse.Namespace) -> int:
     if args.action == "restore":
         if not args.id:
             raise RushesError("usage", "restore needs --id", fix="list the trash with `rushes project trash <take>`")
+        project_desk.check_restore(folder, args.id)
         d = projects.restore(folder, args.id)
         _out(args, d, f"restored {d['profile']}: {d['name']}")
         return 0
@@ -2306,7 +2307,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         from .storyboard import approve  # noqa: PLC0415
 
         if args.action == "withdraw":
-            there = approve.withdraw(outdir)
+            there = approve.withdraw(outdir, take, prof)
             _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
             return 0
         doc = approve.approve(take, outdir, prof.name, seen=args.seen, profile=prof)
@@ -2336,10 +2337,10 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
     else:
         _whose_project(take, outdir, prof)
         if args.ask:
-            from . import agent_rights  # noqa: PLC0415
+            from . import agent_rights, origin  # noqa: PLC0415
             from .storyboard import approve  # noqa: PLC0415
 
-            approve.remember(take, prof.name, "ask")
+            approve.remember(take, prof.name, "ask", own=origin.guarded())
             agent_rights.hand_over(outdir)
         with propose.listener(args.events) as tell:
             maker = propose.Maker(take, prof, outdir, tell)
@@ -2502,7 +2503,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
 def cmd_signoff(args: argparse.Namespace) -> int:
     from . import agent_rights, origin, signoff  # noqa: PLC0415
     from .cache import RunLock  # noqa: PLC0415
-    from .pipeline import Ctx, load_state, state_path  # noqa: PLC0415
+    from .pipeline import Ctx, state_path  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
     take = Path(args.take).resolve()
@@ -2519,11 +2520,18 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             fix=f"rushes run {at} --to {signoff.GROUPS[group][-1]}, review it, then sign",
         )
     if group:
-        agent_rights.check(ctx.outdir, f"sign off the {group}", take, prof.name)
         with RunLock(ctx.outdir):
-            fps = signoff.fingerprints(load_state(ctx)["stages"])
+            agent_rights.check(ctx.outdir, f"sign off the {group}", take, prof)
+            record = signoff.load(ctx.outdir)
+            doc = signoff.counted(ctx, record)
+            fps, rows = signoff.standing(ctx, doc)
+            mine = next(r for r in rows if r["group"] == group)
+            if origin.guarded() and mine["state"] == "signed" and mine["by"] != origin.AGENT:
+                raise RushesError(
+                    "usage", f"the person signed the {group} already, and that counts", fix="go on with the next step"
+                )
             doc = signoff.sign(
-                signoff.counted(ctx, signoff.load(ctx.outdir)),
+                doc,
                 group,
                 fps,
                 at=now(),
@@ -2533,12 +2541,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                 run_args=at,
                 by=origin.AGENT if origin.guarded() else origin.PERSON,
                 leave=origin.guarded() and agent_rights.mode() == "all",
+                record=record,
             )
             signoff.save(ctx.outdir, doc)
-    else:
-        fps = signoff.fingerprints(load_state(ctx)["stages"])
-        doc = signoff.counted(ctx, signoff.load(ctx.outdir))
-    rows = signoff.group_status(doc, fps)
+    rows = signoff.standing(ctx)[1]
     data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
     if missing:
         data["profile_missing"] = missing
@@ -2822,19 +2828,28 @@ def cmd_thread(args: argparse.Namespace) -> int:
 
 
 def cmd_version(args: argparse.Namespace) -> int:
-    from . import history  # noqa: PLC0415
+    from . import agent_rights, history  # noqa: PLC0415
 
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
     prof = _load(args)
     run = _outdir(take, prof.name, args.out)
+
+    def about(n: int) -> dict:
+        """Whether this version has every sign-off, and whether who asks may put it back."""
+        steps = next((t.get("keys") or {} for t in history.load(run)["turns"] if t["n"] == n), {})
+        return {
+            "signed": agent_rights.signed(run, take, prof, steps),
+            "may_go_back": agent_rights.may_put(run, take, prof, steps),
+        }
+
     if args.action == "list":
-        rows = history.versions(run)
+        rows = [v | about(v["n"]) for v in history.versions(run)]
         lines = []
         for v in rows:
             size = f"{v['size_bytes']:,} bytes" if v["size_bytes"] is not None else "size unknown"
-            pin = " pinned" if v["pinned"] else ""
+            pin = (" pinned" if v["pinned"] else "") + (" signed off" if v["signed"] else "")
             lines.append(f"{v['n']:>3} {v['at']} {size}{pin} {v['summary']}")
         if not lines:
             lines.append("no versions yet: a run that renders keeps one")
@@ -2845,13 +2860,14 @@ def cmd_version(args: argparse.Namespace) -> int:
         if len(nums) != 2:
             raise RushesError("usage", "compare needs two version numbers", fix="rushes version compare <take> 2 3")
         d = history.compare(run, nums[0], nums[1])
+        d |= {k: d[k] | about(d[k]["n"]) for k in ("a", "b")}
         lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
         lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
         _out(args, d, "\n".join(lines))
         return 0
     if len(nums) != 1:
         raise RushesError("usage", "revert needs one version number", fix="rushes version revert <take> 2")
-    d = history.revert(run, take, nums[0])
+    d = history.revert(run, take, nums[0], prof)
     d["next"] = f"rushes project show {take} --profile {prof.name}"
     _out(args, d, f"{d['turn']['summary']}\nnext: {d['next']}")
     return 0

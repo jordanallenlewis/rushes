@@ -139,6 +139,13 @@
             ],
             "description": "the kept version: versions/<n> in the run folder (out/ and the take's edits.json of that turn)"
           },
+          "keys": {
+            "type": "object",
+            "description": "the steps the main cut was made from, each with its key: which sign-offs cover this version. Empty: not known.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "reverted_to": {
             "type": "integer",
             "minimum": 1,

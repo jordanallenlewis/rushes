@@ -76,6 +76,73 @@
         "additionalProperties": false
       }
     },
+    "earlier": {
+      "type": "array",
+      "description": "Sign-offs a later one took the place of, oldest first: each still counts for the stage keys it was given for.",
+      "maxItems": 60,
+      "items": {
+        "type": "object",
+        "required": [
+          "group",
+          "at",
+          "stages"
+        ],
+        "properties": {
+          "group": {
+            "enum": [
+              "cut",
+              "look",
+              "package"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was signed (UTC, ISO 8601)."
+          },
+          "by": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "description": "Who signed; absent: not recorded."
+          },
+          "leave": {
+            "type": "boolean",
+            "description": "An agent signed with the person's leave to sign for them (rushes mcp --sign-off all). Without it an agent's signature does not count where a person asked to sign off."
+          },
+          "stages": {
+            "type": "object",
+            "description": "Stage name -> the stage key it approved (\"skipped\" for a skipped stage).",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "drafts": {
+            "type": "object",
+            "description": "package only: keys of the stages made after the master (title/description drafts, thumbnails) when they existed; reported, never gating.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "sample": {
+            "type": "string",
+            "description": "What was reviewed (look: the sample of pieces judged at full quality)."
+          },
+          "review_pack": {
+            "type": "string",
+            "description": "sha256 of work/draft/review.json when the run had a review pack.",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "rushes": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "history": {
       "type": "array",
       "items": {
