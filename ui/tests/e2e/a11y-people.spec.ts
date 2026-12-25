@@ -306,6 +306,11 @@ const cutOff = (page: Page, dots = false): Promise<string[]> => page.evaluate((d
   }
   return [...out];
 }, dots);
+/** Words that stay small although somebody asked for text twice as large: the smallest text here is 11 px, so 22 px then. */
+const stillSmall = (page: Page): Promise<string[]> => page.evaluate(() => [...new Set([...document.querySelectorAll<HTMLElement>('body *')]
+  .filter((el) => !(el instanceof SVGElement) && el.checkVisibility() && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && !el.closest('.screen')) // .screen: the captions of the video itself
+  .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 21.9)
+  .map((el) => `${getComputedStyle(el).fontSize}: ${el.textContent!.trim().replace(/\s+/g, ' ').slice(0, 40)}`))]);
 /** The text size somebody sets in the browser (its usual 16 px is 1). */
 async function textSize(page: Page, times: number): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
@@ -364,6 +369,7 @@ for (const state of STATES) {
       if (state.only !== 'phone') await page.setViewportSize({ width: 1440, height: 900 });
       await textSize(page, 2);
       await open(page, state);
+      expect(await stillSmall(page), 'the text is twice as large').toEqual([]);
       expect(await cutOff(page), 'text twice as large').toEqual([]);
       // the page zoomed in to 200 %: the window has half its width and height
       if (state.only === 'phone') return;
@@ -386,6 +392,7 @@ for (const state of STATES.filter((s) => s.only !== 'desk')) {
       await textSize(page, 2);
       await page.evaluate(() => dispatchEvent(new Event('resize'))); // a phone tells a page nothing about it: the next turn or focus does
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.text)).toBe('large');
+      expect(await stillSmall(page), 'the text is twice as large').toEqual([]);
       expect(await cutOff(page), 'text twice as large').toEqual([]);
     });
   });
