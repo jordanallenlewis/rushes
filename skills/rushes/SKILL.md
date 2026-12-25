@@ -102,7 +102,8 @@ targeted fixes, stop and report the gate, its measured value and what you tried.
 
 ## 7. Publishing
 
-Only when a person asks. Always dry-run first and show them the metadata:
+Only when a person asks. Always dry-run first and show them the metadata. When it says that the title, the description,
+the chapters or the thumbnails are from a different edit than the video, run the command it names first:
 
 ```bash
 rushes publish ./take --profile my-show --dry-run

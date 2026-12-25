@@ -386,6 +386,9 @@ export interface Status {
   unneeded?: Record<string, string>;
   cut_mode?: string | null;
   qa_inputs_changed?: boolean;
+  /** The title, the description, the chapters or the thumbnails are not those of the finished video, so publish refuses
+   *  (#1117): why, as part of a sentence, and the command that puts it right. */
+  publish_outdated?: { why: string; fix: string };
   profile_missing?: ProfileMissing;
   schema: string;
   take: string;

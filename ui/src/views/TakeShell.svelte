@@ -32,6 +32,7 @@
   import RenameDialog from '../components/RenameDialog.svelte';
   import KeepStyle from '../components/KeepStyle.svelte';
   import OutputsView from './OutputsView.svelte';
+  import PublishNote from '../components/PublishNote.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
   import StoryboardView from './StoryboardView.svelte';
@@ -346,6 +347,7 @@
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
+{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} live={!!s.active} {busy} onupdate={readOnly ? undefined : () => void startRun()} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>

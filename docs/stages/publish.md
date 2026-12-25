@@ -21,6 +21,8 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
+**Only what belongs together goes up.** The title, the description, the chapters and the thumbnails must be made from the edit of the finished video. When a run made the video again and not them (`--to qa`, `--only`), publish and its dry run refuse with `kind: gate_failed`, say what is old and name the one command that brings it up to date, most often `rushes run <take> --profile <profile> --only package thumbnails`. Give that command the same `--set` values as the run before. They are compared by what each step read (`inputs` in `state.json`), not by their times, so text that is still right is never refused: not when the video alone was made again, and not while a change waits that no run has made yet. A thumbnail or text that is not finished is refused as well. The studio says the same on the Run and Outputs pages, with a button, and `rushes run` and `rushes status` have it in `publish_outdated`.
+
 Alternatives:
 
 | Tool | Licence | Note |

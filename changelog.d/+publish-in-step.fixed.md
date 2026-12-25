@@ -1,0 +1,1 @@
+`rushes publish` no longer sends a title, a description, chapters or thumbnails from an earlier edit with a newer video: it refuses, says what is old and names the command that brings it up to date. The studio says the same on the Run and Outputs pages, with a button.

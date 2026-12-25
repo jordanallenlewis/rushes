@@ -228,6 +228,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if ok:
+        _not_in_step(args, ctx, summary)
+        if "publish_outdated" in summary:
+            old = summary["publish_outdated"]
+            log(f"not ready to publish: {old['why']}. To bring them up to date: {old['fix']}")
     if "copilot" in ctx._shared:
         summary["copilot"] = ctx._shared["copilot"]
     if missed := {k: v["without_model"] for k, v in st["stages"].items() if v.get("without_model")}:
@@ -286,6 +291,21 @@ def cmd_run(args: argparse.Namespace) -> int:
         rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
     _report_usage(args, ctx, human)
     return rc
+
+
+def _ctx(take: Path, outdir: Path, prof: Any) -> Any:
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    return Ctx(take=take, outdir=outdir, profile=prof)
+
+
+def _not_in_step(args: argparse.Namespace, ctx: Any, data: dict) -> None:
+    """``data["publish_outdated"]`` when the title, the description, the chapters or the thumbnails are of another edit
+    than the finished video: publish would refuse, and the studio says so before it."""
+    from .publish.in_step import before_publishing  # noqa: PLC0415
+
+    if old := before_publishing(ctx, _run_again(args)):
+        data["publish_outdated"] = old
 
 
 def _report_usage(args: argparse.Namespace, ctx: Any, human: bool) -> None:
@@ -569,6 +589,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     if previous and not missing:  # the stand-in defaults are not the run's profile: no claim that the inputs changed
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
+    if not missing and not any(s.get("status") == "running" for s in st["stages"].values()):
+        _not_in_step(args, ctx, st)
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
     from .work_report import work_report  # noqa: PLC0415
 
@@ -2025,6 +2047,19 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_again(args: argparse.Namespace) -> str:
+    """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
+    import shlex  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    words = ["rushes", "run", args.take, "--profile", args.profile]
+    words += [w for d in args.profile_path for w in ("--profile-path", d)]
+    words += ["--hardware", args.hardware] if args.hardware else []
+    words += [w for v in args.set for w in ("--set", v)]
+    words += ["--out", args.out] if args.out else []
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
@@ -2036,7 +2071,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
     meta_p = outdir / "out" / "meta.json"
-    check_publishable(outdir)  # gate_failed unless qa passed after the latest render (DESIGN 10.15)
+    # gate_failed unless qa passed after the latest render (DESIGN 10.15); a Short brings its own words
+    check_publishable(outdir, None if args.short else _ctx(take, outdir, prof), _run_again(args))
     if not meta_p.exists():
         raise RushesError(
             "usage",

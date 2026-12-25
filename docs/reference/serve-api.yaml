@@ -1555,7 +1555,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200":
-          description: "envelope; data is the typed pipeline state, including the dependency graph and live placement"
+          description: "envelope; data is the typed pipeline state, including the dependency graph and live placement; publish_outdated {why, fix} only when the title, the description, the chapters or the thumbnails do not belong to the finished video"
           content:
             application/json:
               schema:

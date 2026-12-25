@@ -176,6 +176,9 @@ def contract(parser: argparse.ArgumentParser) -> dict:
     cmds["status"]["data_properties"] = {"qa_inputs_changed": {"type": "boolean"}}
     for command in ("run", "qa"):
         cmds[command]["data_properties"] = {"failed_checks": events["json_schema"]["properties"]["failed_checks"]}
+    said = {"type": "object", "properties": {"why": {"type": "string"}, "fix": {"type": "string"}}, "required": ["why", "fix"]}
+    for command in ("run", "status"):
+        cmds[command]["data_properties"]["publish_outdated"] = said
     return {
         "rushes_json": CONTRACT_VERSION,
         "version": __version__,
@@ -276,6 +279,8 @@ def contract_markdown(parser: argparse.ArgumentParser) -> str:
         "to repeat is `rerun_from`. Unknown values are null.",
         "The same list appears on the stage error event. See `commands.run.data_properties` for its schema.",
         "After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.",
+        "When the title, the description, the chapters or the thumbnails do not belong to the finished video, `run` and `status`",
+        "have `publish_outdated`: `why`, and `fix`, the command that brings them up to date. `publish` refuses until then.",
     ]
     L += ["", "## Error kinds and exit codes", "", "| Kind | Exit code | Meaning |", "|---|---|---|"]
     for k in c["error_kinds"]:
