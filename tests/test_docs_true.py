@@ -1,5 +1,6 @@
 """The pages say what the code does (scripts/docs_check.py), and the check notices when they do not."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -411,6 +412,14 @@ def test_one_kind_of_check_is_a_kind_that_exists(monkeypatch, capsys):
         assert stop.value.code == 2
     said = capsys.readouterr().err
     assert "'lnik'" in said and "'status'" in said and "link" in said and "stale" in said
+
+
+def test_a_check_in_this_process_leaves_the_environment_as_it_was(monkeypatch):
+    """It left RUSHES_PROFILE_SEARCH=builtin behind, and later tests found none of their own styles."""
+    monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")  # also puts it back when this test fails
+    monkeypatch.setattr(dc, "check", lambda *_: [])
+    before = dict(os.environ)
+    assert dc.main([]) == 0 and dict(os.environ) == before
 
 
 def test_every_finding_has_a_kind_that_can_be_asked_for():

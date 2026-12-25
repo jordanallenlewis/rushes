@@ -1487,7 +1487,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--urls", action="store_true", help="also ask every outside link")
     a = ap.parse_args(argv)
-    os.environ["RUSHES_PROFILE_SEARCH"] = "builtin"  # not the styles of whoever runs it
     names = [_page_name(ap, p) for p in a.pages] or None
     if names and (whole := [k for k in a.only or () if k in WHOLE_KINDS]):
         ap.error(f"--only {whole[0]} is about all pages together: name no page with it")
@@ -1502,4 +1501,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    os.environ["RUSHES_PROFILE_SEARCH"] = "builtin"  # not the styles of whoever runs it; not in main(), which tests call
     sys.exit(main())
