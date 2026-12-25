@@ -413,3 +413,18 @@ def test_a_step_that_misses_the_caption_filter_says_so(ctx_factory, monkeypatch)
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_ffmpeg_is_asked_for_a_filter():
     assert firstaid.ffmpeg_can("scale") and not firstaid.ffmpeg_can("no-such-filter")
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that is always full")
+def test_a_log_file_that_no_longer_fits_is_given_up_quietly(monkeypatch):
+    import gc
+
+    from rushes.events import Events
+
+    ignored = []
+    monkeypatch.setattr(sys, "unraisablehook", ignored.append)
+    events = Events()
+    events._work = open("/dev/full", "w", encoding="utf-8")  # noqa: SIM115
+    events._write("one line\n")
+    gc.collect()
+    assert events._work is None and ignored == []

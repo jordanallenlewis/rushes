@@ -311,6 +311,8 @@ class Events:
             except (OSError, ValueError) as e:  # closed pipe or file: drop the sink, keep the run going
                 log(f"events: dropping a sink ({why(e)})")
                 if s is self._work:
+                    with contextlib.suppress(OSError, ValueError):  # left open, it would complain again when it goes
+                        s.close()
                     self._work = None
                 else:
                     self.sinks.remove(s)
@@ -394,7 +396,7 @@ class Events:
                     keep_previous(w)
                     self._work = open(w / WORK_FILE, "w", buffering=1, encoding="utf-8", newline="\n")  # noqa: SIM115
                 except OSError as e:  # the stream is a convenience: never fail the run over it
-                    log(f"events: cannot write work/{WORK_FILE} ({e}); continuing without it")
+                    log(f"events: cannot write work/{WORK_FILE} ({why(e)}); continuing without it")
                     self._work = None
             self._run = f"{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
             self._seq, self._t_run, self._stages, self._started = 0, _clock(), list(stages), 0
