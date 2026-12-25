@@ -4026,7 +4026,7 @@ requires-dist = [
     { name = "diffusers", marker = "extra == 'generate-local'", specifier = ">=0.43" },
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.2" },
     { name = "faster-whisper", marker = "extra == 'cuda'", specifier = ">=1.2" },
-    { name = "ffmpeg-normalize", marker = "extra == 'audio'", specifier = ">=1.30" },
+    { name = "ffmpeg-normalize", marker = "extra == 'audio'", specifier = ">=1.33" },
     { name = "google-api-python-client", marker = "extra == 'publish'", specifier = ">=2.204.1" },
     { name = "google-auth-oauthlib", marker = "extra == 'publish'", specifier = ">=1.2" },
     { name = "h11", marker = "extra == 'cards'", specifier = ">=0.14,<1" },

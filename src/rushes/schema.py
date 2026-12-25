@@ -744,7 +744,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "voice = the measured voice finish chain (pre-gain to -23 LUFS, high-pass, de-plosive, conditional denoise, "
             "expander, EQ, de-esser, leveler, peak catcher, gain solve with a true-peak limiter; dynamics gates); "
-            "simple = the v0.1 ffmpeg chain (high-pass, denoise, deess, compress, loudnorm).",
+            "simple = a shorter chain (high-pass, denoise, deess, compress, one gain to the target).",
             {"enum": ["voice", "simple"]},
         ),
         "eq": (

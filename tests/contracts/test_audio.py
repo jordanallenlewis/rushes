@@ -20,7 +20,7 @@ DEEP = contracts.invocation("deepfilternet3")
 NORM = contracts.invocation("ffmpeg-normalize")
 FF = contracts.invocation("ffmpeg-voice-chain")
 SR = 48000
-LOUDNORM = {"input_i": "-20.1", "input_tp": "-3.2", "input_lra": "4.0", "input_thresh": "-30.5", "target_offset": "0.3"}
+LOUDNORM = {"input_i": "-20.1", "input_tp": "-9.2", "input_lra": "4.0", "input_thresh": "-30.5", "target_offset": "0.3"}
 
 
 def parse_chain(chain: str) -> list[dict]:
@@ -80,9 +80,9 @@ def _write(path: str | Path, seconds: float = 2.0) -> None:
 @pytest.fixture
 def stage(ctx_factory, monkeypatch):
     """Runs the audio stage (simple chain) with recorders in place of every outside program; returns
-    run_stage(deep_filter=..., normalize=..., miss=...) -> (ctx, list of command lines)."""
+    run_stage(deep_filter=..., normalize=...) -> (ctx, list of command lines)."""
 
-    def run_stage(deep_filter: bool = False, normalize: bool = False, miss: float = 0.0):
+    def run_stage(deep_filter: bool = False, normalize: bool = False):
         values = {
             "audio.chain": "simple",
             "audio.target_lufs": -16.0,
@@ -120,7 +120,7 @@ def stage(ctx_factory, monkeypatch):
             seen.append([str(c) for c in cmd])
             return "[Parsed_loudnorm]\n" + json.dumps(LOUDNORM)
 
-        measured = iter([-20.0, -16.0 - miss])  # the take, then the first mix
+        measured = iter([-20.0])  # the take; every mix after it is on target
 
         def fake_measure(path, words=None, loud=None):
             level = next(measured, -16.0)
@@ -164,7 +164,7 @@ def test_the_simple_chain_honours_the_contract(stage):
 
 def test_the_two_pass_loudness_honours_the_contract(stage):
     _ctx, seen = stage()
-    values = {"target": -16.0, "tp": -1.5, "i": "-20.1", "mtp": "-3.2", "lra": "4.0", "thresh": "-30.5", "offset": "0.3"}
+    values = {"target": -16.0, "tp": -1.5, "i": "-20.1", "mtp": "-9.2", "lra": "4.0", "thresh": "-30.5", "offset": "0.3"}
     measure, apply = [a for a in seen if "-af" in a and "loudnorm=" in a[a.index("-af") + 1]]
     for argv, key in ((measure, "loudness_measure"), (apply, "loudness_apply")):
         chain, want = argv[argv.index("-af") + 1], filled_chain(FF[key], **values)
@@ -172,15 +172,6 @@ def test_the_two_pass_loudness_honours_the_contract(stage):
         assert_every_option_matters(chain, want)
     assert measure[-3:] == ["-f", "null", "-"]  # the first pass writes nothing
     assert contracts.argv_mismatches(apply, FF["codec"]) == []
-
-
-def test_the_trim_limiter_honours_the_contract(stage):
-    _ctx, seen = stage(miss=2.0)
-    argv = _filtered(seen, "alimiter")
-    chain = argv[argv.index("-af") + 1]
-    want = filled_chain(FF["trim"], gain="2.00", limit=f"{10 ** ((-1.5 - 0.3) / 20):.4f}")
-    assert chain_mismatches(chain, want) == []
-    assert_every_option_matters(chain, want)
 
 
 @pytest.fixture
@@ -242,5 +233,5 @@ def test_ffmpeg_normalize_honours_the_contract(stage):
     argv = _of(seen, "ffmpeg-normalize")
     want = contracts.filled(NORM["argv"], target=-16.0, tp=-1.5)
     assert contracts.argv_mismatches(argv, want) == []
-    assert argv[1] == str(ctx.w("voice_clean.wav")) and argv[argv.index("-o") + 1] == str(ctx.w("mix.wav"))
+    assert argv[1] == str(ctx.w("mix_fit.wav")) and argv[argv.index("-o") + 1] == str(ctx.w("mix.wav"))
     assert_every_flag_matters(argv, want)

@@ -65,7 +65,7 @@ Loudness is measured with ITU-R BS.1770-4 in numpy and checked against pyloudnor
 
 No step may produce a sample that is not a number. Every step's output is checked. A few stray NaN or Inf samples (at most 1 in 1000) are set to 0, logged, and listed under `stages.nonfinite`; more than that stops the stage with a plain message that names the step. Before any gate, the stage also checks every bus it wrote (`voice_bus`, `fx_bus`, `mix`). In v0.3 a de-esser NaN on a hot OBS mic track (loud speech, then digital silence) turned the whole mix into full-scale noise. The cause was the running mean square going slightly negative after loud audio; it is now clamped at 0.
 
-**`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller, an optional music bed with sidechain ducking, two-pass loudness normalisation, measurement, and one linear trim if the loudness is still off. Its output is then centred in stereo (-3 dB per channel, loudness kept) and measured there, so its levels are per channel like qa's. Its music bed is a simple sidechain duck: mono, no hold. With speech, the stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
+**`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller (`audio.compress`; the voice stays as bright as it was), an optional music bed with sidechain ducking, and two-pass loudness normalisation. The mix is centred in stereo first (-3 dB per channel, loudness kept), so its levels are per channel like qa's. The whole edit gets one gain, so the volume never follows the sound. Where that gain lifts a peak over `audio.true_peak`, a limiter takes at most 3 dB off. If that is not enough and `audio.compress` is off, the voice is levelled anyway and mixed once more, and `work/audio.json` says why (`levelling.why`, `limiter_max_db`). Its music bed is a simple sidechain duck: mono, no hold. With speech, the stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
 
 **Soundscape** (`[sound]`): the music bed by section (intro / body / outro), the room ambience under the whole
 voice, and the licence records are planned and mixed here through `chain.finish(beds=...)`, before the gain solve.
@@ -111,9 +111,9 @@ A failing gate stops the run with a plain-language cause and a concrete fix (`ru
 
 ## Why this tool
 
-- **FFmpeg filters** (`highpass`, `afftdn`, `deesser`, `acompressor`, `sidechaincompress`, `loudnorm`) give a deterministic chain with no extra install.
+- **FFmpeg filters** (`highpass`, `afftdn`, `deesser`, `sidechaincompress`, `loudnorm`) give a deterministic chain with no extra install.
 - **DeepFilterNet** (MIT or Apache-2.0, code and weights) removes steady noise without chopping speech. It runs far faster than real time on one CPU core.
-- **ffmpeg-normalize** (MIT) does the two-pass EBU R128 normalisation when installed. Without it, a two-pass ffmpeg `loudnorm` run in linear mode is used.
+- **ffmpeg-normalize** (MIT) does the two-pass EBU R128 normalisation when installed. Without it, a two-pass ffmpeg `loudnorm` run is used. Both only ever apply one linear gain.
 
 Denoise `auto` measures the room tone. In the voice chain it is measured in the pauses at the -23 LUFS working level, and denoise runs only above -62 dBFS. In the simple chain it is measured relative to speech loudness, and denoise runs only above -45 dB. Either way, DeepFilterNet is used when present, else ffmpeg `afftdn`.
 

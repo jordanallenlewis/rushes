@@ -121,7 +121,7 @@ from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
-from ..gatehelp import failure, pause_where, track_hint
+from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
@@ -518,6 +518,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         closing = [(w[0] - start / sr, w[1] - start / sr) for w in words if w[1] > start / sr]
         change = dialogue_change(mono(wav, head + start), mono(voice, start), sr, closing)
         r.info["final_dialogue_change_db"] = change
+        r.info["final_dialogue_music"] = soundrun.has_music(r.art("work/audio.json", "audio", {}) or {})
         if change is not None:
             r.gates["final_dialogue"] = abs(change) <= 3
     doc = r.art("work/sfx.json", "sfx", {})
@@ -4632,6 +4633,7 @@ def _facts(r: QARun) -> dict:
         "sting_level_dbfs": sting.get("window_level_dbfs"),
         "sting_floor_dbfs": sting.get("floor_dbfs"),
         "track_hint": track_hint(read_artifact(ing, "ingest") if ing.exists() else None),
+        "closing_fix": LOWER_MUSIC if r.info.get("final_dialogue_music") else None,
         "subject_p75": (r.info.get("subject_exposure") or {}).get("subject_p75"),
         "scene_p95": (r.info.get("subject_exposure") or {}).get("scene_p95"),
         "scene_p99": (r.info.get("subject_exposure") or {}).get("scene_p99"),
