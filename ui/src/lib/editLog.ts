@@ -31,7 +31,7 @@ export function putBack(rows: readonly Operation[], op: string): string[][] {
   const row = rows[at];
   if (row && 'set' in row && row.set.some((c) => OWN.test(c.entry))) {
     const note = rows.slice(0, at).filter(setsBoard).at(-1);
-    if (note && !note.say) want.add(note.op); // which version it was made on goes with the edit
+    if (note && 'set' in note && !note.say && note.set.every((c) => c.entry.startsWith('storyboard/'))) want.add(note.op); // which version it was made on goes with the edit
   }
   const lift: string[] = [];
   const hold: string[] = [];
