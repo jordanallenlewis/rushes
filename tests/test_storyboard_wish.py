@@ -466,8 +466,339 @@ def test_an_answer_to_a_question_of_the_storyboard(it):
 
 def test_an_agent_asks_in_words_too(it, monkeypatch):
     got = steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "leave out part 5 and paint it blue"}])
-    assert got["changed"] == ["Left out “Thousands of stations”"] and got["left"] == [] or got["left"]
+    assert got["changed"] == ["Left out “Thousands of stations”"] and [x["text"] for x in got["left"]] == ["paint it blue"]
     assert "paint it blue" in got["text"] and got["parts"] == 16 and got["seen"]
     with pytest.raises(RushesError, match="stands alone"):
         steer.change(it.take, it.run, it.prof, [{"do": "ask", "text": "x"}, {"do": "leave_out", "part": 1}])
     assert it.ops()[-1]["by"] == origin.who()
+
+
+# ------------------------------------------------------------------------------------------- amounts, exceptions, doubts
+@pytest.mark.parametrize(
+    "text, low, high",
+    [
+        ("Cut 30 seconds", 240, 275), ("Shorten it by 30 seconds", 240, 275), ("Bring it down by a minute", 215, 240),
+        ("Make it 40 seconds shorter", 235, 260), ("Cut it by a quarter", 200, 230), ("Lengthen it by 20 seconds", 300, 325),
+        ("No less than 4 minutes", 288, 289), ("No longer than 4 minutes", 200, 240.5), ("Shorten it to 3 minutes", 165, 195),
+        ("At least 2 minutes and at most 3 minutes", 120, 180.5), ("At least 5 minutes", 300, 330), ("Not longer than 3 minutes", 150, 180.5),
+    ],
+)  # fmt: skip
+def test_by_an_amount_is_not_to_an_amount(it, text, low, high):
+    assert 288 <= it.view()["seconds"] < 289
+    got = it.ask(text)
+    assert not got["left"] and low <= it.view()["seconds"] <= high, (it.view()["seconds"], got)
+
+
+@pytest.mark.parametrize(
+    "text, why",
+    [
+        ("Cut part 5 in half", "one part"), ("Cut 10 seconds from part 5", "one part"), ("Cut 10 minutes", "only 4:48 long"),
+        ("Shorten it to 6 minutes", "shorter than that already"), ("Lengthen it to 2 minutes", "longer than that already"),
+        ("Cut 4 seconds", "whole parts"), ("Leave out part -1", "I could not"), ("If it is long, leave out part 5", "condition"),
+        ("Leave out the satellites or the models", "I could not"), ("Leave out everything except the city", "I could not"),
+        ("Leave out the satellites. Actually, keep them.", "took something back"), ("The title should be shorter", "quotation marks"),
+        ("The ending should be warmer", "not sure which part"), ("The opening should be colder", "not sure which part"),
+        ("Start with part 4 and part 5", "Name one part"), ("Start at part 4", "Name one part"), ("Make it 2 minutes, make it 3 minutes", "two different lengths"),
+        ("Leave out part 5 and keep part 5", "to go and to stay"), ("Don't cut part 4 and leave out part 5", "two sentences"),
+        ("Don't end on part 5", "I could not"), ("The city should not come first", "I could not"), ("Move part 1 earlier", "first part already"),
+        ("Leave out the satellites, not the penguins", "“the penguins”"), ("Swap the satellites and the city", "2 parts"),
+        ("Leave out everything before the hottest year", "I could not"), ("Move the city and my father before part 2", "more than one part"),
+        ("Leave out the last sentence", "I could not"), ("Leave out the last 40 parts", "17 parts"),
+    ],
+)  # fmt: skip
+def test_what_is_not_understood_changes_nothing_and_is_said(it, text, why):
+    before = it.view()["parts"]
+    got = it.ask(text)
+    assert not got["ops"] and it.ops() == [] and it.view()["parts"] == before
+    assert why in got["text"] and "The storyboard has not changed." in got["text"]
+
+
+def test_a_minute_less_is_less_than_what_was_seen(it):
+    it.ask("cut 1 minute and bring back the way home")
+    assert "The way home" in it.titles() and 215 <= it.view()["seconds"] <= 240
+    edit_history.act(it.take, "undo", by="person")
+    got = it.ask("cut 20 seconds and leave out the satellites")  # they are 34 seconds: that is enough
+    assert not got["left"] and it.view()["seconds"] > 250 and len(it.titles()) == 15
+
+
+def test_a_wish_for_all_parts_protects_none_of_them(it):
+    it.ask("no zoom")
+    got = it.ask("make it 1 minute")
+    assert not got["left"] and it.view()["seconds"] < 70
+
+
+def test_a_length_that_is_not_reached_is_not_claimed(it):
+    got = it.ask("make it 10 minutes")
+    assert (
+        got["changed"]
+        and "for a length of" not in got["text"]
+        and "I could not do “make it 10 minutes”: it is 5:19 now" in got["text"]
+    )
+
+
+def test_it_is_what_was_named_before(it):
+    got = it.ask("bring back the way home and put it at the end", selected=it.id("The city"))
+    assert it.titles()[-1] == "The way home" and not got["left"]
+    before = it.titles()
+    got = it.ask("part 5 is dull, cut it", selected=it.id("The city"))
+    assert it.titles() == before and "what “it” means" in got["text"]
+
+
+def test_an_exception_stays(it):
+    it.ask("Leave out the satellites, not the models")
+    assert "The satellites" not in it.titles() and {"The models", "Models and doubt"} <= set(it.titles())
+
+
+def test_an_exception_inside_what_goes(it):
+    got = it.ask("Leave out parts 3 to 8 except part 5 and make it 1 minute")
+    assert "Thousands of stations" in it.titles() and "The hottest year" not in it.titles() and got["changed"]
+    it.ask("Bring back parts 3 to 8")  # numbers are those that are seen now: nothing that is not meant comes back
+    edit_history.act(it.take, "undo", by="person", whole=True)
+
+
+def test_the_old_ones_are_those_of_the_same_topic(it):
+    it.ask("Leave out the satellites but not the old ones")
+    assert "The satellites" not in it.titles() and "Old satellites" in it.titles()
+
+
+def test_a_topic_that_many_parts_mention_is_asked_about(it, monkeypatch):
+    monkeypatch.setattr(wish, "MENTIONS", 2)
+    got = it.ask("leave out the measuring")
+    assert not got["ops"] and "comes up in" in got["text"] and "by their numbers" in got["text"]
+
+
+@pytest.mark.parametrize(
+    "ask, answer, check",
+    [
+        ("How long should it be?", "3", lambda it: 165 <= it.view()["seconds"] <= 195),
+        ("How long should it be?", "about three", lambda it: 165 <= it.view()["seconds"] <= 195),
+        ("What should be heard behind the voice?", "calm", lambda it: it.entries()["sound"]["music"] == "calm"),
+        ("What should be heard behind the voice?", "Nothing", lambda it: it.entries()["sound"]["music"] == "none"),
+        ("Should the camera move?", "no", lambda it: it.entries()[f"beats/{it.id('The city')}/camera"] == {"camera": "still"}),
+        ("How should it open?", "with part 4", lambda it: it.titles()[0] == QUESTION),
+        ("In which order should it be told?", "as filmed", lambda it: it.titles()[0] == "The institute"),
+    ],
+)
+def test_a_short_answer_to_a_question_of_the_storyboard(it, ask, answer, check):
+    it.ask("swap parts 1 and 2")
+    it.ask(f"{ask} {answer}")
+    assert check(it)
+
+
+@pytest.mark.parametrize("ask, answer, why", [
+    ("How long should it be?", "90", "minutes or seconds"), ("How long should it be?", "as it is", "stays as it is"),
+    ("Should anything else go, or come back?", "the city", "leave out …"), ("Should anything else go, or come back?", "nothing", "stays as it is"),
+    ("How should it open?", "don't change it", "I could not"),
+])  # fmt: skip
+def test_a_short_answer_that_is_not_clear_changes_nothing(it, ask, answer, why):
+    got = it.ask(f"{ask} {answer}")
+    assert not got["ops"] and why in got["text"]
+
+
+# ------------------------------------------------------------------------------------------------ the answer is true
+def test_the_answer_is_true_when_two_wishes_meet(it):
+    before = it.titles()
+    got = it.ask("Open with the city and end with the city")
+    assert it.titles() == before and "opens with" not in got["text"] and "cannot come first and last" in got["text"]
+
+
+def test_the_answer_is_true_when_a_later_wish_undoes_one(it):
+    got = it.ask("put part 9 before part 4 and start with part 4")
+    titles = it.titles()
+    assert titles[0] == QUESTION and "Moved" not in got["text"] and "another wish of this request undoes it" in got["text"]
+
+
+def test_the_answer_says_that_a_held_part_stays(it):
+    got = it.ask("start with “How would anyone know that a year is the hottest” and leave out parts 4 to 5")
+    assert "“The hottest year” stays: you want to open with it" in got["text"] and "Thousands of stations" not in it.titles()
+
+
+def test_a_camera_that_is_not_there_is_said(it):
+    t = steer.Table(it.take, it.run, it.prof)
+    key = it.id("The city")
+    it.by_hand("Picture", **{f"beats__{key}__seen": {"seen": {"kind": "clip", "file": "a.mp4", "from": 0.0, "hold": 2.0}}})
+    c = wish.Carrier(steer.Table(it.take, it.run, it.prof), "person", "0" * 16)
+    c.carry({"text": "hold it", "do": "camera", "to": "still", "spans": c.whole.spans([key])})
+    assert not c.edits and "on camera" in c.left[0][1] and t.beats[key]
+
+
+# --------------------------------------------------------------------------------------------- what was set by hand
+@pytest.mark.parametrize(
+    "entry, value", [("camera", {"camera": "push-in"}), ("start", None), ("seen", {"seen": {"kind": "filmed"}})]
+)
+def test_a_notice_when_a_part_with_a_setting_goes(it, entry, value):
+    key = it.id("The city")
+    value = value or {"t0": steer.Table(it.take, it.run, it.prof).said[key]["words"][2][1]}
+    it.by_hand("Mine", **{f"beats__{key}__{entry}": value})
+    assert "You had set “The city” yourself" in it.ask("leave out the city")["text"]
+
+
+def test_a_notice_for_the_title_and_the_music(it):
+    it.by_hand("Title", title="My title")
+    it.by_hand("Sound", sound={"music": "warm"})
+    got = it.ask("call it Warm years and use calm music")
+    assert "You had set the title yourself" in got["text"] and "You had set the music yourself" in got["text"]
+    assert "yourself" not in it.ask("call it Warmer years")["text"]  # that one came from a request
+
+
+# ---------------------------------------------------------------------------------------- while the model is thinking
+def meanwhile(monkeypatch, does, *changes):
+    """A model during whose answer somebody does something else."""
+
+    def ask(cfg, system, user, schema, check=None, **kw):
+        does()
+        return TierAnswer({"changes": list(changes)}, "local", "", [{"tier": "local", "ok": True}])
+
+    monkeypatch.setattr(wish, "ask_tiers", ask)
+
+
+def test_edits_made_while_the_model_thinks_stay(it, monkeypatch):
+    snow, city = it.id("Snow in May"), it.id("The city")
+
+    def does():
+        it.by_hand("Kept", **{f"beats__{snow}__keep": {"keep": True}, "title": "My own title"})
+        it.by_hand("Gone", **{f"beats__{city}__keep": {"keep": False}})
+
+    meanwhile(
+        monkeypatch, does, change(1, "leave_out", [14]), change(1, "bring_back", [12]), change(1, "title", line="Another title")
+    )
+    got = it.ask("give it a rounder shape, leave out part 5 and make it 1 minute")
+    now = it.view()
+    assert "Snow in May" in it.titles() and "The city" not in it.titles() and now["title"] == "My own title"
+    assert "Thousands of stations" not in it.titles() and "while I was reading your request" in got["text"]
+
+
+def test_a_new_storyboard_while_the_model_thinks_waits(it, monkeypatch):
+    before = steer.Table(it.take, it.run, it.prof).rev
+    meanwhile(monkeypatch, lambda: newer(it, together=3, left=(0,)), change(1, "leave_out", [5]))
+    got = it.ask("give it a rounder shape and leave out part 2")
+    now = steer.Table(it.take, it.run, it.prof)
+    assert now.rev == before != now.newest and got["moved"]
+    assert not {"Thousands of stations", "The first building"} & set(it.titles())
+
+
+def test_going_over_to_a_new_storyboard_while_the_model_thinks(it, monkeypatch):
+    meanwhile(monkeypatch, lambda: switch(it, newer(it, together=1, left=(0,))), change(1, "leave_out", [5]))
+    it.ask("give it a rounder shape and leave out part 2")
+    now = steer.Table(it.take, it.run, it.prof)
+    assert now.rev == now.newest and not {"Thousands of stations", "The first building"} & set(it.titles())
+
+
+def test_an_edit_in_the_last_moment_is_not_lost(it, monkeypatch):
+    """Between reading the storyboard again and writing: the request is worked out once more."""
+    snow, real, left = it.id("Snow in May"), wish._carried, [1]
+
+    def carried(*a):
+        c = real(*a)
+        if left:
+            left.pop()
+            it.by_hand("Kept", **{f"beats__{snow}__keep": {"keep": True}})
+        return c
+
+    monkeypatch.setattr(wish, "_carried", carried)
+    it.ask("make it 1 minute")
+    assert not left and "Snow in May" in it.titles() and it.view()["seconds"] < 75
+
+
+# ------------------------------------------------------------------------------- the latest word wins on a new version
+def test_a_length_is_kept_on_a_new_version_and_can_be_asked_again(it):
+    it.ask("make it 1 minute")
+    assert it.view()["seconds"] < 70
+    switch(it, newer(it, left=(0,)))
+    assert it.view()["seconds"] < 70
+    got = it.ask("make it 2 minutes")
+    assert not got["left"] and 105 <= it.view()["seconds"] <= 135
+
+
+def test_a_limit_that_holds_already_is_kept_for_a_new_version(it):
+    got = it.ask("no longer than 5 minutes")
+    assert "The length is right" in got["text"] and it.view()["seconds"] > 280
+    switch(it, newer(it, left=()))
+    assert it.view()["seconds"] <= 300.5
+
+
+@pytest.mark.parametrize(
+    "first", ["keep the satellites", "bring back the satellites", "start with the satellites", "end on the satellites"]
+)
+@pytest.mark.parametrize("together", [1, 2])
+def test_the_latest_request_wins_on_a_new_version(it, first, together):
+    if first.startswith("bring"):
+        it.by_hand("Out", **{f"beats__{it.id(t)}__keep": {"keep": False} for t in ("The satellites", "Old satellites")})
+    it.ask(first)
+    it.ask("leave out the satellites")
+    assert "The satellites" not in it.titles()
+    switch(it, newer(it, together=together, left=(0,)))
+    text = " ".join(p["text"] for p in it.view()["parts"])
+    assert "Satellites measure" not in text and "The first satellites drifted" not in text
+
+
+@pytest.mark.parametrize("together", [1, 2])
+def test_the_latest_edit_by_hand_wins_on_a_new_version(it, together):
+    it.ask("leave out the satellites")
+    it.by_hand("Back", **{f"beats__{it.id('The satellites')}__keep": {"keep": True}})
+    assert wish.asked(it.take, it.run, "talking-head")[0]["spans"] != wish.asked(it.take)[0]["spans"]
+    switch(it, newer(it, together=together, left=(0,)))
+    text = " ".join(p["text"] for p in it.view()["parts"])
+    assert "Satellites measure" in text and "The first satellites drifted" not in text
+    it.ask("make it 1 minute")
+    if together == 1:
+        assert "The satellites" in it.titles()
+
+
+def test_the_latest_place_by_hand_wins_on_a_new_version(it):
+    it.ask("start with part 4")
+    it.by_hand("Moved", **{f"order__{it.id('My father')}": {"rank": -500}})
+    it.ask("call it Warm years")
+    it.by_hand("Title", title="My own title")
+    switch(it, newer(it, left=(0,)))
+    assert it.titles()[0] == "My father" and it.view()["title"] == "My own title"
+    assert not [w for w in wish.asked(it.take) if w["do"] in ("title", "open")]
+
+
+def test_the_last_opening_and_the_last_length_count_on_a_new_version(it):
+    for text in ("start with part 4", "make it 1 minute", "start with the city", "make it 2 minutes"):
+        it.ask(text)
+    switch(it, newer(it, left=(0,)))
+    assert it.titles()[0] == "The city" and 100 <= it.view()["seconds"] <= 140
+    assert sorted(w["do"] for w in wish.asked(it.take)) == ["length", "open"]
+
+
+def test_what_is_wanted_is_held_against_a_length_on_a_new_version(it):
+    it.ask("keep the city")
+    it.ask("make it 1 minute")
+    assert "The city" in it.titles()
+    switch(it, newer(it, together=2, left=(0,)))
+    assert "People ask whether the city" in " ".join(p["text"] for p in it.view()["parts"])
+
+
+def test_what_was_brought_back_outlives_a_length_on_a_new_version(it):
+    """The new version has the part already, so nothing but the wish says that it has to stay."""
+    it.ask("bring back the way home and make it 1 minute")
+    assert "The way home" in it.titles()
+    switch(it, newer(it, left=(0,)))
+    assert "The way home" in it.titles() and it.view()["seconds"] < 80
+
+
+def test_going_over_twice_keeps_what_was_asked(it):
+    before = it.titles()
+    it.ask("leave out the satellites, not the models, start with part 4 and make it 3 minutes")
+    first = it.titles()
+    switch(it, newer(it, left=(0,)))
+    body = {"operations": [{"op": "aaaabbbbccccdddd", "say": "Over", "set": [{"entry": "storyboard/talking-head", "to": {"rev": newer(it, left=())}}]}]}  # fmt: skip
+    page.edit(page.Boards(), it.take, it.run, "talking-head", body)
+    assert it.titles()[0] == first[0] == QUESTION and 165 <= it.view()["seconds"] <= 195 and "The satellites" not in it.titles()
+    for _ in range(3):
+        edit_history.act(it.take, "undo", by="person")
+    assert it.titles() == before
+
+
+def test_an_aim_for_a_new_storyboard():
+    aim = lambda usual, there, **w: propose.length_asked([{"do": "length", "text": "x", **w}], usual, there)  # noqa: E731
+    assert aim(0, 290, seconds=120) == 120 and aim(60, 290, seconds=300) == 300
+    assert (
+        aim(0, 290, seconds=600, side="most") == 0
+        and aim(0, 290, seconds=200, side="most") == 200
+        and aim(60, 290, seconds=300, side="most") == 60
+    )
+    assert aim(0, 290, seconds=240, side="least") == 0 and aim(60, 290, seconds=240, side="least") == 240
+    assert propose.length_asked([], 45, 100) == 45

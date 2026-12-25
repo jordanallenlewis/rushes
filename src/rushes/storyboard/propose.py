@@ -90,20 +90,34 @@ def maker_words(prof: Any, take: Path | None = None) -> str:
     return " ".join(" ".join(said).split())
 
 
-def requests(take: Path | None) -> list[dict]:
-    """What somebody asked of the storyboard in words (``rushes.storyboard.wish``): a new one is made with it."""
+def requests(ctx: Any) -> list[dict]:
+    """What somebody asked of the storyboard in words and did not take back since (``rushes.storyboard.wish``): a new one is
+    made with it."""
     from .wish import asked  # noqa: PLC0415
 
-    return asked(take) if take is not None else []
+    if ctx.take is None:
+        return []
+    out = Path(ctx.outdir)  # the storyboard's own work folder, inside the run
+    run = out.parent.parent if (out.name, out.parent.name) == ("storyboard", "work") else out
+    return asked(ctx.take, run, ctx.profile.name)
 
 
 def _said_by(asked: list[dict]) -> str:
     return ". ".join(w["text"] for w in asked)
 
 
-def length_asked(asked: list[dict]) -> float:
-    """The length somebody asked for last, in seconds; 0 when nobody did."""
-    return next((float(w["seconds"]) for w in reversed(asked) if w["do"] == "length" and w.get("seconds")), 0.0)
+def length_asked(asked: list[dict], usual: float, there: float) -> float:
+    """The length to aim for: what somebody asked for last, else ``usual`` (0: none). "At most" and "at least" are no aim of
+    their own: they only move the usual length, or what is ``there``, to their side."""
+    last = next((w for w in reversed(asked) if w["do"] == "length" and w.get("seconds")), None)
+    if last is None:
+        return usual
+    wanted, side = float(last["seconds"]), last.get("side")
+    if side == "most":
+        return min(usual, wanted) if usual else wanted if there > wanted else 0.0
+    if side == "least":
+        return max(usual, wanted) if usual else 0.0
+    return wanted
 
 
 _CARD = r"(?:cards?|screens?|plates?)"
@@ -364,7 +378,7 @@ class Story:
         self.ctx, self.look, self.units, self.tell = ctx, look, units, tell
         self.prof = ctx.profile
         self.maker_words = maker_words(self.prof, ctx.take)
-        self.asked = requests(ctx.take)
+        self.asked = requests(ctx)
         self.cards = cards_asked(self.prof, f"{self.maker_words} {_said_by(self.asked)}")
         self.by_n = {u["n"]: u for u in units}
         self.refused: list[str] = []
@@ -474,11 +488,12 @@ class Story:
         return [u for u in self.units if not u.get("again")]
 
     def target(self) -> float:
-        if wanted := length_asked(self.asked):
-            return wanted
         if self.units and not self.speech:
-            return float(self.prof.get("cut.target_s", 0) or 0)
-        return float(self.prof.get("cut.selector_target_s", 0) or 0) if self.prof.get("cut.selector", "off") != "off" else 0.0
+            usual = float(self.prof.get("cut.target_s", 0) or 0)
+        else:
+            on = self.prof.get("cut.selector", "off") != "off"
+            usual = float(self.prof.get("cut.selector_target_s", 0) or 0) if on else 0.0
+        return length_asked(self.asked, usual, sum(u["s"] for u in self.recorded if not u["flag"]))
 
     def shot_text(self, s: dict) -> str:
         if not self.speech:
@@ -1353,14 +1368,14 @@ class Maker:
             raise RushesError("bad_input", "nothing to build from: no speech, and no picture that can be used",
                               fix="add footage, or a recording somebody speaks in")  # fmt: skip
         story = Story(self.ctx, look, units, self.tell)
-        plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words, length_asked(story.asked))))
+        plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words, story.target())))
         return units, plan, story, self.document(look, units, plan)
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
         return house_style(
             board.lay_out(look, units, plan, self.prof, **extra),
             self.prof,
-            cards_asked(self.prof, f"{maker_words(self.prof, self.ctx.take)} {_said_by(requests(self.ctx.take))}"),
+            cards_asked(self.prof, f"{maker_words(self.prof, self.ctx.take)} {_said_by(requests(self.ctx))}"),
         )
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:

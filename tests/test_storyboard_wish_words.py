@@ -7,6 +7,17 @@ import pytest
 from rushes.storyboard.wish_words import part_numbers, read, seconds_in
 
 from .storyboard_interview import REQUEST
+from .storyboard_sentences import PAIRS, brief
+
+
+@pytest.mark.parametrize("text, want", [x for a, b, c, d in PAIRS for x in ((a, b), (c, d))])
+def test_the_grammar(text, want):
+    assert " | ".join(brief(w) for w in read(text)) == want
+
+
+def test_the_grammar_is_tried_with_many_sentences():
+    said = {x for a, _, b, _ in PAIRS for x in (a, b)}
+    assert len(said) == 2 * len(PAIRS) >= 150
 
 
 @pytest.mark.parametrize(
@@ -100,3 +111,8 @@ def test_part_numbers():
     assert (
         part_numbers("the boat") is None and part_numbers("parts 5 to 3") is None and part_numbers("parts about the boat") is None
     )
+
+
+def test_private_letters_do_no_harm():
+    assert brief(read("leave out \ue0007\ue001 part 5")[0]) in ("?", "out 7 part 5")
+    assert [brief(w) for w in read("leave out \ue000part 5\ue001 and end on “part 2”")] == ["out part 5", "end part 2"]

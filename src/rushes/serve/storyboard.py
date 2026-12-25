@@ -350,21 +350,43 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
-def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
-    """Append the page's operations, all or none. The answer holds every operation the page does not know yet."""
+class Moved(Exception):
+    """Somebody else recorded an edit since this one was worked out."""
+
+
+def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, *, known: int | None = None) -> dict:
+    """Append the page's operations, all or none. The answer holds every operation the page does not know yet. ``known``:
+    how many operations there were when these were worked out; with another one written since, ``Moved`` is raised."""
     given, seen = body.get("operations"), body.get("seen", 0)
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
         raise RushesError("usage", "send one or more edits", fix='{"operations": [{"op": "id", "set": [...]}], "seen": 0}')
     from ..storyboard import wish  # noqa: PLC0415 - it hands its edits to this function
 
-    rows = []
-    for x in given:
-        row = wish.own_words(boards, take, run, prof, _operation(x))
-        rows += [
-            {**r, "schema": row["schema"], "by": row["by"], "at": row["at"]} for r in wish.follow(boards, take, run, prof, row)
-        ]
+    asked = [_operation(x) for x in given]
+    # an answer that moves the opening, and a new version that follows the requests, are worked out from what is there
+    worked = [r for r in asked if any(c["entry"].startswith(("storyboard/", "strategy/point")) for c in r.get("set", []))]
+    for _ in range(8 if known is None and worked else 1):
+        there = len(edit_log.load(take)["operations"]) if known is None and worked else known
+        rows = []
+        for x in asked:
+            row = wish.own_words(boards, take, run, prof, x)
+            rows += [
+                {**r, "schema": row["schema"], "by": row["by"], "at": row["at"]}
+                for r in wish.follow(boards, take, run, prof, row)
+            ]
+        try:
+            history = _write(boards, take, run, prof, rows, there)
+            return {"operations": history["operations"][seen:], "total": len(history["operations"])}
+        except Moved:
+            if known is not None:
+                raise
+    raise RushesError("usage", "The storyboard keeps changing.", fix="Try again in a moment.")
 
+
+def _write(boards: Boards, take: Path, run: Path, prof: str, rows: list[dict], known: int | None) -> dict:
     def check(state: dict, history: dict) -> None:
+        if known is not None and len(history["operations"]) != known + len(rows):
+            raise Moved
         entries = state["entries"]
         got = boards.board(run, prof, entries)
         if got is None:
@@ -384,8 +406,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         edits.check_result(doc, said, entries)
 
-    _, history, _ = edit_log.write(take, rows, check)
-    return {"operations": history["operations"][seen:], "total": len(history["operations"])}
+    return edit_log.write(take, rows, check)[1]
 
 
 def _operation(x: Any) -> dict:

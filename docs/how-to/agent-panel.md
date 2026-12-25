@@ -85,14 +85,22 @@ The parts change at once. The answer says what changed, how long the video is no
 Nothing is rendered: you still approve the storyboard.
 
 - **Undo** takes the whole request back. Under **Each change** you can undo one of them.
-- A length never takes out a part you set yourself. When you name such a part, it changes and the answer says so.
+- A length never takes out a part you set yourself. When you ask for a change of something you set yourself, it changes and
+  the answer says so.
+- "Cut 30 seconds" makes the video that much shorter than it is now. "Cut it to 3 minutes" says how long it should be, "no
+  longer than" and "at least" set a limit.
+- "Leave out the satellites, not the models" and "leave out parts 3 to 8 except part 5" leave the exception alone.
+- When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
+  says so and that wish changes nothing. The same goes for two wishes that cannot go together.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
-  the order it was filmed in, the title and the music.
+  the order it was filmed in, the title, the music and a still camera.
+- What you change yourself while the AI service is still reading stays as you set it.
 - With an AI service (a local model, an API or a signed-in program, see [models](../models.md)) you can say it more freely.
   It gets the words and titles of the parts and your request. Rushes checks its answer before anything changes.
 - **Make again** makes the new storyboard with your requests, and they are carried out on it when you choose **Show it**. A
-  request you undid is not followed.
+  request you undid is not followed, and for each part the latest word counts: a part you brought back yourself, or asked to
+  keep later, is not left out again.
 
 When you answer the first question with a line that is said in the recording, the video opens there.
 
