@@ -409,7 +409,7 @@ def test_a_request_answered_without_its_body_leaves_nothing_of_it_unread(worker_
         s.close()
 
 
-@pytest.mark.parametrize("length", ["10", "\u00b2", "99999999"])
+@pytest.mark.parametrize("length", ["10", "\u00b2", "99999999", "9" * 5000])
 def test_a_body_that_never_comes_holds_no_answer_back(length, worker_factory):  # noqa: F811
     w = worker_factory()
     u = urllib.parse.urlsplit(w.url)

@@ -1866,13 +1866,17 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             """Take the small body of a request that is answered without it: with some of it left, Windows ends the
             connection before the other side has read the answer."""
             n = self.headers.get("Content-Length") or "0"
-            if not (n.isascii() and n.isdigit() and int(n) <= 4096):
+            if not (n.isascii() and n.isdigit() and len(n) <= 4 and int(n) <= 4096):
                 self.close_connection = True
             elif int(n):
-                before = self.connection.gettimeout()
-                try:
-                    self.connection.settimeout(2)  # announced but never sent: answered all the same
-                    self.rfile.read(int(n))
+                before, left, end = self.connection.gettimeout(), int(n), time.monotonic() + 2
+                try:  # announced but not sent within 2 s in all: answered all the same
+                    while left and (wait := end - time.monotonic()) > 0:
+                        self.connection.settimeout(wait)
+                        if not (got := self.rfile.read1(left)):
+                            break
+                        left -= len(got)
+                    self.close_connection |= bool(left)
                 except OSError:
                     self.close_connection = True
                 finally:

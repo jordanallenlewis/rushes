@@ -201,8 +201,8 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             part.unlink()
             have = 0
         if have < f["size"]:
+            _room(f["size"] - have, mid, dest.parent)  # what is here is gone on with, or written over
             have = have if resume else 0
-            _room(f["size"] - have, mid, dest.parent)
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
             req = urllib.request.Request(f["url"], headers=headers)
             with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r:

@@ -211,9 +211,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         log(f"profile warning: {w}")
     for w in firstaid.ffmpeg_warnings({"present": True, "version": ffmpeg_version()}):
         log(f"WARNING: {w}")
-    if ctx._shared["no_caption_filter"]:
-        none = firstaid.no_captions()
-        log(f"WARNING: {none.message} This run stops when it finds words to draw. fix: {none.fix}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
     human = not args.json
     if args.events == "-":

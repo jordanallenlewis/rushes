@@ -429,6 +429,13 @@ def test_the_few_other_packages_that_rushes_names_go_to_its_own_environment(how,
         assert "pip install " in text and firstaid.fit(text) == text.replace("pip install ", head, 1), text
 
 
+def test_the_browser_for_the_cards_belongs_to_the_same_way(installed):
+    installed("docker")
+    assert "playwright" not in firstaid.fit(BOTH) and "not in the container" in firstaid.fit(BOTH)
+    installed("uvx")
+    assert firstaid.fit(BOTH).endswith('uvx --from "rushes[cards]" playwright install chromium')
+
+
 def test_uv_keeps_the_packages_beside_rushes(installed, tmp_path):
     installed("uv")
     row = "[tool]\nrequirements = [{ name = 'cowsay', specifier = '==6.1' }, { name = 'rushes', extras = ['serve'] }, %s]\n"
@@ -499,9 +506,11 @@ def test_nobody_is_refused_captions_for_a_recording_that_may_be_silent(words, tm
     if words is not None:
         _spoken(tmp_path, words)
     main(["run", str(tmp_path)])
-    err = capsys.readouterr().err
-    assert len(no_libass) == 1 and "WARNING: This ffmpeg cannot draw captions" in err and "captions.mode=off" in err
+    assert len(no_libass) == 1
     ctx = no_libass[0]
+    pipeline._caption_filter(ctx, {}, ["cut", "render"], {}, True)
+    err = capsys.readouterr().err
+    assert "WARNING: This ffmpeg cannot draw captions" in err and "captions.mode=off" in err
     write_artifact(ctx.w("words.json"), "words", [])
     pipeline._stop_without_caption_filter(ctx, "cut")  # nothing is said: the edit goes on
     write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
@@ -556,9 +565,11 @@ def test_a_run_stops_at_the_first_words_it_cannot_draw(said, ctx_factory, monkey
         assert "cannot draw captions" in state["cut"]["error"]
         ran.clear()
         ctx._shared["no_caption_filter"] = True
-        assert not pipeline.run(ctx, only=list(stages)) and ran == []  # known from the start now: no step begins
-        again = pipeline.load_state(ctx)["stages"]["render"]
-        assert again["phase"] == "preflight" and "cannot draw captions" in again["error"]
+        with pytest.raises(RushesError, match="cannot draw captions"):  # known from the start now
+            pipeline.run(ctx, only=list(stages))
+        assert ran == [] and pipeline.load_state(ctx)["stages"] == state, "no step began, and no record changed"
+        end = json.loads(ctx.w("events.ndjson").read_text(encoding="utf-8").splitlines()[-1])
+        assert end["type"] == "run_end" and "cannot draw captions" in json.dumps(end)
 
 
 def test_a_project_that_is_there_is_judged_by_what_would_be_made(ctx_factory, tmp_path, monkeypatch):

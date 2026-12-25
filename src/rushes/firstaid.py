@@ -76,13 +76,13 @@ def ffmpeg_can(name: str) -> bool:
     return b"Unknown filter" not in r.stdout + r.stderr
 
 
-def no_captions(stage: str | None = None) -> RushesError:
+def no_captions() -> RushesError:
     """This ffmpeg was built without libass."""
     fix = ffmpeg_step()
     if sys.platform not in ("darwin", "win32"):  # a build of one's own comes before the good one of the system
         fix = f"use the ffmpeg of your system instead of {shutil.which('ffmpeg') or 'this one'} ({ffmpeg_step()})"
     fix += "; or run without them: --set captions.mode=off"
-    return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", stage=stage, fix=fix)
+    return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", fix=fix)
 
 
 def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
@@ -271,7 +271,7 @@ _PIP = re.compile(
     r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?![^)\n]* on the worker)(?P<up>-U |--upgrade )?"
     r"(?:(?P<what>[\"']?rushes\[(?P<extras>[\w, -]+)\][\"']?)|(?=\"nvidia-|--force-reinstall --no-deps |\"earshot @ ))"
 )
-_IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.)?")
+_IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.| && playwright install \w+)?")
 _PLAYWRIGHT = re.compile(r" && playwright install\b")
 _ELSEWHERE = re.compile(
     r"(?:\bOn [^\n]{1,80}, run|\bOn the other computer|\bremote worker): [^\n]*$"
@@ -365,7 +365,8 @@ def fit(text: str) -> str:
     text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
     if how != "docker":
         then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
-        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: f"{then}{_python()} -m playwright install"), text)
+        own = 'uvx --from "rushes[cards]" playwright install' if how == "uvx" else f"{_python()} -m playwright install"
+        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: then + own), text)
     return text
 
 

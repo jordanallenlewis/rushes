@@ -1109,6 +1109,10 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
+class Refused(RushesError):
+    """Nothing was begun, so the records of the steps stay: a finished video is still finished."""
+
+
 def wants_captions(ctx: Ctx) -> bool:
     """Whether the settings want captions drawn into the master, by the rule of the `render` stage."""
     burn = ctx.p("captions.burn", True) and ctx.p("captions.mode", "running") != "off"
@@ -1136,7 +1140,11 @@ def _caption_filter(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: 
     if "render" in stand:
         ctx._shared["no_caption_filter"] = False
     elif read_artifact(ctx.w("words.json"), "words") if "transcribe" in stand else words_given(ctx):
-        raise no_captions(stage="render")
+        no = no_captions()
+        raise Refused(no.kind, no.message, fix=no.fix, stage="render")
+    else:
+        no = no_captions()
+        log(f"WARNING: {no.message} This run stops when it finds words to draw. fix: {no.fix}")
 
 
 def _stop_without_caption_filter(ctx: Ctx, stage: str) -> None:
@@ -2090,7 +2098,7 @@ def _run(
         if ctx.failed in sched.doc["stages"]:
             sched.update(ctx.failed, "failed", None, [])
         fields = failure_fields(ctx.failed or "", e.envelope_kind, e)
-        if ctx.failed:
+        if ctx.failed and not isinstance(e, Refused):
             mark(
                 ctx,
                 ctx.failed,
@@ -2104,6 +2112,8 @@ def _run(
                 **fields,
             )
         ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
+        if isinstance(e, Refused):
+            raise
         return False
     sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
