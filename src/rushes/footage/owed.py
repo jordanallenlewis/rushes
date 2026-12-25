@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -101,6 +102,11 @@ def _in_a_run(path: Path, seen: frozenset[Path]) -> Shown:
     shorts = folder / "shorts.json"
     items = read_artifact(shorts, "shorts") if shorts.is_file() else []
     item = next((s for s in items if Path(str(s.get("file"))).name == path.name), None)
+    # a Short no list names: from a build that was killed, or of an earlier build that made more of them
+    if item is None and re.fullmatch(r"short_\d+(\.part)*\.mp4", path.name):
+        made = _json(folder / "master.json")
+        owes = path.with_suffix(".txt").is_file() or _found_for(run) or (isinstance(made, dict) and made.get("shown"))
+        return {path.name: None} if owes or _broll(run).get("sources") else {}
     if run in seen:  # what was written down when the file was made counts; to ask the plan again would never end
         made = item if item else _json(folder / "master.json") if path.name == "master.mp4" else None
         return dict(made["shown"]) if isinstance(made, dict) and isinstance(made.get("shown"), dict) else {}
@@ -192,6 +198,11 @@ def lost(shown: Shown) -> list[str]:
     return [n for n, d in shown.items() if d is None]
 
 
+def _found_for(run: Path) -> bool:
+    """Whether Rushes ever brought a picture for the take of this run."""
+    return any(S.ours(f) for p in Path(run).parents[:4] for f in S.files(p))
+
+
 def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """Every picture of others in the finished video (``out/``). The render wrote down what it put in; the plan can be a
     newer one (after going back to an older version, or before the next render) or gone, so it says something about the
@@ -202,7 +213,7 @@ def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     if isinstance(made, dict) and isinstance(made.get("shown"), dict):
         clips = {d["sha256"]: d for d in now.values() if d and d.get("sha256")}
         return {n: clips.get(d.get("sha256"), d) if d else None for n, d in made["shown"].items()}
-    if not (Path(run) / "work" / "broll.json").is_file() and any(S.ours(f) for p in Path(run).parents[:4] for f in S.files(p)):
+    if not (Path(run) / "work" / "broll.json").is_file() and _found_for(run):
         return {**now, "a found picture (work/broll.json is gone)": None}
     return now
 

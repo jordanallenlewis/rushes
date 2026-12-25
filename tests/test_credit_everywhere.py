@@ -101,6 +101,7 @@ def _pass(ctx) -> None:  # noqa: ANN001
     ctx.o("master.mp4").write_bytes(b"x")
     jsave(ctx.o("qa.json"), {"pass": True, "gates": {}, "failed": []})
     done = {"render": {"status": "done", "at": "2026-01-01T00:00:00Z"}, "qa": {"status": "done", "at": "2026-01-01T00:01:00Z"}}
+    done["shorts"] = {"status": "done", "at": "2026-01-01T00:00:00Z"}
     jsave(ctx.outdir / "state.json", {"stages": done, "profile": "talking-head", "profile_values": ctx.profile.values})
 
 
@@ -235,6 +236,105 @@ def test_a_picture_without_room_for_its_credit_is_left_out_of_the_short(tmp_path
     assert "no room for the credit" in skipped["broll-0000"] and "broll-0001" not in skipped
     text = ctx.o("short_1.txt").read_text(encoding="utf-8")
     assert "Jane Doe" not in text and "Max Muster" in text
+
+
+def _two_shorts(tmp_path):  # noqa: ANN202
+    """A finished run with two Shorts, whose pictures have since been taken for others by "New Person"."""
+    ctx = _finished(tmp_path, **{"shorts.count": 2, "shorts.min_s": 3, "shorts.max_s": 6})
+    assert len(_run_shorts(ctx)) == 2
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    new = {n: {**d, "maker": "New Person"} for n, d in doc["sources"].items()}
+    write_artifact(ctx.w("broll.json"), "broll", {**doc, "sources": new})
+    return ctx
+
+
+def _said(ctx, k: int) -> list[str]:  # noqa: ANN001
+    """What the list, the text and a wall say about Short ``k``."""
+    items = read_artifact(ctx.o("shorts.json"), "shorts")
+    (item,) = [i for i in items if Path(i["file"]).name == f"short_{k}.mp4"]
+    return [item["description"], ctx.o(f"short_{k}.txt").read_text(encoding="utf-8"), _wall(ctx, f"short_{k}.mp4")]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("stops", ["while it is made", "at its check", "as it is put in place"])
+def test_a_build_that_stops_at_the_second_short_loses_no_credit(stops, tmp_path, monkeypatch):
+    from rushes.stages import shorts
+
+    ctx = _two_shorts(tmp_path)
+    old = ctx.o("short_2.mp4").read_bytes()
+    name = {"while it is made": "render_reframe", "at its check": "_check", "as it is put in place": "put_in_place"}[stops]
+    real, calls = getattr(shorts, name), []
+
+    def fails(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        calls.append(a)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(*a, **k)
+
+    monkeypatch.setattr(shorts, name, fails)
+    with pytest.raises(KeyboardInterrupt):
+        load_stages()["shorts"].fn(ctx)
+    for text in _said(ctx, 1):
+        assert "New Person" in text and "Jane Doe" not in text  # the new one
+    assert ctx.o("short_2.mp4").read_bytes() == old and not list(ctx.o("x").parent.glob("*.part.mp4"))
+    assert "New Person" not in ctx.o("short_2.txt").read_text(encoding="utf-8")
+    if stops == "as it is put in place":  # which one lies there now, a killed run cannot say
+        with pytest.raises(RushesError, match="nobody knows where short_2.mp4"):
+            _wall(ctx, "short_2.mp4")
+    else:
+        assert all("New Person" not in text and "Footage" in text for text in _said(ctx, 2))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("count", [0, 1])
+def test_a_short_left_from_an_earlier_build_keeps_its_text(count, tmp_path):
+    ctx = _two_shorts(tmp_path)
+    was = ctx.o("short_2.txt").read_text(encoding="utf-8")
+    ctx.profile.values["shorts.count"] = count
+    assert len(_run_shorts(ctx)) == count
+    assert ctx.o("short_2.mp4").is_file() and ctx.o("short_2.txt").read_text(encoding="utf-8") == was
+    with pytest.raises(RushesError, match="nobody knows where short_2.mp4"):  # no list says any more what it shows
+        _wall(ctx, "short_2.mp4")
+
+
+@needs_ffmpeg
+def test_a_new_short_that_owes_nothing_drops_the_old_text(tmp_path):
+    ctx = _finished(tmp_path)
+    _run_shorts(ctx)
+    assert ctx.o("short_1.txt").is_file()
+    ctx.profile.values["shorts.fit"] = "blur"
+    _run_shorts(ctx)
+    assert not ctx.o("short_1.txt").exists()
+
+
+def test_a_short_no_list_names_is_only_unknown_where_somebody_may_be_owed(tmp_path):
+    run = tmp_path / "take" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "work").mkdir()
+    short = run / "out" / "short_1.mp4"
+    short.write_bytes(b"x")
+    assert owed.of_file(short) == {}  # a project without pictures of others: as before
+    short.with_suffix(".txt").write_text("Footage", encoding="utf-8")
+    assert owed.of_file(short) == {"short_1.mp4": None}
+    short.with_suffix(".txt").unlink()
+    jsave(run / "out" / "master.json", {"shown": {"walk": _doc("walk.mkv")}})
+    assert owed.of_file(short)["short_1.mp4"] is None
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("status", ["running", "failed", None])
+def test_no_short_is_published_from_a_build_that_was_stopped(status, tmp_path, capsys):
+    ctx = _finished(tmp_path)
+    _run_shorts(ctx)
+    _package(ctx)
+    _pass(ctx)
+    _names_all(_published(ctx, capsys, "--short", 1))
+    state = json.loads((ctx.outdir / "state.json").read_text(encoding="utf-8"))
+    state["stages"].pop("shorts")
+    jsave(ctx.outdir / "state.json", {**state, "stages": state["stages"] | ({"shorts": {"status": status}} if status else {})})
+    code, said = _cli(capsys, "publish", ctx.take, "--dry-run", "--short", 1)
+    assert code != 0 and said["error"]["kind"] == "gate_failed" and "Shorts" in said["error"]["message"]
+    _names_all(_published(ctx, capsys))  # the video itself is finished
 
 
 @needs_ffmpeg

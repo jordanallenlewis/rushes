@@ -57,10 +57,11 @@ encoded once, because the later steps would show it squeezed. So is an old film 
   the page. If many credits do not fit into YouTube's 5,000 characters, Rushes says shared things once and shortens titles,
   never a name. If they still do not fit, the step stops and says so.
 - **Shorts.** A Short gets the credits of the pictures it shows. `rushes publish --short` sends them. If you upload a Short
-  yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`.
+  yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`. After a build that stopped while it made the
+  Shorts, each one still has the text that belongs to it, and `--short` waits until a build has finished them.
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
   (`rushes montage`) have a `.credits.txt` beside them. A take made with `rushes voiceover` keeps the source of its
-  recording. A found file, a reel or a wall that you use as intro, as outro or as a picture over the voice is credited as
+  recording, and `rushes project add` copies the source along with a file. A found file, a reel or a wall that you use as intro, as outro or as a picture over the voice is credited as
   well: everybody in it whose terms ask for it. None of them is made while a picture in it has lost its source. Where making one again fails, the
   old one keeps its credits. Rushes cannot know a video that you copied somewhere else without the files beside it.
 - **On screen.** Set `graphics.credit = { found = true }` with `graphics.enabled = true`

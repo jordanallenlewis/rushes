@@ -2042,7 +2042,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
     meta_p = outdir / "out" / "meta.json"
-    check_publishable(outdir)  # gate_failed unless qa passed after the latest render (DESIGN 10.15)
+    check_publishable(outdir, short=bool(args.short))  # gate_failed unless qa passed after the latest render (DESIGN 10.15)
     if not meta_p.exists():
         raise RushesError(
             "usage",

@@ -32,6 +32,7 @@ Invariants:
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
 - A Short's captions are one line inside the safe width as drawn. Test: tests/test_shorts_captions_fit.py::test_drawn_captions_stay_in_the_safe_width
 - A Short carries the credit of every picture of others it shows. Test: tests/test_credit_everywhere.py::test_a_rendered_short_names_whom_it_owes
+- A build that stops leaves every Short with its own entry and credit text. Test: tests/test_credit_everywhere.py::test_a_build_that_stops_at_the_second_short_loses_no_credit
 - A Short burns its captions with the brand's faces and the bundled Inter, as the master does. Test: tests/contracts/test_captions.py::test_a_short_burns_with_the_brand_face_and_inter
 """
 
@@ -73,7 +74,7 @@ from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
-from ..util import log, norm_words
+from ..util import log, norm_words, put_in_place
 from .captions import (
     HIGHLIGHTS,
     Reading,
@@ -347,8 +348,6 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 def shorts(ctx: Ctx) -> None:
     """Find stand-alone 9:16 clips (whole sentences, strong opener) and render them from the master's picture."""
     S = ctx.profile.section("shorts")
-    for old in ctx.o("shorts.json").parent.glob("short_*.txt"):
-        old.unlink()
     n = int(S["count"]) if S.get("enabled", True) is not False else 0
     if n <= 0:
         write_artifact(ctx.o("shorts.json"), "shorts", [])
@@ -366,29 +365,66 @@ def shorts(ctx: Ctx) -> None:
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
-    res = []
+    res: list[dict] = []
+    old = _made_before(ctx)
     for k, win in enumerate(wins, 1):
         S0 = round(max(0.0, win["t0"] - PAD_IN) * f)
         S1 = round(min(float(edl["runtime"]), win["t1"] + PAD_OUT) * f)
         T0, T1 = S0 / f, S1 / f
         aud = ctx.w(f"short{k}.wav")
         loud = short_audio(ctx.w("mix.wav"), T0, T1, aud, float(S["target_lufs"]), float(S["true_peak"]))
-        if S["fit"] == "reframe":
-            info = render_reframe(ctx, k, win, S0, S1, spans, aud)
-        else:
-            info = render_fit(ctx, k, T0, T1, aud)
-        item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
-        item.update(_ids(win, by_id, item.get("crop"), S["fit"]))
-        _owe(ctx, k, item)
+        try:
+            if S["fit"] == "reframe":
+                info = render_reframe(ctx, k, win, S0, S1, spans, aud)
+            else:
+                info = render_fit(ctx, k, T0, T1, aud)
+            item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
+            item.update(_ids(win, by_id, item.get("crop"), S["fit"]))
+            _owe(ctx, item)
+            old = [o for o in old if Path(str(o.get("file"))).name != f"short_{k}.mp4"]
+            _put(ctx, k, item, [*res, *old])
+        finally:
+            _new(ctx, k).unlink(missing_ok=True)
         res.append(item)
+        write_artifact(ctx.o("shorts.json"), "shorts", [*res, *old])
         log(f"shorts: short_{k}.mp4 {T1 - T0:.1f}s (score {win['score']}, {S['fit']}, {loud['lufs']:.1f} LUFS)")
     if not wins:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     write_artifact(ctx.o("shorts.json"), "shorts", res)
 
 
-def _owe(ctx: Ctx, k: int, item: dict) -> None:
-    """Note whom the Short owes a credit, and write the text that goes with it for a person who uploads it by hand."""
+def _made_before(ctx: Ctx) -> list[dict]:
+    """The Shorts of the last build: each stays listed until its file is replaced."""
+    try:
+        return read_artifact(ctx.o("shorts.json"), "shorts")
+    except (OSError, ValueError, RushesError):
+        return []
+
+
+def _put(ctx: Ctx, k: int, item: dict, others: list[dict]) -> None:
+    """Put the finished Short in its place, with the text for a person who uploads it by hand where it owes a credit.
+    The build can stop at any moment: an old entry or text never stands beside a new video. ``others``: the rest of the list."""
+    video, said = ctx.o(f"short_{k}.mp4"), ctx.o(f"short_{k}.txt")
+    was = said.read_bytes() if said.is_file() else None
+    write_artifact(ctx.o("shorts.json"), "shorts", others)
+    said.unlink(missing_ok=True)
+    try:
+        put_in_place(_new(ctx, k), video)
+    except BaseException:  # the old one is still there
+        if was is not None:
+            said.write_bytes(was)
+        raise
+    if "description" in item:
+        said.write_text(f"{item['title']}\n\n{item['description']}\n", encoding="utf-8")
+
+
+def _new(ctx: Ctx, k: int) -> Path:
+    """Where a Short is made and checked before it takes its place."""
+    return ctx.o(f"short_{k}.part.mp4")
+
+
+def _owe(ctx: Ctx, item: dict) -> None:
+    """Note whom the Short owes a credit."""
     shown = owed.of_short(ctx.outdir, item, ctx.p)
     item["shown"] = shown
     own = _own_credit(ctx, item)
@@ -396,7 +432,6 @@ def _owe(ctx: Ctx, k: int, item: dict) -> None:
         return
     item["credits"] = [*([own] if own else []), *owed.lines(shown)]
     item["description"] = owed.short_text(item, shown, own)
-    ctx.o(f"short_{k}.txt").write_text(f"{item['title']}\n\n{item['description']}\n", encoding="utf-8")
 
 
 def _own_credit(ctx: Ctx, item: dict) -> str:
@@ -707,11 +742,11 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         last = "joined"
         inputs.append(["-i", src.path])
     graph += f";[{last}]{ass_filter(ass, burn_fontsdir(ctx, ctx.w(FONTS_DIR)))},format=yuv420p[v]"
-    dst = ctx.o(f"short_{k}.mp4")
+    dst = _new(ctx, k)
     frames = F1 - F0
     used = encode(ctx, graph, inputs, aud, fps, frames, dst, colour)
     _check(dst, frames, fps)
-    return {"file": str(dst), "encoder": used, "frames": frames}
+    return {"file": str(ctx.o(f"short_{k}.mp4")), "encoder": used, "frames": frames}
 
 
 def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[dict], aud: Path) -> dict:
@@ -904,7 +939,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             parts.append((dst, w.frames))
         listing = rd / "joined.ffconcat"
         concat_windows(parts, f, listing)
-        dst, used, last = ctx.o(f"short_{k}.mp4"), None, None
+        dst, used, last = _new(ctx, k), None, None
         for choice in delivery_choices(ctx):
             try:
                 encode_delivery(
@@ -947,7 +982,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "path": cmds.relative_to(ctx.outdir).as_posix(),
     }
     return {
-        "file": str(dst),
+        "file": str(ctx.o(f"short_{k}.mp4")),
         "encoder": used,
         "frames": N,
         "windows": len(windows),
