@@ -42,9 +42,10 @@ def tables(take: Path) -> list[dict]:
 
 def _as_found(table: T.Table) -> dict:
     """What a table holds, and which of its columns a picture takes when nobody names them: the form shows these."""
-    x, y = D._columns({"kind": "bars"}, table)  # noqa: SLF001
+    x, _ = D._columns({"kind": "bars"}, table)  # noqa: SLF001
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
-    found = {"x": x, "y": next(iter(y), ""), "lat": lat, "lon": lon}
+    y = next((c for c in table.columns if table.kind(c) == "number" and c not in (x, lat, lon)), "")
+    found = {"x": x, "y": y, "lat": lat, "lon": lon}
     return {**table.about(), "found": {k: v for k, v in found.items() if v}}
 
 

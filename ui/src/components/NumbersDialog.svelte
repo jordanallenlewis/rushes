@@ -323,6 +323,7 @@
   .input:focus-visible, textarea:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
   .row .input { flex: 1; width: 0; }
   .row .input.short { flex: 0 0 72px; }
+  .row.mark .input:not(.short) { flex: 1 0 104px; }
   .row > :global(.select) { flex: 1 1 88px; }
   .checks { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); }
   .checks label { display: flex; align-items: center; gap: var(--s-2); }
