@@ -85,6 +85,11 @@ def _long_sound(film: Path, dst: Path) -> None:
     ff("-t", 9, "-i", film, "-i", film, "-map", "0:v", "-map", "1:a", "-vf", "fps=30", *H264, "-c:a", "aac", dst)
 
 
+def _one_word(film: Path, dst: Path) -> None:
+    quiet = f"volume=0:enable='gt(t,{SPOKEN[0]['t1'] + 0.1})'"
+    ff("-i", film, "-vf", "fps=30", *H264, "-af", quiet, "-c:a", "aac", dst)
+
+
 def _written(text: str) -> list[dict]:
     return [{**w, "w": t} for w, t in zip(SPOKEN, text.split())]
 
@@ -98,6 +103,7 @@ TAKES = {
     "noise": (_sound("anoisesrc=c=pink:a=0.1:r=48000"), None, ["transcribe.engine=none"], WIDE),
     "music": (_sound(MUSIC), None, ["transcribe.engine=none"], WIDE),
     "a talk nobody transcribed": (_picture("fps=30"), None, ["transcribe.engine=none"], WIDE),
+    "a single word": (_one_word, [SPOKEN[0] | {"w": "Hello."}], [], WIDE),
     "two languages": (_picture("fps=30"), _written(TWO), [], WIDE),
     "1 picture a second": (_picture("fps=1"), SPOKEN, [], WIDE),
     "240 pictures a second": (_picture("fps=240"), SPOKEN, [], WIDE),
@@ -228,7 +234,7 @@ def test_a_recording_is_finished_with_picture_and_sound_together(tmp_path, film,
     assert float(v["duration"]) == pytest.approx(float(a["duration"]), abs=0.1)
     seen = 9 if name == "sound that runs on" else SECONDS  # behind it the last picture is held
     ticks = _ticks(master, edl, seen)
-    assert len(ticks) >= 3, ticks
+    assert len(ticks) >= (1 if name == "a single word" else 3), ticks
     slack = 0.05 if name != "a changing rate" else 0.1
     assert [t for t in ticks if abs(t - round(t)) > slack] == []
     if shape == WIDE and "odd angle" not in name:  # the right way up, with nothing cut off
