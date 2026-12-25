@@ -23,6 +23,10 @@ describe('saving a profile further', () => {
     const was = draft({ render_fps: 50, brand_font_family: 'Inter', render_width: 1280, accent_colour: '' });
     expect(takenBack(was, draft({ brand_font_family: '', render_width: 1280 })).sort()).toEqual(['brand_values.font', 'render.fps']);
     expect(takenBack(was, was)).toEqual([]);
+    const file = draft({ brand_font_file: '/f/Mine.ttf', brand_font_family: '' });
+    expect(takenBack(file, draft({ brand_font_file: '', brand_font_family: '' }))).toEqual(['brand_values.font_dir', 'brand_values.font']);
+    expect(takenBack(file, draft({ brand_font_file: '', brand_font_family: 'Inter' }))).toEqual(['brand_values.font_dir']);
+    expect(takenBack(draft({ brand_font_file: '/f/Mine.ttf', brand_font_family: 'Mine' }), draft({}))).toEqual(['brand_values.font', 'brand_values.font_dir']);
     expect(takenBack(was, draft({ ...was.answers, render_fps: null as never }, { 'render.fps': 25 }))).toEqual([]);
   });
 });

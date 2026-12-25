@@ -184,7 +184,11 @@ export function synced(draft: ProfileDraft, own: Record<string, unknown>, all: R
 /** The keys of the answers `was` gave and `next` no longer does: saving further must not bring them back from the file. */
 export const takenBack = (was: ProfileDraft, next: ProfileDraft): string[] => {
   const blank = (v: unknown) => v === undefined || v === null || v === '';
-  return Object.entries(ANSWER_OF).filter(([key, id]) => !(key in next.set) && !blank(was.answers[id]) && blank(next.answers[id])).map(([key]) => key);
+  const gone = (id: string) => !blank(was.answers[id]) && blank(next.answers[id]);
+  const keys = Object.entries(ANSWER_OF).filter(([key, id]) => !(key in next.set) && gone(id)).map(([key]) => key);
+  // a font file gave its folder, and its name where no family was given
+  if (gone('brand_font_file')) keys.push('brand_values.font_dir', ...(blank(next.answers.brand_font_family) ? ['brand_values.font'] : []));
+  return [...new Set(keys)];
 };
 
 /** How a value stands in a profile file: text in quotes, numbers and true / false bare. */
