@@ -348,13 +348,21 @@ def revert(run: Path, take: Path, n: int) -> dict:
             shutil.copy2(ep, before)
         out = run / "out"
         out.mkdir(exist_ok=True)
-        keep_names = {f.name for f in _out_files(src / "out")}
+        # all copies first, then the videos, then what says what they show: a stop never mixes two versions
+        lists = (".json", ".txt")
+        back = {out / f".{f.name}.revert": f for f in sorted(_out_files(src / "out"), key=lambda f: f.suffix in lists)}
+        try:
+            for tmp, f in back.items():
+                shutil.copy2(f, tmp)
+        except BaseException:
+            for tmp in back:
+                tmp.unlink(missing_ok=True)
+            raise
+        keep_names = {f.name for f in back.values() if f.suffix not in lists} | {tmp.name for tmp in back}
         for f in _out_files(out):
             if f.name not in keep_names:
                 f.unlink()  # kept in the newer version's folder
-        for f in _out_files(src / "out"):
-            tmp = out / f".{f.name}.revert"
-            shutil.copy2(f, tmp)
+        for tmp, f in back.items():
             tmp.replace(out / f.name)
         kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
         edits = read_artifact(kept, "edits") if kept.is_file() else {}

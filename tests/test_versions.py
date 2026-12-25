@@ -111,6 +111,42 @@ def test_revert_restores_edits_and_outputs_keeps_the_newer_one_and_a_rerun_makes
     assert rc == 0 and _out(take) == v2 and json.loads((take / "edits.json").read_text())["cut"] == [3]
 
 
+def test_a_revert_that_stops_leaves_no_video_beside_the_list_of_another(take, capsys, monkeypatch):
+    from pathlib import Path
+
+    from rushes import history
+
+    _run(capsys, take)
+    write_artifact(take / "edits.json", "edits", {"cut": [3]})
+    _run(capsys, take)
+    v2, real = _out(take), history.shutil.copy2
+
+    def full(src, dst):
+        if str(dst).endswith("master.mp4.revert"):
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(history.shutil, "copy2", full)
+        assert _cli(capsys, "version", "revert", str(take), "1")[0] != 0
+    assert _out(take) == v2  # nothing was touched, and no copy is left
+
+    move = Path.replace
+
+    def killed(self, to):
+        if self.name.endswith(".revert"):
+            move(self, to)
+            raise KeyboardInterrupt
+        return move(self, to)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "replace", killed)
+        with pytest.raises(KeyboardInterrupt):
+            history.revert(take / "_rushes" / "talking-head", take, 1)
+    left = _out(take)
+    assert "master.mp4" in left and not [n for n in left if n.endswith((".json", ".txt"))]
+
+
 def test_revert_keeps_outputs_no_turn_holds_yet(take, capsys, monkeypatch):
     _run(capsys, take)
     run = take / "_rushes" / "talking-head"

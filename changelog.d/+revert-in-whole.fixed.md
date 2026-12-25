@@ -1,0 +1,1 @@
+Going back to an earlier version copies all of its files before it replaces the first one. A full disk now changes nothing, and a stop never leaves a video beside the credits or the description of another version.
