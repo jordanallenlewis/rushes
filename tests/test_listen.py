@@ -357,6 +357,7 @@ def test_slipped_sound_fails_without_a_recogniser(ctx_factory, monkeypatch):
     r = _qa(ctx_factory, monkeypatch, state="skipped", slipped=[late])
     assert r.gates == {"sound_in_place": False}  # nothing is claimed about words nobody listened to
     assert r.info["master_speech"]["slipped"][0]["line"] == "At 0:02 the sound is 200 ms late."
+    assert r.notices == ["master_speech: skipped, no model"]  # and it says so
 
 
 def test_the_second_check_says_what_was_done(ctx_factory, monkeypatch):

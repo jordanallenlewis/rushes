@@ -21,6 +21,7 @@ import math
 import os
 import re
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -272,7 +273,7 @@ def listen_again(
     *,
     offset: float,
     limit_s: float,
-    effects: list[tuple[float, float]] = (),
+    effects: Sequence[tuple[float, float]] = (),
     everything: bool = False,
 ) -> dict[str, Any] | None:
     """Hear the finished video again: ``{findings, repairs, slipped, places, read_s, seconds, state, heard?}``, times in

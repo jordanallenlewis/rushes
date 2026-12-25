@@ -489,7 +489,7 @@ def _holds(text: list[str], part: list[str]) -> bool:
     return any(text[i : i + len(part)] == part for i in range(len(text) - len(part) + 1))
 
 
-def _in_take(planned: list[dict], k: int, take: list[tuple[Span, list[list]]]) -> bool:
+def _in_take(planned: list[dict], k: int, take: Sequence[Heard]) -> bool:
     """The recogniser hears word ``k`` in the uncut recording: with the word before or after it, or alone near its time."""
     w = planned[k]
     for span, heard in take:

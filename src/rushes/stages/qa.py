@@ -2516,8 +2516,7 @@ def master_speech_family(r: QARun) -> None:
     info = {**got, "slipped": [x | {"line": listen.line(x, offset)} for x in slipped]}
     r.info["master_speech"] = info
     if got["state"] == "skipped":
-        if everything:
-            r.notices.append(f"master_speech: skipped, {got['why']}")
+        r.notices.append(f"master_speech: skipped, {got['why']}")
         return
     said = {(f["kind"], f["t"], f["words"]) for f in fixes}
     for x in rows:
