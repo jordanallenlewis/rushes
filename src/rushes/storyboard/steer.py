@@ -31,7 +31,7 @@ ABOUT_ONE_PART = (
     "numbers", "no_numbers",
 )  # fmt: skip
 CHANGES = (*ABOUT_ONE_PART, "title", "brief", "music", "place", "answer", "decide_rest", "use_newest")
-NUMBERS = ("bars", "record")  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
+NUMBERS = ("bars", "record", "averages")  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 PICTURE_MIN_S = 0.5
@@ -87,7 +87,7 @@ SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, marks}. "
                 f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. marks: "
-                "[{x, label, word}], a row by its x and the word it is pointed out on. Values come from the file, never from you. "
+                "[{x, label, word}], a row by its x and the word it is pointed out on. groups (averages): two of {from, to, label, word}. Values come from the file, never from you. "
                 "Full description: docs/stages/data-pictures.md.",
             },
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},

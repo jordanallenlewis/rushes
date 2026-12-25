@@ -85,3 +85,13 @@ def test_a_counter_that_says_another_value_is_found(faulty):
 
     for fault in (between, running, lower, moved):
         assert "the file says" in faulty(fault, "record")
+
+
+def test_an_average_that_is_not_one_is_found(faulty):
+    def higher(nodes, score):
+        nodes[_of(score, "level")]["points"][1] -= 5
+
+    def other(nodes, score):
+        nodes[_of(score, "mean")]["_text"] = "\u22120.20 °C"
+
+    assert "an average of" in faulty(higher, "averages") and "an average of" in faulty(other, "averages")

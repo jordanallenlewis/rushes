@@ -10,6 +10,8 @@ Invariants:
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .. import check as C
@@ -108,7 +110,7 @@ def values(score: dict, s: Series, again: Series) -> list[str]:
     last = score["frames"] - 1
     for d in score["_drawn"]:
         want = again.table.number(d["row"], d["column"])
-        shown = _MEASURE[d["how"]](score, nodes[d["node"]], d, want, last, s)
+        shown = _MEASURE[d["how"]](score, nodes[d["node"]], d, want, last, again)
         if shown is not None:
             name = again.table.text(d["row"], again.x)
             found.append(f"{name} is drawn as {shown}, the file says {again.table.text(d['row'], d['column'])!r}")
@@ -127,6 +129,23 @@ def _bar(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series
 def _text(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
     fmt = {**d["format"]}
     return None if want is not None and n["_text"] == play.digits({"format": fmt}, want) else repr(n["_text"])
+
+
+def _average(s: Series, rows: list[int]) -> float:
+    have = [v for r in rows if (v := s.table.number(r, s.y[0])) is not None]
+    return math.fsum(have) / len(have)
+
+
+def _level(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """A level line lies on the average of its rows."""
+    y, ax = play.way(n, last)[:, 1], score["_scale"]
+    got = (ax["zero"] - y) / ax["one"]
+    mean = _average(s, d["rows"])
+    return None if np.abs(got - mean).max() * ax["one"] <= OFF else f"an average of {got[0]:.{s.decimals + 1}f}"
+
+
+def _mean(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    return None if n["_text"] == play.digits({"format": d["format"]}, _average(s, d["rows"])) else f"an average of {n['_text']}"
 
 
 def _dot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
@@ -173,4 +192,4 @@ def _counter(score: dict, n: dict, d: dict, want: float | None, last: int, s: Se
     return None
 
 
-_MEASURE = {"bar": _bar, "text": _text, "dot": _dot, "stairs": _stairs, "counter": _counter}
+_MEASURE = {"bar": _bar, "text": _text, "dot": _dot, "stairs": _stairs, "counter": _counter, "level": _level, "mean": _mean}

@@ -26,6 +26,8 @@ class Bars:
         self.wide = min(WIDEST, max(2.0, self.each - 3.0) if self.each < 12 else 0.76 * self.each)
         self.x = [x0 + (k + 0.5) * self.each for k in range(len(self.values))]
         self.roles = roles
+        self.role = lambda k: self.roles[self.values[k] < 0]
+        self.faded: dict[int, float] = {}  # rows that begin stepped back
         self.nodes: list[dict] = []
 
     def fit(self, top: float) -> None:
@@ -53,12 +55,11 @@ class Bars:
         p = self.p
         d = p.when.fr(GROW_S)
         for k, f in enumerate(paced(len(self.values), f0, max(f0, f1 - d)).round(1)):
-            v = self.values[k]
             flat, full = column_shape(self.x[k], self.wide, self.zero, self.tip(k))
             node = p.add({
                 "id": p.id("bar"), "kind": "turn", "pairs": [[flat, full]], "u": [[f, 0.0, "lin"], [f + d, 1.0, "out"]], "width": 0,
-                "x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "s": [[0, 1.0, "lin"]], "fill": self.roles[v < 0], "line": "ink",
-                "mix": [["paper", [[0, 0.0, "lin"]]]], "on": [int(f), p.when.frames],
+                "x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "s": [[0, 1.0, "lin"]], "fill": self.role(k), "line": "ink",
+                "mix": [["paper", [[0, self.faded.get(k, 0.0), "lin"]]]], "on": [int(f), p.when.frames],
             })  # fmt: skip
             p.stands_for(node, "bar", k)
             self.nodes.append(node)
@@ -244,3 +245,35 @@ def _along(points: list[tuple[float, float]]) -> list[Box]:
             (x0, y0), (x1, y1) = ((ax + (bx - ax) * u, ay + (by - ay) * u) for u in (i / n, (i + 1) / n))
             out.append((min(x0, x1) - 6, min(y0, y1) - 6, max(x0, x1) + 6, max(y0, y1) + 6))
     return out
+
+
+# ------------------------------------------------------------------------------------------------ two averages compared
+def averages(p: Page) -> None:
+    s = p.s
+    if len(s.groups) != 2:
+        raise ValueError("averages compares two groups")
+    x0, y0, x1, _ = p.area
+    head = p.head(0.62 * (x1 - x0) if not p.tall else x1 - x0)
+    b = Bars(p)
+    f0, f1 = p.when.sweep(most=2.5)
+    b.fit(head[3] + (40 if p.tall else 60))
+    b.names()
+    mine = {k: n for n, g in enumerate(s.groups) for k in g["rows"]}
+    b.role = lambda k: ("cool", "mark")[mine[k]] if k in mine else "rest"
+    b.faded = {k: BACK for k in mine}
+    b.draw(f0, f1)
+    p.happens("start", f0)
+    d = p.when.fr(SETTLE_S)
+    for g, f in zip(s.groups, p.when.marks):
+        for k in g["rows"]:
+            b.nodes[k]["mix"][0][1] += [[f, BACK, "lin"], [f + d, 0.25, "io"]]
+        y, left, right = b.zero - g["mean"] * b.one, b.x[g["rows"][0]] - b.wide / 2, b.x[g["rows"][-1]] + b.wide / 2
+        line = p.hair([left, y, right, y], f, SETTLE_S, "ink", 7.0)
+        p.stands_for(line, "level", g["rows"][0], rows=[s.rows[k] for k in g["rows"]])
+        name = f"average {g['names'][0]} to {g['names'][1]}"
+        made = p.callout(
+            p.write(g["mean"]), f"{g['label']}, {name}" if g.get("label") else name, ((left + right) / 2, y),
+            (x0, y0, x1, p.foot - NOTE), [*b.boxes(), (left, y - 8, right, y + 8)], f + p.when.fr(0.1),
+        )  # fmt: skip
+        p.stands_for(made[0], "mean", g["rows"][0], rows=[s.rows[k] for k in g["rows"]], format=p.format())
+        p.happens("group", f)

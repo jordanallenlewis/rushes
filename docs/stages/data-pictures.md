@@ -11,6 +11,7 @@ style, on the word that says it. It needs no other program, no AI service and no
 |---|---|
 | `bars` | a bar for each row, above and below a zero line |
 | `record` | the highest value so far: stairs that climb when a row is higher than all before it, with a large counter |
+| `averages` | two stretches of rows compared: every row as a quiet bar, and the average of each stretch as a level line with its value |
 
 ## Give Rushes the file
 
@@ -52,6 +53,7 @@ The storyboard plays it at once, before anything is rendered.
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value, fewer decimals than the file has |
 | `marks` | up to three rows that are pointed out: `x`, `label`, and the `word` it happens on |
+| `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out |
 | `start` | the `word` on which the numbers begin to come in; without it, at once |
 
 It is kept in `edits.json` under `scenes`, with the times of its words and the checksum of the file, so every change can be

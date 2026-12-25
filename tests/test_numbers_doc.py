@@ -86,3 +86,23 @@ def test_the_design_and_the_page_name_every_field():
 
     text = (Path(__file__).parents[1] / "docs/design/data-pictures.md").read_text(encoding="utf-8")
     assert [k for k in D.SCHEMA["properties"] if not re.search(rf"`{k}`", text)] == []
+
+
+def test_an_average_is_the_one_of_the_file():
+    _, data = case("averages")
+    rows = [r.split(",") for r in (TABLES / "temperature.csv").read_text().split()[1:]]
+    want = [sum(float(v) for y, v in rows if a <= int(y) <= b) / 30 for a, b in ((1885, 1914), (1996, 2025))]
+    assert [g["mean"] for g in D.resolve(data, table("temperature.csv")).groups] == pytest.approx(want)
+
+
+@pytest.mark.parametrize(
+    "change, says",
+    [
+        ({"groups": [{"from": 1900, "to": 1950}, {"from": 1940, "to": 1990}]}, "share rows"),
+        ({"marks": [{"x": 1900}]}, "no single rows"),
+        ({"kind": "bars"}, "only averages"),
+        ({"groups": [{"from": 1700, "to": 1750}, {"from": 1940, "to": 1990}]}, "no row 1700"),
+    ],
+)
+def test_two_groups(change, says):
+    assert says in "; ".join(wrong("averages", **change))

@@ -269,9 +269,10 @@
                     "kind": {
                       "enum": [
                         "bars",
-                        "record"
+                        "record",
+                        "averages"
                       ],
-                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter"
+                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages"
                     },
                     "file": {
                       "type": "string",
@@ -387,6 +388,64 @@
                             "minLength": 1,
                             "maxLength": 40,
                             "description": "words beside the value"
+                          },
+                          "word": {
+                            "type": "string",
+                            "maxLength": 60,
+                            "description": "the word it happens on"
+                          },
+                          "t": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "when that word starts, on the clock of the row"
+                          }
+                        }
+                      }
+                    },
+                    "groups": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "averages: the two stretches of rows, each on its word",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "from",
+                          "to"
+                        ],
+                        "properties": {
+                          "from": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              }
+                            ],
+                            "description": "its first row, by its x"
+                          },
+                          "to": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              }
+                            ],
+                            "description": "its last row, by its x"
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40,
+                            "description": "words beside the average"
                           },
                           "word": {
                             "type": "string",

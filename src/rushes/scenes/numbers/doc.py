@@ -11,6 +11,7 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from typing import Any
 from .. import say as Y
 from .table import Table, day_of, gap, moment
 
-KINDS = ("bars", "record")
+KINDS = ("bars", "record", "averages")
 PLACES = ("map", "globe")
 MARKS = 3
 LINES = 4
@@ -41,7 +42,8 @@ SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["kind", "file", "title", "source"],
     "properties": {
-        "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter"},
+        "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: "
+            "two stretches of rows and their averages"},
         "file": _text(125, "a table in the project's data folder"),
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "its checksum when the picture was made"},
         "x": {**_COLUMN, "description": "the column that orders the rows, such as the year (default: the first that fits)"},
@@ -60,6 +62,16 @@ SCHEMA: dict[str, Any] = {
                 "properties": {"x": {**_X, "description": "the row, by its x"}, "label": _text(LABEL, "words beside the value"), **_WHEN},
             },
         },
+        "groups": {
+            "type": "array", "minItems": 2, "maxItems": 2, "description": "averages: the two stretches of rows, each on its word",
+            "items": {
+                "type": "object", "additionalProperties": False, "required": ["from", "to"],
+                "properties": {
+                    "from": {**_X, "description": "its first row, by its x"}, "to": {**_X, "description": "its last row, by its x"},
+                    "label": _text(LABEL, "words beside the average"), **_WHEN,
+                },
+            },
+        },
     },
 }  # fmt: skip
 
@@ -76,6 +88,7 @@ class Series:
     names: list[str]  # what each is called
     decimals: int = 0
     marks: list[dict] = field(default_factory=list)  # {k: which of the rows, label, word, t}
+    groups: list[dict] = field(default_factory=list)  # {rows: which of the rows, names: first and last, mean, label}
 
     def value(self, k: int, column: str = "") -> float | None:
         return self.table.number(self.rows[k], column or self.y[0])
@@ -149,6 +162,10 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         found.append(f"{doc['kind']} draws one column, not {len(y)}")
     if found:
         return found
+    if ("groups" in doc) != (doc["kind"] == "averages"):
+        return ["averages needs groups: two stretches from .. to" if doc["kind"] == "averages" else "only averages has groups"]
+    if doc["kind"] == "averages" and doc.get("marks"):
+        return ["averages points out its two groups and no single rows"]
     try:
         s = resolve(doc, table)
     except ValueError as e:
@@ -160,11 +177,13 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         found.append(f"two rows are called {twice!r}. This picture needs one row for each")
     if doc.get("decimals", 0) > max(table.decimals(c) for c in y):
         found.append(f"the file has only {max(table.decimals(c) for c in y)} decimals")
+    if len(s.groups) == 2 and set(s.groups[0]["rows"]) & set(s.groups[1]["rows"]):
+        found.append("the two groups share rows")
     known = spoken(words) | {v for c in {x, *y} for r in range(len(table.rows)) for v in figures(table.text(r, c))}
     texts = [
         ("title", doc["title"]),
         ("note", doc.get("note", "")),
-        *(("label", m.get("label", "")) for m in doc.get("marks", [])),
+        *(("label", m.get("label", "")) for m in [*doc.get("marks", []), *doc.get("groups", [])]),
     ]
     for name, text in texts:
         if strange := [v for v in figures(text) if v not in known]:
@@ -198,4 +217,11 @@ def resolve(doc: dict, table: Table) -> Series:
     )  # fmt: skip
     for m in doc.get("marks", []):
         s.marks.append({**m, "k": find(m["x"], "marks")})
+    for g in doc.get("groups", []):
+        a, b = find(g["from"], "groups"), find(g["to"], "groups")
+        have = [k for k in range(a, b + 1) if s.value(k) is not None]
+        if not have:
+            raise ValueError(f"groups: there is no value from {g['from']} to {g['to']}")
+        mean = math.fsum(s.value(k) or 0.0 for k in have) / len(have)
+        s.groups.append({"rows": have, "names": (s.names[a], s.names[b]), "mean": mean, "label": g.get("label", "")})
     return s
