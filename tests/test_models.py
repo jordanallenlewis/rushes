@@ -142,7 +142,7 @@ def test_a_broken_download_goes_on_where_it_stopped(server, store, waits):
 
 
 def test_what_arrived_stays_for_the_next_command_and_is_said(server, store, waits):
-    breaks.extend([5000, 0, 0, 0])
+    breaks.extend([5000, 0, 0, 0, 0])  # the last one for the whole file
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server))
     assert "The connection to 127.0.0.1 broke" in e.value.message and "the next try goes on from there" in e.value.message
@@ -170,7 +170,7 @@ def test_a_server_that_always_begins_again_is_given_up(server, store, waits, mon
     breaks.extend([1500, 9000] * 50)
     with pytest.raises(RushesError, match="broke"):
         models.fetch("toy", registry=_reg(server))
-    assert len(asked) == 5  # 1500, 9000 (a step forward), and three more tries
+    assert len(asked) == 6  # 1500, 9000 (a step forward), three more tries, and once for the whole file
 
 
 @pytest.mark.parametrize("raised", [PermissionError(13, "Permission denied"), OSError(30, "Read-only file system")])
@@ -302,6 +302,48 @@ def test_what_arrived_stays_when_the_whole_file_does_not_come_either(server, sto
     with pytest.raises(RushesError, match="HTTP 503"):
         models.fetch("toy", registry=_reg(server))
     assert not fails and (store / "toy" / "w.bin.part").read_bytes() == BLOB[:5000]
+
+
+def test_a_whole_file_that_breaks_off_costs_nothing_that_arrived(server, store, waits):
+    """The server was away for all tries, comes back for the last one, and the line breaks early in it."""
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    fails.extend([503] * 4)
+    breaks.append(1000)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert "broke" in e.value.message and "503" not in e.value.message and "0.0 of 0.0 MB are here" in e.value.message
+    assert [p.name for p in _kept(store)] == ["w.bin.part"] and _kept(store)[0].read_bytes() == BLOB[:15000]
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["", "bytes=15000-"]
+
+
+def test_a_server_that_cannot_go_on_is_known_in_the_first_command_too(server, store, waits, monkeypatch):
+    real = models.urllib.request.OpenerDirector.open
+
+    def open_(self, req, *a, **k):
+        if req.get_header("Range"):
+            raise urllib.error.HTTPError(req.full_url, 405, "no", None, None)
+        return real(self, req, *a, **k)
+
+    monkeypatch.setattr(models.urllib.request.OpenerDirector, "open", open_)
+    breaks.append(5000)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["", ""] and {p.name for p in _kept(store)} == {"w.bin", "w.bin.sha256"}
+
+
+def test_without_room_for_two_the_whole_file_is_written_over_the_part(server, store, waits, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": len(BLOB)})())
+    monkeypatch.setattr(models, "SPARE_BYTES", 0)
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    resumes[0] = False
+    breaks.append(1000)
+    seen = []
+    real = models.open if hasattr(models, "open") else open
+    monkeypatch.setattr(models, "open", lambda p, *a: (seen.append(Path(p).name), real(p, *a))[1], raising=False)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert "w.bin.part.new" not in seen
 
 
 def test_a_file_that_was_replaced_is_still_said_after_a_broken_try(server, store):

@@ -32,7 +32,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from http.client import HTTPException
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 import yaml
 
@@ -183,6 +183,25 @@ def _arrived(dest: Path) -> int:
         return 0
 
 
+@contextlib.contextmanager
+def _written(part: Path, *, new: bool, size: int) -> Iterator[IO[bytes]]:
+    """``part`` to go on with. A ``new`` one that begins again takes its place only when more of it came, so that a line
+    that breaks costs nothing; on a disk without room for both it is written over what is here."""
+    had = part.stat().st_size if new and part.exists() else 0
+    if not had or shutil.disk_usage(part.parent).free <= size:
+        with open(part, "wb" if new else "ab") as out:
+            yield out
+        return
+    beside = part.with_name(part.name + ".new")
+    try:
+        with open(beside, "wb") as out:
+            yield out
+    finally:
+        if beside.exists() and beside.stat().st_size > had:
+            os.replace(beside, part)
+        beside.unlink(missing_ok=True)
+
+
 def _changed_upstream(f: dict, mid: str, size: str) -> RushesError:
     return RushesError(
         "stage_failed",
@@ -221,7 +240,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                     more = have + int(length) > f["size"]
                     raise _changed_upstream(f, mid, f"{'more than ' if more else ''}{f['size'] if more else have + int(length)}")
                 n = have
-                with open(part, "ab" if have else "wb") as out:
+                with _written(part, new=not have, size=f["size"]) as out:
                     while chunk := r.read1(CHUNK):
                         n += len(chunk)
                         if n > f["size"]:
@@ -279,27 +298,26 @@ def download(f: dict, dest: Path, mid: str, progress: Progress | None = None) ->
     """``_download``, again after a passing network problem. A slow line that breaks now and then gets there: the tries
     are counted anew whenever more of the file is here than ever before. (More than after the last try is not enough: a
     server that begins again each time and breaks at varying places would be asked for ever.) Where going on brought nothing
-    at all, the whole file is asked for once: what is here must not stand in the way of every later command."""
-    n = 0
-    start = best = _arrived(dest)
+    at the end, the whole file is asked for once: what is here must not stand in the way of every later command."""
+    n, best = 0, _arrived(dest)
     while True:
+        before = _arrived(dest)
         try:
             return _download(f, dest, mid, progress)
         except RushesError as e:
-            last = n == len(util.DOWNLOAD_WAITS_S) or not util.passing_network_error(e.__cause__)
-            if last and start and _arrived(dest) == start and not firstaid.disk_full(e):
-                return _download(f, dest, mid, progress, resume=False)
-            if not util.passing_network_error(e.__cause__):
-                raise
-            if (here := _arrived(dest)) >= best + CHUNK:
+            here, passing = _arrived(dest), util.passing_network_error(e.__cause__)
+            if passing and here >= best + CHUNK:
                 n = 0
             best = max(best, here)
-            if n == len(util.DOWNLOAD_WAITS_S):
+            if not passing or n == len(util.DOWNLOAD_WAITS_S):
+                if before and here == before and not firstaid.disk_full(e):
+                    break
                 raise
             wait = util.DOWNLOAD_WAITS_S[n]
             n += 1
             log(f"{e.message} Trying again in {wait:.0f} s ({n} of {len(util.DOWNLOAD_WAITS_S)}).")
         time.sleep(wait)
+    _download(f, dest, mid, progress, resume=False)
 
 
 @contextlib.contextmanager
