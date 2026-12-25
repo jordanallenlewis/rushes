@@ -716,7 +716,9 @@ export interface OverlayEntry extends EntryBase {
 /** broll, card, layout: a picture over the edit, or the presenter full frame, for a time. */
 export interface SpanEntry extends EntryBase { out0: number; out1: number; kind?: string; phrase?: string; text?: string; reason?: string; ref?: string }
 /** music, ambience, sfx: what is heard under or on the edit; no times when nothing was chosen. */
-export interface SoundEntry extends EntryBase { out0: number | null; out1: number | null; kind: string; choice: string; reason?: string; ref?: string }
+/** Where a track of the person's own, or a generated one, starts and ends (s of the track); `end` null: it repeats. */
+export interface MusicTrack { length: number; start: number; end: number | null; own_ending: boolean; ending_film?: number; why_not?: string; wave: number[]; steps: string[] }
+export interface SoundEntry extends EntryBase { out0: number | null; out1: number | null; kind: string; choice: string; reason?: string; ref?: string; track?: MusicTrack }
 export interface DraftFinding {
   kind: string; time: number; reason: string; decision?: FeedbackDecision;
 }

@@ -538,7 +538,7 @@ def test_generation_keys_stay_out_of_stage_keys_unless_asked_for():
     plain = {"audio.music": "", "audio.music_generate": "", "audio.music_generate_s": 60.0, **gen}
     assert audio_keys(plain) == {"audio.music": ""}
     asked = plain | {"audio.music_generate": "calm"}
-    assert audio_keys(asked) == asked
+    assert audio_keys(asked) == asked | {"music bed": "measured"}  # a bed made before #1080 is measured once
     ins = {"broll.enabled": True, "broll.inserts": {"m": {"file": "x*", "phrases": ["a"]}}, **gen}
     assert not any(k.startswith("generate.") for k in ingest_keys(None, ins))
     ins_gen = ins | {"broll.inserts": {"m": {"generate": "sky", "phrases": ["a"]}}}
