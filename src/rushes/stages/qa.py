@@ -114,7 +114,7 @@ from .. import trims as trimlib
 from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
-from ..audio import soundrun
+from ..audio import sfxfamily, soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..cache import read_text_shared
 from ..caption_band import Band
@@ -534,7 +534,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         for event in doc["events"]:
             t = event["t"]
             start = max(0, round(t * sr) - sr)
-            offsets.append(accent_offset(mono(wav, head + start), mono(base, start), mono(mixed, start), sr, t - start / sr))
+            before = sfxfamily.hushed(mono(base, start), sr, doc.get("hushes") or [], start / sr)
+            offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr))
         r.info["accent_offsets_ms"] = offsets
         r.gates["accent_sync"] = all(v is not None and abs(v) <= 80 for v in offsets)
 
@@ -825,6 +826,23 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
         if change is not None:
             r.gates["sfx_speech_band"] = change <= -12
             r.info["sfx_speech_band_db"] = round(change, 2)
+
+
+def sfx_family_gate(r: QARun) -> None:
+    """``sfx_family``: the rules of a sound family, measured on the finished mix (`sfxfamily.check`)."""
+    import soundfile as sf
+
+    doc = r.art("work/sfx.json", "sfx", {}) or {}
+    if "sfx" in (r.ctx.p("stages.skip") or []) or not doc.get("family") or not doc.get("events"):
+        return
+    base, mixed = r.ctx.w("mix.wav"), r.ctx.w("mix_sfx.wav")
+    if not base.exists() or not mixed.exists():
+        return  # accent_sync fails for a missing mix
+    done, sr = sf.read(mixed, dtype="float32", always_2d=True)
+    fps = output_fps(r.edl)
+    kept, info = sfxfamily.check(done, sf.read(base, dtype="float32", always_2d=True)[0], sr, doc, r.speech_words, fps)
+    r.gates["sfx_family"] = all(kept.values())
+    r.info["sfx_family"] = {"rules": kept, **info}
 
 
 def broll_seams_speech_gate(r: QARun) -> None:
@@ -4408,6 +4426,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     card_reading_gate,
     credit_gate,
     sfx_clear_of_speech_gate,
+    sfx_family_gate,
     broll_seams_speech_gate,
     disfluency_family,
     align_family,
