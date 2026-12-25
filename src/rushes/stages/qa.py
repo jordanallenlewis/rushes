@@ -4005,10 +4005,11 @@ def captions_clear_of_faces_family(r: QARun) -> None:
 
 def large_type_family(r: QARun) -> None:
     """``large_type``: the spoken words set as large type (#1047), measured on the master. Every word keeps
-    ``check.MIN_CONTRAST`` on every frame it is settled, stands clear of every face the face finder sees and of text in the footage, and is large
-    enough on a phone; the places were planned clear of the cut-out (``clear``: what is left of a person in a block)."""
+    ``check.MIN_CONTRAST`` on every frame it is settled, stands clear of every face the face finder sees, of hands and arms and of text in the footage,
+    and is large enough on a phone; the places were planned clear of the cut-out (``clear``: what is left of a person in a block)."""
     from ..bigtype import check  # noqa: PLC0415
     from ..bigtype.saved import load  # noqa: PLC0415
+    from ..engines.matte_mediapipe import bare_skin  # noqa: PLC0415
     from .matte import decode_range  # noqa: PLC0415
     from .spokentype import faces_at, text_under  # noqa: PLC0415
 
@@ -4034,13 +4035,16 @@ def large_type_family(r: QARun) -> None:
         return
     seen = faces_at(r.ctx, kept)
     hits = check.covered(seen or [], doc["groups"])
+    skin = bare_skin(rgb for _, rgb in kept)
+    hands = check.on_hands(zip([f for f, _ in kept], skin or []), doc["groups"])
     texts = check.covered(text_under(r.ctx, doc), doc["groups"])  # its own numbers and signs
     phone = check.smallest_on_a_phone(doc)
     clear = max(float(g["clear"]) for g in doc["groups"])
-    r.gates["large_type"] = worst["contrast"] >= check.MIN_CONTRAST and not hits and not texts and phone >= check.PHONE_PX
+    r.gates["large_type"] = worst["contrast"] >= check.MIN_CONTRAST and not (hits or hands or texts) and phone >= check.PHONE_PX
     r.info["large_type"] = {
         "blocks": len(doc["groups"]), "frames": n, "lowest": worst, "min_contrast": check.MIN_CONTRAST,
         "faces_seen": None if seen is None else len(seen), "over_faces": hits[:10],
+        "hands_seen": None if skin is None else sum(bool(m.any()) for m in skin), "over_hands": hands[:10],
         "over_text": [{"text" if k == "face" else k: v for k, v in t.items()} for t in texts[:10]], "person_share": round(clear, 4),
         "phone_px": round(phone, 1), "min_phone_px": check.PHONE_PX, "skipped": len(doc["skipped"]),
     }  # fmt: skip

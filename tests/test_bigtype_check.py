@@ -55,5 +55,18 @@ def test_a_face_under_a_word_is_found():
     assert C.covered([(30, (0.35, 0.5, 0.2, 0.3))], g)[0]["word"] == "again."
 
 
+def test_a_hand_under_a_word_is_found():
+    """The hand's outline counts, not the box round it, and only while the word is there."""
+    g = doc()["groups"]
+    beside, under = np.zeros((360, 640), bool), np.zeros((360, 640), bool)
+    beside[180:300, 270:420] = True  # right of "again."
+    under[170:200, 230:262] = True  # a fingertip on its end
+    speck = np.zeros((360, 640), bool)
+    speck[180:183, 100:104] = True
+    assert C.on_hands([(30, beside), (5, under), (60, under), (30, speck)], g) == []
+    hit = C.on_hands([(30, under)], g)
+    assert [h["word"] for h in hit] == ["again."] and hit[0]["frame"] == 30
+
+
 def test_the_phone_size_is_the_smallest_word():
     assert C.smallest_on_a_phone(doc()) == pytest.approx(0.09 * 202.5)

@@ -19,7 +19,8 @@ other side falls into shade, and every word sharpens into its final place as it 
 - **The shade** follows the soft cut-out when `matte.enabled` is on: it starts behind the head and falls partly on the
   dark side of the person. Where the recording ends beside the words, everything goes into the dark, an outstretched arm
   too. Without a cut-out it is a long gradient that stays clear of the face. Over footage, or with several
-  people in the shot, it comes in from the side the words stand at and is only as deep as the words need.
+  people in the shot, it comes in from the side the words stand at and is only as deep as the words need. The light stays
+  on the people; over text that is part of the picture the shade runs evenly.
 - **Pauses.** With no block for more than 1.2 s the light slowly comes back, all of it in a pause of 3 s, and goes again
   before the next word. In shorter pauses it stays, so it never pumps. In a wide frame the speaker keeps their place for
   up to 4 s; after that, and in an upright one after 1.4 s, the whole picture glides back.
@@ -28,7 +29,7 @@ other side falls into shade, and every word sharpens into its final place as it 
 
 `work/type.json` (`rushes.type/1`) is the one record of words, sizes, lines, places and frames. The render reads the framing
 from it, the captions leave out the lines it shows (the SRT and VTT files stay complete), and qa's `large_type` gate
-measures the finished picture: 4.5:1 behind every word on every frame, no word on a face or on text in the
+measures the finished picture: 4.5:1 behind every word on every frame, no word on a face, a hand or on text in the
 footage, readable on a phone.
 
 It is left out of Shorts, and stays away from cards, drawn scenes, full camera beats and screen

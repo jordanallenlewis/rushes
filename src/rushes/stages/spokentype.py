@@ -13,6 +13,7 @@ Invariants:
 - Off writes an empty record and no clip. Test: tests/test_spokentype_stage.py::test_off_draws_nothing
 - A drawn scene has the picture to itself. Test: tests/test_spokentype_stage.py::test_a_drawn_scene_has_the_picture_to_itself
 - A word shows within two frames of being said. Test: tests/test_spokentype_stage.py::test_words_come_on_time
+- The shade has no hole round text in the footage. Test: tests/test_spokentype_stage.py::test_the_shade_runs_evenly_over_text_in_the_footage
 - A sentence without a clear place stays with the captions. Test: tests/test_spokentype_stage.py::test_no_room_leaves_the_captions
 """
 
@@ -454,6 +455,12 @@ class Maps:
     people: np.ndarray  # frames x h x w, uint8 0..255
     grey: np.ndarray  # frames x h x w, uint8
     cut: list[bool]  # a cut-out exists on that frame
+    stand: np.ndarray  # frames x h x w, uint8: the people alone, without text and labels the words also keep off
+
+    def lit(self, a: int, b: int) -> np.ndarray:
+        """Where people stand on frames ``[a, b)``, soft: the light stays on them. Text in the picture is no person: the
+        shade runs evenly over it, a hole there reads as a glow."""
+        return cv2.GaussianBlur(self.stand[a:b].max(axis=0).astype(np.float32) / 255, (0, 0), 0.03 * P.MAP_W)
 
 
 def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
@@ -502,14 +509,16 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
             people[a:z] = np.maximum(people[a:z], mask[None])
     for a, b, box in broll_faces(ctx, under, sc):
         _mark(people[max(0, a - sc.f0) : b - sc.f0], box)
+    stand = people.copy()
     for a, b, box in burned_text(under, sc.f0, sc.f1, shot_at):
         _mark(people[a - sc.f0 : b - sc.f0], box)
     for o in _others(ctx):
         a, b = round(o["out0"] * under.fps) - 3, round(o["out1"] * under.fps) + 3
         if a < sc.f1 and sc.f0 < b:
             box = o.get("content") or o["box"]
-            _mark(people[max(0, a - sc.f0) : max(0, b - sc.f0)], (box["x"], box["y"], box["w"], box["h"]))
-    return Maps(people, grey, cut)
+            for m in (people, stand) if o.get("owner") == "camoverlay" else (people,):  # that one shows a person
+                _mark(m[max(0, a - sc.f0) : max(0, b - sc.f0)], (box["x"], box["y"], box["w"], box["h"]))
+    return Maps(people, grey, cut, stand)
 
 
 def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
@@ -1086,8 +1095,7 @@ def spokentype(ctx: Ctx) -> None:
     done, frames_all = 0, sum(sc.f1 - sc.f0 for sc, _, _ in parts)
     for n, (sc, maps, rows) in enumerate(parts):
         for r in rows:
-            seen = maps.people[r["f0"] - sc.f0 : r["f1"] - sc.f0].max(axis=0).astype(np.float32) / 255
-            under.lit[r["id"]] = cv2.GaussianBlur(seen, (0, 0), 0.03 * P.MAP_W)
+            under.lit[r["id"]] = maps.lit(r["f0"] - sc.f0, r["f1"] - sc.f0)
         shade, low = shade_for(sc, rows, maps, cfg, size, ink, under)
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
         draw_scene(ctx, total, clip, sc, rows, cfg, size, fps, ink, shade, under, (done, frames_all))
@@ -1293,7 +1301,7 @@ def trimmed(
         span(one, run[0]["f0"], run[-1]["f1"], out[-1][0].f1 if out else sc.f0, high, shots, fps, total)
         one.f1 = min(one.f1, sc.f1)
         a, b = one.f0 - sc.f0, one.f1 - sc.f0
-        out.append((one, Maps(maps.people[a:b], maps.grey[a:b], maps.cut[a:b]), run))
+        out.append((one, Maps(maps.people[a:b], maps.grey[a:b], maps.cut[a:b], maps.stand[a:b]), run))
     return out
 
 

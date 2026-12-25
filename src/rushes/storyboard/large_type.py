@@ -364,8 +364,7 @@ def part(
     if not laid:
         return []
     for r in laid:
-        lit = maps.people[r["f0"] : r["f1"]].max(axis=0).astype(np.float32) / 255
-        under.lit[r["id"]] = cv2.GaussianBlur(lit, (0, 0), 0.03 * P.MAP_W)
+        under.lit[r["id"]] = maps.lit(r["f0"], r["f1"])
     deep, _ = T.shade_for(sc, laid, maps, cfg, size, T.ink_of(cfg), under)
     return [block(r, sc, deep, back, mine) for r in laid]
 
@@ -444,9 +443,10 @@ def look(soft: bool, under: Sketch, sc: T.Scene, size: tuple[int, int], seen: li
                     mask = T.outline(s.view.box(under.fit.box(b)), w, h)
                     a, z = max(q.f0, f - 2), min(q.f1, f + 4)
                     people[a:z] = np.maximum(people[a:z], mask[None])
+    stand = people.copy()
     for a, b, box in T.burned_text(under, sc.f0, sc.f1, lambda f: T._shot(sc, f)):
         T._mark(people[a:b], box)
-    return T.Maps(people, grey, cut)
+    return T.Maps(people, grey, cut, stand)
 
 
 def cutouts(ctx: Any, folder: Path, pieces: list) -> dict[int, Path]:
