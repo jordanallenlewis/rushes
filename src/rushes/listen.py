@@ -687,7 +687,7 @@ def _beside(sound: Sound, before: float | None, after: float | None, removed: li
     ended and that of the other has not begun. It may sound on past its written time, up to the words that were taken out in
     between at the most. Without such a word nothing says whose voice runs on, and the written times count."""
     lo, hi = 0.0 if before is None else before, np.inf if after is None else after
-    gone = [(t0, t1) for t0, t1 in map(sound_span, removed) if lo <= (t0 + t1) / 2 <= hi]
+    gone = [(t0, t1) for t0, t1 in map(sound_span, (r for r in removed if tokens(r["w"]))) if lo <= (t0 + t1) / 2 <= hi]
     if gone and before is not None:
         end, first = sound.voice_ends(before, "end", MAX_MOVE_S), max(before, min(t0 for t0, _ in gone))
         lo = first if end is None else min(end, first)

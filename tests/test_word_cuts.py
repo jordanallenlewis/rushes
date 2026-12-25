@@ -299,6 +299,32 @@ def test_a_repair_beside_a_sentence_that_played_all_along_stays(tmp_path):
     assert len(after["moved_cuts"]) == 1
 
 
+@pytest.mark.parametrize("silent", [{"w": "–"}, {"w": "..."}, {"w": "so", "unheard": True}])
+def test_an_entry_without_a_sound_never_stops_a_repair(tmp_path, silent):
+    """A dash, or a word nobody hears, plays no sound: it neither came back nor has a voice of its own."""
+    from rushes import listen as L
+    from rushes import speech_check as SC
+    from rushes.trims import envelope_file
+
+    from .test_edges import _cut_ctx
+
+    spec = [("We", 0.3, 0.5), ("begin", 0.6, 0.9), ("today", 1.0, 1.45), ("so", 1.46, 1.53), ("here.", 2.35, 2.8)]
+    ctx = _cut_ctx(tmp_path, spec, [(0.3, 0.5), (0.6, 0.9), (1.0, 1.45), (1.6, 2.28), (2.35, 2.8)], 3.6)  # said twice
+    words = read_artifact(ctx.w("words.json"), "words")
+    words[3] |= silent
+    write_artifact(ctx.w("words.json"), "words", words)
+    before, _ = again(ctx, [])
+    planned = SC.planned_words(words, before["pieces"], set())
+    planned = [p | {"src0": words[p["i"]]["t0"], "src1": words[p["i"]]["t1"]} for p in planned]
+    env = envelope_file(ctx.w("voice.wav"))
+    row = {"kind": "twice", "t": 1.6, "words": "begin today", "src": (1.6, 2.28)}
+    (fix,) = L.repairs([row], L.Sound(env, env, before["pieces"]), planned, SC.removed_words(words, planned))
+    assert fix["between"] == [1.45, 2.35] and fix["out"][0] <= 1.6 and fix["out"][1] >= 2.28
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, _ = again(ctx, [])
+    assert len(after["moved_cuts"]) == 1 and not any(a < 2.2 and 1.7 < b for a, b in _spans(after))
+
+
 def test_repairs_made_before_listening_was_switched_off_no_longer_count(tmp_path):
     ctx, before, _ = _said_twice(tmp_path)
     for listen, retranscribe, made in ((True, False, 1), (False, True, 1), (False, False, 0)):

@@ -28,9 +28,12 @@ def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.nd
     that word, so it says nothing any more: the check listens to the finished video again and asks anew if it has to.
 
     A word is written shorter than it sounds, so all of the room up to the words beside it counts as its own. ``playing``:
-    the words of the edit as it is now. ``between``: the end and the start of the words that played on either side of the
-    stretch when it was heard; what plays inside that room came back since. A fix without it (an older file) stands
-    unless it takes some of the voice running on from a playing word (``env``: levels per 10 ms, ``floor``)."""
+    the words of the edit as it is now; an entry without a sound of its own (a dash, an ``unheard`` word) is none.
+    ``between``: the end and the start of the words that played on either side of the stretch when it was heard; what plays
+    inside that room came back since. A fix without it (an older file) stands unless it takes some of the voice
+    running on from a playing word (``env``: levels per 10 ms, ``floor``)."""
+    words = [w for w in words if not w.get("unheard") and any(c.isalnum() for c in str(w["w"]))]
+    playing = {k for k, w in enumerate(words) if w["i"] in playing}
     out = []
     for fix in fixes:
         if "out" in fix:
