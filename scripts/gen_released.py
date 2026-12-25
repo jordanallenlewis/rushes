@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Write src/rushes/data/released.json: the code of the steps in the versions that kept no record of it.
 
-  python3 scripts/gen_released.py                      the releases below, and what origin/main has now
-  python3 scripts/gen_released.py --main <commit>      another state of main
+  python3 scripts/gen_released.py                      the releases, the states of main it has, and origin/main now
+  python3 scripts/gen_released.py --main <commit>      another state of main as well
 
 A project of such a version keeps its finished steps by it (rushes.open_edit). A version that writes ``open-edit.json``
-needs no line here, so the list ends with the last one that does not. A step is left out once its ``version`` was raised:
+needs no line here, so the list ends with the last one that does not. A step that two versions share is listed once. A step is left out once its ``version`` was raised:
 its older results are wrong. Runs the code of each version, with the packages of this environment.
 """
 
@@ -48,15 +48,21 @@ def of(ref: str) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--main", default="origin/main", help="the last commit of main without a record (default: origin/main)")
-    commit = subprocess.run(
+    now = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "--short=9", ap.parse_args().main], check=True, capture_output=True, text=True
     ).stdout.strip()
-    here, found = ask(ROOT / "src")["steps"], {}
-    for ref in (*RELEASES, commit):
+    known = [v.partition("+")[2] for v in json.loads(FILE.read_text(encoding="utf-8")) if "+" in v]
+    here, found, listed = ask(ROOT / "src")["steps"], {}, set()
+    for ref in (*RELEASES, *dict.fromkeys([*known, now])):
         got = of(ref)
-        name = got["version"] + (f"+{commit}" if ref == commit else "")
-        same = {n: s for n, s in got["steps"].items() if n in here and s["version"] == here[n]["version"]}
-        found[name] = {n: {k: s[k] for k in ("code", "reads", "edits")} for n, s in same.items()}
+        rows = {}
+        for n, s in got["steps"].items():
+            row = {k: s[k] for k in ("code", "reads", "edits")}
+            if n in here and s["version"] == here[n]["version"] and (said := json.dumps([n, row])) not in listed:
+                listed.add(said)
+                rows[n] = row
+        if rows:
+            found[got["version"] + (f"+{ref}" if ref not in RELEASES else "")] = rows
     rows = []
     for name, steps in found.items():
         lines = ",\n  ".join(f"{json.dumps(n)}: {json.dumps(s)}" for n, s in steps.items())
