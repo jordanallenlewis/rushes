@@ -15,6 +15,8 @@ def amounts(text):
         ("It takes a hundred and fifty thousand dollars.", 150_000),
         ("We drove 1,250 miles.", 1250),
         ("It holds twenty four eggs.", 24),
+        ("There were two and a half billion people.", 2.5e9),
+        ("We walked three and a half miles.", 3.5),
     ],
 )
 def test_numbers_as_said(text, value):

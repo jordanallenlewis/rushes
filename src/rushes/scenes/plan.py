@@ -197,6 +197,8 @@ def _values(words: Sequence[Y.Word], seen: list) -> list[tuple[Y.Year, Y.Amount]
             year = None
     if len(rows) < 2 or len({unit(a) for _, a in rows}) != 1:
         return None
+    if len({Y.single(Y.bare(words[a.noun if a.noun >= 0 else a.label[0]].text)) for _, a in rows if a.label}) > 1:
+        return None  # five men and then eight ships
     if len({y.value for y, _ in rows}) != len(rows) or len(rows) > 6 or max(a.size for _, a in rows) <= 0:
         return None
     return rows
@@ -206,7 +208,7 @@ def unit(a: Y.Amount) -> str:
     before, after = a.format["before"].strip("~"), a.format["after"].strip("+")
     if before or after == "¢":
         return "money"
-    return after if after == "%" else " ".join(map(str, a.label or ())) and "things"
+    return after if after == "%" else "things"
 
 
 def _chart(words: Sequence[Y.Word], seen: list, rows: list[tuple[Y.Year, Y.Amount]]) -> tuple[dict, float, str]:

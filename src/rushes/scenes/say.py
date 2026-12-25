@@ -226,7 +226,7 @@ def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str,
     if b == "half" and i + 2 < n and bare(words[i + 1].text) == "a" and bare(words[i + 2].text) in _LARGE:
         s = _SCALE[bare(words[i + 2].text)]
         return i + 2, 0.5 * s, 0.5 * s, "", "", 0
-    total, group, j, seen, large = 0.0, 0.0, i, False, ""
+    total, group, half, j, seen, large = 0.0, 0.0, 0.0, i, False, ""
     k = i
     if b in ("a", "an"):
         if i + 1 < n and bare(words[i + 1].text) in _SCALE:
@@ -242,6 +242,12 @@ def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str,
             group += sum(_ONES.get(p, _TENS.get(p, 0)) for p in parts)
         elif w == "hundred" and seen:
             group *= 100
+        elif w == "and" and seen and not total and [bare(x.text) for x in words[k + 1 : k + 3]] == ["a", "half"]:
+            j = k + 2
+            if k + 3 < n and bare(words[k + 3].text) in _LARGE:  # "two and a half billion"
+                j, large = k + 3, bare(words[k + 3].text)
+            half = 0.5
+            break
         elif w in _SCALE and seen:
             if w in _LARGE and total == 0:
                 large = w
@@ -266,10 +272,11 @@ def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str,
             break
     if not seen:
         return None
-    value = total + group
+    value = total + group + half
+    decimals = 1 if half else 0
     if large:
-        return j, value, value * _SCALE[large], "", " " + large, 0
-    return j, value, value, "", "", 0
+        return j, value, value * _SCALE[large], "", " " + large, decimals
+    return j, value, value, "", "", decimals
 
 
 def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:

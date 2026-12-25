@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from . import play
 from . import shapes as S
 from .doc import MANY
 from .style import Style
@@ -242,7 +243,17 @@ class Stage:
             p.box = box
             if p.id not in first and moved and p.kind == "icon":
                 self.hurry(p, f)
-                self.form(p, f, self.places(p), d, "out")
+                at = self.places(p)
+                over = self.left_of(p) - float((at[:, 0] - at[:, 2] / 2).min())
+                if p.number and over > 0:
+                    # its number goes below it: the crowd makes way upwards first, and comes over once that is there
+                    up = at.copy()
+                    up[:, 0] += 0.75 * over
+                    self.form(p, f, up, 0.45 * d, "out")
+                    self.form(p, f + 0.1 * d, at, 0.75 * d, "out")
+                    self.words_at(p, words, f, 0.4 * d, base)
+                    continue
+                self.form(p, f, at, d, "out")
             self.words_at(p, words, f, d, base)
         for j in self.joins:
             a, b = (next((p for p in self.pics if p.id == q), None) for q in j["_ends"])
@@ -252,6 +263,18 @@ class Stage:
                 else:  # no room left for it
                     self.unjoin(j, f)
         self.joins = [j for j in self.joins if j["on"][1] == self.frames]
+
+    @staticmethod
+    def there(p: Pic, f: float) -> np.ndarray:
+        """Where the copies are at frame ``f``, on their way or not."""
+        node = {k: v for k, v in p.node.items() if k not in ("live", "beat")} | {"forms": [dict(g) for g in p.node["forms"]]}
+        return play.formation(play.ready({"nodes": [node]})["nodes"][0], f)
+
+    @staticmethod
+    def left_of(p: Pic) -> float:
+        last = np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4)
+        last = last[last[:, 2] > 0]
+        return float((last[:, 0] - last[:, 2] / 2).min()) if len(last) else 0.0
 
     def unjoin(self, j: dict, f: float) -> None:
         """An arrow goes the way it came."""
@@ -277,9 +300,14 @@ class Stage:
         forms = p.node["forms"]
         have = len(forms[0]["p"]) // 4
         if len(at) < have:  # copies too many shrink into the nearest that stays
-            last = np.asarray(forms[-1]["p"]).reshape(-1, 4)
+            last = np.asarray(forms[-1]["p"], float).reshape(-1, 4)
+            if p.kind == "icon" and (last[len(at) :, 2] > 0).any():
+                self.thin(p, share_of(last, last), share_of(at, at))
+                last = np.asarray(forms[-1]["p"], float).reshape(-1, 4)
             more = last[len(at) :].copy()
-            near = np.argmin(((more[:, None, :2] - at[None, :, :2]) ** 2).sum(2), 1)
+            alive = last[:, 2] > 0
+            old = share_of(more, last[alive] if alive.any() else last)
+            near = np.argmin(((old[:, None] - share_of(at, at)[None]) ** 2).sum(2), 1)
             more[:, :2], more[:, 2] = at[near, :2], 0
             at = np.vstack([at, more])
             if wait is not None:
@@ -290,6 +318,20 @@ class Stage:
         if swing:
             g["swing"] = swing
         forms.append(g)
+
+    def thin(self, p: Pic, old: np.ndarray, new: np.ndarray) -> None:
+        """A crowd grows smaller evenly: the copies that stay (the first ones) are taken from all over it."""
+        far = ((new[:, None] - old[None]) ** 2).sum(2)
+        far[:, np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4)[:, 2] <= 0] = 9e9  # one that is gone cannot stay
+        keep: list[int] = []
+        for row in far:
+            row[keep] = 1e12
+            keep.append(int(np.argmin(row)))
+        order = np.concatenate([keep, np.setdiff1d(np.arange(far.shape[1]), keep)]).astype(int)
+        for g in p.node["forms"]:
+            g["p"] = np.asarray(g["p"], float).reshape(-1, 4)[order].reshape(-1).tolist()
+            if g.get("wait"):
+                g["wait"] = [g["wait"][k] for k in order]
 
     # ------------------------------------------------------------------------------------------------ words and numbers
     def room(self, p: Pic, f: float) -> None:
@@ -618,12 +660,11 @@ class Stage:
         at = nearest_first(at, old)
         if len(at) > len(old):
             near = np.argmin(((at[:, None, :2] - old[None, :, :2]) ** 2).sum(2), 1)
-            size = np.minimum(old[near, 2], 1.25 * at[:, 2])  # small enough to wait unseen behind it
             forms = p.node["forms"]
-            for g in forms:  # the new ones ride along unseen under the one they come from
+            for g in forms:  # the new ones ride along with the one they come from, without a size: they grow as they leave
                 q = np.asarray(g["p"], float).reshape(-1, 4)
                 more = q[near[len(old) :]].copy()
-                more[:, 2] = np.minimum(more[:, 2], size[len(old) :])
+                more[:, 2] = 0.0
                 g["p"] = [round(float(v), 2) for v in np.vstack([more, q[: len(old)]]).reshape(-1)]
                 if "wait" in g:
                     w = np.asarray(g["wait"])
@@ -718,7 +759,8 @@ class Stage:
     def do_flow(self, step: dict, f: float) -> None:
         """A copy slides out of the last picture and turns into the next on the way."""
         a = self.pic(step["from"])
-        src = np.asarray(a.node["forms"][-1]["p"], float).reshape(-1, 4)[: a.shown]
+        src = self.there(a, f)[: a.shown]
+        src = src[src[:, 3] < 0.5]  # out of one that counts, not one that stepped back
         icon = self.doc["objects"][step["of"]]["icon"]
         p = Pic(step["of"], "icon", icon)
         self.pics.insert(self.pics.index(a) + 1, p)
@@ -728,7 +770,7 @@ class Stage:
             self.make_label(p, step["label"], f)
         p.box = self.boxes()[self.pics.index(p)][0]
         goal = self.grid(1, p.box, icon, False)[0]
-        start = src[np.argmax(src[:, 0])] if a.shown > 1 else src[0]
+        start = src[np.argmax(src[:, 0])]
         self.settle(f, [p.id])
         if step.get("label"):
             self._write_label(p, step["label"], f)
@@ -1216,6 +1258,12 @@ def wrap(ws: list[str], style: Style) -> list[list[str]]:
         return [ws]
     k = min(range(1, len(ws)), key=lambda k: abs(len(" ".join(ws[:k])) - len(" ".join(ws[k:]))))
     return [ws[:k], ws[k:]]
+
+
+def share_of(at: np.ndarray, within: np.ndarray) -> np.ndarray:
+    """Places as shares of the width and height of all of ``within``."""
+    lo = within[:, :2].min(0)
+    return (at[:, :2] - lo) / np.maximum(np.ptp(within[:, :2], axis=0), 1e-6)
 
 
 def nearest_first(at: np.ndarray, old: np.ndarray) -> np.ndarray:
