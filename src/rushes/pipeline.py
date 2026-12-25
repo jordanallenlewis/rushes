@@ -611,6 +611,12 @@ def stage_enabled(ctx: Ctx, st: Stage) -> bool:
     return st.name == "scenes" and any("scene" in r for r in ctx.edits().get("scenes") or [])
 
 
+def _will_run(ctx: Ctx, st: Stage) -> bool:
+    """``skin`` or ``bokeh`` is on; blur needs the cut-out, so not without `matte`."""
+    on = stage_enabled(ctx, st) and st.name not in (ctx.p("stages.skip") or [])
+    return on and (st.name != "bokeh" or bool(ctx.p("matte.enabled", False)))
+
+
 def engine_in_use(ctx: Ctx, st: Stage) -> bool:
     """The stage has an engine family, is on, and this run's settings use the engine (transcribe: faster-whisper)."""
     return bool(st.engine) and stage_enabled(ctx, st) and (st.uses_engine is None or bool(st.uses_engine(ctx)))
@@ -2067,6 +2073,8 @@ def _run(
         stage_plan=plans,
         **sched.report,
     )
+    if slow := [n for n in ("skin", "bokeh") if n in now_names and n not in done and _will_run(ctx, stages[n])]:
+        importlib.import_module(".engines.frames", __package__).say_before_start(ctx, slow)
     wake = importlib.import_module(".wake", __package__)
     asking = {n for n in now_names if wake.asks(ctx, n)}
     wake.for_run(ctx, asking if force or not asking else asking - _standing(ctx, stages, names, deps, asking.__contains__))

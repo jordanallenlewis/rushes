@@ -418,6 +418,10 @@ export class Client {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;
     return ids ? this.post<Readiness>(url, { ids }) : this.get<Readiness>(url);
   }
+  /** Stop this computer's download, or take the graphics filters away. */
+  changeParts(body: { stop: true } | { remove: string }): Promise<Readiness> {
+    return this.post<Readiness>('api/workers/local/readiness', body);
+  }
   decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
     return this.post<Sharing>('api/sharing/preparation', body);
   }

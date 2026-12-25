@@ -5,9 +5,11 @@
   </picture>
 </h1>
 
-<p align="center"><b>The open-source AI video editor that runs on your own machine.</b><br>
-Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
-or hand it the whole run.</p>
+<p align="center"><b>Raw recording in, finished video out.<br>
+See why every cut was made, and change any of them.</b></p>
+
+<p align="center">Rushes is an open-source AI video editor that runs on your own computer.<br>
+No account, no AI plan needed.</p>
 
 <!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
      30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
@@ -113,6 +115,11 @@ with the measurements and sources.
 
 **Do I need an AI model or an API key?** No. If you want AI suggestions, use a local model, an API or a program you are
 already signed in to ([models](docs/models.md)).
+
+**Why not just ask Claude or ChatGPT to edit my video?** You can, and it will write you commands to run. Rushes is the
+rest of the job: it listens to and looks at the recording itself, shows a storyboard and a player, gives a reason for
+every cut, lets you undo any one of them without starting again, keeps your style for the next video, and checks the
+result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 **Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
 
