@@ -204,6 +204,204 @@
       },
       "description": "caption overrides: change the text of, or hide, the cue that starts on the word at take time t"
     },
+    "scenes": {
+      "type": "array",
+      "description": "drawn scenes: one written by hand or by an agent (scene, with words), or hide: true to leave out the one the rules draw there",
+      "items": {
+        "type": "object",
+        "required": [
+          "t"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "take time (s) of the first word the scene covers"
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "how many kept words it covers from there on; the steps count them from 0"
+          },
+          "scene": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "objects",
+              "steps"
+            ],
+            "properties": {
+              "objects": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 8,
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_]{0,23}$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "icon": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "icon",
+                        "map",
+                        "chart"
+                      ]
+                    }
+                  }
+                }
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 14,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "word",
+                    "do",
+                    "of"
+                  ],
+                  "properties": {
+                    "word": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "do": {
+                      "enum": [
+                        "show",
+                        "next",
+                        "become",
+                        "count",
+                        "share",
+                        "number",
+                        "label",
+                        "map",
+                        "place",
+                        "bar"
+                      ]
+                    },
+                    "of": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000.0
+                            },
+                            "before": {
+                              "type": "string",
+                              "maxLength": 3
+                            },
+                            "after": {
+                              "type": "string",
+                              "maxLength": 9
+                            },
+                            "source": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 60
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "label": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "text",
+                            "source"
+                          ],
+                          "properties": {
+                            "text": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            },
+                            "source": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 60
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "place": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "hide": {
+            "const": true,
+            "description": "no scene there"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "scene",
+              "words"
+            ]
+          },
+          {
+            "required": [
+              "hide"
+            ]
+          }
+        ]
+      }
+    },
     "type": {
       "type": "array",
       "items": {

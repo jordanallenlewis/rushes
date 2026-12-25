@@ -31,7 +31,8 @@ from it, the captions leave out the lines it shows (the SRT and VTT files stay c
 measures the finished picture: 4.5:1 behind every word on every frame, no word on a face or on text in the
 footage, readable on a phone.
 
-It is left out of Shorts, and stays away from cards, full camera beats and screen recordings.
+It is left out of Shorts, and stays away from cards, drawn scenes, full camera beats and screen
+recordings: a drawn scene fills the frame, so the captions say what is said meanwhile.
 
 ## Profile keys
 

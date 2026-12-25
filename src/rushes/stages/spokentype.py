@@ -6,11 +6,12 @@ words and decides sizes and lines (`rushes.bigtype.words`), finds how the speake
 words (`rushes.bigtype.draw`). ``work/type.json`` records every word's text, size, place and frame; the render reads the
 framing from it (``views``), the captions leave out what it shows, qa measures it on the finished picture.
 
-A sentence is left to the captions, with the reason in ``skipped``, where a card, a screen recording or a full camera
+A sentence is left to the captions, with the reason in ``skipped``, where a card, a drawn scene, a screen recording or a full camera
 beat is on screen, or where no place is clear of the people in the picture.
 
 Invariants:
 - Off writes an empty record and no clip. Test: tests/test_spokentype_stage.py::test_off_draws_nothing
+- A drawn scene has the picture to itself. Test: tests/test_spokentype_stage.py::test_a_drawn_scene_has_the_picture_to_itself
 - A word shows within two frames of being said. Test: tests/test_spokentype_stage.py::test_words_come_on_time
 - A sentence without a clear place stays with the captions. Test: tests/test_spokentype_stage.py::test_no_room_leaves_the_captions
 """
@@ -51,6 +52,7 @@ from ..util import log, put_in_place
 from ..vocab import correct, names_in
 
 DIR = "spokentype"
+UNDER = ("broll", "cards", "camoverlay", "graphics", "chapterstrip", "scenes")  # the steps before whose pictures count
 Z = 7  # over B-roll (5) and a full camera beat (6), under the camera card (10) and cards
 LEAD_S = 0.7  # the framing and the shade go over before the first word
 TAIL_S = 0.8  # and back after the last
@@ -889,6 +891,10 @@ def _blocked(ctx: Ctx, fps: float) -> list[tuple[int, int, str]]:
         for o in _others(ctx)
         if o.get("owner") in ("graphics", "cards") and o.get("kind") != "credit"
     ]
+    out += [
+        (round(o["out0"] * fps), round(o["out1"] * fps), "a drawn scene fills the frame")
+        for o in overlays.load(ctx, owners={"scenes"})
+    ]
     f = ctx.w("layout.json")
     if f.exists():
         out += [
@@ -916,7 +922,7 @@ def _needs(profile: Any) -> list[str]:
         return []
     base = ["ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll"]
     out = [f"work/{n}.json" for n in (*base, "layout", "matte")] + ["work/matte/**", "work/broll/**"]
-    return out + [f"work/overlays/{o}.json" for o in ("broll", "cards", "camoverlay", "graphics", "chapterstrip")]
+    return out + [f"work/overlays/{o}.json" for o in UNDER]
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -924,7 +930,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         return []
     names = ("ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll")
     paths = [*(ctx.w(f"{n}.json") for n in (*names, "layout", "matte"))]
-    others = [p for p in overlays.files(ctx) if p.stem in ("broll", "cards", "camoverlay", "graphics", "chapterstrip")]
+    others = [p for p in overlays.files(ctx) if p.stem in UNDER]
     pair = D.PAIRS.get(settings(ctx)["fonts"])
     # listed also while it is missing: its own key tells nothing in force from a change, by section
     return (

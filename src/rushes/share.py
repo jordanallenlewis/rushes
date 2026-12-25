@@ -506,6 +506,8 @@ for _card in ("lower_third", "title_card", "end_card", "end_screen"):
     _local(f"graphics.{_card}", "the text of one video", "title subtitle")
 _local("graphics.credit", "names the footage of one video", "text main")
 _local("graphics", "texts and web addresses of one video", "callouts quotes links")
+_shared("scenes", "where explained things are drawn, and how", "enabled paper ink accent fonts", most=(0, 20), apart_s=(0, 600))
+_never("scenes", "asks a language model", "llm")
 _shared(
     "captions",
     "how captions look and read",

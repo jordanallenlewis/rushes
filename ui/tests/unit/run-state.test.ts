@@ -44,13 +44,13 @@ const signoff = (states: ('signed' | 'unsigned' | 'stale')[]): SignoffStatus => 
 });
 
 describe('run phases', () => {
-  it('counts all 27 stages and omits empty phases in a partial run', () => {
+  it('counts all 28 stages and omits empty phases in a partial run', () => {
     seq = 0;
     const order = PHASES.flatMap((phase) => phase.stages);
     const full = phases(fold([start(order), ...order.flatMap((stage, index) => [begin(stage, index, order.length), done(stage)])]));
     expect(full.map((phase) => [phase.name, phase.total, phase.done, phase.state])).toEqual([
       ['Watching the footage', 3, 3, 'done'], ['Choosing the moments', 4, 4, 'done'],
-      ['Picture and sound', 15, 15, 'done'], ['Putting it together', 4, 4, 'done'], ['Final check', 1, 1, 'done'],
+      ['Picture and sound', 16, 16, 'done'], ['Putting it together', 4, 4, 'done'], ['Final check', 1, 1, 'done'],
     ]);
     const partial = phases(fold([start(['matte', 'skin']), begin('matte', 0, 2), done('matte')]));
     expect(partial).toHaveLength(1);

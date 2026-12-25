@@ -365,6 +365,7 @@ def test_the_fixed_names_are_the_ones_of_this_repository():
     props = telemetry.schema()["properties"]
     row = props["steps"]["items"]["properties"]
     assert row["step"]["enum"] == [*STAGE_NAMES, "other"]
+    assert props["steps"]["maxItems"] >= len(STAGE_NAMES)  # a run may do every step
     assert props["failed_step"]["enum"] == ["none", *STAGE_NAMES, "other"]
     assert set(row["makers"]["items"]["enum"]) == {*engines, "own"}
     assert set(props["generators"]["items"]["enum"]) == {*generators, "own"} - {"none"}
