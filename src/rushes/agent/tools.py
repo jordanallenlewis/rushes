@@ -102,6 +102,8 @@ _OMIT = {
         "better",
         "reason",
         "note",
+        # rushes profile rules: what a style is taught is a person's answer
+        *("off", "on", "undo", "remove", "lock_keys", "unlock_keys"),
     },
     # retry_model is the person's button after a fallback; an agent repeats a step with rushes_run_stage and force
     "run": {"events", "no_signoff", "copilot", "retry_model"},

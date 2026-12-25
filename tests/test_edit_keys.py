@@ -30,6 +30,8 @@ READERS = {
     "cards": {"cards"},
     "scenes": {"scenes"},
     "layout": {"layout"},
+    # each takes only its own joins out of it (edits_moves.json, edits_broll.json, edits_layout.json)
+    "transitions": {"moves", "broll", "layout"},
     "thumbnail": {"thumbnails"},
     "shorts": {"shorts"},
     # with an area hidden no words or pictures go to an outside service (``rushes.privacy``): so the steps that ask one
@@ -54,6 +56,7 @@ VALUES = {
     "cards": [{"phrase": "the site", "url": "https://example.com"}],
     "scenes": [{"t": 1.0, "hide": True}],
     "layout": [{"t": 1.0, "hide": True}],
+    "transitions": [{"join": j, "t": 1.0, "style": "none"} for j in ("cut", "broll_in", "layout_in")],
     "thumbnail": {"text": "Changed"},
     "shorts": [{"from": 0, "to": 1}],
     "redact": [{"t0": 0.0, "t1": 1.0, "x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1}],
@@ -87,6 +90,15 @@ def test_an_edit_runs_only_the_steps_that_read_it(ctx_factory, section):
     assert {n for n in before if before[n] != after[n]} == READERS[section]
     (ctx.take / "edits.json").unlink()
     assert _keys(ctx) == before  # undone: every earlier result stands again
+
+
+@pytest.mark.parametrize(("join", "step"), [("cut", "moves"), ("broll_out", "broll"), ("layout_out", "layout")])
+def test_a_changed_join_runs_only_the_step_that_draws_it(ctx_factory, join, step):
+    ctx = _ctx(ctx_factory)
+    before = _keys(ctx)
+    _edit(ctx, transitions=[{"join": join, "t": 1.0, "style": "none"}])
+    after = _keys(ctx)
+    assert {n for n in before if before[n] != after[n]} == {step}
 
 
 def test_every_section_has_its_readers():
