@@ -196,6 +196,27 @@ def test_word_still_sounding_at_the_join_fails(ctx_factory):
     assert not r.gates["word_endings"]
 
 
+@pytest.mark.parametrize("word_until", [0.8, 1.06])
+def test_music_that_rests_at_a_join_clips_no_word(ctx_factory, word_until):
+    # the music falls silent at the join (a rest before its last hit): a clipped word only while the voice still sounds
+    source = np.full(3 * SR, 0.0002, np.float32)
+    source[round(0.5 * SR) : round(word_until * SR)] = 0.1
+    source[round(1.9 * SR) : round(2.4 * SR)] = 0.1
+    music = np.full(3 * SR, 0.03, np.float32)
+    music[round(1.06 * SR) :] = 0.0002
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    sf.write(ctx.w("voice_bus.wav"), source, SR, subtype="FLOAT")
+    sf.write(ctx.w("qa_audio.wav"), source + music, SR, subtype="FLOAT")
+    r = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    r._arts = {
+        "work/edl.json": {"pieces": [{"out1": 1.06}, {"out1": 3.0}]},
+        "work/words_out.json": [[0.5, word_until], [1.9, 2.4]],
+    }
+    delivery_audio_gates(r, ctx.w("qa_audio.wav"), envelope(source + music, SR))
+    assert r.gates["word_endings"] == (word_until < 1), r.info["word_end_drops"]
+
+
 @pytest.mark.parametrize("bad", [True, False])
 def test_nasa_master_gates(ctx_factory, bad):
     ctx = ctx_factory()

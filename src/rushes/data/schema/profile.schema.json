@@ -1354,6 +1354,20 @@
      "type": "string",
      "description": "Path to a music bed (licence recorded in the take's manifest); empty = none."
     },
+    "music_start_s": {
+     "type": "number",
+     "description": "Where in your own music (audio.music) or a generated bed the music starts (s). -1 = at its beginning, or where sound.music_start says.",
+     "minimum": -1,
+     "maximum": 36000
+    },
+    "music_end": {
+     "type": "string",
+     "description": "How your own music or a generated bed ends: fade = it plays on and fades out with the video; last_sentence = it starts on the beat that puts its last hit just before the last sentence, so the video closes with the music's own ending (without a clear hit, its last sound falls on the end of the video). Needs music longer than the video.",
+     "enum": [
+      "fade",
+      "last_sentence"
+     ]
+    },
     "music_duck_db": {
      "type": "number",
      "description": "Music level under speech, in dB below the voice.",
