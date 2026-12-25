@@ -20,7 +20,7 @@ from typing import Any
 
 from .. import say as Y
 from . import doc as D
-from .table import Table, day_of
+from .table import MONTHS, Table, day_of
 
 SECONDS = 60.0
 BEFORE_S, AFTER_S = 1.3, 2.9  # a mark needs as long before it, and after it to be read
@@ -42,13 +42,16 @@ _LATEST = re.compile(
     rf"\b(?:last|latest|past)\s+(\d+|{'|'.join(_COUNTS)})\s+(years?|months?|days?|seasons?|quarters?|weeks?|rows?|values?)\b",
     re.IGNORECASE,
 )
+_LEAVE_OUT = re.compile(
+    rf"\b(?:without|except(?:\s+for)?|(?:do\s+not|don.t|never)\s+\w+(?:\s+(?:out|at))?)\s+{_ONE}\b", re.IGNORECASE
+)
 _POINT = r"mark(?:ed|ing|s)?|point(?:ing)?\s+(?:out|at)|highlight(?:ing)?|emphasi[sz]e"
 # what follows a source in the same breath and is no part of its name
 _NEXT = (
     rf"(?:\s*,\s*(?:and\s+|then\s+|please\s+)*|\s+(?:and|then|please)\s+)(?:{_POINT}|show|draw|compare|use|call(?:ed)?|titled?|label|"
     r"start|begin|(?:from|since|between)\s+\d+|with\s+(?:a\s+)?decimal|(?:as|in|on|with)\s+(?:an?\s+|the\s+)?(?:bars?|columns?|lines?|curves?|map|globe|record|averages?))\b"
 )
-_SOURCE = re.compile(rf"\bsources?\b\s*(?::|\bis\b|=)?\s*(\S.*?)(?={_NEXT}|[;\n]|\.\s|\.?$)", re.IGNORECASE)
+_SOURCE = re.compile(rf"\bsources?\b\s*(?::|\bis\b|=)?\s*(\S.*?)(?={_NEXT}|[;\n]|(?<!\b[A-Za-z])\.\s|\.?$)", re.IGNORECASE)
 SYSTEM = (
     "You turn a request into the document of one animated chart or map for a video. Reply with JSON only, the same fields as the "
     "first version you are given. Rules: one idea. title: the idea in at most seven plain words, no colon. note: what is measured. "
@@ -71,13 +74,19 @@ def _columns(text: str, table: Table) -> list[str]:
     """The columns of numbers the request names, the best match first. "rainfall" names a column called rain, and a number
     tells GDP 2019 from GDP 2020."""
     want, rows = _norm(text), []
+    want |= {short for short, long in (("max", "maximum"), ("min", "minimum"), ("avg", "average")) if long in want}
     for k, c in enumerate(table.columns):
         mine = _norm(c)
         words = {w for w in mine if not w.isdigit()}
         same = len(words & want) + 0.5 * sum(_alike(w, want) for w in words - want)
         if table.kind(c) == "number" and (same or (mine and not words and mine <= want)):
             rows.append((same + len((mine - words) & want), -k, c))
-    return [c for _, _, c in sorted(rows, reverse=True)]
+    rows.sort(reverse=True)
+    if len(rows) > 1 and rows[0][0] == rows[1][0] and not all(_norm(c) <= want for _, _, c in rows[:2]):
+        raise ValueError(
+            f"several columns fit that. Say which one to show: {', '.join(c for n, _, c in rows if n == rows[0][0])}"
+        )
+    return [c for _, _, c in rows]
 
 
 def source_of(text: str, raw: str = "") -> str:
@@ -108,10 +117,13 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
         doc["decimal"] = decimal = "," if m[1].lower() == "comma" else "."
         table = table.told(decimal)
     kinds = {c: table.kind(c) for c in table.columns}
+    if m := _LEAVE_OUT.search(asked):
+        raise ValueError(f"{m[0]!r}: a row cannot be left out in words. Say which stretch to show, or take it out of the table")
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
     x, first = D._columns({"kind": "bars"}, table)  # noqa: SLF001
     quoted = re.search(r"[\"\u201c]([^\"\u201d]{2,60})[\"\u201d]", asked)
     bare = asked.replace(quoted[0], " ") if quoted else asked  # what stands in the title is no wish
+    bare = re.sub(r"\bnot\s+(?:the\s+)?[\w-]+", " ", bare, flags=re.IGNORECASE)  # "deaths, not births"
     named = [c for c in _columns(bare, table) if c not in (x, lat, lon)]
     kinds_said = [k for k, pattern in _KINDS if re.search(pattern, bare, re.IGNORECASE)]
     kind = next(iter(kinds_said), "")
@@ -144,6 +156,10 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
     if ask := next((q for c in dict.fromkeys((x, *(doc.get("y") or []))) if (q := D.question(table, c))), ""):
         raise ValueError(f'{ask}. In words: "with a decimal comma" or "with a decimal point"')
     pointed, rest = _parted(bare)
+    if m := re.search(rf"\b(?:since|until|from|between)\s+(?:{'|'.join(MONTHS)})\b", rest, re.IGNORECASE):
+        raise ValueError(f"{m[0]!r}: name the first and the last row as the column {x!r} does, for example {table.text(0, x)}")
+    if _SINCE.search(pointed) or _UNTIL.search(pointed) or _RANGE.search(pointed):
+        raise ValueError("Say the stretch by itself, for example: from 2000 to 2020, mark the highest")
     spans = [_stretch(table, x, a or b, c) for a, b, c in _RANGE.findall(rest)]
     if kind == "averages":
         if len(spans) < 2:
@@ -162,7 +178,9 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
         if pointed:
             marks += _named(pointed, table, doc, bool(marks))
         if marks := list(dict.fromkeys(marks))[: 1 if kind == "globe" else D.MARKS]:
-            doc["marks"] = [{**_on(words, v), **({"name": name[:80]} if name else {})} for v, name in marks]
+            shares = [0.72] if len(marks) == 1 else [0.42 + 0.34 * k / (len(marks) - 1) for k in range(len(marks))]
+            doc["marks"] = [{**_on(words, v, u), **({"name": name[:80]} if name else {})} for (v, name), u in zip(marks, shares)]
+            _each_its_own(doc["marks"], words)
             doc["marks"].sort(key=lambda m: m.get("t", 0.0))
     what = " and ".join(doc.get("y") or [re.sub(r"\.\w+$", "", table.name).replace("-", " ").replace("_", " ")])
     doc["title"] = quoted[1].strip() if quoted else (what[:1].upper() + what[1:])[: D.TITLE]
@@ -206,7 +224,7 @@ def _open_end(rest: str, table: Table, x: str, doc: dict) -> str:
                 raise ValueError(f"there is no row {m[1]!r} in the column {x!r}")
             rest = pattern.sub(" ", rest, count=1)
     if m := _LATEST.search(rest):
-        n = int(m[1]) if m[1].isdigit() else _COUNTS.index(m[1].lower()) + 1
+        n = int(m[1]) if m[1].isdigit() else [*_COUNTS].index(str(m[1]).lower()) + 1
         years = m[2].lower().startswith("year")
         if years and col.kind == "date":  # rows are days or months, and years were asked for
             raise ValueError(
@@ -261,18 +279,21 @@ def _extremes(text: str, table: Table, doc: dict) -> list[tuple[str, str]]:
         return []
     rows = [(v, r) for r in s.rows if (v := table.number(r, y[0])) is not None]
     ranks, picked = {"second": 1, "2nd": 1, "third": 2, "3rd": 2}, []
+    if re.search(r"\b\w+[ -]to[ -](?:the[ -])?last\b", text, re.IGNORECASE):
+        raise ValueError("a row before the last one cannot be marked in words. Name the row")
     for words, down in (
-        (r"highest|warmest|hottest|largest|biggest|strongest|most|maximum|peak", True),
+        (r"highest|warmest|hottest|largest|biggest|strongest|most(?!\s+recent)|maximum|peak", True),
         (r"lowest|coldest|smallest|weakest|least|minimum", False),
     ):
-        if m := re.search(rf"\b(?:(second|2nd|third|3rd|\w+th)[ -]+)?(?:{words})\b", text, re.IGNORECASE):
+        if m := re.search(rf"\b(?:(second|2nd|third|3rd|\w+th|two|three|\d+)[ -]+)?(?:{words})\b", text, re.IGNORECASE):
             rank = (m[1] or "").lower()
-            if rank and rank not in ranks:
+            many = {"two": 2, "2": 2, "three": 3, "3": 3}.get(rank, 1)
+            if rank and rank not in ranks and many == 1:
                 raise ValueError(f"{m[0]!r} cannot be marked in words. Name the row")
             order = sorted(rows, key=lambda q: -q[0] if down else q[0])
-            if (n := ranks.get(rank, 0)) < len(order):
-                picked.append(order[n][1])
-    if re.search(r"\b(?:last|latest|today|now)\b", text, re.IGNORECASE):
+            n = ranks.get(rank, 0)
+            picked += [r for _, r in order[n : n + many]]
+    if re.search(r"\b(?:last|latest|most\s+recent|today|now)\b", text, re.IGNORECASE):
         picked.append(rows[-1][1])
     return [(table.text(r, doc["x"]), table.text(r, doc["name"]) if doc.get("name") else "") for r in picked]
 
@@ -294,6 +315,15 @@ def _on(words: Sequence[Y.Word], x: str, share: float = 0.72) -> dict:
                 i -= 1
         out |= {"word": words[i].text, "t": words[i].t0}
     return out
+
+
+def _each_its_own(marks: list[dict], words: Sequence[Y.Word]) -> None:
+    """Two things are never pointed out on one word: the second one goes to the next that is free."""
+    taken: set[float] = set()
+    for m in marks:
+        if m.get("t") in taken and (free := next((w for w in words if w.t0 > m["t"] and w.t0 not in taken), None)):
+            m |= {"word": free.text, "t": free.t0}
+        taken.add(m.get("t", -1.0))
 
 
 def _group(words: Sequence[Y.Word], a: str, b: str, n: int) -> dict:
@@ -330,7 +360,15 @@ def write(cfg: dict[str, Any] | None, text: str, table: Table, words: Sequence[Y
     def finished(data: dict) -> dict:
         got = json.loads(json.dumps(data))
         got.pop("sha256", None)
-        got.pop("decimal", None)  # how the file is written is not a model's to say either
+        for k in ("decimal", "letters"):  # how the file is written is not a model's to say either
+            got.pop(k, None)
+        unit = str(got.get("unit") or "").strip().lower()  # nor what it is counted in: only as the request or a column says it
+        if (
+            unit
+            and unit not in f"{text} {' '.join(table.columns)}".lower()
+            and unit != str(start.get("unit", "")).strip().lower()
+        ):
+            got.pop("unit")
         kept = {k: start[k] for k in ("source", "decimal") if k in start}
         return _times({**got, "file": table.name, **kept}, words)
 

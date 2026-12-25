@@ -71,6 +71,8 @@ def test_where_the_source_ends_and_what_is_marked(text, source, marks, stretch):
 
 COUNTRY = b"country,GDP 2019,GDP 2020\nPeru,1.5,2.5\nGermany,3.5,4.5\nChad,0.5,0.2\n"
 SMALL = b"year,change,rain\n" + b"".join(b"%d,%d,%d\n" % (y, y % 7 + 1, (y * 5) % 11 + 1) for y in range(1960, 2025))
+TEMPS = b"year,min temp,max temp\n2001,1,11\n2002,2,12\n2003,3,13\n"
+PEOPLE = b"year,births,deaths\n2001,10,7\n2002,12,8\n2003,11,9\n"
 QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia\n1960,-38,-74,9.5,Concepcion\n1964,61,-147,9.2,Alaska\n"
 
 
@@ -84,6 +86,11 @@ QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia
         (SMALL, "rain until 1990, source the town", {"to": "1990", "marks": []}),
         (SMALL, "rain of the last 10 years, source the town", {"from": "2015", "marks": []}),
         (SMALL, "the average change per year as bars, source the town", {"kind": "bars", "y": ["change"]}),
+        (SMALL, "rain as bars, mark the most recent year, source the town", {"marks": ["2024"]}),
+        (SMALL, "rain as bars, mark the two highest, source the town", {"marks": ["1960", "1971"]}),
+        (TEMPS, "show the maximum temperature as bars, source the town", {"y": ["max temp"]}),
+        (PEOPLE, "show the deaths, not births, source the town", {"y": ["deaths"]}),
+        (PEOPLE, "show the deaths. Source: U.S. Census Bureau", {"y": ["deaths"], "source": "U.S. Census Bureau"}),
         (QUAKES, "show a map of the mag and mark the strongest, source the town", {"marks": ["1960"], "names": ["Concepcion"]}),
         (QUAKES, "a map of the mag, mark the second strongest, source the town", {"marks": ["1964"], "names": ["Alaska"]}),
         (QUAKES, "a map of the mag, mark Valdivia, source the town", {"marks": ["1960"], "names": ["Valdivia"]}),
@@ -105,6 +112,12 @@ def test_what_is_asked_for_is_what_is_shown(raw, text, want):
         (COUNTRY, "GDP 2020 as bars, mark Atlantis, source the town", '"Atlantis" is no row'),
         (SMALL, "rain as bars, mark June, source the town", '"June" is no row'),
         (SMALL, "rain from 1900 to 1950, source the town", "no rows from 1900 to 1950"),
+        (SMALL, "rain as bars, mark the highest since 2000, source the town", "the stretch by itself"),
+        (SMALL, "rain as bars without 2020, source the town", "cannot be left out"),
+        (SMALL, "rain as bars, do not mark 2020, source the town", "cannot be left out"),
+        (SMALL, "rain from January 2021 to March 2022, source the town", "name the first and the last row"),
+        (SMALL, "rain as bars, mark the second to last, source the town", "a row before the last"),
+        (TEMPS, "show the temp as bars, source the town", "several columns"),
         (SMALL, "rain as bars, mark the fifth highest, source the town", "cannot be marked in words"),
     ],
 )
@@ -115,9 +128,12 @@ def test_what_cannot_be_found_is_said(raw, text, says):
 
 def test_a_model_cannot_say_how_a_number_is_written(monkeypatch):
     words = timed(CASES["bars"]["text"])
-    _answers(monkeypatch, {**write.by_rule(ASK, table("temperature.csv"), words), "decimal": ","})
+    _answers(
+        monkeypatch,
+        {**write.by_rule(ASK, table("temperature.csv"), words), "decimal": ",", "letters": "mac_roman", "unit": " million"},
+    )
     doc, who = write.write({}, ASK, table("temperature.csv"), words)
-    assert who["by"] == "model" and "decimal" not in doc
+    assert who["by"] == "model" and not {"decimal", "letters", "unit"} & set(doc)
 
 
 def test_the_highest_of_seasons():

@@ -140,7 +140,7 @@ def test_reaches(change, says):
     "raw, says",
     [
         ("year,lat,lon,reach\n2001,1,1,200 mi\n2002,2,2,300 mi\n", "has mi"),
-        ("year,lat,lon,radius (nm)\n2001,1,1,200\n2002,2,2,300\n", "another unit"),
+        ("year,lat,lon,radius (nm)\n2001,1,1,200\n2002,2,2,300\n", "does not say so"),
         ("year,Breite,lon,km\n2001,1S,1,200\n2002,2S,2,300\n", "'S' beside it"),
     ],
 )
@@ -204,6 +204,48 @@ def test_rows_from_new_to_old_are_no_record():
     t = T.parse("a.csv", b"when,v\nFY2024,9\nFY2023,7\nFY2022,5\n")
     doc = {"kind": "record", "file": "a.csv", "title": "x", "source": "nobody"}
     assert "from new to old" in D.problems(doc, t)[0] and D.problems({**doc, "kind": "bars"}, t) == []
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        ["H2 2023", "H1 2023", "H2 2022"], ["Dec-20", "Nov-20", "Oct-20"], ["02/01/21", "01/01/21", "31/12/20"],
+        ["01/02/2021", "01/01/2021", "01/12/2020"], ["FY24", "FY23", "FY22"],
+    ],
+)  # fmt: skip
+def test_rows_that_run_backwards_are_found(cells):
+    t = T.parse("a.csv", ("when;v\n" + "".join(f"{c};{k + 1}.5\n" for k, c in enumerate(cells))).encode())
+    doc = {"kind": "record", "file": "a.csv", "title": "x", "source": "nobody"}
+    assert "from new to old" in D.problems(doc, t)[0]
+    t = T.parse("a.csv", ("when;v\n" + "".join(f"{c};{k + 1}.5\n" for k, c in enumerate(reversed(cells)))).encode())
+    assert D.problems(doc, t) == []
+
+
+def test_days_that_were_read_as_numbers_are_found():
+    t = T.parse("a.csv", b"Tag;v\n30.11;1,5\n1.12;2,5\n2.12;3,5\n")
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody", "y": ["v"], "x": "Tag"}
+    assert "not in the order" in D.problems(doc, t)[0]
+
+
+@pytest.mark.parametrize("name", ["radius (1000 km)", "R34_NE", "diameter (km)", "reach", "width in km"])
+def test_a_reach_has_to_say_that_it_is_in_km(name):
+    t = T.parse("a.csv", f"year,lat,lon,{name}\n2001,1,1,20\n2002,2,2,30\n".encode())
+    doc = {"kind": "globe", "file": "a.csv", "title": "Far", "source": "nobody", "reach": name}
+    assert "counted in km" in D.problems(doc, t)[0]
+    good = T.parse("a.csv", b"year,lat,lon,far\n2001,1,1,20 km\n2002,2,2,30 km\n")
+    assert D.problems({**doc, "reach": "far"}, good) == []
+
+
+def test_two_marks_on_one_word_are_said():
+    t = T.parse("a.csv", b"year,v\n2001,1.5\n2002,2.5\n2003,3.5\n")
+    doc = {
+        "kind": "bars",
+        "file": "a.csv",
+        "title": "x",
+        "source": "nobody",
+        "marks": [{"x": 2001, "t": 1.0}, {"x": 2002, "t": 1.0}],
+    }
+    assert "on the same word" in D.problems(doc, t)[0]
 
 
 @pytest.mark.parametrize(

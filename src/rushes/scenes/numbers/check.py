@@ -260,13 +260,15 @@ def _spot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
     if s.y:
         most = _most(s)
         wide = LARGEST * math.sqrt((s.table.number(d["row"], s.y[0]) or 0.0) / most)
-    if d["gone"] > d["frame"] and abs(size - wide) > OFF:
+    if d["gone"] > d["frame"] and not (d["back"] and d["gone"] < d["frame"] + 2 * score["fps"]) and abs(size - wide) > OFF:
         return f"a dot {size:.1f} wide, not {wide:.1f}"
     for f in range(0, int(d["come"]) - 2, 7) if d["come"] > 3 else ():
         if _formed(n, f)[d["copy"]][2] > 0.5:
             return "a dot that is there before its time"
     *_, end, back = _formed(n, last)[d["copy"]]
     left = back < 0.3 if d["fades"] else end > 0.5 * wide
+    if d["back"]:  # it was pointed out, and stands there again
+        return None if abs(end - wide) <= OFF and back < 0.05 else "a dot that is pointed out and cannot be seen"
     if math.isfinite(d["gone"]) and d["gone"] + score["fps"] < last and left:
         return "a dot that does not go"
     return None

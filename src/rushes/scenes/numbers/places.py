@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from .. import shapes as S
-from ..build import disc
+from ..build import OPEN, disc
 from ..play import EARTH_KM
 from .base import AXIS, LEAST_S, NAME, SETTLE_S, SOURCE, VALUE, Box, Page, paced
 from .series import beside
@@ -172,11 +172,14 @@ def clock(p: Page, words: Box, come: list[float], most: float = CLOCK) -> tuple[
             frames.append((n, max(0.0, float(math.floor(f)))))
     before = len(p.nodes)
     p.ticker([n for n, _ in frames], [f for _, f in frames], size, words[0], low, 0.0)
-    if over is not None:
+    if over is not None:  # the last year is covered from the right, then the time they all cover is uncovered
+        d, em = p.when.fr(0.25), (p.texts[-1][2] - p.texts[-1][0]) / size
         for n in p.nodes[before:]:
-            n["on"][1] = min(n["on"][1], int(over))
+            if n["on"][1] > over:
+                n["cover"] = [[[0, -OPEN, "lin"]], [[over, round(em + 0.08, 3), "lin"], [over + d, -0.06, "io"]], -1.3, 0.5]
+                n["on"][1] = int(over + d) + 1
         big = min(size, (words[2] - words[0]) / p.wide(period, 1.0, True))
-        p.text(period, big, words[0], low, bold=True)["on"][0] = int(over)
+        p.text(period, big, words[0], low, bold=True, f=over + d + 1)
     return p.texts[-1], ticks
 
 
@@ -280,7 +283,7 @@ def flat(p: Page) -> None:
     )
     for n, k in enumerate(order):
         p.stands_for(
-            node, "spot", k, s.lat, copy=n, come=come[n], fades=bool(p.doc.get("trail") and s.y), frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=math.inf if k in shown else gone[n])  # fmt: skip
+            node, "spot", k, s.lat, copy=n, come=come[n], fades=bool(p.doc.get("trail") and s.y), frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=gone[n], back=k in shown)  # fmt: skip
     p.scale = {"middle": world.middle, "one": world.one, "dx": world.dx, "dy": world.dy}
     p.happens("start", f0)
     dots = [(x - z / 2 - 6, y - z / 2 - 6, x + z / 2 + 6, y + z / 2 + 6) for (x, y), z in zip(at.tolist(), now.tolist()) if z > 0]

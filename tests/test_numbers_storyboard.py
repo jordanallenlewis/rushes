@@ -311,3 +311,12 @@ def test_a_video_of_two_recordings(tmp_path):
 def test_a_short_part_shows_any_kind_with_nothing_pointed_out(board, data):
     board.do({**CHANGE, "data": {**DATA, **data, "title": "It keeps changing"}})
     assert board.view()["parts"][0]["numbers"][0]["problem"] == ""
+
+
+def test_the_source_in_an_old_file(tmp_path):
+    from rushes.storyboard import numbers as board_numbers
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "a.csv").write_bytes("# Source: Météo-France\nannée;pluie\n2001;1,5\n2002;2,5\n".encode("cp1252"))
+    ((doc, who),) = board_numbers.asked(tmp_path, "bars", None, [["Look", 0.0, 0.4], ["here.", 0.5, 0.9]], None)
+    assert doc["source"] == "Météo-France" and who["by"] == "rules"

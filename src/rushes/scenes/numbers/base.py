@@ -425,7 +425,7 @@ class Page:
         self.shapes.setdefault("ring", [["mark", [disc(28), [0.86 * v for v in disc(28)]]]])
         half = max(self.when.fr(0.9), 1.0)
         n = max(1, math.ceil((until - f) / half))
-        s = [[f + k * half, round(size * (2.1 if k % 2 else 1.25), 2), "io"] for k in range(n + 1)]
+        s: list[Any] = [[f + k * half, round(size * (2.1 if k % 2 else 1.25), 2), "io"] for k in range(n + 1)]
         if f > 0:
             s = [[f, 0.0, "lin"], *([a + self.when.fr(0.4), b, e] for a, b, e in s)]
         return self.add({
@@ -467,7 +467,7 @@ def _drawn(path: str, ch: str) -> bytes:
     from PIL import ImageFont  # noqa: PLC0415
 
     mask = ImageFont.truetype(path, 48).getmask(ch)
-    return bytes(mask) + bytes(str(mask.size), "ascii")
+    return bytes(list(mask)) + bytes(str(mask.size), "ascii")
 
 
 def missing(path: str, text: str) -> str:

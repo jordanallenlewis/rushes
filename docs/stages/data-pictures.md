@@ -38,7 +38,7 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`.
-- **Places** as `-78.6` or `78.6W`; a reach in km.
+- **Places** as `-78.6` or `78.6W`; a row without a place is not shown. A reach is counted in km from the middle, and its column says so: `reach (km)`.
 - **Empty cells**, `n/a` and `#N/A` are gaps, not zeros. A cell that is no number among numbers is refused with its line.
 - The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
 

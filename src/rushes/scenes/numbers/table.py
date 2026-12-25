@@ -55,6 +55,8 @@ _LOCAL = re.compile(r"(\d{1,2})([./])(\d{1,2})\2(\d{4})(?:[ T](\d{1,2}):(\d{2})(
 _MONTH = re.compile(r"(0?[1-9]|1[0-2])[./]((?:1[5-9]|20)\d\d)")
 _NAMED = re.compile(r"(?:(\d{1,2})\.?[ -])?([A-Za-z]{3,9})\.?[ -](?:(\d{1,2}),? )?(\d{4})")
 _QUARTER = re.compile(r"(\d{4})[ -]?Q([1-4])|Q([1-4])[ -]?(\d{4})", re.IGNORECASE)
+_NINES = re.compile(r"[-\u2212](?:99+(?:[.,]9*0*)?|9[.,]99+0*)|999+(?:[.,]9*0*)?|99[.,]99+0*")  # how "not measured" is written
+_DAY_CODE = re.compile(r"(\d{1,2})[.,](\d{2})")  # 30.11 can be a day, 12.30 an hour
 _REMARK = re.compile(r"#(?!\s*(?:$|[,;\t|\"])|\d|n/a|nv\b|null!|div/0!|ref!|value!|name\?|num!)", re.IGNORECASE)
 
 
@@ -228,6 +230,7 @@ def cell(text: str) -> Cell | None:
     m = _CELL.fullmatch(text.strip())
     if (
         m is None
+        or any(c.isnumeric() for c in m["unit"] or "")
         or (m["sign"] and m["sign2"])
         or (m["before"] and m["unit"] and m["unit"].strip() in "$\u20ac\u00a3\u00a5\u20b9")
     ):
@@ -272,7 +275,7 @@ def _column(t: Table, name: str) -> Column:
             "date", places=tuple(at.get(r) for r in range(len(cells))),
             names=tuple(called.get(r, c) for r, c in enumerate(cells)), months=months,
         )  # fmt: skip
-    got = {r: c for r in full if (c := cell(cells[r]))}
+    got = {} if _codes([cells[r] for r in full]) else {r: c for r in full if (c := cell(cells[r]))}
     units = {_points(c) for c in got.values()}
     where = name.strip().lower().startswith(("lat", "lon", "lng"))
     if got and (units <= {"N", "S"} or units <= {"E", "W"}) and (where or len(units) == 2):  # 78.6W lies west of Greenwich
@@ -322,7 +325,7 @@ def _numbers(t: Table, name: str, cells: list[str], full: list[int], got: dict[i
             del sure[r]
     unclear = [r for r, c in sure.items() if not c.clear]
     if unclear:
-        decimal = next(iter(proof)) if len(proof) == 1 else _of_file(t, name) or t.decimal
+        decimal = next(iter(proof)) if len(proof) == 1 else t.decimal or _of_file(t, name)
         if not decimal:
             c = sure[unclear[0]]
             ask = {
@@ -352,8 +355,7 @@ def _numbers(t: Table, name: str, cells: list[str], full: list[int], got: dict[i
 
 def _missing(t: Table, name: str, cells: list[str], values: list[float | None], bad: dict[int, str]) -> None:
     """-999 or 9999 among small numbers is how many offices write "not measured": it is asked, never drawn."""
-    nines = re.compile(r"[-\u2212]99+(?:[.,]9+)?|999+(?:[.,]9+)?")
-    marks = {r for r, c in enumerate(cells) if values[r] is not None and nines.fullmatch(c.strip())}
+    marks = {r for r, c in enumerate(cells) if values[r] is not None and _NINES.fullmatch(c.strip()) and c.count("9") >= 2}
     rest = [v for r, v in enumerate(values) if v is not None and r not in marks]
     for r in marks:
         v = values[r]
@@ -361,7 +363,7 @@ def _missing(t: Table, name: str, cells: list[str], values: list[float | None], 
             values[r] = None
             bad[r] = (
                 f"{t.line(r)} says {cells[r]!r} in the column {name!r}, which often means that nothing was measured. "
-                f"Leave the cell empty, or write {cells[r]}{'0' if '.' in cells[r] or ',' in cells[r] else '.0'} if it is the value"
+                f"Leave the cell empty, or write {v:.12g}e0 if it is the value"
             )
 
 
@@ -376,11 +378,18 @@ def _of_file(t: Table, but: str) -> str:
     return proof.pop()
 
 
+def _codes(cells: Sequence[str]) -> bool:
+    """04.1 and 01.12 are codes or days: nobody writes a zero before a number."""
+    return any(re.match(r"0\d+[.,]\d", c) for c in cells)
+
+
 def _proof(t: Table, k: int) -> set[str]:
     if (key := f"proof {k}") not in t._kept:
         cells = [r[k] for r in t.rows if not gap(r[k])]
         got = [c for v in cells if (c := cell(v))]
-        t._kept[key] = {c.proves for c in got if c.proves} if len(got) >= 0.5 * len(cells) and not _dates(cells) else set()
+        days = all((m := _DAY_CODE.fullmatch(v)) and int(m[1]) <= 31 and int(m[2]) <= 59 for v in cells)  # days or hours
+        sure = len(got) >= 0.5 * len(cells) and not days and not _codes(cells) and not _dates(cells)
+        t._kept[key] = {c.proves for c in got if c.proves} if sure else set()
     return t._kept[key]
 
 
@@ -397,13 +406,20 @@ def _dates(cells: Sequence[str]) -> tuple[list[float], list[str], bool] | None:
     if all(re.fullmatch(r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2}(?:[T ].*)?)?", c) for c in cells):
         iso = [re.sub(r"^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?", _padded, c) for c in cells]
     elif all(months := [_MONTH.fullmatch(c) for c in cells]) and len(cells) > 1:  # 01.2020 is January, and no number
+        at = [int(m[2]) * 12 + int(m[1]) for m in months if m]
+        sure = any(c[0] == "0" or "/" in c for c in cells) or {abs(b - a) for a, b in zip(at, at[1:])} == {1}
+        if not sure:
+            return None  # 1.1950 and 1.1932 are rates of exchange
         iso = [f"{m[2]}-{int(m[1]):02d}" for m in months if m]
-    elif all(named := [_NAMED.fullmatch(c) for c in cells]) and all(_month(m[2]) for m in named if m):
-        iso = [f"{m[4]}-{_month(m[2]):02d}" + (f"-{int(m[1] or m[3]):02d}" if m[1] or m[3] else "") for m in named if m]
-    elif all(re.fullmatch(r"[12]\d{3}(?:0[1-9]|1[0-2])", c) for c in cells) and len(cells) > 1:
-        steps = [int(c[:4]) * 12 + int(c[4:]) for c in cells]
-        if {b - a for a, b in zip(steps, steps[1:])} not in ({1}, {-1}):
-            return None  # 202012 and 202101 follow one another; 201512 and 350111 are numbers
+    elif all(named := [_NAMED.fullmatch(c) for c in cells]) and all(month_of(m[2]) for m in named if m):
+        iso = [f"{m[4]}-{month_of(m[2]):02d}" + (f"-{int(m[1] or m[3]):02d}" if m[1] or m[3] else "") for m in named if m]
+    elif all(re.fullmatch(r"(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])", c) for c in cells) and len(cells) > 1:
+        iso = [f"{c[:4]}-{c[4:6]}-{c[6:]}" for c in cells]
+    elif all(re.fullmatch(r"(?:19|20)\d\d(?:0[1-9]|1[0-2])", c) for c in cells) and len(cells) > 1:
+        months_ = [int(c[:4]) * 12 + int(c[4:]) for c in cells]
+        steps = [b - a for a, b in zip(months_, months_[1:])]
+        if not (all(0 < d <= 12 for d in steps) or all(-12 <= d < 0 for d in steps)):
+            return None  # 202012 and 202101 follow one another; 201512 and 199011 are numbers
         iso = [f"{c[:4]}-{c[4:]}" for c in cells]
     elif all(local := [_LOCAL.fullmatch(c) for c in cells]):
         rows = [m for m in local if m]
@@ -425,7 +441,7 @@ def _padded(m: re.Match[str]) -> str:
     return f"{m[1]}-{int(m[2]):02d}" + (f"-{int(m[3]):02d}" if m[3] else "")
 
 
-def _month(said: str) -> int:
+def month_of(said: str) -> int:
     """March and Mar are the third month, and Sept the ninth."""
     said = said.lower()
     return next(
@@ -622,6 +638,18 @@ def _table(name: str, text: str, sha256: str) -> Table:
         if any("\n" in c for c in r):
             raise BadTable(f"{said(line, r)}: a quote mark there takes in the next lines. Correct it")
     body = [(line, r) for line, r in body if not _REMARK.match(r[0])]
+    if len(body) > 2:
+        first, rest = body[0][1], [r for _, r in body[1:]]
+        for n, c in enumerate(first):
+            below = [r[n] for r in rest if n < len(r) and not gap(r[n])]
+            if (
+                len(below) > 1
+                and not gap(c)
+                and not re.search(r"\d", c)
+                and all(cell(v) for v in below)
+                and not any(cell(v) for v in first)
+            ):
+                raise BadTable(f"Lines {at} and {body[0][0]} of {name} both look like names of columns. Leave one line of names")
     if all(cell(c) for c in head):
         raise BadTable(f"The first line of {name} has to name the columns")
     for c in head:

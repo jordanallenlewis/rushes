@@ -309,3 +309,28 @@ def test_what_is_told_never_lies_on_the_reach(tmp_path, size, floor, title, note
     for n, _, box in check_boxes(score, last):
         if "_text" in n and n["on"][0] > 1:
             assert not (box[0] < x + far and x - far < box[2] and box[1] < y + 0.9 * far and y - 0.9 * far < box[3]), n["_text"]
+
+
+@pytest.mark.parametrize("values", [(5, 2, 1), (9, 4, 4, 2, 1), (3, 9, 5, 2, 1)])
+@pytest.mark.parametrize("size, floor", [((1920, 1080), 0.8), ((1080, 1920), 0.65)])
+def test_a_line_that_falls(tmp_path, values, size, floor):
+    raw = "year,v\n" + "".join(f"{2001 + k},{v}\n" for k, v in enumerate(values))
+    assert small(tmp_path, raw, "lines", size, floor)["frames"] > 100
+
+
+@pytest.mark.parametrize("first, last, mark", [(2000, 2011, 2006), (1990, 1991, 1990), (2000, 2007, 2003)])
+def test_a_place_on_a_map_that_is_not_the_last(tmp_path, first, last, mark):
+    raw = "year,lat,lon\n" + "".join(f"{y},{y % 9 * 5},{(y * 37) % 300 - 150}\n" for y in range(first, last + 1))
+    for stay in (None, 1):
+        for trail in (None, True):
+            marks = [{"x": mark, "word": "Chile"}]
+            score = small(tmp_path, raw, "map", y=None, name=None, stay=stay, trail=trail, marks=marks)
+            assert f"{first} to {last}" in texts(score)
+
+
+def test_products_with_numbers_in_their_names_are_all_named(tmp_path):
+    raw = "product,v\n" + "".join(f"Model {k},{k}.5\n" for k in range(1, 16))
+    said = " ".join(texts(small(tmp_path, raw))).split()  # on two lines each
+    assert said.count("Model") >= 15 and {str(k) for k in range(1, 16)} <= set(said)
+    weeks = "week,v\n" + "".join(f"Week {k},{k}.5\n" for k in range(1, 16))
+    assert "Week 15" in texts(small(tmp_path, weeks)) and "Week 7" not in texts(small(tmp_path, weeks))

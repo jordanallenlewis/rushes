@@ -135,6 +135,9 @@ ASKED = {
     "places in a comma file prove nothing": ("name,lat,lon,v\nA,52.52,13.4,1.234\nB,48.1,11.5,2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
     "months prove nothing": ("month\tv\n01.2020\t1.234\n02.2020\t2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
     "places prove nothing": ("name;lat;lon;v\nA;52.52;13.4;1.234\nB;48.1;11.5;2.345\n", "v", 2, "1.234", [1.234, 2.345], [1234, 2345]),
+    "codes prove nothing": ("Code\tLeute\n04.1\t1.234\n04.2\t2.345\n", "Leute", 2, "1.234", [1.234, 2.345], [1234, 2345]),
+    "days prove nothing": ("Tag\tLeute\n28.11\t1.234\n30.11\t2.345\n", "Leute", 2, "1.234", [1.234, 2.345], [1234, 2345]),
+    "hours prove nothing": ("Zeit\tLeute\n12.30\t1.234\n12.45\t2.345\n", "Leute", 2, "1.234", [1.234, 2.345], [1234, 2345]),
     "with a unit": ("Jahr;v\n2001;1.234 km\n2002;2.345 km\n", "v", 2, "1.234 km", [1.234, 2.345], [1234, 2345]),
     "negative": ('year,v\n2001,"-1,234"\n2002,5\n', "v", 2, "-1,234", [-1234, 5], [-1.234, 5]),
 }  # fmt: skip
@@ -154,6 +157,11 @@ def test_what_is_unclear_is_asked(name):
         assert [told.number(r, column) for r in range(len(told.rows))] == want and told.column(column).ask is None
 
 
+def test_an_answer_counts_more_than_another_column():
+    t = parse("Note\tLeute\n1.5\t1.234\n2.5\t2.345\n")
+    assert t.number(0, "Leute") == 1.234 and t.told(",").number(0, "Leute") == 1234
+
+
 def test_an_answer_never_changes_what_was_clear():
     t = parse("Jahr;v\n2001;1,5\n2002;1.234\n").told(".")
     assert [t.number(r, "v") for r in (0, 1)] == [1.5, 1234]
@@ -162,6 +170,8 @@ def test_an_answer_never_changes_what_was_clear():
 REFUSED = {
     "a number split by its own comma": ("year,v\n2021,1,234\n2022,5\n", "Line 2 .*3 cells.*in quotes"),
     "split, with an empty cell at the end": ("year,people,note\n2020,950,\n2021,1,234,\n2022,1,310,\n", "Line 3 .*4 cells"),
+    "a title that looks like names": ("Station,Kew\nyear,rain\n2001,1.5\n2002,2.5\n", "Lines 1 and 2 .*names of columns"),
+    "two rows of names": ("place,2019,2020\nwho,Men,Women\nPeru,1.5,2.5\nChad,3.5,4.5\n", "Lines 1 and 2 .*names of columns"),
     "a first row of numbers without names": ("2001,1500,ok\n2002,1600,ok\n", "has to name the columns"),
     "all of them split": ("Land,Wert\nBerlin,1,5\nBonn,2,5\n", "Line 2 .*3 cells"),
     "a quote mark without an end": ('year,v\n2001,"1.5\n2002,2.5\n', "quote mark"),
@@ -184,7 +194,8 @@ def test_what_cannot_be_a_table_is_refused_with_its_line(name):
     [
         ("(12.5)", "-12.5"), ("12.5-", "-12.5"), ("12.5*", "no number"), ("about 12", "no number"), ("1.2.3", "no number"),
         ("12,5", "decimal mark"), ("12.5 km", "one unit"), ("12%", "one unit"), ("#DIV/0!", "no number"), ("inf", "no number"),
-        ("-999", "nothing was measured"), ("9999", "nothing was measured"), ("999.9", "nothing was measured"), ("-99.99", "nothing was measured"), ("1e300", "too large"), ("12345678901234567", "too large"),
+        ("-999", "nothing was measured"), ("9999", "nothing was measured"), ("999.9", "nothing was measured"), ("-999.0", "nothing was measured"),
+        ("-9999.00", "nothing was measured"), ("99.99", "nothing was measured"), ("-9.99", "nothing was measured"), ("12½", "no number"), ("-99.99", "nothing was measured"), ("1e300", "too large"), ("12345678901234567", "too large"),
         ("1e-320", "too small"), ("0x12", "no number"),
     ],
 )  # fmt: skip
@@ -193,6 +204,14 @@ def test_a_cell_that_is_no_number_is_named(cell, says):
     col = t.column("v")
     assert col.kind == "number" and t.number(7, "v") is None and t.number(0, "v") == 2.5
     assert list(col.bad) == [7] and "Line 9 of a.csv" in col.bad[7] and says in col.bad[7]
+
+
+def test_a_value_of_nines_can_be_confirmed():
+    t = parse("year,v\n2001,1.5\n2002,-999.0\n2003,0.4\n")
+    assert "-999e0" in t.column("v").bad[1]
+    t = parse("year,v\n2001,1.5\n2002,-999e0\n2003,0.4\n")
+    assert t.number(1, "v") == -999 and t.column("v").bad == {}
+    assert parse("item,price\nA,9.99\nB,1.5\nC,2.5\n").column("price").bad == {}  # a price
 
 
 def test_minus_99_among_its_like_is_a_value():
@@ -221,6 +240,12 @@ TIMES = {
     "days with one figure": (["2021-3-1", "2021-3-12"], "date", [0, 11], ["1 March 2021", "12 March 2021"]),
     "months in one number": (["202011", "202012", "202101"], "date", [0, 30, 61], ["November 2020", "December 2020", "January 2021"]),
     "six figures that are no months": (["201512", "350111"], "number", [0, 148599], ["201512", "350111"]),
+    "months in one number, one missing": (["202011", "202012", "202102"], "date", [0, 30, 92], ["November 2020", "December 2020", "February 2021"]),
+    "quarters in one number": (["202009", "202012", "202103"], "date", [0, 91, 181], ["September 2020", "December 2020", "March 2021"]),
+    "days in one number": (["20201230", "20201231", "20210101"], "date", [0, 1, 2], ["30 December 2020", "31 December 2020", "1 January 2021"]),
+    "rates of exchange": (["1.1950", "1.1932", "1.2010"], "number", [0, -0.0018, 0.006], ["1.1950", "1.1932", "1.2010"]),
+    "months without a zero": (["11.2020", "12.2020", "1.2021"], "date", [0, 30, 61], ["November 2020", "December 2020", "January 2021"]),
+    "days and months": (["30.11", "01.12", "02.12"], "text", [0, 1, 2], ["30.11", "01.12", "02.12"]),
     "before Christ": (["500 BC", "400 BC"], "number", [0, 100], ["500 BC", "400 BC"]),
     "years": (["2001", "2003"], "number", [0, 2], ["2001", "2003"]),
     "quarters": (["2020 Q1", "2020 Q2", "2020 Q4"], "date", [0, 1, 3], ["2020 Q1", "2020 Q2", "2020 Q4"]),
@@ -232,7 +257,7 @@ def test_when_a_row_is(name):
     cells, kind, at, called = TIMES[name]
     t = parse("x;v\n" + "".join(f"{c};{n}\n" for n, c in enumerate(cells)))
     col = t.column("x")
-    assert (col.kind, list(col.names)) == (kind, called) and [p - col.places[0] for p in col.places] == at
+    assert (col.kind, list(col.names)) == (kind, called) and [p - col.places[0] for p in col.places] == pytest.approx(at)
 
 
 @pytest.mark.parametrize(

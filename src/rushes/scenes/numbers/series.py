@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 import math
+import re
 
 import numpy as np
 
@@ -18,6 +19,11 @@ GROW_S = 0.55  # how long one bar takes at least
 BACK = 0.62  # how far what is not talked about goes towards the paper
 WIDEST = 120.0
 THIN = 2.2  # a bar and the air beside it take at least this much
+_IN_TIME = re.compile(
+    r"(?<!\d)(?:1[5-9]|20)\d\d(?!\d)|\bFY ?\d\d|^\W*(?:day|week|month|year|hour|round|q|h|w)?\W*\d+[\d./: -]*$|"
+    r"^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ .'-]*\d+$",
+    re.IGNORECASE,
+)
 FEW = 12  # so many rows are named one by one, and have their values on them when nothing is pointed out
 LABEL = 40.0
 WAVE_S, WAVE = 3.2, 0.07  # a faint shade runs through what stands, this long and this strong
@@ -32,7 +38,8 @@ class Names:
         self.p, self.texts = p, p.s.names
         self.turned, self.rows, self.size = False, None, AXIS
         self.deep = 2.0 * AXIS  # how far they reach below the picture
-        must = any(not any(c.isdigit() for c in t) for t in self.texts)
+        # "Model 1" is a name; 2001, Q1 2020 and FY2024 follow one another
+        must = p.s.table.kind(p.s.x) == "text" and not all(_IN_TIME.search(t) for t in self.texts)
         if not must and len(self.texts) > FEW:
             return
         for size in (AXIS, SMALLEST):
@@ -524,7 +531,11 @@ def lines(p: Page) -> None:
         near = [q for q in ways if q[0] < right + 24]
         spots = [(top, top + 44.0) for top in (y - 90, y - 118, y - 150, y - 190, y - 230, y + 38, y + 66)]
         for top, low in spots:
-            if low < plane.box[3] + 6 and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head]):
+            if (
+                top > head[3] + 8
+                and low < plane.box[3] + 6
+                and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head])
+            ):
                 made = p.text(begin, 44.0, right - p.wide(begin, 44.0, True), low - 6, bold=True)
                 p.stands_for(made, "text", 0, format=p.format())
                 # its own point: the pen has gone on already

@@ -18,7 +18,7 @@ from fractions import Fraction
 from typing import Any
 
 from .. import say as Y
-from .table import MOST_DECIMALS, WHERE, Table, cell
+from .table import MOST_DECIMALS, WHERE, Table, cell, month_of
 
 KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
@@ -143,7 +143,11 @@ def _whereabouts(doc: dict, table: Table) -> tuple[str, str]:
     return find("lat", WHERE["latitude"]), find("lon", WHERE["longitude"])
 
 
-_NO_KM = re.compile(r"(?<![a-z])(?:mi|miles?|nm|nmi|nautical|m|met(?:re|er)s?|ft|feet|yards?|kn|knots)(?![a-z])", re.IGNORECASE)
+_KM = re.compile(r"(?<![a-z])(?:km|kilomet(?:re|er)s?)(?![a-z/])", re.IGNORECASE)
+_NO_KM = re.compile(
+    r"(?<![a-z])(?:mi|miles?|nm|nmi|nautical|m|met(?:re|er)s?|ft|feet|yards?|kn|knots|diameter|width|across|\d+\s*km)(?![a-z])",
+    re.IGNORECASE,
+)
 
 
 def _wrong_places(doc: dict, table: Table) -> list[str]:
@@ -165,8 +169,12 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
             found.append("only a globe shows how far something reaches")
         elif c not in table.columns or table.kind(c) != "number":
             found.append(f"{table.name} has no column of numbers called {c!r}")
-        elif (unit := table.column(c).unit.strip().lower()) not in ("", "km") or (not unit and _NO_KM.search(c)):
-            found.append(f"a reach is counted in km, and the column {c!r} has {unit or 'another unit'}. Work it out in km first")
+        elif (unit := table.column(c).unit.strip().lower()) != "km" and (unit or not _KM.search(c) or _NO_KM.search(c)):
+            found.append(
+                f"a reach is counted in km from the middle, and the column {c!r} "
+                + (f"has {unit}" if unit else "does not say so")
+                + '. Work it out in km, and call the column "reach (km)"'
+            )
         elif any(not 0 <= (table.number(r, c) or 0.0) <= REACH_MOST for r in range(len(table.rows))):
             found.append(f"a reach is a distance from 0 to {REACH_MOST:,} km")
     if "name" in doc and doc["name"] not in table.columns:
@@ -358,6 +366,9 @@ def resolve(doc: dict, table: Table) -> Series:
     kept = [k for k in range(first, last + 1) if full[k]]
     if kind == "text" and doc["kind"] in ("record", "lines") and backwards([table.text(rows[k][1], x) for k in kept]):
         raise ValueError(f"the rows of {table.name} run from new to old. Sort them, or write dates as 2012-10-29")
+    places = [col.places[r] or 0.0 for r in sorted(rows[k][1] for k in kept)]
+    if kind == "number" and not spots and table.decimals(x) and places not in (sorted(places), sorted(places, reverse=True)):
+        raise ValueError(f"the rows are not in the order of the column {x!r}. If these are days, write them as 2012-11-30")
     if len(kept) > MOST_DRAWN[doc["kind"]]:
         raise ValueError(
             f"{len(kept):,} rows are too many for one picture. Show a part of them (from, to), at most {MOST_DRAWN[doc['kind']]:,}"
@@ -372,6 +383,9 @@ def resolve(doc: dict, table: Table) -> Series:
     )  # fmt: skip
     if kind == "date" and not spots and len(set(s.names)) < len(s.names):  # several in a day: with their hour
         s.names = [f"{n}, {round(a % 1 * 1440) // 60:02d}:{round(a % 1 * 1440) % 60:02d}" for n, a in zip(s.names, s.at)]
+    said = [m["t"] for m in [*doc.get("marks", []), *doc.get("groups", [])] if "t" in m]
+    if len(set(said)) < len(said):
+        raise ValueError("two things are pointed out on the same word. Give each one its own")
     for m in doc.get("marks", []):
         got = called_so(m["x"], "marks", m.get("name", ""))
         if not (there := [kept.index(k) for k in got if k in kept]):
@@ -399,10 +413,29 @@ def resolve(doc: dict, table: Table) -> Series:
     return s
 
 
+_YEAR = re.compile(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)")
+
+
+def _keys(cell_: str) -> list[tuple[int, ...]]:
+    """When a row could be that has no date Rushes knows: year, then month or half, in each order people write them."""
+    year = _YEAR.search(cell_)
+    rest = [int(v) for v in re.findall(r"\d+", _YEAR.sub(" ", cell_))]
+    word = next((k for w in re.findall(r"[A-Za-z]{3,}", cell_) if (k := month_of(w))), 0)
+    if year is None:
+        if not rest:
+            return []
+        rest, y = rest[:-1], rest[-1]
+    else:
+        y = int(year[1])
+    return [(y, word, *rest), (y, word, *reversed(rest))]
+
+
 def backwards(cells: Sequence[str]) -> bool:
-    """Whether rows without a date Rushes knows run from new to old, by the numbers in them (FY2024, FY2023)."""
-    at = [tuple(int(v) for v in re.findall(r"\d+", c)) for c in cells]
-    return len(at) > 1 and all(at) and at == sorted(at, reverse=True) and at[0] > at[-1]
+    """Whether rows without a date Rushes knows run from new to old: FY2024, FY2023, or Dec-20, Nov-20."""
+    ways = [_keys(c) for c in cells]
+    if len(cells) < 2 or not all(ways):
+        return False
+    return not any(all(a[n] <= b[n] for a, b in zip(ways, ways[1:])) for n in (0, 1))
 
 
 def average(s: Series, rows: Sequence[int]) -> float:

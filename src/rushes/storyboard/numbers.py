@@ -102,7 +102,8 @@ def asked(
         raise _no("Say which table to show.", f"the tables here: {names}")
     try:
         table = T.read(take, file or have[0]).told(told.get("decimal"), told.get("letters"))
-        raw = T.path_of(take, table.name).read_bytes()[:4000].decode("utf-8", "replace")
+        text_, ways = T.decode(T.path_of(take, table.name).read_bytes(), table.name)
+        raw = ways.get(told.get("letters", ""), text_)[:4000]
         got, who = write.write(cfg, text, table, _words(words), raw)
         rules = write.by_rule(text, table, _words(words), raw)
     except (T.BadTable, ValueError) as e:
