@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from ..cache import atomic_write
+from ..ffpipe import Pipe
 from ..media import fps_rational
 from ..scenes import say as Y
+from ..source_tags import DROP
 from ..util import log
 from .read import LOOK_DIR
 
@@ -155,6 +156,7 @@ def paint(
         ]
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "2", "-pix_fmt", "yuv420p", "-g", "15"]
         cmd += [
+            *DROP,
             "-colorspace",
             "bt709",
             "-color_primaries",
@@ -167,15 +169,18 @@ def paint(
             "mp4",
             str(tmp),
         ]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = Pipe(cmd, stdin=True)
         try:
             for f in range(made.f1 - made.f0):
                 proc.stdin.write(made.film.frame(f).tobytes())  # type: ignore[union-attr]
-        except BrokenPipeError:
+        except BrokenPipeError:  # it ended early: its own words say why
             pass
-        _, err = proc.communicate()
-        if proc.returncode:
-            raise RuntimeError(err.decode(errors="replace")[-200:])
+        except BaseException:
+            proc.abort()
+            raise
+        code, err = proc.finish()
+        if code:
+            raise RuntimeError(err[-200:] or f"ffmpeg ended with {code}")
     note = {"from": made.f0 / fps, "to": made.f1 / fps, "bad": []}
     with atomic_write(folder / "000.json") as tmp:
         tmp.write_text(json.dumps(note), encoding="utf-8")
