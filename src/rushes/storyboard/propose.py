@@ -170,7 +170,7 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
         return {}
     files = [r for r in look["files"] if r["role"] in ("footage", "still", "screen")] + look.get("library", [])
     out: dict[int, list[dict]] = {}
-    for _, raw in sorted((prof.get("broll.inserts") or {}).items()):
+    for name, raw in sorted((prof.get("broll.inserts") or {}).items()):
         cfg = raw or {}
         pattern = str(cfg.get("file") or "").lower()
         hit = next((r for r in files if pattern and fnmatch.fnmatch(r["name"].lower(), pattern)), None)
@@ -180,7 +180,7 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
             start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
-                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said',
+                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said', "insert": name,
                  **({"layout": cfg["layout"]} if cfg.get("layout") else {})}
             )  # fmt: skip
     return out

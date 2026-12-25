@@ -31,10 +31,10 @@ def _profiles(prof: Any) -> dict:
     return (prof.get("broll.inserts") or {}) if prof is not None and prof.get("broll.enabled", True) else {}
 
 
-def facts(name: str, prof: Any, seen: CT.Run | None = None, word: str = "") -> dict:
+def facts(name: str, prof: Any, seen: CT.Run | None = None, word: str = "", insert: str = "") -> dict:
     """What decides which part of a clip shows: ``run`` (``clip_time.running``), ``at_s``, ``window``, ``cumulative``, and
     ``layout`` where the profile has one; only what there is."""
-    raw = insert_for(_profiles(prof), name, word)
+    raw = insert_for(_profiles(prof), name, word, insert)
     cfg = insert_cfg(raw)
     out = {"run": CT.running(cfg["years"], name, seen), "at_s": cfg["at_s"], "cumulative": cfg["cumulative"]}
     if cfg["window"] != "auto":
@@ -69,7 +69,7 @@ def moment(spans: list[list[float]], s: float) -> float:
 def settle(beats: list[dict], look: dict, prof: Any) -> None:
     """Every clip laid over a part, from the second that fits what is said, for as long as it really shows."""
     from .bind import _shown  # noqa: PLC0415
-    from .edits import resolve, words_of  # noqa: PLC0415 - it reads this package's ``board``
+    from .edits import resolve, taken_out, words_of  # noqa: PLC0415 - it reads this package's ``board``
 
     if not any(_shown(b) for b in beats):
         return
@@ -84,9 +84,15 @@ def settle(beats: list[dict], look: dict, prof: Any) -> None:
             clip, word = rows.get(s["file"]), (s.get("start") or {}).get("word", "")
             if s["kind"] != "clip" or clip is None or not clip.get("duration"):
                 continue
-            raw = insert_for(_profiles(prof), s["file"], word)
+            raw = insert_for(_profiles(prof), s["file"], word, s.get("insert", ""))
             if raw and raw.get("min_s"):
-                _earlier(s, float(raw["min_s"]), row, said[b["id"]]["words"], shown[k - 1] if k else None)
+                _earlier(
+                    s,
+                    float(raw["min_s"]),
+                    row,
+                    [w for w in said[b["id"]]["words"] if not taken_out(w[1], w[2], b["heard"]["trims"])],
+                    shown[k - 1] if k else None,
+                )
             at = played(row["spans"], s["start"]["t"]) if s.get("start") else 0.0
             after = [played(row["spans"], x["start"]["t"]) for x in shown[k + 1 : k + 2] if x.get("start")]
             secs = min([float(s.get("hold") or row["s"]), row["s"] - at, clip["duration"], *(x - at for x in after)])
@@ -94,7 +100,8 @@ def settle(beats: list[dict], look: dict, prof: Any) -> None:
                 continue
             cuts = [c for c in clip.get("shots") or [] if c["t0"] <= s["from"] < c["t1"]]
             inside = (cuts[0]["t0"], cuts[0]["t1"]) if raw is None and cuts and len(clip["shots"]) > 1 else None
-            here = facts(s["file"], prof, None if raw and raw.get("years") else seen(s["file"]), word)
+            here = facts(s["file"], prof, None if raw and raw.get("years") else seen(s["file"]), word, s.get("insert", ""))
+            inside = None if here.get("run") else inside  # its years run through all of it
             t0, t1 = moment(row["spans"], at), moment(row["spans"], at + secs)
             start = part_of(here, clip["duration"], secs, said[b["id"]].get("times") or [], t0, t1, inside)
             if start is not None:
@@ -152,16 +159,18 @@ def counter(path: Path, folder: Path, seconds: float) -> CT.Run:
     from PIL import Image  # noqa: PLC0415
 
     frames: list[tuple[float, list[str]]] = []
-    for k in range(CT.READS):
+    for n, k in enumerate((CT.READS - 1, CT.READS // 2, *(k for k in range(CT.READS - 1) if k != CT.READS // 2))):
         share = 0.02 + 0.96 * k / (CT.READS - 1)
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{share * seconds:.3f}", "-i", str(path), "-frames:v", "1"]
         cmd += ["-vf", f"scale={FRAME_W}:-2", "-f", "image2pipe", "-c:v", "png", "-"]
         got = subprocess.run(cmd, capture_output=True, check=False)
         if got.returncode == 0 and got.stdout:
             frames.append((share, read(Image.open(io.BytesIO(got.stdout)).convert("RGB"))))
-        if k == 1 and not any(CT.years_in(texts) for _, texts in frames):
-            break  # no year at the start: no counter, and nothing more to read
-    run = CT.counter(frames)
+        if n == 1 and frames and not any(CT.years_in(texts) for _, texts in frames):
+            break  # no year in the middle nor at the end: no counter, and nothing more to read
+    if not frames:
+        return []  # it could not be read now: that says nothing about the clip
+    run = CT.counter(sorted(frames, key=lambda f: f[0]))
     Path(folder).mkdir(parents=True, exist_ok=True)
     with atomic_write(Path(folder) / COUNTER) as tmp:
         tmp.write_text(json.dumps({"run": run}), encoding="utf-8")

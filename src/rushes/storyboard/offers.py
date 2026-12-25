@@ -27,7 +27,7 @@ MOST = 40
 
 def pictures(beat: dict) -> list[dict]:
     """The pictures laid over a part, each as an edit can hold it."""
-    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout")
+    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert")
     rows = _shown({"seen": beat.get("seen") or {"kind": "speaker"}})
     return [{"from": 0.0, "hold": 6.0, **{k: s[k] for k in own if k in s}} for s in rows]
 
@@ -94,9 +94,10 @@ class _Finder:
             before = lambda x: sum(max(0.0, min(b, x) - a) for a, b in row["spans"])  # noqa: E731
             ends = [before(self.at(row, p)) for p in rest if self.at(row, p) > t]
             out["seconds"] = edits.r3(max(0.0, min([hold, row["s"] - before(t), *(e - before(t) for e in ends)])))
-            pic["from"] = out["from"] = self.starts(clip, row, word, t, out["seconds"], start)
-            if clip.get("fit", {}).get("layout"):
-                pic["layout"] = clip["fit"]["layout"]
+            pic["from"] = out["from"] = self.starts(clip, row, word, t, out["seconds"], start, more.get("insert", ""))
+            pic |= {"insert": more["insert"]} if more.get("insert") else {}
+            if layout := in_time.facts(clip["file"], self.prof, None, word, more.get("insert", "")).get("layout"):
+                pic["layout"] = layout
             if out["seconds"] >= edits.PART_MIN_S:
                 out["instead"] = old["file"] if old and old["file"] != clip["file"] else ""
                 out["set"] = [{"entry": f"beats/{row['id']}/seen", "to": laid([*rest, pic])}]
@@ -105,11 +106,11 @@ class _Finder:
                     out["set"].append({"entry": f"beats/{home['id']}/seen", "to": laid(left)})
         self.out.append(out)
 
-    def starts(self, clip: dict, row: dict, word: str, t: float, shown: float, start: float) -> float:
+    def starts(self, clip: dict, row: dict, word: str, t: float, shown: float, start: float, insert: str = "") -> float:
         """The part of the clip that fits what is said over it."""
         if clip["kind"] != "clip":
             return start
-        how = in_time.facts(clip["file"], self.prof, (clip.get("fit") or {}).get("run"), word)
+        how = in_time.facts(clip["file"], self.prof, (clip.get("fit") or {}).get("run"), word, insert)
         until = in_time.moment(row["spans"], in_time.played(row["spans"], t) + shown)
         got = in_time.part_of(how, clip["seconds"], shown, self.said.get(row["id"], {}).get("times") or [], t, until)
         return start if got is None else got
@@ -135,13 +136,13 @@ class _Finder:
                 r, p, w, t = on
                 longer = cfg.get("max_s") != was.get("max_s") and abs(p["hold"] - hold) > 0.05
                 if same and longer and not self.by_hand(r["id"]):
-                    self.offer("style", clip, r, w, t, start=start, hold=hold)
+                    self.offer("style", clip, r, w, t, start=start, hold=hold, insert=name)
                 continue
             if any(self.by_hand(r["id"]) for r, _ in mine) or (same and any(self.by_hand(r["id"]) for r, _, _ in spots)):
                 continue  # somebody moved it, or took it off
             r, w, t = next((s for s in spots if s[2] + edits.PART_MIN_S < s[0]["t1"]), spots[0])
             home, gone = mine[0] if mine and was and not same else (None, None)
-            self.offer("style", clip, r, w, t, start=start, hold=hold, home=home, gone=gone)
+            self.offer("style", clip, r, w, t, start=start, hold=hold, home=home, gone=gone, insert=name)
 
     def folder(self) -> None:
         """Files that came into the footage folder after the storyboard was made. One whose name is said is offered there."""

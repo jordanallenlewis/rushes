@@ -439,6 +439,8 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
             seen["from"] = seen["from"] if fits is None else fits
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
+    if old.get("insert") and old["file"] == clip["file"]:
+        seen["insert"] = old["insert"]
     if "speaker" in asked:
         seen["layout"] = "screen+cam" if asked["speaker"] else "screen"
     elif old.get("layout") and old["file"] == clip["file"]:

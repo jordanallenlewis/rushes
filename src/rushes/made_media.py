@@ -172,9 +172,16 @@ def sentence(items: list[dict], hand: bool | None) -> str:
     return f"{'You marked this video' if hand else 'This video is marked'} as containing generated media: {told}."
 
 
-def declared(meta: dict, take: Path, outdir: Path, prof: Any) -> dict:
-    """The upload details with what the video really shows."""
+def declared(meta: dict, take: Path, outdir: Path, prof: Any, *, settled: bool = False) -> dict:
+    """The upload details with what the video really shows. ``settled``: the run is over and its details are about to be
+    sent, so what somebody decided for that run stays, and a mark that is there is never taken away."""
     items, hand = found(take, outdir, meta.get("thumbnail")), by_hand(prof)
+    was, before = bool(meta["status"].get("containsSyntheticMedia")), meta.get("generated") or {}
+    if settled and hand is None:
+        if before.get("by") == "you" or (was and not before):
+            hand = was
+        elif was and not items:  # the run's own files are gone
+            items = [x for x in before.get("items") or [] if x["what"] != "thumbnail" or meta.get("thumbnail")]
     status = {**meta["status"], "containsSyntheticMedia": bool(items) if hand is None else hand}
     out = {k: v for k, v in meta.items() if k != "generated"} | {"status": status}
     if say := sentence(items, hand):

@@ -2058,7 +2058,9 @@ def cmd_publish(args: argparse.Namespace) -> int:
             chapters=[],
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
-    meta = made_media.declared(meta, take, outdir, prof)  # also for a video made before Rushes looked for this itself
+    meta = made_media.declared(
+        meta, take, outdir, prof, settled=True
+    )  # also for a video made before Rushes looked for this itself
     made = meta.get("generated") or {}
     privacy = args.privacy or prof.get("publish.privacy", "private")
     screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements

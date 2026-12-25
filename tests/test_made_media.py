@@ -197,6 +197,27 @@ def test_publishing_looks_again(run, monkeypatch, capsys, short):
     assert ("generated" in data) is (not short)
 
 
+def test_publishing_keeps_what_was_decided_for_the_run(run):
+    """``--set`` for one run, or a mark in upload details from before, is not lost when publishing runs without it."""
+    path = run.outdir / "out/meta.json"
+    sent = lambda: M.declared(read_artifact(path, "meta"), run.take, run.outdir, run.profile, settled=True)  # noqa: E731
+    run.profile.values[M.KEY] = True
+    run.says()
+    run.profile.values[M.KEY] = "auto"
+    assert sent()["status"]["containsSyntheticMedia"] is True
+    run.card(**plate("provider"))
+    run.profile.values[M.KEY] = False
+    run.says()
+    run.profile.values[M.KEY] = "auto"
+    assert sent()["status"]["containsSyntheticMedia"] is False
+    assert run.says()[0] is True
+    (run.outdir / "out/thumbnails.json").unlink()  # the run's own files are gone
+    assert sent()["status"]["containsSyntheticMedia"] is True and sent()["generated"]["say"].endswith("the thumbnail.")
+    old = read_artifact(path, "meta")
+    del old["generated"]
+    assert M.declared(old, run.take, run.outdir, run.profile, settled=True)["status"]["containsSyntheticMedia"] is True
+
+
 def test_a_generated_file_of_the_take_is_known_in_the_storyboards_pictures(tmp_path):
     """A picture somebody put into the project folder says itself that it was made, also as a still over the voice."""
     from .conftest import has_ffmpeg

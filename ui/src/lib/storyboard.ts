@@ -14,6 +14,8 @@ export interface Seen {
   start?: { word: string; t: number };
   /** Whether the speaker stays over it, where somebody or the style decided it. */
   layout?: Layout;
+  /** The entry of the style it was chosen by. */
+  insert?: string;
   more?: Seen[]; otherwise?: Seen; until_then?: Seen; then?: string[];
 }
 export interface BeatCard { kind: 'title-card' | 'end-card' | 'callout'; text: string; sub?: string; t?: number }
@@ -390,8 +392,8 @@ export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
 /** A picture as an edit holds it. */
-function bare({ kind, file, from, hold, start, shows, why, layout }: Seen): Seen {
-  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }), ...(layout && { layout }) };
+function bare({ kind, file, from, hold, start, shows, why, layout, insert }: Seen): Seen {
+  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }), ...(layout && { layout }), ...(insert && { insert }) };
 }
 /** The entry that lays these pictures over a part, in the order they start. */
 export function lay(id: string, rows: Seen[]): Record<string, unknown> {

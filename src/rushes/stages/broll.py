@@ -580,7 +580,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     if board:
         found = _board_found(ctx, fps)
         mine = lambda s: B.insert_for(
-            ctx.p("broll.inserts") if ctx.p("broll.enabled", True) else {}, s["file"], s.get("word", "")
+            ctx.p("broll.inserts") if ctx.p("broll.enabled", True) else {}, s["file"], s.get("word", ""), s.get("insert", "")
         )  # noqa: E731
         shown = {s["file"]: s for a in reversed(wanted) for s in reversed(a["shows"])}  # of one file its first showing
         # what the profile says about its own clip stays; where, how long and which part is the storyboard's

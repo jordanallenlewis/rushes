@@ -52,6 +52,8 @@ def test_words_about_now(text):
 @pytest.mark.parametrize(("text", "years"), [
     ("In 1950, it was cool.", (1950, 1950)), ("The 1950s were cool.", (1950, 1959)), ("In the '80s it rose.", (1980, 1989)),
     ("In nineteen fifty three it rose.", (1953, 1953)), ("The nineteen fifties were cool.", (1950, 1959)),
+    ("In nineteen hundred and fifty it rose.", (1950, 1950)), ("In nineteen oh five it rose.", (1905, 1905)), ("The mid-1950s.", (1950, 1959)),
+    ("In the fifties it was cool.", (1950, 1959)), ("In twenty-ten it rose.", (2010, 2010)), ("In 2000 scientists found it.", (2000, 2000)),
     ("In two thousand and ten it rose.", (2010, 2010)), ("In twenty twenty three it rose.", (2023, 2023)),
     ("The 1951–1980 mean.", (1951, 1980)), ("Forty years ago it was cool.", (NOW - 40, NOW - 40)),
     ("Half a century ago it was cool.", (NOW - 50, NOW - 50)), ("Twenty five years ago.", (NOW - 25, NOW - 25)),
@@ -62,7 +64,9 @@ def test_a_year_is_heard_however_it_is_said(text, years):
 
 @pytest.mark.parametrize("text", [
     "The ocean current flows north.", "2000 people came.", "By 2,000 stations.", "Now, let us start.", "Temperatures in the 80s.",
-    "It rose 2.5 degrees.", "Give me a moment.", "One at a time.", "It lasted a long time.",
+    "So now let us look at the map.", "Every now and then it rains.", "From now on we look at the map.", "Today I want to show you a map.",
+    "In today's video we look at ice.", "A million years ago it was hot.", "Two thousand years ago.", "Years ago it was cold.",
+    "2000 trees fell.", "Two thousand of them.", "It rose 2.5 degrees.", "Give me a moment.", "One at a time.", "It lasted a long time.",
 ])  # fmt: skip
 def test_words_that_name_no_time(text):
     assert named(text) == []
@@ -70,7 +74,7 @@ def test_words_that_name_no_time(text):
 
 @pytest.mark.parametrize(("name", "run"), [
     ("warming_1880-2023.mp4", [1880, 2023]), ("sea ice 1979 to 2024.mov", [1979, 2024]), ("trip 2019-2020.mp4", None),
-    ("IMG_20230101_120000.mp4", None), ("clip_1920x1080.mp4", None), ("2023-1880.mp4", None),
+    ("IMG_20230101_120000.mp4", None), ("clip_1920x1080.mp4", None), ("2023-1880.mp4", None), ("cam_2024-05-01_1530-2045.mp4", None),
 ])  # fmt: skip
 def test_the_years_in_a_file_name(name, run):
     assert [p[1] for p in CT.named_run(name)] == (run or [])
@@ -79,6 +83,8 @@ def test_the_years_in_a_file_name(name, run):
 def test_a_counter_in_the_picture_is_read():
     seen = [(k / 5, ["Global map", "baseline 1951-1980", str(1880 + round(143 * k / 5))]) for k in range(6)]
     assert [p[1] for p in CT.counter(seen)][:: len(CT.counter(seen)) - 1] == [1880, 2023]
+    stands = CT.counter([(0.02 + 0.96 * k / 5, [str(min(2023, 1880 + 50 * k))]) for k in range(6)])
+    assert stands[-1] == [1.0, 2023], "no year after the last one it shows"
     assert CT.counter([(k / 5, ["Founded 1951"]) for k in range(6)]) == []  # a title stands still
     assert CT.counter([(k / 5, [str(y)]) for k, y in enumerate((1990, 1950, 2010, 1890, 2000, 1970))]) == []
 
@@ -180,6 +186,37 @@ def test_the_least_time_of_the_profile_is_kept(tmp_path):
     assert secs >= 3.0 and s["start"]["t"] < late["start"]["t"] and part["t0"] <= s["start"]["t"]
 
 
+def test_an_earlier_word_is_one_that_is_heard():
+    row_ = {"spans": [[0.0, 2.0], [4.0, 8.0]], "s": 6.0}
+    s = {"start": {"word": "map", "t": 7.0}, "hold": 1.0}
+    in_time._earlier(s, 3.0, row_, [["all", 0.5, 0.8], ["is", 4.4, 4.6], ["map", 7.0, 7.4]], None)
+    assert s["start"] == {"word": "is", "t": 4.4}
+
+
+def test_a_title_in_front_of_a_map_does_not_hide_its_end(tmp_path):
+    st, plan = told(tmp_path, "In this decade it is warmer than in any other that we know .", name="warming_1880-2023.mp4")
+    st.look["files"][1]["shots"] = [shot(0, 5, None), shot(5, 20, None)]
+    board.number_shots(st.look)
+    part = next(g for g in board.group(st.by_n, plan) if any("decade" in st.by_n[n]["text"] for n in g))
+    st.set_picture(plan, part, next(iter(st.options())), "", "", st.options(), st.source())
+    s, secs, _ = pic_of(st, plan)
+    assert s["from"] + secs == pytest.approx(20.0, abs=0.02)
+
+
+def test_a_clip_that_could_not_be_read_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(in_time, "_reader", lambda: lambda im: [])
+    assert (
+        in_time.counter(tmp_path / "gone.mp4", tmp_path / "look", 10.0) == [] and in_time.kept_counter(tmp_path / "look") is None
+    )
+
+
+def test_long_words_without_full_stops_stay_small():
+    words = [{"w": "1950" if k % 40 == 0 else "word", "t0": k * 0.4, "t1": k * 0.4 + 0.3} for k in range(9000)]
+    beats = [{"id": f"b{k}", "at": {"file": "a", "t0": k * 9.0, "t1": k * 9.0 + 9}, "heard": {"trims": []}} for k in range(400)]
+    said = edits.words_of({"beats": beats, "left_out": []}, {"a": words})
+    assert max(len(p.get("times", [])) for p in said.values()) <= 3
+
+
 def test_the_part_the_profile_chose_is_kept(tmp_path):
     st, plan = told(tmp_path, "Look at the map , because this decade is the warmest .", {**MAP, "at_s": 7.5, "layout": "screen"})
     s, _, _ = pic_of(st, plan)
@@ -188,7 +225,7 @@ def test_the_part_the_profile_chose_is_kept(tmp_path):
 
 def spans_of(s, inserts, start=0.0, hold=2.0, frames=600):
     one = {**shows("map.mp4", at=1.0, hold=hold, start=start), "word": "the map", **s}
-    mine = lambda x: B.insert_for(inserts, x["file"], x.get("word", ""))  # noqa: E731
+    mine = lambda x: B.insert_for(inserts, x["file"], x.get("word", ""), x.get("insert", ""))  # noqa: E731
     return follow.pictures(
         [ask(one)], clock((0.0, 5.0)), {"map.mp4": frames}, [], [], layout="screen+cam", floor_s=2.5, settings=mine
     )
@@ -202,6 +239,7 @@ def test_an_approval_keeps_the_settings_of_the_profiles_clip():
         "what was decided on the storyboard comes first"
     )
     two = {**ins, "other": {"file": "map.mp4", "phrases": ["the ice"], "layout": "screen+cam", "kind": "footage"}}
+    assert spans_of({"word": "and", "insert": "other"}, two)[0][0]["kind"] == "footage", "it came in earlier, on another word"
     assert spans_of({"word": "the ice"}, two)[0][0]["layout"] == "screen+cam", "two inserts of one file: the one that is said"
 
 

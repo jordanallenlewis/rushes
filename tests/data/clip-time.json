@@ -16,5 +16,8 @@
  {"name": "the end was asked for", "seconds": 20, "shown": 4, "clip": {"window": "end"}, "marks": [], "t0": 0, "t1": 4, "from": 16, "years": null},
  {"name": "the start was asked for", "seconds": 20, "shown": 4, "clip": {"window": "start", "run": [[0, 1880], [1, 2023]]}, "marks": [[3, 2, 6, 9999, 9999]], "t0": 2.5, "t1": 6.5, "from": 0.0, "years": [1880, 1908]},
  {"name": "a second was asked for", "seconds": 20, "shown": 4, "clip": {"at_s": 7.5, "run": [[0, 1880], [1, 2023]]}, "marks": [[3, 2, 6, 9999, 9999]], "t0": 2.5, "t1": 6.5, "from": 7.5, "years": [1933, 1962]},
- {"name": "a clip shorter than its place", "seconds": 3, "shown": 4, "clip": {"run": [[0, 1880], [1, 2023]]}, "marks": [[3, 2, 6, 9999, 9999]], "t0": 2.5, "t1": 6.5, "from": 0.0, "years": [1880, 2023]}
+ {"name": "a clip shorter than its place", "seconds": 3, "shown": 4, "clip": {"run": [[0, 1880], [1, 2023]]}, "marks": [[3, 2, 6, 9999, 9999]], "t0": 2.5, "t1": 6.5, "from": 0.0, "years": [1880, 2023]},
+ {"name": "now is said before a year", "seconds": 20, "shown": 4, "clip": {"run": [[0, 1880], [1, 2023]]}, "marks": [[3, 2, 6, 9999, 9999], [5, 2, 6, 1950, 1950]], "t0": 2.5, "t1": 6.5, "from": 5.8, "years": [1921, 1950]},
+ {"name": "from a year to now", "seconds": 20, "shown": 4, "clip": {"run": [[0, 1880], [1, 2023]]}, "marks": [[3, 2, 6, 1950, 1950], [5, 2, 6, 9999, 9999]], "t0": 2.5, "t1": 6.5, "from": 16, "years": [1994, 2023]},
+ {"name": "a counter that stands still at its end", "seconds": 20, "shown": 4, "clip": {"run": [[0, 1880], [0.6, 2023], [1, 2023]]}, "marks": [[3, 2, 6, 9999, 9999]], "t0": 2.5, "t1": 6.5, "from": 16, "years": [2023, 2023]}
 ]

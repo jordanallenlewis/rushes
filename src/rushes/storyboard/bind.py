@@ -253,7 +253,7 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
             rows_ = [
                 {"file": s["file"], "still": s["kind"] == "still", "from": s.get("from") or 0.0, "hold": s.get("hold") or p["seconds"],
                  "at": r["at"][s["start"]["t"]] if s.get("start") else None, "word": (s.get("start") or {}).get("word", ""),
-                 **({"layout": s["layout"]} if s.get("layout") else {})}
+                 **{k: s[k] for k in ("layout", "insert") if s.get(k)}}
                 for s in shown
             ]  # fmt: skip
             joins = {"in": parts[k - 1]["join"] if k else None, "out": p["join"] if after else None}

@@ -269,10 +269,13 @@ def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
     return c
 
 
-def insert_for(inserts: dict | None, file: str, word: str = "") -> dict | None:
+def insert_for(inserts: dict | None, file: str, word: str = "", insert: str = "") -> dict | None:
     """The settings the profile has for a clip that a storyboard shows, by the clip's file name: of several inserts of one
-    file the one whose phrase is said there (``word``). None: the clip is not the profile's."""
+    file the one it was chosen by (``insert``), else the one whose phrase is said there (``word``). None: the clip is not the profile's."""
     name = file.lower()
+    chosen = (inserts or {}).get(insert) or {}
+    if chosen and fnmatch.fnmatch(name, str(chosen.get("file") or "").lower()):
+        return chosen
     mine = [
         v or {} for _, v in sorted((inserts or {}).items()) if fnmatch.fnmatch(name, str((v or {}).get("file") or "").lower())
     ]

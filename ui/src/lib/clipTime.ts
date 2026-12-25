@@ -21,6 +21,8 @@ export function heard(marks: Mark[], t0: number, t1: number): [number, number][]
 function meant(run: Run, named: [number, number][]): [number, number] | null {
   const y0 = run[0][1], y1 = run[run.length - 1][1];
   const out: [number, number][] = [];
+  // now counts beside a year only where it is said last: "from 1950 to today", but not "unlike today, in 1950"
+  if (named.length && named[named.length - 1][1] !== NOW) named = named.filter((m) => m[1] !== NOW);
   for (const mark of named) {
     const [a, b] = mark.map((y) => (y > NOW - 1000 ? y1 - (NOW - y) : y));
     if (b < y0 - NEAR_Y || a > y1 + NEAR_Y) continue;
@@ -30,6 +32,7 @@ function meant(run: Run, named: [number, number][]): [number, number] | null {
 }
 function shareAt(run: Run, year: number): number {
   if (year <= run[0][1]) return run[0][0];
+  if (year >= run[run.length - 1][1]) return run[run.length - 1][0];
   for (let i = 1; i < run.length; i++) {
     const [s0, y0] = run[i - 1], [s1, y1] = run[i];
     if (year <= y1) return s0 + ((s1 - s0) * (year - y0)) / Math.max(1e-9, y1 - y0);
