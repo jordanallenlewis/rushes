@@ -178,6 +178,7 @@ def test_the_large_words_play_with_their_framing(sample_run, monkeypatch):
 
     shot = {"f0": 10, "f1": 60, "side": "right", "view": [-0.1, 0.0, 1.2]}
     scene = {"id": "spoken-type-00", "f0": 10, "f1": 60, "lead": 5, "tail": 5, "shots": [shot]}
+    ctx.w("type.json").touch()  # made on this cut
     monkeypatch.setattr(saved, "load", lambda _ctx: {"scenes": [scene], "groups": [{"id": "type:1"}]})
     state["stages"]["spokentype"] = {**done, "status": "done"}
     (ctx.outdir / "state.json").write_text(json.dumps(state))
