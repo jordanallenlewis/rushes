@@ -106,7 +106,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, damage
+from .. import cold_open, damage, listened
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -178,7 +178,7 @@ class QARun:
     def transcript(self) -> list[dict] | None:
         if "work/words.json" in self._arts:  # read already
             return self._arts["work/words.json"]
-        return soundrun.transcript(self.ctx.w("words.json"))
+        return listened.transcript(self.ctx.w("words.json"))
 
     @property
     def speech_words(self) -> list:

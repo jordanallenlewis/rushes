@@ -18,6 +18,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import shutil
@@ -392,7 +393,7 @@ def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> 
 
 
 def _words_out(ctx: Ctx, pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[tuple[float, float]]:
-    return _edit_times(soundrun.transcript(ctx.w("words.json")), pieces, trimmed)
+    return _edit_times(_transcript(ctx), pieces, trimmed)
 
 
 def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
@@ -602,10 +603,19 @@ def peak_dip(ctx: Ctx, edl: dict) -> dict | None:
     return None if m is None else {**m, "db": db}
 
 
+def _transcript(ctx: Ctx) -> list[dict] | None:
+    """What is said; None when that is not known (``rushes.listened``, loaded here: it brings the trims along, which must
+    not re-key the stages that only read this module's helpers. Raise this stage's ``version`` when its rule changes)."""
+    return importlib.import_module("rushes.listened").transcript(ctx.w("words.json"))
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     """The cut's files, what is said (the dip before the peak), and the sound library's files the beds may use (hashed:
     a changed track re-runs audio)."""
-    files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json")]
+    files = [
+        ctx.w(f)
+        for f in ("voice.wav", "edl.json", "words.json", "transcribe.json", "scan.json", "sentences.json", "salience.json")
+    ]
     files += [f for f in (ctx.w(soundrun.MUSIC_FILE),) if f.exists()]  # the track the cut was laid on
     files += soundrun.library_files(ctx)
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
@@ -692,7 +702,16 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     needs=[
         *(
             f"work/{n}"
-            for n in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json", "music.json")
+            for n in (
+                "voice.wav",
+                "edl.json",
+                "words.json",
+                "transcribe.json",
+                "scan.json",
+                "sentences.json",
+                "salience.json",
+                "music.json",
+            )
         )
     ],
     writes=[
@@ -721,7 +740,7 @@ def _audio(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
-    source = soundrun.transcript(ctx.w("words.json"))
+    source = _transcript(ctx)
     src_words = None
     if joins != "fade" and source is not None:
         src_words = _spoken(source, edl)

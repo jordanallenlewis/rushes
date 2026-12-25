@@ -111,3 +111,57 @@ def test_one_word_is_brought_to_its_level_without_leaning_on_the_limiter(tmp_pat
     spoken = [(0.16 + lead / 1000, 0.72 + lead / 1000)]
     rep = chain.finish(src, spoken, {"target_lufs": -14.0}, tmp_path / "work")
     assert rep["limiter_share"] < 0.05 and abs(rep["out"]["I"] + 14.0) <= 1.0
+
+
+@pytest.mark.parametrize("detector", ["installed", "missing"])
+def test_a_talk_nobody_transcribed_still_gets_a_voice_finish(tmp_path, monkeypatch, detector):
+    """No recogniser is installed: no words, but that is no proof that nobody speaks. The sample take itself could not be
+    finished; its voice was treated as sound without speech, and the limiter worked 18 % of the time."""
+    from rushes import listened
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages import audio as A
+
+    ctx = _take(tmp_path, voice(), voice())
+    ctx.stage = "audio"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", "3.5", "-t", "8", "-i", SAMPLE / "take.mp4", "-vn", "-ac", "1", "-ar", "48000"]
+    subprocess.run([*cmd, "-c:a", "pcm_f32le", ctx.w("voice.wav")], check=True)
+    write_artifact(ctx.w("words.json"), "words", [])
+    record = {"engine": "none", "words": 0, "sentences": 0, "timing": "none", "verbatim": False, "vocabulary": [], "unheard": []}
+    write_artifact(ctx.w("transcribe.json"), "transcribe", record)
+    spans = [(0.4, 5.0)] if detector == "installed" else None
+    monkeypatch.setattr(listened, "speech_spans", lambda _p: spans)
+    assert listened.transcript(ctx.w("words.json")) is None
+    piece = {"rush": "main", "src0": 0.0, "src1": 8.0, "out0": 0.0, "out1": 8.0, "f0": 0, "f1": 200, "sids": []}
+    edl = {"engine": "silence", "fps": 25.0, "out_fps": 25.0, "source": "main.mp4", "runtime": 8.0, "source_duration": 8.0}
+    edl |= {k: [] for k in ("cut_sentences", "kept_sentences", "chapters", "reject", "warnings")}
+    write_artifact(ctx.w("edl.json"), "edl", edl | {"pieces": [piece]})
+    A.audio(ctx)  # raises when a gate fails
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    assert "no_speech" not in rep and rep["limiter_share"] < 0.05
+
+
+@pytest.mark.parametrize(
+    ("engine", "sound", "spans", "silent"),
+    [
+        ("none", "voice", [(0.4, 3.0)], False),
+        ("none", "voice", None, False),
+        ("none", "voice", [], True),  # the detector hears music or noise, no voice
+        ("none", "nothing", None, True),
+        ("none", "noise", None, True),
+        ("faster-whisper", "voice", [(0.4, 3.0)], True),  # a recogniser listened and found no word
+    ],
+)
+def test_no_words_mean_no_speech_only_when_somebody_listened(tmp_path, monkeypatch, engine, sound, spans, silent):
+    import json
+
+    from rushes import listened
+    from rushes.audio import soundrun
+
+    noise = 0.1 * np.random.default_rng(1).standard_normal(4 * RATE)
+    x = {"voice": voice(), "noise": noise, "nothing": np.zeros(4 * RATE)}[sound]
+    sf.write(tmp_path / "voice.wav", x.astype(np.float32), RATE, subtype="FLOAT")
+    (tmp_path / "words.json").write_text('{"schema": "rushes.words/1", "words": []}')
+    record = {"schema": "rushes.transcribe/1", "engine": engine, "timing": "none"}
+    (tmp_path / "transcribe.json").write_text(json.dumps(record))
+    monkeypatch.setattr(listened, "speech_spans", lambda _p: spans)
+    assert soundrun.no_speech(listened.transcript(tmp_path / "words.json"), []) is silent

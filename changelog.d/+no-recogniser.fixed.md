@@ -1,0 +1,1 @@
+A talk can be finished without a speech recogniser installed: its voice is now cleaned and levelled as a voice. Every such edit, of the sample take too, used to stop with "the master limiter works too often".
