@@ -303,12 +303,22 @@ def test_the_soft_edge_of_a_slow_hand_close_to_the_walls_colour_is_no_hole(skin,
         assert np.count_nonzero(core) < 150 or np.mean(a[core] > 0.5) > 0.97, i
 
 
-def test_an_open_gap_stays_open_while_the_camera_adjusts_its_exposure():
-    pictures, mattes, gaps = _shot([40] * 24, room=WALL)
-    pictures = [np.clip(p * (1 + 0.08 * np.sin(i / 3)), 0, 255).astype(np.uint8) for i, p in enumerate(pictures)]
+@pytest.mark.parametrize("what", ["pumping", "drop", "window darker", "window brighter"])
+def test_an_open_gap_stays_open_while_the_light_changes(what):
+    """The camera adjusts its exposure, or only a window that fills most of the visible room changes and the wall does not."""
+    x = np.mgrid[:H, :W][1]
+    pictures, mattes, gaps = _shot([40] * 26, room=(150, 150, 150))
+    window = (x < 110) | (x > 356)
+    out = []
+    for i, p in enumerate(pictures):
+        slow = min(1.0, max(0, i - 7) / 7)
+        gain = {"pumping": 1 + 0.08 * np.sin(i / 3), "drop": 1 - 0.3 * slow}.get(what)
+        there = {"window darker": 1 - 0.15 * slow, "window brighter": 1 + 0.12 * slow}.get(what, 1.0)
+        out.append(np.clip(p * np.where(window, gain or there, gain or 1.0)[..., None], 0, 255).astype(np.uint8))
     model = [np.where(gaps[0], 0.6, m).astype(np.float32) if i > 5 else m for i, m in enumerate(mattes)]
     core = ndi.binary_erosion(gaps[0], iterations=2)
-    assert all(np.mean(a[core] < 0.5) > 0.97 for a in _settled(model, pictures))
+    shares = [round(float(np.mean(a[core] < 0.5)), 2) for a in _settled(model, out)]
+    assert min(shares) > 0.97, shares
 
 
 @pytest.mark.parametrize("fall", [30, 45, 60])

@@ -91,7 +91,7 @@ def foreign_spans(
         if b < src1:  # a sample just before a cut may show the next shot already: the ones that surely lie here decide
             inside = [s for s in inside if not a <= float(s["t"]) or float(s["t"]) <= b - EARLY_S] or inside
         if a == src0 and b < src1:  # the piece's start: the samples that surely lie in the shot it starts in
-            since = max((float(s) for s in scenes if float(s) <= src0), default=0.0)
+            since = max((float(s) for s in scenes if float(s) <= src0), default=-math.inf)
             sure = [s for s in faces if since <= float(s["t"]) <= b - EARLY_S]
             if sure and not any(a <= float(s["t"]) for s in sure):
                 inside = [max(sure, key=lambda s: float(s["t"]))]

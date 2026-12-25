@@ -170,6 +170,14 @@ def test_a_start_anywhere_in_a_card_is_held(early):
     assert holds.unheld_crossings([piece], 30.0, [round(cut, 4)], seen)[0]["frames"] == early
 
 
+def test_a_face_sample_from_before_the_take_counts():
+    """The recording starts before the Take does; the last sample that surely shows the card lies there."""
+    seen = [{"t": round(k / 5 - 0.31, 2), "box": None if k < 2 else [0.4, 0.1, 0.2, 0.3]} for k in range(12)]
+    piece = {"src0": 0.095, "src1": 1.5, "f0": 0, "f1": 42}
+    holds.mark_holds([piece], 30.0, [0.157], seen, offset=0.31)
+    assert piece.get("hold") and piece["hold"][0][0] == 0
+
+
 def test_a_start_on_the_scene_or_less_than_half_a_frame_before_it_is_not_held():
     for early in (0.0, 0.3, -0.4):
         piece = {"src0": 4.0 - early / 60, "src1": 6.0, "f0": 0, "f1": 120}

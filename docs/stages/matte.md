@@ -94,8 +94,8 @@ looks like neither the room nor the subject beside it, a hand or a print lies th
 where the model rather sees subject (above 0.75). Where nobody saw the room at all, the patch opens only if it looks like
 the room right beside it and the model leans that way clearly (0.4 or less). On doubt a patch stays subject: a filled gap
 is the smaller harm than a hole. So a gap can stay filled, in part too, when the camera moves, when a strong shadow falls
-on the room, or when its background was never seen. And a print in exactly the colour of the wall can still open where that
-wall was seen before; the hole then shows the same colour.
+on the room, or when its background was never seen. And a print or a hand that has nearly the colour of the wall (within
+about 10 of 255 steps) can still open where that wall was seen before; the hole then shows nearly the same colour.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the
 model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch about a tenth of a
 second on one processor core, and more with many patches or a very large one. The log names the settled frames.

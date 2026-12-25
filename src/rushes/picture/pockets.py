@@ -15,7 +15,8 @@ real thing looks like that: each point of the patch shows either the subject or 
    nor the subject, something else lies there, a hand or a print, and nothing new opens; a solid part that was open stays.
 
 The rule behind these: no hole in the subject on doubt. A gap that stays filled is the smaller harm. What colour cannot
-tell is a print in exactly the colour of the wall that was seen at that place; a hole there shows that same colour.
+tell is a print or a hand in nearly the colour of the wall that was seen at that place (within about 10 codes of 255); a
+hole there shows nearly that same colour.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
@@ -224,12 +225,15 @@ def _open(p: _Looks) -> np.ndarray:
 
 
 def _exposure(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], k: int, i: int) -> np.ndarray:
-    """What frame ``k`` is multiplied with to look as bright as frame ``i``, by the room both show around the subject."""
+    """What frame ``k`` is multiplied with to look as bright as frame ``i``, by the room both show around the subject. 1 where
+    the room does not agree: a window that darkens or a screen that changes is not the camera."""
     both = (alphas[k][::8, ::8] < CLEAR_ALPHA) & (alphas[i][::8, ::8] < CLEAR_ALPHA)
     if np.count_nonzero(both) < 100:
         return np.ones(3, np.float32)
     then, now = (rgbs[j][::8, ::8][both].astype(np.float32) + 1.0 for j in (k, i))
-    return np.clip(np.median(now / then, axis=0), 0.8, 1.25).astype(np.float32)
+    gain = np.clip(np.median(now / then, axis=0), 0.5, 2.0).astype(np.float32)
+    agree = np.max(np.abs(now - then * gain), axis=-1) <= ALIKE * 255
+    return gain if np.count_nonzero(agree) >= 0.9 * len(agree) else np.ones(3, np.float32)
 
 
 def settle(
