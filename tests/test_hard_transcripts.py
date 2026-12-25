@@ -97,3 +97,44 @@ def test_a_transcript_that_cannot_be_read_is_named_in_plain_words(tmp_path, name
 
 def test_an_empty_word_list_still_means_nobody_speaks(tmp_path):
     assert _words(tmp_path, "transcript.json", '{"words": []}') == []
+
+
+def _spread(text: str, a: float, b: float) -> list[dict]:
+    ws = text.split()
+    step = (b - a) / len(ws)
+    return [{"w": w, "t0": round(a + k * step, 3), "t1": round(a + (k + 1) * step, 3)} for k, w in enumerate(ws)]
+
+
+ECHOED = "And, um, we use the data, and, um, we use the data, and we use"
+
+
+@pytest.mark.parametrize("really_said", [False, True])
+def test_the_recogniser_giving_back_its_own_primer_is_heard_again(really_said):
+    """Two seconds of "um" became three times "we use the data", words of the text Rushes primes the recogniser with."""
+    from rushes.transcript_fit import repair
+
+    before, after = _spread("Long silences are tightened.", 0.5, 2.5), _spread("Thanks for watching.", 7.0, 8.5)
+    words = [*before, *_spread(ECHOED, 3.5, 5.5), *after]
+    asked = []
+
+    def decode(a: float, b: float) -> list[dict]:
+        asked.append((a, b))
+        inside = [w for w in [*before, *after] if a <= w["t0"] and w["t1"] <= b]
+        heard = _spread(ECHOED, 3.5, 5.5) if really_said else [{"w": "Um.", "t0": 3.6, "t1": 5.2}]
+        return sorted([*inside, *heard], key=lambda w: w["t0"])
+
+    out, issues = repair(words, [(0.5, 2.5), (3.5, 5.5), (7.0, 8.5)], 9.0, decode, T.VERBATIM_PROMPTS["en"])
+    assert len(asked) == 1 and asked[0][0] <= 3.5 and asked[0][1] >= 5.5
+    text = " ".join(w["w"] for w in out)
+    assert text == f"Long silences are tightened. {ECHOED if really_said else 'Um.'} Thanks for watching."
+    assert issues == []  # nothing to check by hand either way
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["We use the new data today.", "It is the same.", "Um, so, uh, and, um, it's fine.", "We use it, and the data is good."],
+)
+def test_ordinary_sentences_are_no_echo(said):
+    from rushes.transcript_fit import echoes
+
+    assert echoes(_spread(said, 0, 3), T.VERBATIM_PROMPTS["en"]) == []

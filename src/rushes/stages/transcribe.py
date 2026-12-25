@@ -746,7 +746,7 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
 
 
 def _check_transcript(
-    ctx: Ctx, wav: Path, words: list[dict], engine: str, ctc: bool, vocabulary: list[str]
+    ctx: Ctx, wav: Path, words: list[dict], engine: str, ctc: bool, vocabulary: list[str], primer: str = ""
 ) -> tuple[list[dict], list[dict]]:
     import tempfile  # noqa: PLC0415
 
@@ -781,7 +781,7 @@ def _check_transcript(
                     word[key] += start
         return new
 
-    result, issues = repair(words, speech, duration, decode)
+    result, issues = repair(words, speech, duration, decode, primer)
     for issue in issues[:5]:
         message = f"Check the transcript at {issue.start:.2f}–{issue.end:.2f} seconds: {issue.reason}."
         log(f"transcribe: {message}")
@@ -970,7 +970,7 @@ def transcribe(ctx: Ctx) -> None:
             words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
         words = align_ctc(ctx, wav16, words)
     if eng in ("whisper.cpp", "faster-whisper") and wav16.is_file():
-        words, gaps = _check_transcript(ctx, wav16, words, eng, amode == "ctc", vocabulary)
+        words, gaps = _check_transcript(ctx, wav16, words, eng, amode == "ctc", vocabulary, prompt or "")
     timing = "sidecar" if exact else "asr" if words else "none"
     if amode == "ctc" and words:
         timing = "aligned"
