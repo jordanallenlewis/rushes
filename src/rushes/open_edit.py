@@ -53,7 +53,6 @@ import importlib
 import inspect
 import io
 import json
-import re
 import shutil
 import textwrap
 import tokenize
@@ -628,13 +627,24 @@ def _standing(run: Path, finished: dict[str, dict], doc: dict) -> set[str]:
     return kept | (_proved(run, tuple(sorted(unknown)), (run / "state.json").stat().st_mtime_ns) if unknown else set())
 
 
-_NETWORK = re.compile(rb'"(?://|\\\\\\\\)[^/\\"]')  # "//computer/..." and "\\\\computer\\..." as they stand in a JSON file
-
-
 def _names_another_computer(run: Path) -> bool:
-    """Whether a file a key is worked out from names a path on another computer: looking at one signs in there on Windows."""
-    files = [run / "state.json", _take(run) / "edits.json", *(run / "work").glob("*.json")]
-    return any(f.is_file() and _NETWORK.search(f.read_bytes()) for f in files)
+    """Whether a file a key may be worked out from names a path on another computer: looking at one signs in there on
+    Windows. So does, for all anybody knows, a file that cannot be read."""
+    todo: list[Any] = []
+    for f in [*_take(run).glob("*.json"), *run.rglob("*.json")]:
+        try:
+            todo.append(jload(f))
+        except (OSError, ValueError):
+            return True
+    while todo:
+        v = todo.pop()
+        if isinstance(v, str) and v.replace("\\", "/").startswith("//"):
+            return True
+        if isinstance(v, dict):
+            todo += [*v, *v.values()]
+        elif isinstance(v, list):
+            todo += v
+    return False
 
 
 _PROVED: dict[tuple, set[str]] = {}

@@ -297,13 +297,25 @@ def test_a_look_before_an_update_asks_no_address_of_a_project(desk, monkeypatch)
     assert seen and all(v[k] != x for v in seen for k, x in bad.items() if k in v)
 
 
-@pytest.mark.parametrize("path", ["//elsewhere/share/take.mp4", "\\\\elsewhere\\share\\take.mp4"])
-def test_a_look_before_an_update_opens_no_file_on_another_computer(desk, monkeypatch, path):
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("ingest.json", json.dumps({"main": "//elsewhere/share/take.mp4"})),
+        ("ingest.json", json.dumps({"main": "\\\\elsewhere\\share\\take.mp4"})),
+        ("ingest.json", json.dumps({"main": "/\\elsewhere/share/take.mp4"})),
+        ("ingest.json", '{"main": "\\/\\u002felsewhere/share/take.mp4"}'),
+        ("pins/broll.json", json.dumps({"shows": [{"file": "//elsewhere/share/b.mp4"}]})),
+        ("ingest.json", "{"),
+    ],
+)
+def test_a_look_before_an_update_opens_no_file_on_another_computer(desk, monkeypatch, file, text):
     """The recording an old project names, for one."""
     desk.begin()
     monkeypatch.setattr(open_edit, "released", desk.released().copy)
     desk.forget()
-    (desk.take / "_rushes/t/work/ingest.json").write_text(json.dumps({"main": path}))
+    named = desk.take / "_rushes/t/work" / file
+    named.parent.mkdir(exist_ok=True)
+    named.write_text(text)
     monkeypatch.setattr(pipeline, "finished_key", lambda *a, **k: pytest.fail("it was looked at"))
     assert open_edit.open_edits(desk.take.parent)[0]["done"] == ["cut", "matte", "captions"]
 
