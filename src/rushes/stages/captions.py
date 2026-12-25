@@ -2514,9 +2514,11 @@ def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None =
     return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
 
 
-def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[dict | None, list[str]]:
-    """``(text boxes per span, names)`` read in the B-roll clips (``broll_text.span_text``) as high up as a caption of the
-    ``[captions]`` keys ``C`` can be lifted, or ``(None, [])`` without a clip or an OCR engine. The names are those in the rows that read clearly."""
+def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[tuple[dict, dict] | None, list[str]]:
+    """``((text, small text), names)`` read in the B-roll clips (``broll_text.span_text``), or ``(None, [])`` without a clip
+    or an OCR engine. The small text is that in the lower part of each clip, which decides the usual place of the
+    captions; the text is all of that and what is read, headlines too, as high up as a caption of the ``[captions]`` keys
+    ``C`` can be lifted: the reader finds other lines in another crop. The names are those in the rows that read clearly."""
     from ..broll_text import HEADLINE_H, frame_reader, lowest_unread, span_text, text_rows  # noqa: PLC0415
     from ..screen import ocr_boxes, tesseract_available  # noqa: PLC0415
 
@@ -2529,8 +2531,9 @@ def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[dict | 
         rows.extend(text_rows(boxes))
         return boxes, engine
 
-    text = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}), HEADLINE_H, ocr_boxes)
-    return text, unique(n for row in rows for n in names_in(row))
+    small = span_text(bspans, frame_reader(), ocr)
+    more = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}), HEADLINE_H, ocr_boxes)
+    return ({k: [*small[k], *more[k]] for k in small}, small), unique(n for row in rows for n in names_in(row))
 
 
 def _drawn_in(bspans: list[dict]) -> Callable[[int], Any]:
@@ -2568,12 +2571,12 @@ def _lift_for_broll_text(
     C: dict,
     W: int,
     H: int,
-    text: dict | None = None,
+    text: tuple[dict, dict] | None = None,
     top_margin: float = 0.0,
     ctx: Ctx | None = None,
 ) -> str:
     """Move the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them to the first
-    clear slot (``rushes.broll_text``; ``text``: the boxes when already read), then re-measure the picture behind the
+    clear slot (``rushes.broll_text``; ``text``: what `_read_broll_text` read, when it did already), then re-measure the picture behind the
     moved boxes. ``top_margin``: what a platform draws over the top of the frame (share of its height). ``ctx``: finds
     the face finder that keeps the captions off faces in the clips (``rushes.broll_room``).
     Returns the text probe used: ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues:
@@ -2597,7 +2600,7 @@ def _lift_for_broll_text(
     margin = max(TOP_MARGIN, top_margin)
     drawn = _drawn_in(bspans)
     boxes = lambda t0, t1: _overlay_boxes(ovs, t0, t1)  # noqa: E731
-    n = lift_for_text(placed, bspans, text, boxes, C, W, H, whole, margin, drawn, Clips(ctx, bspans))
+    n = lift_for_text(placed, bspans, text[0], boxes, C, W, H, whole, margin, drawn, Clips(ctx, bspans), text[1])
     for p in placed:
         if p.get("lifted") and activity is not None:
             info = activity(float(p["t0"]), float(p["t1"]), p["box"])

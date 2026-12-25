@@ -1,10 +1,10 @@
-"""What a B-roll clip shows where a caption would go: a busy picture, or somebody's face (#433).
+"""What a B-roll clip shows where a caption would go: anything drawn, or somebody's face (#433).
 
-Captions that find no room low in a clip go to its top (``rushes.broll_text``). The text reader says where the clip has
-text it can read; this looks for the rest. `Clips.closed` gives the reason why a caption cannot go to a place at the
-top, or "": the picture there is busy (a headline in letters nobody could read, a crowd), a face is there, or nothing
-here can tell whether one is. One flat colour holds no face, so a chart needs no face finder. `Clips.faces` are the
-faces of the whole clip: captions raised just above a clip's own text keep off them too.
+Captions with something of the clip under them go to a clear place (``rushes.broll_text``). The text reader says where
+the clip has text it can read; this looks for the rest. `Clips.closed` gives the reason why a place is not surely clear,
+or "": the clip shows something there, whatever it is (`shows_nothing`, in every colour channel), a face is there, or
+nothing here can tell whether one is. One flat colour holds no face, so a chart needs no face finder. `Clips.drawn_on`
+and `Clips.faces` tell what lies under captions that were only raised just above a clip's own small text.
 
 Boxes are normalised ``(x, y, w, h)`` of the frame; times are output seconds.
 """
@@ -23,7 +23,7 @@ import numpy as np
 
 from .caption_colour import GROUND_REACH, GROUND_SHARE, GROUND_STEP, opened
 from .caption_faces import COVERED, FEATURES, HEAD
-from .caption_scrim import CLIP_FPS, LUMA, SCRIM_BUSY, _decode, busy_share, crop
+from .caption_scrim import CLIP_FPS, _decode, busy_share, crop
 from .captions_place import EPS, FACE_PAD, Box, intersection
 from .contract import RushesError
 from .util import log
@@ -32,9 +32,9 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 LOOK_WIDTH = 320  # clips are looked at this wide, as the captions' other picture measures are
-TOP_KEPT = 0.4  # of every picture this share is kept in colour, from the top
-MOST_LOOKS = 1200  # a clip over five minutes is looked at less often than ``CLIP_FPS``, to hold it in memory
-LOW_FROM = 0.3  # and from here down it is kept in gray: a long clip has thousands of pictures
+MOST_LOOKS = 800  # a clip over 200 s is looked at less often than ``CLIP_FPS``, to hold it in memory
+SEEN = 12  # a step of this many levels (of 255) between neighbouring pixels is something drawn, not light or coding noise
+SPECKS = 8  # up to this many such pixels are noise: one odd pixel alone counts for nine, a thin small letter for twenty
 INSET = 0.006  # a raised place is looked at this much smaller (share of the height): the text it clears is soft-edged
 FACE_WIDTH = 640  # and this wide for faces
 ON_PLAIN = (
@@ -57,6 +57,26 @@ def on_head(box: Box, face: Box) -> bool:
     x, y, w, h = face
     above = max(FACE_PAD, HEAD * h)
     return intersection(box, (x - FACE_PAD, y - above, w + 2 * FACE_PAD, h + above + FACE_PAD)) > EPS
+
+
+def busiest(reg: np.ndarray) -> float:
+    """The share of strong edges in the colour channel of ``reg`` (RGB) that has the most: in gray a red headline on a
+    blue sky of the same brightness is not there."""
+    return max(busy_share(reg[..., c]) for c in range(3))
+
+
+def shows_nothing(reg: np.ndarray) -> bool:
+    """Whether nothing at all can be seen in ``reg`` (RGB) but a smooth ground and thin level lines right across it: at
+    most ``SPECKS`` pixels differ by over ``SEEN`` from those around them, in any colour channel. A single letter, small
+    print or a texture is something: whether that is text nobody can say."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    p = reg.astype(np.float32)
+    row = np.median(p, axis=1)
+    p -= (row - ndi.median_filter(row, size=(2 * LINE_ROWS + 1, 1), mode="nearest"))[:, None]
+    near = (3, 3, 1)
+    step = ndi.maximum_filter(p, near, mode="nearest") - ndi.minimum_filter(p, near, mode="nearest")
+    return int((step.max(axis=2) > SEEN).sum()) <= SPECKS
 
 
 def drawn_on_plain(reg: np.ndarray, busy: float) -> bool:
@@ -100,17 +120,12 @@ class Clips:
         self.faces = functools.cache(self._faces)
         self._pictures = functools.cache(self._read)
 
-    def _read(self, k: int) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-        """The pictures of clip ``k``, each as its upper part in colour and its lower part in gray."""
-
-        def both(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            low = f[round(LOW_FROM * len(f)) :] @ LUMA
-            return f[: math.ceil(TOP_KEPT * len(f))].copy(), low.astype(np.uint8)
-
+    def _read(self, k: int) -> dict[int, np.ndarray]:
+        """The pictures of clip ``k``, in colour."""
         s = self.spans[k]
         n = math.ceil((float(s["out1"]) - float(s["out0"])) * CLIP_FPS) + 1
         try:
-            return _decode(Path(str(s["clip"])), CLIP_FPS, LOOK_WIDTH, set(range(0, n, math.ceil(n / MOST_LOOKS))), "rgb24", both)
+            return _decode(Path(str(s["clip"])), CLIP_FPS, LOOK_WIDTH, set(range(0, n, math.ceil(n / MOST_LOOKS))), "rgb24")
         except (RushesError, OSError, ValueError, subprocess.SubprocessError) as e:
             log(f"captions: {Path(str(s['clip'])).name} could not be read ({e})")
             return {}
@@ -130,29 +145,26 @@ class Clips:
             return None
         return [(float(x), float(y), float(w), float(h)) for r in rows for x, y, w, h, *_ in r.get("boxes") or []]
 
-    def _shown(self, k: int, t0: float, t1: float) -> list[tuple[np.ndarray, np.ndarray]]:
-        """The pictures of clip ``k`` from ``t0`` to ``t1``: at least the nearest one."""
+    def _parts(self, k: int, t0: float, t1: float, box: Box) -> list[np.ndarray]:
+        """What clip ``k`` shows at ``box`` from ``t0`` to ``t1``: at least in the nearest picture."""
         got, start = self._pictures(k), float(self.spans[k]["out0"])
         a, b = math.floor((t0 - start) * CLIP_FPS), math.ceil((t1 - start) * CLIP_FPS)
-        return [f for i, f in got.items() if a <= i <= b] or ([got[min(got, key=lambda i: abs(i - a))]] if got else [])
+        shown = [f for i, f in got.items() if a <= i <= b] or ([got[min(got, key=lambda i: abs(i - a))]] if got else [])
+        return [crop(f, box) for f in shown]
 
     def drawn_on(self, k: int, t0: float, t1: float, box: Box) -> bool:
-        """Whether clip ``k`` shows something at ``box``, in its lower part, on a ground of one colour: large letters or a
-        figure that nobody could read, or that came and went between two readings."""
-        if box[1] < LOW_FROM:
-            return False
-        share = 1 - LOW_FROM
-        part = (box[0], (box[1] - LOW_FROM + INSET) / share, box[2], max(0.0, box[3] - 2 * INSET) / share)
-        regs = [crop(low, part) for _, low in self._shown(k, t0, t1)]
-        return any(drawn_on_plain(np.repeat(g[..., None], 3, axis=2), busy_share(g)) for g in regs)
+        """Whether clip ``k`` shows something at ``box`` on a ground of one colour: large letters or a figure that nobody
+        could read, or that came and went between two readings."""
+        inner = (box[0], box[1] + INSET, box[2], max(0.0, box[3] - 2 * INSET))
+        return any(drawn_on_plain(p, busiest(p)) for p in self._parts(k, t0, t1, inner))
 
     def closed(self, k: int, t0: float, t1: float, box: Box) -> str:
-        """Why a caption shown from ``t0`` to ``t1`` cannot go to ``box`` at the top of clip ``k``; "" when it can."""
-        shown = self._shown(k, t0, t1)
-        if not shown:
+        """Why a caption shown from ``t0`` to ``t1`` cannot be sure of a clear ``box`` in clip ``k`` (in words for the top
+        of the clip); "" when it can."""
+        parts = self._parts(k, t0, t1, box)
+        if not parts:
             return "the clip could not be read"
-        parts = [crop(f, (box[0], box[1] / TOP_KEPT, box[2], box[3] / TOP_KEPT)) for f, _ in shown]
-        if any((busy := busy_share(p @ LUMA)) > SCRIM_BUSY or drawn_on_plain(p, busy) for p in parts):
+        if not all(map(shows_nothing, parts)):
             return "the picture is busy at the top"
         faces = self.faces(k)
         if faces is None:

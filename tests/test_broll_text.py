@@ -13,7 +13,9 @@ from rushes.broll_room import Clips, on_features, on_head
 from rushes.broll_text import (
     HEADLINE_H,
     MAX_LIFT,
+    TEXT_MARGIN,
     TOP_THIRD,
+    frame_reader,
     lift_for_text,
     lowest_unread,
     sample_offsets,
@@ -22,11 +24,12 @@ from rushes.broll_text import (
     text_overlap,
 )
 from rushes.caption_scrim import CLIP_FPS
-from rushes.captions_place import cue_box
+from rushes.captions_place import cue_box, intersection
 from rushes.fonts import BOLD
 from rushes.screen import tesseract_available
 from rushes.stages.qa import caption_band_gate, caption_broll_text_gate
 
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 needs_ocr = pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
 CFG = {"size": 0.05, "position": 0.915, "outline": 0.05, "shadow": 0.06, "bold": True, "box": 0.0, "lines": 2}
 W, H = 1920, 1080
@@ -490,8 +493,8 @@ def test_a_caption_is_not_raised_onto_a_face_either(tmp_path):
     assert put_over(span, _Finder(tmp_path, []))["slot"] == put_over(span, _Finder(tmp_path, None))["slot"] == "lifted"
     c = put_over(span, _Finder(tmp_path, [(0.35, 0.35, 0.3, 0.6)]))
     assert c["slot"] == "top" and not on_features(tuple(c["box"]), (0.35, 0.35, 0.3, 0.6))
-    c = put_over(span, _Finder(tmp_path, [(0.3, 0.05, 0.4, 0.95)]))
-    assert c["slot"] == "bottom" and "face" in c["warning"]
+    c = put_over(span, _Finder(tmp_path, [(0.3, 0.05, 0.4, 0.95)]))  # a face everywhere: not back onto the text for it
+    assert c["slot"] == "lifted" and c["text_overlap"] == 0 and "face" in c["warning"]
 
 
 @needs_ocr
@@ -518,6 +521,150 @@ def test_a_clip_nobody_can_read_is_no_free_place(tmp_path):
     broken.write_bytes(b"x")
     got = Clips(None, [{"out0": 0.0, "out1": 2.0, "clip": str(broken)}]).closed(0, 0.0, 1.0, (0.3, 0.1, 0.4, 0.1))
     assert got == "the clip could not be read"
+
+
+# ------------------------------------------------------------------------------------------------ never worse than before
+def ramp(a, b, size=(W, H)) -> Image.Image:
+    """A smooth ground that goes from colour ``a`` at the top to ``b`` at the bottom."""
+    share = np.linspace(0, 1, size[1])[:, None, None]
+    return Image.fromarray((np.array(a) * (1 - share) + np.array(b) * share).round().astype(np.uint8).repeat(size[0], axis=1))
+
+
+SKY, GREEN, SLIDE = ramp((60, 110, 190), (120, 160, 215)), ramp((40, 120, 70), (110, 170, 120)), ramp((18, 18, 22), (18, 18, 22))
+WHITE, RED = (240, 240, 240), (220, 70, 50)
+SOURCE = ("Source: NOAA 2024", 44, 0.93, WHITE)
+FULL = [("Heat waves by region 1995", 44, y, WHITE) for y in (0.6, 0.66, 0.74, 0.82, 0.9)]
+
+
+def scene(path: Path, on: Image.Image, lines, bar=None) -> tuple[dict, list]:
+    """A clip with ``lines`` (text, size, height, colour) and a progress ``bar`` (height, share filled) on the picture
+    ``on``, and where its text really is."""
+    img, truth = on.copy(), []
+    d = ImageDraw.Draw(img)
+    if bar:
+        d.rectangle([0.1 * W, bar[0] * H, (0.1 + 0.8 * bar[1]) * W, bar[0] * H + 9], fill=(230, 230, 230))
+    for text, size, y, colour in lines:
+        at = (W / 2, y * H, text, ImageFont.truetype(str(BOLD), size))
+        d.text(at[:2], text, font=at[3], fill=colour, anchor="mm")
+        x0, y0, x1, y1 = d.textbbox(at[:2], text, font=at[3], anchor="mm")
+        truth.append((x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H))
+    return drawn_clip(path, (), on=img), truth
+
+
+def place_before(cue: dict, span: dict) -> dict:
+    """Where the caption went before there was a choice of places (kept here as it was): just above the text read in the
+    lower 40 % of the clip, or, when that is over ``MAX_LIFT`` up, where it is."""
+    import rushes.screen as screen
+
+    c = dict(cue)
+    text = span_text([span], frame_reader(), screen.ocr_boxes)[0]
+    x0, y0, w, h = c["box"]
+    under, below = [t for t in text if t[0] < x0 + w and x0 < t[0] + t[2]], y0 + h - c["baseline"]
+    base = None
+    while hits := [t for t in under if t[1] + t[3] > y0 + (base or c["baseline"]) - c["baseline"] - TEXT_MARGIN]:
+        lower = min(t[1] for t in hits) - TEXT_MARGIN - below
+        if base is not None and lower >= base:
+            break
+        base = lower
+        if CFG["position"] - base > MAX_LIFT:
+            return c
+    return c if base is None or base >= c["baseline"] else c | {"baseline": base, "box": cue_box(c, base, CFG, W, H)}
+
+
+NEVER_WORSE = {
+    **{f"title {c} on the sky": (SKY, [*FULL, ("RECORD HEAT", 110, 0.13, c)], None) for c in (RED, (200, 60, 60), WHITE)},
+    "orange title on gray": (ramp((128, 128, 128), (150, 150, 150)), [*FULL, ("RECORD HEAT", 110, 0.13, (214, 110, 40))], None),
+    **{f"a lone {g}": (SKY, [*FULL, (g, 110, 0.13, WHITE)], None) for g in "1?"},
+    "a lone red 1": (SKY, [*FULL, ("1", 110, 0.13, RED)], None),
+    "small print at the top": (GREEN, [*FULL, ("ap photo", 22, 0.13, (225, 235, 225))], None),
+    **{
+        f"bar filled {f:.0%}": (SLIDE, [("OCEAN HEAT RISES", 110, 0.12, WHITE), SOURCE], (0.86, f))
+        for f in (0.0, 0.4, 0.55, 0.7, 1.0)
+    },
+    "bar and no title": (SLIDE, [SOURCE], (0.86, 0.5)),
+    "44 px line on a gradient": (GREEN, [("Heat waves by region 1995", 44, 0.9, (255, 255, 255))], None),
+    "coloured title just above the line": (SKY, [SOURCE, ("RECORD HEAT", 110, 0.8, RED)], None),
+    "coloured title over the usual place": (SKY, [("RECORD HEAT", 110, 0.88, RED)], None),
+}
+
+
+@needs_ocr
+@pytest.mark.parametrize("case", NEVER_WORSE)
+@pytest.mark.parametrize("finder", [True, False], ids=["finder", "no finder"])
+def test_the_new_place_is_never_worse_than_the_one_before(tmp_path, case, finder):
+    """Both choices on one clip: text that the old place kept clear is not under the new one."""
+    span, truth = scene(tmp_path / "clip.mp4", *NEVER_WORSE[case])
+    new = put_over(span, _Finder(tmp_path, []) if finder else None)
+    old = place_before(placed(10.2, 12.4, ("Most heat went into oceans.",)), span)
+    worse = [t for t in truth if intersection(new["box"], t) > 0 and intersection(old["box"], t) == 0]
+    assert not worse, (old["baseline"], new)
+
+
+@needs_ocr
+@pytest.mark.parametrize("colour", [RED, (200, 60, 60), WHITE])
+def test_no_caption_is_printed_across_a_coloured_headline(tmp_path, colour):
+    """Red and blue of one brightness are the same gray: the headline was not there for the reader."""
+    span, truth = scene(tmp_path / "clip.mp4", SKY, [*FULL, ("RECORD HEAT", 110, 0.13, colour)])
+    c = put_over(span, _Finder(tmp_path, []))
+    assert intersection(c["box"], truth[-1]) == 0 and c["slot"] == "bottom" and "at the top" in c["warning"]
+
+
+@needs_ocr
+@pytest.mark.parametrize("glyph", ["1", "?", "I"])
+def test_a_lone_glyph_on_a_gradient_is_no_free_place(tmp_path, glyph):
+    span, _ = scene(tmp_path / "clip.mp4", SKY, [*FULL, (glyph, 110, 0.13, WHITE)])
+    c = put_over(span, _Finder(tmp_path, []))
+    assert c["slot"] == "bottom" and "warning" in c
+    assert put_over(scene(tmp_path / "free.mp4", SKY, FULL)[0], _Finder(tmp_path, []))["slot"] == "top"
+
+
+def put_with(span, text, faces=None, tmp_path=None) -> dict:
+    """The caption's place over the clip ``span`` when the reader finds exactly ``text`` in it."""
+    c, ctx = placed(10.2, 12.4, ("Most heat went into oceans.",)), _Finder(tmp_path, faces) if tmp_path else None
+    low = [t for t in text if t[1] > 0.6]
+    lift_for_text(
+        [c], [span], {0: low}, lambda a, b: [], CFG, W, H, lambda k: text, clips=Clips(ctx, [span]), usual_text={0: low}
+    )
+    return c
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("filled", [0.4, 0.55, 0.7])
+def test_a_half_filled_bar_does_not_put_the_caption_back_on_the_text(tmp_path, filled):
+    """The bar was no line right across the place, so the caption went back down onto the credit."""
+    span, truth = scene(tmp_path / "clip.mp4", SLIDE, [("OCEAN HEAT RISES", 110, 0.12, WHITE), SOURCE], (0.86, filled))
+    c = put_with(span, truth)
+    assert c["slot"] == "lifted" and c["lifted"] == "broll_text" and not any(intersection(c["box"], t) for t in truth)
+    assert c["box"][1] + c["box"][3] <= 0.86 and "warning" not in c  # there is room above the bar
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("what", ["dots", "buttons", "logo"])
+def test_with_no_clear_place_the_caption_takes_the_usual_place_above_the_text_and_warns(tmp_path, what):
+    img = SLIDE.copy()
+    d = ImageDraw.Draw(img)
+    for row in range(5):  # up to where a caption may be lifted
+        y = (0.62 + 0.055 * row) * H
+        for x in np.arange(0.3, 0.7, 0.05) * W:
+            if what == "dots":
+                d.ellipse([x, y, x + 18, y + 18], fill=(230, 230, 230))
+            elif what == "buttons":
+                d.rounded_rectangle([x, y, x + 60, y + 40], 10, outline=(230, 230, 230), width=4)
+            else:
+                d.pieslice([x, y, x + 50, y + 50], 30, 300, fill=(230, 60, 60))
+    span, truth = scene(tmp_path / "clip.mp4", img, [("OCEAN HEAT RISES", 110, 0.12, WHITE), SOURCE])
+    c = put_with(span, truth)
+    old = truth[1][1] - TEXT_MARGIN - (cue_box(c, 0.5, CFG, W, H)[1] + cue_box(c, 0.5, CFG, W, H)[3] - 0.5)
+    assert c["slot"] == "lifted" and abs(c["baseline"] - old) < 1e-4 and c["text_overlap"] == 0
+    assert "10.20-12.40" in c["warning"] and "figure" in c["warning"]
+
+
+@needs_ocr
+def test_a_line_that_the_lower_part_alone_shows_is_read(tmp_path):
+    """The reader finds other words in a taller crop: a line on a gradient was found before and not any more."""
+    span, truth = scene(tmp_path / "clip.mp4", GREEN, [("Heat waves by region 1995", 44, 0.9, (255, 255, 255))])
+    c = put_over(span)
+    assert c["slot"] == "lifted" and intersection(c["box"], truth[0]) == 0
 
 
 class _QA:
@@ -592,8 +739,8 @@ def test_names_in_the_broll_are_read_with_its_text(monkeypatch, tmp_path):
     monkeypatch.setattr(screen, "tesseract_available", lambda: True)
     monkeypatch.setattr(screen, "ocr_boxes", ocr_of(tokens))
     monkeypatch.setattr(bt, "frame_reader", lambda: lambda path, seconds: [Image.new("L", (W, H))])
-    text, names = _read_broll_text([{"out0": 0.0, "out1": 2.0, "clip": str(clip)}])
-    assert names == ["ICESat"] and len(text[0]) == 4
+    (text, small), names = _read_broll_text([{"out0": 0.0, "out1": 2.0, "clip": str(clip)}])
+    assert names == ["ICESat"] and len(small[0]) == 4 and set(small[0]) == set(text[0])
 
 
 def test_the_presenter_inset_keeps_off_a_legend_in_the_broll():
