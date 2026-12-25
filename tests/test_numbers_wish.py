@@ -731,6 +731,14 @@ def test_rows_can_be_ordered_by_a_place_that_is_named():
         wish.read("bars of temp, source NASA", t)
 
 
+def test_a_title_in_words_names_the_column_too():
+    t = T.parse("a.csv", b"year,longitude,temp\n2001,1,16\n2002,2,6\n")
+    with pytest.raises(ValueError, match="names the column 'longitude'"):
+        wish.read('bars, title "Longitude over time", source NASA', t)
+    assert wish.read('temp as bars, title "Longitude over time", source NASA', t).doc["y"] == ["temp"]
+    assert wish.read('bars, title "Temp over time", source NASA', t).doc["y"] == ["temp"]
+
+
 def test_words_draw_long_and_not_short():
     t = T.parse("a.csv", b"date,Long,Short\n2024-01-01,500,100\n2024-01-02,600,110\n2024-01-03,650,90\n")
     assert wish.read("bars of long, source NASA", t).doc["y"] == ["Long"]

@@ -342,12 +342,20 @@ def test_a_picture_keeps_the_columns_it_was_drawn_from(board):
     assert row["scene"]["data"]["x"] == "date" and row["scene"]["data"]["y"] == ["Long"]
     with pytest.raises(RushesError, match="names the column 'Short'"):
         board.do({**CHANGE, "data": {**data, "title": "Short positions"}})
+    sha = row["scene"]["data"]["sha256"]
+    with pytest.raises(RushesError, match="names the column 'Rain'"):  # a checksum that is sent answers nothing
+        (board.take / "data" / "rain.csv").write_text("year,Sun,Rain\n2001,5,1\n2002,6,2\n")
+        board.do({**CHANGE, "data": {**data, "file": "rain.csv", "title": "Rain", "sha256": sha}})
     # as an earlier version kept it: no names of columns. It draws what it drew, and says which column that is
-    old = {k: v for k, v in row["scene"]["data"].items() if k not in ("x", "y")} | {"title": "Positions"}
+    old = {k: v for k, v in row["scene"]["data"].items() if k not in ("x", "y")}
     shown = numbers_view(board.take, {entry: {**row, "scene": {"data": old}}})
     assert shown["data"] == {**old, "x": "date", "y": ["Long"]}
     found = {t["file"]: t["found"] for t in board.view()["tables"]}["positions.csv"]
     assert found == {"x": "date", "unsure": ["Long"]}
+    unclear = {**old, "title": "Positions"}  # two versions drew two columns: none is written down
+    assert numbers_view(board.take, {entry: {**row, "scene": {"data": unclear}}})["data"] == unclear
+    (board.take / "data" / "positions.csv").write_text("Long,Short,Flat\n500,1,3\n600,2,4\n")
+    assert {t["file"]: t["found"] for t in board.view()["tables"]}["positions.csv"] == {"unsure": ["Long"]}
 
 
 def numbers_view(take_, entries):

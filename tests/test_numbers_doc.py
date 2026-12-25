@@ -451,7 +451,7 @@ def numbers_of(raw, **doc):
     "name, cells, says",
     [
         ("week", "50 51 52 1 2", "52, then 1"), ("month", "11 12 1 2", "12, then 1"), ("KW", "50 51 52 1", "52, then 1"), ("hour", "22 23 0 1", "23, then 0"),
-        ("day", "30 31 1 2", "31, then 1"), ("month", "3 1 2", "3, then 1"), ("month", "12 1", "12, then 1"), ("month", "11 1 3", "11, then 1"), ("month", "2 1 12 11", "1, then 12"),
+        ("day", "30 31 1 2", "31, then 1"), ("month", "3 1 2", "3, then 1"), ("month", "12 1", "12, then 1"), ("month", "11 1 3", "11, then 1"), ("month", "2 1 12 11", "1, then 12"), ("week", "1 52 51 50", "1, then 52"), ("week", "3 2 1 52", "1, then 52"), ("hour", "0 23 22 21", "0, then 23"), ("month", "2 1 3", "2, then 1"),
         ("month_no", "11 12 1 2", "12, then 1"), ("Stunde", "20 22 0 2", "22, then 0"), ("quarter", "3 4 1 2", "4, then 1"), ("when", "51 52 1 2", "52, then 1"),
         ("minute", "30 45 0 15", "45, then 0"), ("week", "50 51  1 2", "51, then 1"),
         ("week", "1 2 50 51", ""), ("week", "5 4 3 2", ""), ("month", "2 1", ""), ("hour", "0 6 12 18", ""), ("day", "9 8 6 1", ""),
@@ -581,7 +581,9 @@ def test_long_beside_short_is_no_longitude():
     for of in (saved, lambda raw, title: numbers_of(raw, title=title)):
         assert of(LONG, "Long positions")[1].y == ["Long"]
         assert "Short" not in of(LONG, "Long positions")[0]
-    assert saved(LONG, "Positions")[1].y == ["Long"]  # as it was drawn before
+    assert saved(LONG, "Short positions")[1].y == ["Short"]
+    found, _ = saved(LONG, "Positions")  # one version drew Long, a later one Short: nothing says which this was
+    assert "'Long'" in found and "'Short'" in found and "as y" in found
     found, _ = numbers_of(LONG, title="Positions")
     assert "'Long' of a.csv can be a longitude" in found and "Short" in found and "y" in found
     assert "names the column 'Short'" in numbers_of(LONG, title="Short positions")[0]
@@ -593,7 +595,7 @@ def test_long_beside_short_is_no_longitude():
 
 def test_how_long_is_a_time():
     raw = "name,How long (min),Rating\nAnna,30,4\nBert,45,5\n"
-    assert numbers_of(raw)[1].y == ["How long (min)"] and saved(raw, "Ratings of films")[1].y == ["How long (min)"]
+    assert numbers_of(raw)[1].y == ["How long (min)"] and saved(raw, "How long films are")[1].y == ["How long (min)"]
     assert saved(raw, "The rating")[1].y == ["Rating"]  # as the title says, and as one version drew it
     assert "names the column 'Rating'" in numbers_of(raw, title="The rating")[0]
     for name in ("Long (EUR)", "Lat (ms)", "Lon (m)"):
@@ -643,10 +645,64 @@ def test_the_columns_that_were_chosen_are_written_down():
 def test_a_small_letter_beside_a_place_is_its_side_or_asked():
     _, s = numbers_of("time,lat,lon\n2001,25.1n,78.6w\n2002,26n,79w\n", kind="map")
     assert s.table.column("lon").values == (-78.6, -79.0) and s.table.column("lat").values == (25.1, 26.0)
-    for name, cell in (("lon", "78w"), ("lat", "30 s"), ("Longitude", "78w")):
+    for name, cell in (
+        ("lon", "78w"),
+        ("lat", "30 s"),
+        ("Longitude", "78w"),
+        ("start_lon", "78w"),
+        ("lon (deg)", "78W"),
+        ("long.", "78w"),
+    ):
         found, _ = numbers_of(f"time,{name}\n2001,{cell}\n2002,{cell}\n", y=[name])
         assert "can be a side of the globe" in found
     assert numbers_of("time,latency\n2001,30 s\n2002,40 s\n")[0] == ""
+
+
+def test_a_minus_that_speaks_against_its_side_is_asked():
+    assert "has 'n' beside it" in numbers_of("year,lat,lon\n2001,-25.1n,78.6w\n2002,26n,79w\n", kind="map")[0]
+    assert numbers_of("year,lat,lon\n2001,-25.1N,-78.6E\n2002,-26N,-79E\n", kind="map")[0]
+    _, s = numbers_of("year,lat,lon\n2001,-25.1S,-78.6W\n2002,-26S,-79W\n", kind="map")
+    assert s.table.column("lat").values == (-25.1, -26.0)
+    assert "Line 3 of a.csv says '190w'" in numbers_of("year,lat,lon\n2001,25.1n,78.6w\n2002,26n,190w\n", kind="map")[0]
+
+
+def test_a_title_names_a_column_however_it_is_written():
+    for raw, title, column in (
+        ("year,GDP (USD),GDP (EUR)", "GDP (EUR)", "GDP (EUR)"),
+        ("year,temp (min),temp (max)", "Temp (max) in May", "temp (max)"),
+        ("year,deaths,birthRate", "Birth rate", "birthRate"),
+        ("year,deaths,birth rate", "The birth-rate", "birth rate"),
+        ("year,rain,death", "Deaths", "death"),
+        ("year,rain,deaths", "One death", "deaths"),
+        ("year,B,A", "A", "A"),
+    ):
+        table_ = f"{raw}\n2001,10,20\n2002,11,21\n"
+        assert f"names the column {column!r}" in numbers_of(table_, title=title)[0], title
+    assert numbers_of("year,B,A\n2001,10,20\n2002,11,21\n", title="A dry year")[1].y == ["B"]
+
+
+def test_what_only_one_version_could_draw_is_drawn_as_it_was():
+    assert saved("city,latitude\nRome,41\nOslo,59\n", "Two cities")[1].y == ["latitude"]
+    _, s = saved("lat,start_lng,mag\n10,5,1\n20,6,2\n30,7,3\n", "Mag by place")
+    assert (s.x, s.y) == ("lat", ["start_lng"])
+
+
+def test_lines_that_a_title_names_together_are_asked():
+    raw = "year,births,deaths\n2001,5,3\n2002,6,4\n"
+    assert "'births' and 'deaths'" in numbers_of(raw, kind="lines", title="Births and deaths")[0]
+    assert numbers_of(raw, kind="lines", title="Births and deaths", y=["births", "deaths"])[0] == ""
+
+
+def test_places_that_are_missing_are_named_for_every_column():
+    raw = "year,lat,lon,v\n2001,,1,5\n2002,2,,5\n2003,3,3,\n2005,5,5,5\n2006,6,6,6\n"
+    found, _ = numbers_of(raw, kind="map", y=["v"])
+    assert all(f"Line {n} of a.csv has nothing in the column {c!r}" in found for n, c in ((2, "lat"), (3, "lon"), (4, "v")))
+
+
+def test_the_advice_fits_the_column():
+    assert "2021-W52" in numbers_of("week,v\n51,1\n52,2\n1,3\n")[0]
+    found, _ = numbers_of("Season,v\n2023,1\n2024,2\n2021,3\n2022,4\n")
+    assert "Sort them" in found and "W52" not in found
 
 
 def test_every_line_is_named_at_once():

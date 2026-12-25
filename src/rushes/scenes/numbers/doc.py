@@ -10,7 +10,8 @@ Invariants:
 - The source is always named. Test: tests/test_numbers_doc.py::test_the_source_is_required
 - A column nobody named is drawn only when it is sure which one is meant, and never one the title does not name while it names
   another. Test: tests/test_numbers_doc.py::test_long_beside_short_is_no_longitude, ::test_a_title_that_names_another_column_is_asked
-- A picture that was kept without the names of its columns draws what it drew. Test:
+- A picture that was kept without the names of its columns draws what it drew. Where earlier versions drew different ones, the
+  title decides, or somebody is asked. Test:
   tests/test_numbers_doc.py::test_a_saved_picture_of_a_place_is_drawn_or_asked_and_never_another
 """
 
@@ -24,7 +25,22 @@ from fractions import Fraction
 from typing import Any
 
 from .. import say as Y
-from .table import MONTHS, MOST_DECIMALS, SIDES, WHERE, Table, axis, cell, gap, is_place, listed, month_of, turns, whole_place
+from .table import (
+    MONTHS,
+    MOST_DECIMALS,
+    SIDES,
+    WHERE,
+    Table,
+    axis,
+    cell,
+    comes_again,
+    gap,
+    is_place,
+    listed,
+    month_of,
+    turns,
+    whole_place,
+)
 
 KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
@@ -181,30 +197,52 @@ def _default(doc: dict, table: Table, skip: Iterable[str]) -> tuple[str, list[st
 def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
     """The columns that order the rows and that are drawn. `unsure` says when somebody has to name them."""
     if "sha256" in doc:  # a picture that was kept draws what it drew
-        first, later = _drew(doc, table)
-        told = _named(doc, table, later[0]) & {*first[1], *later[1]}
-        return later if later[1] != first[1] and told and told == set(later[1]) else first
+        return _kept(doc, table) or _drew(doc, table)[0]
     return _default(doc, table, places_of(table)[0])
 
 
 def _drew(doc: dict, table: Table) -> tuple[tuple[str, list[str]], tuple[str, list[str]]]:
-    """What a kept document without names of columns was drawn from. Versions differed in whether a column that is called after
-    a place could be the first that fits."""
+    """What a kept document without names of columns can have been drawn from. Versions differed in whether a column that is
+    called after a place could be the first that fits."""
     called = [c for c in table.columns if table.kind(c) == "number" and is_place(c)]
-    return _default(doc, table, ()), _default(doc, table, called)
+    first, (x, y) = _default(doc, table, ()), _default(doc, table, called)
+    refused = ("x" not in doc and x in called) or (not y and doc["kind"] not in PLACES)
+    return first, first if refused else (x, y)
+
+
+def _kept(doc: dict, table: Table) -> tuple[str, list[str]] | None:
+    """What a kept document was drawn from: the same in every version, or the one whose column the title names. None when
+    neither tells."""
+    first, later = _drew(doc, table)
+    if first == later:
+        return first
+    named = _named(doc, table, later[0]) & {*first[1], *later[1]} if first[1] != later[1] else set()
+    return next((d for d in (first, later) if named and named == set(d[1])), None)
+
+
+def _words_of(name: str) -> str:
+    """A name as it is read, however it is written: birthRate, birth_rate and birth-rate are one."""
+    return " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])|[_.\u2010-\u2014-]", " ", name).split())
 
 
 def _named(doc: dict, table: Table, x: str) -> set[str]:
-    """The columns of numbers a title names in full, without the unit behind them: "wind" for "wind (knots)"."""
-    title, out = " ".join(str(doc.get("title", "")).replace("_", " ").split()), set()
-    able = {c: " ".join(re.sub(r"[(\[][^()\[\]]*[)\]]\s*$", "", c).replace("_", " ").split()) or c for c in table.columns}
-    for c, name in sorted(able.items(), key=lambda q: -len(q[1])):  # "births in towns" is no "births"
-        if c == x or table.kind(c) != "number" or len(name) < 2:
-            continue
-        rx = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
-        if rx.search(title):
-            out.add(c)
-            title = rx.sub("\n", title)
+    """The columns of numbers a title names in full, "wind" for "wind (knots)" too. With "temp (min)" and "temp (max)" what
+    stands in the brackets counts, when the title says it."""
+    title, out = _words_of(str(doc.get("title", ""))), set()
+    able = [c for c in table.columns if c != x and table.kind(c) == "number"]
+    ways = [(_words_of(c), c) for c in able] + [
+        (_words_of(short), c) for c in able if (short := re.sub(r"[(\[][^()\[\]]*[)\]]\s*$", "", c)).strip() and short != c
+    ]
+    for name in sorted({n for n, _ in ways if n}, key=lambda n: (-len(n), n)):  # "births in towns" is no "births"
+        if len(name) == 1:
+            hit, rx = title == name, None
+        else:
+            stem = name[:-1] if len(name) > 3 and name.endswith("s") else name
+            rx = re.compile(rf"(?<!\w){re.escape(stem)}s?(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
+            hit = bool(rx.search(title))
+        if hit:
+            out |= {c for n, c in ways if n == name}
+            title = rx.sub("\n", title) if rx else title
     return out
 
 
@@ -226,15 +264,15 @@ def unordered(doc: dict, table: Table) -> str:
 def unsure(doc: dict, table: Table) -> str:
     """What has to be answered before a column that nobody named is taken; empty when it is sure."""
     if "sha256" in doc:
+        if _kept(doc, table) is not None:
+            return ""
         (x, y), (x2, y2) = _drew(doc, table)
-        told = y != y2 and len(_named(doc, table, x2) & {*y, *y2}) == 1  # by the title
-        if (x, y) != (x2, y2) and not told and {x, *y} & places_of(table)[0]:
-            both = (x, x2) if y == y2 else (y[0] if y else "nothing", y2[0] if y2 else "nothing")
-            return (
-                f"this picture was kept without the names of its columns, and can have shown {both[0]!r} or {both[1]!r}. "
-                f"Name the column that {'orders the rows as x' if y == y2 else 'is drawn as y'}"
-            )
-        return ""
+        same = y == y2
+        both = (x, x2) if same else (y[0], y2[0])
+        return (
+            f"this picture was kept without the names of its columns, and can have shown {both[0]!r} or {both[1]!r}. "
+            f"Name the column that {'orders the rows as x' if same else 'is drawn as y'}"
+        )
     if ask := unordered(doc, table):
         return ask
     x, y = _columns(doc, table)
@@ -242,6 +280,8 @@ def unsure(doc: dict, table: Table) -> str:
         return ""
     if (named := _named(doc, table, x)) and y[0] not in named:
         return _other(table, named, y[0])
+    if doc["kind"] == "lines" and len(named) > 1:
+        return f"the title names {listed([repr(c) for c in table.columns if c in named])}. Name the lines to draw as y"
     others = [c for c in table.columns if table.kind(c) == "number" and c not in (x, y[0]) and c not in places_of(table)[0]]
     if y[0] in places_of(table)[1] and others and not named:
         return f"{_can_be(table, y[0])}. Name the one to draw as y: {', '.join([y[0], *others][:8])}"
@@ -290,7 +330,11 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
     for name, c, most in zip(("latitude", "longitude"), _whereabouts(doc, table), (90, 180)):
         if not c or c not in table.columns:
             found.append(f"{table.name} has no column of the {name}" + (f" called {c!r}" if c else ". Name it"))
-        elif unit := table.column(c).unit.strip(" \u00b0"):  # a letter for the side of the globe that was not understood
+        elif (unit := table.column(c).unit.strip(" \u00b0")) and unit.upper() in SIDES[name][0] and (
+            far := [r for r in range(len(table.rows)) if abs(table.number(r, c) or 0.0) > most]
+        ):  # fmt: skip
+            found.append(f"{table.line(far[0])} says {table.text(far[0], c)!r} in the column {c!r}, which is not on the globe")
+        elif unit:  # a letter for the side of the globe that was not understood
             found.append(f"the {name} in {table.name} has {unit!r} beside it. Write places south and west of zero with a minus")
         elif bad := [r for r in range(len(table.rows)) if (v := table.number(r, c)) is not None and abs(v) > most]:
             found.append(f"the {name} {table.text(bad[0], c)} is not on the globe")
@@ -623,10 +667,12 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
 
 def _side_or_unit(table: Table, c: str) -> str:
     """The question whether a letter beside the numbers of a place is its side (78w) or a unit (30 s)."""
-    col, called = table.column(c), c.strip().lower()
+    col = table.column(c)
     unit = col.unit.strip(" \u00b0")
+    if table.kind(c) != "number" or not unit or not is_place(c) or _is_measured(c):
+        return ""
     for key, (sides, most) in SIDES.items():
-        if called in WHERE[key] and unit.upper() in sides and all(v is None or abs(v) <= most for v in col.values):
+        if axis(c)[0] == key and unit.upper() in sides and all(v is None or abs(v) <= most for v in col.values):
             return (
                 f"the column {c!r} has {unit!r} beside its numbers, which can be a side of the globe or a unit. Write places south "
                 "and west of zero with a minus, or give the column a name that says what it counts"
@@ -666,9 +712,14 @@ def resolve(doc: dict, table: Table) -> Series:
         elif any(table.number(r, c) is not None for c in needed) or _says(table, r, x):
             raise ValueError(col.bad.get(r) or f"{table.line(r)} is filled in, but has nothing in the column {x!r}")
     if kind == "number" and (again := turns(x, [table.number(r, x) or 0.0 for _, r in rows])):
+        year = (
+            ", or write the year with each: 2021-W52, 2021-12, 2021-12-31 or 2021-12-31 23:00"
+            if comes_again(x)
+            else " in the file"
+        )
         raise ValueError(
             f"the rows are not in the order of the column {x!r} ({again[0]:g}, then {again[1]:g}), and which came first is not "
-            "said. Sort them, or write the year with each: 2021-W52, 2021-12, 2021-12-31 or 2021-12-31 23:00"
+            f"said. Sort them{year}"
         )
     if kind != "text":
         rows.sort(key=lambda q: q[0])
@@ -778,14 +829,15 @@ def _says(table: Table, r: int, x: str) -> bool:
 def _left_out(table: Table, rows: Sequence[int], x: str, needed: Sequence[str]) -> str:
     """Why rows of a map would not be seen on it, first for want of a place (``needed``: its two columns come first). One that
     has nothing beside its year says nothing."""
-    said = sorted(r for r in rows if _says(table, r, x))
+    said, found = sorted(r for r in rows if _says(table, r, x)), []
     for n, c in enumerate(needed):
         if lost := [r for r in said if table.number(r, c) is None]:
+            said = [r for r in said if r not in lost]
             some = len(lost) > 1
             line = f"take the line{'s' * some} out"
             fix = f"or {line}" if n < 2 else f"{line}, or leave {c!r} out of the picture"
-            return f"{_nothing(table, lost, c)} {'these places' if some else 'this place'}. Write it there, {fix}"
-    return ""
+            found.append(f"{_nothing(table, lost, c)} {'these places' if some else 'this place'}. Write it there, {fix}")
+    return "; ".join(found)
 
 
 _YEAR = re.compile(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)")

@@ -47,8 +47,9 @@ def _as_found(table: T.Table) -> dict:
     x, y = D._columns(doc, table)  # noqa: SLF001
     sure, unsure = D.places_of(table)
     if D.unordered(doc, table):
-        x, y = "", [c for c in table.columns if table.kind(c) == "number" and c not in sure][:1]
-    if y and D.unsure({**doc, "x": x}, table):
+        able = [c for c in table.columns if table.kind(c) == "number" and c not in sure]
+        x, y = "", [] if len(able) > 1 and able[0] in unsure else able[:1]
+    elif y and D.unsure(doc, table):
         y = []
     lat, lon = (c if c in sure else "" for c in D._whereabouts({}, table))  # noqa: SLF001
     found = {"x": x, "y": y[0] if y else "", "lat": lat, "lon": lon}
@@ -100,6 +101,8 @@ def compose(take: Path, file: str, words: Sequence[Sequence[Any]], data: dict) -
     first, last = words[0][1], words[-1][1]
     if wrong := [w for w in D.problems(data, table, _words(words))]:
         raise _no("; ".join(wrong) + ".", "correct the document")
+    if ask := D.unsure({k: v for k, v in data.items() if k != "sha256"}, table.told(data.get("decimal"), data.get("letters"))):
+        raise _no(ask + ".", "correct the document")  # it is sent now: that it was kept once does not say which column is meant
     data = {**D.settled(data, table), "sha256": table.sha256}
     if outside := [m for m in numbers.moments(data) if not first - NEAR_S <= m.get("t", first) <= last + NEAR_S]:
         raise _no(f"{outside[0].get('word') or 'A moment'!r} is not said while the picture is shown.", "choose a word of these")

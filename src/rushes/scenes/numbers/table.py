@@ -354,6 +354,8 @@ SIDES = {"latitude": ({"N", "S"}, 90), "longitude": ({"E", "W"}, 180)}
 def _sides(t: Table, name: str, cells: list[Cell]) -> bool:
     """Whether letters behind the numbers of a column of places are sides of the globe. 120 s are seconds."""
     called, units = name.strip().lower(), {_points(c) for c in cells}
+    if any(c.point < 0 and _points(c) in ("N", "E") for c in cells):
+        return False  # -25.1N says two things
     for key, (sides, most) in SIDES.items():
         if units and units <= sides and all(abs(c.point) <= most for c in cells):
             return (is_place(name) or called in ("breite", "l\u00e4nge")) and (
@@ -532,6 +534,11 @@ def _clock(name: str, at: Sequence[float]) -> bool:
     return bool(_CLOCKS.search(_spaced(name))) and all(v == int(v) and 0 <= v <= 2400 and v % 100 < 60 for v in at)
 
 
+def comes_again(name: str) -> bool:
+    """Whether the year beside each row would settle the order of a column."""
+    return _comes_again(name)
+
+
 def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
     """Where rows do not stand in the order of their numbers, and it is not sure which came first: 52, then 1. In a column of
     weeks, months, days or hours that is so wherever they fall. In any other one, when they look like one run that was cut in
@@ -541,9 +548,11 @@ def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
     if not falls:
         return None
     back = steps.index(min(steps))
-    if len(rises) == 1 and 0 < rises[0] < len(steps) - 1 and min(at[rises[0] + 1 :]) > at[0]:
+    named = _comes_again(name)
+    inside = len(rises) == 1 and 0 < rises[0] < len(steps) - 1
+    if len(rises) == 1 and min(at[rises[0] + 1 :]) > at[0] and (inside or (named and max(steps) > -2 * min(steps))):
         back = rises[0]  # from new to old over the turn of the year: 2, 1, 52, 51
-    elif _comes_again(name) and (max(at) <= 366 or _clock(name, at)):
+    elif named and (max(at) <= 366 or _clock(name, at)):
         if not rises and (len(steps) > 1 or steps[0] == -1):
             return None  # from new to old
     elif not (len(falls) == 1 and rises and max(at[back + 1 :]) < at[0]):

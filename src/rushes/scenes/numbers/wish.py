@@ -1152,6 +1152,8 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
             raise ValueError(f"lines shows at most {D.LINES} columns, not {len(columns)}")
         doc["y"] = columns or others
         asked.add("y")
+        if not columns and title and (ask := D.unsure({"kind": kind, "x": x, "title": title}, table)):
+            raise ValueError(ask)
     if not ordered and (ask := D.unordered(doc, table)):
         raise ValueError(ask + ("" if kind in D.PLACES else f", or say it: by {x}"))
     doc["x"] = x
