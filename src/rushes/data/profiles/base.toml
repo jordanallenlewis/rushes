@@ -250,6 +250,7 @@ ambience_db = -58.0
 peak_dip_db = 0.0            # dip the music bed before the top-salience moment; music profiles set 8 dB
 sfx = "off"
 sfx_on = ["graphics"]
+sfx_family = "off"
 sfx_density = "sparse"
 sfx_max_per_min = 1
 sfx_mute = []
