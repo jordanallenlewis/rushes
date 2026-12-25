@@ -3,6 +3,7 @@
 // Nothing here fetches or stores anything.
 import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
+import type { NumbersAnswer } from './numbers';
 import type { Score } from './scenePlayer';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
 
@@ -48,6 +49,8 @@ export interface BoardAnswer {
   /** The drawn scenes, each `at` seconds into its first part (src/rushes/storyboard/drawn.py); `film`: the same scene
    * with made pictures, once it is painted. */
   scenes?: { part: string; at: number; dur: number; score: Score; film?: { key: string; at: number; dur: number } }[];
+  /** The tables of the project, and per part the picture of numbers it shows (src/rushes/storyboard/numbers.py). */
+  numbers?: NumbersAnswer;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
   approval?: Approval;
   strategy?: Strategy;

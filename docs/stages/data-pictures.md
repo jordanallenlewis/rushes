@@ -16,6 +16,18 @@ style, on the word that says it. It needs no other program, no AI service and no
 | `map` | a dot for every row with a latitude and a longitude; they come and go while the year (or the day) runs |
 | `globe` | the same on a globe that turns with them, and the area each one reaches |
 
+## In the studio
+
+Open the storyboard, choose a part and press **Show numbers here**.
+
+1. Choose a file, or paste a table.
+2. Say what it should show, for example "the yearly change as bars, mark 2024, source NASA", and press **Make the picture**. Or press
+   **Fill in the fields**.
+3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why.
+4. Press **Show it**. Nothing is kept before that, and undo takes it back.
+
+The rest of this page does the same on the command line. An agent has the same change.
+
 ## Give Rushes the file
 
 A table in plain text (`.csv` or `.tsv`): the first line names the columns, every other line is a row. Commas, semicolons and

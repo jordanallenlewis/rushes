@@ -240,7 +240,7 @@ export class BoardSession {
       }
     }
     this.sending = false;
-    if (switched || this.strategy || this.answer?.type) await this.refresh();
+    if (switched || this.strategy || this.answer?.type || this.answer?.numbers) await this.refresh();
   }
   private touchesVersion(row: Operation): boolean {
     if ('set' in row) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;

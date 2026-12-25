@@ -2,6 +2,7 @@
   // One part of the video in words: what is heard, what is seen and why, and everything that can be done with it.
   import Icon from './Icon.svelte';
   import LargeWords from './LargeWords.svelte';
+  import NumbersPanel from './NumbersPanel.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { nameOf, seconds, seenLines, step, tokens } from '../lib/storyboard';
 
@@ -52,7 +53,7 @@
           {/if}
         </dd></div>
     {/if}
-    {#if part.keep}<LargeWords {b} {id} />{/if}
+    {#if part.keep}<LargeWords {b} {id} /><NumbersPanel {b} {id} />{/if}
     <div><dt>{part.keep || beat.title ? 'Why' : 'Why it is out'}</dt><dd>{beat.why ? beat.why[0].toUpperCase() + beat.why.slice(1) : b.busy ? 'Rushes is still thinking about this one' : 'Picked by simple rules, without a reason'}</dd></div>
   </dl>
 
