@@ -253,7 +253,7 @@ _ALL = [
     ),
     StudioTool(
         "rushes_say",
-        "Ask for a change of the cut in plain words, such as `hold the map two seconds longer`, about a decision (id) or a moment "
+        "Ask for a change of the cut in plain words, such as `hold the map two seconds longer` or `take out the word uh at 1:44`, about a decision (id) or a moment "
         "(at). The answer says what was understood and changed; data.next is the run that makes it. show: what was said so far. "
         "To leave out, move or shorten a whole part, use rushes_storyboard_edit and approve again: the video follows the storyboard.",
         "thread",
@@ -281,8 +281,8 @@ _ALL = [
                         "action": _pick("Keep it, take it out, or change it.", "approve", "reject", "change"),
                         "rev": _text("Its rev when you looked: a decision changed since is then a conflict.", 8),
                     },
-                    "description": "change also takes text, title, hold, place, time, params, edges, move or sid: see the skill "
-                    "review-and-apply-notes.",
+                    "description": "change also takes text, title, hold, place, time, params, edges, words {out, back} (single words of a cut, "
+                    "by the ref listed with it), move or sid: see the skill review-and-apply-notes.",
                 },
             },
             "notes": {

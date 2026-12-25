@@ -43,6 +43,7 @@ STEP = 0.005  # s between the places looked at
 WIDE = 0.03  # s of sound on each side of a place that say how much it changes there
 QUIET_GAP = 0.1  # s of quiet left beside a kept word, where there is that much
 BREATH = 0.02  # s before the next word's onset, where the word before the cut has no quiet after it
+REST_S = 0.1  # this close to the edge of a piece a word that is out can still be heard a little
 SHORTEST_S = 0.12  # a shorter piece plays as a stutter (the cut's validator refuses it)
 NEAR_LETTER_S = 0.05  # how far the aligner's time between two touching words can be from where the sound changes
 NEAR_S = 3.0  # words further apart than this are not cut as one
@@ -125,9 +126,10 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
     """Per piece the words of its sentences as a person reads them, for the review pack: the ones it plays, and at their
     place the ones that are ``out`` (``hand``: taken out by a person, ``trim``: by the cut itself, with the ``trim`` to
     keep away to have it back, ``left``: the approved storyboard or the cut left it out). A word that is out stands with
-    the piece before it."""
+    the piece before it. ``rest``: a piece ends or starts right beside it, so that a part of its sound can still be heard
+    (the aligner marks letters, not sounds); a person can take it out by hand as well."""
     by_hand = {k: h for h in hand for k in range(h["w0"], h["w1"] + 1)}
-    by_trim = {k: t for t in trims if t.get("action") == "cut" for k in range(t["w0"], t["w1"] + 1)}
+    by_trim = {k: t for t in trims if t.get("action") == "cut" and "w0" in t for k in range(t["w0"], t["w1"] + 1)}
     out: list[list[dict]] = [[] for _ in pieces]
     own = [k for k, p in enumerate(pieces) if p.get("sids") and not p.get("cold_open") and p.get("rush", rush) == rush]
     for i, w in enumerate(words):
@@ -147,6 +149,9 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
         if plays is None:
             before = [k for k in mine if pieces[k]["src0"] <= mid]
             pick = max(before, key=lambda k: pieces[k]["src0"]) if before else min(mine, key=lambda k: pieces[k]["src0"])
+            nearest = [abs(d) for k in mine for d in (w["t0"] - pieces[k]["src1"], w["t1"] - pieces[k]["src0"])]
+            if row["out"] != "hand" and min(nearest) <= REST_S:
+                row["rest"] = True
         else:
             pick = plays
         out[pick].append(row)

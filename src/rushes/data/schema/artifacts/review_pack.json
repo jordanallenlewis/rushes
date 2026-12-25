@@ -238,6 +238,7 @@
                 "entry": {"type": "string", "description": "hand: the edits.json cut_words entry"},
                 "trim": {"type": "string", "description": "trim: the trim that took it out (keep_trims)"},
                 "sid": {"type": "integer", "description": "left: its sentence"},
+                "rest": {"const": true, "description": "trim, left: a piece ends or starts right beside it, so a part of its sound can still be heard. A change can take it out by hand as well"},
                 "join": {"enum": ["close", "silent"], "description": "hand: close = it ran into its neighbour, listen to the cut; silent = it had no sound of its own"}
               },
               "additionalProperties": false

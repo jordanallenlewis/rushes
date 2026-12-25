@@ -78,7 +78,7 @@ def test_an_entry_finds_its_word_when_the_times_move():
     for move in (lambda t: t - 0.06, lambda t: t + 0.06):
         assert wc.resolve([ref], words_of(SOUND, move), before) == ({ref: [1]}, []), "not the second we"
     far = wc.name("main", 1.5, 1.9)
-    split = words_of([*SOUND[:3], ("oh", 1.45, 1.6, 0, 0), ("know", 1.68, 2.08, 0, 0)])  # its place names another word now
+    split = words_of([*SOUND[:3], ("oh", 1.45, 1.58, 0, 0), ("know", 1.62, 2.02, 0, 0)])  # its place names another word now
     assert wc.resolve([far], split, [{"ref": far, "words": ["know"]}]) == ({far: [4]}, [])
     gone = words_of([SOUND[0], SOUND[3]])
     assert wc.resolve([ref, "word:other:900-1100", "nonsense"], gone)[1] == [ref, "word:other:900-1100", "nonsense"]

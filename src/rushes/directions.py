@@ -328,14 +328,23 @@ def _word(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
     if when:
         mins, _, secs = when.rpartition(":")
         at = int(mins or 0) * 60 + float(re.match(r"[\d.]+", secs)[0])  # type: ignore[index]
+    whole = 1.0 if when and "." not in when else 0.0  # 1:44 is all of that second
     back = bool(m.groupdict().get("back"))
-    found = []
-    for e in pack.get("cuts") or []:
-        for w in e.get("words") or []:
-            if norm(w["text"]) == norm(said) and bool(w.get("out")) == back:
-                t = min(max(float(w["src0"]), float(e["src0"])), float(e["src1"])) - float(e["src0"]) + float(e["out0"])
-                found.append((abs(t - at) if at is not None else 0.0, t, e, w))
-    if when:  # 1:44 is a whole second
+    rows = [(e, w) for e in pack.get("cuts") or [] for w in e.get("words") or []]
+    found, rests = [], []
+    same = lambda k: 0 <= k < len(rows) and norm(rows[k][1]["text"]) == norm(said)  # noqa: E731
+    for k, (e, w) in enumerate(rows):
+        rest = bool(w.get("rest")) and not back  # it is out, but a part of its sound can still be heard
+        if not same(k) or bool(w.get("out")) != back and not rest:
+            continue
+        t = min(max(float(w["src0"]), float(e["src0"])), float(e["src1"])) - float(e["src0"]) + float(e["out0"])
+        row = (max(at - t, t - at - whole, 0.0) if at is not None else 0.0, t, e, w)
+        if not back and same(k - 1) and rows[k - 1][1].get("rest"):
+            continue  # "in, in" with the first one cut: what is left of that one is meant, not the word that stays
+        twice = same(k + 1) and not rows[k + 1][1].get("out")
+        (rests if rest and not twice else found).append(row)
+    found = found or rests
+    if when:
         found = [f for f in found if f[0] <= WORD_NEAR_S]
     elif selected and (own := [f for f in found if f[2]["id"] == selected]):
         found = own

@@ -148,6 +148,19 @@ def test_the_word_at_the_playhead_and_one_that_is_not_there(ctx):
     assert not far["understood"] and "near 9:59" in far["message"]
 
 
+def test_what_is_left_of_a_doubled_word_is_the_one_that_is_meant(ctx):
+    pack = packed(ctx)
+    c, um = piece_with(pack, "um")
+    rest = {**um, "ref": "word:main:1-2", "out": "left", "sid": 2, "rest": True}
+    c["words"].insert(c["words"].index(um), rest)  # "um um", and the cut left the first one out
+    got = D.parse("take out the word um", pack)
+    assert got["changes"][0]["decision"]["words"] == {"out": ["word:main:1-2"]}
+    um["text"] = "more"  # alone: a part of it can still be heard
+    assert D.parse("take out the word um", pack)["changes"][0]["decision"]["words"] == {"out": ["word:main:1-2"]}
+    del rest["rest"]
+    assert not D.parse("take out the word um", pack)["understood"]
+
+
 def test_a_caption_is_corrected_in_plain_text(ctx):
     pack = packed(ctx)
     pack["captions"] = [
