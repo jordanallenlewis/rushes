@@ -1400,12 +1400,13 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
 
 
 def _with_moved_cuts(ctx: Ctx, heal: dict) -> dict:
-    """``heal`` with the cuts earlier repairs moved, so a new repair does not undo them; a repair of the cut's words also
-    keeps the margins an earlier one asked for."""
+    """``heal`` with what earlier repairs asked for, so a new one does not undo them: the cuts they moved, the graphics they
+    trimmed, and the margins at the start and end unless it asks for its own."""
     had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
     speech = [*(had.get("speech") or []), *(f for f in heal.get("speech") or [] if f not in (had.get("speech") or []))]
-    margins = {"edges": had["edges"]} if heal.get("speech") and had.get("edges") else {}
-    return {**margins, **heal, **({"speech": speech} if speech else {})}
+    overlays = {**(had.get("overlays") or {}), **(heal.get("overlays") or {})}
+    margins = {"edges": had["edges"]} if had.get("edges") else {}
+    return {**margins, **heal, **({"speech": speech} if speech else {}), **({"overlays": overlays} if overlays else {})}
 
 
 def _repair_changes_the_edit(ctx: Ctx, heal: dict, restart: str) -> bool:
