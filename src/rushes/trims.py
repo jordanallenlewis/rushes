@@ -115,11 +115,11 @@ _DOUBLED = {
 _NEGATIONS = frozenset(
     """not no never none nobody nothing nowhere neither nor without cannot hardly barely scarcely dont cant wont
     nicht nichts nie nimmer niemals niemand niemandem niemanden kaum keinerlei nirgendwo kein keine keinen keinem keiner keines nirgends ohne weder
-    pas ne ni guère personne nul nulle jamais rien sans aucun aucune nunca jamás nada nadie sin tampoco ningún ninguno ninguna non mai niente nulla nessun nessuno nessuna né neanche nemmeno senza
+    pas guère personne nul nulle jamais rien sans aucun aucune nunca jamás nada nadie sin tampoco ningún ninguno ninguna non mai niente nulla nessun nessuno nessuna né neanche nemmeno senza
     não nem ninguém nenhum nenhuma sem niet niets nooit geen zonder nergens niks inte ej icke aldrig ingen inget inga ingenting varken utan""".split()
 )
-# ... but in English these are half a word: "inte- interesting", "ni- nine"
-_ENGLISH_STARTS = frozenset("inte pas sin mai ne ni".split())
+# ... but in English these are half a word: "inte- interesting"
+_ENGLISH_STARTS = frozenset("inte pas sin mai".split())
 _BEFORE_A_LETTER = frozenset("a an the my his her got get gets getting and or with of".split())  # "got an A- at school"
 _UNITS = frozenset("h hr min sec s ms m km cm mm kg g mg l ml kb mb gb tb w kw kwh v hz khz mhz ghz mph kmh ft lb oz".split())
 # Without the ones that are articles as well ("un", "een").
@@ -800,7 +800,7 @@ def lost_negations(words: list[dict], gone: Set[int], lang: str = "en", extra: t
     for k in gone:
         if (piece := norm(_piece(words[k]["w"]))) in _NEGATIONS:
             after = next((norm(w["w"]) for w in words[k + 1 :] if not is_filler(w["w"], lang, extra)), "")
-            half = after in _NEGATIONS if piece == "no" else lang.startswith("en") and piece in _ENGLISH_STARTS
+            half = after in _NEGATIONS if piece in {"no", "nie"} else lang.startswith("en") and piece in _ENGLISH_STARTS
             if after != piece and not (half and after.startswith(piece)):
                 out.add(k)
     return out

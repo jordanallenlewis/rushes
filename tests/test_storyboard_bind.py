@@ -435,13 +435,23 @@ def test_a_negation_before_a_new_sentence_is_heard_and_written(tmp_path):
 
 @pytest.mark.parametrize("trims", ["keep", "remove"])
 @pytest.mark.parametrize(
-    "negation", ["not-", "never-", "no-", "cannot-", "dont-", "hardly-", "ej-", "nul-", "ni-", "nicht-", "pas-", "kein-"]
+    "negation", ["not-", "never-", "no-", "cannot-", "dont-", "hardly-", "ej-", "nul-", "nicht-", "pas-", "kein-"]
 )
 def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negation, trims):
     """ "I do not- eat meat" never becomes "I do eat meat", whatever the storyboard shows."""
     lines = ["Hello there everyone.", f"I do {negation} eat meat.", "And then it worked."]
     _, said, captions = _heard_again(tmp_path, {5}, trims=trims, lines=lines)
     assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "at"),
+    [("This is a ni- It's the ninth of them.", {5, 6}), ("Ich bin ni- nicht da.", {5}), ("Das ist nie- niemals gut.", {5})],
+)
+def test_half_a_word_that_looks_like_a_negation_goes(tmp_path, line, at):
+    """ "ni" and "ne" are words of negation in some languages, and the start of "ninth" and "nicht" far more often."""
+    shown, said, captions = _heard_again(tmp_path, at, lines=["Hello there everyone.", line, "And then it worked."])
+    assert said == captions == shown and _warned(tmp_path) == []
 
 
 def test_the_words_in_front_of_a_negation_that_is_heard_are_in_the_captions_too(tmp_path):
