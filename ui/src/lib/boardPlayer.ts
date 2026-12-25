@@ -564,8 +564,12 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   /** The place in the pile: later cues over earlier ones, and what an exact board lays over the edit above all of them. */
   const pile = (cue: Cue) => String(cue.draw?.over ? 1000 + cue.draw.over * 2 : cue.z * 1000 + (cues.indexOf(cue) % 1000));
 
+  const dressed = new WeakSet<HTMLElement>(); // what an exact board has styled, to be put back once
   function dress(wrap: HTMLElement, inner: HTMLElement, cue: Cue, t: number): void {
     const d = cue.draw;
+    if (!d && !dressed.has(inner)) return void (inner.style.transform = camera(cue, t)); // a sketch: nothing else to set per frame
+    if (d) dressed.add(inner);
+    else dressed.delete(inner);
     inner.style.objectFit = d?.fit ?? 'cover';
     inner.style.transformOrigin = d ? '0 0' : '';
     inner.style.transform = d ? d.transform?.(t) ?? '' : camera(cue, t);

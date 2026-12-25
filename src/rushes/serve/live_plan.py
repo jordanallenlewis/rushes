@@ -40,6 +40,7 @@ from ..media import fps_rational, probe, video_stream
 from ..pipeline import Ctx, load_state, mezzanine_writer
 from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
+from ..source_tags import DROP
 from ..storyboard import read
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
 from ..util import log
@@ -128,7 +129,7 @@ def make_clip(src: Path, what: dict) -> None:
         enc += ["-movflags", "+faststart", "-f", "mp4"]
     with atomic_write(dst) as tmp:
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0:v:0", "-an", "-vf", fit]
-        r = read.in_the_background([*cmd, "-threads", str(_threads()), *enc, str(tmp)])
+        r = read.in_the_background([*cmd, "-threads", str(_threads()), *enc, *DROP, str(tmp)])
         if r.returncode or not tmp.is_file() or not tmp.stat().st_size:
             raise OSError(r.stderr.decode(errors="replace")[-200:])
 
