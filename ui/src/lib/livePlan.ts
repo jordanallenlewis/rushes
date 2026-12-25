@@ -9,7 +9,7 @@
 // - What only the update can work out is said (`later`, `notShown`), never left out in silence.
 // - What a change does to the length moves everything after it, and what belongs to a removed piece goes with it.
 import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
-import type { Change } from './changes';
+import { UNPLACED, type Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
 import { even, us6 } from './captionRules';
 import { ease, layMoves, moveAt, sameMove, scaleAt, segmentsOf, type CameraLay, type LiveMove, type MoveAsk, type Placed } from './cameraRules';
@@ -203,6 +203,18 @@ export function lands(pack: ReviewPack, plan: LivePlan | null, id: string, to: {
 export interface Votes { [id: string]: { action: string } | undefined }
 interface Listed { id: string; out0: number; out1: number }
 
+/** The sounds a value for the whole video turns off, by how their ids start: the player leaves them out like a "no" to each. */
+const OFF: Record<string, [string, unknown]> = { 'sound.music': ['music:', 'none'], 'sound.ambience': ['ambience:', 'none'], 'sound.sfx': ['sfx:', 'off'] };
+const turnedOff = (changes: Change[], id: string) => changes.some((c) => Object.entries(c.profile ?? {}).some(([k, v]) => !!OFF[k] && id.startsWith(OFF[k][0]) && v === OFF[k][1]));
+/** A change nothing on the picture stands for: the player cannot draw it, only the update shows it. */
+function undrawn(c: Change, sound: { id: string }[]): boolean {
+  if (Object.entries(c.profile ?? {}).some(([k, v]) => k !== 'captions.position' && !(OFF[k]?.[1] === v && sound.some((x) => x.id.startsWith(OFF[k][0]))))) return true;
+  if (c.id.startsWith(UNPLACED)) return true;
+  if (!c.fb && !c.action) return false; // a note
+  if (/^(chapter|cold_open|intro):/.test(c.id) || (c.id.startsWith('layout:') && !c.action)) return true;
+  return c.id.startsWith('overlay:') && Object.keys(c.fb?.params ?? {}).some((k) => k !== 'corner' && k !== 'size');
+}
+
 /** The plan with the person's changes on top. The same object when nothing in it changes. */
 export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change[], votes: Votes): LivePlan {
   if (!pack) return plan;
@@ -389,8 +401,9 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const beds = (pack.sound ?? []).filter((x) => /^(music|ambience):/.test(x.id));
   const hits = (pack.sound ?? []).filter((x) => x.id.startsWith('sfx:'));
   let mix = out.sound.mix;
-  if (mix === 'mix_sfx.wav' && hits.length && hits.every((x) => gone(x.id))) mix = 'mix.wav';
-  if (mix && beds.length && beds.every((x) => gone(x.id))) mix = 'voice_bus.wav';
+  const silent = (x: { id: string }) => gone(x.id) || turnedOff(changes, x.id);
+  if (mix === 'mix_sfx.wav' && hits.length && hits.every(silent)) mix = 'mix.wav';
+  if (mix && beds.length && beds.every(silent)) mix = 'voice_bus.wav';
   if (cutTo) ({ moves, shades: out.shades } = joined(plan, { ...out, moves }));
   return { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix }, ...(later.size ? { later: [...later] } : {}) };
 }
@@ -511,11 +524,12 @@ function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades
 export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes: Change[], votes: Votes, now?: LivePlan | null): string | null {
   if (!pack || !plan) return null;
   const gone = (id: string) => votes[id]?.action === 'reject' || changes.some((c) => c.id === id && c.action === 'reject');
-  const some = (list: { id: string }[]) => list.some((x) => gone(x.id)) && !list.every((x) => gone(x.id));
+  const silent = (x: { id: string }) => gone(x.id) || turnedOff(changes, x.id);
+  const some = (list: { id: string }[]) => list.some(silent) && !list.every(silent);
   const sound = pack.sound ?? [];
   const out: string[] = [];
   if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) out.push('You hear this change after the update.');
-  if (changes.some((c) => Object.keys(c.profile ?? {}).some((k) => k !== 'captions.position'))) out.push('This change shows after the update.');
+  if (changes.some((c) => undrawn(c, sound))) out.push('This change shows after the update.');
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) out.push('The new words of the card are drawn with the update.');
   const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
   // the cut looks for quiet around the words, and leaves them room: a few frames more or less than here

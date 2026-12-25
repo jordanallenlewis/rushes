@@ -752,17 +752,18 @@ def build_app(cfg: Config) -> Starlette:
             # a run works: it picks the decisions up, or the answer says why not
             from .. import feedback  # noqa: PLC0415
 
-            def look() -> tuple[dict, set]:
+            def look() -> tuple[dict, set, tuple]:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                return pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile))
+                sent = feedback.load(t), feedback.authors(t)  # a message that waits can write this file before it is its turn
+                return *pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile), sent=sent), sent
 
-            got, touches = await anyio.to_thread.run_sync(look)
+            got, touches, sent = await anyio.to_thread.run_sync(look)
             if not got["edits_changed"]:
                 return _ok("feedback apply", got | {"waiting": None})
 
             def write() -> dict:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                return feedback.apply_to_run(ctx, base)
+                return feedback.apply_to_run(ctx, base, sent=sent)
 
             item = pickup.add(live, "review", f"{len(got['changes'])}", touches, write)
             return _ok("feedback apply", got | {"waiting": item}, 202)
@@ -829,8 +830,11 @@ def build_app(cfg: Config) -> Starlette:
     async def _say_during(t: Path, run: Path, prof: str, live: Any, body: dict) -> Response:
         """A change asked for in the conversation while a run works: the run picks it up. What it was read as goes back at
         once, so the player shows it; a message only a language model can read is read meanwhile (GET .../live has it)."""
+        from .. import feedback  # noqa: PLC0415
+        from .. import thread as thread_mod  # noqa: PLC0415
+        from ..artifacts import read_artifact  # noqa: PLC0415
         from ..conversation import turn  # noqa: PLC0415
-        from ..directions import MAX_TEXT, parse_to_run  # noqa: PLC0415
+        from ..directions import MAX_TEXT, parse_to_run, shown  # noqa: PLC0415
 
         if len(body["text"]) > MAX_TEXT:
             raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
@@ -845,7 +849,17 @@ def build_app(cfg: Config) -> Starlette:
             ctx, base = history_mod.context(t, run, prof, profile_dirs())
             if body["mode"] != "change":
                 return steps(ctx, [None]), None
+            log_file = run / feedback.LOG_FILE
+            read["since"] = (
+                feedback.read_doc(t),
+                read_artifact(log_file, "feedback_log") if log_file.exists() else {"applied": []},
+            )
             got = parse_to_run(ctx, base, text, at=at, selected=about)
+            if not got["understood"] and not got.get("refused"):  # the phrasebook of notes next, as ``turn`` does
+                note = {"text": text, "scope": "video", "t": float(at or 0)}
+                does, _ = pickup_mod.peek(ctx, base, {}, thread_mod._merge({}, {}, note))
+                if any(n["status"] != "not_understood" for n in does["notes"]):
+                    got = got | {"understood": True, "changes": shown(ctx, {}, does)}
             # not understood without help: no step stops for it until it is read
             return steps(ctx, [c.get("stage") for c in got["changes"]]), got
 
@@ -867,9 +881,7 @@ def build_app(cfg: Config) -> Starlette:
             if "reading" in read:
                 read["reading"].join()
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"))
-
-        from .. import thread as thread_mod  # noqa: PLC0415
+            return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"), since=read.get("since"))
 
         touches, got = await anyio.to_thread.run_sync(look)
         unread = got is not None and not got["understood"] and not got.get("refused")

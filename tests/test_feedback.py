@@ -894,3 +894,31 @@ def test_locked_music_reject_is_unmapped():
     r = fb.apply({"sound": [music]}, _doc({"id": music["id"], "action": "reject"}), {}, locks={"sound.music"})
     assert not r["applied"] and not r["changes"] and not r["edits"]
     assert "locked" in r["for_agent"]["unmapped"][0]["reason"]
+
+
+def test_what_a_file_still_asks_for():
+    """Neither what an apply has done nor what a message wrote since waits; what somebody saved since does, also when the
+    same was asked for and done before."""
+    a, b = ({"id": "caption:1", "action": "change", "hold": h} for h in (1.5, 2.5))
+    doc = lambda d, **profile: {"decisions": [d], "profile": profile}  # noqa: E731
+    row = lambda d: {"entry": fb.entry_fp(d)}  # noqa: E731
+    size = {"key": "captions.size", "value": 0.05}
+    was = {"applied": [row(a), row(b)], "settings": [size]}
+    edits = {"profile": {"captions.size": 0.04}}
+    assert fb.waits(doc(a), {"applied": []}, {}) == {"caption:1"} and not fb.waits(doc(a), {"applied": [row(a)]}, {})
+    assert not fb.waits(doc(a | {"action": "approve"}), {"applied": []}, {})
+    assert not fb.waits(doc(a, **{"captions.size": 0.05}), was, edits)  # done once, and changed since
+    since = (doc(b, **{"captions.size": 0.04}), was)
+    assert fb.waits(doc(a, **{"captions.size": 0.05}), was, edits, since) == {"caption:1", "profile.captions.size"}
+    now = {"applied": [*was["applied"], row(a)], "settings": [size, size]}  # a message before this one did it
+    assert not fb.waits(doc(a, **{"captions.size": 0.05}), now, edits, since)
+
+
+def test_two_changes_of_one_decision_add_up_as_in_the_studio():
+    change = lambda **f: {"id": "cut:1", "rev": "r", "action": "change", **f}  # noqa: E731
+    one = change(words={"out": ["w1"], "back": ["w9"]}, edges={"src0": 1.0}, hold=1.0)
+    two = change(words={"out": ["w2", "w9"], "back": ["w1"]}, edges={"src1": 3.0}, hold=2.0)
+    assert fb.added(one, two) == change(words={"out": ["w2", "w9"], "back": ["w1"]}, edges={"src0": 1.0, "src1": 3.0}, hold=2.0)
+    no = {"id": "cut:1", "rev": "r", "action": "reject"}
+    assert fb.added(one, no) == no and fb.added(no, two) == two
+    assert fb.added(one | {"rev": "old"}, two) == two  # it was asked of another state

@@ -147,6 +147,11 @@ def _delta(before: dict, after: dict) -> dict:
     return result
 
 
+def _unmarked(row: dict) -> dict:
+    """A row of the applied log without the mark that its entry left the feedback file: a later apply sets that."""
+    return {k: v for k, v in row.items() if k != "left"}
+
+
 def _restore(doc: dict, delta: dict) -> None:
     for key, change in delta.items():
         if key == "profile":
@@ -157,16 +162,24 @@ def _restore(doc: dict, delta: dict) -> None:
         old, new = change
         if isinstance(new.get(key), list) and isinstance(doc.get(key), list) and doc[key] != new[key]:
             # Preserve later, unrelated entries (including later rows in the applied log).
-            added = list(new[key])
-            missing = []
+            bare = _unmarked if key == "applied" else lambda row: row
+            added, missing = [bare(row) for row in new[key]], []
             for row in old.get(key, []):
-                if row in added:
-                    added.remove(row)
+                if bare(row) in added:
+                    added.remove(bare(row))
                 else:
                     missing.append(row)
-            if all(row in doc[key] for row in added):
+            now = [bare(row) for row in doc[key]]
+            if all(row in now for row in added):
                 for row in added:
-                    doc[key].remove(row)
+                    at = now.index(row)
+                    del now[at], doc[key][at]
+                if key == "applied":  # what this change took out of the feedback file is in it again
+                    here = {row["entry"] for row in old.get(key, []) if not row.get("left")}
+                    gone = {row["entry"] for row in new[key] if row.get("left")}
+                    for row in doc[key]:
+                        if row["entry"] in here & gone:
+                            row.pop("left", None)
                 doc[key].extend(missing)
                 if not doc[key] and not old:
                     doc.pop(key)
@@ -213,9 +226,11 @@ def turn(
     undo: str | None,
     words: str | None = None,
     parsed: dict | None = None,
+    since: tuple[dict, dict] | None = None,
 ) -> dict:
     """One turn. ``parsed``: what a language model read in ``text`` already (``directions.parse_to_run``), so that it is
-    not asked twice; it is checked against the edit as it is now like every decision. The answer's ``shows`` is what was
+    not asked twice; it is checked against the edit as it is now like every decision. ``since``: the take's feedback file
+    and the applied-log when the message was sent, for one that had to wait. The answer's ``shows`` is what was
     changed, for the player."""
     text, read, shows = text.strip(), parsed, []
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
@@ -282,7 +297,8 @@ def turn(
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
-                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+                waits = feedback.waits(before["feedback"], before["feedback_log"], before["edits"], since)
+                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note, waits), profile)
             if "status" not in reply:
                 result = feedback.apply_to_run(
                     ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
@@ -302,7 +318,8 @@ def turn(
                     decisions=sorted({c["source"] for c in result["changes"] if ":" in str(c.get("source", ""))}),
                 )
                 next_run = result["next"]
-                shows = parsed["changes"] if status == "applied" and not pick else []
+                if status == "applied":
+                    shows = directions.shown(ctx, {} if pick else parsed, result)
                 if result["edits_changed"]:
                     diff = {k: delta for k, p in files.items() if (delta := _delta(before[k], _read(p, k)))}
                     receipt = _receipt(take, reply)

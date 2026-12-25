@@ -98,3 +98,22 @@ def test_a_word_is_taken_out_and_put_back_by_asking(tmp_path, capsys):
     assert read_artifact(take / "edits.json", "edits")["cut_words"] == [word["ref"]]
     rc, env = _cli(capsys, "edits", "undo", str(take), "--out", str(run))
     assert rc == 0 and "cut_words" not in read_artifact(take / "edits.json", "edits"), env
+
+
+def test_a_saved_choice_and_a_message_about_the_same_caption_are_both_applied(tmp_path, capsys):
+    """The whole file is applied: a length that was saved and new words said now become one entry. One that was applied
+    before is in the edit already, and is not asked for again."""
+    take, run, p = _synthetic_run(tmp_path)
+    c = p["captions"][0]
+    mine = {"id": c["id"], "rev": c["rev"], "action": "change", "hold": 1.5}
+    (take / "feedback.json").write_text(json.dumps({"schema": "rushes.feedback/1", "decisions": [mine]}))
+    said = lambda t: ("thread", "say", str(take), "--out", str(run), "--id", c["id"], "--text", f'change this caption to "{t}"')  # noqa: E731
+    rc, env = _cli(capsys, *said("Other words"))
+    assert rc == 0 and env["data"]["reply"]["status"] == "applied"
+    row = read_artifact(take / "edits.json", "edits")["captions"][0]
+    assert (row["text"], row["hold"]) == ("Other words", 1.5)
+    assert _cli(capsys, *said("New words"))[0] == 0
+    (entry,) = read_artifact(take / "feedback.json", "feedback")["decisions"]
+    assert entry["text"] == "New words" and "hold" not in entry
+    row = read_artifact(take / "edits.json", "edits")["captions"][0]
+    assert (row["text"], row["hold"]) == ("New words", 1.5)

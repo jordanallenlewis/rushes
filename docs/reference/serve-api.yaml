@@ -1729,7 +1729,7 @@ paths:
                     force: {type: boolean}
                     dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
                     feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
-                    during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
+                    during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up as they are now (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
                     profile: {type: string}
                   additionalProperties: false
                 - type: object
@@ -1893,7 +1893,8 @@ paths:
         picture has and this one has not), making (files still being made) and rev. With ?rev= of the last answer an
         unchanged plan is {state: ready, same: true, rev, making}. waiting: [{id, kind: review|chat, say, state:
         waiting|applied|refused, why, result, at, changes}], the changes sent while a run worked. changes: what a message was
-        read as (the changes of feedback parse), there as soon as it is read, so a player shows it before the run has it. A
+        read as (the changes of feedback parse), there as soon as it is read, so a player shows it before the run has it. One
+        with neither decision nor profile has no part in the review: a player says that it comes with the update. A
         layer with clear is a see-through clip (VP9 with alpha): clear names one picture of it beside the file, for a
         browser that does not play one ('' while it is made). captions.lay is what the captions were laid out from (lay of
         work/captions.json, with the reading rules and the look of a line) and camera the same for the moves (lay of
@@ -1966,7 +1967,8 @@ paths:
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
         and GET .../thread lists it under `waiting` until then; waiting.changes is what it was read as (see GET .../live).
-        shows: what an applied change did, in the form of feedback parse's changes. Questions can read the latest snapshots during a run.
+        shows: what an applied change did, in the form of feedback parse's changes, also for a plain wish such as "no music";
+        never empty when the edit changed. Questions can read the latest snapshots during a run.
         For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:

@@ -11,6 +11,7 @@ Invariants:
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - A change asked for in words is told to the page as soon as it is read, before the run has it. Test: tests/test_serve_pickup.py::test_a_message_is_on_the_picture_before_the_run_has_it
+- A change is applied as it was when it was sent: a message about the same thing that waits before it neither replaces it nor is lost to it. Test: tests/test_serve_pickup.py::test_a_message_and_a_change_by_hand_to_one_caption_are_both_in_the_edit
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
 """
 
@@ -178,11 +179,14 @@ def reasons(result: dict) -> str | None:
     return "; ".join(dict.fromkeys(out)) or None
 
 
-def peek(ctx: Any, base: Any, graph: dict[str, set[str]], doc: dict | None = None) -> tuple[dict, set[str]]:
-    """What the saved decisions would do, read while a run works, and the steps they touch."""
+def peek(
+    ctx: Any, base: Any, graph: dict[str, set[str]], doc: dict | None = None, sent: tuple | None = None
+) -> tuple[dict, set[str]]:
+    """What the saved decisions would do (``sent``: as they were sent; ``doc``: these instead), read while a run works, and
+    the steps they touch."""
     from .. import feedback  # noqa: PLC0415
 
-    got = feedback.apply_to_run(ctx, base, dry_run=True, peek=True, direction=doc)
+    got = feedback.apply_to_run(ctx, base, dry_run=True, peek=True, direction=doc, sent=sent)
     return got, touched(graph, got["rerun_from"])
 
 

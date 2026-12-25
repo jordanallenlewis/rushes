@@ -607,6 +607,57 @@ def describe(entry: dict, pack: dict) -> str:
     return _say("; ".join(parts) or f"change {what}")
 
 
+def of_note(r: dict, pack: dict, ctx: Any = None) -> list[dict]:
+    """What a note of the phrasebook did (one of ``feedback.apply``'s ``notes``), as changes like ``parse`` gives them, so
+    the player shows it like a change made by hand. One nobody can point at in the review has only its words (``say``)."""
+    if r["status"] != "applied" or r.get("scope") == "always":
+        return []
+    if "key" in r:
+        stage = fb.rerun_from([{"path": f"profile.{r['key']}"}], ctx)
+        return [{"profile": {r["key"]: r["value"]}, "say": str(r["text"]), "stage": stage, "t": r["t"]}]
+    index, entries = _index(pack), []
+    if "reject" in r:
+        entries = [{"id": r["reject"], "action": "reject"}]
+    elif "change" in r:
+        entries = [{"id": r["change"], "action": "change", "hold": r["hold"]}]
+    for sid in r.get("keep") or []:
+        entries += [{"id": e["id"], "action": "reject"} for e in pack.get("removed") or [] if e.get("sid") == sid]
+    for sid in r.get("cut") or []:
+        for e in pack.get("cuts") or []:
+            if sid not in (e.get("sids") or []) or e.get("cold_open"):
+                continue
+            if e["sids"] == [sid]:
+                entries.append({"id": e["id"], "action": "reject"})
+                continue
+            said = next((x for x in e.get("sentences") or [] if x["sid"] == sid), None)  # one of several: its words go
+            mine = lambda w: said is not None and said["src0"] <= (w["src0"] + w["src1"]) / 2 <= said["src1"]  # noqa: B023, E731
+            refs = [w["ref"] for w in e.get("words") or [] if not w.get("out") and mine(w)]
+            entries += [{"id": e["id"], "action": "change", "words": {"out": refs}}] if refs else []
+    out = []
+    for entry in entries:
+        sec, e = index.get(entry["id"], ("", {}))
+        if e:
+            span = _span(sec, e)
+            entry = {"id": entry["id"], "rev": e["rev"], **entry}
+            stage = stage_of(sec, e, ctx)
+            out.append({"decision": entry, "say": describe(entry, pack), "stage": stage, "t": span[0] if span else r["t"]})
+    return out or [{"say": str(r["text"]), "stage": fb.rerun_from(r.get("changes") or [], ctx), "t": r["t"]}]
+
+
+def shown(ctx: Any, parsed: dict, res: dict) -> list[dict]:
+    """All an applied message changed (``feedback.apply_to_run``'s answer), for the player: what was read in it, else what
+    the phrasebook did, and never nothing when the edit is another one now."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    if not (res["edits_changed"] or res["always"]):
+        return []
+    out = list(parsed.get("changes") or [])
+    if not out and res["notes"]:
+        pack = read_artifact(Path(ctx.outdir) / "work/draft/review.json", "review_pack")
+        out = [c for r in res["notes"] for c in of_note(r, pack, ctx)]
+    return out or [{"say": "This change", "stage": res["rerun_from"], "t": None}]
+
+
 def parse_to_run(
     ctx: Any,
     base_profile: Any,

@@ -44,17 +44,33 @@ def load(take: Path) -> dict:
     return read_artifact(p, "thread")
 
 
-def _merge(doc: dict, parsed: dict, note: dict | None) -> dict:
+def _record(p: Path, kind: str) -> dict:
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    return read_artifact(p, kind) if p.exists() else {}
+
+
+def _merge(
+    doc: dict, parsed: dict, note: dict | None, waits: set[str] | frozenset[str] = frozenset(), together: bool = False
+) -> dict:
     """``feedback.json`` with the parsed direction's entries in it (one entry per decision id: the newest wins) or,
-    when nothing read it, the note (once)."""
+    when nothing read it, the note (once). ``waits`` (``feedback.waits``): what the file asks for that is not in the edit
+    yet. It is never lost to a message about the same thing: it stays as it is and the message is applied on its own, or,
+    with ``together`` (the whole file is applied next), the two become one entry."""
     doc = {"schema": "rushes.feedback/1", **{k: v for k, v in doc.items() if k != "schema"}}
     decisions = list(doc.get("decisions") or [])
     profile = dict(doc.get("profile") or {})
     for c in parsed.get("changes") or []:
         if "decision" in c:
-            decisions = [d for d in decisions if d["id"] != c["decision"]["id"]] + [c["decision"]]
+            entry = c["decision"]
+            old = next((d for d in decisions if d["id"] == entry["id"]), None)
+            if old and entry["id"] in waits:
+                if not together:
+                    continue
+                entry = fb.added(old, entry)
+            decisions = [d for d in decisions if d["id"] != entry["id"]] + [entry]
         else:
-            profile |= c["profile"]
+            profile |= {k: v for k, v in c["profile"].items() if together or f"profile.{k}" not in waits}
     doc["decisions"] = decisions
     if profile:
         doc["profile"] = profile
@@ -119,7 +135,9 @@ def say(
         )
         # what a language model read into the message is the model's choice, not the person's
         with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
-            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+            doc = fb.read_doc(take)
+            waits = fb.waits(doc, _record(run / fb.LOG_FILE, "feedback_log"), _record(take / "edits.json", "edits"))
+            fb.save(take, run, _merge(doc, parsed, note, waits, together=True), base_profile)
         res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])

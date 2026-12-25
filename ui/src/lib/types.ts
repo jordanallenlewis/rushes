@@ -807,6 +807,7 @@ export interface DirectionAnswer {
   understood: boolean;
   /** rules: the deterministic parser; model: the profile's language model proposed it; null: not understood. */
   via: 'rules' | 'model' | null;
+  /** One without a decision and without a profile value is a change the review has no part for: `say` is all there is. */
   changes: { decision?: FeedbackDecision; profile?: Record<string, unknown>; say: string; stage: string | null; t: number | null }[];
   /** Understood, but it would spoil the picture (captions over a face): `message` says what works. Never kept as a note. */
   refused?: boolean;

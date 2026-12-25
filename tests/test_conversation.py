@@ -53,6 +53,106 @@ def test_undo_one_change_preserves_later_work(ctx):
     assert not read_artifact(ctx.take / "edits.json", "edits").get("profile")
 
 
+def test_a_message_that_replaced_another_can_be_undone_and_the_first_one_is_back(ctx):
+    """The log marks what left the feedback file (``left``): neither that mark nor a later one stands in the way."""
+    from rushes import feedback, review_pack
+
+    c = review_pack.build(ctx.outdir, take=ctx.take)["captions"][0]
+    say = lambda text: conversation.turn(ctx, "change", f'change this caption to "{text}"', None, c["id"], None)  # noqa: E731
+    say("first words")
+    say("second words")
+    log = read_artifact(ctx.outdir / feedback.LOG_FILE, "feedback_log")["applied"]
+    assert [bool(r.get("left")) for r in log] == [True, False]
+    conversation.turn(ctx, "change", "no music", None, None, None)
+    conversation.turn(ctx, "undo", "Undo", None, None, "m4")
+    assert read_artifact(ctx.take / "edits.json", "edits")["captions"][0]["text"] == "first words"
+    log = read_artifact(ctx.outdir / feedback.LOG_FILE, "feedback_log")["applied"]
+    assert [(r["section"], r.get("left")) for r in log] == [("captions", None), ("notes", None)]
+    conversation.turn(ctx, "undo", "Undo", None, None, "m2")
+    assert not read_artifact(ctx.take / "edits.json", "edits").get("captions")
+
+
+def test_a_message_leaves_a_choice_that_was_saved_and_not_applied(ctx):
+    """New words in the chat, while a length for that caption is saved and waits for Apply: Apply still sets it."""
+    from rushes import feedback, review_pack
+
+    c = review_pack.build(ctx.outdir, take=ctx.take)["captions"][0]
+    mine = {"id": c["id"], "rev": c["rev"], "action": "change", "hold": 1.5}
+    feedback.save(ctx.take, ctx.outdir, {"decisions": [mine]}, ctx.profile)
+    conversation.turn(ctx, "change", 'change this caption to "Other words"', None, c["id"], None)
+    assert "hold" not in read_artifact(ctx.take / "edits.json", "edits")["captions"][0]  # nobody asked for that yet
+    assert feedback.read_doc(ctx.take)["decisions"] == [mine]
+    assert feedback.apply_to_run(ctx, ctx.profile)["edits_changed"]
+    row = read_artifact(ctx.take / "edits.json", "edits")["captions"][0]
+    assert (row["text"], row["hold"]) == ("Other words", 1.5)
+
+
+def shown(ctx, text, at=None, about=None):
+    said = conversation.turn(ctx, "change", text, at, about, None)
+    assert said["reply"]["status"] == "applied", said["reply"]
+    return said["shows"]
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "stage"),
+    [
+        ("no music", "sound.music", "audio"),
+        ("captions bigger", "captions.size", "captions"),
+        ("pauses are too long", "cut.max_pause", "cut"),
+    ],
+)
+def test_a_wish_for_the_whole_video_is_told_to_the_player(ctx, text, key, stage):
+    (c,) = shown(ctx, text)
+    assert c["profile"] == {key: read_artifact(ctx.take / "edits.json", "edits")["profile"][key]}
+    assert c["say"] == text and c["stage"]
+
+
+def test_a_wish_about_one_moment_is_told_to_the_player_as_the_decision_it_is(ctx):
+    from rushes import review_pack
+
+    pack = review_pack.build(ctx.outdir, take=ctx.take)
+    card = pack["graphics"][0]
+    (c,) = shown(ctx, "hold this 2 seconds longer", card["out0"])
+    assert (c["decision"]["id"], c["decision"]["rev"], c["decision"]["action"]) == (card["id"], card["rev"], "change")
+    assert c["decision"]["hold"] == pytest.approx(card["out1"] - card["out0"] + 2) and c["stage"] == "graphics"
+    cap = pack["captions"][0]
+    (c,) = shown(ctx, "hide that caption", cap["t0"])
+    assert (c["decision"]["id"], c["decision"]["action"], c["stage"]) == (cap["id"], "reject", "captions")
+    piece = pack["cuts"][-1]
+    (c,) = shown(ctx, "cut this sentence", piece["out0"] + 0.05)
+    assert (c["decision"]["id"], c["decision"]["action"], c["stage"]) == (piece["id"], "reject", "cut")
+
+
+def test_one_sentence_of_a_longer_piece_goes_by_its_words():
+    from rushes import directions
+
+    word = lambda n, **more: {"ref": f"w{n}", "text": "x", "src0": n, "src1": n + 0.5, **more}  # noqa: E731
+    pack = {
+        "cuts": [
+            {
+                "id": "cut:1", "rev": "r", "n": 1, "sids": [3, 4], "out0": 0.0, "out1": 4.0, "src0": 0.0, "src1": 4.0,
+                "sentences": [{"sid": 3, "src0": 0, "src1": 1.5}, {"sid": 4, "src0": 2, "src1": 3.5}],
+                "words": [word(0), word(1), word(2, out="hand"), word(3)],
+            }
+        ],
+        "removed": [{"id": "removed:7", "rev": "q", "sid": 7, "src0": 5.0, "src1": 6.0, "text": "again"}],
+    }  # fmt: skip
+    note = {"status": "applied", "scope": "video", "text": "cut this", "t": 2.5}
+    (c,) = directions.of_note(note | {"cut": [4]}, pack)
+    assert c["decision"] == {"id": "cut:1", "rev": "r", "action": "change", "words": {"out": ["w3"]}}
+    (c,) = directions.of_note(note | {"keep": [7]}, pack)
+    assert c["decision"] == {"id": "removed:7", "rev": "q", "action": "reject"}
+    # nothing in the review stands for it: its words are told, so the player can say that it comes with the update
+    (c,) = directions.of_note(note | {"cut": [9], "changes": [{"path": "cut", "op": "add", "value": [9]}]}, pack)
+    assert c == {"say": "cut this", "stage": "cut", "t": 2.5}
+    assert directions.of_note(note | {"status": "no_target"}, pack) == []
+
+
+def test_what_changes_nothing_is_not_told_to_the_player(ctx):
+    assert shown(ctx, "no music")
+    assert conversation.turn(ctx, "change", "no music", None, None, None)["shows"] == []
+
+
 def test_proposal_does_not_receive_file_text(ctx, monkeypatch):
     from rushes import feedback
 

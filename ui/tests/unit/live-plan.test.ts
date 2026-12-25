@@ -7,7 +7,7 @@ import { litSteps, putCues, wordSteps, type CaptionLay } from '../../src/lib/cap
 import { withStills } from '../../src/lib/clearVideo';
 import { inOrder, layered, LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, timed, trackOf } from '../../src/lib/tracks';
-import { changesFrom, withChanges, withPart, type Change } from '../../src/lib/changes';
+import { changesFrom, fromDirection, withChanges, withPart, type Change } from '../../src/lib/changes';
 import { toFeedback, emptyFeedback } from '../../src/lib/reviewModel';
 import type { ReviewPack } from '../../src/lib/types';
 
@@ -466,6 +466,35 @@ describe('a change asked for in the chat', () => {
     live.drop('m4');
     expect(live.held).toHaveLength(1);
     live.drop('m2');
+    expect(live.held).toEqual([]);
+  });
+  it('turns the music or the effects off at once, and says of every other wish that it comes with the update', () => {
+    const wish = (profile: Record<string, unknown>) => fromDirection({ changes: [{ profile, say: 'x', stage: 'audio', t: 0 }] } as never);
+    const hear = (c: Change[], mix = 'mix.wav') => changed({ ...plan, sound: { ...plan.sound, mix } }, pack, c, {}).sound.mix;
+    const [quiet, plain] = [wish({ 'sound.music': 'none' }), wish({ 'sound.sfx': 'off' })];
+    expect([hear(quiet), hear(plain, 'mix_sfx.wav')]).toEqual(['voice_bus.wav', 'mix.wav']);
+    expect([notShown(pack, plan, quiet, {}), notShown(pack, plan, plain, {})]).toEqual([null, null]);
+    // a room tone that stays: the mix without the music is not there yet
+    const room = { ...pack, sound: [...pack.sound!, { id: 'ambience:room', rev: '1' }] } as ReviewPack;
+    expect(changed(plan, room, quiet, {}).sound.mix).toBe('mix.wav');
+    expect(notShown(room, plan, quiet, {})).toMatch(/hear this change after the update/);
+    for (const profile of [{ 'captions.size': 0.05 }, { 'cut.max_pause': 0.4 }, { 'sound.music': 'pack' }, { 'sound.music_under_db': 21 }]) expect(notShown(pack, plan, wish(profile), {})).toMatch(/after the update/);
+    expect(notShown({ ...pack, sound: [] }, plan, quiet, {})).toMatch(/after the update/);
+  });
+  it('says so for what nothing on the picture stands for, whoever asked', async () => {
+    const other = fromDirection({ changes: [{ say: 'Script line 2: use take 1', stage: 'cut', t: null }] } as never);
+    expect(other).toMatchObject([{ id: 'chat:Script line 2: use take 1', stage: 'cut' }]);
+    for (const c of [...other, change('chapter:1', { title: 'New' }), { id: 'cold_open:1', label: '', action: 'reject' as const }, change('layout:1', {}), change('overlay:camoverlay:1', { params: { shape: 'circle' } })]) expect(notShown(pack, plan, [c], {})).toMatch(/after the update/);
+    expect(notShown(pack, plan, [{ id: 'note:1:0', label: 'look here' }, change('overlay:camoverlay:1', { params: { corner: 'top-left' } })], {})).toBeNull();
+    let next: LiveAnswer = { ...plan, waiting: [] };
+    const live = new LiveEdit(async () => next, () => {});
+    await live.refresh();
+    live.keep(other);
+    next = { ...plan, rev: 'r2', stamps: { ...plan.stamps, audio: 'a2' }, waiting: [] };
+    await live.refresh();
+    expect(live.held).toHaveLength(1);
+    next = { ...plan, rev: 'r3', stamps: { ...plan.stamps, cut: 'c2' }, waiting: [] }; // the step it starts at has run
+    await live.refresh();
     expect(live.held).toEqual([]);
   });
   it('adds to what was changed before, unless it is a no', () => {

@@ -236,6 +236,95 @@ def test_a_message_is_on_the_picture_before_the_run_has_it(root):
     assert done["shows"] == r["changes"] and done["reply"]["id"]
 
 
+def during(box, *decisions, **more):
+    """Save this feedback file and send it to the run, as Apply in the studio does."""
+    fb = {"schema": "rushes.feedback/1", "decisions": list(decisions), **more}
+    r = box.c.post("/api/takes/take1/feedback", json=fb)
+    assert r.status_code == 200, r.text
+    r = box.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+    assert r.status_code == 202, r.text
+
+
+def say(box, text, about=None):
+    r = box.c.post("/api/takes/take1/thread", json={"mode": "change", "text": text, "id": about, "during": True})
+    assert r.status_code == 202, r.text
+    return r.json()["data"]["waiting"]
+
+
+def hand(e, **fields):
+    return {"id": e["id"], "rev": e["rev"], "action": "change", **fields}
+
+
+def test_a_message_and_a_change_by_hand_to_one_caption_are_both_in_the_edit(root):
+    """The message waits, and the hand change is sent meanwhile: each is applied as it was asked, in that order."""
+    box = Box(root, [["matte"], []])
+    box.start()
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    say(box, 'change this caption to "Other words"', c["id"])
+    during(box, hand(c, hold=1.5))
+    box.finish("matte")
+    box.until(lambda: [w["state"] for w in box.waiting()] == ["applied", "applied"])
+    got = box.edits()["captions"][0]
+    assert (got["text"], got["hold"]) == ("Other words", 1.5)
+    assert box.waiting()[1]["result"]["applied"][0]["id"] == c["id"]  # it is told as done because it was done
+    again = box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True}).json()["data"]
+    assert not again["edits_changed"] and not again["conflicts"]  # and the file asks for nothing else now
+
+
+def test_what_was_asked_last_of_one_thing_is_what_the_edit_has(root):
+    box = Box(root, [["matte"], []])
+    box.start()
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    say(box, 'change this caption to "Said first"', c["id"])
+    say(box, "captions at the top")
+    during(box, hand(c, text="Typed last"), profile={"captions.position": 0.5})
+    box.finish("matte")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    assert box.edits()["captions"][0]["text"] == "Typed last" and box.edits()["profile"]["captions.position"] == 0.5
+    again = box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True}).json()["data"]
+    assert not again["edits_changed"]
+
+
+def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
+    """Apply sends what was there when it was pressed; a later choice in the file is not applied behind your back."""
+    box = Box(root, [["matte"], []])
+    box.start()
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    during(box, hand(c, hold=1.5))
+    later = {"schema": "rushes.feedback/1", "decisions": [hand(c, hold=2.5)]}
+    assert box.c.post("/api/takes/take1/feedback", json=later).status_code == 200
+    box.finish("matte")
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    assert box.edits()["captions"][0]["hold"] == 1.5
+    saved = json.loads((box.take / "feedback.json").read_text())
+    assert saved["decisions"][0]["hold"] == 2.5
+
+
+@pytest.mark.parametrize(
+    ("text", "what"),
+    [
+        ("no music", {"profile": {"sound.music": "none"}}),
+        ("captions bigger", {"profile": {"captions.size"}}),
+        ("hold this 2 seconds longer", {"decision": "change"}),
+        ("cut this sentence", {"decision": "reject"}),
+    ],
+)
+def test_a_wish_the_phrasebook_reads_is_on_the_picture_before_the_run_has_it_too(root, text, what):
+    box = Box(root, [["matte"], []])
+    box.start()
+    at = box.graphic()["out0"] if "hold" in text else 0.05
+    r = box.c.post("/api/takes/take1/thread", json={"mode": "change", "text": text, "at": at, "during": True})
+    (c,) = r.json()["data"]["waiting"]["changes"]
+    if "profile" in what:
+        assert set(c["profile"]) == set(what["profile"])
+    else:
+        assert c["decision"]["action"] == what["decision"]
+    assert not box.edits()
+    box.finish("matte")
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    assert box.waiting()[0]["result"]["shows"] == [c]
+
+
 def test_a_message_only_a_model_can_read_is_read_while_the_run_works(root, monkeypatch):
     from rushes import directions
 

@@ -159,6 +159,8 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
   return out;
 }
 
+/** The id of an applied change the review has no part for, such as another take of a line: only the update shows it. */
+export const UNPLACED = 'chat:';
 /** What `rushes feedback parse` proposed for a typed direction, as pending changes in its plain words. */
 export function fromDirection(a: DirectionAnswer): Change[] {
   return a.changes.map((c) => {
@@ -167,7 +169,8 @@ export function fromDirection(a: DirectionAnswer): Change[] {
       const k = Object.keys(c.profile)[0];
       return { id: `profile:${k}`, profile: c.profile, ...base };
     }
-    const d = c.decision!;
+    const d = c.decision;
+    if (!d) return { id: `${UNPLACED}${c.say}`, ...base };
     const rev = d.rev ? { rev: d.rev } : {};
     if (d.action === 'reject') return { id: d.id, ...rev, action: 'reject' as const, ...base };
     const fb: ChangeFields = {};

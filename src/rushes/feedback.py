@@ -419,8 +419,9 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             new["hide"] = True
         else:  # new words keep the time set earlier, and the other way round; the time is kept from its first word on
             new |= {k: old[k] for k in ("shift", "hold") if k in old}
-            if old.get("text"):  # without the words that went out since
-                new["text"] = " ".join(str(e["text"]).split()) if "row" in e else old["text"]
+            if old.get("text"):  # without the words that went out since, and with the ones that came back
+                other = "row" in e or None not in (old.get("to"), new.get("to")) and ms(float(old["to"])) != ms(new["to"])
+                new["text"] = " ".join(str(e["text"]).split()) if other else old["text"]
             if "text" in entry:
                 new["text"] = str(entry["text"])
             if "time" in entry:
@@ -813,13 +814,57 @@ def _in_place(change: dict, entry: dict, ed: dict) -> bool:
 
 
 def mark_left(log: dict, *docs: dict) -> bool:
-    """Mark the applied entries none of the feedback files ``docs`` holds any more (``left``): one that is in a later file
-    was asked for again. Returns whether a mark is new."""
+    """Mark the applied entries and notes none of the feedback files ``docs`` holds any more (``left``): one that is in a
+    later file was asked for again. Returns whether a mark is new."""
     here = {entry_fp(d) for doc in docs for d in doc.get("decisions") or []}
+    here |= {note_fp(n) for doc in docs for n in doc.get("notes") or []}
     new = [r for r in log.get("applied") or [] if r["entry"] not in here and not r.get("left")]
     for r in new:
         r["left"] = True
     return bool(new)
+
+
+def waits(doc: dict, log: dict, edits: dict, since: tuple[dict, dict] | None = None) -> set[str]:
+    """What a feedback file asks for that no apply has done: decision ids, and ``profile.<key>`` for a value. ``since``:
+    the file and the applied-log as they were earlier; what was written into the file after that and not applied yet waits
+    too, also when the same was asked for and done before."""
+    rows = [r["entry"] for r in log.get("applied") or []]
+    values = [(r["key"], r["value"]) for r in log.get("settings") or []]
+    old, then = since or ({}, {})
+    had = [entry_fp(d) for d in old.get("decisions") or []]
+    rows_then = [r["entry"] for r in then.get("applied") or []]
+    values_then = [(r["key"], r["value"]) for r in then.get("settings") or []]
+    out = set()
+    for d in doc.get("decisions") or []:
+        fp = entry_fp(d)
+        again = since is not None and fp not in had and rows.count(fp) <= rows_then.count(fp)
+        if d["action"] != "approve" and (fp not in rows or again):
+            out.add(str(d["id"]))
+    now, was = edits.get("profile") or {}, old.get("profile") or {}
+    for k, v in (doc.get("profile") or {}).items():
+        again = since is not None and was.get(k) != v and values.count((k, v)) <= values_then.count((k, v))
+        if now.get(k) != v and ((k, v) not in values or again):
+            out.add(f"profile.{k}")
+    return out
+
+
+def added(old: dict, new: dict) -> dict:
+    """Two change entries for one decision as one: the later one's fields on top of the earlier one's, key by key where a
+    field has keys (``added`` in ui/src/lib/live.svelte.ts). A reject, or another ``rev``, and the later one stands alone."""
+    if old["action"] != "change" or new["action"] != "change" or old.get("rev") != new.get("rev"):
+        return new
+    out = {**old, **new}
+    for f in ("edges", "params"):
+        if f in old and f in new:
+            out[f] = {**old[f], **new[f]}
+    if "words" in old and "words" in new:
+        words = {}
+        for k, no in (("out", "back"), ("back", "out")):
+            refs = dict.fromkeys([*(old["words"].get(k) or []), *(new["words"].get(k) or [])])
+            if left := [r for r in refs if r not in (new["words"].get(no) or [])]:
+                words[k] = left
+        out["words"] = words
+    return out
 
 
 def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
@@ -1439,12 +1484,14 @@ def apply_to_run(
     direction: dict | None = None,
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
+    sent: tuple[dict, dict[str, str]] | None = None,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
-    holds the folder, without its locks. Returns the command's data."""
+    holds the folder, without its locks. ``sent``: the feedback file as it was when somebody pressed Apply, and who made
+    its entries (``authors``), where the file can have changed since. Returns the command's data."""
     from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
@@ -1460,13 +1507,13 @@ def apply_to_run(
     elif decisions is not None:
         doc = {"schema": schema_id("feedback"), "decisions": decisions}
     else:
-        doc = load(take)
+        doc = copy.deepcopy(sent[0]) if sent else load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
         # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
         by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
     else:
-        by = authors(take)
+        by = sent[1] if sent else authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")

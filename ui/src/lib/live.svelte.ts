@@ -16,6 +16,9 @@ const STEP: [RegExp, string][] = [
 /** The step whose file shows a change, as the plan names it. */
 export const stepOf = (id: string) => STEP.find(([re]) => re.test(id))?.[1] ?? 'audio';
 
+/** A change that names no part of the review goes by the step it starts at. */
+const stampOf = (c: Change, stamps: Record<string, string>) => (!STEP.some(([re]) => re.test(c.id)) && c.stage && c.stage in stamps ? c.stage : stepOf(c.id));
+
 interface Kept { change: Change; stamp: string; from?: string }
 const read = (changes?: DirectionAnswer['changes']) => (changes?.length ? fromDirection({ changes } as DirectionAnswer) : []);
 
@@ -104,7 +107,7 @@ export class LiveEdit {
     } else {
       const next = got;
       this.plan = next;
-      this.kept = this.kept.filter((k) => next.stamps[stepOf(k.change.id)] === k.stamp);
+      this.kept = this.kept.filter((k) => next.stamps[stampOf(k.change, next.stamps)] === k.stamp);
     }
     for (const w of got.waiting) if (!this.came.has(w.id)) this.came.set(w.id, this.known ? Date.now() : (w.at ?? 0) * 1000);
     this.known = true;
@@ -119,7 +122,7 @@ export class LiveEdit {
     const stamps = this.plan?.stamps;
     if (!stamps || !changes.length) return;
     // each on its own: when a message is undone, what was asked before it stays
-    this.kept = [...this.kept, ...changes.map((c) => ({ change: { ...c, asked: c.asked ?? Date.now() }, stamp: stamps[stepOf(c.id)], from }))];
+    this.kept = [...this.kept, ...changes.map((c) => ({ change: { ...c, asked: c.asked ?? Date.now() }, stamp: stamps[stampOf(c, stamps)], from }))];
   }
   /** What a message changed, written now (`from`: its answer). */
   keepSaid(changes: DirectionAnswer['changes'] | undefined, from: string): void { this.keep(read(changes), from); }

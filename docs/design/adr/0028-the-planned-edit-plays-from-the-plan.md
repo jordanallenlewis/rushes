@@ -42,7 +42,10 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
   cut, the camera on a changed cut, the short dissolve over a cut beside a camera move, a slow camera path without one of
   its parts, a close-up beside a changed move, a move that evens out a cut, how a new text breaks into two rows, the line a video opens on, and where a caption stands with `captions.place = "auto"`.
 - A message is read when it is sent, and what it was read as is laid on the picture like a change made by hand. When only
-  a language model can read it, that happens while the run works, and the run writes what was read.
+  a language model can read it, that happens while the run works, and the run writes what was read. What the player cannot
+  draw is said under the player.
+- A change that waits for a run is applied as it was when it was sent, each on its own and in the order it was asked. A
+  message leaves alone what the feedback file still asks for by hand; the edit itself holds the fields of both.
 - A run that reads the recording or plans the cut makes the light copies meanwhile (`rushes.play_copies`), not only one
   the studio started. A run of later steps alone does not. Until there is a copy, the first picture is a still from the
   recording.

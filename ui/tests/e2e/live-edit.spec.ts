@@ -378,6 +378,58 @@ test('a change asked for in the chat while a run works is on the picture before 
   now.waiting = [{ ...item, state: 'refused', changes: [], why: 'That card is no longer in the edit.', result: null }];
 });
 
+test('a wish the player cannot draw is named under the picture, and one it can shows at once', async ({ page }) => {
+  const now = await live(page);
+  await page.route('**/api/runs', (route) => route.fulfill({ json: { ok: true, command: 'runs', data: [{ run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [], started: 1 }] } }));
+  const wishes: Record<string, object> = {
+    'captions bigger': { profile: { 'captions.size': 0.05 }, say: 'captions bigger', stage: 'captions', t: 0 },
+    'hide that caption': { decision: { id: pack.captions[0].id, rev: pack.captions[0].rev, action: 'reject' }, say: 'Remove the caption', stage: 'captions', t: 0 },
+  };
+  await page.route('**/api/takes/sample-take/thread*', async (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { ok: true, command: 'thread show', data: { messages: [], waiting: [] } } });
+    const { text } = route.request().postDataJSON() as { text: string };
+    const item = { id: `c${now.waiting.length}`, kind: 'chat', say: text, state: 'waiting', why: null, result: null, changes: [wishes[text]] };
+    now.waiting = [...now.waiting, item];
+    return route.fulfill({ status: 202, json: { ok: true, command: 'thread say', data: { message: null, reply: null, rerun_from: null, next: null, run: null, waiting: item } } });
+  });
+  await open(page);
+  await mark(page, pack.captions[0].id).click();
+  await expect(page.getByText('This change shows after the update.')).toHaveCount(0);
+  await expect(page.locator('[data-letters]')).toHaveText(pack.captions[0].text);
+  await page.keyboard.press('d');
+  await page.getByLabel('Message to Rushes').fill('captions bigger');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('This change shows after the update.')).toBeVisible();
+  await page.getByLabel('Message to Rushes').fill('hide that caption');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-letters]')).toHaveText('');
+});
+
+for (const ok of [false, true])
+  test(ok ? 'after a finished run the picture is the plan again' : 'after a failed run the picture keeps what is in the edit and was not made', async ({ page }) => {
+    const now = await live(page);
+    let runs = [{ run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [], started: 1 }];
+    await page.route('**/api/runs', (route) => route.fulfill({ json: { ok: true, command: 'runs', data: runs } }));
+    let say = (_type: string, _more: object) => {};
+    await page.routeWebSocket(/\/events/, (ws) => {
+      let seq = 0;
+      say = (type, more) => ws.send(JSON.stringify({ schema: 'rushes.event/1', seq: seq++, t: seq, run: 'r1', type, stage: null, ...more }));
+      say('run_start', { stages: ['captions', 'render'], profile: 'talking-head' });
+    });
+    const c = pack.captions[0];
+    const item = { id: 'c1', kind: 'chat', say: 'x', state: 'waiting', why: null, result: null, changes: [{ decision: { id: c.id, rev: c.rev, action: 'change', text: 'Other words' }, say: 'Other words', stage: 'captions', t: 0 }] };
+    now.waiting = [item];
+    await open(page);
+    await mark(page, c.id).click();
+    await expect(page.locator('[data-letters]')).toHaveText('Other words');
+    now.waiting = [{ ...item, state: 'applied', result: { shows: item.changes, message: { id: 'm1' }, reply: { id: 'm2', from: 'rushes', status: 'applied', text: 'Done.' } } }];
+    await page.waitForTimeout(1500);
+    runs = []; // it stopped before the captions were made again
+    say('run_end', { ok, failed: ok ? null : 'render', secs: 1 });
+    await page.waitForTimeout(4000);
+    await expect(page.locator('[data-letters]')).toHaveText(ok ? c.text : 'Other words');
+  });
+
 test('a change asked for in the chat shows over a change made by hand before it', async ({ page }) => {
   const now = await live(page);
   await page.route('**/api/runs', (route) => route.fulfill({ json: { ok: true, command: 'runs', data: [{ run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [], started: 1 }] } }));
