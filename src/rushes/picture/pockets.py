@@ -47,9 +47,8 @@ POCKET_VERSION = 1  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: a patch holds a diamond of this radius, a soft rim or contour does not
 FEW = 0.02  # share of a patch left undecided by the same picture that is not worth a look at the colours
-LEANS_TO_ROOM = 0.4  # a patch of at most this mean alpha may be a gap on the word of the room next to it ...
-OPENS_TO_ROOM = 0.75  # ... and up to this one where the picture just changed from the subject to that
-CUT_SHARE = 0.5  # more of the picture than this differs between two frames: another shot
+LEANS_TO_ROOM = 0.4  # a patch of at most this mean alpha may be a gap on the word of the room next to it
+CUT_SHARE = 0.5  # more of the picture, or of the subject's place, than this differs between two frames: another shot
 ROOM_SAMPLES = 8  # pictures the room's colour at the patch is taken over, at most
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
 
@@ -103,13 +102,16 @@ def _nearest(values: np.ndarray, known: np.ndarray) -> np.ndarray:
     return values[tuple(index)]
 
 
-def _shot(rgbs: Sequence[np.ndarray], i: int) -> tuple[int, int]:
+def _shot(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int) -> tuple[int, int]:
     """The frames ``[first, end)`` around ``i`` with no picture cut between them: a sure answer of another shot, a title
-    card too, says nothing about this one."""
+    card too, says nothing about this one. Two dark pictures can be alike all over; then the subject is somewhere else."""
 
     def cut(k: int) -> bool:  # between frames k - 1 and k
         a, b = (rgbs[j][::8, ::8].astype(np.float32) / 255.0 for j in (k - 1, k))
-        return float(np.mean(_distance(a, b) > DIFF_LOW)) > CUT_SHARE
+        if float(np.mean(_distance(a, b) > DIFF_LOW)) > CUT_SHARE:
+            return True
+        one, two = (alphas[j][::4, ::4] >= 0.5 for j in (k - 1, k))
+        return np.count_nonzero(one ^ two) > CUT_SHARE * max(1, np.count_nonzero(one | two))
 
     first, end = i, i + 1
     while first > 0 and not cut(first):
@@ -152,7 +154,7 @@ def settle(
     patch = half_open(alpha)
     if patch is None:
         return None
-    first, end = _shot(rgbs, i)
+    first, end = _shot(alphas, rgbs, i)
     ours = [decided[k] if k < min(i, len(decided)) else None for k in range(first, end)]
     alphas, rgbs, i = alphas[first:end], rgbs[first:end], i - first
     h, w = alpha.shape
@@ -213,8 +215,7 @@ def settle(
         rest = before >= CLEAR_ALPHA
         labels, count = ndi.label(here)
         mean = np.asarray(ndi.mean(a, labels, np.arange(count + 1)))[labels]
-        opens = (mean <= OPENS_TO_ROOM) & (before >= 0.5) if i > 0 else np.zeros(here.shape, bool)  # it changed: see 1
-        leans = todo & ~known & ((mean <= LEANS_TO_ROOM) | opens)
+        leans = todo & ~known & (mean <= LEANS_TO_ROOM)
         if leans.any():
             wide = around(40 * px)
             clear_now = ndi.binary_erosion(alphas[i][wide] < CLEAR_ALPHA, iterations=px)

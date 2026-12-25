@@ -637,6 +637,7 @@ def band_range_luma(
     frame: np.ndarray,
     quantum: float = 0.0,
     clipped: np.ndarray | None = None,
+    grain: np.ndarray | None = None,
 ) -> tuple[int, int, int]:
     """`band_range` on float32 luma maps in [0, 1], avoiding three full RGB frames in the YUV fast path.
 
@@ -644,10 +645,9 @@ def band_range_luma(
     so their relative error can be one code value; include that uncertainty at the range boundary rather than
     counting an encoding-rounding tie as a picture defect.
 
-    A ``clipped`` pixel counts unless the clamp changed nothing an eye can see: the output there is what belongs there, a
+    A ``clipped`` pixel always counts. One of ``grain``, where only the added noise left the range, counts unless the clamp changed nothing an eye can see: the output there is what belongs there, a
     plain composite of the source and the blurred background, to within the smallest step an eye can tell in black
-    (`BLACK_STEP`) or, for single noisy pixels, twice that step in white (`WHITE_STEP`). That is asked only close to black or white, where grain alone reaches the end of
-    the range; anywhere else a clamp is a colour pushed out of range and counts.
+    (`BLACK_STEP`) or, for single noisy pixels, twice that step in white (`WHITE_STEP`). That is asked only close to black or white, the only places noise gets there.
     """
     a = np.asarray(alpha, np.float32)
     band = (a >= EDGE_LO) & (a < 1.0)
@@ -658,7 +658,8 @@ def band_range_luma(
     H, W = a.shape
     size = 2 * r + 1
     clipped_map = np.zeros_like(band) if clipped is None else np.asarray(clipped, bool)
-    if clipped_map.shape != band.shape:
+    grain_map = np.zeros_like(band) if grain is None else np.asarray(grain, bool)
+    if clipped_map.shape != band.shape or grain_map.shape != band.shape:
         raise ValueError("band_range_luma: clipped map and alpha must have the same shape")
     bad = total = clipped_total = 0
     rows, cols = np.nonzero(band)
@@ -681,7 +682,7 @@ def band_range_luma(
             off = np.abs(yo[core] - belongs)
             black = (np.maximum(yo[core], belongs) <= 2.0 * BLACK_STEP) & (off < BLACK_STEP)
             white = (np.minimum(yo[core], belongs) >= 1.0 - BLACK_STEP) & (off < 2.0 * WHITE_STEP)
-            clipped_core = bc & clipped_map[core] & ~black & ~white
+            clipped_core = bc & (clipped_map[core] | (grain_map[core] & ~black & ~white))
             fail = bc & ((yo[core] < lo[inner] - tolerance) | (yo[core] > hi[inner] + tolerance))
             bad += int((fail | clipped_core).sum())
             total += int(bc.sum())

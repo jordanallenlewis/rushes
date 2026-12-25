@@ -86,7 +86,8 @@ def test_an_opening_gap_is_never_half_see_through(tmp_path, stride):
     for i, a in enumerate(out):
         assert _half(a) == 0, i
         assert interior_dips(a)["dip_fraction"] <= DIP_FRACTION_LIMIT, i
-        assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * gaps[-1].sum() + 40, i  # and the right answer
+        if i > OPENING.start:  # and the right answer, at the latest one frame after the first sliver of the chair
+            assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * gaps[-1].sum() + 40, i
 
 
 def test_a_gap_that_closes_and_opens_again_shows_the_room_it_showed_before():
@@ -117,12 +118,21 @@ def test_a_soft_outline_is_left_to_the_model():
 
 
 def test_a_settled_gap_is_not_put_back_as_a_lost_part():
-    """The frames beside it still call the patch mostly subject, so its settling looks like a part that was dropped."""
-    pictures, mattes, gaps, model = _opening()
+    """The frames after it still call the patch mostly subject, so its settling looks like a part that was dropped."""
+    pictures, mattes, gaps = _shot([40] * 22)
+    for p, m in zip(pictures[:12], mattes[:12]):  # a hand lies on the gap, then it is gone
+        p[gaps[-1]], m[gaps[-1]] = SKIN, 1.0
+    model = [np.where(gaps[-1], 0.65, m).astype(np.float32) if 12 <= i < 16 else m for i, m in enumerate(mattes)]
     out = _settled(model, pictures)
-    room = ndi.binary_erosion(gaps[14], iterations=4)
-    assert model[13][room].min() > 0.5 and model[15][room].min() > 0.5
-    assert out[14][room].max() < 0.05
+    room = ndi.binary_erosion(gaps[-1], iterations=3)
+    assert all(np.mean(a[room] < 0.05) > 0.99 for a in out[12:])
+
+
+def test_the_same_picture_answers_where_sleeve_and_chair_look_alike():
+    """Doubted on the first frame only. The colours say nothing; the next frame shows the same picture and is sure."""
+    pictures, mattes, gaps = _shot([40] * 6, sleeve=CHAIR)
+    model = [np.where(gaps[0], 0.6, mattes[0]).astype(np.float32), *mattes[1:]]
+    assert np.mean(_settled(model, pictures)[0][ndi.binary_erosion(gaps[0], iterations=3)] < 0.05) > 0.99
 
 
 def test_the_final_check_fails_without_settling_and_passes_with_it():
@@ -171,20 +181,23 @@ def test_a_print_on_the_shirt_is_no_gap():
     assert all(a[spot].min() >= 0.99 for a in out)
 
 
+@pytest.mark.parametrize("since", [0, 5])
 @pytest.mark.parametrize("said", [0.88, 0.7, 0.45])
 @pytest.mark.parametrize("colour", [WALL, (250, 220, 20)])
-def test_a_print_the_model_always_doubts_never_becomes_a_hole(colour, said):
-    """In the wall's own colour too: nothing ever showed the room there."""
+def test_a_print_the_model_always_doubts_never_becomes_a_hole(colour, said, since):
+    """In the wall's own colour too, there all along or turning up later: nothing ever showed the room there."""
     pictures, mattes, _ = _shot([0] * 12)
     y, x = np.mgrid[:H, :W]
     spot = (np.abs(x - 150) < 15) & (np.abs(y - 140) < 15)
-    for p in pictures:
+    for p in pictures[since:]:
         p[spot] = colour
-    out = _settled([np.where(spot, said, m).astype(np.float32) for m in mattes], pictures)
+    model = [np.where(spot & (i >= since), said, m).astype(np.float32) for i, m in enumerate(mattes)]
+    out = _settled(model, pictures)
     assert all(a[spot].min() >= 0.99 for a in out)
 
 
-def test_a_cup_in_the_colour_of_the_wall_stays_whole_while_it_moves():
+@pytest.mark.parametrize("said", [0.8, 0.6, 0.45])
+def test_a_cup_in_the_colour_of_the_wall_stays_whole_while_it_moves(said):
     pictures, mattes, _ = _shot([0] * 20)
     y, x = np.mgrid[:H, :W]
     model, cups = [], []
@@ -192,13 +205,14 @@ def test_a_cup_in_the_colour_of_the_wall_stays_whole_while_it_moves():
         cup = (np.abs(x - 130 - 6 * i) < 14) & (np.abs(y - 170) < 16) & (x < 268)
         p[cup] = WALL
         cups.append(cup)
-        model.append(np.where(cup, 0.8 if 8 <= i < 13 else 1.0, mattes[i]).astype(np.float32))
+        model.append(np.where(cup, said if 8 <= i < 13 else 1.0, mattes[i]).astype(np.float32))
     assert all(a[c].min() >= 0.95 for a, c in zip(_settled(model, pictures), cups))
 
 
 @ffmpeg_only
 @pytest.mark.parametrize("lead", [0, 12])
-def test_a_title_card_before_the_shot_answers_nothing(tmp_path, lead):
+@pytest.mark.parametrize("wall", [(150, 155, 160), (30, 30, 33)])
+def test_a_title_card_before_the_shot_answers_nothing(tmp_path, lead, wall):
     """A real engine is given half a second before the piece: a black card there is not the room behind a black shirt."""
     from rushes.engines import EngineCtx
 
@@ -211,7 +225,7 @@ def test_a_title_card_before_the_shot_answers_nothing(tmp_path, lead):
         if i < 12:
             p[100:120, 300:420] = 235
         else:
-            p[:] = (150, 155, 160)
+            p[:] = wall
             p[body > 0] = (28, 27, 30)
         pictures.append(np.clip(p + np.random.default_rng(i).normal(0, 1.5, p.shape), 0, 255).astype(np.uint8))
         model.append(np.zeros((H, W), np.float32) if i < 12 else np.where(spot & (i < 14), 0.8, body).astype(np.float32))

@@ -89,7 +89,7 @@ a few frames, and the model can answer "about half" for the whole patch, at ever
 makes each such patch clearly subject or clearly room. A neighbouring frame that shows the same picture there and is sure
 decides, so the answer stays the same until the picture there changes. Else the colours decide: the room seen at that place
 on nearby frames of the same shot against the subject beside the patch. Without any view of the room there, the patch is
-subject, unless it looks like the room right beside it and the model leans that way: a print on a shirt never becomes a
+subject, unless it looks like the room right beside it and the model leans that way clearly (0.4 or less): a print on a shirt never becomes a
 hole. Only a thick patch that the subject
 encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the model made them. A frame without such
 a patch costs a fraction of a millisecond more, one with a patch about 40 ms at 1080p. The log names the settled frames.

@@ -140,6 +140,14 @@ def test_a_start_a_frame_inside_a_card_is_held_at_every_frame_rate(fps, early):
     assert piece["hold"] == [[0, frames]] and made[0]["frames"] == frames and bare[0]["frames"] == frames
 
 
+@pytest.mark.parametrize("fps", [30.0, 50.0, 60.0])
+def test_one_frame_of_the_presenter_never_freezes_a_piece_of_the_screen(fps):
+    """The piece shows a screen recording; the last frame of the shot before it is no picture to hold for five seconds."""
+    piece = {"src0": 4.0 - 1 / fps, "src1": 9.0, "f0": 0, "f1": round(5 * fps) + 1}
+    assert holds.mark_holds([piece], fps, [4.0], faces((4.0, 10.0))) == [] and "hold" not in piece
+    assert holds.unheld_crossings([piece], fps, [4.0], faces((4.0, 10.0))) == []
+
+
 def test_a_face_sample_just_before_the_cut_may_already_show_the_presenter():
     """The 5 samples a second take the nearest frame, up to 0.1 s later: the one at 4.0 shows the shot that starts at 4.05."""
     seen = faces((0.0, 4.0))

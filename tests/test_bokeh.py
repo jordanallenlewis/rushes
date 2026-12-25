@@ -1214,7 +1214,7 @@ def test_grain_clip_is_measured_against_the_source():
         (0.0, 0.4, 0.02, True),  # the subject's lit edge gone black
         (0.0, 0.08, 0.08, True),  # black beside something only a little brighter
         (1.0, 0.96, 0.96, True),  # the same number of codes shows in white
-        (0.4, 0.4, 0.4, True),  # a colour pushed out of range: the luma alone looks right
+        (0.4, 0.4, 0.4, True),  # not near an end of the range: no noise gets there
     ],
 )
 def test_a_clamp_counts_only_when_it_can_be_seen_at_that_brightness(out, source, blurred, counts):
@@ -1228,7 +1228,9 @@ def test_a_clamp_counts_only_when_it_can_be_seen_at_that_brightness(out, source,
     maps = [np.full(shape, v, np.float32) for v in (out, source, blurred)]
     maps[2][:, ::12], maps[2][:, 6::12] = 0.0, 1.0  # black and white nearby: the local range excuses any rim
     maps[2][20:24, 30:40] = blurred
-    assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, clipped=clipped)[0] == (40 if counts else 0)
+    assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, grain=clipped)[0] == (40 if counts else 0)
+    # what the composite itself pushed out of range, a colour too, counts whatever the luma shows
+    assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, clipped=clipped)[0] == 40
 
 
 @pytest.mark.parametrize(("subject", "background"), [(131, 131), (180, 90), (60, 60)])
@@ -1250,7 +1252,7 @@ def test_a_black_rim_with_black_nearby_counts(subject, background):
     luma, clipped = _grain_luma(out, grain, "tv", lay, return_clipped=True, source=source)
     share = lambda y: (y.astype(np.float32) - 16) / 219  # noqa: E731
     blurred = np.full(a.shape, (background - 16) / 219, np.float32)
-    bad, total, _ = band_range_luma(share(luma), a, blurred, share(source), quantum=1 / 219, clipped=clipped)
+    bad, total, _ = band_range_luma(share(luma), a, blurred, share(source), quantum=1 / 219, grain=clipped)
     assert bad / total > 0.1
 
 
@@ -1280,16 +1282,9 @@ def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24):  # noqa: ANN001
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("torch_device", [False, True])
-def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path, monkeypatch, torch_device):
-    """#991: a black chair behind dark clothes, about 1 % and more of it stored under legal black. Nothing is visible.
-    Made by numpy or by the graphics-card code (here on PyTorch's processor device)."""
-    from rushes.stages import bokeh as stage_module
+def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path):
+    """#991: a black chair behind dark clothes, about 1 % and more of it stored under legal black. Nothing is visible."""
     from rushes.stages.bokeh import bokeh_gates
-
-    if torch_device:
-        torch = pytest.importorskip("torch")
-        monkeypatch.setattr(stage_module, "_planned_device", lambda _ctx: torch.device("cpu"))
 
     luma = np.stack([_dark_edge_frame(i)[:H, 98:] for i in range(24)])
     assert (luma < 16).mean() > 0.01

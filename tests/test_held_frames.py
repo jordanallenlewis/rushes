@@ -194,20 +194,32 @@ def test_a_piece_whose_hold_changes_is_blurred_again(ctx_factory, tmp_path, aske
     assert not np.array_equal(planes[0][0], first) and np.array_equal(planes[0][0], planes[2][0])
 
 
-def test_the_search_for_lost_parts_looks_at_the_held_picture(tmp_path):
-    from rushes.stages.matte import _DropoutWindow, _Shown
+def test_the_measurements_of_a_held_matte_look_at_the_still(tmp_path, monkeypatch):
+    from rushes.stages import matte as stage_module
 
     main = tb._clip(tmp_path / "take.mkv", N, frame=_picture)
-    held = _Shown(CARD, CARD + 20, tuple([0] * 3 + list(range(20))))
-    window = _DropoutWindow(main, CARD - 3, FPS, 2, held=held)
+    held = stage_module._Shown(CARD, CARD + 20, tuple([0] * 3 + list(range(20))))
+    asked = []
+    real = stage_module.decode_range
+    monkeypatch.setattr(stage_module, "decode_range", lambda p, a, b, *r, **k: asked.append((a, b)) or real(p, a, b, *r, **k))
+    # the search for lost parts
+    window = stage_module._DropoutWindow(main, CARD - 3, FPS, 2, held=held)
     whole = [tb._frame(k)[1].astype(np.float32) for k in held.order]
     lost = whole[1].copy()
     lost[: H // 2] = 0  # the upper half, on a frame that shows the still
     for k, a in enumerate(whole):
         window.append(lost if k == 1 else a)
     assert [d["frame"] for d in window.finish()["dropouts"]] == [1]
-    static, face = held.flags(None, FPS, 0.0)
-    assert len(static) == len(face) == 23 and all(static)
+    assert asked and min(a for a, _ in asked) == CARD  # never the card
+    # the samples for fixed objects in front of the person
+    work = [(0, "0000", 0, None, CARD - 3, CARD - 3)]
+    seen = stage_module._foreground_source_samples(main, work, {"0000": {1, 5}}, FPS, {"0000": held})
+    want = [next(real(main, CARD + k, CARD + k + 1, FPS)) for k in (0, 2)]
+    assert all(np.array_equal(x, y) for x, y in zip(seen, want, strict=True))
+    # a still does not move, whatever the camera does in that second
+    moving = {"activity": [{"t": 0.0, "value": 0.5}], "scenes": [], "faces": []}
+    static, face = held.flags(moving, FPS, 0.0)
+    assert static == [False, True, True, True] + [False] * 19 and all(face)
 
 
 def test_a_separate_camera_is_never_held(ctx_factory, tmp_path, asked):

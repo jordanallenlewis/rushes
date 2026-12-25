@@ -444,6 +444,13 @@ def _qa_luma_planes(
     return luma_proxy(out_y), luma_proxy(source_y), luma_proxy(background_y), qa_alpha, qa_clipped
 
 
+def _on_proxy(marked: np.ndarray, work: tuple[int, int]) -> np.ndarray:
+    """The proxy pixels that hold a marked sample."""
+    from ..picture.yuv import _resize  # noqa: PLC0415
+
+    return _resize(np.asarray(marked, np.float32), work, area=True) > 0.0
+
+
 def _pool_limits(size: tuple[int, int], work: tuple[int, int], lay: Layout, workers: int | None = None) -> tuple[int, int]:
     """Worker and pending-frame caps whose conservative retained/working arrays fit the bokeh byte budget.
 
@@ -624,6 +631,7 @@ def _bokeh_piece(
                     return_clipped=True,
                     return_alpha=True,
                 )
+                noisy = None  # where only the added grain left the legal range
                 if sigma > 0.0:
                     rng = np.random.default_rng([s0 + i, 7])
                     g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a_used)
@@ -635,11 +643,11 @@ def _bokeh_piece(
                     Y[kept] = original_y[kept]
                     grain_clipped[kept] = False
                     planes = (Y, planes[1], planes[2])
-                    clipped |= grain_clipped
+                    noisy = _on_proxy(grain_clipped, work)
                 qa_out, qa_src, qa_blur, a_s, qa_clipped = _qa_luma_planes(
                     planes[0], pl[0], backgrounds[0][0], a, clipped, work, colour.src_range, lay
                 )
-                bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
+                bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped, grain=noisy)
                 return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
 
             base_frames = _shown_planes(base, b0, frames, fps, lay, size, base_threads, tail_clone=tail_clone, hold=hold)
@@ -733,6 +741,7 @@ def _bokeh_piece(
                 )
                 spliced = True
                 preview = None
+            noisy = None  # where only the added grain left the legal range
             if sigma > 0.0:
                 rng = np.random.default_rng([s0 + i, 7])
                 g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a_used)
@@ -746,7 +755,7 @@ def _bokeh_piece(
                     Y[keep] = original_y[keep]
                     grain_clipped[keep] = False
                 planes = (Y, planes[1], planes[2])
-                clipped_full |= grain_clipped
+                noisy = _on_proxy(grain_clipped, work)
             if not spliced:
                 planes = splice(planes, pl, keep, lay)
                 qa_clipped = _resize(clipped_full.astype(np.float32), work, area=True) > 0.0
@@ -756,7 +765,7 @@ def _bokeh_piece(
                     planes[0], pl[0], background_planes[0], a, clipped_full, work, colour.src_range, lay
                 )
                 quantum = 1.0 / span
-            bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped)
+            bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped, grain=noisy)
             band_bad += bad
             band_px += nb
             band_clipped += clipped

@@ -122,9 +122,10 @@ even in the source), `bokeh_band_range` (on every frame, measured on an at-most-
 composite used, after the consistency step: the output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
 outside the local [min, max] by more than 0.05 plus one stored luma code of rounding uncertainty, or be clipped:
 pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs, where that can
-be seen. A clamped pixel close to black or white is not counted while it shows what belongs there, a plain composite of the
-source and the blurred background, to within about 10 codes in black and 5 in white: grain on a black chair, camera
-footroom. A black rim beside anything brighter is counted),
+be seen. Where only the added grain left the range, close to black or white, a pixel is not counted while it shows what
+belongs there: a plain composite of the source and the blurred background, to within about 10 codes in black and 5 in
+white. So grain on a black chair is no fault, a black rim beside anything brighter is. A graphics card does not tell grain
+from the rest yet and counts both),
 `bokeh_plate_flicker`
 (the blurred background flickers no more than the source's on static frames), `bokeh_subject` (0 alpha-1 samples
 changed in the delivered piece; left out when the mezzanine is ProRes, which is not checked bit-exact:

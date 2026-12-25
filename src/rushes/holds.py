@@ -39,6 +39,7 @@ T = TypeVar("T")
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
+OWN_S = 0.05  # a presenter seen for less than this (a frame) is a sliver of a neighbouring shot, not the piece's own shot
 EARLY_S = 0.1  # a face sample shows a frame up to half of the 5 a second later: this close before a cut, maybe the next shot
 EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
@@ -85,7 +86,7 @@ def foreign_spans(
                 inside = [max(sure, key=lambda s: float(s["t"]))]
         share = sum(1 for s in inside if s.get("box")) / len(inside)
         kinds.append(None if share >= FACE_SHARE else "no presenter")
-    if all(k is not None for k in kinds):
+    if sum(b - a for a, b, k in zip(bounds, bounds[1:], kinds) if k is None) < OWN_S:
         return []  # nothing of the presenter to hold
     return [(a, b, k) for (a, b), k in zip(zip(bounds, bounds[1:]), kinds) if k is not None]
 
