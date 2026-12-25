@@ -56,13 +56,17 @@ JOIN_S = 1.4  # chosen sentences closer than this share a scene
 NEAR_CUT = 9  # frames: a scene starts or ends at a cut this close instead of gliding
 KEY_SCORE = 0.35  # ``where = "key"``: a sentence below this never becomes type
 KEY_SHARE = 0.34  # and at most this share of the sentences does
+NO_ROOM = "no place is clear of the people in the picture"
+SHORTEST_S = 0.35  # a block that shows for less cannot be read
 ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
 READ_S = 0.7  # and neither half may show for less than this
+LIGHTEST = 0.45  # the shade over footage starts here and deepens until the words read
+WASH_S = 0.3  # it moves from one block to the next over this long
 SKIN = 0.24  # how much of the shade falls on the person's own dark side
 INK = (247, 245, 240)
 SHADE = (17, 16, 15)
 MARGIN = 0.055
-CONTRAST = 5.2  # planned; the promise is 4.5
+CONTRAST = 5.6  # planned; the promise is 4.5
 SMALLEST = {False: 0.058, True: 0.072}  # base size: share of a wide frame's height, of a tall frame's width
 LARGEST = {False: 0.1, True: 0.118}
 
@@ -75,7 +79,7 @@ def settings(ctx: Ctx) -> dict[str, Any]:
         "fonts": str(t.get("fonts", "editorial")),
         "size": float(t.get("size", 1.0)),
         "side": str(t.get("side", "auto")),
-        "dark": float(t.get("dark", 0.97)),
+        "dark": float(t.get("dark", 0.96)),
         "zoom": float(t.get("max_zoom", P.MAX_ZOOM)),
         "ink": str(t.get("colour", "") or ""),
         "entrance": str(t.get("entrance", "words")),
@@ -145,7 +149,10 @@ def spoken(ctx: Ctx) -> list[Said]:
             continue
         if not out or out[-1].sid != sid or i <= last:
             out.append(Said(sid, []))
-        out[-1].words.append(W.Word(int(i), float(t0), float(t1), str(text)))
+        before = out[-1].words
+        if before and i - before[-1].i > 1 and before[-1].text.endswith(","):  # the comma of a hesitation left out
+            before[-1] = replace(before[-1], text=before[-1].text.rstrip(","))
+        before.append(W.Word(int(i), float(t0), float(t1), str(text)))
         last = i
     fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest"))
     for s in out:
@@ -295,6 +302,7 @@ class Under:
         self.tail = video_tail_clone_frames(ing, "main", fps)
         self.spans = [s for s in _broll(ctx) if s.get("clip")]
         self.matte: dict[int, tuple[Path, int, int]] = {}
+        self.lit: dict[str, np.ndarray] = {}  # block -> where people stand while it shows (map size, 0..1, soft)
         f = ctx.w("matte.json")
         if f.exists() and ctx.p("matte.enabled", False):
             doc = read_artifact(f, "matte")
@@ -350,17 +358,20 @@ class Under:
     def pictures(self, f0: int, f1: int, width: int) -> Iterator[np.ndarray]:
         """The recording's frames ``[f0, f1)``, small and grey."""
         size = (width, max(2, round(width * self.src[1] / self.src[0] / 2) * 2))
+        yield from (cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY) for _, rgb in self.colours(f0, f1, size))
+
+    def colours(self, f0: int, f1: int, size: tuple[int, int]) -> Iterator[tuple[int, np.ndarray]]:
+        """The recording's frames ``[f0, f1)`` with their output frame, as RGB of ``size``."""
         for p in self.pieces:
             a, b = max(f0, p.f0), min(f1, p.f1)
             if b <= a:
                 continue
             s0 = max(0, round((p.src0 + self.off) * self.fps)) + a - p.f0
-            got, last = 0, np.zeros((size[1], size[0]), np.uint8)
-            for rgb in decode_range(self.rush, s0, s0 + b - a, self.fps, tail_clone=self.tail, size=size):
-                last = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+            got, last = 0, np.zeros((size[1], size[0], 3), np.uint8)
+            for last in decode_range(self.rush, s0, s0 + b - a, self.fps, tail_clone=self.tail, size=size):
+                yield a + got, last
                 got += 1
-                yield last
-            yield from (last for _ in range(b - a - got))
+            yield from ((a + k, last) for k in range(got, b - a))
 
     def footage(self, f0: int, f1: int, size: tuple[int, int]) -> dict[int, np.ndarray]:
         """The B-roll frames that hide the recording there, small and grey, by output frame."""
@@ -415,6 +426,13 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
     for f, img in under.footage(sc.f0, sc.f1, size).items():
         if under.covered(f) >= 0.5:
             grey[f - sc.f0], people[f - sc.f0], cut[f - sc.f0] = img, 0, False
+    for f, box in people_faces(ctx, under, sc, cut):  # everybody in a shot, not only the largest face
+        s = shot_at(f)
+        b = moved_box(box, under.segs, f)
+        if b and under.covered(f) < 0.5:
+            mask = outline(s.view.box(under.fit.box(b)), w, h)
+            a, z = max(s.f0, f - 4, sc.f0) - sc.f0, min(s.f1, f + 9, sc.f1) - sc.f0
+            people[a:z] = np.maximum(people[a:z], mask[None])
     for a, b, box in broll_faces(ctx, under, sc):
         _mark(people[max(0, a - sc.f0) : b - sc.f0], box)
     for o in _others(ctx):
@@ -478,12 +496,50 @@ def _others(ctx: Ctx) -> list[dict]:
     return [o for o in overlays.floating(overlays.load(ctx)) if o.get("owner") not in ("spokentype", "captions") and o.get("box")]
 
 
+def people_faces(ctx: Ctx, under: Under, sc: Scene, cut: list[bool]) -> list[tuple[int, tuple[float, float, float, float]]]:
+    """Every face in a scene's own picture (output frame and box in the source) where no cut-out says who stands where:
+    analyze keeps the largest one only."""
+    if all(cut) or all(s.speaker or s.faces == 0 and s.face is None for s in sc.shots):
+        return []
+    step = max(1, round(under.fps / 5))
+    size = (640, max(2, round(640 * under.src[1] / under.src[0] / 2) * 2))
+    kept = [(f, rgb) for f, rgb in under.colours(sc.f0, sc.f1, size) if (f - sc.f0) % step == 0]
+    return faces_at(ctx, kept) or []
+
+
+def faces_at(ctx: Ctx, frames: list[tuple[int, np.ndarray]]) -> list[tuple[int, tuple[float, float, float, float]]] | None:
+    """Every face on these frames (a number and an RGB picture each); None when no face finder runs here."""
+    if not frames:
+        return []
+    h, w = frames[0][1].shape[:2]
+    clip = ctx.w("scratch") / "spokentype-look.mkv"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-framerate", "5"]
+    proc = Pipe([*cmd, "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)], stdin=True)
+    try:
+        for _, rgb in frames:
+            proc.stdin.write(rgb.tobytes())  # type: ignore[union-attr]
+    except BaseException:
+        proc.abort()
+        raise
+    code, err = proc.finish()
+    if code != 0:
+        log(f"spokentype: the frames for the face check could not be written: {err[-200:]}")
+        return None
+    rows = _faces_in(ctx, clip, 5.0, f"{ctx.stage} {frames[0][0]}-{frames[-1][0]} {len(frames)}")
+    clip.unlink(missing_ok=True)
+    if rows is None:
+        return None
+    at = [(frames[k][0], r["boxes"]) for r in rows if (k := round(r["t"] * 5)) < len(frames)]
+    return [(f, tuple(b[:4])) for f, boxes in at for b in boxes]
+
+
 def broll_faces(ctx: Ctx, under: Under, sc: Scene) -> list[tuple[int, int, tuple[float, float, float, float]]]:
     """Faces in the B-roll of a scene (output frames and box), when this machine has a face finder."""
     spans = [s for s in under.spans if int(s["f0"]) < sc.f1 and sc.f0 < int(s["f1"])]
     out: list[tuple[int, int, tuple[float, float, float, float]]] = []
     for s in spans:
-        for row in _faces_in(ctx, Path(s["clip"])):
+        for row in _faces_in(ctx, Path(s["clip"]), 4.0, str(s["clip"])) or []:
             f = int(s["f0"]) + round(float(row["t"]) * under.fps)
             for b in row.get("boxes") or []:
                 grown = (b[0] - 0.25 * b[2], b[1] - 0.35 * b[3], 1.5 * b[2], 1.6 * b[3])
@@ -491,18 +547,19 @@ def broll_faces(ctx: Ctx, under: Under, sc: Scene) -> list[tuple[int, int, tuple
     return out
 
 
-def _faces_in(ctx: Ctx, clip: Path) -> list[dict]:
+def _faces_in(ctx: Ctx, clip: Path, fps: float, name: str) -> list[dict] | None:
     import json  # noqa: PLC0415
 
     memo = ctx._shared.setdefault("spokentype_faces", {})
-    if str(clip) not in memo:
+    if name not in memo:
         try:
-            res = ctx.engines.select("face").run(FaceReq(rush=clip, fps=4.0, width=640), ctx)
-            memo[str(clip)] = [json.loads(x) for x in Path(res.path).read_text("utf-8").splitlines() if x.strip()]
+            res = ctx.engines.select("face").run(FaceReq(rush=clip, fps=fps, width=640), ctx)
+            memo[name] = [json.loads(x) for x in Path(res.path).read_text("utf-8").splitlines() if x.strip()]
+            memo[name] = [r for r in memo[name] if "boxes" in r]
         except Exception as e:  # noqa: BLE001 - without a face finder the calmest place still holds
-            log(f"spokentype: no face check of {clip.name} ({type(e).__name__})")
-            memo[str(clip)] = []
-    return memo[str(clip)]
+            log(f"spokentype: no face check of {clip.name} ({type(e).__name__}: {e})")
+            memo[name] = None
+    return memo[name]
 
 
 # ------------------------------------------------------------------------------------------------ planning
@@ -827,6 +884,9 @@ def spokentype(ctx: Ctx) -> None:
         parts += trimmed(sc, maps, rows, shots, fps, total)
     done, frames_all = 0, sum(sc.f1 - sc.f0 for sc, _, _ in parts)
     for n, (sc, maps, rows) in enumerate(parts):
+        for r in rows:
+            seen = maps.people[r["f0"] - sc.f0 : r["f1"] - sc.f0].max(axis=0).astype(np.float32) / 255
+            under.lit[r["id"]] = cv2.GaussianBlur(seen, (0, 0), 0.03 * P.MAP_W)
         shade, low = shade_for(sc, rows, maps, cfg, size, ink, under)
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
         draw_scene(ctx, total, clip, sc, rows, cfg, size, fps, ink, shade, under, (done, frames_all))
@@ -842,7 +902,7 @@ def spokentype(ctx: Ctx) -> None:
         doc_scenes.append(
             {
                 "id": f"spoken-type-{n:02d}", "f0": sc.f0, "f1": sc.f1, "lead": sc.lead, "tail": sc.tail,
-                "clip": f"work/{DIR}/{clip.name}", "dark": round(shade, 4), "contrast": round(low, 2),
+                "clip": f"work/{DIR}/{clip.name}", "dark": round(shade.side, 4), "contrast": round(low, 2),
                 "cut_out": all(maps.cut),
                 "shots": [
                     {"f0": max(s.f0, sc.f0), "f1": min(s.f1, sc.f1), "side": {-1: "left", 1: "right"}.get(s.side, "none"),
@@ -929,6 +989,7 @@ def lay_scene(
         a, b = first - sc.f0, stop - sc.f0
         people = maps.people[a:b].max(axis=0).astype(np.float32) / 255
         people = cv2.dilate((people > 0.3).astype(np.float32), np.ones((3, 3), np.uint8))
+        people = np.maximum(people, too_bright(sc, maps, first, stop, size, under, cfg))
         shots = [
             x for x in sc.shots if x.f0 < stop and first < x.f1 and under.covered((max(x.f0, first) + min(x.f1, stop)) // 2) < 0.5
         ]
@@ -936,8 +997,12 @@ def lay_scene(
         if house is not None and shots and _inside((house[1], wish[1]), area):
             wish = (house[1], wish[1])
         if want is not None and _inside(want, area):  # blocks of a scene follow each other in the same place
-            wish = (wish[0], 0.4 * wish[1] + 0.6 * want[1])
-        block = place_block(ws, cfg, size, people, restless(maps.grey[a:b]), area, wish, e, house[0] if house else None)
+            wish = (wish[0] if any(x.speaker for x in shots) else want[0], 0.4 * wish[1] + 0.6 * want[1])
+        busy, cap = restless(maps.grey[a:b]), house[0] if house else None
+        block = place_block(ws, cfg, size, people, busy, area, wish, e, cap)
+        if block is None and e.get("big") is None and any(w.level == "big" for w in ws):  # a tight shot: less large
+            calm = [replace(w, level="strong" if w.level == "big" else w.level) for w in ws]
+            block = place_block(calm, cfg, size, people, busy, area, wish, e, cap)
         if block is None:
             return None, want, 0.0
         laid = D.lay_words(block.words, cfg["fonts"], block.base, (block.centre[0] * size[0], block.centre[1] * size[1]))
@@ -976,7 +1041,7 @@ def lay_scene(
                     small = min((v for v in (one[2], two[2]) if v), default=0.0)
                     return one[0] + two[0], two[1], small, one[3] + two[3]
         if whole is None:
-            return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": "no place is clear of the people in the picture"}]
+            return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": NO_ROOM}]
         return whole
 
     out: list[dict] = []
@@ -987,7 +1052,14 @@ def lay_scene(
         rows, want, _, left = best(g, [q[k] for k in range(len(g))], s.sid, after, want)
         out += rows
         skipped += left
-    return out, skipped
+    # a sentence is shown whole or not at all: half of it large and half of it in the captions reads as a mistake
+    broken = {x["sentence"] for x in skipped if x["why"] == NO_ROOM}
+    broken |= {r["sentence"] for r in out if r["f1"] - r["f0"] < SHORTEST_S * fps}
+    for sid in sorted({r["sentence"] for r in out} & broken - {x["sentence"] for x in skipped if x["why"] == NO_ROOM}):
+        skipped.append(
+            {"sentence": sid, "w0": next(r["w0"] for r in out if r["sentence"] == sid), "why": "it is said too fast to read"}
+        )
+    return [r for r in out if r["sentence"] not in broken or r.get("edited")], skipped
 
 
 def trimmed(
@@ -1015,6 +1087,28 @@ def _shot(sc: Scene, f: int) -> Shot:
     return next((s for s in sc.shots if s.f0 <= f < s.f1), sc.shots[-1])
 
 
+def too_bright(sc: Scene, maps: Maps, f0: int, f1: int, size: tuple[int, int], under: Under, cfg: dict) -> np.ndarray:
+    """1 where the picture beside a speaker stays too light for the words on any of the frames, shade included: a block
+    never reaches out of the shade. Over footage the shade follows the block instead (`shade_for`)."""
+    h, w = maps.grey.shape[1:]
+    out = np.zeros((h, w), np.float32)
+    limit = brightest(float(np.dot(ink_of(cfg), (0.2126, 0.7152, 0.0722))))
+    for s in sc.shots:
+        a, b = max(f0, s.f0), min(f1, s.f1)
+        if b <= a or not s.speaker or under.covered((a + b) // 2) >= 0.5:
+            continue
+        cut = all(maps.cut[a - sc.f0 : b - sc.f0])
+        dark = P.falloff(w, h, s.view.box(s.face), s.side, size[1] > size[0], s.view, cut) * cfg["dark"]  # type: ignore[arg-type]
+        top = maps.grey[a - sc.f0 : b - sc.f0].max(axis=0).astype(np.float32)
+        out = np.maximum(out, (top * (1 - dark) + float(np.mean(SHADE)) * dark > limit).astype(np.float32))
+    return out
+
+
+def brightest(ink: float) -> float:
+    """The lightest grey that still gives the planned contrast with ``ink``."""
+    return float(next((g for g in range(255) if contrast(ink, g) < CONTRAST), 255))
+
+
 def _inside(p: tuple[float, float], a: list[float]) -> bool:
     return a[0] <= p[0] <= a[0] + a[2] and a[1] <= p[1] <= a[1] + a[3]
 
@@ -1025,69 +1119,90 @@ def restless(grey: np.ndarray) -> np.ndarray:
     mid = part.mean(axis=0)
     gx, gy = cv2.Sobel(mid, cv2.CV_32F, 1, 0), cv2.Sobel(mid, cv2.CV_32F, 0, 1)
     detail = cv2.GaussianBlur(np.abs(gx) + np.abs(gy), (0, 0), 3)
-    return np.clip(0.9 * detail + 0.25 * mid + 2.0 * part.std(axis=0), 0, 1)
+    return np.clip(0.9 * detail + 0.7 * part.max(axis=0) ** 2 + 2.0 * part.std(axis=0), 0, 1)
 
 
-def darkness(sc: Scene, f: int, rows: list[dict], size: tuple[int, int], under: Under, soft: bool, memo: dict) -> np.ndarray:
-    """The shade's shape on output frame ``f`` before the cut-out: behind the speaker, a pool round the words over
-    footage, a mix of both while one fades into the other."""
+@dataclass
+class Shade:
+    """How deep a scene's shade is: beside the speaker, and behind each block over footage."""
+
+    side: float
+    wash: dict[tuple[str, int], float]  # by block and shot: a dark shot is not darkened for the bright one after it
+
+
+def darkness(
+    sc: Scene, f: int, rows: list[dict], size: tuple[int, int], under: Under, soft: bool, memo: dict, deep: Shade
+) -> np.ndarray:
+    """How dark each pixel becomes on output frame ``f`` before the cut-out: the light falling off behind the speaker, a
+    wash from the side of the frame over footage, a mix of both while one fades into the other."""
     s = _shot(sc, f)
     share = under.covered(f)
     tall = size[1] > size[0]
-    parts = []
+    out = np.zeros((size[1], size[0]), np.float32)
     if share < 1 and s.speaker:
         key = ("side", s.f0, soft)
         if key not in memo:
             memo[key] = P.falloff(*size, s.view.box(s.face), s.side, tall, s.view, soft)  # type: ignore[arg-type]
-        parts.append((1 - share, memo[key]))
+        out = (1 - share) * deep.side * memo[key]
     else:
         share = 1.0
-    if share > 0:
-        r = next((r for r in rows if f < r["f1"]), rows[-1])
-        key = ("pool", r["id"], soft)
+    if share <= 0 or not rows:
+        return out
+
+    def behind(r: dict) -> np.ndarray:
+        key = ("wash", r["id"], soft)
         if key not in memo:
-            memo[key] = P.pool(*size, r["box"], tall)
-        now = memo[key]
-        prev = next((q for q in reversed(rows) if q["f1"] <= f and q is not r), None)
-        if prev is not None and f - prev["f1"] < 8 and ("pool", prev["id"], soft) in memo:  # the pool moves over softly
-            u = (f - prev["f1"] + 1) / 9
-            now = (1 - u) * memo[("pool", prev["id"], soft)] + u * now
-        parts.append((share, now))
-    if len(parts) == 1:
-        return parts[0][1] if parts[0][0] >= 1 else parts[0][0] * parts[0][1]
-    return parts[0][0] * parts[0][1] + parts[1][0] * parts[1][1]
+            memo[key] = P.wash(*size, r["box"], tall)
+            if (lit := under.lit.get(r["id"])) is not None and not soft:  # the light stays on the people
+                memo[key] = memo[key] * (1 - 0.9 * cv2.resize(lit, size, interpolation=cv2.INTER_CUBIC).clip(0, 1))
+        return deep.wash[r["id"], s.f0] * memo[key]
+
+    r = next((r for r in rows if f < r["f1"]), rows[-1])
+    now = behind(r)
+    prev = next((q for q in reversed(rows) if q["f1"] <= f and q is not r), None)
+    over = round(WASH_S * under.fps)
+    if prev is not None and f - prev["f1"] < over:  # it moves over softly
+        u = (f - prev["f1"] + 1) / (over + 1)
+        now = (1 - u) * behind(prev) + u * now
+    return out + share * now
 
 
 def shade_for(
     sc: Scene, rows: list[dict], maps: Maps, cfg: dict, size: tuple[int, int], ink: Any, under: Under
-) -> tuple[float, float]:
-    """(the darkness, the lowest contrast it leaves behind any word): the style's, deeper where the picture asks."""
+) -> tuple[Shade, float]:
+    """(how deep the shade is, the lowest contrast it leaves behind any word). Beside a speaker it is the style's; over
+    footage only as deep as the words need, because there the picture is what is being shown."""
     mh, mw = maps.grey.shape[1:]
     grey_ink, grey_shade = float(np.dot(ink, (0.2126, 0.7152, 0.0722))), float(np.mean(SHADE))
-    amount = max(0.0, min(1.0, cfg["dark"]))
+    deep = Shade(min(1.0, cfg["dark"]), {(r["id"], s.f0): min(LIGHTEST, cfg["dark"]) for r in rows for s in sc.shots})
     memo: dict = {}
 
-    def lowest(d: float) -> float:
+    def lowest(r: dict, s: Shot) -> float:
         low = 21.0
-        for r in rows:
-            x, y, w, h = r["box"]
-            c0, c1 = max(0, int(x * mw)), min(mw, math.ceil((x + w) * mw))
-            q0, q1 = max(0, int(y * mh)), min(mh, math.ceil((y + h) * mh))
-            for f in range(r["f0"], r["f1"], max(1, (r["f1"] - r["f0"]) // 8)):
-                a = darkness(sc, f, rows, (mw, mh), under, maps.cut[f - sc.f0], memo)[q0:q1, c0:c1] * d
-                under_it = maps.grey[f - sc.f0][q0:q1, c0:c1] * (1 - a) + grey_shade * a
-                low = min(low, contrast(grey_ink, float(np.percentile(under_it, 99))))
+        x, y, w, h = r["box"]
+        c0, c1 = max(0, int(x * mw)), min(mw, math.ceil((x + w) * mw))
+        q0, q1 = max(0, int(y * mh)), min(mh, math.ceil((y + h) * mh))
+        a0, a1 = max(r["f0"], s.f0), min(r["f1"], s.f1)
+        for f in range(a0, a1, max(1, (a1 - a0) // 10)):
+            a = darkness(sc, f, rows, (mw, mh), under, maps.cut[f - sc.f0], memo, deep)[q0:q1, c0:c1]
+            ground = maps.grey[f - sc.f0][q0:q1, c0:c1] * (1 - a) + grey_shade * a
+            low = min(low, contrast(grey_ink, float(np.percentile(ground, 99))))
         return low
 
-    low = lowest(amount)
-    while low < CONTRAST and amount < 1.0:
-        amount = min(1.0, amount + 0.03)
-        low = lowest(amount)
-    return amount, low
+    low = 21.0
+    for r, s in ((r, s) for r in rows for s in sc.shots if s.f0 < r["f1"] and r["f0"] < s.f1):
+        key, got = (r["id"], s.f0), lowest(r, s)
+        while got < CONTRAST and (deep.wash[key] < 1 or s.speaker and deep.side < 1):
+            deep.wash[key] = min(1.0, deep.wash[key] + 0.04)
+            if s.speaker:
+                deep.side = min(1.0, deep.side + 0.01)
+            got = lowest(r, s)
+        low = min(low, got)
+    return deep, low
 
 
 def draw_scene(
-    ctx: Ctx, total: int, clip: Path, sc: Scene, rows: list[dict], cfg: dict, size: tuple[int, int], fps: float, ink: Any, amount: float,
+    ctx: Ctx, total: int, clip: Path, sc: Scene, rows: list[dict], cfg: dict, size: tuple[int, int], fps: float, ink: Any, amount: Shade,
     under: Under, progress: tuple[int, int],
 ) -> None:  # fmt: skip
     """The scene's transparent clip: exactly its frames, lossless."""
@@ -1109,9 +1224,8 @@ def draw_scene(
         hold = None
         if alpha is not None and under.covered(f) < 1:
             m = under.warp(alpha, f, view, size, soft=False)
-            hold = P.smooth((m - 0.22) / 0.74) * (1 - under.covered(f))  # a hair inside the edge: no bright rim
-        shape = darkness(sc, f, rows, size, under, hold is not None, memo)
-        a = shape * (amount * u)
+            hold = D.smooth((m - 0.22) / 0.74) * (1 - under.covered(f))  # a hair inside the edge: no bright rim
+        a = darkness(sc, f, rows, size, under, hold is not None, memo, amount) * u
         if hold is not None:
             a = a * (1 - hold * (1 - SKIN))
         rgba = np.empty((H, Wd, 4), np.uint8)
@@ -1137,7 +1251,7 @@ def draw_scene(
             # the shapes are made once, before the threads share them
             for f in (sc.f0, *[s.f0 for s in sc.shots if s.f0 > sc.f0], *[r["f0"] for r in rows]):
                 for soft in (False, True):
-                    darkness(sc, f, rows, size, under, soft, memo)
+                    darkness(sc, f, rows, size, under, soft, memo, amount)
             for k in range(n):
                 waiting.append(pool.submit(one, sc.f0 + k, next(alphas, None)))
                 if len(waiting) >= 4:
@@ -1163,7 +1277,7 @@ def draw_scene(
 def load(ctx: Ctx) -> dict | None:
     """work/type.json when it shows something in this profile, else None."""
     f = ctx.w("type.json")
-    if not is_on(ctx.profile) or "spokentype" in (ctx.p("stages.skip") or []) or not f.exists():
+    if not is_on(ctx.profile) or "spokentype" in (ctx.profile.get("stages.skip") or []) or not f.exists():
         return None
     doc = read_artifact(f, "type")
     return doc if doc.get("groups") else None

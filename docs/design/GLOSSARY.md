@@ -201,6 +201,7 @@ the names from one table, `ui/src/lib/step-names.json`; a test fails when a **St
 | Camera card | `camoverlay` | places the camera picture over the screen |
 | Graphics | `graphics` | draws titles and lower thirds |
 | Chapter strip | `chapterstrip` | shows the chapter names |
+| Spoken type | `spokentype` | sets the spoken words as large type beside the speaker |
 | Captions | `captions` | places the captions |
 | Sound effects | `sfx` | adds sound effects |
 | Render | `render` | makes the finished video |

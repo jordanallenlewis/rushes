@@ -52,7 +52,7 @@ flowchart TD
     layout --> moves
     moves --> matte --> skin
     skin --> bokeh
-    skin --> camoverlay --> graphics --> chapterstrip --> captions
+    skin --> camoverlay --> graphics --> chapterstrip --> spokentype --> captions
     audio --> sfx
     graphics --> sfx
   end
@@ -80,7 +80,7 @@ In words:
   alpha. `skin` and `bokeh` change camera pixels, and the last one enabled writes the **mezzanine**
   (`work/mezz/<piece>.mkv`, lossless FFV1 by default,
   [ADR 0006](../design/adr/0006-words-before-pixels-mezzanine-captions-last.md)). `broll`, `cards`, `layout`,
-  `camoverlay`, `graphics` and `chapterstrip` each write overlay clips and register them. `captions` writes the
+  `camoverlay`, `graphics`, `chapterstrip` and `spokentype` each write overlay clips and register them. `captions` writes the
   subtitle file, placed around the overlays and the face.
 - **Composite.** `render` reads the mezzanine (or the source pieces through the picture plan), lays the overlays over it
   in z-order, burns the captions in last, and encodes `out/master.mp4` once.

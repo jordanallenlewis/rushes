@@ -36,6 +36,7 @@ leave their files in `out/`. `rushes publish` refuses such a run.
 | camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. Off by default; on in screen-tutorial. | Full | [camoverlay](camoverlay.md) |
 | graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. Off by default; on in screen-tutorial. | Full | [graphics](graphics.md) |
 | chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. Off by default. | Full | [chapter strip](chapter-strip.md) |
+| spokentype | picture | The spoken words as large type beside the speaker, on a side of the picture that falls into shade. Off by default. | Full | [spoken type](spoken-type.md) |
 | captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) |
 | sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. Off in base; talking-head and screen-tutorial default to graphics only, capped at one per minute. | Full | [soundscape](soundscape.md) |
 | render | picture | Renders the master in one ffmpeg pass. | Full | [render](render.md) |
@@ -77,7 +78,7 @@ Stages run in this order, most fundamental first.
 1. **source**: ingest, analyze.
 2. **words**: transcribe, retakes, plan, cut. These decide what is said and what is kept.
 3. **safety**: scan. It runs on what is kept, before any picture work.
-4. **picture**: picture, broll, cards, layout, audio, matte, skin, bokeh, moves, camoverlay, graphics, chapterstrip, captions, sfx, render. These build the master.
+4. **picture**: picture, broll, cards, layout, audio, matte, skin, bokeh, moves, camoverlay, graphics, chapterstrip, spokentype, captions, sfx, render. These build the master.
 5. **gate**: qa. A failed gate fails the run.
 6. **derived**: package, thumbnails, shorts. `publish` is a separate command and never runs by itself.
 

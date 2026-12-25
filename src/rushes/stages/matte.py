@@ -907,6 +907,8 @@ def resolve_refine(value: str | None, engine_id: str) -> str:
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The stage key's profile values with ``matte.refine`` resolved for the engine in front; dropped when ``off``."""
     values = {k: v for k, v in values.items() if k != "hardware.remote_busy"}  # policy only
+    if not _large_type(ctx):  # off, the key is the one from before large type existed
+        values.pop("graphics.type", None)
     raw = values.get("matte.refine")
     skip = set(values.get("stages.skip") or [])
     consumer = ("bokeh" not in skip and values.get("bokeh.enabled")) or (
@@ -1057,6 +1059,7 @@ def _refine_piece(
     reads=[
         "matte",
         "bokeh.enabled",
+        "graphics.type",
         "camoverlay",
         *J.reads("layout"),
         "picture.fit",

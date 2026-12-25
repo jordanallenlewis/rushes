@@ -17,3 +17,12 @@ With `Inter-4.1.zip` unpacked (SHA-256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa458
 U="U+0020-007E,U+00A0-024F,U+0259,U+02BB-02BC,U+02C6-02DD,U+0300-0304,U+0306-030C,U+0323-0328,U+0370-03FF,U+0400-052F,U+1E00-1EFF,U+2000-206F,U+2070-209F,U+20A0-20C0,U+2116,U+2122,U+2190-2193,U+2212,U+2215,U+2248,U+2260,U+2264-2265,U+FB01-FB02"
 for p in Regular:400 Medium:500 Bold:700; do uvx --from fonttools==4.69.1 pyftsubset extras/ttf/Inter-${p%:*}.ttf --unicodes="$U" --layout-features=kern,ccmp,locl,mark,mkmk --name-IDs='*' --notdef-outline --output-file=Inter-${p#*:}.ttf; done
 ```
+
+# Instrument Serif
+
+`instrument-serif/` holds Regular and Italic for the large spoken words (`graphics.type.fonts`), unchanged from
+[google/fonts](https://github.com/google/fonts/tree/a313704ad294d2cf73bba5b12a3ce91464d1e520/ofl/instrumentserif), under
+[SIL OFL 1.1](OFL-instrument-serif.txt). SHA-256: Regular
+`498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88`, Italic
+`08939b8bdf534afec24ae0ef5e03f948940cd9a8fe08e7fecbad040e62327385`. Latin only: words in other scripts take a font that
+covers them.

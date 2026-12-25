@@ -23,14 +23,19 @@ import cv2
 import numpy as np
 
 from ..render.camera import ease
-from .draw import smooth
 
 FACE_H = 0.31  # the face's share of the frame's height (of a tall frame's width x 9/16) the framing aims for
 MAX_ZOOM = 1.45
-FACE_X = 0.715  # where the face stands (from the free side) in a wide frame
+FACE_X = 0.73  # where the face stands (from the free side) in a wide frame
 FACE_Y_TALL = 0.60  # and how far down it stands in a tall one, the words above
 LOOKS = 0.09  # |yaw| from here on the speaker looks to a side
 MAP_W = 160  # the map of what is in the way
+
+
+def fall(u: np.ndarray) -> np.ndarray:
+    """0..1 on a long, soft slope: light, not an edge."""
+    u = np.clip(u, 0.0, 1.0)
+    return u * u * (3 - 2 * u)
 
 
 @dataclass(frozen=True)
@@ -87,34 +92,35 @@ def falloff(w: int, h: int, face: Sequence[float] | None, side: int, tall: bool,
         return np.zeros((h, w), np.float32)
     fx, fy, fw, fh = face
     if tall:
-        edge = fy + (0.30 if soft else -0.42) * fh
-        ramp = smooth((edge - y) / (0.17 if soft else 0.15))
+        edge = fy + (0.30 if soft else -0.35) * fh
+        ramp = fall((edge - y) / (0.24 if soft else 0.22))
         out = np.repeat(ramp[:, None], w, axis=1)
     else:
-        edge = fx + fw * (0.62 if soft else -0.30) if side < 0 else fx + fw * (0.38 if soft else 1.30)
+        edge = fx + fw * (0.72 if soft else -0.05) if side < 0 else fx + fw * (0.28 if soft else 1.05)
         far = (edge - x) if side < 0 else (x - edge)
         # the light reaches a little further at shoulder height: a straight edge reads as a panel
-        bend = 0.05 * np.sin(np.clip(y, 0, 1) * math.pi * 0.9 + 0.25)
-        out = smooth((far[None, :] + bend[:, None] * 0.6) / (0.25 if soft else 0.24))
+        bend = 0.07 * np.sin(np.clip(y, 0, 1) * math.pi * 0.9 + 0.25)
+        out = fall((far[None, :] + 0.035 - bend[:, None]) / 0.36)
     # past the picture's edge there is nothing to show: dark before it is reached
     px, py = view.x + x / view.s, view.y + y / view.s
     for past, axis in ((px, 1), (1 - px, 1), (py, 0), (1 - py, 0)):
         if float(past.min()) < -1e-4:
-            gone = smooth(1 - past / 0.10)
+            gone = fall(1 - past / 0.14)
             out = np.maximum(out, gone[None, :] if axis else gone[:, None])
     return out.astype(np.float32)
 
 
-def pool(w: int, h: int, box: Sequence[float], tall: bool) -> np.ndarray:
-    """For footage without one framed speaker: a wide pool of shade round the block, deepest behind the words."""
+def wash(w: int, h: int, box: Sequence[float], tall: bool) -> np.ndarray:
+    """For footage without one framed speaker, 0..1: shade falling in from the side of the frame the block stands at
+    (from above or below for one in the middle), full behind the words."""
     cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
     x = (np.arange(w, dtype=np.float32) + 0.5) / w
     y = (np.arange(h, dtype=np.float32) + 0.5) / h
-    rx, ry = box[2] * 0.5 + (0.24 if not tall else 0.34), box[3] * 0.5 + (0.34 if not tall else 0.2)
-    d = np.sqrt(((x[None, :] - cx) / rx) ** 2 + ((y[:, None] - cy) / ry) ** 2)
-    inner = max(box[2] * 0.5 / rx, box[3] * 0.5 / ry)
-    core = smooth((1 - d) / max(1e-3, 1 - 0.75 * inner))
-    return (0.30 + 0.70 * core).astype(np.float32)
+    if not tall and abs(cx - 0.5) > 0.08:
+        u = fall((x - box[0] + 0.30) / 0.32) if cx > 0.5 else fall((box[0] + box[2] + 0.30 - x) / 0.32)
+        return np.repeat(u[None, :], h, axis=0).astype(np.float32)
+    u = fall((box[1] + box[3] + 0.36 - y) / 0.38) if cy < 0.55 else fall((y - box[1] + 0.36) / 0.38)
+    return np.repeat(u[:, None], w, axis=1).astype(np.float32)
 
 
 @dataclass(frozen=True)

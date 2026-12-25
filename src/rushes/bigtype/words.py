@@ -105,7 +105,10 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
             continue
         opens = (k == 0) if sentence_start is None else bool(sentence_start[k])
         name = _capital(a) and _capital(b) and not (opens and is_function(bare(a)))
-        out.append(name or (is_number(a) and (bare(b) in _UNITS or is_number(b))) or (bare(a) == "per" and bare(b) in _UNITS))
+        unit = bool(out and out[-1]) and bare(a) in _UNITS and bare(b) in _UNITS  # "1.5 degrees Celsius"
+        out.append(
+            name or unit or (is_number(a) and (bare(b) in _UNITS or is_number(b))) or (bare(a) == "per" and bare(b) in _UNITS)
+        )
     return out
 
 
@@ -175,7 +178,8 @@ def halfway(ws: Sequence[Word]) -> int:
     """Where a group is best parted in two: after how many words."""
     tied = ties([w.text for w in ws])
     n = len(ws)
-    return min(range(1, n), key=lambda k: _break(ws, k - 1, tied) + 2.5 * abs(k - n / 2) / n)
+    edge = 2 if n >= 4 else 1  # never one word alone
+    return min(range(edge, n - edge + 1), key=lambda k: _break(ws, k - 1, tied) + 2.5 * abs(k - n / 2) / n)
 
 
 def _break(ws: Sequence[Word], k: int, tied: Sequence[bool]) -> float:

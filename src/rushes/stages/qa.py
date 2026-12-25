@@ -54,6 +54,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   (``rushes.caption_band``).
 - ``captions_clear_of_faces_family``: ``captions_clear_of_faces``, the burned captions do not lie over the speaker's
   face (``rushes.caption_faces``): a warning over 10 % of the time they show, a failure over 60 %.
+- ``large_type_family``: ``large_type``, every spoken word set as large type keeps 4.5:1 on every frame, clear of faces
+  and readable on a phone (``rushes.bigtype.check``).
 - ``caption_legibility_family``: ``caption_legibility``, no burned running caption sits on busy detail (B-roll
   graphics in the band) too close to the text's brightness after the scrim it was given (``rushes.caption_scrim``).
 - ``vmaf_family``: VMAF of the master against the mezzanine, only when ffmpeg has libvmaf and both have the same
@@ -95,7 +97,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -3991,6 +3993,46 @@ def captions_clear_of_faces_family(r: QARun) -> None:
         )
 
 
+def large_type_family(r: QARun) -> None:
+    """``large_type``: the spoken words set as large type (#1047), measured on the master. Every word keeps
+    ``check.MIN_CONTRAST`` on every frame it is settled, stands clear of every face the face finder sees, and is large
+    enough on a phone; the places were planned clear of the cut-out (``clear``: what is left of a person in a block)."""
+    from ..bigtype import check  # noqa: PLC0415
+    from .matte import decode_range  # noqa: PLC0415
+    from .spokentype import faces_at, load  # noqa: PLC0415
+
+    doc = load(r.ctx)
+    if doc is None or not r.size:
+        return
+    size = (check.WIDTH, max(2, round(check.WIDTH * r.size[1] / r.size[0] / 2) * 2))
+    off = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    words = check.glyphs(doc, size)
+    step = max(1, round(r.fps / 6))
+    kept: list[tuple[int, np.ndarray]] = []
+
+    def frames() -> Iterator[tuple[int, np.ndarray]]:
+        for sc in doc["scenes"]:
+            for k, rgb in enumerate(decode_range(r.master, sc["f0"] + off, sc["f1"] + off, r.fps, size=size)):
+                f = sc["f0"] + k
+                if k % step == 0:
+                    kept.append((f, rgb))
+                yield f, rgb.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+    worst, n = check.lowest(frames(), words)
+    if worst is None:
+        return
+    seen = faces_at(r.ctx, kept)
+    hits = check.covered(seen or [], doc["groups"])
+    phone = check.smallest_on_a_phone(doc)
+    clear = max(float(g["clear"]) for g in doc["groups"])
+    r.gates["large_type"] = worst["contrast"] >= check.MIN_CONTRAST and not hits and phone >= check.PHONE_PX
+    r.info["large_type"] = {
+        "blocks": len(doc["groups"]), "frames": n, "lowest": worst, "min_contrast": check.MIN_CONTRAST,
+        "faces_seen": None if seen is None else len(seen), "over_faces": hits[:10], "person_share": round(clear, 4),
+        "phone_px": round(phone, 1), "min_phone_px": check.PHONE_PX, "skipped": len(doc["skipped"]),
+    }  # fmt: skip
+
+
 def caption_legibility_check(
     cues: list[dict],
     frame_at: Callable[[float], np.ndarray | None],
@@ -4347,6 +4389,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     broll_overlay_fade_family,
     caption_band_family,
     captions_clear_of_faces_family,
+    large_type_family,
     caption_legibility_family,
     vmaf_family,
 ]
@@ -4539,6 +4582,7 @@ def _needs(profile: object) -> list[str]:
         "work/words_out.json",
         "work/voice_edit.wav",
         "work/overlays/*.json",
+        *(["work/type.json"] if (profile.get("graphics.type") or {}).get("where", "off") != "off" else []),  # type: ignore[attr-defined]
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",

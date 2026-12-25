@@ -1,0 +1,1 @@
+The spoken words as large type beside the speaker (`graphics.type.where = "key"` or `"all"`, off by default): the speaker moves to the side they do not look towards, the other side falls into shade, and each word sharpens into place as it is said, the one that matters largest. The burned captions leave out what it shows.

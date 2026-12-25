@@ -1,0 +1,59 @@
+"""Large type (#1047), measured on the finished picture."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from rushes.bigtype import check as C
+from rushes.bigtype import draw as D
+
+W, H = 960, 540
+
+
+def doc() -> dict:
+    words = [
+        {"w": 0, "text": "never", "f": 10, "level": "plain", "line": 0, "x": 0.1, "y": 0.4, "width": 0.13, "size": 0.09},
+        {"w": 1, "text": "again.", "f": 20, "level": "big", "line": 1, "x": 0.1, "y": 0.6, "width": 0.3, "size": 0.19},
+    ]
+    return {"fps": 30.0, "width": 1920, "height": 1080, "appear_s": 0.24, "leave_s": 0.17, "fonts": {"pair": "editorial"},
+            "groups": [{"f0": 10, "f1": 60, "words": words}]}  # fmt: skip
+
+
+def frames(ground):  # noqa: ANN001, ANN202
+    d = doc()
+    for f in range(0, 70):
+        rgba = np.zeros((H, W, 4), np.uint8)
+        for w in d["groups"][0]["words"]:
+            o, blur = D.strength(f, w["f"], 60, 30.0)
+            if o:
+                s = D.sprite(D.face("editorial", w["level"]), w["text"], w["x"] * W, w["y"] * H, w["size"] * H)
+                D.paint(rgba, s, o, blur * w["size"] * H, (245, 245, 245))
+        a = rgba[..., 3:].astype(float) / 255
+        yield f, (ground(f)[..., None] * (1 - a) + rgba[..., :1] * a)[..., 0].astype(np.uint8)
+
+
+def test_white_words_on_the_shade_pass():
+    worst, n = C.lowest(frames(lambda f: np.full((H, W), 20.0)), C.glyphs(doc(), (W, H)))
+    assert n == 70 and worst["contrast"] > 12
+
+
+def test_a_bright_patch_behind_a_word_is_found():
+    def ground(f):  # noqa: ANN001, ANN202
+        g = np.full((H, W), 20.0)
+        if f == 41:
+            g[270:330, 100:220] = 200
+        return g
+
+    worst, _ = C.lowest(frames(ground), C.glyphs(doc(), (W, H)))
+    assert worst["contrast"] < C.MIN_CONTRAST and worst["frame"] == 41 and worst["word"] == "again."
+
+
+def test_a_face_under_a_word_is_found():
+    g = doc()["groups"]
+    assert C.covered([(30, (0.6, 0.1, 0.2, 0.3)), (5, (0.1, 0.3, 0.2, 0.3))], g) == []
+    assert C.covered([(30, (0.35, 0.5, 0.2, 0.3))], g)[0]["word"] == "again."
+
+
+def test_the_phone_size_is_the_smallest_word():
+    assert C.smallest_on_a_phone(doc()) == pytest.approx(0.09 * 202.5)

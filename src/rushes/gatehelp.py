@@ -1059,6 +1059,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "To keep them where they are, set captions.over_faces = true: the check then only warns.",
         rerun_from="broll",
     ),
+    "large_type": GateHelp(
+        "Words shown large cannot be read, or cover a face.",
+        "graphics.type",
+        "A spoken word set as large type has under 4.5:1 contrast on a frame, touches a face, or is too small on a phone; "
+        "info.large_type names the word and the frame.",
+        "Leave that sentence to the captions (edits.json type, off = true), move it (place), or set graphics.type.dark higher.",
+        rerun_from="spokentype",
+    ),
     "overlay_overlap": GateHelp(
         "Two graphics cover each other.",
         "graphics.min_gap",
