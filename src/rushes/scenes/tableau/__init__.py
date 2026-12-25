@@ -13,11 +13,11 @@ from pathlib import Path
 
 from .. import doc as D
 from .. import say as Y
+from ..make import AHEAD_S
 from . import check, direct, film, letters, pictures
 from .look import LOOKS, Look
 from .pictures import NoPictures
 
-AHEAD_S = 0.3  # the first picture has unfolded when the scene begins
 FEWEST_S = 1.0
 TRIES = ((0.0, 0.0), (0.25, 0.0), (0.0, 500.0), (0.45, 300.0))  # the camera sooner, the places further apart
 
