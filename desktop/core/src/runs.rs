@@ -34,8 +34,12 @@ impl Run {
         matches!(self.state.as_str(), "running" | "paused")
     }
 
-    /// It stopped before the render, for the user's sign-off (`rushes.signoff`).
+    /// It ended because a person has to look first: at the storyboard, or at what they sign off. Engines from before
+    /// the `waiting` state said a sign-off with the kind of the error.
     fn needs_answer(&self) -> bool {
+        if self.state == "waiting" {
+            return true;
+        }
         let problem = self.envelope.as_ref().and_then(|e| e.error.as_ref());
         self.state == "failed" && problem.is_some_and(|p| p.kind == "signoff")
     }
@@ -197,6 +201,15 @@ mod tests {
         let mut held = run("a", "failed");
         held.envelope = serde_json::from_str(r#"{"ok": false, "error": {"kind": "signoff"}}"#).ok();
         assert_eq!(watcher.update(&[held])[0].title, "Run needs your answer");
+    }
+
+    #[test]
+    fn a_run_that_waits_for_the_storyboard_asks_for_it() {
+        let mut watcher = Watcher::default();
+        watcher.update(&[run("a", "running")]);
+        let told = watcher.update(&[run("a", "waiting")]);
+        assert_eq!(told[0].title, "Run needs your answer");
+        assert!(watcher.update(&[run("a", "waiting")]).is_empty());
     }
 
     #[test]

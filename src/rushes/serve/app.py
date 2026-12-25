@@ -115,7 +115,15 @@ SOURCE_TYPES = {
     ".ogg": "audio/ogg",
     ".opus": "audio/ogg",
 }
-STATUS = {"usage": 400, "bad_input": 400, "profile_invalid": 400, "locked": 409, "gate_failed": 409, "missing_tool": 503}
+STATUS = {
+    "usage": 400,
+    "bad_input": 400,
+    "profile_invalid": 400,
+    "locked": 409,
+    "gate_failed": 409,
+    "needs_answer": 409,
+    "missing_tool": 503,
+}
 DEFAULT_PROFILE = "talking-head"
 FOLLOW_POLL_S = 0.15
 HEAVY_JOBS = 2

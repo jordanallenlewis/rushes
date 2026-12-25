@@ -79,8 +79,10 @@ class AppState {
     if (this.again) clearTimeout(this.again);
     this.again = setTimeout(() => undefined, 0); // one at a time: a request that fails meanwhile starts no second one
     try {
-      this.caps = await this.client.capabilities();
-      rememberCaps(this.caps);
+      const caps = await this.client.capabilities();
+      // the same answer after a short break is no news: a page would load again what somebody has not saved yet
+      if (!this.known || JSON.stringify(caps) !== JSON.stringify($state.snapshot(this.caps))) this.caps = caps;
+      rememberCaps(caps);
       this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
       this.known = true;
       this.lost = false;

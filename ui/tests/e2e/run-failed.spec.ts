@@ -30,7 +30,7 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
   // #684: two checks failed, and the card says so
-  await expect(page.getByRole('status').filter({ hasText: /Failed.*2 checks/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('status').filter({ hasText: /^2 checks failed|but 2 checks failed$/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('alert')).toContainText('2 checks failed');
   await page.locator('.status-strip').getByRole('button', { name: 'Details' }).click();
   const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');

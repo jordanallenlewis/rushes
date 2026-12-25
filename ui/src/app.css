@@ -180,3 +180,6 @@ button.chip:active:not(:disabled) { background: var(--c-hover); }
   .switch[aria-checked='true']::before { background: var(--c-text); }
   input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea { min-height: var(--h-touch); }
 }
+
+/* said in place of an empty window while the server takes its time (main.ts) */
+.starting { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; color: var(--c-muted); }

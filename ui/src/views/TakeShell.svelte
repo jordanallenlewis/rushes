@@ -173,7 +173,7 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, master: !!row?.master, hasBoard: row?.storyboard, heard: s.heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run ?? null : undefined }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, master: !!row?.master, hasBoard: row?.storyboard, heard: s.heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);

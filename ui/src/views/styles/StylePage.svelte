@@ -177,6 +177,9 @@
                 <div class="row"><span class="quiet">This can take some minutes. You can leave this page: the draft waits here.</span><button class="btn ghost end" onclick={stop}>Stop</button></div>
               {:else if done}
                 <div class="row"><b class="grow">{tried.take} in this style</b><span class="seg" role="group" aria-label="What to look at"><button aria-pressed={show === 'mine'} onclick={() => (show = 'mine')}>Your video</button><button aria-pressed={show === 'sample'} onclick={() => (show = 'sample')}>The sample</button></span><button class="btn ghost" onclick={again}>Try another video</button></div>
+              {:else if tried.run.state === 'waiting'}
+                <p><b>{tried.take} waits for you</b></p><p class="quiet">{tried.run.envelope?.error?.message ?? 'Look at the project first, then make the draft again.'}</p>
+                <div class="row"><button class="btn" onclick={() => app.go({ view: 'storyboard', take: tried.take, profile: tried.profile })}>Open the storyboard</button><button class="btn ghost" onclick={() => (hub.tried = null)}>Close</button></div>
               {:else}
                 <p class="bad">The draft could not be made. {tried.run.envelope?.error?.message ?? ''}</p>{#if tried.run.envelope?.error?.fix}<p class="quiet">{tried.run.envelope.error.fix}</p>{/if}
                 <div class="row"><button class="btn" onclick={() => start(tried.take)}>Try again</button><button class="btn ghost" onclick={() => (hub.tried = null)}>Close</button></div>
