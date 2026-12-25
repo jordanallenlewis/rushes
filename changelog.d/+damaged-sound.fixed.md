@@ -1,1 +1,1 @@
-Damaged sound no longer turns into a bang in the edit. A broken place in a sound file can decode to a noise many times louder than a recording can be; Rushes now silences it and says where.
+Damaged sound no longer turns into a bang or a long roar in the edit. A broken place in a sound file can confuse the decoder until the end of the recording; Rushes now uses the good sound behind that place, silences the rest and says from when to when. When more than a quarter of the sound cannot be read, it stops and says so.

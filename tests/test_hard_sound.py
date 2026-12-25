@@ -217,7 +217,7 @@ def test_a_burst_that_no_recording_can_hold_is_silenced(tmp_path):
     """Damaged sound can decode to a bang 20 times louder than a recording can be."""
     voice, warnings = _voice_of(tmp_path, _with_a_burst(tmp_path, "card.mp3", "libmp3lame", 20.0))
     assert np.abs(voice).max() < 1.0
-    assert any("card.mp3" in w and "damaged at 2.0 s" in w for w in warnings)
+    assert any("card.mp3" in w and "damaged from 1.9 to 2.1 s" in w for w in warnings)
     assert np.abs(voice[: int(1.9 * 48000)]).max() > 0.15 and np.abs(voice[int(2.1 * 48000) :]).max() > 0.15
 
 
@@ -227,20 +227,71 @@ def test_a_loud_sound_that_a_recording_can_hold_stays(tmp_path, name, codec, lou
     assert np.abs(voice).max() > 0.8 * loudest and warnings == []
 
 
+def _damaged_sample(tmp_path) -> Path:
+    """The sample take with 20,000 random bytes in it: behind them the decoder makes a roar until the end of the file."""
+    import random
+
+    data, dice = bytearray((SAMPLE / "take.mp4").read_bytes()), random.Random(1)
+    i = int(len(data) * 0.45)
+    data[i : i + 20_000] = bytes(dice.randint(0, 255) for _ in range(20_000))
+    (tmp_path / "take.mp4").write_bytes(data)
+    return tmp_path / "take.mp4"
+
+
+def test_the_good_sound_behind_a_damaged_place_is_kept(tmp_path):
+    voice, warnings = _voice_of(tmp_path, _damaged_sample(tmp_path))
+    raw = ["ffmpeg", "-v", "error", "-i", SAMPLE / "take.mp4", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"]
+    whole = np.frombuffer(subprocess.run(raw, capture_output=True, check=True).stdout, np.float32)
+    assert np.abs(voice).max() < 1.0
+    for t in (5, 15, 32, 40, 47):  # the same sound at the same time, before and behind the damage
+        a, b = (x[t * 48000 : (t + 2) * 48000] for x in (voice, whole))
+        assert np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)) > 0.95, t
+    assert len(warnings) == 1 and "from 24.3 to 2" in warnings[0]
+
+
+def test_sound_that_is_mostly_damaged_is_refused_in_plain_words(tmp_path):
+    from rushes.pipeline import StageFailed
+
+    x = np.where(np.arange(8 * 48000) < 4 * 48000, 0.1, 20.0).astype(np.float32)
+    sf.write(tmp_path / "raw.wav", x * np.sign(np.sin(np.arange(len(x)) / 9)).astype(np.float32), 48000, subtype="FLOAT")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", tmp_path / "raw.wav", "-b:a", "256k", tmp_path / "card.mp3"], check=True)
+    with pytest.raises(StageFailed, match="card.mp3 is damaged from 3.9 to 8") as e:
+        _voice_of(tmp_path, tmp_path / "card.mp3")
+    assert e.value.fix and e.value.detail
+
+
+def test_a_burst_in_one_of_two_joined_clips_is_silenced(tmp_path):
+    """Clips of different shapes are joined in float sound, which hid the burst of an MP3 track."""
+    from rushes.stages.ingest import ingest
+
+    take = tmp_path / "take"
+    take.mkdir()
+    _with_a_burst(tmp_path, "a.mp3", "libmp3lame", 20.0)
+    for name, size in (("clip1.mp4", "320x180"), ("clip2.mp4", "180x320")):
+        argv = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=25:d=4", "-i", tmp_path / "a.mp3"]
+        subprocess.run([*argv, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", take / name], check=True)
+    ctx = Ctx(take=take, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    ctx.profile.values["ingest.clips"] = "clip*"
+    ctx.stage = "ingest"
+    ingest(ctx)
+    assert np.abs(sf.read(ctx.w("voice.wav"), dtype="float32")[0]).max() < 1.0
+    assert any("damaged from 1.9 to 2.1 s, from 5.9 to 6.1 s" in w for w in jload(ctx.w("ingest.json"))["warnings"])
+
+
 @settings(max_examples=40, deadline=None)
 @given(at=st.lists(st.integers(0, 95_999), max_size=6), size=st.sampled_from([4.5, 300.0, float("nan"), float("inf")]))
 def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at, size):
-    from rushes.stages.ingest import BURST_PAD_S, silence_bursts
+    from rushes.stages.ingest import silence_bursts
 
     wav = tmp_path_factory.mktemp("burst") / "v.wav"
     x = np.full(96_000, 0.5, np.float32)
     x[at] = size
     sf.write(wav, x, 48000, subtype="FLOAT")
-    spans = silence_bursts(wav)
+    spans = silence_bursts(wav, lambda t, s: x[round(t * 48000) :][: None if s is None else round(s * 48000)])
     y = sf.read(wav, dtype="float32")[0]
     assert len(y) == len(x) and bool(spans) == bool(at)
     assert np.isfinite(y).all() and (not at or not y[at].any())
     far = np.ones(len(x), bool)
     for k in at:
-        far[max(0, k - round(BURST_PAD_S * 48000)) : k + round(BURST_PAD_S * 48000) + 1] = False
+        far[max(0, k - 2400) : k + 48000] = False
     assert (y[far] == 0.5).all()

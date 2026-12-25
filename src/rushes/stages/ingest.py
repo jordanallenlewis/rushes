@@ -16,6 +16,7 @@ import fnmatch
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from numbers import Real
 from pathlib import Path
@@ -709,8 +710,9 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
     return main, cam, brolls
 
 
-def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict]) -> None:
-    """``work/voice.wav``: the chosen audio stream of ``src_audio`` as mono 48 kHz, recorded in ``info``."""
+def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict], clips: list[Path] | None = None) -> None:
+    """``work/voice.wav``: the chosen audio stream of ``src_audio`` as mono 48 kHz, recorded in ``info``.
+    ``clips``: the recordings it was joined from."""
     choice = choose_audio_track(src_streams, ctx.p("ingest.audio_track", "auto"))
     track = choice.index
     info["audio_track"] = choice.record(Path(src_audio))
@@ -763,48 +765,105 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
             ctx.w("voice.wav"),
         ]
     )
-    if str(src_streams[track].get("codec_name")) in EXACT_SOUND:
+    sources = [src_streams] if clips is None else [audio_streams(probe(c)) for c in clips]
+    if all(str(st.get("codec_name")) in EXACT_SOUND for streams in sources for st in streams[track : track + 1]):
         return
-    if bursts := silence_bursts(ctx.w("voice.wav")):
-        where = ", ".join(f"{(a + b) / 2:.1f}" for a, b in bursts[:5]) + (" and later" if len(bursts) > 5 else "")
-        msg = f"the sound of {src_audio.name} is damaged at {where} s (louder than any recording can be): silenced there"
-        info["warnings"].append(msg)
-        log("ingest: WARNING: " + msg)
+
+    def again(start: float, seconds: float | None) -> np.ndarray:
+        """The same sound from ``start`` on, by a decoder that has not seen what comes before."""
+        side = mono[1] + "," if "-af" in mono else ""
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.6f}", *(["-t", str(seconds)] if seconds else [])]
+        cmd += ["-i", str(src_audio), "-map", f"0:a:{track}", "-af", side + "aresample=async=1:first_pts=0"]
+        r = subprocess.run([*cmd, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], capture_output=True, check=False)
+        return np.frombuffer(r.stdout[: len(r.stdout) // 4 * 4], np.float32)
+
+    lost = silence_bursts(ctx.w("voice.wav"), again)
+    if not lost:
+        return
+    where = ", ".join(f"from {a:.1f} to {b:.1f} s" for a, b in lost[:5]) + (" and later" if len(lost) > 5 else "")
+    away, length = sum(b - a for a, b in lost), sf.info(ctx.w("voice.wav")).duration
+    if away > max(2.0, length * MOST_LOST):
+        raise StageFailed(
+            f"the sound of {src_audio.name} is damaged {where}: {away:.0f} of {length:.0f} s cannot be read",
+            kind="bad_input",
+            fix="copy the file from the card or the camera again, or give a separate sound recording in ingest.audio",
+            detail="Too much of the sound is damaged. Copy the recording again.",
+        )
+    msg = f"the sound of {src_audio.name} is damaged {where} (louder than any recording can be): silenced there"
+    info["warnings"].append(msg)
+    log("ingest: WARNING: " + msg)
+    ctx.events.notice("warning", msg)
 
 
 # Codecs that give back the very numbers a recorder wrote, which may lie over full scale: loud there is no damage.
 EXACT_SOUND = ("pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be", "wavpack")
 BURST = 4.0  # times full scale: hard-clipped noise at full scale comes out of a lossy codec at up to 3.4
 BURST_PAD_S = 0.05  # silenced on each side: a damaged packet spoils the one next to it as well
+PROBE_S = 0.25  # a confused decoder is loud within its first few packets
+MOST_LOST = 0.25  # more of the sound than this silenced: no film
 
 
-def silence_bursts(wav: Path) -> list[tuple[float, float]]:
-    """Silence the places of ``wav`` where a sample is over `BURST` or no number at all, and return them in seconds. A
-    decoder makes them out of damaged packets; one of them would set the loudness of the whole edit."""
-    spans: list[list[int]] = []
+def _bursts(x: np.ndarray, start: int, stop: int | None = None) -> np.ndarray:
+    """The first block with samples over `BURST` or no number at all, from ``start`` on: where they are."""
+    stop = len(x) if stop is None else stop
+    for a in range(start, stop, 1 << 20):
+        if len(k := np.flatnonzero(~(np.abs(x[a : min(stop, a + (1 << 20))]) <= BURST))):
+            return a + k
+    return np.empty(0, np.int64)
+
+
+def silence_bursts(wav: Path, again: Callable[[float, float | None], np.ndarray]) -> list[tuple[float, float]]:
+    """Silence what a decoder made out of damaged packets in ``wav`` and return the places in seconds; one bang would set
+    the loudness of the whole edit. A decoder can stay confused to the end of the file although only a moment is
+    damaged, so from the first place on that ``again(start, seconds)`` reads well, its sound is used."""
     with sf.SoundFile(wav) as f:
-        rate, total, pad, start = f.samplerate, f.frames, round(BURST_PAD_S * f.samplerate), 0
-        for block in f.blocks(blocksize=1 << 20, dtype="float32"):
-            for k in (start + np.flatnonzero(~(np.abs(block) <= BURST))).tolist():
-                a, b = max(0, k - pad), min(total, k + pad + 1)
-                if spans and a <= spans[-1][1]:
-                    spans[-1][1] = b
+        rate, total, subtype = f.samplerate, f.frames, f.subtype
+        if not any((~(np.abs(block) <= BURST)).any() for block in f.blocks(blocksize=1 << 20, dtype="float32")):
+            return []
+    raw, clean = wav.with_name(f".{wav.stem}.raw"), wav.with_name(f".{wav.stem}.clean.wav")
+    pad, step, spans = round(BURST_PAD_S * rate), round(0.1 * rate), []
+
+    def reads_well(at: int) -> bool:
+        got = again(at / rate, PROBE_S)
+        return len(got) >= min(round(PROBE_S * rate), total - at) // 2 and not len(_bursts(got, 0))
+
+    try:
+        x = np.memmap(raw, np.float32, "w+", shape=(total,))
+        with sf.SoundFile(wav) as f:
+            at = 0
+            for block in f.blocks(blocksize=1 << 20, dtype="float32"):
+                x[at : at + len(block)] = block
+                at += len(block)
+        at = 0
+        while len(k := _bursts(x, at)):
+            first = int(k[0])
+            bad, good, far = first, None, step
+            while good is None and first + far < total:  # look further and further ahead ...
+                if reads_well(first + far):
+                    good = first + far
                 else:
-                    spans.append([a, b])
-            start += len(block)
-    if spans:
-        clean = wav.with_name(f".{wav.stem}.clean.wav")  # a copy: ffmpeg's own header cannot be written to in place
-        try:
-            with sf.SoundFile(wav) as f, sf.SoundFile(clean, "w", rate, f.channels, f.subtype) as out:
-                start = 0
-                for block in f.blocks(blocksize=1 << 20, dtype="float32"):
-                    for a, b in spans:
-                        block[max(0, a - start) : max(0, b - start)] = 0
-                    out.write(block)
-                    start += len(block)
-            os.replace(clean, wav)
-        finally:
-            clean.unlink(missing_ok=True)
+                    bad, far = first + far, 2 * far
+            while good is not None and good - bad > step:  # ... then back to where it starts
+                mid = (bad + good) // 2
+                bad, good = (bad, mid) if reads_well(mid) else (mid, good)
+            a, b = max(0, first - pad), total if good is None else good
+            x[a:b] = 0
+            if good is not None:
+                got = again(good / rate, None)[: total - good]
+                x[good : good + len(got)] = got
+                x[good + len(got) :] = 0
+            if spans and a <= spans[-1][1]:
+                spans[-1][1] = b
+            else:
+                spans.append([a, b])
+            at = b
+        with sf.SoundFile(clean, "w", rate, 1, subtype) as out:
+            for a in range(0, total, 1 << 20):
+                out.write(x[a : a + (1 << 20)])
+        os.replace(clean, wav)
+    finally:
+        raw.unlink(missing_ok=True)
+        clean.unlink(missing_ok=True)
     return [(a / rate, b / rate) for a, b in spans]
 
 
@@ -918,7 +977,9 @@ def ingest(ctx: Ctx) -> None:
     if ext_audio and not audio_streams(probe(ext_audio)):
         raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
     if ext_audio or aud:
-        _voice_track(ctx, info, ext_audio or main, audio_streams(probe(ext_audio)) if ext_audio else aud)
+        _voice_track(
+            ctx, info, ext_audio or main, audio_streams(probe(ext_audio)) if ext_audio else aud, clips if spans else None
+        )
     else:  # no sound track at all: silence as long as the picture, so the take is edited like a silent one
         message = f"{main.name} has no sound track: it is edited as a silent video."
         log(f"ingest: {message} (a separate recording: set [ingest] audio)")
