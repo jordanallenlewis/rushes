@@ -912,7 +912,7 @@ class Guide:
         fill = tuple(k for k in bad if k not in ("out", "dest", "hardware"))
         about = {
             "take": "a folder in the session folder",
-            "out": "it has to lie in the session folder",
+            "out": "a folder in the session folder that is in no other project",
             "dest": "it has to lie in the session folder",
             "hardware": "Rushes chooses by itself",
             "style": "person/name, as search shows it",

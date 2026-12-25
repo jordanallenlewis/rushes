@@ -10,6 +10,7 @@ import pytest
 
 from rushes import agent_rights, history, keep_style, pipeline, project_desk, signoff
 from rushes.cli import main
+from rushes.contract import RushesError
 from rushes.pipeline import Ctx
 from rushes.profiles import load
 
@@ -336,3 +337,17 @@ def test_a_name_from_a_file_is_never_opened_as_a_path(desk, tmp_path, monkeypatc
     monkeypatch.setattr(profiles, "load", lambda name, *a, real=profiles.load, **k: (opened.append(name), real(name, *a, **k))[1])
     assert not signoff.asked(desk.take, "talking-head", desk.run) and gate.hidden_words([desk.take]) == []
     assert set(opened) == {"talking-head"}
+
+
+@pytest.mark.parametrize("inside", ["versions/3", "work/draft", "../.trash/talking-head~20260101T000000", "out/../versions/3"])
+def test_no_tool_takes_a_folder_inside_a_project(desk, tmp_path, inside):
+    from rushes.agent import tools
+
+    for folder, ok in ((desk.run / inside, False), (desk.run, True), (tmp_path / "runs" / "x", True)):
+        args = {"take": "take", "out": str(folder)}
+        assert tools.refused_args("rushes_run", args, tmp_path) == ([] if ok else ["out"])
+        if ok:
+            tools.checked_args("rushes_run", args, tmp_path)
+        else:
+            with pytest.raises(RushesError, match="inside another project"):
+                tools.checked_args("rushes_run", args, tmp_path)

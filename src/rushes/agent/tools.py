@@ -16,7 +16,7 @@ result) and so must be treated as untrusted:
   ``plugins.*``, safety gates (``scan.*``, ``qa.*``, ``lint.*``, ``stages.skip``) or any key whose value is a path,
   URL, glob, template name, raw ffmpeg argument or environment variable name.
 - ``take`` and ``out`` are resolved (symlinks too) and must lie under the session root (``rushes mcp --root``);
-  ``..`` escapes and absolute paths elsewhere are refused. A profile or hardware preset is a bare name only, and the
+  ``..`` escapes and absolute paths elsewhere are refused, and so is an ``out`` inside another project. A profile or hardware preset is a bare name only, and the
   child (``rushes.agent.child``) searches only the built-in and the user's config profile folders, with a guard that
   refuses network and credential keys from any profile layer that is not built in. No ``profile_path`` argument.
 - ``set`` values must be finite (no nan or inf), and a key in the profile's ``locks`` is refused as
@@ -336,6 +336,16 @@ def _inside(value: str, root: Path, what: str) -> str:
     return str(p)
 
 
+def _run_folder(value: str, root: Path) -> str:
+    """``out``: a run folder of its own. Inside another project lie its versions, its draft and its trash."""
+    p = Path(_inside(value, root, "out"))
+    if any(f.parent.name == "_rushes" for f in p.parents):
+        raise _refuse(
+            f"out {short(value)!r} is inside another project", fix="leave out `out`, or name a folder that belongs to no project"
+        )
+    return str(p)
+
+
 def _bare_name(value: str, what: str) -> str:
     if not _BARE_NAME.fullmatch(value) or len(value) > SHORT:
         raise _refuse(
@@ -383,9 +393,11 @@ def _check_set(items: list[str]) -> None:
 def confine(args: dict, root: Path) -> dict:
     """Resolve and check every path-like argument against ``root``; refuse ``set`` keys outside the allowlist."""
     a = dict(args)
-    for k in ("take", "out", "dest"):
+    for k in ("take", "dest"):
         if k in a:
             a[k] = _inside(a[k], root, k)
+    if "out" in a:
+        a["out"] = _run_folder(a["out"], root)
     for k in ("profile", "name", "hardware"):
         if k in a:
             a[k] = _bare_name(a[k], k)
@@ -401,7 +413,12 @@ def refused_args(tool: str, args: dict, root: Path) -> list[str]:
     def shared(value: str) -> None:
         studio_tools.check_shared(value.partition("@")[0])
 
-    checks: dict[str, Callable[[str], object]] = {"take": inside, "out": inside, "dest": inside, "profile": bare}
+    checks: dict[str, Callable[[str], object]] = {
+        "take": inside,
+        "out": lambda v: _run_folder(v, root),
+        "dest": inside,
+        "profile": bare,
+    }
     checks |= {"hardware": bare, "extends": bare, "style": shared}
     if tool == "rushes_styles" and args.get("action") == "look":
         checks["name"] = shared
