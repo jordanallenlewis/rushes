@@ -75,6 +75,15 @@ def test_a_copy_keeps_whom_it_owes(tmp_path):
     assert sources.read(take / "walk.mkv")["sha256"] == doc["sha256"]
 
 
+def test_a_copy_that_was_cut_off_can_be_made_again(tmp_path, monkeypatch):
+    clip, take = tmp_path / "walk.mkv", tmp_path / "take"
+    take.mkdir()
+    clip.write_bytes(b"x")
+    sources.beside(clip).write_text("{}")
+    sources.beside(take / "walk.mkv").write_text("{}")  # the first try came this far
+    assert project_desk.add(take, [str(clip)])["added"] == ["walk.mkv"]
+
+
 def test_a_source_file_is_never_replaced(tmp_path):
     clip, take = tmp_path / "walk.mkv", tmp_path / "take"
     take.mkdir()

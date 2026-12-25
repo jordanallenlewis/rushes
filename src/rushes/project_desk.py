@@ -85,6 +85,10 @@ def _notes(p: Path, given: Path) -> dict[str, Path | bytes]:
     return {p.with_suffix(".json").name: said.encode()} if shown else {}
 
 
+def _bytes(note: Path | bytes) -> bytes:
+    return note.read_bytes() if isinstance(note, Path) else note
+
+
 def add(take: Path, files: list[str]) -> dict:
     """Copy recordings into a take. All are looked at before the first one is copied."""
     from .serve import home  # noqa: PLC0415
@@ -106,20 +110,24 @@ def add(take: Path, files: list[str]) -> dict:
         raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
     notes = [(p, _notes(p, Path(f).expanduser())) for p, f in zip(found, files, strict=True)]
     names = [n for _, ns in notes for n in ns]
-    if taken := [n for n in names if (take / n).exists() or names.count(n) > 1]:
+    if taken := [
+        n
+        for _, ns in notes
+        for n in ns
+        if names.count(n) > 1 or ((take / n).exists() and (take / n).read_bytes() != _bytes(ns[n]))
+    ]:
         raise RushesError("usage", f"{taken[0]} is already in {take.name}, or two files need it", fix="nothing was copied")
     if shutil.disk_usage(take).free < sum(p.stat().st_size for p in found) + ROOM_LEFT:
         raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
     with home.Folder(take.parent, take.name) as into:
         for p, ns in notes:
             for name, note in ns.items():  # first: a copy never lies there without them
-                if isinstance(note, Path):
-                    home.copy_new(into, note, name)
-                else:
-                    temp, fd = into.create_temp(name)
-                    with os.fdopen(fd, "wb") as out:
-                        out.write(note)
-                    into.publish(temp, name)
+                if (take / name).exists():
+                    continue  # the same one, from an attempt that was cut off
+                temp, fd = into.create_temp(name)
+                with os.fdopen(fd, "wb") as out:
+                    out.write(_bytes(note))
+                into.publish(temp, name)
             home.copy_new(into, p, p.name)
     return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
 
