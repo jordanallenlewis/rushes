@@ -436,7 +436,7 @@ def _punctuate(ow: list[list]) -> list[list]:
         if ow[i + 1][0] - w[1] > 1.0 and not re.search(r"[.?!,;:…]$", w[2]) and ow[i + 1][2][:1].isupper():
             w[2] += "."
     if ow and not re.search(r"[.?!…]$", ow[-1][2]):
-        ow[-1][2] += "."
+        ow[-1][2] = re.sub(r"[,;:]+$", "", ow[-1][2]) + "."  # "Well," at the end reads "Well."
     for i, w in enumerate(ow):  # sentence-initial capital after a cut
         if (i == 0 or _BARE_END.search(ow[i - 1][2])) and w[2][:1].islower():
             w[2] = w[2][:1].upper() + w[2][1:]

@@ -48,6 +48,12 @@ def test_an_edit_cut_by_its_sound_writes_no_filler(tmp_path):
     assert _written(ctx, build_edl(ctx)) == ["We", "um,", "start."]
 
 
+@pytest.mark.parametrize(("said", "written"), [("Well,", "Well."), ("Now:", "Now."), ("Why?", "Why?"), ("Yes", "Yes.")])
+def test_the_last_caption_ends_on_one_mark(said, written):
+    piece = {"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "sids": [0]}
+    assert [w[2] for w in output_words([{"w": said, "t0": 0.5, "t1": 1.0, "i": 0}], [piece])] == [written]
+
+
 @pytest.mark.parametrize(
     "spec",
     [
