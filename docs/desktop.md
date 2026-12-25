@@ -82,6 +82,23 @@ The app does this by itself, each once:
    The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
    Other graphics cards need no download. Models run on the processor, and video export can still use the card.
 
+**Graphics filters** are a download you choose yourself, in **Hardware**: Add graphics filters. With them, smoothing the
+skin and blurring the background run on this computer's graphics card instead of its processor, also for the computers
+paired with it.
+
+| Computer | Download | On disk |
+|---|---|---|
+| Windows with an NVIDIA card | 2.1 GB | 3.1 GB |
+| Linux with an NVIDIA card | 2.7 GB | 4.4 GB |
+| Mac with Apple silicon | 0.15 GB | 0.6 GB |
+
+- They are [PyTorch](https://pytorch.org) (BSD-3-Clause). For NVIDIA cards NVIDIA's libraries come with it, under
+  [NVIDIA's licence](https://docs.nvidia.com/cuda/eula/index.html). They need NVIDIA driver 580 or newer. Other graphics
+  are not supported, and Hardware says so.
+- The app checks the SHA-256 of every file, then runs a small sum on the card. If that fails, it removes them again.
+- **Stop** deletes what has arrived. After a lost connection it is kept for a week, and trying again goes on from there.
+- An update of the app keeps them. **Remove** in Hardware takes them away.
+
 Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
 
 **Open footage** by dropping a folder on the window, or with File, Open Footage. Files dropped while the studio asks for
@@ -242,7 +259,8 @@ broken file: macOS then says the app is damaged. Each release is checked for it 
 
 Not signed either: `latest.json` itself, the list of versions. Someone who could change it on GitHub could hide an update or
 offer an older one that was signed. They could not make an app install anything that the update key did not sign. The
-engine's packages come from PyPI and each must have the SHA-256 that is written in the signed app.
+engine's packages come from PyPI, and the graphics filters from PyPI and pytorch.org. Each file must have the SHA-256 that
+is written in the signed app.
 
 ## Signing setup
 
