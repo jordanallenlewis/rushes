@@ -302,7 +302,7 @@ def _points(c: Cell) -> str:
 
 
 _PLACE = re.compile(
-    r"(?<![^\W\d])(?:rec|cen|center|c|intpt)?(?:lats?|lons?|lng)(?:deg|dd)?(?![^\W\d])|(?:latitud|longitud)(?!inal)|(?<![^\W\d])(?:rec)?long\.?$|"
+    r"(?<![^\W\d])(?:rec|cen|center|c|intpt|geo)?(?:lats?|lons?|lng)(?:deg|dd)?(?![^\W\d])|(?:latitud|longitud)(?!inal)|(?<![^\W\d])(?:rec|cen|center|c|intpt|geo)?long\.?(?:\s*\(.*\))?$|"
     r"(?:breiten|l\u00e4ngen|bredde|lengde)grad|[\u7eac\u7def\u7ecf\u7d93]\u5ea6",
     re.IGNORECASE,
 )
@@ -433,22 +433,31 @@ _WEEKS = re.compile(
     re.IGNORECASE,
 )
 _MONTHLY = re.compile(r"(?<![^\W\d_])(?:months?|monate?|mois|mes|mese|m\u00eas|maand)(?![^\W\d_])", re.IGNORECASE)
-_AGAIN = re.compile(  # what begins again and again
+_AGAIN = (  # what begins again and again
     _WEEKS.pattern
     + "|"
     + _MONTHLY.pattern
     + r"|(?<![^\W\d_])(?:fw|woy|doy|mo|mths?|mon|(?:kalender)?monat|m\u00e5ned|m\u00e5nad|miesi\u0105c|days?|hours?|hrs?|hh|minutes?|quarters?|qtrs?|"
-    r"tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d[i\u00ed]as?|horas?|giorn[oi]|or[ae]|dag)(?![^\W\d_])|[\u6708\u5468\u9031\u65e5\u6642\u65f6]",
+    r"tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d\u00edas?|horas?|giorn[oi]|or[ae]|dag|time|period|when|date|zeit|datum)(?![^\W\d_])|[\u6708\u5468\u9031\u65e5\u6642\u65f6]"
+)
+_BESIDE = r"(?<![^\W\d_])(?:iso|calendar|epi|local|utc|gmt|start|end|ending|no|n\u00ba|nr|num|number|index|id|h|of|the|in|year|a|im|du|de|del|a\u00f1o)(?![^\W\d_])"
+_ALONE = re.compile(rf"(?:(?:{_AGAIN}|{_BESIDE})|[\W\d_])+", re.IGNORECASE)
+# the fiscal week and the trading day, but not the day rate, wet days or sales per day
+_LAST = re.compile(
+    r"(?<!per )(?<![^\W\d_])(?:week|month|day|hour|minute|quarter)(?:\W+(?:no|n\u00ba|nr|number|index|id|ending))?\W*",
     re.IGNORECASE,
 )
-_TIME = re.compile(r"(?<![^\W\d_])(?:time|period|when|date|zeit|datum)(?![^\W\d_])", re.IGNORECASE)
-_AMOUNT = re.compile(  # hours of sleep, sales per day
-    r"(?<![^\W\d_])(?:days|hours|hrs|minutes|weeks|months|mths|quarters|tage|stunden|wochen|monate|per|since|until)(?![^\W\d_])",
-    re.IGNORECASE,
-)
-_BESIDE = re.compile(
-    r"(?<![^\W\d_])(?:iso|calendar|epi|local|utc|gmt|no|nr|num|number|of|the|in|year|a)(?![^\W\d_])", re.IGNORECASE
-)
+
+
+def _comes_again(name: str) -> bool:
+    """Whether a column says when in a year, a month or a day: a week or an hour, and no hours of sleep and no kW."""
+    if re.search(r"\bkW\b|\((?:m?s|sec\w*|min\w*|mm|cm|m)\)", name):
+        return False
+    words = " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])|[_.,\d-]|\(.*?\)", " ", name).split())
+    last = re.search(r"(?i)(?:week|month|day|hour|minute|quarter)\b", words)
+    return bool(
+        (re.search(_AGAIN, words, re.IGNORECASE) and _ALONE.fullmatch(words)) or (last and _LAST.fullmatch(words, last.start()))
+    )
 
 
 def _called(name: str, what: re.Pattern[str]) -> bool:
@@ -464,9 +473,7 @@ def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
     if not steps or min(steps) >= 0 or max(at) > 366:
         return None
     back = steps.index(min(steps))
-    words = re.sub(r"(?<=[a-z])(?=[A-Z])|[_.,()\d-]", " ", name)
-    alone = not re.search(r"[^\W\d_]", _BESIDE.sub("", _TIME.sub("", _AGAIN.sub("", words))))
-    if (_AGAIN.search(words) and (alone or not _AMOUNT.search(words))) or (_TIME.search(words) and alone):
+    if _comes_again(name):
         if max(steps) <= 0 and (len(steps) > 1 or steps[0] == -1):
             return None  # from new to old
         back = max(range(len(steps)), key=lambda k: abs(steps[k]))

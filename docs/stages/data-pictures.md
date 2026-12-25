@@ -44,7 +44,7 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
   and so are columns called time, period or date, and ones that count on from 0 or 1, when their rows look cut in two that way.
 - **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. A row that has no place, no reach or no value
   for the size of its dot is refused with its line, and so is one whose dot would be too small to be seen beside the largest; one with nothing beside its year is passed over. A reach is counted in km from the middle, and its column says so: `reach (km)`.
-- **Empty cells**, `n/a` and `#N/A` are gaps, not zeros: a year between others keeps its empty place, and empty years at either end are not shown. A name without a value (a country, a team, Q2) is refused with its line; only a line stays open above it. A cell that is no number among numbers is refused with its line.
+- **Empty cells**, `n/a` and `#N/A` are gaps, not zeros: a year between others keeps its empty place, and empty years at either end are not shown. A name without a value (a country, a team, Q2) is refused with its line; only a line stays open above it. So is a row that is filled in, but has nothing in the column that orders the rows. A cell that is no number among numbers is refused with its line.
 - The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
 
 ```bash
@@ -113,7 +113,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `kind`, `file` | the picture, and the table in the project's `data` folder |
 | `title` | the one idea, in a few words |
 | `source` | who measured it: always shown |
-| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, but never a latitude or longitude, and the first column of numbers that is no latitude or longitude |
+| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers; one whose name says latitude or longitude is never taken for either |
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file; several lines: a list, one for each, such as `[" °C", " mm"]`), fewer decimals than the file has. An average has one more than the file |
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |

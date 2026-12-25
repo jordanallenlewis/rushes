@@ -471,8 +471,8 @@ def test_rows_that_begin_again_are_asked(name, cells, says):
     assert says in wrong_ and bool(wrong_) == bool(says), wrong_
 
 
-ORDERED = "Week #|Month #|Week N\u00ba|Week:|Fiscal week|Work week|Trading day|Hour (EST)|Hour ending|Month index|Week ID|Tag im Monat|Jour du mois|obs hour|time|weeks|hours|local time"
-AMOUNTS = "hours of sleep|days since sowing|minutes played|weeks on air|candidate|Candidate No|update|sentiment|Lifetime|reaction time (ms)|Time to failure|sales per day|price"
+ORDERED = "Week #|Month #|Week N\u00ba|Week:|Fiscal week|Work week|Trading day|Hour (EST)|Hour ending|Month index|Week ID|Tag im Monat|Jour du mois|obs hour|time|weeks|hours|local time|Time (h)|time_h|Time (24h)|Time (EST)|Start time|Time of day|KW|Mes del a\u00f1o|week_no|ISO week"
+AMOUNTS = "hours of sleep|days since sowing|minutes played|weeks on air|candidate|Candidate No|update|sentiment|Lifetime|reaction time (ms)|Time to failure|sales per day|price|Power (kW)|Engine kW|kW|Power (W)|Dia (mm)|Day length (h)|Day rate|Month salary|30 day mortality|Quarter mile time|day trips|Jours de pluie|Horas de sol|wet days|Time (ms)"
 
 
 @pytest.mark.parametrize("name", ORDERED.split("|") + AMOUNTS.split("|"))
@@ -528,6 +528,7 @@ def test_a_dot_too_small_to_be_seen_is_named():
 def test_a_place_without_its_year_is_named(row):
     raw = f"year,lat,lon,mag,place\n1952,52,15,8,Rome\n{row}\n1964,60,-14,9,Oslo\n"
     assert "Line 3 of a.csv" in numbers_of(raw, kind="map")[0]
+    assert "Line 3 of a.csv" in numbers_of("country,v,w\nPeru,1,2\n,,5\nMali,2,4\n", y=["v"])[0]
 
 
 @pytest.mark.parametrize(

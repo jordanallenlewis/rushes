@@ -533,7 +533,7 @@ def resolve(doc: dict, table: Table) -> Series:
         p, named = col.places[r], bool(table.text(r, x)) if kind == "text" else col.places[r] is not None
         if named and p is not None:
             rows.append((p, r))
-        elif any(table.number(r, c) is not None for c in needed) or (spots and _says(table, r, x)):
+        elif any(table.number(r, c) is not None for c in needed) or _says(table, r, x):
             raise ValueError(col.bad.get(r) or f"{table.line(r)} is filled in, but has nothing in the column {x!r}")
     if kind == "number" and (again := turns(x, [table.number(r, x) or 0.0 for _, r in rows])):
         raise ValueError(
