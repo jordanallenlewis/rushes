@@ -116,6 +116,28 @@ def test_a_change_stops_only_the_step_that_would_be_made_again(root):
     assert "--force" not in box.starts()[1] and "--from" not in box.starts()[1]
 
 
+def test_a_stopped_run_goes_on_when_the_video_is_free_again(root):
+    """The page asks what a change would make again just as the run goes on: that holds the video for a moment."""
+    box = Box(root, [["render"], []])
+    box.start()
+    state = box.c.app.state
+    apply = state.pickup._apply
+    asked = state.runs.hold("take1")
+
+    def held(change):
+        out = apply(change)
+        asked.__enter__()
+        return out
+
+    state.pickup._apply = held
+    assert box.remove_the_graphic().status_code == 202
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    time.sleep(3 * pickup.LOOK_S)
+    assert len(box.starts()) == 1
+    asked.__exit__(None, None, None)
+    box.until(lambda: len(box.starts()) == 2)
+
+
 def test_a_long_step_the_change_does_not_touch_is_finished_first(root):
     box = Box(root, [["matte", "render"], []])
     run = box.start()

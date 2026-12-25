@@ -9,6 +9,7 @@ with the change is never thrown away.
 Invariants:
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
+- A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
 """
 
@@ -25,6 +26,7 @@ from ..util import log
 from .runs import LIVE, Run, Runs
 
 LOOK_S = 0.2
+HELD_S = 120  # how long a run that goes on waits for whoever holds the video
 KEEP = 20  # settled changes a page can still ask for, per video
 FINISHING = frozenset({"render", "qa", "package", "thumbnails", "shorts"})  # what any change to the edit makes again
 
@@ -121,14 +123,26 @@ class PickUp:
                     run = newer
                 continue
             if stopped or (any(changed) and not by_hand):
-                try:
-                    run = self.runs.start(take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
-                except RushesError as e:
-                    log(f"serve: {take} did not go on after a change: {e.message}")
+                run = self._go_on(run)
             with self._lock:
                 if not any(c["state"] == "waiting" for c in self._all.get(take, [])):
                     self._working.discard(take)
                     return
+
+    def _go_on(self, run: Run) -> Run:
+        """The run again, or the one somebody else started meanwhile. The page asks what a change would make again
+        while it is typed, which holds the video for a moment: that is waited for."""
+        end = time.monotonic() + HELD_S
+        while True:
+            try:
+                return self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
+            except RushesError as e:
+                if newer := self.runs.live_for_take(run.take):
+                    return newer
+                if e.kind != "locked" or time.monotonic() > end:
+                    log(f"serve: {run.take} did not go on after a change: {e.message}")
+                    return run
+            time.sleep(LOOK_S)
 
     def _apply(self, c: dict) -> bool:
         try:
