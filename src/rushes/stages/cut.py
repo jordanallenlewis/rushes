@@ -25,6 +25,9 @@ Invariants:
 - Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
 - A loud moment without words stays in an edit by words, in its place, and says so. Test: tests/test_loud_moments.py::test_a_loud_moment_stays_and_quiet_waits_are_closed
 - Closing a wait keeps the other sentences and requested footage. Test: tests/test_quiet_beside_a_cut.py::test_closing_waits_keeps_every_answer_and_requested_stretch
+- Sentences made up over a loud moment do not play, also from a transcript nobody listened through, so the same of it
+  plays with and without a storyboard.
+  Test: tests/test_loud_moments.py::test_with_and_without_the_storyboard_the_same_loud_moment_plays
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
@@ -92,7 +95,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import speech_spans, voice_envelope, voiced
+from ..voice_activity import Ear, made_up, near, speech_spans, voice_envelope, voiced
 
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
@@ -2169,6 +2172,32 @@ def build_edl(
         def falls(w: dict) -> bool | None:
             return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
 
+    # Words made up over an engine or a crowd are nothing anybody said, and would hide the loud moment they lie on.
+    hear_loud = voice is not None and bool(ctx.p("cut.loud_moments", True))
+    heard_words, loud_at, unsaid = [], [], set()
+    if voice is not None:
+        spans = speech_spans(ctx.w("voice.wav"))
+        if not _voice_checked(ctx):  # nobody listened yet whether these words were said
+            near_voice = near(words, spans)
+            unsaid = made_up(words, sents, near_voice, [span for span, _ in loud_moments.find(*voice, near_voice)])
+            ear = Ear(ctx.w("voice.wav"), spans)  # as transcribe does: a real shout over an engine is heard the second time
+            again: dict[str, list[bool]] = {}  # the same sentence again and again was said or made up as one
+            doubt = {
+                s["id"]: (s, " ".join(trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]))
+                for s in sents
+                if s["id"] in unsaid
+            }
+            for s, text in doubt.values():
+                again.setdefault(text, []).extend(ear.stays([words[s["w0"] : s["w1"] + 1]]))
+            unsaid = {sid for sid, (_, text) in doubt.items() if 2 * sum(again[text]) < len(again[text])}
+        gone = {w["i"] for s in sents if s["id"] in unsaid for w in words[s["w0"] : s["w1"] + 1]}
+        if hear_loud:
+            heard_words = voiced(words, spans) or [w for w in words if w["i"] not in gone]
+            if _voice_checked(ctx):  # none of them is made up: a line in the loud part is somebody who speaks there
+                heard_words = loud_moments.measured_by(*voice, words, heard_words)
+            # where it is loud without words, whoever chose the parts: the sound fades there, and none of it is a wait or room tone
+            loud_at = [span for span, _ in loud_moments.find(*voice, heard_words)]
+
     english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
 
     sids = {s["id"] for s in sents}
@@ -2208,6 +2237,13 @@ def build_edl(
                 f"keep it over a still picture with edits.json keep: [{sid}]"
             )
         cut |= on_damage
+        for sid in sorted(unsaid - keep_ids - cut):
+            txt = next(x["text"] for x in sents if x["id"] == sid)
+            warn_edges.append(
+                f"dropped sentence {sid} (no_voice): nobody is heard saying {txt!r}, there is only something loud; "
+                f"keep it with edits.json keep: [{sid}]"
+            )
+        cut |= unsaid
         if eng == "words":  # never end mid-sentence when a complete sentence is in reach
             trimmed = edgelib.incomplete_ending(
                 sents,
@@ -2236,6 +2272,8 @@ def build_edl(
                         f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
                     )
             for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
+                if sid in cut:
+                    continue
                 warn_edges.append(
                     f"review sentence {sid}: no word aligned and its voice is very quiet (kept; cut it with edits.json cut if it is not speech)"
                 )
@@ -2489,14 +2527,11 @@ def build_edl(
             snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
             pieces = privacy.without_spans(pieces, frame_drops)
     loud_out: list[dict] = []
-    hear_loud = eng == "words" and bool(words) and voice is not None and ctx.p("cut.loud_moments", True)
-    # words made up over an engine or a crowd would hide the loud moment they lie on
-    heard_words = (voiced(words, speech_spans(ctx.w("voice.wav"))) or words) if hear_loud else []
-    if hear_loud and _voice_checked(ctx):  # none of them is made up: a line in the loud part is somebody who speaks there
-        heard_words = loud_moments.measured_by(*voice, words, heard_words)
+    if eng != "words":  # an approved storyboard without a spoken part
+        hear_loud, heard_words, loud_at = False, [], []
     if board is None and eng == "words" and pieces:
         fps = float(ing["fps"])
-        if hear_loud:
+        if hear_loud and voice is not None:
             pieces, loud_out, notes = add_loud_moments(
                 pieces, voice, heard_words, lambda w: sent_of.get(w["i"]) in kept, frame_drops, avoid, fps,
                 float(ctx.p("cut.loud_max_s", 8.0)), lambda a, b: black_picture(ctx, ing, a, b),
@@ -2507,8 +2542,6 @@ def build_edl(
             for p in pieces:
                 p["src1"] = min(p["src1"], float(ing["duration"]))
             warn_edges += notes
-    # where it is loud without words, whoever chose the parts: the sound fades there, and none of it is a wait or room tone
-    loud_at = [span for span, _ in loud_moments.find(*voice, heard_words)] if hear_loud else []
     if board is not None and board.silent:
         ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
         shy = [m for m in loud_at if any(near_private(m, d) for d in frame_drops)]

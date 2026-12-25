@@ -15,6 +15,8 @@ Invariants:
 - A quiet or far-away voice keeps its words: a line goes only when the detector hears nobody at a normal level either, and
   something else says that it is made up. Test: tests/test_made_up_words.py::test_a_line_goes_only_for_a_second_reason
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
+- Words over loud sound are made up only by two signs: no voice is heard, and they have no length or say one thing over and
+  over. Test: tests/test_loud_moments.py::test_words_over_loud_sound_stay_when_they_may_be_real
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import numpy as np
 
 from . import edges
 from .cut_spans import minus
-from .trims import envelope_file
+from .trims import envelope_file, norm
 from .util import log
 
 SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
@@ -38,6 +40,9 @@ RELEASE = 0.4  # Silero's usual 0.3 keeps a sentence going up to 0.2 s into a lo
 PAD_BEFORE_S, PAD_AFTER_S = 0.1, 0.05  # a word's soft first sound comes before the detector is sure
 QUIET_DB = -45.0  # at or under this `edges.floor_db` never takes an even level for a voice that goes on throughout
 LOUD_S = 0.3  # the sound outside the speech counts as a loud background from this much of it in all ...
+NO_LENGTH_S = 0.06  # nobody says a word in less (made-up ones: 0.02), but rough times give real words no length too ...
+NO_LENGTH_WORDS, NO_LENGTH_SHARE = 10, 0.8  # ... up to 6 of 10 in a row, measured: so it takes this many, most of them
+SAID_AGAIN, PHRASE_WORDS = 3, 3  # one phrase of so many words, this often in a row: "Go! Go! Go!" may be a real shout
 LOUD_SHARE = 0.25  # ... and this share: a quiet room's breaths and soft word ends stay under it (about 0.15 measured)
 # The second look at a line without a voice (``Ear``). Measured on 15 voices in 18 versions each (down to 55 dB quieter, far
 # away in a room, under an engine, a fan and a roar) and on engines, crowds, hums and music without a voice.
@@ -292,6 +297,31 @@ class Ear:
 def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
     """``near``, and none at all in a file with too little voice for speech."""
     return [] if spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S else near(words, spans, pad)
+
+
+def made_up(words: list[dict], sents: list[dict], heard: list[dict], loud: list[tuple[float, float]]) -> set[int]:
+    """The ids of sentences a recogniser made up over an engine or a crowd, in a transcript ``Ear`` did not look through
+    (a supplied or an older one). ``heard``: the words with a voice under them (``near``); ``loud``: the loud moments. That
+    no voice is heard is not enough, since a real one far away can be missed: the sentences in a row in one moment must
+    also have words of almost no length, or say the same phrase again and again. A line in which the aligner found the
+    letters of most words was said."""
+    known = {w["i"] for w in heard}
+    out: set[int] = set()
+    for a, b in loud:
+        row = []
+        for s in sents:
+            said = words[s["w0"] : s["w1"] + 1]
+            if not said or _found(said) or any(w["i"] in known for w in said):
+                continue
+            if min(b, said[-1]["t1"]) - max(a, said[0]["t0"]) >= (said[-1]["t1"] - said[0]["t0"]) / 2:
+                row.append((s["id"], said, tuple(norm(w["w"]) for w in said)))
+        short = [w["t1"] - w["t0"] <= NO_LENGTH_S for _, said, _ in row for w in said]
+        if len(short) >= NO_LENGTH_WORDS and sum(short) >= NO_LENGTH_SHARE * len(short):
+            out |= {sid for sid, said, _ in row if sum(w["t1"] - w["t0"] <= NO_LENGTH_S for w in said) > len(said) / 2}
+        phrases = [text for _, _, text in row]
+        again = {text for text in phrases if len(text) >= PHRASE_WORDS and phrases.count(text) >= SAID_AGAIN}
+        out |= {sid for sid, said, text in row if text in again or over_and_over(said)}
+    return out
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:
