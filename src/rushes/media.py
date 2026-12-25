@@ -289,5 +289,13 @@ def r128(path: str | Path) -> dict:
     }
 
 
+def black_runs(path: str | Path, t0: float, t1: float, least: float = 0.5) -> list[tuple[float, float]]:
+    """Where the picture of a file is black for ``least`` seconds or longer between ``t0`` and ``t1`` (its own seconds)."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-ss", f"{max(0.0, t0):.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(path)]
+    cmd += ["-map", "0:v:0?", "-an", "-vf", f"scale=320:-2,blackdetect=d={least:.2f}:pix_th=0.06", "-f", "null", "-"]
+    found = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", stderr_of(cmd))
+    return [(max(0.0, t0) + float(a), max(0.0, t0) + float(b)) for a, b in found]
+
+
 def detect_runs(path: str | Path, vf: str) -> str:
     return stderr_of(["ffmpeg", "-hide_banner", "-i", path, "-vf", vf, "-an", "-f", "null", "-"])

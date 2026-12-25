@@ -522,8 +522,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "loud_max_s": (
             F,
-            "With cut.loud_moments: the most kept of one such stretch (s), counted from where the sound rises. A longer one "
-            "ends there with a short fade of its sound, and Review lists the rest.",
+            "With cut.loud_moments: the most kept of one such stretch (s), around where the sound rises. A longer one "
+            "ends there with a short fade of its sound, and Review and the storyboard list the rest.",
             {"minimum": 1, "maximum": 600},
         ),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),

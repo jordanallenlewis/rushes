@@ -184,7 +184,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `voice_lead_frames` | integer | -12..12 | Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and broll.join_guard_s there. 0 = off. |
 | `max_pause` | number | 0.1.. | Pauses longer than this (s) are tightened. |
 | `loud_moments` | boolean |  | Words engine: keep a stretch without words in which something much louder than the voice happens (at least 8 dB louder for 1 s or longer), from where the sound rises to where it falls. Quiet waits are still closed. false = close these too. |
-| `loud_max_s` | number | 1..600 | With cut.loud_moments: the most kept of one such stretch (s), counted from where the sound rises. A longer one ends there with a short fade of its sound, and Review lists the rest. |
+| `loud_max_s` | number | 1..600 | With cut.loud_moments: the most kept of one such stretch (s), around where the sound rises. A longer one ends there with a short fade of its sound, and Review and the storyboard list the rest. |
 | `pre_roll` | number | 0.. | Seconds kept before speech starts (breath). |
 | `post_roll` | number | 0.. | Seconds kept after speech ends (beat). |
 | `lead_in` | number | 0..5 | Quiet kept before the first word of the video (s): the lead-in beat. Taken from the source's room before the voice, never before the scene start; 0 starts on the first breath. |

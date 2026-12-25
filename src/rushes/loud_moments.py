@@ -2,7 +2,8 @@
 
 An edit by words closes every wait, and used to close these too. ``find`` reads the voice track: a stretch without words
 whose sound stays at least ``OVER_DB`` over the voice's own median level (as the mean of 1 s) for ``LEAST_S`` or longer is
-such a moment. It starts where the sound rises and ends where it has fallen. ``held`` limits a very long one.
+such a moment. It starts where the sound rises and ends where it has fallen. ``chosen`` limits a very long one, and
+``moments`` is the one rule for what an edit keeps of them: the cut and the storyboard both ask it.
 
 Invariants:
 - A cough, a door or a clap (under 1 s) and speech the recogniser missed at the voice's own level are no moments.
@@ -14,9 +15,12 @@ Pure functions, numpy only.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 import numpy as np
+
+from .cut_spans import minus
 
 OVER_DB = 8.0  # measured on 11 takes with speech: at most +4 dB between their words; engines lighting: +29 dB
 LEAST_S = 1.0
@@ -27,8 +31,18 @@ RISE_S = 1.5  # the longest rise (and fall) looked for
 HOP = 0.05
 
 WHY = "something much louder than the voice happens here"
+AROUND_OUT = "something much louder than the voice happens here, but the words around it are left out"
+MORE = "the rest of the loud moment"
+BLACK = "the picture is black while the loud moment goes on"
 
 Span = tuple[float, float]
+
+
+class Moment(NamedTuple):
+    span: Span  # all of it
+    gap: Span  # the stretch without words it lies in
+    kept: Span  # what an edit plays of it
+    rest: list[tuple[float, float, str]]  # what it leaves out, with why
 
 
 def _levels(y: np.ndarray, rate: int) -> np.ndarray:
@@ -56,9 +70,9 @@ def find(y: np.ndarray, rate: int, words: Sequence[dict]) -> list[tuple[Span, Sp
     spoken = np.zeros(len(level), bool)
     for w in words:
         spoken[int(w["t0"] / HOP) : int(w["t1"] / HOP) + 1] = True
-    if not spoken.any():
+    if not len(level):
         return []
-    over = float(np.median(level[spoken])) + OVER_DB
+    over = float(np.median(level[spoken] if spoken.any() else level)) + OVER_DB  # nobody speaks: louder than the rest of it
     win, clear = round(LEAST_S / HOP), round(CLEAR_S / HOP)
     ends, gaps = 0.0, []
     for w in sorted(words, key=lambda w: w["t0"]):
@@ -96,3 +110,52 @@ def held(y: np.ndarray, rate: int, span: Span, most: float) -> float:
     first = max(0, round((end - min(1.0, most / 4)) * rate))
     level = _levels(y[first : round(end * rate)], rate)
     return end if not len(level) else first / rate + (int(np.argmin(level)) + 0.5) * HOP
+
+
+def _surges(y: np.ndarray, rate: int, span: Span) -> list[float]:
+    """Where the sound rises once more inside a moment: the engines run, and then the rocket lifts off."""
+    level = _levels(y[round(span[0] * rate) : round(span[1] * rate)], rate)
+    n = round(LEAST_S / HOP)
+    if len(level) < 2 * n:
+        return []
+    mean = np.convolve(level, np.ones(n) / n, "valid")
+    rise = mean[n:] - mean[:-n]  # the second after an instant against the second before it
+    out: list[int] = []
+    for k in np.flatnonzero(rise >= RISE_DB):
+        if out and k - out[-1] < n:
+            out[-1] = int(k) if rise[k] > rise[out[-1]] else out[-1]
+        else:
+            out.append(int(k))
+    return [span[0] + (k + n) * HOP for k in out]
+
+
+def chosen(y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Span] = ()) -> Span:
+    """What an edit plays of a moment: from its start, for at most ``most`` seconds. A sound that rises once more too late
+    to be seen through moves it on, so that this is in the middle. It ends before the picture goes black."""
+    dark = [(a - HOP, b + HOP) for a, b in sorted(black)]
+    seen = [(a, b) for a, b in minus([span], dark) if b - a >= LEAST_S]
+    a, b = seen[0] if seen else span
+    if b - a <= most + LEAD_S:
+        return a, b
+    late = [t for t in _surges(y, rate, (a, b)) if a + LEAD_S + most / 2 < t < a + LEAD_S + most]
+    if late:
+        a = min(late[-1] - most / 2, b - most) - LEAD_S
+    return a, held(y, rate, (a, b), most)
+
+
+def moments(
+    y: np.ndarray, rate: int, words: Sequence[dict], most: float, black: Callable[[float, float], list[Span]]
+) -> list[Moment]:
+    """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span without a picture."""
+    out = []
+    for span, gap in find(y, rate, words):
+        dark: list[Span] = []
+        for a, b in sorted(black(*span)):
+            if dark and a - dark[-1][1] < LEAST_S:  # a flash between two black stretches is nothing to look at
+                a, b = dark.pop()[0], b
+            dark.append((a, b))
+        kept = chosen(y, rate, span, most, dark)
+        rest = [(a, b, MORE) for a, b in minus([span], sorted([kept, *dark]))]
+        rest += [(a, b, BLACK) for a, b in minus(dark, [kept])]
+        out.append(Moment(span, gap, kept, sorted(r for r in rest if r[1] - r[0] >= LEAST_S)))
+    return out

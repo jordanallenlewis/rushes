@@ -646,6 +646,9 @@
     },
     "s": {
      "type": "number"
+    },
+    "title": {
+     "type": "string"
     }
    },
    "additionalProperties": false

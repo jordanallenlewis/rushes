@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import broll, edit_log, job_report
+from .. import broll, edit_log, job_report, loud_moments
 from ..cache import read_text_shared
 from ..contract import RushesError
 from ..llm import ask_tiers, halves
@@ -114,11 +114,11 @@ def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "") -> Pla
     """What rules alone can decide: order, cuts, the profile's inserts and cards. It claims no more than that."""
     plan = Plan(order=[u["n"] for u in units])
     plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], "not usable") for u in units if u["flag"]}
-    if units and not units[0]["text"]:
+    if units and not board.speaks(units):
         _pick_looks(units, plan, prof)
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none
         plan.drop = {}
-    if units and not units[0]["text"]:
+    if units and not board.speaks(units):
         plan.waiting = not about
         _label_looks(look, units, plan)
     return plan
@@ -138,7 +138,7 @@ def _pick_looks(units: list[dict], plan: Plan, prof: Any) -> None:
     free = [u for u in units if u["n"] not in plan.drop]
     total, taken, per_shot = 0.0, set(), {}
     steady = lambda u: -abs(min(u["motion"], 0.06) - 0.03)  # noqa: E731 - some life, but not a blur
-    for u in sorted(free, key=lambda u: (per_shot.get(u["shot"], 0), -steady(u), u["n"])):
+    for u in sorted(free, key=lambda u: (not u.get("loud"), per_shot.get(u["shot"], 0), -steady(u), u["n"])):
         again = per_shot.get(u["shot"], 0)  # a second moment of a shot only when there is little to show
         if total + u["s"] > target + 1.0 or again >= 2 or (again and total >= min(target, 20.0)):
             continue
@@ -414,7 +414,7 @@ class Story:
         )
 
     def overclaims(self, text: str) -> str | None:
-        return promise.overclaims(text, self.units) if self.units[0]["text"] else None
+        return promise.overclaims(text, self.units) if self.speech else None
 
     def again(self, part: list[int]) -> list[int]:
         """Copies of parts that play first and once more in their place. They get numbers of their own."""
@@ -431,16 +431,24 @@ class Story:
         return out
 
     @property
+    def speech(self) -> bool:
+        return board.speaks(self.units)
+
+    def loud(self, n: int) -> bool:
+        """A loud moment among the spoken parts: it stays, as in an edit without a storyboard, and shows what was filmed."""
+        return self.speech and bool(self.by_n[n].get("loud"))
+
+    @property
     def recorded(self) -> list[dict]:
         return [u for u in self.units if not u.get("again")]
 
     def target(self) -> float:
-        if self.units and not self.units[0]["text"]:
+        if self.units and not self.speech:
             return float(self.prof.get("cut.target_s", 0) or 0)
         return float(self.prof.get("cut.selector_target_s", 0) or 0) if self.prof.get("cut.selector", "off") != "off" else 0.0
 
     def shot_text(self, s: dict) -> str:
-        if not self.units[0]["text"]:
+        if not self.speech:
             return board.visible(s)
         what = s.get("shows") or {
             "talk": "the speaker on camera"
@@ -460,6 +468,7 @@ class Story:
                 rows.append(f"  (picture: {self.shot_text(s) if s else 'none'})")
             mark = f" [rules leave it out: {board.FLAG_WHY.get(u['flag'], u['flag'])}]" if u["flag"] else ""
             said = f'"{board.spell(u["text"], self.spelling)}"' if u["text"] else f"{u['file']} from {u['t0']:.1f} s, no speech"
+            said += f", {loud_moments.WHY}" if self.loud(u["n"]) else ""
             rows.append(f"{u['n']}. ({u['s']:.1f} s) {said}{mark}")
         return "\n".join(rows)
 
@@ -485,7 +494,7 @@ class Story:
 
     def _kept(self, s: dict) -> Path:
         still = Path(s["still"])
-        kind = "shows" if self.units[0]["text"] else "view"
+        kind = "shows" if self.speech else "view"
         if still.parent.name == "stills":
             return still.with_suffix(f".{kind}.json")
         row = next(r for r in self.look["files"] if r["name"] == s["file"])  # a picture file of the take: never write beside it
@@ -494,7 +503,7 @@ class Story:
     def _describe(self, shots: list[dict]) -> None:
         """Words for these stills; fewer at a time where the editing skills do not fit beside all of them."""
         images = [_jpeg(Path(s["still"])) for s in shots]
-        if self.units[0]["text"]:
+        if self.speech:
             self._shows(shots, images)
         else:
             self._views(shots, images)
@@ -584,7 +593,7 @@ class Story:
     def understand(self, plan: Plan) -> Plan:
         """The point, the opening, the ending, what goes and where ideas begin -> a new plan (or ``plan`` itself)."""
         ids = [u["n"] for u in self.units]
-        speech = bool(self.units[0]["text"])
+        speech = self.speech
         total = sum(u["s"] for u in self.units if u["n"] not in plan.drop)
         if plan.waiting:
             return self._waiting(plan, ids, total)
@@ -650,7 +659,7 @@ class Story:
         return new
 
     def _understood(self, got: dict, plan: Plan, total: float, target: float) -> Plan:
-        source, speech = self.source(), bool(self.units[0]["text"])
+        source, speech = self.source(), self.speech
         new = plan.copy()
         new.by, new.fixed = "model", False
         if not speech:
@@ -668,7 +677,7 @@ class Story:
             why = no_numbers(" ".join(c["why"].split()).rstrip("."))
             if self.unconfirmed(why):
                 why = "left out of this sequence"
-            span = [n for n in range(c["first"], c["last"] + 1) if n in self.by_n and n not in opening]
+            span = [n for n in range(c["first"], c["last"] + 1) if n in self.by_n and n not in opening and not self.loud(n)]
             left = sum(u["s"] for u in self.recorded if u["n"] not in new.drop and u["n"] not in span)
             if not span or c["first"] > c["last"]:
                 self.refuse(f"leaving out {c['first']} to {c['last']}: there are no such parts")
@@ -710,7 +719,7 @@ class Story:
 
     def hear_again(self) -> None:
         """First of all the words themselves: a line with a wrong word in it is neither a promise nor an opening."""
-        self._misheard_in([u for u in self.recorded if not u["flag"]])
+        self._misheard_in([u for u in self.recorded if not u["flag"] and u["text"]])
         for heard, write in self.signs().items():
             self._name(self.spelling, heard, write)
 
@@ -794,7 +803,7 @@ class Story:
 
     def unconfirmed(self, text: str) -> str | None:
         """Without speech: a word that only comes from what a model takes a picture for."""
-        if self.units[0]["text"]:
+        if self.speech:
             return None
         known = {w[:4] for w in re.findall(r"\w+", self.source().lower())}
         guessed = {
@@ -813,7 +822,7 @@ class Story:
         kept = [n for n in plan.order if n not in plan.drop]
         if last not in kept or not self.by_n[last]["last"]:
             return
-        after = kept[kept.index(last) + 1 :]
+        after = [n for n in kept[kept.index(last) + 1 :] if not self.loud(n)]
         spare = sum(self.by_n[n]["s"] for n in kept) - self.least(total, target)
         if after and sum(self.by_n[n]["s"] for n in after) <= min(spare, 0.2 * total):
             plan.drop.update(dict.fromkeys(after, "the ending is stronger one line earlier"))
@@ -899,7 +908,7 @@ class Story:
         us = [self.by_n[n] for n in part]
         s = self.shot(max(us, key=lambda u: u["s"])["shot"])
         text = board.spell(" ".join(u["text"] for u in us), plan.spelling)
-        said = f'"{text}"' if text else "(no speech)"
+        said = f'"{text}"' if text else f"(no speech; {loud_moments.WHY})" if self.loud(part[0]) else "(no speech)"
         if us[0].get("again"):
             said += " (this line opens the video and is heard again later, in its own beat)"
         if step := plan.notes.get(part[0], {}).get("step"):
@@ -921,7 +930,7 @@ class Story:
 
     def _pictures(self, new: Plan, groups: list[list[int]], some: list[tuple[int, list[int]]], source: str) -> None:
         options = self.options()
-        speech = bool(self.units[0]["text"])
+        speech = self.speech
         numbers = [i for i, _ in some]
         item = {"beat": {"enum": numbers}} | ({"starts": _text(40)} if speech else {}) | {"title": _text(44), "why": _text(120)}
         if speech:
@@ -981,8 +990,8 @@ class Story:
         """The one or two pictures nobody has yet and the video needs most, asked for on their own: next to all the other
         questions about a beat a model never misses anything."""
         groups = board.group(self.by_n, plan)
-        speaking = [i for i, g in enumerate(groups, 1) if not (plan.notes.get(g[0], {}).get("seen"))]
-        if not speaking or not self.units[0]["text"]:
+        speaking = [i for i, g in enumerate(groups, 1) if not (plan.notes.get(g[0], {}).get("seen") or self.loud(g[0]))]
+        if not speaking or not self.speech:
             return plan
         lines = "\n".join(self.beat_line(i, g, plan) for i, g in enumerate(groups, 1))
         item = _obj(thing=_text(60), beat={"enum": speaking}, from_word=_text(30), film=_text(160))
@@ -1002,6 +1011,9 @@ class Story:
         if choice == "filmed":
             note.pop("seen", None)
             return True
+        if self.loud(part[0]):
+            self.refuse(f"the picture {choice}: what is so loud there has to be seen")
+            return False
         if choice == "missing":
             say = re.sub(r"^(?:the |a )?shot (?:to film|needed)\W+", "", " ".join(missing.split()).strip(" ."), flags=re.I)
             if len(say) > 100:  # two wishes in one: the first is the picture

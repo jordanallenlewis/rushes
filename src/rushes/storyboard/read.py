@@ -172,16 +172,21 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     return play, hear
 
 
-def loud_parts(row: dict) -> list[list[float]]:
-    """Where something much louder than the voice happens between the words of a file (``rushes.loud_moments``)."""
+def loud_parts(row: dict, most: float) -> list[dict]:
+    """Where something much louder than the voice happens between the words of a file, by the rule the cut keeps it by
+    (``loud_moments.moments``): ``{kept, rest}``, in seconds."""
     import soundfile as sf  # noqa: PLC0415
 
     from .. import loud_moments  # noqa: PLC0415
+    from ..media import black_runs  # noqa: PLC0415
 
-    if len(row["words"]) < 2:
-        return []
     y, rate = sf.read(str(voice_files(row)[1]), dtype="float32")
-    return [[round(a, 2), round(b, 2)] for (a, b), _ in loud_moments.find(y, rate, row["words"])]
+    black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
+    two = lambda t: round(t, 2)  # noqa: E731
+    return [
+        {"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]}
+        for m in loud_moments.moments(y, rate, row["words"], most, black)
+    ]
 
 
 def _voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
@@ -608,7 +613,7 @@ class Reader:
                     got = hear_words(r, self.ctx, n, self.threads)
                 r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "timing": got["timing"]}
                 if self.ctx.p("cut.loud_moments", True):
-                    r["loud"] = loud_parts(r)
+                    r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)

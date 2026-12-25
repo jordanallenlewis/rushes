@@ -56,7 +56,7 @@ from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..ffpipe import Pipe
 from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
-from ..media import conformed_frame_count, probe, video_stream
+from ..media import black_runs, conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
 from ..storyboard.follow_cut import NEAR_S, Board
@@ -311,8 +311,6 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
 BY_HAND = "you put it in or changed its length"
 
 
-MORE = "the rest of the loud moment before it"
-AROUND_OUT = "something much louder than the voice happens here, but the words around it are left out"
 NEAR_PRIVATE_S = 1.0  # a loud stretch this close to a sentence with something private may still belong to it
 
 
@@ -325,6 +323,7 @@ def add_loud_moments(
     avoid: list[tuple[float, float]],
     fps: float,
     most: float,
+    black: Callable[[float, float], list[tuple[float, float]]],
 ) -> tuple[list[dict], list[dict], list[str]]:
     """``pieces`` with the loud moments between the words (``rushes.loud_moments``) as pieces of their own, what of them
     was left out (``edl.json`` ``left_out``), and notices. A gap of less than ``loud_moments.LEAD_S`` to the piece next to
@@ -335,18 +334,17 @@ def add_loud_moments(
     shut = [(lo_f(a), hi_f(b)) for a, b in avoid] + [(lo_f(w["t0"]), hi_f(w["t1"])) for w in words]
     last = math.floor(len(y) / rate * fps)
     near = round(loud_moments.LEAD_S * fps)
-    for (a, b), (g0, g1) in loud_moments.find(y, rate, words):
-        if any(p0 < b + NEAR_PRIVATE_S and a - NEAR_PRIVATE_S < p1 for p0, p1 in private):
+    for (a, b), (g0, g1), (start, end), rest in loud_moments.moments(y, rate, words, most, black):
+        if any(near_private((a, b), p) for p in private):
             notes.append(f"left out something loud at {mmss(a)}: it is next to a sentence with something private in it")
             continue
         before = max((w for w in words if w["t1"] <= g0 + 1e-6), key=lambda w: w["t1"], default=None)
         after = min((w for w in words if w["t0"] >= g1 - 1e-6), key=lambda w: w["t0"], default=None)
         if not any(w is not None and kept_word(w) for w in (before, after)):
-            rows.append({"src0": round(a, 3), "src1": round(b, 3), "why": AROUND_OUT})
+            rows.append({"src0": round(a, 3), "src1": round(b, 3), "why": loud_moments.AROUND_OUT})
             continue
-        end = loud_moments.held(y, rate, (a, b), most)
         taken = sorted((round(p["src0"] * fps), round(p["src1"] * fps)) for p in out)
-        for f0, f1 in spanlib.minus([(lo_f(a), min(last, hi_f(end)))], [*taken, *shut]):
+        for f0, f1 in spanlib.minus([(lo_f(start), min(last, hi_f(end)))], [*taken, *shut]):
             ends, starts = (
                 max((t for _, t in taken if t <= f0), default=None),
                 min((s for s, _ in taken if s >= f1), default=None),
@@ -358,9 +356,24 @@ def add_loud_moments(
             if f1 - f0 >= near:
                 new = {"src0": round(f0 / fps, 4), "src1": round(f1 / fps, 4), "sids": [], "loud": True}
                 spanlib.insert(out, new | {"reason": loud_moments.WHY}, fps)
-        if b - end >= loud_moments.LEAST_S:
-            rows.append({"src0": round(end, 3), "src1": round(b, 3), "why": MORE})
+        rows += [{"src0": round(r0, 3), "src1": round(r1, 3), "why": why} for r0, r1, why in rest]
     return out, rows, notes
+
+
+def near_private(loud: tuple[float, float], private: tuple[float, float]) -> bool:
+    return private[0] < loud[1] + NEAR_PRIVATE_S and loud[0] - NEAR_PRIVATE_S < private[1]
+
+
+def is_loud(piece: dict, loud: list[tuple[float, float]]) -> bool:
+    """Whether more than half of a piece without words lies in a loud moment."""
+    a, b = piece["src0"], piece["src1"]
+    return sum(max(0.0, min(b, y) - max(a, x)) for x, y in loud) > (b - a) / 2
+
+
+def black_picture(ctx: Ctx, ing: dict, a: float, b: float) -> list[tuple[float, float]]:
+    """The stretches of ``a``..``b`` (Take time) in which the main picture is black."""
+    off = video_offset_s(ing, "main")
+    return [(x - off, y - off) for x, y in black_runs(ing["main"], a + off, b + off)]
 
 
 def say_loud(ctx: Ctx, pieces: list[dict], rows: list[dict], edits: dict) -> tuple[list[dict], list[str]]:
@@ -2168,7 +2181,7 @@ def build_edl(
         if voice is not None and ctx.p("cut.loud_moments", True):
             pieces, loud_out, notes = add_loud_moments(
                 pieces, voice, words, lambda w: sent_of.get(w["i"]) in kept, frame_drops, avoid, fps,
-                float(ctx.p("cut.loud_max_s", 8.0)),
+                float(ctx.p("cut.loud_max_s", 8.0)), lambda a, b: black_picture(ctx, ing, a, b),
             )  # fmt: skip
             warn_edges += notes
         if by_hand:
@@ -2176,9 +2189,13 @@ def build_edl(
             for p in pieces:
                 p["src1"] = min(p["src1"], float(ing["duration"]))
             warn_edges += notes
+    # where it is loud without words, whoever chose the parts: the sound fades there, and none of it is a wait or room tone
+    heard_loud = eng == "words" and voice is not None and ctx.p("cut.loud_moments", True)
+    loud_at = [span for span, _ in loud_moments.find(*voice, words)] if heard_loud else []
     if board is not None and board.silent:
         ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
-        pieces = board.with_silent(pieces, words, [*frame_drops, *avoid], privacy.without_spans)
+        shy = [m for m in loud_at if any(near_private(m, d) for d in frame_drops)]
+        pieces = board.with_silent(pieces, words, [*frame_drops, *avoid, *shy], privacy.without_spans)
         snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
         if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
             edge_info = {}  # the video starts or ends on a picture without a voice: there is no first or last word to frame
@@ -2192,6 +2209,9 @@ def build_edl(
         if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
             edge_info = {}
     if board is not None:
+        for p in pieces:
+            if not p.get("sids") and is_loud(p, loud_at):
+                p["loud"] = True
         pieces = place(pieces, out_fps)
         shots = [*scene_starts(ctx), *clip_joins(ing)]
         if note := board_beats(ctx, board, pieces, words, [*frame_drops, *avoid], shots, out_fps, float(ing["duration"])):
@@ -2406,8 +2426,11 @@ def build_edl(
         if card_s:
             edl["end_card_at"] = round(total - said_s + beat, 4)  # output time the end card may start
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit
-        ends_loud = bool(pieces[-1].get("loud"))
-        edl["fade_out_s"] = fade if fade and (short_tail or ends_loud) and not tail_pad else 0.0  # a tail pad holds the picture
+        # a picture that goes black while the loud thing still goes on looks like a fault: the sound alone fades there
+        ends_loud, stops = bool(pieces[-1].get("loud")), float(pieces[-1]["src1"])
+        goes_on = ends_loud and any(x < stops < y - loud_moments.LEAST_S for x, y in loud_at)
+        fades = fade and (short_tail or ends_loud) and not (tail_pad or goes_on)  # a tail pad holds the picture
+        edl["fade_out_s"] = fade if fades else 0.0
         edl["master_tail_s"] = round(outro_s + tail_pad, 4)  # everything the master carries after the edit
     else:
         prefix_intro = (

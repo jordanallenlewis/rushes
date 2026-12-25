@@ -961,7 +961,7 @@
     },
     "loud_max_s": {
      "type": "number",
-     "description": "With cut.loud_moments: the most kept of one such stretch (s), counted from where the sound rises. A longer one ends there with a short fade of its sound, and Review lists the rest.",
+     "description": "With cut.loud_moments: the most kept of one such stretch (s), around where the sound rises. A longer one ends there with a short fade of its sound, and Review and the storyboard list the rest.",
      "minimum": 1,
      "maximum": 600
     },
