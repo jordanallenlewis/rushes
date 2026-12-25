@@ -205,9 +205,12 @@ def test_srt_and_vtt_sidecars_are_not_exact_times(ctx_factory, tmp_path):
     assert mode == "none" and why != "not needed"
 
 
-def test_estimated_word_times_are_told_as_such(ctx_factory, capsys):
+def test_estimated_word_times_are_told_as_such(ctx_factory, capsys, monkeypatch):
     """A generated voice (its script comes as an .srt) without the aligner: one plain line says what suffers."""
+    from rushes import util
     from rushes.stages.transcribe import align_mode
+
+    monkeypatch.setattr(util, "QUIET", False)  # another test's --quiet run in the same process leaves it on
 
     want = {"transcribe.language": "en", "transcribe.align": "auto", "cut.fillers": "remove"}
     assert align_mode(ctx_factory(**want), "sidecar", exact=False)[0] == "none"
