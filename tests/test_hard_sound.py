@@ -264,7 +264,7 @@ def test_the_voice_behind_unreadable_sound_stays_with_its_picture(tmp_path, seed
     whole = np.frombuffer(subprocess.run(raw, capture_output=True, check=True).stdout, np.float32)
     match = correlate(voice[44 * 48000 : 50 * 48000], whole[46 * 48000 : 47 * 48000], "valid", "fft")
     assert np.argmax(match) / 48000 == pytest.approx(2.0, abs=0.002)
-    assert len(voice) == len(whole) and any("card.mp4 cannot be read" in w for w in warnings)
+    assert abs(len(voice) - len(whole)) < 48 and any("card.mp4 cannot be read" in w for w in warnings)
 
 
 @pytest.mark.parametrize("late", [0.0, 0.08, 0.5])
@@ -290,6 +290,65 @@ def test_sound_behind_a_roar_keeps_its_time_when_it_starts_late(tmp_path, monkey
     after, warnings = _voice_of(tmp_path, tmp_path / "cam.mp4")
     assert len(after) == len(before) and "to 5.1 s" in warnings[-1]
     np.testing.assert_allclose(after[6 * 48000 :], before[6 * 48000 :], atol=0.02)
+
+
+def _retimed(tmp_path, when: str, *more: str) -> Path:
+    """Eight seconds of the sample's voice whose packets carry other times (``when``, in seconds), as recorders write them."""
+    argv = ["ffmpeg", "-v", "error", "-y", "-t", "8", "-i", SAMPLE / "take.mp4", "-vn", "-c:a", "aac", tmp_path / "steady.m4a"]
+    subprocess.run(argv, check=True)
+    argv = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        tmp_path / "steady.m4a",
+        "-c",
+        "copy",
+        "-bsf:a",
+        ",".join([f"setts=ts={when}", *more]),
+    ]
+    subprocess.run([*argv, tmp_path / "rec.mkv"], check=True)
+    return tmp_path / "rec.mkv"
+
+
+DAMAGED = "noise=amount=2*eq(n\\,150):drop=0"  # one packet
+
+
+@pytest.mark.parametrize("damage", [(), (DAMAGED,)])
+@pytest.mark.parametrize(
+    "when",
+    ["TS*1.02", "TS*0.98", "TS+(random(0)*2-1)*0.03/TB", "TS+if(lt(mod(N+60\\,120)\\,20)\\,0.15\\,0)/TB"],
+    ids=["drifts slow", "drifts fast", "shakes", "late for a while"],
+)
+def test_no_word_is_cut_where_only_the_clock_of_a_recorder_shakes(tmp_path, when, damage):
+    voice, _ = _voice_of(tmp_path, _retimed(tmp_path, when, *damage))
+    steady, _ = _voice_of(tmp_path, _retimed(tmp_path, "TS"))
+    assert abs(len(voice) - len(steady)) <= 2 * 1024  # nothing dropped, no silence put in but for the damaged packet
+    n = 2 * 48000
+    np.testing.assert_allclose(voice[:n], steady[:n], atol=1e-3)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    lost=st.sets(st.integers(5, 390), max_size=30),
+    shake=st.sampled_from([0.0, 0.0005, 0.001]),
+    drift=st.floats(-0.001, 0.001),
+    late=st.floats(0, 1),
+)
+def test_every_hole_is_found_where_it_is(lost, shake, drift, late):
+    from rushes.stages import ingest as I
+
+    size, dice = 1024 / 48000, np.random.default_rng(1)
+    kept = [k for k in range(400) if k not in lost]
+    times = [late + k * size * (1 + drift) + shake * dice.uniform(-1, 1) for k in kept]
+    text = "\n".join(f"[x] n:0 pts:0 pts_time:{t:.7g} fmt:fltp channels:1 rate:48000 nb_samples:1024 x" for t in times)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(I, "stderr_of", lambda _cmd: text)
+        holes = I.sound_holes(Path("x.mp4"), 0)
+    starts = [k for k in sorted(lost) if k - 1 not in lost]
+    assert len(holes) == len(starts) and all(t == pytest.approx(k * size, abs=0.03) for (t, _), k in zip(holes, starts))
+    assert sum(s for _, s in holes) == pytest.approx(len(lost) * size, abs=0.03)
 
 
 def test_sound_that_is_mostly_damaged_is_refused_in_plain_words(tmp_path):

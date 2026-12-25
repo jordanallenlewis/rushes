@@ -30,7 +30,6 @@ from ..cache import atomic_write
 from ..contract import RushesError, name_error
 from ..media import (
     AUDIO_EXT,
-    KEEP_TIME,
     VIDEO_EXT,
     audio_streams,
     detect_vfr,
@@ -45,7 +44,7 @@ from ..media import (
     video_stream,
 )
 from ..pipeline import Ctx, StageFailed, stage
-from ..util import log, run
+from ..util import log, run, stderr_of
 
 # auto track choice: words in a stream's title (or handler name) that mark the voice to edit, strongest first, and words
 # that mark a track that is not the voice (a finished mix, the desktop, a game, music)
@@ -584,7 +583,7 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
             side = f"pan=stereo|c0=c{k}|c1=c{k}," if k is not None else ""
             src = f"[{i}:a:{j}]{side}" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
             graph.append(
-                f"{src}{KEEP_TIME},aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
+                f"{src}aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
                 f"atrim=end_sample={round(d * 48000)},asetpts=N/SR/TB[a{i}_{j}]"
             )
             legs.append(f"[a{i}_{j}]")
@@ -773,25 +772,24 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
         )
 
     away = 0.0  # seconds nobody can read
-    if said := decode(mono, ctx.w("voice.wav")):  # damaged: here every hole counts, the shortest too
-        log("ingest: " + said.splitlines()[0][:200])
-        decode([x.replace(KEEP_TIME, KEEP_TIME + ":min_hard_comp=0.02") for x in mono], ctx.w("voice.wav"))
-        plain = ctx.w(".voice.plain.wav")
-        try:
-            decode(["-ac", "1"], plain)
-            away = sf.info(ctx.w("voice.wav")).duration - sf.info(plain).duration
-        finally:
-            plain.unlink(missing_ok=True)
-        if away >= 0.06:
+    said = decode(mono, ctx.w("voice.wav"))
+    if said or clips:  # damaged, or joined from clips whose sound can be shorter than their picture
+        holes = sound_holes(src_audio, track)
+        fill_holes(ctx.w("voice.wav"), holes)
+        if said and holes:
+            log("ingest: " + said.splitlines()[0][:200])
+            away = sum(s for _, s in holes)
             enough_left(away)
-            tell(f"{away:.1f} s of the sound of {src_audio.name} cannot be read (the file is damaged): silent there")
+            at = ", ".join(f"{t:.1f}" for t, _ in holes[:5]) + (" and later" if len(holes) > 5 else "")
+            tell(f"{away:.1f} s of the sound of {src_audio.name} cannot be read (damaged at {at} s): silent there")
     sources = [src_streams] if clips is None else [audio_streams(probe(c)) for c in clips]
     if all(str(st.get("codec_name")) in EXACT_SOUND for streams in sources for st in streams[track : track + 1]):
         return
 
     def again(start: float, seconds: float) -> Iterator[np.ndarray]:
         """The same sound from ``start`` on, in blocks, by a decoder that has not seen what comes before."""
-        how = [x + ":min_hard_comp=0.02:first_pts=0" if x.endswith(KEEP_TIME) else x for x in mono]
+        side = [f"{x}," for x in mono if x.startswith("pan=")]
+        how = ["-af", "".join(side) + "aresample=async=1:first_pts=0", "-ac", "1"]
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start + late:.6f}", "-t", f"{seconds:.6f}", "-i", str(src_audio)]
         cmd += ["-map", f"0:a:{track}", *how, "-ar", "48000", "-f", "f32le", "-"]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -816,6 +814,72 @@ BURST = 4.0  # times full scale: hard-clipped noise at full scale comes out of a
 BURST_PAD_S = 0.05  # silenced on each side: a damaged packet spoils the one next to it as well
 PROBE_S = 0.25  # a confused decoder is loud within its first few packets
 MOST_LOST = 0.25  # more of the sound than this lost: no film
+
+
+HOLE_S = 0.015  # less than one packet of any codec
+
+
+def sound_holes(src: Path, track: int) -> list[tuple[float, float]]:
+    """Where the decoder left sound out of ``src``, as ``(second of the whole sound, seconds missing)``: from there on
+    every packet stands later on the file's clock than the samples before it reach. A clock that shakes or drifts is no
+    hole, so such a step has to stay for a second and to stand out from the shaking."""
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostats",
+        "-nostdin",
+        "-i",
+        src,
+        "-map",
+        f"0:a:{track}",
+        "-af",
+        "ashowinfo",
+        "-f",
+        "null",
+        "-",
+    ]
+    rows = re.findall(r" pts_time:(\S+) .*? rate:(\d+) nb_samples:(\d+)", stderr_of(cmd))
+    if len(rows) < 2:
+        return []
+    pts, rate, n = (np.array(c, np.float64) for c in zip(*rows))
+    played = np.concatenate([[0.0], np.cumsum(n / rate)[:-1]])  # when each packet comes in the samples alone
+    behind = pts - pts[0] - played
+    steps = np.diff(behind)
+    shake = float(np.median(np.abs(steps - np.median(steps))))
+    found, filled = [], 0.0
+    for k in np.flatnonzero(steps >= max(HOLE_S, 3 * shake)) + 1:
+        # a packet that is only late is followed by some at the old time: so nearly all of the next second has to be later
+        was, then = behind[max(0, k - 50) : k], behind[k : k + 50]
+        if shake < 0.002:
+            size, stays = float(steps[k - 1]), float(np.quantile(then, 0.1) - was[-1])
+        else:
+            size, stays = float(np.median(then) - np.median(was)), float(np.quantile(then, 0.1) - np.quantile(was, 0.1))
+        if min(size, stays) >= max(HOLE_S, 3 * shake):
+            found.append((float(played[k]) + filled, size))
+            filled += size
+    return found
+
+
+def fill_holes(wav: Path, holes: list[tuple[float, float]]) -> None:
+    """Put silence into ``wav`` where `sound_holes` found nothing, so that what follows stays at its time."""
+    if not holes:
+        return
+    whole = wav.with_name(f".{wav.stem}.whole.wav")
+    try:
+        with sf.SoundFile(wav) as f, sf.SoundFile(whole, "w", f.samplerate, f.channels, f.subtype) as out:
+
+            def copy(left: int) -> None:
+                while left > 0 and len(block := f.read(min(left, 1 << 20), dtype="float32")):
+                    out.write(block)
+                    left -= len(block)
+
+            for t, seconds in holes:
+                copy(round(t * f.samplerate) - out.tell())
+                out.write(np.zeros(round(seconds * f.samplerate), np.float32))
+            copy(f.frames)
+        os.replace(whole, wav)
+    finally:
+        whole.unlink(missing_ok=True)
 
 
 def _bursts(x: np.ndarray, start: int, stop: int, apart: int) -> list[list[int]]:
