@@ -10,6 +10,8 @@ export interface OutputFile {
   size: number | null;
   mtime: number | null;
   kind: OutputKind;
+  /** Only on a Short that is not of the edit as it is now: why, as part of a sentence. */
+  outdated?: string;
 }
 /** GET /api/takes/{take}/outputs. */
 export interface OutputsListing {
@@ -211,15 +213,17 @@ export interface ExportChoice { id: string; label: string; detail: string; files
  */
 export function exportChoices(item: OutputItem, all: OutputFile[]): ExportChoice[] {
   if (item.id === 'out/master.mp4') {
-    const shorts = grouped(all).shorts ?? [];
+    const made = grouped(all).shorts ?? [];
+    const shorts = made.filter((f) => !f.outdated);
+    const none = made.length ? 'Outdated: run again first' : 'No Shorts in this run';
     return [
       { id: 'youtube', label: 'YouTube', detail: `The master as it is, ${bytes(item.files[0]?.size)}`, files: item.files, soon: false },
-      { id: 'vertical', label: 'Shorts / vertical', detail: shorts.length ? `${shorts.length} ${shorts.length === 1 ? 'clip' : 'clips'}` : 'No Shorts in this run', files: shorts, soon: false },
+      { id: 'vertical', label: 'Shorts / vertical', detail: shorts.length ? `${shorts.length} ${shorts.length === 1 ? 'clip' : 'clips'}` : none, files: shorts, soon: false },
       { id: 'prores', label: 'ProRes master', detail: 'Needs a new encode', files: [], soon: true },
       { id: 'small', label: 'H.264 small', detail: 'Needs a new encode', files: [], soon: true },
     ];
   }
-  return item.files.map((f) => ({ id: f.path, label: /^out\/short_/.test(f.path) ? 'Shorts / vertical' : `Save ${fileName(f.path)}`, detail: bytes(f.size), files: [f], soon: false }));
+  return item.files.map((f) => ({ id: f.path, label: /^out\/short_/.test(f.path) ? 'Shorts / vertical' : `Save ${fileName(f.path)}`, detail: f.outdated ? `Outdated, ${bytes(f.size)}` : bytes(f.size), files: [f], soon: false }));
 }
 
 /** Where a file is on disk, when the run's folder is known: the separator follows the folder's own. */

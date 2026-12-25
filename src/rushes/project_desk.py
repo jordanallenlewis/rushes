@@ -149,6 +149,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     """Where one project stands, and the next step."""
     from . import agent_rights, signoff  # noqa: PLC0415
     from .pipeline import Ctx, load_state  # noqa: PLC0415
+    from .publish.gate import outdated_files  # noqa: PLC0415
     from .serve.guard import files_beneath  # noqa: PLC0415
     from .storyboard import approve, steer  # noqa: PLC0415
 
@@ -175,9 +176,9 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
             out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
     if (run / "out").is_dir():
-        out["outputs"] = [
-            {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
-        ]
+        files = [(n, st.st_size) for n, st in files_beneath(run, "out") if not n.startswith(".")]
+        old = outdated_files(ctx, [n for n, _ in files])
+        out["outputs"] = [{"path": f"out/{n}", "bytes": size, **({"outdated": old[n]} if n in old else {})} for n, size in files]
     signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages)) if stages else []
     out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
     out["next"] = _next(out)
@@ -212,5 +213,8 @@ def text_of(d: dict) -> str:
     if s := d["stopped"]:
         lines.append(f"stopped at {s['stage']}: {s['why']}" + (f"\n  fix: {s['fix']}" if s["fix"] else ""))
     lines += [f"  {r['group']:<8} {r['state']}" for r in d["signoff"]]
-    lines += [f"  {o['path']}  {o['bytes'] / 1e6:.1f} MB" for o in d["outputs"]]
+    lines += [
+        f"  {o['path']}  {o['bytes'] / 1e6:.1f} MB{'  outdated: ' + o['outdated'] if 'outdated' in o else ''}"
+        for o in d["outputs"]
+    ]
     return "\n".join([*lines, d["next"]])

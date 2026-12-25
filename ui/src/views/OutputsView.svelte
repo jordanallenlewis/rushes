@@ -298,6 +298,7 @@
                   <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
                     <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
+                    {#if it.files[0]?.outdated}<span class="old"><Icon name="warn" size={12} />Outdated</span>{/if}
                     <span class="size num">{itemSize(it)}</span>
                   </button>
                 </li>
@@ -352,6 +353,9 @@
         {/if}
       </header>
 
+      {#if file?.outdated}
+        <p class="outdated" role="note"><Icon name="warn" size={14} /><span>Outdated: {file.outdated}. Run again to make it new.</span></p>
+      {/if}
       {#if !current}
         <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
@@ -459,6 +463,9 @@
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* large text (the row is less than 16 letters wide): the name wraps and the row grows, nothing is cut */
   @container (max-width: 16em) { .name { overflow-wrap: anywhere; white-space: normal; } }
+  .old { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-warning); font-size: var(--fs-sm); }
+  .outdated { flex: none; display: flex; align-items: flex-start; gap: var(--s-3); margin: 0; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .outdated :global(svg) { flex: none; margin-top: 1px; color: var(--c-warning); }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
   .live { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-sm); }
   .live i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); animation: pulse 1.2s var(--ease) infinite; }

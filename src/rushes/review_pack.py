@@ -1102,6 +1102,12 @@ def build(
     if sj.exists():  # derived from a passed master: listed when the shorts stage ran
         p["shorts"] = shorts_entries(read_artifact(sj, "shorts"))
         inputs.append("out/shorts.json")
+        if p["shorts"] and shorts_stale(run, state):
+            p["shorts"] = [{**e, "stale": True} for e in p["shorts"]]
+            warnings.append(
+                "out/shorts.json (shorts stage) is older than the edit: its Shorts are marked stale; refresh them with "
+                "`rushes run <take> --profile <profile>`"
+            )
         if any(e.get("legacy") for e in p["shorts"]):
             warnings.append("out/shorts.json was written by an older rushes (no review ids): re-run the shorts stage")
         for e in read_artifact(sj, "shorts"):
@@ -1131,6 +1137,19 @@ def build(
     write_artifact(dest / "review.json", "review_pack", p)
     (dest / "review.md").write_text(markdown(p), encoding="utf-8")
     return {**p, "path": str(dest / "review.json"), "summary": str(dest / "review.md")}
+
+
+def shorts_stale(run: Path, state: dict) -> bool:
+    """Are the Shorts older than what the run holds now: their stage did not finish, or a file it read (the cut, the
+    captions, a card) was made again as something else since (its recorded ``inputs``, as in ``stale_against_edl``)."""
+    from .pipeline import run_file_fp  # noqa: PLC0415
+
+    rec = (state.get("stages") or {}).get("shorts") or {}
+    if rec.get("status", "done") != "done" or stale_against_edl(run, "out/shorts.json", state)[0]:
+        return True
+    files, inputs = state.get("files") or {}, rec.get("inputs")
+    read = inputs.items() if isinstance(inputs, dict) else ()
+    return any(run_file_fp(run, files, run / rel, "shorts") != fp for rel, fp in read)
 
 
 def shorts_entries(items: list[dict]) -> list[dict]:

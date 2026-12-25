@@ -97,6 +97,9 @@ rushes run <take> --profile short-vertical
 rushes publish <take> --profile talking-head --short 1 --dry-run
 ```
 
+A run that ends before this step (`--to qa`, `--only`) leaves the earlier Shorts in `out/`. `rushes publish --short`
+then refuses them, and the Outputs page and `rushes status` say that they are outdated ([publish](publish.md)).
+
 To skip shorts for a video type, set `stages.skip = ["shorts"]` in the profile.
 
 ## How to update the tool

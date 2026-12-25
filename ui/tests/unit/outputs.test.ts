@@ -83,6 +83,16 @@ describe('outputs', () => {
     expect(link).not.toContain('t=tok');
   });
 
+  it('never exports an outdated Short with the good ones, and says so on its own row', () => {
+    const file = (n: string, outdated?: string) => ({ path: `out/${n}`, size: 2_000_000, mtime: 1, kind: 'video' as const, ...(outdated ? { outdated } : {}) });
+    const presets = (files: ReturnType<typeof file>[]) => exportChoices(outputItems(files)[0], files).find((x) => x.id === 'vertical')!;
+    const mixed = [file('master.mp4'), file('short_1.mp4'), file('short_2.mp4', 'left over')];
+    expect(presets(mixed)).toMatchObject({ detail: '1 clip', files: [mixed[1]] });
+    const old = [file('master.mp4'), file('short_1.mp4', 'made before the change')];
+    expect(presets(old)).toMatchObject({ detail: 'Outdated: run again first', files: [] });
+    expect(exportChoices(outputItems(old)[1], old)[0].detail).toMatch(/^Outdated, /);
+  });
+
   it('uses the listing when serve has it', async () => {
     const files = [{ path: 'out/master.mp4', size: 10, mtime: 1, kind: 'video' }];
     const cl = new Client({ base: 'http://x/?t=k', fetch: async () => new Response(JSON.stringify({ ok: true, data: { take: 'a', profile: 'p', running: true, files } }), { status: 200 }) });

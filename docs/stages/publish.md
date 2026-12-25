@@ -18,6 +18,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
+- A Short (`--short N`) is sent only when it belongs to the edit as it is now. When the Shorts step is not finished, or the edit, the captions or a setting changed since the Shorts were made (a run that ended with `--to qa` or `--only`, or a change with no run after it), publish and its dry run refuse with `kind: gate_failed` and name the command that makes them again. Up to date means what `rushes run` means by it: a run would leave the Shorts, and every step they are made from, alone. A Short that is still right stays right when only the main video is made again. The main video must have passed its checks too.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
@@ -46,7 +47,7 @@ Alternatives:
 
 - Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
-- Exit codes: 0 on success, 1 (`gate_failed`) when `out/qa.json` says the master failed its gates, 2 when there is no finished run or no shorts, 4 (`publish_refused`) when the upload is refused or the privacy read-back differs.
+- Exit codes: 0 on success, 1 (`gate_failed`) when `out/qa.json` says the master failed its gates or the Shorts are outdated, 2 when there is no finished run or no Short of that number, 4 (`publish_refused`) when the upload is refused or the privacy read-back differs.
 
 ## Setup
 
@@ -75,7 +76,7 @@ rushes publish <take> --profile talking-head --privacy public --confirm-public
 rushes publish <take> --profile talking-head --short 1
 ```
 
-The profile you pass must match the one used for `rushes run`, because it decides which output folder is read.
+The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, pass the same `--set` and `--hardware` as that run too: other settings count as a change.
 
 ## How to update the tool
 

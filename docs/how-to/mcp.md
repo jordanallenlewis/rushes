@@ -102,7 +102,8 @@ the storyboard first." These are the steps the agent takes:
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
 7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better.
 
-If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
+If a run stops, `rushes_project` with `show` says at which step, why, and what to do. A Short that is older than the edit
+is marked `outdated` there, and `rushes_status` and `rushes_run` say so in `shorts_outdated`.
 
 ## Check the connection
 

@@ -143,6 +143,18 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
     return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
 
 
+def _old_shorts(args: argparse.Namespace, ctx: Any, data: dict) -> str:
+    """``data["shorts_outdated"]`` and a line of text, when the Shorts in out/ are not of the edit as it is now (a run
+    that ended before them, a change since)."""
+    from .publish.gate import shorts_outdated  # noqa: PLC0415
+
+    old = shorts_outdated(ctx, _run_again(args)) if any((ctx.outdir / "out").glob("short_*.mp4")) else None
+    if old is None:
+        return ""
+    data["shorts_outdated"] = old
+    return f"\nThe Shorts in out/ are outdated: {old['why']}. To make them again: {old['fix']}"
+
+
 def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
     """A new project of an agent session is its own; one where a person asks to look first is the person's."""
     from . import agent_rights  # noqa: PLC0415
@@ -240,7 +252,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     util = ctx._shared.get("utilization")
     if util is not None:
         summary["utilization"] = util
-    ran_text = _ran_where(ctx, prof, summary)
+    ran_text = _ran_where(ctx, prof, summary) + _old_shorts(args, ctx, summary)
     if ok:
         from . import history  # noqa: PLC0415
 
@@ -601,6 +613,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     except RushesError as e:  # a broken history.json hides the cards, never the status
         st["turns"], st["versions"] = [], []
         log(f"history: {e.message}")
+    running = any(s.get("status") == "running" for s in st["stages"].values())
+    shorts_line = "" if missing or running else _old_shorts(args, ctx, st)
     rows = [(k, st["stages"].get(k, {})) for k in STAGE_NAMES]
     _out(
         args,
@@ -610,7 +624,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             for k, s in rows
             if k not in st["unneeded"]
         )
-        + "".join(f"\n{line}" for line in _plan_lines(sched)),
+        + "".join(f"\n{line}" for line in _plan_lines(sched))
+        + shorts_line,
     )
     return 0
 
@@ -2025,13 +2040,29 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_again(args: argparse.Namespace) -> str:
+    """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
+    import shlex  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    words = ["rushes", "run", args.take, "--profile", args.profile]
+    words += [w for d in args.profile_path for w in ("--profile-path", d)]
+    words += ["--hardware", args.hardware] if args.hardware else []
+    words += [w for v in args.set for w in ("--set", v)]
+    words += ["--out", args.out] if args.out else []
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
-    from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
-    from .publish.gate import check_publishable  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .publish.gate import check_publishable, check_short  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
+    short = args.short is not None  # 0 is a wrong number, never the main video
+    if short and args.short < 1:
+        raise RushesError("usage", f"there is no Short {args.short}: they are numbered from 1", fix="pass --short 1 or higher")
     take = Path(args.take).resolve()
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
@@ -2044,11 +2075,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
             fix=f"rushes run {args.take} --profile {prof.name}",
         )
     meta = jload(meta_p)
-    if args.short:
-        sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
-        if not sh:
-            raise RushesError("usage", "no shorts in this run", fix="drop --short or enable [shorts]")
-        s = sh[args.short - 1]
+    if short:
+        s = check_short(Ctx(take=take, outdir=outdir, profile=prof), args.short, _run_again(args))
         meta = dict(
             meta,
             video=s["file"],
@@ -2058,7 +2086,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
     privacy = args.privacy or prof.get("publish.privacy", "private")
-    screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
+    screen = None if short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if args.dry_run or prof.get("publish.target") == "none":

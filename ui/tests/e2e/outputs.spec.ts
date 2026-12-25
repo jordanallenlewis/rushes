@@ -15,6 +15,26 @@ test('outputs: a thumbnail that needs a look says so on its picture, and why bes
   await expect(page.getByText('No real frame: a drawn background was used')).toBeVisible();
 });
 
+// #1115: the run ended before the Shorts, or the edit changed since
+test('outputs: a Short that is older than the edit says so, and is not exported with the master', async ({ page }) => {
+  await page.route(/\/api\/takes\/sample-take\/outputs/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    for (const f of body.data.files) if (/short_/.test(f.path)) f.outdated = 'the Shorts were made before the last change to the edit, the captions or the settings';
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  const row = page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Short 1/ });
+  await expect(row).toContainText('Outdated');
+  const pane = page.locator('section.pane');
+  await expect(pane.getByRole('note')).toHaveCount(0);
+  await pane.getByRole('button', { name: 'Export…' }).click();
+  await expect(page.getByRole('menuitem', { name: /Shorts \/ vertical/ })).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await row.click();
+  await expect(pane.getByRole('note')).toContainText('made before the last change');
+});
+
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
 test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

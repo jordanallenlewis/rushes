@@ -957,10 +957,25 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         prof = profile_of(request.query_params.get("profile"))
         _, run = run_dir(take, prof)
+        found = [(n, st) for n, st in await anyio.to_thread.run_sync(guard.files_beneath, run, "out") if safe_name(n)]
+
+        def outdated() -> dict[str, str]:
+            from ..pipeline import Ctx  # noqa: PLC0415
+            from ..profiles import load  # noqa: PLC0415
+            from ..publish.gate import outdated_files  # noqa: PLC0415
+
+            if not any(n.startswith("short_") for n, _ in found):
+                return {}
+            try:
+                return outdated_files(Ctx(take_dir(take), run, load(prof, profile_dirs())), [n for n, _ in found])
+            except RushesError:  # a style that is not on this computer, or an edits.json that cannot be read: list the files
+                return {}
+
+        old = await anyio.to_thread.run_sync(outdated)
         files = [  # regular files only: a link (even one inside the run), a folder or an odd name is not listed
             {"path": f"out/{name}", "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": _kind(name)}
-            for name, st in await anyio.to_thread.run_sync(guard.files_beneath, run, "out")
-            if safe_name(name)
+            | ({"outdated": old[name]} if name in old else {})
+            for name, st in found
         ]
         return _ok("serve outputs", {"take": take, "profile": prof, "running": runs.live_for(run) is not None, "files": files})
 
