@@ -156,9 +156,8 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _room(need: int, what: str) -> None:
-    """Refuse a download the disk has no room for before it starts, not after half an hour."""
-    root = models_dir()
+def _room(need: int, what: str, root: Path) -> None:
+    """Refuse a download the disk of ``root`` has no room for before it starts, not after half an hour."""
     there = next(p for p in (root, *root.absolute().parents) if p.exists())
     free = shutil.disk_usage(there).free
     if free < need + SPARE_BYTES:
@@ -199,7 +198,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
         have = 0
     try:
         if have < f["size"]:
-            _room(f["size"] - have, mid)
+            _room(f["size"] - have, mid, dest.parent)
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
             req = urllib.request.Request(f["url"], headers=headers)
             with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r:
@@ -209,7 +208,9 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
                         f"{mid}: a web page came instead of the file, probably the login page of this network.",
                         fix="open a browser, sign in to the network, then run the same command again",
                     )
-                if have and not (r.status == 206 and str(r.headers.get("content-range", "")).startswith(f"bytes {have}-")):
+                if have and not (
+                    r.status == 206 and (r.headers.get("content-range") or f"bytes {have}-").startswith(f"bytes {have}-")
+                ):
                     have = 0  # a server that cannot go on in the middle sends the whole file
                 length = r.headers.get("content-length")
                 if length and length.isdigit() and have + int(length) != f["size"]:
@@ -268,7 +269,7 @@ def _failed(e: BaseException, f: dict, dest: Path, mid: str) -> RushesError:
     return RushesError(plain.kind, f"{mid}: {plain.message}{kept}", fix=plain.fix)
 
 
-def _download_patiently(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
+def download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
     """``_download``, again after a passing network problem. A slow line that breaks now and then gets there: the tries
     are counted anew whenever one brought the file forward."""
     n = 0
@@ -307,7 +308,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         with file_lock(pairs[0][0].parent / ".lock"):  # a second command waits for the first one's file
             for p, f in pairs:
                 if not _intact(p, f, deep=True):
-                    _download_patiently(f, p, id, progress)
+                    download(f, p, id, progress)
     return model_path(id, registry=registry)
 
 
@@ -334,7 +335,7 @@ def fetch_core(*, registry: list[dict] | None = None, progress: Progress | None 
         for p, f in zip(_files(_entry(i, reg)), _entry(i, reg)["files"], strict=True)
     ]
     if todo:
-        _room(sum(left), "the models")
+        _room(sum(left), "the models", models_dir())
     return [{"id": i, "path": str(fetch(i, registry=reg, progress=progress))} for i in todo]
 
 

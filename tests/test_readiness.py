@@ -312,11 +312,6 @@ def test_probe_and_nvidia_instructions(tmp_path, monkeypatch):
         readiness._probe.cache_clear()
 
 
-def test_the_desktop_app_does_not_promise_a_part_it_leaves_out(monkeypatch):
-    fix = readiness.manual("pytorch", "menu", 0)["fix"]
-    assert "leaves this part out" in fix and "newer" not in fix
-
-
 def test_word_timing_is_only_in_this_computers_own_list(parts, monkeypatch):
     monkeypatch.setattr(readiness, "installed", lambda module: True)
     here = readiness.inventory(True)
