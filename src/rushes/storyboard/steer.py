@@ -159,10 +159,9 @@ class Table:
         names = {r["file"] for r in own}
         for p in sources.files(self.take):
             if p.name not in names and (doc := sources.read(p)) is not None:
-                kind = "still" if doc["kind"] == "photo" else "clip"
-                own.append(
-                    {"file": p.name, "kind": kind, "seconds": doc.get("seconds"), "of": "found footage", "shows": doc["title"]}
-                )
+                photo = doc["kind"] == "photo"
+                row = {"file": p.name, "kind": "still" if photo else "clip", "of": "found footage", "shows": doc["title"]}
+                own.append(row | {"seconds": None if photo else sources.seconds(p, doc)})
         names |= {r["file"] for r in own}
         ctx = Ctx(take=self.take, outdir=self.run / "work" / "storyboard", profile=self.prof)
         clips = [r for r in library(ctx) if r["name"] not in names]

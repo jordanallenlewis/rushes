@@ -187,3 +187,55 @@ def test_the_agencys_own_people_and_centres_are_its_own():
         space["collection"]["items"][0]["data"][0].update(made)
         web = Web()
         assert L.Space().search("x", L.VIDEO, lambda u, s=space, w=web: s if "search" in u else w.json(u, L.Space.hosts)).found
+
+
+ODD = [float("inf"), float("-inf"), float("nan"), 1e300, 10**400, -5, "1" * 5000, "Infinity", [], {}, True]
+
+
+@pytest.mark.parametrize("odd", ODD, ids=lambda x: f"{type(x).__name__}-{str(x)[:8]}" if x != 10**400 else "int-huge")
+def test_an_absurd_number_costs_a_number_not_the_search(odd):
+    import copy
+    import json
+
+    pages = copy.deepcopy(ANSWERS["commons"]["query"]["pages"])
+    walk = next(p for p in pages if p["title"] == "File:Glacier walk.webm")["videoinfo"][0]
+    walk |= {"duration": odd, "width": odd, "height": odd, "size": odd}
+    for d in walk["derivatives"]:
+        d["height"] = odd
+    space = {**ANSWERS["nasa"]["facts"], "Composite:ImageSize": f"{'9' * 400}x{odd}", "File:FileSize": f"{'9' * 400} GB"}
+    space |= {k: odd for k in space if k.endswith("Duration")}
+    old = copy.deepcopy(ANSWERS["prelinger"]["item"])
+    old["files"].append({"name": "odd.mp4", "width": odd, "height": odd, "size": odd, "length": odd})
+
+    def answer(lib, url):
+        if lib.id == "commons":
+            return {"query": {"pages": pages}}
+        got = Web().json(url, lib.hosts)
+        return space if url.endswith("metadata.json") else old if "/metadata/" in url else got
+
+    for lib, n in zip(L.LIBRARIES, (1, 2, 1), strict=True):
+        got = lib.search("walk", L.VIDEO, lambda url, lib=lib: answer(lib, url))
+        assert len(got.found) == n, lib.id
+        for f in got.found:
+            json.dumps([f.seconds, f.width, f.height, f.bytes], allow_nan=False)
+            assert all(v is None or 0 < v < 1e13 for v in (f.seconds, f.width, f.height, f.bytes))
+
+
+def test_a_file_of_more_than_a_gigabyte_says_its_size():
+    assert L.whole("1500000000") == 1_500_000_000 == L.whole(1_500_000_000)
+
+
+def test_what_an_adapter_gives_is_looked_at_too():
+    class Odd(L.Commons):
+        def ask(self, words, kind, get):
+            (f, *_) = super().ask(words, kind, get).found
+            f.seconds, f.width, f.bytes = float("inf"), float("nan"), -1
+            return L.Answer(found=[f])
+
+    (f,) = Odd().search("walk", L.VIDEO, lambda url: ANSWERS["commons"]).found
+    assert (f.seconds, f.width, f.bytes) == (None, None, None) and f.height
+
+
+def test_one_damaged_entry_costs_one_entry():
+    pages = [{"title": 7, "videoinfo": 3}, {"index": "x"}, "nothing", *ANSWERS["commons"]["query"]["pages"]]
+    assert len(L.Commons().search("walk", L.VIDEO, lambda url: {"query": {"pages": pages}}).found) == 2

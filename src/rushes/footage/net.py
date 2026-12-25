@@ -13,6 +13,7 @@ Invariants:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import json
@@ -46,6 +47,21 @@ class Refused(RushesError):
 class Stopped(Refused):
     def __init__(self) -> None:
         super().__init__("Stopped.", "start it again when you want it")
+
+
+def no_room() -> Refused:
+    return Refused("There is no room for the file on this disk.", "make room, then try again")
+
+
+@contextmanager
+def room() -> Iterator[None]:
+    """A disk that is full is said as that, wherever it shows."""
+    try:
+        yield
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise no_room() from None
+        raise
 
 
 def agent() -> str:
@@ -198,14 +214,15 @@ def download(
     """Bring one file to ``dst``: ``{bytes, sha256, sha1}``. On any fault nothing is left there."""
     long, short, got = hashlib.sha256(), hashlib.sha1(usedforsecurity=False), 0
     try:
-        with _open(url, hosts, seconds, stop) as (r, end), open(dst, "xb") as out:
+        # the file outside the connection: what the disk says is not taken for an answer of the library
+        with open(dst, "xb") as out, _open(url, hosts, seconds, stop) as (r, end):
             said = r.headers.get("Content-Length") or ""
             total = int(said) if said.isdigit() else 0
             for data in _blocks(r, end, most, stop):
                 try:
                     out.write(data)
                 except OSError:
-                    raise Refused("There is no room for the file on this disk.", "make room, then try again") from None
+                    raise no_room() from None
                 long.update(data)
                 short.update(data)
                 got += len(data)

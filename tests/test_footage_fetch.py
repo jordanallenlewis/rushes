@@ -300,3 +300,103 @@ def test_the_media_archive_is_asked_for_two_files_at_a_time(film, tmp_path, monk
     with ThreadPoolExecutor(5) as pool:
         list(pool.map(lambda k: fetch.look(row(), LIB, "preview", tmp_path / str(k) / "preview.mp4"), range(5)))
     assert most[0] == 2
+
+
+# ---------------------------------------------------------------------------------------------- the colours of a photo
+def _photo(path, size=(256, 64)):
+    from PIL import Image
+
+    got = fetch.clean_photo(path, path.with_suffix(".jpg"))
+    assert (got["width"], got["height"]) == size
+    with Image.open(path.with_suffix(".jpg")) as im:
+        assert im.mode == "RGB"
+        return im.copy()
+
+
+def test_a_scan_in_sixteen_bit_grey_keeps_its_greys(tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    ramp = np.tile(np.linspace(0, 65535, 256).round().astype(np.uint16), (64, 1))
+    Image.fromarray(ramp).save(tmp_path / "scan.png")
+    with Image.open(tmp_path / "scan.png") as im:
+        assert im.mode.startswith("I")
+    got = np.asarray(_photo(tmp_path / "scan.png")).astype(int)
+    assert np.abs(got - np.arange(256)[None, :, None]).max() <= 2
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "LA", "P", "L"])
+def test_a_drawing_on_nothing_is_seen_on_white(mode, tmp_path):
+    """Black lines on a transparent ground: without the ground they would be black on black."""
+    import numpy as np
+    from PIL import Image
+
+    im = Image.new("LA" if mode == "LA" else "RGBA", (256, 64), (0, 0) if mode == "LA" else (0, 0, 0, 0))
+    im.paste((0, 255) if mode == "LA" else (0, 0, 0, 255), (0, 0, 128, 64))
+    if mode == "P":
+        im = im.quantize(4)
+    if mode == "L":  # grey, and one of its greys stands for nothing
+        im = Image.new("L", (256, 64), 200)
+        im.paste(0, (0, 0, 128, 64))
+        im.save(tmp_path / "x.png", transparency=200)
+    else:
+        im.save(tmp_path / "x.png")
+    got = np.asarray(_photo(tmp_path / "x.png"))
+    assert got[:, :110].max() < 15 and got[:, 150:].min() > 240
+
+
+def test_a_photo_of_a_wider_colour_space_keeps_its_colours(tmp_path):
+    """Its numbers mean other colours than ours do: taken as they are, they would look dull."""
+    import numpy as np
+    from PIL import Image, ImageCms
+
+    lab = ImageCms.createProfile("LAB")
+    wide = Image.new("LAB", (256, 64), (150, 170, 90))
+    seen = ImageCms.profileToProfile(wide, lab, ImageCms.createProfile("sRGB"), outputMode="RGB").getpixel((0, 0))
+    profile = _swapped_profile()
+    Image.new("RGB", (256, 64), (seen[2], seen[1], seen[0])).save(tmp_path / "wide.png", icc_profile=profile)
+    got = np.asarray(_photo(tmp_path / "wide.png")).reshape(-1, 3).mean(0)
+    assert np.abs(got - seen).max() <= 4
+    Image.new("RGB", (256, 64), (10, 200, 90)).save(tmp_path / "bad.png", icc_profile=b"no profile")
+    assert np.abs(np.asarray(_photo(tmp_path / "bad.png")).reshape(-1, 3).mean(0) - (10, 200, 90)).max() <= 4
+
+
+def _swapped_profile() -> bytes:
+    """The colour profile of our own screens with its red and blue changed over."""
+    from PIL import ImageCms
+
+    raw = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    names = {bytes(raw[132 + 12 * k : 136 + 12 * k]): 132 + 12 * k for k in range(int.from_bytes(raw[128:132], "big"))}
+    raw[names[b"rXYZ"] : names[b"rXYZ"] + 4], raw[names[b"bXYZ"] : names[b"bXYZ"] + 4] = b"bXYZ", b"rXYZ"
+    return bytes(raw)
+
+
+# ------------------------------------------------------------------------------------------------------- a full disk
+@pytest.mark.parametrize("at", ["folder", "photo", "video", "source", "last"])
+def test_a_full_disk_is_said_in_plain_words(at, film, tmp_path, monkeypatch):
+    import errno
+
+    from PIL import Image
+
+    def full(*_, **__):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    photo = tmp_path / "p.png"
+    Image.new("RGB", (64, 64), "red").save(photo)
+    stand_in(monkeypatch, photo if at == "photo" else film)
+    if at == "folder":
+        monkeypatch.setattr(Path, "mkdir", full)
+    elif at == "photo":
+        monkeypatch.setattr(Image.Image, "save", full)
+    elif at == "video":  # ffmpeg says only that it failed; the disk says why
+        monkeypatch.setattr(fetch, "_ffmpeg", lambda *a, **k: False)
+        monkeypatch.setattr(fetch.shutil, "disk_usage", lambda p: type("Use", (), {"free": 0})())
+    elif at == "source":
+        monkeypatch.setattr(sources, "write", full)
+    else:
+        monkeypatch.setattr(fetch, "replace_shared", full)
+    with pytest.raises(net.Refused, match="no room"):
+        fetch.bring(tmp_path, row("photo" if at == "photo" else "video"), LIB, tmp_path / "s")
+    monkeypatch.undo()
+    assert not sources.files(tmp_path) and not scraps(tmp_path / "s")
+    assert not list((tmp_path / "found").glob("*") if (tmp_path / "found").exists() else [])

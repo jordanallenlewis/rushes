@@ -246,3 +246,61 @@ def test_a_search_takes_away_what_a_killed_download_left(take, run, prof, monkey
     (left / "raw").write_bytes(b"x")
     find.find(take, run, prof, "glacier")
     assert not left.exists()
+
+
+@pytest.mark.parametrize("odd", ["1e999", "Infinity", "-Infinity", "NaN", "1" * 5000])
+def test_an_absurd_number_does_not_stop_the_search(odd, take, run, prof, monkeypatch):  # noqa: F811
+    """As it arrives: ``json`` reads all of these, and the page can read none of them."""
+    from . import footage_fake
+
+    web = stand_in(monkeypatch)
+    text = json.dumps(footage_fake.ANSWERS["commons"]).replace('"duration": 12.5', f'"duration": {odd}')
+    monkeypatch.undo()
+    assert odd in text
+
+    def read(url, hosts, **_):
+        return text.encode() if "commons" in url else json.dumps(web.json(url, hosts)).encode()
+
+    monkeypatch.setattr(net, "read", read)
+    got = find.find(take, run, prof, "glacier")
+    assert {r["library"] for r in got["results"]} >= {"NASA", "Prelinger Archives"}
+    json.dumps(got, allow_nan=False)
+    if len(odd) < 100:
+        assert "Glacier walk" in [r["title"] for r in got["results"]] and not got["problems"]
+
+
+@needs_ffmpeg
+def test_a_source_file_with_less_in_it_breaks_no_list(take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
+    row = results(take, run, prof)["A glacier from the air"]
+    path = take / "found" / find.get(take, run, prof, row["id"], 1)["file"]
+    good = json.loads(sources.beside(path).read_text())
+    for gone, odd in (
+        ("kind", None),
+        ("kind", 7),
+        ("seconds", None),
+        ("seconds", float("inf")),
+        ("width", None),
+        ("height", "x"),
+    ):
+        doc = {k: v for k, v in good.items() if k != gone} | ({gone: odd} if odd is not None else {})
+        sources.beside(path).write_text(json.dumps(doc))
+        (clip,) = [p for p in steer.Table(take, run, prof).pictures() if p["file"] == path.name]
+        assert clip["kind"] == "clip" and clip["seconds"] == pytest.approx(8, abs=0.1)
+        json.dumps(clip, allow_nan=False)
+        got = find.get(take, run, prof, row["id"], 1)
+        assert got["stretches"] and got["file"] == path.name
+        json.dumps(got, allow_nan=False)
+
+
+def test_a_full_disk_while_searching_is_said_in_plain_words(take, run, prof, monkeypatch):  # noqa: F811
+    import errno
+
+    stand_in(monkeypatch)
+
+    def full(*_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(find, "atomic_write", full)
+    with pytest.raises(RushesError, match="no room"):
+        find.find(take, run, prof, "glacier")

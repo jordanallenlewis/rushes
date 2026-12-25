@@ -198,6 +198,7 @@ def asked() -> list[dict[str, Any]]:
     return [{"id": x.id, "name": x.name, "site": x.site, "kinds": list(x.kinds)} for x in libraries.LIBRARIES]
 
 
+@net.room()
 def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VIDEO) -> dict[str, Any]:
     """Ask every library for ``words``."""
     refuse_private(take, run)
@@ -218,7 +219,7 @@ def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VID
             answer = lib.search(text, kind, ask)
         except net.Refused as e:
             return None, e.message.replace("The library", lib.name, 1)
-        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        except libraries.SPOILT:
             return None, f"{lib.name} gave an answer Rushes cannot read."
         return answer, f"{lib.name} did not answer for {answer.lost} more." if answer.lost else ""
 
@@ -276,6 +277,7 @@ def _said(
     return stretch.captions(p.read_text(encoding="utf-8", errors="replace"))
 
 
+@net.room()
 def get(
     take: Path, run: Path, prof: Any, key: str, part: Any = None, words: str = "", *, tell: net.Progress | None = None,
     stop: Callable[[], bool] | None = None,
@@ -290,7 +292,7 @@ def get(
             return []
         hold = max(0.5, float(about["seconds"]))
         return stretch.suggest(
-            path, float(facts["seconds"]), hold, words or about["words"], _said(take, run, row, lib, stop), stop
+            path, sources.seconds(path, facts), hold, words or about["words"], _said(take, run, row, lib, stop), stop
         )
 
     there = fetch.there(take, row)
@@ -319,6 +321,7 @@ def source_of(doc: dict[str, Any]) -> dict[str, Any]:
     return {k: doc.get(k) for k in keys} | {"credit": sources.line(doc) if sources.wants_credit(doc) else ""}
 
 
+@net.room()
 def use(
     take: Path, run: Path, prof: Any, key: str, part: Any, *, start: float | None = None, seconds: float | None = None,
     word: str = "", tell: net.Progress | None = None,

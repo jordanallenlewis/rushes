@@ -10,6 +10,8 @@ Invariants:
 - The picture is copied, not encoded again, unless it does not lie as it is seen. Test: tests/test_footage_fetch.py::test_the_picture_keeps_its_quality
 - A file is brought in once. Test: tests/test_footage_fetch.py::test_a_file_comes_once
 - A found file is never there without its source. Test: tests/test_footage_fetch.py::test_never_a_file_without_its_source
+- A photo keeps its greys and colours, and nothing in it turns to black. Test: tests/test_footage_fetch.py::test_a_scan_in_sixteen_bit_grey_keeps_its_greys
+- A full disk is said as that. Test: tests/test_footage_fetch.py::test_a_full_disk_is_said_in_plain_words
 - Who stops it gets no file, at whatever moment. Test: tests/test_footage_fetch.py::test_stopped_at_any_moment_leaves_nothing
 - A small file cannot keep the computer busy. Test: tests/test_footage_fetch.py::test_a_small_file_does_not_keep_the_computer_busy
 - What a killed program left goes with the next search or file. Test: tests/test_footage_fetch.py::test_what_a_killed_download_left_goes
@@ -23,8 +25,9 @@ import subprocess
 import time
 import warnings
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ..cache import file_lock, replace_shared
@@ -35,8 +38,11 @@ from ..util import now
 from . import sources
 from . import terms as T
 from .libraries import PHOTO, Library
-from .net import Progress, Refused, Stopped, download
+from .net import Progress, Refused, Stopped, download, no_room, room
 from .work import budget, run
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 VIDEO_MOST, VIDEO_S = 2 << 30, 30 * 60.0
 PHOTO_MOST, PHOTO_S = 200 << 20, 5 * 60.0
@@ -47,6 +53,7 @@ STILL_SIDE = 7680  # a kept photo is at most this long
 ANEW_SIDE = 4096  # a video that must be written once more is at most this long
 SQUEEZE_MOST = 4.0  # points of real films are not further from square
 OPENS_S = 60.0
+FULL_BELOW = 1 << 20  # a program that failed with less than this left on the disk failed for want of it
 LOOK_LEFT_S = 3600.0  # a half-made small picture older than this belongs to nobody
 # the first bytes of the containers MEDIA_INPUT names; a text (a play list) never starts like one of these
 STARTS = (
@@ -64,6 +71,10 @@ def _ffmpeg(args: list[str], seconds: float, stop: Stop | None = None) -> bool:
         return run(["ffmpeg", "-v", "error", "-nostdin", "-y", *args], seconds, stop)[0] == 0
     except subprocess.TimeoutExpired:
         return False
+
+
+def _is_full(folder: Path) -> bool:
+    return shutil.disk_usage(folder).free < FULL_BELOW
 
 
 def _is_media(path: Path) -> bool:
@@ -98,8 +109,9 @@ def clean_video(src: Path, dst: Path, form: str = "matroska", stop: Stop | None 
         head += ["-vf", ",".join([*upright, fit, "setsar=1"])]
         anew = [*head, "-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-pix_fmt", "yuv420p", *tail]
         if not (_ffmpeg(anew, seconds, stop) and _opens(dst, stop)):
+            full = _is_full(dst.parent)
             dst.unlink(missing_ok=True)
-            raise bad
+            raise no_room() if full else bad
     got = probe(dst)
     kept = video_stream(got) or {}
     seconds = format_duration(got, dst)
@@ -156,15 +168,61 @@ def clean_photo(src: Path, dst: Path, side: int = STILL_SIDE, quality: int = 95)
                 if im.width * im.height > PIXELS_MOST or min(im.size) < 16:
                     raise ValueError(im.size)
                 im.draft("RGB", (side, side))  # a JPEG far too large is decoded smaller at once
-                upright = ImageOps.exif_transpose(im).convert("RGB")
+                upright = _eight_bits(ImageOps.exif_transpose(im))
         upright.thumbnail((side, side))
+        upright = _our_colours(upright, im.info.get("icc_profile"))
         upright.save(dst, "JPEG", quality=quality, subsampling=0)
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
+        full = _is_full(dst.parent)
         dst.unlink(missing_ok=True)
+        if full:
+            raise no_room() from None
+        if getattr(e, "errno", None) is not None:  # the disk said it, not the photo
+            raise
         raise Refused(BAD.format("photo"), "choose another one") from None
     return {"width": upright.width, "height": upright.height}
 
 
+def _eight_bits(im: Image) -> Image:
+    """The picture as grey, RGB or CMYK of eight bits, on white where it is see-through. Pillow by itself cuts sixteen-bit
+    grey off at 255, which turns a photo white, and shows whatever colour lies under what cannot be seen, mostly black."""
+    import numpy as np  # noqa: PLC0415
+    from PIL import Image  # noqa: PLC0415
+
+    seen = None
+    if im.mode.startswith("I"):
+        grey, nothing = np.asarray(im), im.info.get("transparency")
+        seen = Image.fromarray(grey != nothing) if isinstance(nothing, int) else None
+        im = Image.fromarray((grey >> 8).astype(np.uint8))
+    elif "transparency" in im.info or im.mode in ("LA", "PA", "RGBA"):
+        im = im.convert("RGBA")
+        seen = im.getchannel("A")
+    if im.mode not in ("L", "CMYK"):
+        im = im.convert("RGB")
+    if seen is None:
+        return im
+    ground = Image.new(im.mode, im.size, "white")
+    ground.paste(im, mask=seen)
+    return ground
+
+
+def _our_colours(im: Image, profile: bytes | None) -> Image:
+    """The picture in the colours every later step takes for granted (sRGB). ``profile`` says what its numbers mean; one
+    that is damaged or for another kind of picture is as good as none."""
+    if profile:
+        from PIL import ImageCms  # noqa: PLC0415
+
+        try:
+            theirs, ours = ImageCms.ImageCmsProfile(BytesIO(profile)), ImageCms.createProfile("sRGB")
+            # white stays white and black black (0x2000: the flag for it, whose name older Pillow does not have)
+            how: Any = {"renderingIntent": ImageCms.Intent.RELATIVE_COLORIMETRIC, "flags": 0x2000}
+            return ImageCms.profileToProfile(im, theirs, ours, outputMode="RGB", **how) or im.convert("RGB")
+        except (ImportError, OSError, ValueError, TypeError, ImageCms.PyCMSError):
+            pass
+    return im.convert("RGB")
+
+
+@room()
 def look(
     row: dict[str, Any], lib: Library, what: str, dst: Path, *, may: Callable[[], None] | None = None, stop: Stop | None = None
 ) -> Path:
@@ -235,6 +293,7 @@ def _tidy(scratch: Path) -> None:
             pass
 
 
+@room()
 def bring(
     take: Path, row: dict[str, Any], lib: Library, scratch: Path, *, tell: Progress | None = None, stop: Stop | None = None,
     may: Callable[[], None] | None = None, last: Callable[[Path, dict[str, Any]], Any] | None = None,
@@ -262,7 +321,7 @@ def bring(
         photo = row["kind"] == PHOTO
         most = PHOTO_MOST if photo else VIDEO_MOST
         if 2 * (row.get("bytes") or 0) > shutil.disk_usage(scratch).free:
-            raise Refused("There is no room for this file on the disk.", "make room, then try again")
+            raise no_room()
         own = scratch / uuid4().hex  # a folder of its own: nothing else lies beside what arrives
         own.mkdir()
         try:
