@@ -2221,28 +2221,40 @@ def _large_words(ctx: Ctx) -> list[dict]:
     return list((load(ctx) or {}).get("groups") or [])
 
 
-def step_aside(subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[Sequence], groups: list[dict], fps: float) -> None:
-    """Take the burned-in line off the frames that show one of its own words as large type (#1047). The caption files
-    keep every cue. ``spans``: the first and last source word of every cue, ``frames`` its output frames."""
-    if not groups:
-        return
-    kept = []
-    for e in subs.events:
-        mid = (e.start + e.end) / 2000 * fps
-        ci = next((k for k, (a, b, *_) in enumerate(frames) if a <= mid < b), None)
-        own = spans[ci] if ci is not None else None
+def step_aside(
+    subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[Sequence], groups: list[dict], fps: float
+) -> list[list[float]]:
+    """Take the burned-in line off while its own words stand there as large type (#1047); the caption files keep every
+    cue. A line whose words are all shown large goes whole; one that shares a sentence end with it comes back for the
+    rest. ``spans``: the first and last source word of every cue, ``frames`` its output frames. Returns the output times
+    without a line ([t0, t1] in seconds), for the record and qa."""
+    gone: list[list[float]] = []
+    for own, (f0, f1, *_) in zip(spans, frames):
         mine = [g for g in groups if own is not None and own[0] <= g["w1"] and g["w0"] <= own[1]]
-        parts = [(e.start, e.end)]
-        for g in mine:
-            a, b = frame_ms(g["f0"], fps), frame_ms(g["f1"], fps)
-            parts = [q for x, y in parts for q in ((x, min(y, a)), (max(x, b), y)) if q[1] > q[0]]
-        for x, y in parts:
-            if (x, y) == (e.start, e.end):
-                kept.append(e)
-            elif y - x >= 400:  # a shorter rest would only flash
-                kept.append(e.copy())
-                kept[-1].start, kept[-1].end = x, y
-    subs.events = kept
+        if not mine:
+            continue
+        start, end = frame_ms(f0, fps), frame_ms(f1, fps)
+        events = [e for e in subs.events if start <= (e.start + e.end) / 2 < end]
+        start, end = min([start, *(e.start for e in events)]), max([end, *(e.end for e in events)])
+        parts = []
+        if any(not any(g["w0"] <= w <= g["w1"] for g in mine) for w in range(own[0], own[1] + 1)):
+            parts = [(start, end)]
+            for g in mine:
+                a, b = frame_ms(g["f0"], fps), frame_ms(g["f1"], fps)
+                parts = [q for x, y in parts for q in ((x, min(y, a)), (max(x, b), y)) if q[1] - q[0] >= 400]  # less only flashes
+        by_word = len({e.start for e in events}) > 1  # one event a word: the line comes back with a word, never inside one
+        for e in events:
+            part = next(((x, y) for x, y in parts if x <= e.start < y or not by_word and e.start < x < e.end), None)
+            if part is None:
+                subs.events.remove(e)
+            else:
+                e.start, e.end = max(e.start, part[0]), min(e.end, part[1])
+        at = start
+        for x, y in [*parts, (end, end)]:
+            if x > at:
+                gone.append([at / 1000, x / 1000])
+            at = y
+    return gone
 
 
 def _caption_edits(ctx: Ctx) -> Path:
@@ -2864,7 +2876,7 @@ def captions(ctx: Ctx) -> None:
                 lead, tail = _span_fades(bspans, w0, w1)
                 p["scrim_fade"] = [lead, tail]
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
-    step_aside(subs, spans, frs, _large_words(ctx), fps)
+    aside = step_aside(subs, spans, frs, _large_words(ctx), fps)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
@@ -2907,6 +2919,7 @@ def captions(ctx: Ctx) -> None:
         {
             "chunks": len(chunks),
             **({"display_words": [w for c in shown for w in c]} if ov else {}),
+            **({"aside": aside} if aside else {}),
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),

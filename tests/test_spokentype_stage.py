@@ -15,6 +15,7 @@ from rushes.artifacts import read_artifact, schema_id, write_artifact
 from rushes.stages import spokentype as st
 from rushes.stages.captions import step_aside
 from rushes.stages.cut import timeline
+from rushes.stages.qa import caption_alignment_errors
 
 FPS = 30.0
 SENTENCE = "The new telescope sees ten times further than the last one did."
@@ -160,6 +161,18 @@ def test_no_room_leaves_the_captions(run):
     assert not overlays.load(ctx)
 
 
+def test_without_a_face_finder_no_words_beside_several_people(run, monkeypatch):
+    real = st.look
+
+    def blind(*a):  # noqa: ANN002
+        monkeypatch.setattr(st, "faces_at", lambda *_: None)
+        return real(*a)
+
+    monkeypatch.setattr(st, "look", blind)
+    _, doc = run(faces=[[0.08, 0.3, 0.07, 0.16], [0.85, 0.3, 0.07, 0.16]])
+    assert doc["groups"] == [] and doc["skipped"]
+
+
 def test_an_edit_changes_one_block(run):
     _, plain = run()
     g = plain["groups"][0]
@@ -171,10 +184,50 @@ def test_an_edit_changes_one_block(run):
     assert g["words"][0]["w"] not in [w["w"] for x in doc["groups"] for w in x["words"]]
 
 
-def test_the_burned_line_steps_aside_and_comes_back():
+def lines(*at) -> pysubs2.SSAFile:  # noqa: ANN002
     subs = pysubs2.SSAFile()
-    for a, b in ((0, 2000), (2000, 4000), (4000, 6000)):
-        subs.append(pysubs2.SSAEvent(start=a, end=b, text="x"))
-    spans, frames = [(0, 4), (5, 9), None], [(0, 60, []), (60, 120, []), (120, 180, [])]
-    step_aside(subs, spans, frames, [{"w0": 5, "w1": 9, "f0": 60, "f1": 100}, {"w0": 20, "w1": 22, "f0": 120, "f1": 180}], FPS)
-    assert [(e.start, e.end) for e in subs.events] == [(0, 2000), (3330, 4000), (4000, 6000)]
+    for a, b, t in at:
+        subs.append(pysubs2.SSAEvent(start=a, end=b, text=t, layer=1))
+    return subs
+
+
+def test_the_burned_line_steps_aside_and_comes_back():
+    subs = lines((0, 2000, "a"), (2000, 4000, "b"), (4000, 6000, "c"), (6000, 8000, "d"))
+    spans, frames = [(0, 4), (5, 9), (10, 12), None], [(0, 60, []), (60, 120, []), (120, 180, []), (180, 240, [])]
+    # the second line stands there large as a whole, the third one shares its first word with it
+    aside = step_aside(subs, spans, frames, [{"w0": 5, "w1": 10, "f0": 60, "f1": 140}], FPS)
+    assert [(e.start, e.end, e.text) for e in subs.events] == [(0, 2000, "a"), (4660, 6000, "c"), (6000, 8000, "d")]
+    assert aside == [[1.99, 4.0], [3.99, 4.66]]
+
+
+def test_a_lit_line_comes_back_with_a_word_and_qa_agrees():
+    tag = "{\\1c&H004DD3FF&}"
+    said = [(k * 0.5, k * 0.5 + 0.4, f"w{k}") for k in range(8)]
+    line = lambda k, a, b: " ".join(tag + w + "{\\r}" if n + a == k else w for n, (_, _, w) in enumerate(said[a:b]))  # noqa: E731
+    subs = lines(*[(500 * k, 500 * k + 500, line(k, *((0, 4) if k < 4 else (4, 8)))) for k in range(8)])
+    assert caption_alignment_errors(subs, said, "#FFD34D", True) == []
+    aside = step_aside(subs, [(0, 3), (4, 7)], [(0, 60, []), (60, 120, [])], [{"w0": 0, "w1": 4, "f0": 0, "f1": 72}], FPS)
+    assert [e.start for e in subs.events] == [2500, 3000, 3500]
+    assert caption_alignment_errors(subs, said, "#FFD34D", True, aside) == []
+    assert caption_alignment_errors(subs, said, "#FFD34D", True) != []
+
+
+@pytest.mark.e2e
+def test_the_finished_video_shows_the_words_and_keeps_the_caption_file(sample_run):
+    """The sample take has no people in it: the words stand over the footage, measured on the finished file."""
+    from rushes.pipeline import Ctx, run
+    from rushes.profiles import load
+
+    from .conftest import SAMPLE_SET
+
+    before = (sample_run.out / "out" / "captions.srt").read_text(encoding="utf-8")
+    prof = load("talking-head", hardware="cpu", overrides=[*SAMPLE_SET, "graphics.type.where=all"])
+    ctx = Ctx(take=sample_run.take, outdir=sample_run.out, profile=prof)
+    assert run(ctx)
+    qa = json.loads(ctx.o("qa.json").read_text(encoding="utf-8"))
+    assert qa["gates"]["large_type"] and qa["gates"]["caption_alignment"], qa["info"]["large_type"]
+    assert ctx.o("captions.srt").read_text(encoding="utf-8") == before
+    burned = pysubs2.load(str(ctx.w("captions.ass")))
+    for g in read_artifact(ctx.w("type.json"), "type")["groups"]:
+        middle = (g["f0"] + g["f1"]) / 2 / FPS * 1000
+        assert not [e for e in burned if e.start <= middle < e.end], g["id"]

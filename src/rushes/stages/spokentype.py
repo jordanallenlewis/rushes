@@ -67,7 +67,7 @@ SKIN = 0.24  # how much of the shade falls on the person's own dark side
 INK = (247, 245, 240)
 SHADE = (17, 16, 15)
 MARGIN = 0.055
-CONTRAST = 5.6  # planned; the promise is 4.5
+CONTRAST = 6.6  # planned with full ink; qa asks 4.5 of the picture as it is, where thin letters lose some
 SMALLEST = {False: 0.058, True: 0.072}  # base size: share of a wide frame's height, of a tall frame's width
 LARGEST = {False: 0.1, True: 0.118}
 
@@ -171,7 +171,8 @@ def chosen(ctx: Ctx) -> list[Said]:
     f = ctx.w("salience.json")
     score = {r["id"]: float(r["score"]) for r in read_artifact(f, "salience")["sentences"]} if f.exists() else {}
     told = [s for s in rows if 3 <= len(s.words) <= 28]
-    order = sorted((s for s in told if score.get(s.sid, 0) >= KEY_SCORE), key=lambda s: (-score[s.sid], s.f0))
+    order = sorted(told, key=lambda s: (-score.get(s.sid, 0), s.f0))
+    order = [s for s in order if score.get(s.sid, 0) >= KEY_SCORE] or order[:1]  # plain talk: its best sentence
     keep = {id(s) for s in order[: max(1, math.ceil(KEY_SHARE * len(rows)))]}
     return [s for s in told if id(s) in keep]
 
@@ -427,7 +428,11 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
     for f, img in under.footage(sc.f0, sc.f1, size).items():
         if under.covered(f) >= 0.5:
             grey[f - sc.f0], people[f - sc.f0], cut[f - sc.f0] = img, 0, False
-    for f, box in people_faces(ctx, under, sc, cut):  # everybody in a shot, not only the largest face
+    everybody = people_faces(ctx, under, sc, cut)  # in a shot, not only the largest face
+    if everybody is None:  # nobody can say where the others are: such a shot takes no words
+        for s in (s for s in sc.shots if s.faces > 1):
+            people[max(0, s.f0 - sc.f0) : max(0, s.f1 - sc.f0)] = 255
+    for f, box in everybody or []:
         s = shot_at(f)
         b = moved_box(box, under.segs, f)
         if b and under.covered(f) < 0.5:
@@ -497,15 +502,17 @@ def _others(ctx: Ctx) -> list[dict]:
     return [o for o in overlays.floating(overlays.load(ctx)) if o.get("owner") not in ("spokentype", "captions") and o.get("box")]
 
 
-def people_faces(ctx: Ctx, under: Under, sc: Scene, cut: list[bool]) -> list[tuple[int, tuple[float, float, float, float]]]:
+def people_faces(
+    ctx: Ctx, under: Under, sc: Scene, cut: list[bool]
+) -> list[tuple[int, tuple[float, float, float, float]]] | None:
     """Every face in a scene's own picture (output frame and box in the source) where no cut-out says who stands where:
-    analyze keeps the largest one only."""
+    analyze keeps the largest one only. None when no face finder runs here."""
     if all(cut) or all(s.speaker or s.faces == 0 and s.face is None for s in sc.shots):
         return []
     step = max(1, round(under.fps / 5))
     size = (640, max(2, round(640 * under.src[1] / under.src[0] / 2) * 2))
     kept = [(f, rgb) for f, rgb in under.colours(sc.f0, sc.f1, size) if (f - sc.f0) % step == 0]
-    return faces_at(ctx, kept) or []
+    return faces_at(ctx, kept)
 
 
 def faces_at(ctx: Ctx, frames: list[tuple[int, np.ndarray]]) -> list[tuple[int, tuple[float, float, float, float]]] | None:
@@ -1204,16 +1211,21 @@ def shade_for(
     memo: dict = {}
 
     def lowest(r: dict, s: Shot) -> float:
-        low = 21.0
-        x, y, w, h = r["box"]
-        c0, c1 = max(0, int(x * mw)), min(mw, math.ceil((x + w) * mw))
-        q0, q1 = max(0, int(y * mh)), min(mh, math.ceil((y + h) * mh))
         a0, a1 = max(r["f0"], s.f0), min(r["f1"], s.f1)
-        for f in range(a0, a1, max(1, (a1 - a0) // 10)):
+        # the brightest each cell gets on any frame: something light may pass behind the words
+        top = maps.grey[a0 - sc.f0 : a1 - sc.f0].max(axis=0).astype(np.float32)
+        low = 21.0
+        for f in {a0, (a0 + a1) // 2, a1 - 1}:
             # its own shade alone: what fades over from the block before is not made better by more of it
-            a = darkness(sc, f, [r], (mw, mh), under, maps.cut[f - sc.f0], memo, deep)[q0:q1, c0:c1]
-            ground = maps.grey[f - sc.f0][q0:q1, c0:c1] * (1 - a) + grey_shade * a
-            low = min(low, contrast(grey_ink, float(np.percentile(ground, 99))))
+            a = darkness(sc, f, [r], (mw, mh), under, maps.cut[f - sc.f0], memo, deep)
+            ground = top * (1 - a) + grey_shade * a
+            for q in r["words"]:  # each word with its margin, as qa measures it on the finished picture
+                y0, y1 = q["y"] - 0.8 * q["size"], q["y"] + 0.25 * q["size"]
+                part = ground[
+                    max(0, int(y0 * mh)) : math.ceil(y1 * mh) + 1,
+                    max(0, int(q["x"] * mw) - 1) : math.ceil((q["x"] + q["width"]) * mw) + 1,
+                ]
+                low = min(low, contrast(grey_ink, float(np.percentile(part, 98))))
         return low
 
     low = 21.0

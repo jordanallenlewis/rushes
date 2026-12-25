@@ -8,7 +8,7 @@ For the kept ranges that a picture stage will actually consume, a soft alpha of 
 `work/matte/<range>.mkv`, FFV1 `gray16le`, exactly that range's frames at the **output rate**, at the rush's own size
 (0 = background, 65535 = subject). Bokeh consumes whole visible main-picture pieces. A cut-out camera overlay consumes
 only its shown sentence groups outside full-face layout beats; its ranges are expanded on both sides by
-`camoverlay.morph_s + layout.transition_s`. Hidden groups and the rest of the full-frame camera beats are not matted.
+`camoverlay.morph_s + layout.transition_s`. Large spoken words ([spoken type](spoken-type.md)) consume the pieces of the chosen sentences. Hidden groups and the rest of the full-frame camera beats are not matted.
 Thumbnail cut-outs infer their selected still independently, and skin does not read alpha. The camera rush is the
 take's camera file when it has one, else the main file; ranges are mapped to it with its sync offset.
 

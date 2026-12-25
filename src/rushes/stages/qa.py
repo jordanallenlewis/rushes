@@ -1641,8 +1641,9 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     return "", None
 
 
-def caption_alignment_errors(subs, words: list, active: str, single: bool) -> list[str]:
-    """Compare actual ASS colour runs to the edited transcript, including offsets and missing words."""
+def caption_alignment_errors(subs, words: list, active: str, single: bool, aside: list | tuple = ()) -> list[str]:
+    """Compare actual ASS colour runs to the edited transcript, including offsets and missing words. ``aside``: times
+    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``)."""
     from .captions import ONSET_BACK_S  # noqa: PLC0415
 
     colour = active.lstrip("#")
@@ -1653,6 +1654,11 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool) -> li
     # the light stays on its word up to the next one; the last word keeps it until the captions end
     end = max((ev.end for ev in subs if ev.layer == 1), default=0) / 1000
     latest = [n[0] for n in words[1:]] + [end]
+    if aside:
+        burned = [k for k, w in enumerate(words) if not any(a - 0.02 <= w[0] < b - 0.02 for a, b in aside)]
+        cut = lambda k: min((a for a, _ in aside if words[k][0] < a), default=math.inf)  # noqa: E731
+        latest = [min(latest[k], cut(k)) for k in burned]
+        words = [(words[k][0], min(words[k][1], cut(k)), words[k][2]) for k in burned]
     lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:
         if ev.layer != 1:
@@ -1756,7 +1762,11 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
     errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
     path = ctx.w("captions.ass")
     if path.exists():
-        errors.extend(caption_alignment_errors(pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single))
+        errors.extend(
+            caption_alignment_errors(
+                pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single, cj.get("aside") or ()
+            )
+        )
     else:
         errors.append("missing captions.ass")
     r.gates["caption_alignment"] = not errors
