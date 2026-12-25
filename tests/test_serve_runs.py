@@ -31,7 +31,10 @@ if fd is not None:
     os.write(fd, (json.dumps({"schema": "rushes.event/1", "type": "run_start", "seq": 0, "t": 0, "run": "fake-1", "stage": None}) + "\n").encode())
 open(os.environ["FAKE_ARGV"], "w").write(json.dumps(argv))
 time.sleep(float(os.environ.get("FAKE_SLEEP", "30")))
-print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": []}))
+asks = os.environ.get("FAKE_ASKS")
+data = {"waits_for": asks} if asks else {}
+print(json.dumps({"rushes_json": 1, "command": "run", "ok": not asks, "data": data, "error": None, "warnings": []}))
+sys.exit(1 if asks else 0)
 """
 
 
@@ -82,6 +85,15 @@ def test_run_argv_and_finish(root, fake, monkeypatch):
     assert "--from" in argv and "--to" in argv and "--no-signoff" in argv and "--set=cut.max_pause=0.6" in argv
     assert argv[-2] == "--events" and argv[-3] == "--json"
     assert c.get("/api/runs", headers=AUTH).json()["data"][0]["run_id"] == run["run_id"]
+
+
+def test_a_run_that_stops_for_its_person_waits(root, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_SLEEP", "0")
+    monkeypatch.setenv("FAKE_ASKS", "cut")
+    c = make_client(root)
+    fake(c)
+    run = c.post("/api/takes/take1/run", json={"profile": "talking-head", "signoff": True}, headers=AUTH).json()["data"]
+    assert _wait(c, run["run_id"], lambda v: v["ended"])["state"] == "waiting"
 
 
 def test_rerun_maps_to_force_only(root, fake, monkeypatch):

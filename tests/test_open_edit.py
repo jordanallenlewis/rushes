@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from rushes import cache, open_edit, pipeline, signoff
+from rushes.contract import RushesError
 from rushes.pipeline import Ctx, Stage, load_state, run
 from rushes.profiles import BUILTIN, Profile, load
 from rushes.setkeys import is_safe_set_key
@@ -661,6 +662,29 @@ def drafted(desk, monkeypatch) -> None:
     monkeypatch.setattr(draft, "seed", seed)
     with pytest.raises(Seeded):
         draft.run_draft(desk.ctx())
+
+
+def test_a_draft_makes_the_video_before_it_an_old_one(desk, monkeypatch):
+    """Also one of a version that did not note what its video was made from."""
+    from rushes.publish.gate import check_publishable
+
+    desk.stages["qa"] = desk.step("qa", ["qa"], ["work/render.json"])
+    monkeypatch.setattr(pipeline, "STAGE_NAMES", [*NAMES, "qa"])
+    desk.values["review.signoff"] = False
+    desk.own.add("cut.fade_ms")
+    assert run(desk.ctx())
+    where = desk.take / "_rushes/t"
+    (where / "out").mkdir(exist_ok=True)
+    (where / "out/qa.json").write_text('{"pass": true}')
+    state = json.loads((where / "state.json").read_text())
+    del state["stages"]["render"]["made_with"]
+    (where / "state.json").write_text(json.dumps(state))
+    drafted(desk, monkeypatch)
+    check_publishable(where)  # the draft made nothing new
+    desk.values["cut.fade_ms"] = 9
+    drafted(desk, monkeypatch)
+    with pytest.raises(RushesError, match="cut changed"):
+        check_publishable(where)
 
 
 def test_a_draft_of_a_changed_video_opens_the_edit(desk, monkeypatch):

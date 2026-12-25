@@ -252,3 +252,11 @@ def test_the_time_of_a_look_change_ends_at_its_question(measured):
     assert got["say"] == "Makes 1 step again. Time: a few seconds. Then it asks you again."
     measured.profile.values["review.signoff"] = False
     assert "render" in fx.effect(measured, {}, words)["stages"]
+
+
+def test_the_time_before_go_ahead_is_of_the_touched_pieces(measured, monkeypatch):
+    """What the person reads, not only the sums behind it."""
+    monkeypatch.setattr(fx, "until_the_question", lambda ctx, names: ["bokeh"])
+    one = fx.effect(measured, {}, {"cut": [1]})["seconds"]
+    assert one == pytest.approx(200, abs=1)
+    assert fx.effect(measured, {}, {"cut": [0, 1, 2]})["seconds"] == pytest.approx(600, abs=1)

@@ -71,7 +71,7 @@ that fails, a stop and a run of only a part (`--to`) leave the edit open: a fail
 ones before it. When the fault lies in an earlier step, its `version` is raised, and that step is made again. `--force`
 makes a step again in any case.
 
-**A project from before this.** 0.4.0b2 and older kept no such record. Their projects still keep a finished step when its
+**A project from before this.** 0.3.0 to 0.4.0b2 kept no such record. Their projects still keep a finished step when its
 key proves what made it: `src/rushes/data/released.json` has the code of those versions, and the key is computed again
 with it. A step whose `version` was raised since is made again, and so is what follows from it, such as the cut of a
 0.4.0b2 project and all that uses it. The run says so.

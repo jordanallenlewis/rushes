@@ -1420,8 +1420,7 @@ def _signoff_gate(ctx: Ctx, name: str) -> bool:
         return True
     old = load_state(ctx)["stages"].get(name, {})
     waits_for = next((r["group"] for r in signoff.holding(ctx, signoff.before(ctx, name))), None)
-    more = {} if name == signoff.GATED_STAGE else {"before": old if old.get("status") == "done" else old.get("before")}
-    _hold(ctx, name, err, waits_for, **more)
+    _hold(ctx, name, err, waits_for, before=old if old.get("status") == "done" else old.get("before"))
     return False
 
 

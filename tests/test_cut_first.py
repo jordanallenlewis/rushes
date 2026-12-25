@@ -256,6 +256,50 @@ def test_a_step_after_the_video_waits_for_nobody_once_it_is_made(desk):
     check_publishable(desk.take / "_rushes/t")
 
 
+def test_a_look_taken_back_makes_nothing_again(desk, monkeypatch):
+    """The render itself waits then. The video on disk is still the right one once the change is gone."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    finished(desk)
+    desk.sign(*signoff.ORDER)
+    desk.values |= {"review.signoff": True, "captions.max_chars": 21}
+    desk.own.add("captions.max_chars")
+    assert not run(desk.ctx())
+    assert load_state(desk.ctx())["stages"]["render"]["waits_for"] == "package"
+    refused(desk)
+    desk.values["captions.max_chars"] = 30
+    desk.ran.clear()
+    assert run(desk.ctx()) and desk.ran == []
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_the_first_step_that_waits_is_the_one_that_is_named(desk):
+    from rushes.project_desk import stopped
+
+    row = lambda status, at: {"status": status, "at": at, "error": at}  # noqa: E731
+    assert stopped({"render": row("held", "1"), "matte": row("held", "2")})["stage"] == "matte"
+    assert (
+        stopped({"matte": row("held", "1"), "render": row("failed", "3"), "captions": row("failed", "2")})["stage"] == "captions"
+    )
+
+
+def test_no_report_is_made_of_a_run_that_waits(desk, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import cli, telemetry
+
+    sent = []
+    monkeypatch.setattr(telemetry, "after_run", lambda *a, **k: sent.append(k["failed"]))
+    ctx = desk.ctx()
+    run(ctx)
+    cli._report_usage(SimpleNamespace(no_report=False), ctx, False)
+    assert ctx.waits_for == "cut" and sent == []
+    desk.sign("cut")
+    desk.fail = {"matte"}
+    run(ctx := desk.ctx())
+    cli._report_usage(SimpleNamespace(no_report=False), ctx, False)
+    assert sent == ["matte"]
+
+
 def test_any_step_that_waits_holds_publishing_back(desk):
     finished(desk)
     ctx = desk.ctx()
