@@ -32,6 +32,7 @@ import subprocess
 import tempfile
 from bisect import bisect_left
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from math import ceil
 from pathlib import Path
 
@@ -249,14 +250,14 @@ def _inputs(ctx: Ctx) -> list:
 
 
 def _screen_frames(
-    path: Path, times: list[float], size: tuple[int, int], d: Path | None = None, proxy: bool = False
+    path: Path, times: list[float], size: tuple[int, int], d: Path | None = None, proxy: bool = False, near: bool = False
 ) -> Iterator[Image.Image | None]:
     """Screen samples: the frame ``ffmpeg -ss <t> -i path`` reads at each of ``times`` (file seconds), at the rush's
     own size for classification or an area-scaled proxy (``proxy``, `SCREEN_SAMPLE_W` wide) for framing, in RGB, in
     order, all from ONE ffmpeg pass over the rush (`rushes.screen_samples.decode_frames`, #387; it replaced one ffmpeg per
     frame); None where none was read. Each frame is loaded as it is
     consumed and its file removed, so a long take never holds every full-size frame in memory. ``d``: the folder for
-    the decoded files (default: a temporary one)."""
+    the decoded files (default: a temporary one). ``near``: the times lie close together (``decode_frames``)."""
     if not times:
         return
     w, h = size
@@ -274,7 +275,7 @@ def _screen_frames(
         for f in d.glob("moves*.png"):  # left by a stopped run: the decode counts its files
             f.unlink(missing_ok=True)
         seeks = [max(0.0, t) for t in times]
-        got = decode_frames(str(path), {"moves": (set(seeks), vf)}, d, clock(str(path)))["moves"]
+        got = decode_frames(str(path), {"moves": (set(seeks), vf)}, d, clock(str(path)), near=near)["moves"]
         last = {got[t][1]: k for k, t in enumerate(seeks) if t in got}  # samples may share a frame: remove it after the last
         for k, t in enumerate(seeks):
             img = None
@@ -293,44 +294,124 @@ def _screen_frames(
 
 
 POSE_W = 160  # the frames either side of a join are compared this wide, in gray (#695)
+BLEND_SIDE = M.MORPH_FRAMES // 2  # so many frames on each side of a cut are mixed by the longest dissolve the plan makes
+
+
+def _join_times(ing: dict, a: dict, b: dict, fps: float, side: int) -> tuple[list[float], list[float]]:
+    """Where to read up to ``side`` output frames on each side of the cut from piece ``a`` to ``b``, nearest the cut first
+    (file seconds). The render shows the recording's frame that is on at a time, and a read takes the first frame at or after
+    its time: so ask one frame of the recording earlier, less a hair for the rounded times. Else a video made at another rate
+    than its recording reads the frame behind the cut."""
+    off, back = video_offset_s(ing, "main"), 1 / float(ing.get("fps") or fps) - 0.002
+    na, nb = (max(1, min(side, round((float(p["src1"]) - float(p["src0"])) * fps))) for p in (a, b))
+    before = [max(float(a["src0"]), float(a["src1"]) - (i + 1) / fps) + off - back for i in range(na)]
+    return before, [float(b["src0"]) + i / fps + off - back for i in range(nb)]
+
+
+def _shown(frames: list[Image.Image | None]) -> list[Image.Image]:
+    """The frames that could be read; none where the one next to the cut could not."""
+    return [x for x in frames if x is not None] if frames and frames[0] is not None else []
+
+
+def join_pairs(
+    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], joins: list[int], side: int, d: Path | None = None
+) -> Iterator[tuple[int, list[Image.Image], list[Image.Image]]]:
+    """``(k, frames before, frames after)`` per join of ``joins``: up to ``side`` frames of the main rush on each side of the
+    cut into piece ``k``, nearest the cut first, as the render reads them. All from one decode of the rush."""
+    path = Path(str(ing.get("main") or ""))
+    if not path.is_file() or not joins:
+        return
+    times = [_join_times(ing, pieces[k - 1], pieces[k], fps, side) for k in joins]
+    frames = iter(_screen_frames(path, [t for both in times for part in both for t in part], src, d, proxy=True))
+    for k, both in zip(joins, times):
+        before, after = ([next(frames) for _ in part] for part in both)
+        yield k, _shown(before), _shown(after)
+
+
+def join_windows(
+    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], k: int, side: int
+) -> tuple[list[Image.Image], list[Image.Image]]:
+    """``join_pairs`` for one join, by seeking to it: the same frames, for a few joins of a long recording."""
+    path, times = Path(str(ing.get("main") or "")), _join_times(ing, pieces[k - 1], pieces[k], fps, side)
+    try:
+        before, after = (_shown(list(_screen_frames(path, part, src, proxy=True, near=True))) for part in times)
+    except Exception as e:  # noqa: BLE001 - a join that cannot be read is not judged, and the check says so
+        log(f"moves: no frames at {times[0][0]:.2f}s ({type(e).__name__})")
+        return [], []
+    return before, after
+
+
+def _small(img: Image.Image, mode: str) -> np.ndarray:
+    h = max(2, round(img.height * POSE_W / img.width / 2) * 2)
+    return np.asarray(img.convert(mode).resize((POSE_W, h), Image.Resampling.BOX))
 
 
 def join_motion(
-    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], screens: set[int], d: Path | None = None
+    ing: dict,
+    pieces: list[dict],
+    fps: float,
+    src: tuple[int, int],
+    screens: set[int],
+    d: Path | None = None,
+    hands: dict[int, float] | None = None,
+    side: int = BLEND_SIDE,
+    faces: list[dict] | None = None,
 ) -> dict[int, float]:
     """``{piece k: change at the cut into k}`` (``rushes.picture.moves.pose_distance``, ``screen_distance`` between two
     screens) for every join of two main-rush pieces of the same kind (both or neither in ``screens``): the last frame
     before the cut against the first after it, so the planner never dissolves across a moved body, covers a big pose
-    jump and leaves a screen's invisible cut alone. A frame that cannot be read leaves its join unmeasured. Every join's frames come from one decode (``d``: the folder for it, `_screen_frames`)."""
-    path = Path(str(ing.get("main") or ""))
-    if not path.is_file():
-        return {}
-    off = video_offset_s(ing, "main")
-
-    def gray(img: Image.Image | None):  # noqa: ANN202
-        if img is None:
-            return None
-        h = max(2, round(img.height * POSE_W / img.width / 2) * 2)
-        return np.asarray(img.convert("L").resize((POSE_W, h), Image.Resampling.BOX))
-
+    jump and leaves a screen's invisible cut alone. A frame that cannot be read leaves its join unmeasured. ``hands``
+    is filled with ``hand_distance`` over the ``side`` frames each side of a join that is no screen, so that hands which
+    move while a dissolve runs count too (#1000); ``faces``: the rush's face track, whose mouth does not. Every join's frames come from one decode (``d``: the folder for it, `_screen_frames`)."""
     joins = [
         k
         for k in range(1, len(pieces))
         if (k - 1 in screens) == (k in screens) and all(str(q.get("rush", "main")) == "main" for q in pieces[k - 1 : k + 1])
     ]
-    times = []
-    for k in joins:  # the last frame before the cut, the first after it: every join from one decode
-        a, b = pieces[k - 1], pieces[k]
-        times += [max(float(a["src0"]), float(a["src1"]) - 1 / fps) + off, float(b["src0"]) + off]
-    frames = iter(_screen_frames(path, times, src, d, proxy=True))
     out: dict[int, float] = {}
-    for k in joins:
-        fa, fb = gray(next(frames)), gray(next(frames))
+    for k, before, after in join_pairs(ing, pieces, fps, src, joins, side if hands is not None else 1, d):
+        if not before or not after:
+            continue
         distance = M.screen_distance if k in screens else M.pose_distance
-        d = distance(fa, fb) if fa is not None and fb is not None else None
-        if d is not None:
-            out[k] = d
+        got = distance(_small(before[0], "L"), _small(after[0], "L"))
+        if got is not None:
+            out[k] = got
+        if hands is not None and k not in screens:
+            worst = M.hand_distance(*([_small(x, "RGB") for x in side] for side in (before, after)), _faces_at(faces, pieces, k))
+            if worst is not None:
+                hands[k] = worst
     return out
+
+
+def _faces_at(track: list[dict] | None, pieces: list[dict], k: int) -> list[list[float]]:
+    """The face boxes just before and just after the cut into piece ``k``."""
+    at = (float(pieces[k - 1]["src1"]), float(pieces[k]["src0"]))
+    near = [s for t in at for s in track or [] if abs(float(s["t"]) - t) <= M.SOFT_EDGE_S and s.get("box")]
+    return [list(s["box"]) for s in near]
+
+
+def blend_check(
+    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], dissolves: list[dict], faces: list[dict] | None = None
+) -> list[dict]:
+    """The dissolves between two views of a person whose hands, arms or body are not in the same place in the frames they
+    mix: ``{f, out, hands, pose}``, or ``{f, unread}`` where the frames cannot be read, measured in the recording and not taken from the plan (qa ``moves_soft_pose``)."""
+    if not Path(str(ing.get("main") or "")).is_file():
+        return []
+
+    def look(d: dict) -> dict | None:
+        k = int(d["piece"])
+        before, after = join_windows(ing, pieces, fps, src, k, max(1, int(d.get("frames") or 2) // 2))
+        if not before or not after:
+            return {"f": int(d["f"]), "unread": True}
+        hands = M.hand_distance(*([_small(x, "RGB") for x in part] for part in (before, after)), _faces_at(faces, pieces, k))
+        pose = M.pose_distance(_small(before[0], "L"), _small(after[0], "L"))
+        if (hands or 0.0) < M.HAND_MATCH and (pose or 0.0) <= M.POSE_MATCH:
+            return None
+        return {"f": int(d["f"]), "out": d.get("out0"), "hands": hands, "pose": pose}
+
+    mine = [d for d in dissolves if not d.get("screen") and 0 < int(d.get("piece") or 0) < len(pieces)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return sorted((b for b in pool.map(look, mine) if b), key=lambda b: b["f"])
 
 
 REGION_FPS = 4.0  # region events (#412): each piece is sampled this often, in gray, REGION_W wide
@@ -1066,7 +1147,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/followed/moves.json", "work/edits_moves.json", "work/moves_frames/**"],
-    version=8,
+    version=9,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
@@ -1119,7 +1200,11 @@ def moves(ctx: Ctx) -> None:
         faced = {k for k, p in enumerate(edl["pieces"]) if faces and M._face(faces, float(p["src0"]), float(p["src1"]))[0]}
         cfg["region_events"] = region_events(ing, edl["pieces"], set(screen_pieces) | faced, src)  # no face, no screen
     if faces is not None or screen_pieces:  # what moves at each cut picks cut, dissolve or punch-in (#695)
-        cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"))
+        cfg["join_hands"] = {}
+        side = max(BLEND_SIDE, int(cfg.get("asked_frames") or 0) // 2)
+        cfg["join_motion"] = join_motion(
+            ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"), cfg["join_hands"], side, faces
+        )
     sal = _read(ctx, "salience")
     pro = (
         delivery(ctx, sentences, words)

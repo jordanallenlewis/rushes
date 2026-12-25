@@ -704,8 +704,9 @@ GATE_HELP: dict[str, GateHelp] = {
         "Two different poses blend together at a cut.",
         "moves.flow",
         "A dissolve (a soft cut or a morph cut) mixes two different poses: the subject's face box differs across the cut "
-        "by more than the match threshold (8 px at 1080p), so two faces or sets of hands show for a few frames; qa.json "
-        "info.moves.mixed_pose_dissolves lists the cuts.",
+        "by more than the match threshold (8 px at 1080p), or the hands, arms or body are in another place in the frames "
+        "it mixes, so two faces or sets of hands show for a few frames; qa.json info.moves.mixed_pose_dissolves lists the "
+        "cuts and info.moves.blended_hands the ones where the hands or the body moved, measured in the recording.",
         "Re-run from the moves stage: it only dissolves a cut where the pose matches. A reviewer dissolve kept on such a "
         "cut makes it: remove it. Setting moves.min_cut_step = 0 stops the morph cuts, and moves.flow = false the "
         "framing steps that get softened.",
