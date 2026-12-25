@@ -46,8 +46,7 @@
           ]
         },
         "containsSyntheticMedia": {
-          "type": "boolean",
-          "description": "Left out while it is not known. A person may change it here: their answer then counts."
+          "description": "true or false. Left out while it is not known. A person may change it here: their answer then counts."
         }
       },
       "required": [

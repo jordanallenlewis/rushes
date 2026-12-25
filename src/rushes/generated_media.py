@@ -20,8 +20,9 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -219,14 +220,32 @@ def start(path: Path, meta: dict, profile: Profile) -> None:
     now = told(profile)
     with LOCK:
         before = _json(path)
-        try:
-            then = chosen(before, Choice())
-        except RushesError as e:
-            log(f"package: {e}: it is made anew")
-            then = Choice()
-        if not now.run and then.value not in (AUTO, now.value) and (then.run or "generated" not in before):
-            log(f"package: {KEY} was {str(then.value).lower()} for the run before, not for this one: {str(now.value).lower()}")
+        _say_dropped(before, now)
         write_artifact(path, "meta", pending(meta, now))
+
+
+def _say_dropped(before: dict, now: Choice) -> None:
+    try:
+        then = chosen(before, Choice())
+    except RushesError as e:
+        log(f"package: {e}: it is made anew")
+        return
+    if not now.run and then.value not in (AUTO, now.value) and (then.run or "generated" not in before):
+        log(f"package: {KEY} was {str(then.value).lower()} for the run before, not for this one: {str(now.value).lower()}")
+
+
+@contextlib.contextmanager
+def replaced(ctx: Ctx) -> Iterator[None]:
+    """An earlier ``out/meta.json`` is brought back over this one: like a new one (`start`), it says which choice ends."""
+    path = ctx.outdir / "out" / "meta.json"
+    before = _json(path)
+    yield
+    if before != (after := _json(path)):
+        try:
+            now = told(ctx.profile)
+            _say_dropped(before, Choice(chosen(after, now).value, now.run))
+        except RushesError:  # what was brought back holds an odd word: `finish` says so
+            return
 
 
 def reopen(ctx: Ctx) -> None:

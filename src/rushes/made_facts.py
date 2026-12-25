@@ -127,7 +127,7 @@ def _emptied(doc: Any) -> bool:
 def _records(folder: Path) -> list[_Record]:
     """Every generated file that ``folder`` has a record of, whether the file is still there or not."""
     out = []
-    for path in sorted(folder.glob("*.json")):
+    for path in sorted(p for p in folder.glob("*.json") if not p.name.startswith("._")):  # a Mac's notes on a file
         named = path.name == "voiceover.json"
         file = path.with_suffix("")  # talk.wav.json -> talk.wav
         if not named and not _class(file):
@@ -152,15 +152,27 @@ def _records(folder: Path) -> list[_Record]:
     return out
 
 
+@lru_cache(maxsize=4096)  # a folder can hold many long transcripts, and every file of a video asks about its folder
+def _montage_of(path: Path, size: int, _mtime_ns: int) -> str | None:
+    """The file an older montage manifest speaks of; None for any other JSON file."""
+    try:
+        doc = jload(path) if size < 1 << 22 else None
+    except (OSError, ValueError, RecursionError):
+        return None  # another program's file
+    if not isinstance(doc, dict) or not {"clip", "steps", "gates"} <= doc.keys() or isinstance(doc.get("generated"), dict):
+        return None
+    return file_name(doc["clip"]) or "a montage.mp4"
+
+
 def _left_manifest(path: Path) -> _Record | None:
     """The manifest of a montage from before the mark inside it, whose file has another name now or is gone."""
     try:
-        doc = jload(path) if path.stat().st_size < 1 << 22 else None
-    except (OSError, ValueError, RecursionError):
-        return None  # another program's file, or a link that leads nowhere
-    if not isinstance(doc, dict) or not {"clip", "steps", "gates"} <= doc.keys() or isinstance(doc.get("generated"), dict):
+        stat = path.stat()
+    except OSError:
+        return None  # a link that leads nowhere
+    if (clip := _montage_of(path, stat.st_size, stat.st_mtime_ns)) is None:
         return None
-    film = path.with_name(file_name(doc["clip"]) or "a montage.mp4")
+    film = path.with_name(clip)
     return None if film.is_file() else _Record(UNKNOWN, film)
 
 
@@ -168,11 +180,16 @@ def _marked(path: Path) -> str | None:
     """The kind a mark inside the file names; None without one."""
     kind = _class(path)
     try:
-        if path.suffix.lower() == ".png":
-            from PIL import Image  # noqa: PLC0415
+        if kind == "still":  # a PNG, whatever it is called now
+            from PIL import Image, UnidentifiedImageError  # noqa: PLC0415
 
-            with Image.open(path) as image:
-                text = image.info.get(MARK)
+            try:
+                with Image.open(path) as image:
+                    text = image.info.get(MARK)
+            except UnidentifiedImageError:
+                return None
+            except Image.DecompressionBombError:
+                return UNKNOWN  # too large to look into
             if not text:
                 return None
             try:

@@ -204,6 +204,13 @@ def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
 
 
 def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
+    from . import generated_media  # noqa: PLC0415
+
+    with generated_media.replaced(ctx) if st.name == "package" else contextlib.nullcontext():
+        return _put_back(ctx, st, key)
+
+
+def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
     p = _pipeline()
     man = _found(ctx, st, key)
     if man is None:

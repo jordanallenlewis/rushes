@@ -552,6 +552,33 @@ def test_an_odd_word_in_place_of_yes_or_no_is_not_sent_as_no(tmp_path, sent):
     assert run.meta()["generated"]["answer"] == NOT_KNOWN
 
 
+def test_a_choice_that_ends_when_an_earlier_result_is_brought_back_is_said(tmp_path, capsys, monkeypatch):
+    """The real way through ``rushes.kept``: the package step's earlier out/meta.json is put over the one of now."""
+    from rushes import kept
+
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    run = Run(tmp_path).make()
+    path = run.ctx.o("meta.json")
+    first = path.read_text()
+    meta = run.meta()
+    meta["status"][M.FIELD] = True  # a person's yes
+    write_artifact(path, "meta", meta)
+    monkeypatch.setattr(kept, "_put_back", lambda *_: bool(path.write_text(first)))
+    assert kept._restore(run.ctx, SimpleNamespace(name="package"), "k") is True
+    assert "was true for the run before, not for this one: auto" in capsys.readouterr().err
+    kept._restore(run.ctx, SimpleNamespace(name="package"), "k")
+    assert "for the run before" not in capsys.readouterr().err  # nothing was lost
+
+
+def test_a_word_for_yes_does_not_make_the_file_unusable(tmp_path):
+    from rushes.pipeline import stale_reason
+
+    run = Run(tmp_path).make()
+    path = run.ctx.o("meta.json")
+    path.write_text(path.read_text().replace('"containsSyntheticMedia": false', '"containsSyntheticMedia": "true"'))
+    assert '"true"' in path.read_text() and stale_reason(path) is None
+
+
 def test_an_older_mark_by_hand_beats_a_profile_that_says_false(tmp_path, sent):
     """``rushes publish`` sent what the file said, before Rushes looked by itself."""
     run = Run(tmp_path).make()
@@ -880,6 +907,45 @@ def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
         said = F.look(alone / f"cut{ext}", shown=video, heard=not video)
         want = {"video-clip": ({f"cut{ext}": "clip"}, []), "voice": ({f"cut{ext}": "voice"}, []), "music": ({}, [F.MUSIC])}
         assert (said.found, said.unsure) == want[capability]
+
+
+def test_signed_content_credentials_of_a_generated_clip_are_kept(tmp_path):
+    from rushes import generate as G
+
+    source = tmp_path / "in.mp4"
+    box = lambda kind, data: (8 + len(data)).to_bytes(4, "big") + kind + data  # noqa: E731
+    source.write_bytes(box(b"ftyp", b"isom") + box(b"mdat", b"x" * 40) + box(b"uuid", G.C2PA + b"signed"))
+    assert G._signed(source)
+    G._normalise_media(source, tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
+    assert (tmp_path / "out.mp4").read_bytes() == source.read_bytes()
+    source.write_bytes(box(b"ftyp", b"isom") + box(b"uuid", b"another kind of box") + b"\0" * 9)
+    assert not G._signed(source)
+
+
+def test_a_picture_is_known_by_its_mark_under_any_name_and_size(tmp_path, monkeypatch):
+    made = _embedded(tmp_path / "a.png")
+    made.rename(tmp_path / "a.jpg")
+    assert F.look(tmp_path / "a.jpg").found == {"a.jpg": "picture"}
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 8)
+    assert F.look(tmp_path / "a.jpg").generated is None  # too large to look into
+
+
+def test_the_notes_a_mac_leaves_beside_a_file_are_no_records(tmp_path):
+    (tmp_path / "talk.mp4").write_bytes(b"filmed")
+    (tmp_path / "._other.mp4.json").write_bytes(b"\0\5\x16\7")
+    assert F.look(tmp_path / "talk.mp4").generated is False
+
+
+def test_long_transcripts_are_read_once(tmp_path, monkeypatch):
+    for n in range(4):
+        (tmp_path / f"c{n}.mp4").write_bytes(b"%d" % n)
+        (tmp_path / f"c{n}.json").write_text('{"words": []}')
+    read = []
+    real = F.jload
+    monkeypatch.setattr(F, "jload", lambda path: read.append(path) or real(path))
+    for n in range(4):
+        F.beside(tmp_path / f"c{n}.mp4")
+    assert len(read) == 4
 
 
 @ffmpeg_only
