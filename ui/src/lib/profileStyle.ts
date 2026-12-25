@@ -128,13 +128,25 @@ export function saysOf(macro: Macro, draft: ProfileDraft): string {
   return at === null || keysOf(macro, draft).some((k) => k.own) ? '' : macro.stops[at].says;
 }
 
+/** The keys one answer of the builder gives as it is. */
+const FIELDS: Record<string, string> = {
+  description: 'description', brand_font_family: 'brand_values.font', audio_track: 'ingest.audio_track',
+  caption_style: 'captions.style', caption_highlight: 'captions.highlight',
+  camoverlay_style: 'camoverlay.style', camoverlay_corner: 'camoverlay.corner',
+  intro: 'render.intro', outro: 'render.outro', render_width: 'render.width', render_height: 'render.height',
+};
+/** A key to the answer that gives it, where a rule can change that key. */
+const ANSWER_OF: Record<string, string> = Object.fromEntries([
+  ...Object.entries(FIELDS).filter(([, key]) => key !== 'description').map(([id, key]) => [key, id]), ['render.fps', 'render_fps'], ['brand_values.accent_color', 'accent_colour'],
+]);
+
 /** The draft with values that were written into the saved profile beside it (style notes, a learned correction), so the
  *  sliders show them and saving the profile again keeps them. A value one of the builder's answers gives goes there. */
 export function withWritten(draft: ProfileDraft, saved: Record<string, unknown>): ProfileDraft {
   let next: ProfileDraft = { answers: { ...draft.answers }, set: { ...draft.set } };
   for (const [key, value] of Object.entries(saved)) {
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
-    const answer = ({ 'captions.style': 'caption_style', 'captions.highlight': 'caption_highlight' } as Record<string, string>)[key];
+    const answer = ANSWER_OF[key];
     if (answer || (key === 'sound.ambience' && (value === 'auto' || value === 'none'))) {
       next = setKey(next, key, null);
       next.answers[answer ?? 'ambience'] = answer ? value : value === 'auto';
@@ -149,7 +161,7 @@ function answered(draft: ProfileDraft): Record<string, unknown> {
   const out: Record<string, unknown> = {
     'captions.position': ({ top: 0.16, middle: 0.7, bottom: draft.answers.base_profile === 'short-vertical' ? 0.708 : 0.879 } as Record<string, number>)[String(draft.answers.caption_position)],
   };
-  if (draft.answers.caption_style !== undefined) out['captions.style'] = draft.answers.caption_style;
+  for (const [key, id] of Object.entries(ANSWER_OF)) if (draft.answers[id] !== undefined && draft.answers[id] !== null && draft.answers[id] !== '') out[key] = draft.answers[id];
   for (const m of MACROS) {
     const at = m.through === 'answers' ? stopOf(m, plain) : null;
     if (at !== null) Object.assign(out, m.stops[at].keys);
@@ -222,13 +234,7 @@ export function duplicateOf(base: string, label: string, questions: ProfileQuest
   }
   // A blank accent inherits the brand. The builder's yellow would override it.
   answers.accent_colour = values['brand_values.accent_color'] ?? '';
-  const fields = {
-    description: 'description', brand_font_family: 'brand_values.font', audio_track: 'ingest.audio_track',
-    caption_style: 'captions.style', caption_highlight: 'captions.highlight',
-    camoverlay_style: 'camoverlay.style', camoverlay_corner: 'camoverlay.corner',
-    intro: 'render.intro', outro: 'render.outro', render_width: 'render.width', render_height: 'render.height',
-  };
-  for (const [id, key] of Object.entries(fields)) if (key in values) answers[id] = values[key];
+  for (const [id, key] of Object.entries(FIELDS)) if (key in values) answers[id] = values[key];
   if (values['render.fps']) answers.render_fps = values['render.fps']; // zero follows the source
   if ('sound.ambience' in values) answers.ambience = values['sound.ambience'] !== 'none';
   const position = values['captions.position'];

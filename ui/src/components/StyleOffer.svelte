@@ -70,7 +70,7 @@
 </script>
 
 {#if !closed && (rows.length || held.length || said || problem)}
-  <section class="offer panel" aria-labelledby="so-head" data-testid="style-offer">
+  <section class="offer panel" aria-labelledby="so-head" data-testid="style-offer" data-keep-clear>
     <header><h2 id="so-head">Make this part of your style?</h2><button class="btn sm ghost" onclick={() => (closed = true)}>{rows.length ? 'Not now' : 'Close'}</button></header>
     {#if rows.length}
       <p class="note">You made {rows.length === 1 ? 'this change' : 'these changes'} in most videos of {profile}. Nothing changes until you choose.</p>

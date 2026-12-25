@@ -13,7 +13,7 @@
   const GAP = 8;
   const EDGE = 12;
   /** What a card never lies on: the main controls of every page. */
-  const HARD = '.tl, .ctrl, .phone-bar, .select-bar, .phone-actions, .inspector .tabs, .pair, .dec.current .acts, .conversation .acts, .conversation form, .btn.primary, [data-command^="run."], [data-command^="review."], [data-command="board.play"], [data-command="board.approve"]';
+  const HARD = '[data-keep-clear], .tl, .ctrl, .phone-bar, .select-bar, .phone-actions, .inspector .tabs, .pair, .dec.current .acts, .conversation .acts, .conversation form, .btn.primary, [data-command^="run."], [data-command^="review."], [data-command="board.play"], [data-command="board.approve"]';
   /** Left free as well while there is another place: the answers of the other rows, what each project offers, and what a setting is changed with. */
   const SOFT = '.dec:not(.current) .acts, article .actions, .set-row > :last-child';
   let root = $state<HTMLElement>();

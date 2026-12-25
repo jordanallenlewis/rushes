@@ -129,7 +129,7 @@
     </section>
   {/if}
 {:else if q && open}
-  <section class="ask" aria-labelledby="keep-head" data-testid="keep-style">
+  <section class="ask" aria-labelledby="keep-head" data-testid="keep-style" data-keep-clear>
     <form onsubmit={save}>
       <div class="main">
         <header>
