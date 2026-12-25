@@ -55,7 +55,7 @@ describe('board player sound ranges', () => {
     const tag = (at: number, s: string) => [...s].forEach((c, i) => (bytes[at + i] = c.charCodeAt(0)));
     tag(0, 'RIFF'); tag(8, 'WAVE'); tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
     v.setUint32(24, 24000, true); v.setUint16(34, 16, true); tag(36, 'LIST'); v.setUint32(40, 4, true); tag(48, 'data'); v.setUint32(52, 4800, true);
-    expect(wavLayout(bytes.buffer)).toEqual({ rate: 24000, channels: 1, start: 56, bytes: 4800 });
+    expect(wavLayout(bytes.buffer)).toEqual({ rate: 24000, channels: 1, start: 56, bytes: 4800, size: 2, float: false });
     expect(() => wavLayout(new ArrayBuffer(16))).toThrow(/WAV/);
   });
 });

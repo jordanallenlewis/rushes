@@ -118,6 +118,24 @@ Use the browser's **Add to Home Screen** action for a standalone window. Rushes 
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
 
+## Play and change the edit before it is made
+
+As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
+extra footage and sound, on top of a light copy of your recording. You do not have to wait for the video. The line under
+the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
+of these appears as soon as it is made. **Master** plays the finished video.
+
+The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
+
+- Click a part to select it and go to it. **Reject** (`R`) turns it off.
+- Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
+  and beats of the music. Hold `Alt` to place it freely.
+- **Edit cuts** moves the start and end of a piece.
+
+A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
+up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
+of the old one until the update is there, and the studio says so.
+
 ## Arrange the picture by hand
 
 In the review view, **Arrange** shows a grip on everything you can move. Drag it with a finger, a pen or the mouse,
@@ -193,7 +211,7 @@ Remove the chip to clear the reference. Rushes understands directions such as th
 The whole direction must be one of these forms ("please" is fine). A sentence with more in it, such as "do not remove
 this" or "why did you remove this?", or a name that is not in the video, is not read as a change.
 
-Send the direction and check the outcome. During a run, changes wait in the queue and questions go through
+Send the direction and check the outcome. A run that is working picks the change up. Questions go through
 immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
 For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
 
