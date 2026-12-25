@@ -303,3 +303,27 @@ def test_a_longer_dark_part_takes_the_bright_one_with_it(exposure):
     after = apart(delivered(rgb, rec), 20, 170)
     assert max(after[k] for k in ("wall", "card", "skin", "shirt")) <= NEAR
     assert after["window"] <= 20  # it was blown out: its level comes back, its colour cannot
+
+
+def test_a_bright_window_does_not_turn_cyan_when_the_part_is_lifted():
+    """The fault of #1101 by itself: blue and green reach the end of the range before red does."""
+    window = np.empty((8, H, W, 3), np.uint8)
+    window[:] = (212, 232, 239)
+    span = dict(setup=1, src0=0, src1=0.8, start=(0.0, 1.0, 0, 0, 1.33), end=(0.0, 1.0, 0, 0, 1.33))
+    out = delivered(window, dict(matched=True, offset=0, stretches=[span]))
+    colour = np.median(out[4].reshape(-1, 3), axis=0)
+    print("\nwindow (212, 232, 239) lifted:", colour)
+    assert tint(colour) <= 2 and colour.min() >= 250
+
+
+def test_a_window_that_fills_the_side_does_not_tint_the_room():
+    """The measured tint itself: the coloured window is most of the side strips, the grey wall has none."""
+
+    def look(window):
+        return lambda name: np.array(window if name in ("window", "dark") else (130, 130, 130), float)
+
+    rgb = film(look((180, 226, 236)), look((255, 255, 255)))
+    rgb[:, :70, :32] = rgb[:, 20:21, 10:11]
+    rgb[:, :70, 128:] = rgb[:, 20:21, 10:11]
+    rows = planned(rgb)[1]
+    assert abs(np.median(rows[2:28], axis=0)[3:5]).max() <= 0.5

@@ -94,7 +94,7 @@
               "matched": {"type": "boolean"},
               "steps": {
                 "type": "array",
-                "description": "What still differs from the rest of the same view after matching, by more than the planner's own dead band: recording seconds, and per thing the difference in video-range codes (room_tint and window_tint: blue and red shift).",
+                "description": "What still differs from the rest of the same view after matching, by more than the stated limits (room and window 13, person 18, a tint 6): recording seconds, and per thing the difference in video-range codes (room_tint and window_tint: blue and red shift).",
                 "items": {
                   "type": "object",
                   "required": ["setup", "src0", "src1", "differs"],

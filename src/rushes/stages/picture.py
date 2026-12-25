@@ -88,7 +88,7 @@ def _say_steps(ctx: Ctx, steps: list[dict]) -> None:
         more = len(steps) - len(longest) if step is longest[0] else 0
         ctx.events.notice(
             "warning",
-            f"{step_text(step)}. Matching the light cannot even this out, so the change shows where the two meet."
+            f"{step_text(step)}. Matching the light cannot even this out: where the two meet in the video, the change shows."
             + (
                 f" {more} shorter part{'s' if more > 1 else ''} of the recording also differ{'s' if more == 1 else ''}."
                 if more
