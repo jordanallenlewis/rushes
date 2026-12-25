@@ -1,1 +1,1 @@
-Keys and tokens you give Rushes are taken out of its log, its JSON output and the files of a run.
+Keys and tokens you give Rushes are taken out of its log, its JSON output and the files of a run. A profile with a key where the name of its environment variable belongs, or in the address of a service, is refused, and the message does not repeat the key.

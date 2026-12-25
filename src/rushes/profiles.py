@@ -167,6 +167,10 @@ def _agent_guard(layers: list[Path]) -> None:
             )
 
 
+def _secrets() -> Any:
+    return importlib.import_module("rushes.secrets")  # kept out of the static stage-code graph
+
+
 def _share() -> Any:
     return importlib.import_module("rushes.share")  # kept out of the static stage-code graph
 
@@ -494,7 +498,7 @@ def load(
     cli_values = {}
     for o in overrides or []:
         if "=" not in o:
-            raise ProfileError(f"--set needs key=value, got '{o}'")
+            raise ProfileError(f"--set needs key=value, got '{_secrets().without_keys(o)}'")
         k, v = o.split("=", 1)
         try:
             val = tomllib.loads(f"v = {v}")["v"]
@@ -616,10 +620,39 @@ def _find_in(name: str, dirs: list[Path]) -> Path:
     raise ProfileError(f"extends '{name}': no other profile with that name on the search path")
 
 
+def _keys_in_the_open(prof: Profile) -> list[str]:
+    """A key typed where only the name of its variable belongs, or into an address: neither belongs in a profile. The
+    value itself is not repeated."""
+    out = []
+    secrets = _secrets()
+
+    def look(key: str, value: Any, src: str) -> None:
+        last = key.rpartition(".")[2]
+        if isinstance(value, dict):
+            for k, v in value.items():
+                look(f"{key}.{k}", v, src)
+        elif isinstance(value, list):
+            for v in value:
+                look(key, v, src)
+        elif not isinstance(value, str) or not value:
+            return
+        elif last in ("api_key_env", "base_url_env") and (why := secrets.env_name_problem(value)):
+            out.append(f"{key}: {why} (in {src})")
+        elif key in ("llm.base_url", "llm.local_urls") or (key.startswith("generate.providers.") and last == "url"):
+            if why := secrets.address_problem(value):
+                out.append(f"{key}: {why} (in {src})")
+
+    for key, value in prof.values.items():
+        if key.startswith(("llm.", "generate.")):
+            look(key, value, prof.source.get(key, "?"))
+    return out
+
+
 def validate(prof: Profile) -> list[str]:
     """Clear, actionable errors: file, key, problem, and a did-you-mean for typos."""
     tree = prof.tree()
     errs = []
+    shown = _secrets().without_keys
     schema = json_schema()
     sections = list(schema["properties"])
     v = jsonschema.Draft202012Validator(schema)
@@ -629,7 +662,7 @@ def validate(prof: Profile) -> list[str]:
         if top and top not in sections:  # an unknown section is read as a plugin family; report it as a typo first
             hint = difflib.get_close_matches(top, sections, n=1)
             src = next((s for kk, s in prof.source.items() if kk == top or kk.startswith(top + ".")), "?")
-            msg = f"{top}: unknown section (in {src})" + (f"; did you mean '{hint[0]}'?" if hint else "")
+            msg = f"{shown(top)}: unknown section (in {src})" + (f"; did you mean '{hint[0]}'?" if hint else "")
             msg += "; a plugin engine family section may hold only engine and params"
             if msg not in errs:
                 errs.append(msg)
@@ -643,12 +676,13 @@ def validate(prof: Profile) -> list[str]:
                 hint = difflib.get_close_matches(k, known, n=1)
                 src = prof.source.get(full) or next((s for kk, s in prof.source.items() if kk.startswith(full + ".")), "?")
                 errs.append(
-                    f"{full}: unknown key (in {src})"
+                    f"{shown(full)}: unknown key (in {src})"
                     + (f"; did you mean '{hint[0]}'?" if hint else f"; known keys: {', '.join(known)}")
                 )
             continue
         src = prof.source.get(path, "?")
-        errs.append(f"{path}: {e.message} (in {src})")
+        said = shown(e.message)  # it may quote a key that landed in the wrong place
+        errs.append(f"{path}: {said} (in {src})")
     from .engines import PORTS  # noqa: PLC0415
 
     for top in tree:  # a plugin family section passes the schema; one spelled like a core section is a typo
@@ -657,8 +691,8 @@ def validate(prof: Profile) -> list[str]:
         hint = difflib.get_close_matches(top, sections, n=1, cutoff=0.8)
         if hint:
             src = next((s for kk, s in prof.source.items() if kk == top or kk.startswith(top + ".")), "?")
-            msg = f"{top}: unknown section (in {src}); did you mean '{hint[0]}'?"
-            if msg not in errs and not any(e.startswith(f"{top}: unknown section") for e in errs):
+            msg = f"{shown(top)}: unknown section (in {src}); did you mean '{hint[0]}'?"
+            if msg not in errs and not any(e.startswith(f"{shown(top)}: unknown section") for e in errs):
                 errs.append(msg)
     run_skip = prof.get("stages.skip") or []
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
@@ -671,6 +705,7 @@ def validate(prof: Profile) -> list[str]:
     upper = prof.get("thumbnails.score.max_face_share", 1)
     if isinstance(lower, int | float) and isinstance(upper, int | float) and lower > upper:
         errs.append("thumbnails.score.min_face_share is larger than thumbnails.score.max_face_share")
+    errs += _keys_in_the_open(prof)
     if prof.get("shorts.min_s", 0) > prof.get("shorts.max_s", 1e9):
         errs.append("shorts.min_s is larger than shorts.max_s")
     if prof.get("cards.min_s", 0) > prof.get("cards.max_s", 1e9):

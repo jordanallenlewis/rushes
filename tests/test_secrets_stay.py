@@ -9,11 +9,13 @@ import os
 import subprocess
 import sys
 import threading
+import traceback
 import types
 
 import pytest
 
-from rushes import llm, util
+from rushes import llm, secrets, util
+from rushes import profiles as P
 from rushes.contract import RushesError, emit, envelope
 from rushes.events import Events
 from rushes.util import jsave, log
@@ -343,3 +345,76 @@ def test_the_longer_key_goes_first():
     util.remember(KEY)
     util.remember(KEY + "-long")
     assert util.hide(f"{KEY}-long {KEY}") == "[key] [key]"
+
+
+@pytest.mark.parametrize("name", ["llm.api_key_env", "generate.providers.wangp.api_key_env"])
+@pytest.mark.parametrize("form", ["sk-{}", "gsk_{}", "hf_{}", "k{}", "['sk-{}']"])
+def test_a_key_typed_where_its_variable_belongs_is_refused_and_not_repeated(tmp_path, name, form):
+    key = form.format("canary" + "1a2b3c4d5e6f7a8b9c0d")
+    with pytest.raises(P.ProfileError) as e:
+        P.load("talking-head", overrides=[f"{name}={key}" if key[0] == "[" else f'{name}="{key}"'])
+    assert name in str(e.value)
+    assert not [p for p in parts("1a2b3c4d5e6f7a8b9c0d") if p in "".join(traceback.format_exception(e.value))]
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ['llm="{}"', 'llm.provider="{}"', 'generate.providers.wangp="{}"', 'llm.local_urls=[["{}"]]', "llm.{}=1", "{}.a=1", "{}"],
+)
+def test_no_message_about_a_profile_repeats_a_key_in_the_wrong_place(typed):
+    with pytest.raises(P.ProfileError) as e:
+        P.load("talking-head", overrides=[typed.format(KEY)])
+    assert KEY not in str(e.value) and "[not shown]" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "AZUREOPENAIKEYPRODUCTION2",
+        "OPENAI_API_KEY",
+        "MY_KEY_2",
+        "k8s_secret",
+        "COMPANY_INTERNAL_IMAGE_SERVICE_TOKEN_2026",
+    ],
+)
+def test_the_name_of_a_variable_is_taken(name):
+    assert secrets.env_name_problem(name) is None
+
+
+def test_an_unusual_name_is_taken_when_that_variable_is_there(monkeypatch):
+    assert secrets.env_name_problem("my-key")
+    monkeypatch.setenv("my-key", KEY)
+    assert secrets.env_name_problem("my-key") is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://me:{KEY}@127.0.0.1:1/v1",
+        f"http://{KEY}@127.0.0.1:1/v1",
+        f"http://127.0.0.1:1/v1?key={KEY}",
+        f"http://127.0.0.1:1/v1#{KEY}",
+        f"http://[bad/{KEY}?x",
+        f"me:{KEY}@127.0.0.1:1/v1",
+        f"http:me:{KEY}@127.0.0.1:1/v1",
+    ],
+)
+def test_an_address_with_a_key_in_it_is_refused_and_not_repeated(url):
+    with pytest.raises(P.ProfileError) as e:
+        P.load("talking-head", overrides=[f'llm.base_url="{url}"'])
+    assert "llm.base_url" in str(e.value) and KEY not in str(e.value)
+
+
+def test_an_address_in_a_list_or_of_a_generator_is_looked_at_too():
+    for one in (
+        f'llm.local_urls=["http://me:{KEY}@127.0.0.1:1/v1"]',
+        f'generate.providers.wangp.url="http://127.0.0.1:1/?key={KEY}"',
+    ):
+        with pytest.raises(P.ProfileError) as e:
+            P.load("talking-head", overrides=[one])
+        assert KEY not in str(e.value)
+
+
+def test_ordinary_connection_settings_still_load():
+    p = P.load("talking-head", overrides=['llm.base_url="http://127.0.0.1:8080/v1"', 'llm.api_key_env="MY_KEY2"'])
+    assert p.get("llm.api_key_env") == "MY_KEY2"
