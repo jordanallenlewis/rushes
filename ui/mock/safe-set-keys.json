@@ -207,6 +207,12 @@
  "thumbnails.count",
  "thumbnails.work_height",
  "transcribe.sentence_gap",
+ "transitions.broll_in",
+ "transitions.broll_out",
+ "transitions.bumper",
+ "transitions.chapter",
+ "transitions.cut",
+ "transitions.layout",
  "transitions.match_frames",
  "transitions.min_match",
  "transitions.style"
