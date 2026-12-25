@@ -144,16 +144,20 @@ def build_server(root: Path | None = None) -> Any:
             tools=[types.Tool(name=t["name"], description=t["description"], input_schema=t["inputSchema"]) for t in tool_table()]
         )
 
-    stopping: list[threading.Thread] = []  # the ends of cancelled calls
+    stopping: set[threading.Thread] = set()  # the ends of cancelled calls
+
+    def stop(p: Any) -> None:
+        t = threading.Thread(target=procs.stop_group, args=(p,), daemon=True)
+        t.start()
+        stopping.add(t)
 
     def settled() -> None:
         """Wait for cancelled calls to be over: until then their project is held."""
         for t in list(stopping):
             t.join(procs.GRACE_S + 5)
-            stopping.remove(t)
+            stopping.discard(t)
 
-    def work(name: str, args: dict, ways: Any, started: list, shown: list) -> tuple[dict, str]:
-        settled()
+    def work(name: str, args: dict, ways: Any, on_start: Any, shown: list) -> tuple[dict, str]:
         if name in studio_tools.SERVER_TOOLS:
             data, text = jobs.call(name, args)
             env = envelope(name, True, data)
@@ -161,15 +165,25 @@ def build_server(root: Path | None = None) -> Any:
             if isinstance(data.get("result"), dict):  # the answer of the run itself, said in tools like every other
                 data["result"] = tool_words.outgoing(data["result"], jobs.started(data["job"])[1])
             return env, text
+        settled()
         if name in BACKGROUND and args.get("background") is True:
             return envelope(name, True, jobs.start(name, args)), ""
-        env = call_tool(name, args, root=root, on_start=started.append)
+        env = call_tool(name, args, root=root, on_start=on_start)
         if name == "rushes_look" and env.get("ok"):
             shown.extend(pictures(args, env))
         return env, beside(name, args, env)
 
     async def call(ctx: Any, params: Any) -> Any:
         started: list[Any] = []
+        gone = threading.Event()  # the client cancelled the call
+        lock = threading.Lock()
+
+        def on_start(p: Any) -> None:
+            with lock:
+                started.append(p)
+                if gone.is_set():  # cancelled just before its child was there
+                    stop(p)
+
         args = dict(params.arguments or {})
         task = required_guide(params.name, args)
         memory = ctx.lifespan_context.setdefault("memory", next_step.Memory())
@@ -191,14 +205,16 @@ def build_server(root: Path | None = None) -> Any:
                 env = envelope(params.name, False, {}, err)
                 env["next"] = ways.reading(params.name, args)
             else:
-                env, again = await anyio.to_thread.run_sync(work, params.name, args, ways, started, shown, abandon_on_cancel=True)
+                env, again = await anyio.to_thread.run_sync(
+                    work, params.name, args, ways, on_start, shown, abandon_on_cancel=True
+                )
         except RushesError as exc:
             env = envelope(params.name, False, {}, exc)
         except anyio.get_cancelled_exc_class():
-            for p in started:  # the client cancelled the call: stop that child's group, not the server
-                t = threading.Thread(target=procs.stop_group, args=(p,), daemon=True)
-                stopping.append(t)
-                t.start()
+            with lock:  # stop that child's group, not the server
+                gone.set()
+                for p in started:
+                    stop(p)
             raise
         if "next" not in env:
             env["next"] = await anyio.to_thread.run_sync(ways.after, params.name, args, env)
