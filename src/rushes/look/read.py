@@ -1044,8 +1044,10 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
             if rough <= 14 and apart(c, pill[0]) <= 10
         ]
         went, clear = _goes(rows, [sorted({a["t"] for a in p.around}) for p in picked])
-        _put(out, "colour.accent", hexed(pill[0]), sure, at, "behind single words")
-        _put(out, "colour.job", "pill" if went else "marker", sure * clear, at, "")
+        read_ = out["colour.accent"]["value"] and out["colour.accent"]["sure"] >= SURE
+        if went or (not read_ and _elsewhere_too(rows)):  # what never moves could be the picture
+            _put(out, "colour.accent", hexed(pill[0]), sure, at, "behind single words")
+            _put(out, "colour.job", "pill" if went else "marker", sure * clear, at, "")
     width, sure, told, hue = outline_of(around)
     box, sure_box, told_box = box_of(around)
     dim = [a["dim"] < a["away"] - max(10.0, 0.12 * a["away"]) for a in around if a["away"] is not None and a["light"]]
@@ -1093,6 +1095,15 @@ def _goes(spots: list[tuple[int, float, float]], times: list[list[float]]) -> tu
         return went > 0, 0.6
     share = max(went, stayed) / n
     return went >= stayed, 1.0 if share >= 0.75 else 0.6
+
+
+def _elsewhere_too(spots: list[tuple[int, float, float]]) -> bool:
+    """Whether a colour that stays while its phrase stands is in another place in other phrases."""
+    by: dict[int, list[float]] = collections.defaultdict(list)
+    for k, _, x in spots:
+        by[k].append(x)
+    mids = [statistics.median(v) for v in by.values()]
+    return len(mids) >= 3 and float(np.std(mids)) >= 1.5
 
 
 def _runs_along(p: Phrase, accent: Rgb, ink: Rgb) -> bool:

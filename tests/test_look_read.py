@@ -219,3 +219,9 @@ def test_small_letters_of_one_height_are_no_capitals(tmp_path, monkeypatch):
     )
     v = R.read(C.make(tmp_path / "a.mp4", C.Look(outline=0.1, seconds=12)))["values"]
     assert v["text.kind"]["value"] == "captions" and (v["text.upper"]["value"] is False or v["text.upper"]["sure"] < R.SURE)
+
+
+def test_a_patch_of_the_picture_behind_the_words_is_no_box():
+    """A green patch that was always in one place overruled the yellow word that had been read right."""
+    assert not R._elsewhere_too([(k, 1.0, 15.0 + 0.3 * k) for k in range(4)])
+    assert R._elsewhere_too([(k, 1.0, 5.0 + 4 * k) for k in range(4)])
