@@ -409,3 +409,25 @@ def test_a_lock_changed_on_another_page_stays_changed(mine) -> None:
 def test_the_notes_are_read_the_way_they_are_meant(mine, notes, key, proposed, against) -> None:
     mine.path.write_text(f'extends = "talking-head"\n[style]\nnotes = "{notes}"\n')
     assert bool([c for c in R.conflicts(mine.load(), key, proposed) if c["kind"] == "notes"]) is against
+
+
+@pytest.mark.parametrize(
+    ("notes", "proposed", "against"),
+    [("less b-roll", 0, True), ("less b-roll", 1, False), ("more b-roll", 0, False), ("lots of b-roll", 0, False), ("lots of b-roll", 1, True)],
+)  # fmt: skip
+def test_no_limit_at_all_is_more_than_any_number(mine, notes, proposed, against) -> None:
+    mine.path.write_text(f'extends = "talking-head"\n[style]\nnotes = "{notes}"\n')
+    assert bool([c for c in R.conflicts(mine.load(), "broll.max_per_min", proposed) if c["kind"] == "notes"]) is against
+
+
+def test_a_file_replaced_at_the_same_moment_is_not_written_over(mine, monkeypatch) -> None:
+    real = profile_history.snapshot
+
+    def replaced(path, reason):
+        real(path, reason)
+        path.write_text('extends = "talking-head"\n')  # another page saves a new profile under this name
+
+    monkeypatch.setattr(profile_history, "snapshot", replaced)
+    with pytest.raises(RushesError, match="same moment"):
+        mine.change(set_={"captions.size": 0.05})
+    assert mine.path.read_text() == 'extends = "talking-head"\n'

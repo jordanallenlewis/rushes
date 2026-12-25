@@ -65,10 +65,13 @@ def _comment(line: str) -> str:
     return ""
 
 
-def _save(path: Path, text: str) -> None:
-    """Write the file whole, with the line ends it had."""
+def _save(path: Path, text: str, seen: str) -> None:
+    """Write the file whole, with the line ends it had. ``seen``: what it said when it was read; a file that was replaced
+    since (a whole new profile under its name, which waits for nobody) is left alone."""
     from .cache import atomic_write  # noqa: PLC0415
 
+    if read_text_shared(path) != seen:
+        raise RushesError("usage", f"{path.name} was replaced at the same moment", fix="look at it, then change it again")
     crlf = path.is_file() and b"\r\n" in path.read_bytes()
     with atomic_write(path) as tmp:
         Path(tmp).write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
@@ -147,10 +150,11 @@ def set_keys(
     _ours(path)
     with alone(path):
         text = read_text_shared(path)
+        seen = text
         for key, value, provenance in changes:
             text = _edit(path, text, key, value, provenance, lock, effective_locks)
         snapshot(path, reason)
-        _save(path, text)
+        _save(path, text, seen)
 
 
 def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
@@ -161,7 +165,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     path = Path(path)
     _ours(path)
     with alone(path):
-        text = path.read_text(encoding="utf-8")
+        text = read_text_shared(path)
         before, lines = tomllib.loads(text), text.splitlines()
         for k in keys:
             table, _, name = k.rpartition(".")
@@ -181,7 +185,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
                 file=str(path),
             )
         snapshot(path, f"{reason}: {', '.join(keys)}")
-        _save(path, new)
+        _save(path, new, text)
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:
@@ -320,4 +324,4 @@ def set_rules(
                 "usage", f"{path.name}: cannot change {named} by line edits", fix="change it in the file", file=str(path)
             )
         snapshot(path, reason)
-        _save(path, new)
+        _save(path, new, text)

@@ -304,6 +304,8 @@ def _against_notes(prof: Any, key: str, proposed: Any) -> list[str]:
                 start = means(without(prof, {key}).get(key))
                 way = (goal > start) - (goal < start) if _numbers(start) else 0
                 against = (means(proposed) - goal) * way < 0 if way else proposed != goal
+            elif e["op"] in ("at_most", "at_least") and _numbers(goal, proposed):
+                against = means(proposed) > goal if e["op"] == "at_most" else means(proposed) < goal
             elif e["op"] in ("set", "at_most", "at_least"):
                 try:
                     against = style_notes.value(e, proposed) != proposed
