@@ -133,6 +133,7 @@ EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from r
 EDIT_STAGE |= {"transitions": "broll"}  # the first of the three that draw one; ``JOIN_STAGE`` says which
 
 
+CHAPTER = "the start of a chapter"  # the scope of a changed cut that is one: a style has an entry of its own for it
 JOIN_STAGE = {"cut": "moves", "broll_in": "broll", "broll_out": "broll", "layout_in": "layout", "layout_out": "layout"}
 
 
@@ -558,7 +559,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         same = lambda x: ms(float(x["t"])) == ms(where["t"]) and all(x.get(k) == where.get(k) for k in ("join", "rush", "insert"))  # noqa: E731
         items = [x for x in ed.get("transitions") or [] if not same(x)]
         ed["transitions"] = sorted([*items, new], key=lambda x: (float(x["t"]), canon(x)))
-        return [{"path": "transitions", "op": "set", "value": new}], None
+        chapter = {"scope": CHAPTER} if e["join"] == "chapter" else {}
+        return [{"path": "transitions", "op": "set", "value": new, **chapter}], None
     # overlays: profile values of the owner stage (they apply to every overlay of that owner)
     owner = str(e.get("owner") or "")
     prof = ed.setdefault("profile", {})

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tomllib
 
+from rushes import feedback as fb
 from rushes import profiles as P
 from rushes import style_learn as sl
 
@@ -138,3 +139,29 @@ def test_cli_learn_says_whether_the_profile_can_take_the_rows(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["data"]["own"] is True
     assert main(["profile", "learn", "talking-head", "--takes", *takes, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["own"] is False
+
+
+def _join_rows(*takes: list[tuple], joins: list | None = None) -> list[dict]:
+    """``rule_transitions`` over takes whose log holds ``(join, t, style, scope)`` one after the other."""
+    recs = []
+    for n, log in enumerate(takes):
+        rows, now = [], {}
+        for k, (join, t, style, scope) in enumerate(log):
+            v = {"join": join, "t": t, "rush": "main", "style": style}
+            now[t] = v
+            rows.append({"id": f"transition:{n}-{k}", "changes": [{"path": "transitions", "op": "set", "value": v} | scope]})
+        recs.append({"take": f"t{n}", "log": rows, "joins": list(now.values()) if joins is None else joins})
+    return sl.rule_transitions(P.load("base"), recs, 3, 0.5)
+
+
+def test_a_changed_chapter_start_teaches_the_chapter_entry() -> None:
+    take = [("cut", 6.0, "dissolve", {"scope": fb.CHAPTER})]
+    assert [r["key"] for r in _join_rows(take, take, take)] == ["transitions.chapter"]
+
+
+def test_only_the_last_answer_for_a_join_counts_and_only_while_it_stands() -> None:
+    changed_back = [("cut", 6.0, "dissolve", {}), ("cut", 6.0, "none", {})]
+    (row,) = _join_rows(changed_back, changed_back, changed_back)
+    assert row["proposed"] == {"style": "none"}
+    once = [("cut", 6.0, "none", {})]
+    assert _join_rows(once, once, once) and not _join_rows(once, once, once, joins=[])  # taken back since

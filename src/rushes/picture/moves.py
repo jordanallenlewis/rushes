@@ -1755,7 +1755,7 @@ def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) 
 def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: set[int], opaque: list, close_cuts: set[int]) -> tuple[int, str]:
     """``(mixed frames on each side, "")`` for a dissolve asked for at the cut into piece ``k``, or why there is none."""
     f = int(pieces[k]["f0"])
-    side = min(frames // 2, *(int(x["f1"]) - int(x["f0"]) - 1 for x in pieces[k - 1 : k + 1]))
+    side = min(frames // 2, *((int(x["f1"]) - int(x["f0"]) - 1) // 2 for x in pieces[k - 1 : k + 1]))  # room for the next one
     why = (
         "the picture cuts to or from a closer view there, so it stays a cut"
         if f in close_cuts

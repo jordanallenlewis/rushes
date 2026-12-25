@@ -62,7 +62,13 @@ def take_record(take: Path, profile: str) -> dict | None:
     edits = _read(take / "edits.json")
     if not log and not (take / "_rushes" / profile).is_dir():
         return None
-    return {"take": take.name, "profile": edits.get("profile") or {}, "log": log, "answers": answers_of(take)}
+    return {
+        "take": take.name,
+        "profile": edits.get("profile") or {},
+        "log": log,
+        "joins": edits.get("transitions") or [],
+        "answers": answers_of(take),
+    }
 
 
 def answers_of(take: Path) -> dict[str, tuple[str, str]]:
@@ -236,19 +242,32 @@ def rule_answers(prof: Any, recs: list[dict], min_takes: int, min_share: float) 
     return rows
 
 
+def join_kind(change: dict) -> str:
+    """The entry of ``[transitions]`` one changed join goes by."""
+    from .feedback import CHAPTER  # noqa: PLC0415
+
+    join = change["value"]["join"]
+    return "layout" if join.startswith("layout") else "chapter" if change.get("scope") == CHAPTER else join
+
+
 def rule_transitions(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> list[dict]:
     """One kind of transition changed to the same look on most takes: that look for the kind, in every video. The way into
     and out of a clip are two kinds; both ways between the presenter and the screen are one."""
     n = len(recs)
     looks: dict[str, list[tuple[str, str, float | None, list[str]]]] = {}
     for r in recs:
-        mine: dict[str, dict[str, list[tuple[float | None, str]]]] = {}
+        last: dict[str, tuple[str, dict, str]] = {}  # the join -> its kind, what it was given last, the decision
         for e in r["log"]:
             for c in e.get("changes") or []:
                 v = c.get("value")
                 if c.get("path") == "transitions" and isinstance(v, dict) and v.get("join") and v.get("style"):
-                    kind = "layout" if v["join"].startswith("layout") else v["join"]
-                    mine.setdefault(kind, {}).setdefault(v["style"], []).append((v.get("duration_s"), e["id"]))
+                    where = json.dumps([v["join"], v.get("t"), v.get("rush"), v.get("insert")])
+                    last.pop(where, None)
+                    last[where] = (join_kind(c), v, e["id"])
+        mine: dict[str, dict[str, list[tuple[float | None, str]]]] = {}
+        for kind, v, i in last.values():
+            if "joins" not in r or v in r["joins"]:  # taken back since: no answer
+                mine.setdefault(kind, {}).setdefault(v["style"], []).append((v.get("duration_s"), i))
         for kind, styles in mine.items():  # the look this take gave most of them
             style, got = max(styles.items(), key=lambda x: len(x[1]))
             secs = [float(s) for s, _ in got if _num(s)]

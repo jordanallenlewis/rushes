@@ -160,6 +160,8 @@ def test_a_chapter_goes_by_its_own_entry_else_by_the_cut() -> None:
     values = {"transitions.cut": {"style": "none"}, "transitions.chapter": {"style": "dissolve"}}
     assert J.cut_join(p_of(values), "chapter") == ("dissolve", J.CUT_S) and J.cut_join(p_of(values), "cut") == ("none", 0.0)
     assert J.cut_join(p_of({"transitions.cut": {"style": "none"}}), "chapter") == ("none", 0.0)
+    long = {"transitions.cut": {"style": "dissolve", "duration_s": 0.5}, "transitions.chapter": {"style": "dissolve"}}
+    assert J.cut_join(p_of(long), "chapter") == ("dissolve", 0.5)  # a length left out is the cut's
     assert J.cut_join(p_of({"transitions.chapter": {"style": "none"}}), "cut") is None
     pieces, plan = _cuts(house_cut=("none", 0.0), house_chapter=("dissolve", 0.2), chapters=[{"t": 6.0, "title": "Two"}])
     assert _drawn(plan) == {pieces[2]["f0"]: 6}
@@ -186,6 +188,14 @@ def test_one_cut_can_differ_from_the_default() -> None:
     edits = [{"join": "cut", "t": pieces[2]["src0"], "rush": "main", "style": "dissolve", "duration_s": 0.4}]
     pieces, plan = _cuts(same, join_edits=edits)
     assert _drawn(plan) == {pieces[2]["f0"]: 12} and plan.dissolves[0]["reason"].endswith("in Review")
+
+
+def test_dissolves_on_short_shots_never_overlap() -> None:
+    from .test_moves_covers import box
+
+    pieces, plan = _cuts([box()] * 4, seconds=(2.0, 0.3, 0.3, 2.0), house_cut=("dissolve", 1.0))
+    spans = sorted((d["f"] - d["frames"] // 2, d["f"] + d["frames"] // 2) for d in plan.dissolves)
+    assert len(spans) >= 2 and all(a[1] <= b[0] for a, b in zip(spans, spans[1:], strict=False)), spans
 
 
 def test_a_length_needs_a_style() -> None:

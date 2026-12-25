@@ -415,7 +415,7 @@ One place for how each kind of join looks: `cut`, `chapter`, `broll_in`, `broll_
 2. The approved storyboard, for the join between two of its parts.
 3. For the length into or out of a clip: `transition_s` of that clip (`broll.inserts.<name>`).
 4. The entry of the kind here. An entry without `style` or `duration_s` leaves that part to the next step.
-5. For `chapter`: the entry `cut`.
+5. For `chapter`: the entry `cut` (its length only when both have the same style).
 6. The older key:
 
 | Entry | Style falls back to | Length falls back to |

@@ -57,8 +57,12 @@ def join_s(p: Callable[..., Any], kind: str) -> float:
 def cut_join(p: Callable[..., Any], kind: str) -> tuple[str, float] | None:
     """What the profile says about a ``cut`` or a ``chapter`` join: ``(style, seconds)``, or None to decide per cut."""
     entry = p(f"transitions.{kind}") or {}
-    if not entry.get("style") and kind == "chapter":
-        entry = p("transitions.cut") or {}
+    if kind == "chapter":
+        cut = p("transitions.cut") or {}
+        if not entry.get("style"):
+            entry = cut
+        elif entry.get("duration_s") is None and cut.get("style") == entry["style"]:
+            entry = {**entry, "duration_s": cut.get("duration_s")}
     style = entry.get("style")
     if style not in STYLES:
         return None

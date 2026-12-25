@@ -106,7 +106,7 @@ def _shots(edits: dict, log: dict) -> list[dict]:
             if row.get("by") != origin.PERSON:
                 continue
             if c["path"] == "transitions":
-                what = (c["path"], "layout" if v["join"].startswith("layout") else v["join"], v["style"])
+                what = (c["path"], style_learn.join_kind(c), v["style"])
             else:
                 what = (c["path"], v.get("kind") if c["path"] == "moves" else "hold" in v, bool(v.get("hide")))
             kinds[what] = kinds.get(what, 0) + 1

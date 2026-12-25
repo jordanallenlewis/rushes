@@ -435,3 +435,32 @@ def test_camera_blurs_before_face_and_card_crops(ctx_factory, tmp_path, monkeypa
     assert len(frames) > 1
     # Sharp vertical SMPTE bar edges disappear on both pictures.
     assert all(np.abs(np.diff(frame.astype(int), axis=1)).max() < 40 for frame in frames)
+
+
+@ffmpeg_only
+def test_one_change_to_the_presenter_is_drawn_as_answered_in_review(ctx_factory, tmp_path):
+    """From the drawn edit through the review pack and the feedback back to the drawn overlay."""
+    from rushes import feedback as FB
+    from rushes import overlays as O
+    from rushes.artifacts import write_artifact
+    from rushes.review_pack import build
+    from rushes.stages.layout import layout_edits
+
+    ctx, _edl = _ctx(ctx_factory, tmp_path)
+    _run_layout(ctx)
+    pack = build(ctx.outdir, take=ctx.take)
+    out = [t for t in pack["transitions"] if t["join"] == "layout_out"]
+    into = [t for t in pack["transitions"] if t["join"] == "layout_in"]
+    assert into and out and {t["style"] for t in into + out} == {"dissolve"} and {t["duration_s"] for t in into} == {0.25}
+    answers = [{"id": into[0]["id"], "action": "reject"}, {"id": out[0]["id"], "action": "change", "duration_s": 0.5}]
+    got = FB.apply(pack, {"schema": "rushes.feedback/1", "decisions": answers}, None)
+    write_artifact(ctx.take / "edits.json", "edits", got["edits"])
+    layout_edits(ctx)  # what the pipeline does while it keys the stage
+    beats = {a["id"]: a for a in _run_layout(ctx)["appearances"]}
+    drawn = {o["id"]: o.get("fade") or {"in": 0.0, "out": 0.0} for o in O.load(ctx)}
+    assert beats[into[0]["ref"]]["fade"][0] == 0.0 and beats[out[0]["ref"]]["fade"][1] == 0.5
+    assert drawn[beats[into[0]["ref"]]["overlay"]]["in"] == 0.0 and drawn[beats[out[0]["ref"]]["overlay"]]["out"] == 0.5
+    untouched = [b["fade"][0] for i, b in beats.items() if i != into[0]["ref"] and b["f0"] > 0]
+    assert set(untouched) <= {0.25}  # the others as the style has them
+    after = {t["id"]: t for t in build(ctx.outdir, take=ctx.take)["transitions"]}
+    assert after[into[0]["id"]]["style"] == "none" and after[out[0]["id"]]["duration_s"] == 0.5

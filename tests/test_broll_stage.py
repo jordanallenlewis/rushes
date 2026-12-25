@@ -673,3 +673,33 @@ def test_unmatched_material_cuts_without_fading(tmp_path):
     frames = _frames(out / "out" / "master.mp4")
     for edge in (sp["f0"], sp["f1"] - 1):
         assert _is("red", frames[edge])
+
+
+@ffmpeg_only
+def test_hard_cuts_but_a_whip_into_clips_and_one_answered_join_are_drawn(tmp_path):
+    """The sentence of rushes#394 in one section of a profile, rendered; then one join of this video taken out in review."""
+    from rushes import feedback as FB
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.review_pack import build
+
+    take = _take(tmp_path)
+    style = [
+        'transitions.cut={style="none"}',
+        'transitions.broll_out={style="none"}',
+        'transitions.broll_in={style="whip",duration_s=0.2}',
+    ]
+    out = _run(tmp_path, take, *style)
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    assert sp["styles"] == {"in": "whip", "out": "none"}
+    pack = build(out, take=take)
+    joins = {t["join"]: t for t in pack["transitions"]}
+    assert (joins["broll_in"]["style"], joins["broll_in"]["duration_s"], joins["broll_out"]["style"]) == ("whip", 0.2, "none")
+    v = _frames(out / "out" / "master.mp4")
+    assert not _is("red", v[sp["f0"] + 2]) and _is("blue", v[sp["f1"]])  # still coming in; straight back out
+    got = FB.apply(
+        pack, {"schema": "rushes.feedback/1", "decisions": [{"id": joins["broll_in"]["id"], "action": "reject"}]}, None
+    )
+    write_artifact(take / "edits.json", "edits", got["edits"])
+    out = _run(tmp_path, take, *style)
+    v = _frames(out / "out" / "master.mp4")
+    assert _is("blue", v[sp["f0"] - 1]) and _is("red", v[sp["f0"]])  # a straight cut on the frame

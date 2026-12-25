@@ -106,6 +106,8 @@ def test_one_transition_is_rejected_or_changed() -> None:
         {"join": "cut", "t": 21.0, "rush": "main", "style": "dissolve", "duration_s": 0.3},
         {"join": "layout_out", "t": 23.0, "style": "dissolve", "duration_s": 0.5},
     ]
+    scopes = [c.get("scope") for d in got["applied"] for c in d["changes"]]
+    assert scopes == [None, None, None, fb.CHAPTER]  # what is learned from it is about chapters, not about every cut
     again = _apply(pack, {"id": cut["id"], "action": "change", "duration_s": 0.2}, edits=got["edits"])["edits"]["transitions"]
     assert len(again) == 4 and again[0] == {"join": "cut", "t": 11.0, "rush": "main", "style": "dissolve", "duration_s": 0.2}
     bumper = _apply(pack, {"id": _of(pack, "bumper")["id"], "action": "reject"})
