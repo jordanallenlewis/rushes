@@ -26,6 +26,12 @@ updates:
       # Take both lines out when a newer version has a Windows file again (see pyproject.toml).
       - {dependency-name: nvidia-cublas}
       - {dependency-name: nvidia-cublas-cu12}
+      # torch pins these three through cuda-toolkit (2.16: 13.2.2), so they move only when torch does.
+      - {dependency-name: nvidia-cuda-nvrtc}
+      - {dependency-name: nvidia-cuda-runtime}
+      - {dependency-name: nvidia-cufft}
+      # Installed from its own repository at a fixed commit; "earshot" on PyPI is an unrelated library (see pyproject.toml).
+      - {dependency-name: earshot}
   - package-ecosystem: npm  # the web UI (ui/package.json + package-lock.json)
     directory: /ui
     schedule: {interval: weekly}
