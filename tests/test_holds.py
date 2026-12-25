@@ -170,6 +170,59 @@ def test_a_start_anywhere_in_a_card_is_held(early):
     assert holds.unheld_crossings([piece], 30.0, [round(cut, 4)], seen)[0]["frames"] == early
 
 
+def _plain_spans(src0, src1, scenes, seen):
+    """The rule without a second look at the samples: every sample in the stretch votes, or the one next to it (#400)."""
+    cuts = sorted(s for s in scenes if src0 + 0.02 < s < src1 - 0.02)
+    bounds, kinds = [src0, *cuts, src1], []
+    for a, b in zip(bounds, bounds[1:]):
+        votes = [s for s in seen if a <= s["t"] < b]
+        if not votes and b < src1:
+            votes = [s for s in seen if s["t"] < b][-1:]
+        votes = votes or [s for s in seen if s["t"] >= a][:1] or seen[-1:]
+        kinds.append(sum(1 for s in votes if s["box"]) >= 0.5 * len(votes))
+    return [(a, b) for (a, b), own in zip(zip(bounds, bounds[1:]), kinds) if not own] if cuts and any(kinds) else []
+
+
+@pytest.mark.parametrize("src0", [3.65, 3.75, 3.85, 3.95, 4.02])
+@pytest.mark.parametrize("missed", [3.4, 3.6, 3.8])
+def test_a_missed_face_before_a_camera_change_never_freezes_the_speaker(src0, missed):
+    """Two angles of one speaker, cut at 4.05 s; the face finder misses one sample. The shot shows the speaker all the same."""
+    seen = [dict(s, box=None) if s["t"] == pytest.approx(missed) else s for s in FACES_ON]
+    piece = {"src0": src0, "src1": 6.0, "f0": 0, "f1": round((6.0 - src0) * 30)}
+    assert holds.mark_holds([piece], 30.0, [4.05], seen) == [] and "hold" not in piece
+    assert holds.unheld_crossings([piece], 30.0, [4.05], seen) == []
+
+
+@pytest.mark.parametrize("edge", ["start", "end"])
+def test_a_missed_face_never_holds_a_single_frame_at_the_edge(edge):
+    """60 fps, one frame over a camera change; the only sample next to it has no face, all others of the shot do."""
+    gone = 4.0 if edge == "end" else 3.8
+    seen = [dict(s, box=None) if s["t"] == pytest.approx(gone) else s for s in FACES_ON]
+    src0, src1 = (3.99 - 1 / 60, 5.0) if edge == "start" else (3.0, 3.99 + 1 / 60)
+    piece = {"src0": src0, "src1": src1, "f0": 0, "f1": round((src1 - src0) * 60)}
+    assert holds.mark_holds([piece], 60.0, [3.99], seen) == [] and "hold" not in piece
+
+
+def test_no_more_is_held_than_without_the_second_look_unless_the_whole_shot_has_no_face():
+    """Every pair of missed samples near a camera change, for pieces that start, end or lie anywhere around it, and for a
+    short shot in the middle of a piece. All shots show the speaker, so whatever is held is a mistake."""
+    spots = [round(3.2 + k / 5, 1) for k in range(9)]
+    for scenes in ([4.05], [4.0], [3.95, 4.55], [3.75, 4.05]):
+        for one in range(len(spots)):
+            for two in range(one, len(spots)):
+                gone = {spots[one], spots[two]}
+                seen = [dict(s, box=None) if round(s["t"], 1) in gone else s for s in FACES_ON]
+                for src0 in (3.05, 3.65, 3.85, 3.97, 4.02):
+                    for src1 in (4.09, 4.3, 4.85, 6.0):
+                        frames = round((src1 - src0) * 30)
+                        piece = {"src0": src0, "src1": src1, "f0": 0, "f1": frames}
+                        holds.mark_holds([piece], 30.0, scenes, seen)
+                        new = {k for a, b in piece.get("hold") or [] for k in range(a, b)}
+                        spans = [(a - 0.5 / 30, b + 0.5 / 30, "") for a, b in _plain_spans(src0, src1, scenes, seen)]
+                        old = {k for a, b in holds.piece_holds(src0, frames + 9, 30.0, spans) for k in range(a, b)}
+                        assert new <= old, (scenes, gone, src0, src1, sorted(new - old))
+
+
 @pytest.mark.parametrize("off", [-0.0005, 0.0005])
 def test_a_time_rounded_to_a_millisecond_leaves_no_card_frame(off):
     """The person, then the card, start on a half between two output frames; the recording's own clock may round either way."""

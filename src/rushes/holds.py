@@ -9,7 +9,8 @@ a hold every per-piece stage (matte, skin, bokeh) would work on that foreign pic
 
 - it is a transition: a whole analysed second inside it changes as much as a hard cut on every sample
   (``activity`` at or above `TRANSITION_ACTIVITY`, the analyze stage's ``SCENE_MIN``), or
-- the presenter is gone: fewer than half of its face-track samples hold a face,
+- the presenter is gone: fewer than half of its face-track samples hold a face, or the only face lies so close before the
+  cut that it may be the next shot's, and no earlier sample of the whole shot has one,
 
 while another stretch of the same piece shows the presenter for at least `OWN_S` (a piece with no presenter anywhere, such as a screen
 recording, never holds; two camera angles of the presenter are both "own" shots and never hold).
@@ -43,6 +44,8 @@ FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of it
 # a presenter seen for less than this (one to three frames) is a sliver of a neighbouring shot, not the piece's own shot
 OWN_S = 0.05
 EARLY_S = 0.1  # a face sample shows a frame up to this much later: so close before a cut it may be the next shot's
+SURE_SAMPLES = 2  # face samples without a face that it takes to call a shot foreign against the one next to the cut
+SLIVER_S = 0.02  # a stretch this short at a piece edge is a single frame, or none
 SCENE_S = 6e-4  # how far a stored time can be off: analysis.json rounds to 0.1 ms, some recordings to whole milliseconds
 EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
@@ -87,15 +90,17 @@ def foreign_spans(
                 inside = [min(after, key=lambda s: float(s["t"]))]
             else:
                 inside = [min(faces, key=lambda s: abs(float(s["t"]) - (a + b) / 2))]
-        if b < src1:  # a sample just before a cut may show the next shot already: the ones that surely lie here decide
-            inside = [s for s in inside if not a <= float(s["t"]) or float(s["t"]) <= b - EARLY_S] or inside
-        if a == src0 and b < src1:  # the piece's start: the samples that surely lie in the shot it starts in
-            since = max((float(s) for s in scenes if float(s) <= src0), default=-math.inf)
-            sure = [s for s in faces if since <= float(s["t"]) <= b - EARLY_S]
-            if sure and not any(a <= float(s["t"]) for s in sure):
-                inside = [max(sure, key=lambda s: float(s["t"]))]
         share = sum(1 for s in inside if s.get("box")) / len(inside)
-        kinds.append(None if share >= FACE_SHARE else "no presenter")
+        own = share >= FACE_SHARE
+        # The samples that surely lie in this shot, in the piece or not. One missed face says nothing.
+        since = max((float(s) for s in scenes if float(s) <= a + EDGE_S), default=-math.inf)
+        until = min((float(s) for s in scenes if float(s) >= b - EDGE_S), default=math.inf)
+        sure = [bool(s.get("box")) for s in faces if since <= float(s["t"]) <= until - EARLY_S]
+        if own and b < src1:  # the sample just before the cut may have voted, and may show the next shot already
+            own = any(sure) or len(sure) < SURE_SAMPLES
+        elif not own and (b <= own0 + SLIVER_S or a >= own1 - SLIVER_S):  # one frame at the most: only a sure one is held
+            own = any(sure)
+        kinds.append(None if own else "no presenter")
     if sum(max(0.0, min(b, own1) - max(a, own0)) for a, b, k in zip(bounds, bounds[1:], kinds) if k is None) < OWN_S:
         return []  # nothing of the presenter to hold
     return [(a, b, k) for (a, b), k in zip(zip(bounds, bounds[1:]), kinds) if k is not None]
