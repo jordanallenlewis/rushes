@@ -190,7 +190,7 @@ def render_face(
     for k, s in enumerate(sources):
         f0 = int(s["f0"])
         tail_clone = max(0, int(s.get("tail_clone", TAIL_CLONE)))
-        seek, vf = conformed_read(f0, fps, PREROLL_S, tail_clone)
+        seek, vf = conformed_read(s["path"], f0, fps, PREROLL_S, tail_clone)
         cmd += [*seek, "-i", str(s["path"])]
         vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
         vf += "setpts=PTS-STARTPTS," + redact.camera_filters(s, f"face{k}")

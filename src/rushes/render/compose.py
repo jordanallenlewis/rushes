@@ -307,7 +307,7 @@ def _is_still(path: str) -> bool:
 
 def _input(path: str, start: int, fps: float, seek: bool = True) -> list[str]:
     t = start / fps - SEEK_MARGIN_S if seek else 0.0
-    return (seek_args(t) if t > 1.0 else []) + ["-i", path]
+    return seek_args(path, t) + ["-i", path]
 
 
 def compose_window(

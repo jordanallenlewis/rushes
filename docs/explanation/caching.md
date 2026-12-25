@@ -112,7 +112,7 @@ Two folders of a project hold files that only a running step needs:
 
 The log names what goes before it goes. `rushes cache info <take>` shows both folders for every project of a take, and
 `rushes cache gc <take>` clears what no project needs any more (`--dry-run` only lists it). Neither touches a project
-that is running. Before its first step a run also says when it is likely to need more space than the disk has free,
+that is running, a folder no run has worked in, or a file whose name is not one Rushes gives. Before its first step a run also says when it is likely to need more space than the disk has free,
 with both numbers.
 
 ## Remote workers and the cache

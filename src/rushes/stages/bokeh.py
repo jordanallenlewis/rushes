@@ -237,7 +237,7 @@ def _planes(
     """Stored YUV planes of frames ``[f0, f1)`` of ``path`` conformed to ``fps`` (render's grid, as
     `engines.matte.decode_range`), in ``lay``'s pixel format (no conversion when the file already is)."""
     w, h = size
-    seek, vf = conformed_read(f0, fps, PREROLL_S, tail_clone)
+    seek, vf = conformed_read(path, f0, fps, PREROLL_S, tail_clone)
     vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
     from ..compute import split  # noqa: PLC0415
 

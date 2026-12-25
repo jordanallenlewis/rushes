@@ -22,7 +22,7 @@ import contextvars
 import re
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from math import ceil
@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import procs
-from ..hardware import EncoderChoice, gpu_memory_mib, mem_headroom_bytes, rss_mb, total_ram_gb
+from ..hardware import EncoderChoice, free_memory_bytes, gpu_memory_mib, rss_mb, total_ram_gb
 from ..util import log
 from .compose import WindowSources, compose_window
 from .windows import Window
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 MOST = 8  # windows at once: beyond this the disk is what they wait for
 SPLIT_S = 5.0  # no window is split into parts shorter than this: each part reads on from a keyframe before it
+KEYFRAMES_EACH = 3  # and a part spans at least this many keyframes
 THREADS = 2  # at least, for each window: with one, reading and writing wait for each other and a core stands idle
 PARTS_EACH = 4  # parts per place, so that the last ones end at about the same time
 LOOK_S = 0.5  # how often the free memory is asked again while a window waits for it
@@ -55,29 +56,37 @@ CARD_PICTURES, CARD_MB, CARD_SHARE = 24, 150.0, 0.7  # on the graphics card: per
 ALONE = frozenset("colorbalance colorchannelmixer colorlevels curves eq exposure format lut lut3d lutrgb lutyuv".split())
 
 
+ReadMb = float | Mapping[str, float]  # MB of one picture of a recording; by path, "" for any other file
+
+
+def _read_mb(read_mb: ReadMb, path: str) -> float:
+    return read_mb.get(path, read_mb.get("", 0.0)) if isinstance(read_mb, Mapping) else read_mb
+
+
 def picture_mb(width: int, height: int, pix_fmt: str) -> float:
     """One decoded picture in MB (10^6 bytes)."""
     samples = 3.0 if "444" in pix_fmt or "rgb" in pix_fmt else 2.0 if "422" in pix_fmt else 1.5
     return width * height * samples * (2 if re.search(r"p?(9|1[0-6])(le|be)$", pix_fmt) else 1) / 1e6
 
 
-def window_mb(w: Window, sources: WindowSources, read_mb: float, threads: int) -> float:
-    """The most memory one window is reckoned to take, in MB. ``read_mb``: one picture of the recordings."""
+def window_mb(w: Window, sources: WindowSources, read_mb: ReadMb, threads: int) -> float:
+    """The most memory one window is reckoned to take, in MB. ``read_mb``: one picture of the recordings, by
+    file where they differ (a 4K camera beside a small screen recording)."""
     S = sources
-    files = len(S.runs("base", w.f0, w.f1)) + (len(S.runs("cam", w.f0, w.f1)) if S.cam and S.pip else 0)
+    files = [*S.runs("base", w.f0, w.f1), *(S.runs("cam", w.f0, w.f1) if S.cam and S.pip else [])]
     layers = sum(1 for i in w.overlays if i not in S.redact)
     out = picture_mb(S.width, S.height, S.pix_fmt)
     return (
         PROGRAM_MB
         + OUT_PICTURES * out
-        + files * (READ_PICTURES + THREAD_PICTURES * threads) * read_mb
+        + (READ_PICTURES + THREAD_PICTURES * threads) * sum(_read_mb(read_mb, f.path) for f in files)
         + layers * LAYER_PICTURES * S.width * S.height * 4 / 1e6
     )
 
 
-def _on_the_card(w: Window, sources: WindowSources, read_mb: float) -> float:
-    files = sum(s.path in sources.hwdec for which in ("base", "cam") for s in sources.runs(which, w.f0, w.f1))
-    return CARD_MB + files * CARD_PICTURES * read_mb if files else 0.0
+def _on_the_card(w: Window, sources: WindowSources, read_mb: ReadMb) -> float:
+    files = [s.path for which in ("base", "cam") for s in sources.runs(which, w.f0, w.f1) if s.path in sources.hwdec]
+    return CARD_MB + CARD_PICTURES * sum(_read_mb(read_mb, f) for f in files) if files else 0.0
 
 
 def splittable(sources: WindowSources) -> bool:
@@ -107,17 +116,20 @@ class Plan:
     windows: list[Window]
     jobs: int = 1
     threads: int | None = None
-    read_mb: float = 0.0
+    read_mb: ReadMb = 0.0
 
 
-def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: float) -> Plan:
-    """How this edit's windows are made: split into parts and side by side as the computer allows."""
+def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadMb, gap_s: float = 0.0) -> Plan:
+    """How this edit's windows are made: split into parts and side by side as the computer allows. ``gap_s``: seconds from
+    one keyframe of the recording to the next. Every part decodes from the keyframe before it, so a part is several times
+    that long, and a recording with one keyframe is not split at all."""
     share = max(1, ctx.compute_threads())
     frames = sum(w.frames for w in windows)
     jobs = min(share, MOST)
     parts = windows
     if jobs > 1 and splittable(sources):
-        parts = split_long(windows, sources.fps, max(round(SPLIT_S * sources.fps), ceil(frames / (jobs * PARTS_EACH))))
+        least = max(SPLIT_S, KEYFRAMES_EACH * gap_s) * sources.fps
+        parts = split_long(windows, sources.fps, ceil(min(frames, max(least, frames / (jobs * PARTS_EACH)))))
     if not parts:
         return Plan(windows)
     need = max(window_mb(w, sources, read_mb, THREADS) for w in parts)
@@ -167,7 +179,7 @@ class _Room:
         if taken + need * self.ratio > self.ctx.memory_room_gb() * 1000:
             return False
         keep = max(KEEP_FREE_MB, KEEP_FREE_SHARE * total_ram_gb() * 1000)
-        return mem_headroom_bytes() / 1e6 - ahead - keep >= need * self.ratio
+        return free_memory_bytes() / 1e6 - ahead - keep >= need * self.ratio
 
 
 def compose_all(

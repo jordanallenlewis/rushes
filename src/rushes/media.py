@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -190,10 +191,66 @@ def cfr_filter(fps: float) -> str:
     return f"fps={r.numerator}/{r.denominator}"
 
 
-def seek_args(at: float) -> list[str]:
-    """Input options that start reading ``at`` seconds into a file for `cfr_filter`: from the keyframe before, with
-    every picture from there on handed over. FFmpeg's default drops those before ``at``; in a recording with uneven
-    frame times the picture that stands at ``at`` may be many seconds older, and the next one would be shown for it."""
+# These containers find a place by their index: a seek lands on the keyframe before it. An MPEG stream (.mts, .ts, .mpg)
+# has none: FFmpeg lands on any packet, and the first picture it can decode may be seconds later.
+LEAST_SEEK_S = 1.0  # nearer to the start nothing is saved, and an AVI file may land on its second keyframe
+INDEXED = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+
+
+@functools.lru_cache(maxsize=64)
+def _stream_start(path: str, size: int, mtime_ns: int) -> float | None:  # noqa: ARG001 - the last two: the same file still
+    """Where an MPEG stream's own clock starts; None for every other container."""
+    fmt = json.loads(out(["ffprobe", "-v", "error", "-show_entries", "format=format_name,start_time", "-of", "json", path]))[
+        "format"
+    ]
+    return (_seconds(fmt.get("start_time")) or 0.0) if str(fmt.get("format_name")).startswith("mpeg") else None
+
+
+def _keyframes(path: str | Path, interval: str) -> list[float]:
+    """Time stamps of the keyframes in a stretch of the file (an ffprobe interval), from its packets."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", interval]
+    raw = out([*cmd, "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path])
+    rows = [line.split(",") for line in raw.splitlines()]
+    return [t for r in rows if len(r) > 1 and r[1].startswith("K") and (t := _seconds(r[0])) is not None]
+
+
+def _landing(path: str | Path, at: float) -> float:
+    """Where to seek so that the picture standing at ``at`` can be decoded: ``at`` itself with an index, else half a
+    second before a keyframe at or before it (0 when there is none near)."""
+    p = Path(path)
+    if at <= 0 or p.suffix.lower() in INDEXED:
+        return at
+    try:
+        st = p.stat()
+        start = _stream_start(str(p), st.st_size, st.st_mtime_ns)
+        if start is None:
+            return at
+        for back in (15.0, 120.0):
+            here = [t for t in _keyframes(p, f"{start + max(0.0, at - back):.3f}%{start + at:.3f}") if t <= start + at]
+            if here:
+                return max(0.0, max(here) - start - 0.5)
+            if at <= back:
+                break
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        pass  # a file ffprobe cannot read fails where it is decoded; from its start nothing is missed
+    return 0.0
+
+
+def keyframe_gap_s(path: str | Path, look_s: float = 30.0) -> float:
+    """Seconds from one keyframe to the next at the start of the file; infinite when ``look_s`` holds only one."""
+    try:
+        keys = sorted(_keyframes(path, f"%+{look_s:g}"))
+    except (OSError, subprocess.CalledProcessError):
+        return math.inf
+    return max((b - a for a, b in zip(keys, keys[1:])), default=math.inf)
+
+
+def seek_args(path: str | Path, at: float) -> list[str]:
+    """Input options that start reading ``path`` early enough for `cfr_filter` to show the picture that stands ``at``
+    seconds into it: from the keyframe before, with every picture from there on handed over. FFmpeg's default drops those
+    before ``at``; in a recording with uneven frame times the picture that stands there may be many seconds older, and
+    the next one would be shown for it."""
+    at = _landing(path, at) if at > LEAST_SEEK_S else 0.0
     return ["-noaccurate_seek", "-ss", f"{at:.6f}"] if at > 0 else []
 
 
@@ -205,13 +262,12 @@ def grid_start_s(frame: int, fps: float) -> float:
     return float(max(0, frame) // r.numerator * r.denominator)
 
 
-def conformed_read(f0: int, fps: float, preroll_s: float, tail_clone: int) -> tuple[list[str], str]:
-    """``(input options, start of the filter chain)`` to read a file from frame ``f0`` of its constant-rate stream: a
-    seek ``preroll_s`` before it, and the conform on the file's own clock, so frame ``k`` comes out with time stamp ``k``
-    whatever was skipped. ``tail_clone``: how far past the picture's end the caller holds the last one."""
-    ss = float(math.floor(max(0.0, f0 / fps - preroll_s)))  # a whole second: exact in every time base
-    back = f"setpts=PTS+{ss:.0f}/TB," if ss > 0 else ""
-    return seek_args(ss), f"{back}{cfr_filter(fps)}:start_time={grid_start_s(f0 - tail_clone - 1, fps):.0f}"
+def conformed_read(path: str | Path, f0: int, fps: float, preroll_s: float, tail_clone: int) -> tuple[list[str], str]:
+    """``(options before -i, start of the filter chain)`` to read ``path`` from frame ``f0`` of its constant-rate stream:
+    a seek ``preroll_s`` before it, and the conform on the file's own clock (``-copyts``), so frame ``k`` comes out with
+    time stamp ``k`` whatever was skipped. ``tail_clone``: how far past the picture's end the caller holds the last one."""
+    chain = f"{cfr_filter(fps)}:start_time={grid_start_s(f0 - tail_clone - 1, fps):.0f}"
+    return ["-copyts", "-start_at_zero", *seek_args(path, f0 / fps - preroll_s)], chain
 
 
 def conformed_frame_count(path: str | Path, fps: float) -> int:

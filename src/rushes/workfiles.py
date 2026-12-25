@@ -48,8 +48,16 @@ if TYPE_CHECKING:
 SCRATCH, RANGES, USED = "scratch", "ranges", "used.json"
 DEFAULT_RANGES_GB = 5.0
 NAMELESS_S = 3600.0  # a scratch file that names no process (older versions) is a leftover when untouched for this long
-# foreground-<pid>-0003.mkv, skin-<pid>-..., an engine's folder matte-birefnet-pid<pid>-ab12cd, .name.mkv.<pid>.tmp
-_OWNER = re.compile(r"-pid(\d+)-|^(?:foreground|matte-refine|skin|bokeh|mezz)-(\d+)[-.]|^\..+\.(\d+)\.tmp$")
+# Only names Rushes itself makes: foreground-<pid>-0003.mkv, skin-<pid>-..., an engine's folder
+# matte-birefnet-pid<pid>-ab12cd34 (older versions: matte-birefnet-ab12cd34), .<range>.mkv.<pid>.tmp
+_KINDS = "asr|audiotag|bokeh|cards|depth|encode|face|frames|graphics|matte|matte_finish|qa_alpha|skin"  # the engine families
+_OWNER = re.compile(
+    rf"^(?:ff-progress|(?:{_KINDS})-[\w.-]+)-pid(\d{{1,9}})-\w{{8}}$"
+    r"|^(?:foreground|matte-refine|skin|bokeh|mezz)-(\d{1,9})(?:-[\w.-]+)?\.mkv$"
+    r"|^\.[0-9a-f]{32}(?:\.\w+)?\.(\d{1,9})\.tmp$"
+)
+_NAMELESS = re.compile(rf"^(?:ff-progress|(?:{_KINDS})-[\w.-]+)-\w{{8}}$")
+_RANGE = re.compile(r"^[0-9a-f]{32}(?:\.\w+)?$")
 _lock = threading.Lock()
 
 
@@ -64,8 +72,11 @@ class Item:
 
 # ------------------------------------------------------------------------------------------------------- what is there
 def _plain(outdir: Path, name: str) -> Path | None:
-    """``<outdir>/work/<name>`` when it is a real folder there: a link could lead anywhere, so it is left alone."""
+    """``<outdir>/work/<name>`` when it is a real folder there: a link could lead anywhere, so it is left alone. None too
+    for a folder no run has worked in (no ``state.json``): ``--out`` may name any folder."""
     d = Path(outdir)
+    if not (d / "state.json").is_file():
+        return None
     for part in ("work", name):
         d = d / part
         try:
@@ -128,8 +139,8 @@ def _started(pid: int) -> float | None:
 
 def _left_over(item: Item, now: float) -> bool:
     m = _OWNER.search(item.path.name)
-    if m is None:
-        return now - item.used > NAMELESS_S
+    if m is None:  # a folder an older version made, or nothing of ours
+        return _NAMELESS.match(item.path.name) is not None and item.path.is_dir() and now - item.used > NAMELESS_S
     pid = int(next(g for g in m.groups() if g))
     if not _pid_alive(pid):
         return True
@@ -179,6 +190,15 @@ def step_begins(outdir: Path, step: str) -> None:
             _write_used(d, steps)
 
 
+def _switched_off(outdir: Path, skipped: Iterable[str]) -> None:
+    """Steps the settings leave out never run, so they never say that they use nothing any more."""
+    d = Path(outdir) / "work" / RANGES
+    with _lock:
+        steps = _read_used(d) if d.is_dir() else {}
+        if gone := [s for s in skipped if any(steps.get(s, {}).values())]:
+            _write_used(d, steps | {s: {"now": [], "before": []} for s in gone})
+
+
 def step_done(outdir: Path, step: str) -> None:
     """``step`` finished: what it used in this run is what the current settings use."""
     d = Path(outdir) / "work" / RANGES
@@ -207,11 +227,8 @@ def _unlisted_since(outdir: Path, listed: Iterable[str]) -> float:
     """Older versions kept no list. Every range a step is handed is linked anew, so what such a step uses is as young as
     its last finished run: ranges from that moment on stay. The time from which they do (all of them when it cannot be
     told, none when every step is listed or has never run)."""
-    f = Path(outdir) / "state.json"
-    if not f.exists():
-        return math.inf
     try:
-        done = json.loads(f.read_text(encoding="utf-8"))["stages"]
+        done = json.loads((Path(outdir) / "state.json").read_text(encoding="utf-8"))["stages"]
         rows = [done[s] for s in RANGE_STEPS if s in done and s not in listed]
         if rows and os.name == "nt":  # a link changes no time there
             return -math.inf
@@ -231,7 +248,7 @@ def old_ranges(outdir: Path, max_gb: float) -> list[Item]:
     steps = _read_used(d)
     keep = {n for step in steps.values() for names in step.values() for n in names}
     since = _unlisted_since(outdir, steps)
-    found = [p for sub in _entries(d) if not sub.is_symlink() and sub.is_dir() for p in _entries(sub) if p.name[0] != "."]
+    found = [p for sub in _entries(d) if not sub.is_symlink() and sub.is_dir() for p in _entries(sub) if _RANGE.match(p.name)]
     total = sum(_size(p) for p in found)
     free = _items(p for p in found if p.relative_to(d).as_posix() not in keep)
     free = sorted((i for i in free if i.used < since), key=lambda i: i.used)
@@ -300,6 +317,7 @@ def before_run(ctx: Ctx) -> None:
     """At the start of a run (which holds the folder's lock). Never a reason to stop it."""
     try:
         limit = ctx.p("cache.take_ranges_max_gb")
+        _switched_off(ctx.outdir, ctx.p("stages.skip") or [])
         clear(ctx.outdir, DEFAULT_RANGES_GB if limit is None else float(limit))
     except Exception as e:  # noqa: BLE001 - tidying up never fails a run
         log(f"WARNING: older working files were not cleaned up ({type(e).__name__}: {e})")
@@ -312,7 +330,11 @@ def run_folders(take: Path, out: Path | None = None) -> list[tuple[Path, Path]]:
 
     tops = [Path(out)] if out else [Path(r["outdir"]) for r in list_projects(take, sizes=False)]
     return [
-        (d, top) for top in tops if top.is_dir() for d in (top, _plain(top, "draft")) if d is not None and (d / "work").is_dir()
+        (d, top)
+        for top in tops
+        if (top / "state.json").is_file()
+        for d in (top, _plain(top, "draft"))
+        if d is not None and (d / "work").is_dir()
     ]
 
 

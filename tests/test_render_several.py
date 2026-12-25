@@ -164,6 +164,50 @@ def test_the_memory_limit_of_the_run_is_kept(ctx, tmp_path, monkeypatch):
     assert fake.most == 1 and len(fake.order) == 12
 
 
+def test_a_large_camera_beside_a_small_screen_counts_by_its_own_size(ctx):
+    S = plain(240)
+    w = windows_of(8, 8)[0]
+    alone = several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2)
+    S.cam, S.pip = [(k * 30, Source("cam.mp4", k * 30, 30)) for k in range(8)], {"size": 0.3}
+    assert several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2) - alone == pytest.approx(8 * 12.0 * (9.0 + 2 * 2.2))
+
+
+def test_free_memory_is_what_the_system_says(monkeypatch):
+    from rushes import hardware
+
+    said = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                5000.
+Pages active:                            300000.
+Pages inactive:                           20000.
+Pages speculative:                         1000.
+Pages wired down:                         90000.
+"""
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(hardware, "_cmd", lambda args, timeout=10: said if args == ["vm_stat"] else " 2048\n 1024\n")
+    assert hardware.free_memory_bytes() == 26000 * 16384
+    assert hardware.rss_mb([11, 12]) == pytest.approx(3072 * 1024 / 1e6) and hardware.rss_mb([]) == 0
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(hardware, "_windows_memory", lambda: (16 * 2**30, 3 * 2**30))
+    assert hardware.free_memory_bytes() == 3 * 2**30
+    monkeypatch.setattr(hardware, "_windows_memory", lambda: (0, 0))
+    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 7)
+    assert hardware.free_memory_bytes() == 7
+
+
+def test_a_recording_with_few_keyframes_is_split_less(ctx, tmp_path):
+    ws = windows_of(60, 60)
+    assert len(several.plan(ctx, ws, plain(1800), 1.0, 2.0).windows) == 10  # three keyframes of 2 s each
+    assert several.plan(ctx, ws, plain(1800), 1.0, float("inf")).windows == ws  # each part would decode from the start
+    if shutil.which("ffmpeg"):
+        from rushes.media import keyframe_gap_s
+
+        take = tmp_path / "take.mp4"
+        _ff("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=9", "-c:v", "libx264", "-g", 60, "-sc_threshold", 0, take)
+        assert keyframe_gap_s(take) == pytest.approx(2.0)
+        _ff("-f", "lavfi", "-i", "color=s=64x36:r=30:d=9", "-c:v", "libx264", "-g", 9999, take)
+        assert keyframe_gap_s(take) == float("inf")
+
+
 def test_no_piece_starts_into_memory_that_is_not_there(ctx, tmp_path, monkeypatch):
     """Other programs fill the memory while the video is made: fewer run at once, and more again when it is free."""
     ctx.profile.values["hardware.max_memory_gb"] = 100
@@ -171,7 +215,7 @@ def test_no_piece_starts_into_memory_that_is_not_there(ctx, tmp_path, monkeypatc
     monkeypatch.setattr(several, "LOOK_S", 0.01)
     need = several.window_mb(windows_of(1)[0], plain(30), 1.0, 2)
     free = {"mb": 512 + 2.5 * need}
-    monkeypatch.setattr(several, "mem_headroom_bytes", lambda: int(free["mb"] * 1e6))
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: int(free["mb"] * 1e6))
     fake = Fake(monkeypatch)
     run(ctx, windows_of(8), tmp_path)
     assert fake.most == 2
@@ -187,7 +231,7 @@ def test_no_piece_starts_into_memory_that_is_not_there(ctx, tmp_path, monkeypatc
 
 def test_pieces_that_take_more_than_reckoned_hold_the_next_back(ctx, monkeypatch):
     ctx.profile.values["hardware.max_memory_gb"] = 1.0
-    monkeypatch.setattr(several, "mem_headroom_bytes", lambda: 10**12)
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: 10**12)
     room = several._Room(ctx)
     group = procs.Group(None)
     room.running = [several._Job(group, 200.0)]

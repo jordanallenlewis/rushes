@@ -654,10 +654,53 @@ def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = Non
     return avail
 
 
+def free_memory_bytes() -> int:
+    """Memory that is free right now, in bytes, on every system: `mem_headroom_bytes` on Linux; what Windows calls
+    available; on macOS the pages that are free or given back on demand. Where it cannot be read, `mem_headroom_bytes`."""
+    sysname = platform.system()
+    free = None
+    if sysname == "Windows":
+        free = _windows_memory()[1]
+    elif sysname == "Darwin":
+        vm = _cmd(["vm_stat"])
+        page = re.search(r"page size of (\d+) bytes", vm)
+        pages = [re.search(rf"Pages {kind}:\s*(\d+)", vm) for kind in ("free", "inactive", "speculative")]
+        if page and pages[0]:
+            free = int(page[1]) * sum(int(m[1]) for m in pages if m)
+    return free if free else mem_headroom_bytes()
+
+
+def _windows_memory() -> tuple[int, int]:
+    """``(all, available)`` bytes of RAM (Windows; zeros when the call fails)."""
+    import ctypes  # noqa: PLC0415
+
+    class _Mem(ctypes.Structure):
+        _fields_ = [  # noqa: RUF012
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    st = _Mem()
+    st.dwLength = ctypes.sizeof(_Mem)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):  # type: ignore[attr-defined]
+        return 0, 0
+    return int(st.ullTotalPhys), int(st.ullAvailPhys)
+
+
 def rss_mb(pids: list[int], proc: str = "/proc") -> float:
-    """The memory these processes hold now, in MB (10^6 bytes); 0 for one that is gone, and where there is no ``/proc``
-    (not Linux)."""
+    """The memory these processes hold now, in MB (10^6 bytes); 0 for one that is gone, and on Windows (what they
+    will take then counts in full)."""
     kb = 0
+    if platform.system() == "Darwin":
+        found = _cmd(["ps", "-o", "rss=", "-p", ",".join(map(str, pids))]) if pids else ""
+        return sum(int(x) for x in found.split() if x.isdigit()) * 1024 / 1e6
     for pid in pids:
         try:
             for line in Path(proc, str(pid), "status").read_text(encoding="utf-8").splitlines():
@@ -690,25 +733,8 @@ def memory_source(cgroup_root: str | None = None) -> tuple[float, str]:
     host: float | None = None
     try:
         if sysname == "Windows":
-            import ctypes  # noqa: PLC0415
-
-            class _Mem(ctypes.Structure):
-                _fields_ = [  # noqa: RUF012
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            st = _Mem()
-            st.dwLength = ctypes.sizeof(_Mem)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):  # type: ignore[attr-defined]
-                host = st.ullTotalPhys / 1024**3
+            total = _windows_memory()[0]
+            host = total / 1024**3 if total else None
         elif sysname == "Darwin":
             out = _cmd(["sysctl", "-n", "hw.memsize"]).strip()
             host = int(out) / 1024**3 if out.isdigit() else None

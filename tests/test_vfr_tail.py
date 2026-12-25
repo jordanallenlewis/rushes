@@ -1,6 +1,7 @@
 """Recordings with uneven frame times (a screen recorder writes a picture only when something changes): every picture
 read gives exactly the planned frames, and the ones that stood at that moment (#370)."""
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -168,3 +169,29 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, path):
     master = json.loads(ctx.o("master.json").read_text())
     assert master["path"] == path
     assert count_frames(ctx.o("master.mp4")) == master["frames"] == round(runtime * fps)
+
+
+@pytest.mark.parametrize("name, codec", [("a.mts", "libx264"), ("a.mpg", "mpeg2video"), ("a.avi", "mjpeg"), ("a.avi", "libx264")])
+def test_every_container_gives_the_pictures_of_a_decode_from_the_start(tmp_path, name, codec):
+    """An MPEG stream has no index: a seek lands anywhere, and the next keyframe would be shown for every picture before
+    it. An AVI file counts in frames, where a whole second is no whole number at 29.97 frames a second."""
+    from rushes.engines.matte import decode_range
+
+    rec, fps = tmp_path / name, 30000 / 1001
+    _ff("-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=30000/1001:d=12", "-pix_fmt", "yuvj420p" if codec == "mjpeg" else "yuv420p",
+        *("-g", 60, "-c:v", codec, "-q:v", 3), *(["-f", "mpegts"] if name == "a.mts" else []), rec)  # fmt: skip
+
+    def sums(*args):
+        cmd = ["ffmpeg", "-v", "error", *map(str, args), "-an", "-pix_fmt", "rgb24", "-f", "framemd5", "-"]
+        text = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        return [line.rpartition(",")[2].strip() for line in text.splitlines() if not line.startswith("#")]
+
+    whole = sums("-copyts", "-start_at_zero", "-i", rec, "-vf", f"{cfr_filter(fps)}:start_time=0")
+    assert len(set(whole)) >= 355
+    for f0 in (30, 31, 90, 100, 200, 301):
+        got = [hashlib.md5(f.tobytes()).hexdigest() for f in decode_range(rec, f0, f0 + 25, fps)]
+        assert got == whole[f0 : f0 + 25], f0
+        if codec != "mjpeg":  # (full range comes out of the render as limited range)
+            S = WindowSources(fps, "30000/1001", W, H, "yuv420p", [(0, Source(str(rec), f0, 25))])
+            compose_window(Window(0, 25 / fps, 0, 25, ()), S, None, mezzanine_encoder("ffv1", "yuv420p"), tmp_path / "w.mkv")
+            assert sums("-i", tmp_path / "w.mkv") == whole[f0 : f0 + 25], f0

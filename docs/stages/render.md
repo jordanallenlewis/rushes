@@ -39,7 +39,7 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
 memory that is free when the next one is about to start. One always runs. A long part is split first, unless the plan
-has a filter that remembers earlier pictures (denoising). The frames, the order of the parts and the live picture are
+has a filter that remembers earlier pictures (denoising) or the recording has few keyframes. The frames, the order of the parts and the live picture are
 the same as one after another. H.264 and HEVC recordings are decoded on an NVIDIA card when its pictures match the
 software decode byte for byte.
 

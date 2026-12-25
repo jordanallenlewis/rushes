@@ -857,7 +857,7 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
     tail_clone = max(0, int(src.get("tail_clone", TAIL_CLONE)))
     w, h = size
     cx, cy, cw, chh = (int(v) for v in crop)
-    seek, vf = conformed_read(f0, fps, PREROLL_S, tail_clone)
+    seek, vf = conformed_read(src["path"], f0, fps, PREROLL_S, tail_clone)
     vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + n},setpts=PTS-STARTPTS,"
     vf += redact.camera_filters(src, "cam")
     vf += f"crop={cw}:{chh}:{cx}:{cy},"

@@ -413,7 +413,7 @@ def decode_range(
     ``PREROLL_S`` before ``f0`` and ``setpts`` adds the seek back. Like render, ``tail_clone`` frames past the end of
     the rush are clones of its last frame; fewer frames come out only beyond that."""
     w, h = display_size(rush)
-    seek, vf = conformed_read(f0, fps, PREROLL_S, tail_clone)
+    seek, vf = conformed_read(rush, f0, fps, PREROLL_S, tail_clone)
     vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
     if size is not None and tuple(size) != (w, h):
         w, h = size

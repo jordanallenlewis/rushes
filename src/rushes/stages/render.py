@@ -29,7 +29,7 @@ from ..contract import RushesError
 from ..failed_checks import failed_checks
 from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
-from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import Colour, audio_streams, count_frames, fps_rational, keyframe_gap_s, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render import fastpath, hwdec, several, watermark
 from ..render.aside import Framing
@@ -423,12 +423,11 @@ def window_path(
         )
     planned = len(windows)
     sources.hwdec = hwdec.exact(ctx, [s.path for _, s in base if s.path == ing["main"]] + ([ing["cam"]] if cam else []))
-    streams = [vs, *([video_stream(probe(ing["cam"])) or {}] if cam else [])]
-    read_mb = max(
-        several.picture_mb(int(s.get("width") or 1920), int(s.get("height") or 1080), str(s.get("pix_fmt") or "yuv420p"))
-        for s in streams
-    )
-    todo = several.plan(ctx, windows, sources, read_mb)
+    read_mb = {"": _picture_mb(vs), ing["main"]: _picture_mb(vs)}
+    if cam:
+        read_mb[ing["cam"]] = _picture_mb(video_stream(probe(ing["cam"])) or {})
+    gap_s = max(keyframe_gap_s(p) for p in read_mb if p) if any(s.path == ing["main"] for _, s in base) or cam else 0.0
+    todo = several.plan(ctx, windows, sources, read_mb, gap_s)
     windows = todo.windows  # the long ones in parts
     # windows are most of the work; the delivery encode is the last fifth
     parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, 0.8))
@@ -602,6 +601,12 @@ def window_path(
     if selected:
         result["frame_range"] = list(selected)
     return result
+
+
+def _picture_mb(vs: dict) -> float:
+    """What a decoder of this stream holds per picture, in MB (AV1's holds half as many again)."""
+    one = several.picture_mb(int(vs.get("width") or 1920), int(vs.get("height") or 1080), str(vs.get("pix_fmt") or "yuv420p"))
+    return one * (1.5 if vs.get("codec_name") == "av1" else 1.0)
 
 
 def _remote_delivery(
