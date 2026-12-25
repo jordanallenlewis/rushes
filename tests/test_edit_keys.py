@@ -24,6 +24,7 @@ READERS = {
     "graphics": {"graphics", "qa"},
     "overlays": {"graphics", "qa"},
     "moves": {"moves"},
+    "type": {"spokentype"},
     "broll": {"broll"},
     "cards": {"cards"},
     "scenes": {"scenes"},
@@ -46,6 +47,7 @@ VALUES = {
     "graphics": [{"kind": "callout", "t": 1.0, "hide": True}],
     "overlays": [{"sid": 1, "kind": "lower-third"}],
     "moves": [{"kind": "push-in", "t": 1.0, "hide": True}],
+    "type": [{"t": 1.0, "off": True}],
     "broll": [{"insert": "field", "t": 1.0, "hide": True}],
     "cards": [{"phrase": "the site", "url": "https://example.com"}],
     "scenes": [{"t": 1.0, "hide": True}],
@@ -57,7 +59,9 @@ VALUES = {
 
 
 def _ctx(ctx_factory):
-    ctx = ctx_factory(**{"retakes.script": "script.txt", "cards.enabled": True, "scenes.enabled": True})
+    ctx = ctx_factory(
+        **{"retakes.script": "script.txt", "cards.enabled": True, "scenes.enabled": True, "graphics.type": {"where": "all"}}
+    )
     (ctx.take / "script.txt").write_text("One line.\n")
     return ctx
 

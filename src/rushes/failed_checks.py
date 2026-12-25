@@ -86,6 +86,7 @@ _MEASURES = {
     "broll_readable": ("broll_unreadable.0.opaque_s", "broll_unreadable.0.read_s"),
     "broll_focus_legible": ("broll_focus_small.0.phone_px", "broll_focus_small.0.min_px"),
     "captions_clear_of_faces": ("captions_clear_of_faces.share", "captions_clear_of_faces.fail_over"),
+    "large_type": ("large_type.lowest.contrast", "large_type.min_contrast"),
     "caption_broll_text": ("caption_broll_text.covered.0.overlap", 0),
     "card_broll_text": ("card_broll_text.covered.0.overlap", 0),
     "insert_start_jump": ("insert_edges.insert_start.ratio", 2),

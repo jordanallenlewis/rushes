@@ -19,6 +19,7 @@
   "graphics": { "name": "Graphics", "doing": "Drawing the graphics" },
   "chapterstrip": { "name": "Chapter strip", "doing": "Adding chapter names" },
   "scenes": { "name": "Drawn scenes", "doing": "Drawing the scenes" },
+  "spokentype": { "name": "Spoken type", "doing": "Setting the words as large type" },
   "captions": { "name": "Captions", "doing": "Placing the captions" },
   "sfx": { "name": "Sound effects", "doing": "Adding sound effects" },
   "render": { "name": "Render", "doing": "Rendering the video" },

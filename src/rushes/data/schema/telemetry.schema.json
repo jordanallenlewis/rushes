@@ -91,7 +91,7 @@
     },
     "steps": {
       "type": "array",
-      "maxItems": 26,
+      "maxItems": 28,
       "description": "Which steps take the time? Only steps that did work in this run.",
       "items": {
         "type": "object",
@@ -99,7 +99,7 @@
         "required": ["step", "device", "makers", "planned_s", "actual_s"],
         "properties": {
           "step": {
-            "enum": ["ingest", "analyze", "transcribe", "retakes", "plan", "cut", "scan", "picture", "broll", "cards", "layout", "audio", "moves", "matte", "skin", "bokeh", "camoverlay", "graphics", "chapterstrip", "scenes", "captions", "sfx", "render", "qa", "package", "thumbnails", "shorts", "other"],
+            "enum": ["ingest", "analyze", "transcribe", "retakes", "plan", "cut", "scan", "picture", "broll", "cards", "layout", "audio", "moves", "matte", "skin", "bokeh", "camoverlay", "graphics", "chapterstrip", "scenes", "spokentype", "captions", "sfx", "render", "qa", "package", "thumbnails", "shorts", "other"],
             "description": "Which step is this row about?"
           },
           "device": {
@@ -149,7 +149,7 @@
       "description": "Which generators made pictures or clips for the video? `own` is one of your own; its name is not sent."
     },
     "failed_step": {
-      "enum": ["none", "ingest", "analyze", "transcribe", "retakes", "plan", "cut", "scan", "picture", "broll", "cards", "layout", "audio", "moves", "matte", "skin", "bokeh", "camoverlay", "graphics", "chapterstrip", "scenes", "captions", "sfx", "render", "qa", "package", "thumbnails", "shorts", "other"],
+      "enum": ["none", "ingest", "analyze", "transcribe", "retakes", "plan", "cut", "scan", "picture", "broll", "cards", "layout", "audio", "moves", "matte", "skin", "bokeh", "camoverlay", "graphics", "chapterstrip", "scenes", "spokentype", "captions", "sfx", "render", "qa", "package", "thumbnails", "shorts", "other"],
       "description": "Which step fails most often?"
     },
     "error": {

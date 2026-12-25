@@ -1,0 +1,1493 @@
+"""spokentype: the spoken words as large type beside the speaker (#1047), off by default (``graphics.type.where``).
+
+Runs after the pictures and cards are planned and before the captions. It chooses sentences (`chosen`), groups their
+words and decides sizes and lines (`rushes.bigtype.words`), finds how the speaker is framed and where each block stands
+(`rushes.bigtype.place`), and draws one transparent clip per scene: the light falling off behind the speaker, and the
+words (`rushes.bigtype.draw`). ``work/type.json`` records every word's text, size, place and frame; the render reads the
+framing from it (``views``), the captions leave out what it shows, qa measures it on the finished picture.
+
+A sentence is left to the captions, with the reason in ``skipped``, where a card, a drawn scene, a screen recording or a full camera
+beat is on screen, or where no place is clear of the people in the picture.
+
+Invariants:
+- Off writes an empty record and no clip. Test: tests/test_spokentype_stage.py::test_off_draws_nothing
+- A drawn scene has the picture to itself. Test: tests/test_spokentype_stage.py::test_a_drawn_scene_has_the_picture_to_itself
+- A word shows within two frames of being said. Test: tests/test_spokentype_stage.py::test_words_come_on_time
+- A sentence without a clear place stays with the captions. Test: tests/test_spokentype_stage.py::test_no_room_leaves_the_captions
+"""
+
+from __future__ import annotations
+
+import math
+import shutil
+from collections import deque
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from .. import overlays
+from ..artifacts import read_artifact, write_artifact
+from ..bigtype import draw as D
+from ..bigtype import place as P
+from ..bigtype import words as W
+from ..bigtype.saved import is_on
+from ..broll import opaque_frames
+from ..caption_scrim import contrast
+from ..engines.face import FaceReq
+from ..engines.matte import MatteReq, decode_range, display_size, read_alpha
+from ..engines.ports import EngineError
+from ..ffpipe import Pipe
+from ..media import count_frames, fps_rational
+from ..pipeline import Ctx, StageFailed, stage
+from ..render.camera import ease, moved_box, rect, transform_at
+from ..render.moves_io import load_segments
+from ..thumbs import burned
+from ..timeline import Piece, from_dicts, output_fps, video_offset_s, video_tail_clone_frames
+from ..util import log, put_in_place
+from ..vocab import correct, names_in
+
+DIR = "spokentype"
+UNDER = ("broll", "cards", "camoverlay", "graphics", "chapterstrip", "scenes")  # the steps before whose pictures count
+Z = 7  # over B-roll (5) and a full camera beat (6), under the camera card (10) and cards
+LEAD_S = 0.7  # the framing and the shade go over before the first word
+TAIL_S = 0.8  # and back after the last
+HOLD_S = 0.75  # a block stays this long after its last word, when nothing follows
+JOIN_S = 1.4  # chosen sentences closer than this share a scene
+JOIN_WIDE_S = 4.0  # in a wide frame longer pauses too: the framing stays and only the light comes back
+NEAR_CUT = 9  # frames: a scene starts or ends at a cut this close instead of gliding
+KEY_SCORE = 0.35  # ``where = "key"``: a sentence below this never becomes type
+KEY_SHARE = 0.34  # and at most this share of the sentences does
+NO_ROOM = "no place is clear of the people in the picture"
+SHORTEST_S = 0.35  # a block that shows for less cannot be read
+ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
+CUTTER = "matte/mediapipe"  # finds people where the profile makes no cut-out
+CUT_W = 640
+ROUND = np.ones((3, 3), np.uint8)  # it is a coarse one
+READ_S = 0.7  # and neither half may show for less than this
+BUSIER = 0.25  # and so much deeper at most over a restless picture
+LIGHTEST = 0.45  # the shade over footage starts here and deepens until the words read
+PAUSE_S = 1.2  # no block for longer than this: the light starts to come back
+OPEN_S = 3.0  # and in a pause this long it is all back
+EASE_IN_S, EASE_OUT_S = 0.9, 1.2  # how slowly the light goes and comes back
+DARK = 0.85  # the shade beside a speaker: some of the room stays visible
+DEEPEST = 0.96  # as deep as it may get where the words need it
+SOFTER = 0.75  # words this much smaller are taken to keep the softer shade
+WASH_S = 0.3  # it moves from one block to the next over this long
+SKIN = 0.24  # how much of the shade falls on the person's own dark side
+INK = (247, 245, 240)
+SHADE = (17, 16, 15)
+MARGIN = 0.055
+CONTRAST = 6.6  # planned with full ink; qa asks 4.5 of the picture as it is, where thin letters lose some
+SMALLEST = {False: 0.058, True: 0.072}  # base size: share of a wide frame's height, of a tall frame's width
+LARGEST = {False: 0.1, True: 0.118}
+
+
+def settings(ctx: Ctx) -> dict[str, Any]:
+    """``graphics.type`` with the defaults this stage adds (a profile that names none of them reads as it always did)."""
+    t = dict(ctx.p("graphics.type") or {})
+    return {
+        "where": str(t.get("where", "off")),
+        "fonts": str(t.get("fonts", "editorial")),
+        "size": float(t.get("size", 1.0)),
+        "side": str(t.get("side", "auto")),
+        "dark": float(t.get("dark", DARK)),
+        "zoom": float(t.get("max_zoom", P.MAX_ZOOM)),
+        "ink": str(t.get("colour", "") or ""),
+        "entrance": str(t.get("entrance", "words")),
+    }
+
+
+@dataclass
+class Said:
+    """One spoken sentence on the output timeline."""
+
+    sid: int
+    words: list[W.Word]
+    f0: int = 0
+    f1: int = 0
+
+
+def stutters(ws: list[W.Word]) -> list[W.Word]:
+    """Without the false starts the voice still has: "we're, we're still, we're still on" is set as "we're still on"."""
+    out = [w for w in ws if not re_cut(w.text)]
+    if len(out) > 3 and W.bare(out[-1].text) in ("right", "okay", "ok", "yeah") and out[-2].text.endswith(","):
+        out = [*out[:-2], replace(out[-2], text=out[-2].text.rstrip(","))]  # "..., right?" is a habit, not the thought
+    k = 0
+    while k < len(out):
+        for n in (4, 3, 2, 1):
+            a, b = out[k : k + n], out[k + n : k + 2 * n]
+            if len(b) == n and [W.bare(x.text) for x in a] == [W.bare(x.text) for x in b]:
+                if n > 1 or a[-1].text.endswith((",", "-")) or W.bare(a[0].text) in ("the", "a", "i", "to", "and", "of", "we"):
+                    del out[k : k + n]
+                    k = max(0, k - 4) - 1
+                    break
+        k += 1
+    if out and out[0].i != ws[0].i and ws[0].text[:1].isupper():
+        out[0] = replace(out[0], text=out[0].text[:1].upper() + out[0].text[1:])
+    return out
+
+
+def re_cut(text: str) -> bool:
+    return text.endswith(("-", "\u2014")) and len(text) > 1
+
+
+def spoken(ctx: Ctx) -> list[Said]:
+    """The kept sentences with their words in output time, spelled as the captions spell them."""
+    from ..trims import is_filler  # noqa: PLC0415
+    from .captions import caption_stream, remove_pause_commas, sentence_starts, settle_capitals  # noqa: PLC0415
+    from .transcribe import listed_names, run_names  # noqa: PLC0415
+
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
+    ow, src, _ = caption_stream(words, edl, items)
+    listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or ""))]
+    correct(ow, src, listed, seen)
+    if str(ctx.p("transcribe.language", "en")).startswith(("en", "auto")):
+        settle_capitals(ow, sentence_starts(src, sents), [*listed, *seen])
+        remove_pause_commas(ow)
+    owner = {i: s["id"] for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    out: list[Said] = []
+    last = -1
+    for (t0, t1, text), i in zip(ow, src):
+        sid = owner.get(i, -1)
+        if not W.bare(str(text)) or is_filler(W.bare(str(text))):
+            continue
+        if not out or out[-1].sid != sid or i <= last:
+            out.append(Said(sid, []))
+        before = out[-1].words
+        if before and i - before[-1].i > 1 and before[-1].text.endswith(","):  # the comma of a hesitation left out
+            before[-1] = replace(before[-1], text=before[-1].text.rstrip(","))
+        before.append(W.Word(int(i), float(t0), float(t1), str(text)))
+        last = i
+    fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest"))
+    for s in out:
+        s.f0, s.f1 = round(s.words[0].t0 * fps), round(s.words[-1].t1 * fps)
+        s.words = stutters(s.words)
+    return [s for s in out if s.words]
+
+
+def chosen(ctx: Ctx) -> list[Said]:
+    """The sentences ``graphics.type.where`` asks for: all of them, or (``key``) the most telling third."""
+    where = settings(ctx)["where"]
+    rows = [s for s in spoken(ctx) if len(s.words) > 1 or W.is_number(s.words[0].text)]
+    if where == "all" or where == "off":
+        return rows if where == "all" else []
+    f = ctx.w("salience.json")
+    score = {r["id"]: float(r["score"]) for r in read_artifact(f, "salience")["sentences"]} if f.exists() else {}
+    told = [s for s in rows if 3 <= len(s.words) <= 28]
+    order = sorted(told, key=lambda s: (-score.get(s.sid, 0), s.f0))
+    order = [s for s in order if score.get(s.sid, 0) >= KEY_SCORE] or order[:1]  # plain talk: its best sentence
+    keep = {id(s) for s in order[: max(1, math.ceil(KEY_SHARE * len(rows)))]}
+    return [s for s in told if id(s) in keep]
+
+
+def matte_ranges(ctx: Ctx, placed: list) -> list[dict]:
+    """The pieces whose cut-out this stage uses, for the matte stage."""
+    said = chosen(ctx)
+    fps = output_fps(read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest"))
+    lead, tail = round(LEAD_S * fps), round((HOLD_S + TAIL_S) * fps)
+    return [
+        {"piece": k, "f0": p.f0, "f1": p.f1, "consumer": "spokentype"}
+        for k, (p, _, _) in enumerate(placed)
+        if any(s.f0 - lead < p.f1 and p.f0 < s.f1 + tail for s in said)
+    ]
+
+
+# ------------------------------------------------------------------------------------------------ the picture under it
+@dataclass
+class Shot:
+    """Consecutive output frames of one view of the recording."""
+
+    f0: int
+    f1: int
+    piece: int
+    face: tuple[float, float, float, float] | None  # the median face in the frame, after the camera moves
+    faces: int  # how many people the shot shows (median)
+    yaw: float | None
+    side: int = 0
+    view: P.View = P.WHOLE
+
+    @property
+    def speaker(self) -> bool:
+        return self.face is not None and self.faces == 1 and self.face[3] >= 0.09
+
+
+@dataclass
+class Scene:
+    f0: int
+    f1: int
+    said: list[Said]
+    lead: int = 0
+    tail: int = 0
+    shots: list[Shot] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Fit:
+    """How the source picture lies in the frame (``picture.fit``): frame share = ``a`` + ``b`` x source share."""
+
+    ax: float
+    bx: float
+    ay: float
+    by: float
+
+    @classmethod
+    def of(cls, src: tuple[int, int], out: tuple[int, int], how: str) -> Fit:
+        rx, ry = out[0] / src[0], out[1] / src[1]
+        k = max(rx, ry) if how == "crop" else min(rx, ry)
+        bx, by = k / rx, k / ry
+        return cls((1 - bx) / 2, bx, (1 - by) / 2, by)
+
+    def box(self, b: Any) -> tuple[float, float, float, float]:
+        return self.ax + b[0] * self.bx, self.ay + b[1] * self.by, b[2] * self.bx, b[3] * self.by
+
+
+def shots_of(pieces: list[Piece], track: dict, fit: Fit, segs: list, fps: float, off: float) -> list[Shot]:
+    """The pieces, split again where the recording itself cuts, each with its median face."""
+    faces = track.get("faces") or [] if track.get("face_engine") else []
+    cuts = [float(s["t"]) for s in track.get("scenes") or []]
+    out = []
+    for k, p in enumerate(pieces):
+        inner = sorted({p.f0 + round((t - p.src0) * fps) for t in cuts if p.src0 < t < p.src1})
+        edges = [p.f0, *[f for f in inner if p.f0 + 2 < f < p.f1 - 2], p.f1]
+        for a, b in zip(edges, edges[1:]):
+            t0, t1 = p.src0 + (a - p.f0) / fps, p.src0 + (b - p.f0) / fps
+            rows = [s for s in faces if t0 - 0.1 <= float(s["t"]) <= t1 + 0.1]
+            if not rows and faces:
+                rows = [min(faces, key=lambda s: abs(float(s["t"]) - (t0 + t1) / 2))]
+            seen = [s for s in rows if s.get("box")]
+            boxes = []
+            for s in seen:
+                m = moved_box(s["box"], segs, min(b - 1, max(a, p.f0 + round((float(s["t"]) - p.src0) * fps))))
+                if m:
+                    boxes.append(fit.box(m))
+            many = [int(s.get("n") or (1 if s.get("box") else 0)) for s in rows]
+            yaws = [float(s["yaw"]) for s in seen if s.get("yaw") is not None]
+            ok = len(boxes) >= max(1, 0.5 * len(rows))
+            face = tuple(float(v) for v in np.median(np.array(boxes), axis=0)) if ok else None
+            out.append(Shot(a, b, k, face, int(np.median(many)) if many else 0, float(np.median(yaws)) if yaws else None))
+    return out
+
+
+def alike(a: Shot, b: Shot) -> bool:
+    """The same person in the same framing: one side for both."""
+    if not (a.speaker and b.speaker) or a.face is None or b.face is None:
+        return a.speaker == b.speaker
+    dx = abs(a.face[0] + a.face[2] / 2 - b.face[0] - b.face[2] / 2)
+    return dx < 0.17 and 0.6 < a.face[3] / b.face[3] < 1.67
+
+
+def frame_shots(shots: list[Shot], cfg: dict, tall: bool, aspect: float) -> None:
+    """The side and the view of every speaker shot; like shots in a row take the same side, size and place."""
+    k = 0
+    while k < len(shots):
+        j = k + 1
+        while j < len(shots) and alike(shots[j - 1], shots[j]):
+            j += 1
+        run = shots[k:j]
+        if run[0].speaker:
+            n = [s.f1 - s.f0 for s in run]
+            yaw = [s.yaw for s in run for _ in range(max(1, s.f1 - s.f0)) if s.yaw is not None]
+            mid = np.average(np.array([s.face for s in run]), axis=0, weights=n)
+            side = P.side_for(mid, float(np.median(yaw)) if yaw else None, cfg["side"])
+            whole = P.frame_for(mid, side, tall, aspect, cfg["zoom"])
+            for s in run:
+                same = (s.face[0] + (s.face[2] - mid[2]) / 2, s.face[1], mid[2], mid[3])  # type: ignore[index]
+                s.side, s.view = side, replace(P.frame_for(same, side, tall, aspect, cfg["zoom"]), s=whole.s)
+        k = j
+
+
+# ------------------------------------------------------------------------------------------------ one pass over a scene
+class Under:
+    """What lies under a scene: the base picture and the cut-out as the frame shows them, one output frame at a time."""
+
+    def __init__(self, ctx: Ctx, pieces: list[Piece], ing: dict, fit: Fit, segs: list, fps: float, src: tuple[int, int]):
+        self.pieces, self.fit, self.segs, self.fps, self.src = pieces, fit, segs, fps, src
+        self.rush = Path(str(ing["main"]))
+        self.off = video_offset_s(ing, "main")
+        self.tail = video_tail_clone_frames(ing, "main", fps)
+        self.spans = [s for s in _broll(ctx) if s.get("clip")]
+        self.matte: dict[int, tuple[Path, int, int]] = {}
+        self.lit: dict[str, np.ndarray] = {}  # block -> where people stand while it shows (map size, 0..1, soft)
+        f = ctx.w("matte.json")
+        if f.exists() and ctx.p("matte.enabled", False):
+            doc = read_artifact(f, "matte")
+            if doc.get("role") == "main":
+                for name, rec in (doc.get("pieces") or {}).items():
+                    path = ctx.w("matte") / f"{name}.mkv"
+                    if path.exists() and not rec.get("skipped"):
+                        a, b = rec.get("out") or (pieces[int(rec["piece"])].f0, pieces[int(rec["piece"])].f1)
+                        self.matte[int(rec["piece"])] = (path, int(a), int(b))
+
+    def covered(self, f: int) -> float:
+        """How much of the frame B-roll hides at output frame ``f``."""
+        for s in self.spans:
+            if int(s["f0"]) <= f < int(s["f1"]):
+                solid = opaque_frames(s, self.fps)
+                if solid is None or f < solid[0]:
+                    top = solid[0] if solid else (int(s["f0"]) + int(s["f1"])) // 2
+                    return min(1.0, (f - int(s["f0"]) + 1) / max(1, top - int(s["f0"]) + 1))
+                return 1.0 if f < solid[1] else max(0.0, (int(s["f1"]) - f) / max(1, int(s["f1"]) - solid[1] + 1))
+        return 0.0
+
+    def warp(self, img: np.ndarray, f: int, view: P.View, size: tuple[int, int], soft: bool = True) -> np.ndarray:
+        """A source picture where output frame ``f`` shows it: camera move, fit, then the framing."""
+        h, w = img.shape[:2]
+        x0, y0, rw, rh = rect(*transform_at(self.segs, f))
+        # frame share u -> before the framing (view) -> source share after the move -> source share
+        bx, by = 1 / (view.s * self.fit.bx), 1 / (view.s * self.fit.by)
+        ax, ay = (view.x - self.fit.ax) / self.fit.bx, (view.y - self.fit.ay) / self.fit.by
+        m = np.array([[bx * rw * w / size[0], 0, (x0 + ax * rw) * w], [0, by * rh * h / size[1], (y0 + ay * rh) * h]], np.float64)
+        shrink = m[0, 0] > 1.6
+        flags = (cv2.INTER_AREA if shrink else cv2.INTER_LINEAR) | cv2.WARP_INVERSE_MAP
+        mode = cv2.BORDER_REPLICATE if soft else cv2.BORDER_CONSTANT
+        return cv2.warpAffine(img, m, size, flags=flags, borderMode=mode)
+
+    def alphas(self, f0: int, f1: int) -> Iterator[np.ndarray | None]:
+        """The cut-out of the frames ``[f0, f1)`` at the source's size, None where a piece has none."""
+        for k, p in enumerate(self.pieces):
+            a, b = max(f0, p.f0), min(f1, p.f1)
+            if b <= a:
+                continue
+            rec = self.matte.get(k)
+            if rec is None or rec[1] > a or rec[2] < b:
+                yield from (None for _ in range(a, b))
+                continue
+            it = read_alpha(rec[0])
+            for n, frame in enumerate(it):
+                if n >= b - rec[1]:
+                    break
+                if n >= a - rec[1]:
+                    yield frame
+            it.close()  # type: ignore[attr-defined]
+
+    def pictures(self, f0: int, f1: int, width: int) -> Iterator[np.ndarray]:
+        """The recording's frames ``[f0, f1)``, small and grey."""
+        size = (width, max(2, round(width * self.src[1] / self.src[0] / 2) * 2))
+        yield from (cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY) for _, rgb in self.colours(f0, f1, size))
+
+    def colours(self, f0: int, f1: int, size: tuple[int, int]) -> Iterator[tuple[int, np.ndarray]]:
+        """The recording's frames ``[f0, f1)`` with their output frame, as RGB of ``size``."""
+        for p in self.pieces:
+            a, b = max(f0, p.f0), min(f1, p.f1)
+            if b <= a:
+                continue
+            s0 = max(0, round((p.src0 + self.off) * self.fps)) + a - p.f0
+            got, last = 0, np.zeros((size[1], size[0], 3), np.uint8)
+            for last in decode_range(self.rush, s0, s0 + b - a, self.fps, tail_clone=self.tail, size=size):
+                yield a + got, last
+                got += 1
+            yield from ((a + k, last) for k in range(got, b - a))
+
+    def footage(self, f0: int, f1: int, size: tuple[int, int], grey: bool = True) -> dict[int, np.ndarray]:
+        """The B-roll frames that hide the recording there, small and (``grey``) without colour, by output frame."""
+        out: dict[int, np.ndarray] = {}
+        for s in self.spans:
+            a, b = max(f0, int(s["f0"])), min(f1, int(s["f1"]))
+            if b <= a:
+                continue
+            k = a - int(s["f0"])
+            for n, rgb in enumerate(decode_range(Path(s["clip"]), k, k + b - a, self.fps, size=size)):
+                out[a + n] = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY) if grey else rgb
+        return out
+
+
+def _broll(ctx: Ctx) -> list[dict]:
+    from .broll import load_spans  # noqa: PLC0415
+
+    return load_spans(ctx)
+
+
+@dataclass
+class Maps:
+    """Every frame of a scene at map size: who is in the way, and how bright the picture is."""
+
+    people: np.ndarray  # frames x h x w, uint8 0..255
+    grey: np.ndarray  # frames x h x w, uint8
+    cut: list[bool]  # a cut-out exists on that frame
+
+
+def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
+    """The scene at map size, with the framing on: the cut-outs, else a person's outline guessed from the face and from
+    what moves in a still shot; faces found in the B-roll; and every card or label already on screen."""
+    w, h = size
+    n = sc.f1 - sc.f0
+    people, grey, cut = np.zeros((n, h, w), np.uint8), np.zeros((n, h, w), np.uint8), [False] * n
+    shot_at = lambda f: next((s for s in sc.shots if s.f0 <= f < s.f1), sc.shots[-1])  # noqa: E731
+    for f, img in zip(range(sc.f0, sc.f1), under.pictures(sc.f0, sc.f1, 2 * w)):
+        grey[f - sc.f0] = under.warp(img, f, shot_at(f).view, size)
+    small = (w * 2, max(2, round(w * 2 * under.src[1] / under.src[0])))
+    for f, a in zip(range(sc.f0, sc.f1), under.alphas(sc.f0, sc.f1)):
+        if a is not None:
+            m = cv2.resize(a, small, interpolation=cv2.INTER_AREA)
+            people[f - sc.f0] = np.clip(under.warp(m, f, shot_at(f).view, size, soft=False) * 255, 0, 255)
+            cut[f - sc.f0] = True
+    known = list(cut)
+    if any(s.face and not all(cut[max(s.f0, sc.f0) - sc.f0 : min(s.f1, sc.f1) - sc.f0]) for s in sc.shots):
+        for k, m in enumerate(quick_people(ctx, under, sc) or []):  # hands held still do not show as movement
+            if not cut[k]:
+                f = sc.f0 + k
+                seen = np.clip(under.warp(m, f, shot_at(f).view, size, soft=False) * 255, 0, 255).astype(np.uint8)
+                people[k], known[k] = cv2.dilate(seen, ROUND), True
+    for s in sc.shots:
+        a, b = max(s.f0, sc.f0) - sc.f0, min(s.f1, sc.f1) - sc.f0
+        if b <= a or all(cut[a:b]) or not s.face:
+            continue
+        guess = outline(s.view.box(s.face), w, h)
+        if not all(known[a:b]):
+            guess = np.maximum(guess, movement(grey[a:b]))
+        people[a:b] = np.maximum(people[a:b], guess[None])
+    for f, img in under.footage(sc.f0, sc.f1, size).items():
+        if under.covered(f) >= 0.5:
+            grey[f - sc.f0], people[f - sc.f0], cut[f - sc.f0] = img, 0, False
+    everybody = people_faces(ctx, under, sc, cut)  # in a shot, not only the largest face
+    if everybody is None:  # nobody can say where the others are: such a shot takes no words
+        for s in (s for s in sc.shots if s.faces > 1):
+            people[max(0, s.f0 - sc.f0) : max(0, s.f1 - sc.f0)] = 255
+    for f, box in everybody or []:
+        s = shot_at(f)
+        b = moved_box(box, under.segs, f)
+        if b and under.covered(f) < 0.5:
+            mask = outline(s.view.box(under.fit.box(b)), w, h)
+            a, z = max(s.f0, f - 4, sc.f0) - sc.f0, min(s.f1, f + 9, sc.f1) - sc.f0
+            people[a:z] = np.maximum(people[a:z], mask[None])
+    for a, b, box in broll_faces(ctx, under, sc):
+        _mark(people[max(0, a - sc.f0) : b - sc.f0], box)
+    for a, b, box in burned_text(under, sc.f0, sc.f1, shot_at):
+        _mark(people[a - sc.f0 : b - sc.f0], box)
+    for o in _others(ctx):
+        a, b = round(o["out0"] * under.fps) - 3, round(o["out1"] * under.fps) + 3
+        if a < sc.f1 and sc.f0 < b:
+            box = o.get("content") or o["box"]
+            _mark(people[max(0, a - sc.f0) : max(0, b - sc.f0)], (box["x"], box["y"], box["w"], box["h"]))
+    return Maps(people, grey, cut)
+
+
+def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
+    """A coarse cut-out of the people in a small clip: good enough to keep words off them, never for the light. None
+    where the engine is not installed."""
+    try:
+        return Path(ctx.engines.select("matte", remote="off", choice=CUTTER).run(MatteReq(clip, 0, frames, fps), ctx).alpha)
+    except (EngineError, OSError) as e:
+        log(f"spokentype: people are found by their faces and by what moves ({str(e)[:160]})")
+        return None
+
+
+def quick_people(ctx: Ctx, under: Under, sc: Scene) -> list[np.ndarray] | None:
+    """`quick_cut` of a scene's frames of the recording."""
+    n, size = sc.f1 - sc.f0, (CUT_W, max(2, round(CUT_W * under.src[1] / under.src[0] / 2) * 2))
+    clip = ctx.w(DIR) / "people.mkv"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    r = fps_rational(under.fps)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
+    cmd += ["-framerate", f"{r.numerator}/{r.denominator}", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)]
+    proc = Pipe(cmd, stdin=True)
+    try:
+        for _, rgb in under.colours(sc.f0, sc.f1, size):
+            proc.stdin.write(rgb.tobytes())  # type: ignore[union-attr]
+        if proc.finish()[0] != 0:
+            return None
+        alpha = quick_cut(ctx, clip, n, under.fps)
+        small = (P.MAP_W * 2, max(2, round(P.MAP_W * 2 * under.src[1] / under.src[0])))
+        got = [cv2.resize(a, small, interpolation=cv2.INTER_AREA) for a in read_alpha(alpha)] if alpha else []
+        return got[:n] if len(got) >= n else None
+    finally:
+        clip.unlink(missing_ok=True)
+
+
+def burned_text(
+    under: Under, f0: int, f1: int, shot_at: Callable[[int], Shot], every_s: float = 1.0
+) -> list[tuple[int, int, tuple[float, float, float, float]]]:
+    """Text the footage itself shows on ``[f0, f1)`` (a clock, a counter, a sign), as frames and a box of the frame:
+    what is text on neighbouring looks of one picture (`thumbs.burned`)."""
+    cuts = {f0, f1, *(p.f0 for p in under.pieces)}
+    cuts |= {int(s[k]) for s in under.spans for k in ("f0", "f1")}
+    edges = sorted(c for c in cuts if f0 <= c <= f1)
+    size = (burned.WIDTH, max(2, round(burned.WIDTH * under.src[1] / under.src[0] / 2) * 2))
+    out = []
+    for a, b in zip(edges, edges[1:]):
+        n = max(min(burned.LOOKS, b - a), math.ceil((b - a) / (every_s * under.fps)))
+        at = [a + int((k + 0.5) * (b - a) / n) for k in range(n)]
+        looks = []
+        for f in at:
+            over = under.covered(f) >= 0.5
+            if over:
+                rgb = under.footage(f, f + 1, size, grey=False)[f]
+            else:
+                rgb = next(under.colours(f, f + 1, size))[1]
+            looks.append(
+                [
+                    box
+                    for x, y, w, h in burned.text_boxes(rgb)
+                    if (box := _shown_at(under, f, (x / size[0], y / size[1], w / size[0], h / size[1]), over, shot_at))
+                ]
+            )
+        for k in range(n):
+            text = burned.steady(looks[max(0, k - 1) : k + 2])
+            start, end = at[k - 1] if k else a, at[k + 1] if k + 1 < n else b
+            out += [(start, end, box) for box in looks[k] if box in text]
+    return out
+
+
+def _shown_at(
+    under: Under, f: int, box: tuple[float, float, float, float], over: bool, shot_at: Callable[[int], Shot]
+) -> tuple[float, float, float, float] | None:
+    """Where the frame shows a box of the picture on output frame ``f``; None outside of it."""
+    if not over:
+        moved = moved_box(box, under.segs, f)
+        if moved is None:
+            return None
+        box = shot_at(f).view.box(under.fit.box(moved))
+    return box if box[0] < 1 and box[1] < 1 and box[0] + box[2] > 0 and box[1] + box[3] > 0 else None
+
+
+def text_under(ctx: Ctx, doc: dict) -> list[tuple[int, tuple[float, float, float, float]]]:
+    """For the check of the finished video: text in the footage while a block shows, as an output frame and a box. It is
+    looked for at other moments than when the places were chosen."""
+    ing, edl = read_artifact(ctx.w("ingest.json"), "ingest"), read_artifact(ctx.w("edl.json"), "edl")
+    pic = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+
+    src, fps = display_size(Path(str(ing["main"]))), float(doc["fps"])
+    fit = Fit.of(src, (int(doc["width"]), int(doc["height"])), str(pic.get("fit", "pad")))
+    under = Under(ctx, from_dicts(edl["pieces"], fps), ing, fit, load_segments(ctx), fps, src)
+    out = []
+    for sc in doc["scenes"]:
+        shots = [Shot(s["f0"], s["f1"], 0, None, 0, None, 0, P.View(*s["view"])) for s in sc["shots"]]
+        for g in (g for g in doc["groups"] if g["scene"] == sc["id"]):
+            at = lambda f, shots=shots: next((s for s in shots if s.f0 <= f < s.f1), shots[-1])  # noqa: E731
+            for a, b, box in burned_text(under, g["f0"], g["f1"], at, 0.5):
+                out.append(((a + b) // 2, box))
+                out.append((b - 1, box))
+    return out
+
+
+def _mark(m: np.ndarray, box: Any) -> None:
+    h, w = m.shape[1:]
+    x0, y0 = max(0, math.floor(box[0] * w)), max(0, math.floor(box[1] * h))
+    m[:, y0 : max(y0, math.ceil((box[1] + box[3]) * h)), x0 : max(x0, math.ceil((box[0] + box[2]) * w))] = 255
+
+
+def outline(face: tuple[float, float, float, float], w: int, h: int) -> np.ndarray:
+    """A head and shoulders round a face box: what a person is sure to cover when there is no cut-out."""
+    x, y, fw, fh = face
+    out = np.zeros((h, w), np.uint8)
+    cx = (x + fw / 2) * w
+    cv2.ellipse(
+        out,
+        (round(cx), round((y + 0.42 * fh) * h)),
+        (max(1, round(0.85 * fw * w)), max(1, round(0.85 * fh * h))),
+        0,
+        0,
+        360,
+        255,
+        -1,
+    )
+    top, wide = min(h, (y + 1.05 * fh) * h), 1.75 * fw * w
+    low = min(h, top + 0.6 * fh * h)
+    body = [
+        [cx - wide * 0.45, top],
+        [cx + wide * 0.45, top],
+        [cx + wide, low],
+        [cx + wide * 1.15, h],
+        [cx - wide * 1.15, h],
+        [cx - wide, low],
+    ]
+    cv2.fillConvexPoly(out, np.round(np.array(body)).astype(np.int32), 255)
+    return out  # fmt: skip
+
+
+def movement(grey: np.ndarray) -> np.ndarray:
+    """Where a still camera sees something move at any time (hands, mostly); empty when the camera itself moves."""
+    step = max(1, len(grey) // 60)
+    part = grey[::step].astype(np.int16)
+    if len(part) < 3:
+        return np.zeros(grey.shape[1:], np.uint8)
+    away = np.abs(part - np.median(part, axis=0).astype(np.int16)) > 26
+    if float(np.median(away.mean(axis=(1, 2)))) > 0.2:
+        return np.zeros(grey.shape[1:], np.uint8)
+    hit = (away.sum(axis=0) >= 2).astype(np.uint8) * 255
+    hit = cv2.morphologyEx(hit, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    return cv2.dilate(hit, np.ones((5, 5), np.uint8))
+
+
+def _others(ctx: Ctx) -> list[dict]:
+    """What other steps already put over the picture."""
+    return [o for o in overlays.floating(overlays.load(ctx)) if o.get("owner") not in ("spokentype", "captions") and o.get("box")]
+
+
+def people_faces(
+    ctx: Ctx, under: Under, sc: Scene, cut: list[bool]
+) -> list[tuple[int, tuple[float, float, float, float]]] | None:
+    """Every face in a scene's own picture (output frame and box in the source) where no cut-out says who stands where:
+    analyze keeps the largest one only. None when no face finder runs here."""
+    if all(cut) or all(s.speaker or s.faces == 0 and s.face is None for s in sc.shots):
+        return []
+    step = max(1, round(under.fps / 5))
+    size = (640, max(2, round(640 * under.src[1] / under.src[0] / 2) * 2))
+    kept = [(f, rgb) for f, rgb in under.colours(sc.f0, sc.f1, size) if (f - sc.f0) % step == 0]
+    return faces_at(ctx, kept)
+
+
+def faces_at(ctx: Ctx, frames: list[tuple[int, np.ndarray]]) -> list[tuple[int, tuple[float, float, float, float]]] | None:
+    """Every face on these frames (a number and an RGB picture each); None when no face finder runs here."""
+    if not frames:
+        return []
+    h, w = frames[0][1].shape[:2]
+    clip = ctx.w("scratch") / "spokentype-look.mkv"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-framerate", "5"]
+    proc = Pipe([*cmd, "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)], stdin=True)
+    try:
+        for _, rgb in frames:
+            proc.stdin.write(rgb.tobytes())  # type: ignore[union-attr]
+    except BaseException:
+        proc.abort()
+        raise
+    code, err = proc.finish()
+    if code != 0:
+        log(f"spokentype: the frames for the face check could not be written: {err[-200:]}")
+        return None
+    rows = _faces_in(ctx, clip, 5.0, f"{ctx.stage} {frames[0][0]}-{frames[-1][0]} {len(frames)}")
+    clip.unlink(missing_ok=True)
+    if rows is None:
+        return None
+    at = [(frames[k][0], r["boxes"]) for r in rows if (k := round(r["t"] * 5)) < len(frames)]
+    return [(f, tuple(b[:4])) for f, boxes in at for b in boxes]
+
+
+def broll_faces(ctx: Ctx, under: Under, sc: Scene) -> list[tuple[int, int, tuple[float, float, float, float]]]:
+    """Faces in the B-roll of a scene (output frames and box), when this machine has a face finder."""
+    spans = [s for s in under.spans if int(s["f0"]) < sc.f1 and sc.f0 < int(s["f1"])]
+    out: list[tuple[int, int, tuple[float, float, float, float]]] = []
+    for s in spans:
+        for row in _faces_in(ctx, Path(s["clip"]), 4.0, str(s["clip"])) or []:
+            f = int(s["f0"]) + round(float(row["t"]) * under.fps)
+            for b in row.get("boxes") or []:
+                grown = (b[0] - 0.25 * b[2], b[1] - 0.35 * b[3], 1.5 * b[2], 1.6 * b[3])
+                out.append((f - 8, f + 9, grown))
+    return out
+
+
+def _faces_in(ctx: Ctx, clip: Path, fps: float, name: str) -> list[dict] | None:
+    import json  # noqa: PLC0415
+
+    memo = ctx._shared.setdefault("spokentype_faces", {})
+    if name not in memo:
+        try:
+            res = ctx.engines.select("face").run(FaceReq(rush=clip, fps=fps, width=640), ctx)
+            memo[name] = [json.loads(x) for x in Path(res.path).read_text("utf-8").splitlines() if x.strip()]
+            memo[name] = [r for r in memo[name] if "boxes" in r]
+        except Exception as e:  # noqa: BLE001 - without a face finder the calmest place still holds
+            log(f"spokentype: no face check of {clip.name} ({type(e).__name__}: {e})")
+            memo[name] = None
+    return memo[name]
+
+
+# ------------------------------------------------------------------------------------------------ planning
+def scenes_of(said: list[Said], shots: list[Shot], fps: float, total: int, join: float = JOIN_S) -> list[Scene]:
+    """Neighbouring sentences share a scene: the framing goes over once, not at every full stop."""
+    out: list[Scene] = []
+    for s in said:
+        if out and s.f0 - out[-1].said[-1].f1 <= join * fps:
+            out[-1].said.append(s)
+        else:
+            out.append(Scene(0, 0, [s]))
+    for k, sc in enumerate(out):
+        room = out[k + 1].said[0].f0 - round(LEAD_S * fps) if k + 1 < len(out) else total
+        span(
+            sc,
+            sc.said[0].f0,
+            sc.said[-1].f1 + round(HOLD_S * fps),
+            out[k - 1].f1 if k else 0,
+            room,
+            shots,
+            fps,
+            total,
+            round(HOLD_S * fps) - 2,
+        )
+    return out
+
+
+def span(sc: Scene, a: int, b: int, low: int, high: int, shots: list[Shot], fps: float, total: int, early: int = 0) -> None:
+    """Set a scene's frames round its words ``[a, b)``, inside ``[low, high)``: it starts and ends at a cut of the picture
+    when one is near, else it glides over and back. ``early``: how many of the last frames a cut may take away."""
+    cuts = sorted({s.f0 for s in shots} | {total})
+    lead, tail = round(LEAD_S * fps), round(TAIL_S * fps)
+    cut = max((c for c in cuts if c <= a + 1), default=0)
+    if cut >= low and a - cut <= lead + NEAR_CUT:
+        sc.f0, sc.lead = cut, 0
+    else:
+        sc.f0 = max(low, a - lead)
+        sc.lead = max(0, a - sc.f0)
+    b = min(b, max(high, a + 2))
+    cut = min((c for c in cuts if c >= b - early and c > a), default=total)
+    if cut <= b + tail and cut <= max(high, b):
+        sc.f1, sc.tail = cut, 0
+    else:
+        sc.f1 = max(b, min(high, b + tail))
+        sc.tail = sc.f1 - b
+    sc.shots = [s for s in shots if s.f0 < sc.f1 and sc.f0 < s.f1]
+
+
+def grouped(sc: Scene, said: Said, edits: dict[int, dict]) -> list[list[W.Word]]:
+    """A sentence's groups; one never runs across a cut to somebody who stands on the other side."""
+    turns = [b.f0 for a, b in zip(sc.shots, sc.shots[1:]) if a.side != b.side]
+    rows: list[list[W.Word]] = [[]]
+    fps_cut = sorted(turns)
+    for w in said.words:
+        f = w.t0
+        if rows[-1] and any(rows[-1][-1].t0 < c <= f for c in fps_cut):
+            rows.append([])
+        rows[-1].append(w)
+    out = []
+    for row in rows:
+        k = 0
+        while k < len(row):  # a group the person measured out by hand comes first, the rest is split again
+            at = next((j for j in range(k, len(row)) if (edits.get(row[j].i) or {}).get("words")), None)
+            stop = len(row) if at is None else at
+            if stop > k:
+                out += W.split_groups(row[k:stop])
+            if at is None:
+                break
+            n = int(edits[row[at].i]["words"])
+            out.append(row[at : at + n])
+            k = at + n
+    return out
+
+
+def by_word(edits: list[dict], took: dict[int, float]) -> dict[int, dict]:
+    """The hand's changes by the index of the word they start on (an edit names its take time)."""
+    out = {}
+    for e in edits:
+        i = min(took, key=lambda k: abs(took[k] - float(e["t"])), default=None)
+        if i is not None and abs(took[i] - float(e["t"])) <= 0.15:
+            out[i] = e
+    return out
+
+
+def edited(ws: list[W.Word], e: dict) -> list[W.Word]:
+    """A group with the hand's text and big word: new words share the time of the old ones, in order."""
+    if e.get("text"):
+        new = str(e["text"]).split()
+        n, m = len(ws), len(new)
+        out = []
+        for k, text in enumerate(new):
+            a, b = ws[min(n - 1, k * n // m)], ws[min(n - 1, max(k * n // m, ((k + 1) * n - 1) // m))]
+            u = (k * n / m) % 1 if m > n else 0.0
+            out.append(W.Word(a.i, a.t0 + u * (a.t1 - a.t0), b.t1, text))
+        ws = out
+    if e.get("shift"):
+        ws = [replace(w, t0=max(0.0, w.t0 + float(e["shift"])), t1=w.t1 + float(e["shift"])) for w in ws]
+    return ws
+
+
+@dataclass
+class Block:
+    words: list[W.Word]
+    base: float  # pixels
+    box: tuple[float, float, float, float]
+    centre: tuple[float, float]
+    clear: float
+
+
+def area_for(shots: list[Shot], tall: bool) -> tuple[list[float], tuple[float, float]]:
+    """Where a block may stand (x, y, w, h), and where it would like its centre."""
+    sp = [s for s in shots if s.speaker]
+    if not sp or len(sp) < len(shots) and sum(s.f1 - s.f0 for s in sp) < 0.5 * sum(s.f1 - s.f0 for s in shots):
+        return ([0.07, 0.09, 0.86, 0.78], (0.5, 0.40)) if not tall else ([0.08, 0.10, 0.84, 0.70], (0.5, 0.36))
+    s = max(sp, key=lambda s: s.f1 - s.f0)
+    x, y, w, _h = s.view.box(s.face)
+    if tall:
+        bottom = y - 0.10
+        return [0.075, 0.075, 0.85, max(0.05, bottom - 0.075)], (0.5, 0.075 + 0.52 * max(0.05, bottom - 0.075))
+    if s.side < 0:
+        wide = x - 0.03 - MARGIN
+        return [MARGIN, 0.09, wide, 0.80], (MARGIN + wide * 0.47, 0.44)
+    left = x + w + 0.03
+    wide = 1 - MARGIN - left
+    return [left, 0.09, wide, 0.80], (left + wide * 0.53, 0.44)
+
+
+def place_block(
+    ws: list[W.Word], cfg: dict, size: tuple[int, int], people: np.ndarray, busy: np.ndarray, area: list[float],
+    want: tuple[float, float], e: dict, cap: float | None = None,
+) -> Block | None:  # fmt: skip
+    """The largest way to set the group that has a clear place; None when nothing readable fits."""
+    Wd, H = size
+    tall = H > Wd
+    unit = Wd if tall else H
+    small, large = SMALLEST[tall] * unit, LARGEST[tall] * unit * cfg["size"] * float(e.get("size", 1.0))
+    if cap is not None and not e.get("size"):
+        large = max(small, min(large, cap))
+    pair = cfg["fonts"]
+    if e.get("place"):
+        want = (float(e["place"][0]), float(e["place"][1]))
+    best: tuple[float, Block] | None = None
+    for share in (1.0, 0.86, 0.72, 0.6, 0.48, 0.38):
+        for deep in (1.0, 0.6):
+            room = (area[2] * share * Wd, min(area[3] * deep, 0.62 if not tall else 1.0) * H)
+            if e.get("lines"):
+                laid, base = by_hand(ws, e["lines"], pair, room, large)
+            else:
+                laid, base = W.set_lines(ws, lambda ln: D.line_width(pair, ln), room, large)
+            base = min(base, large)
+            if base < small:
+                continue
+            for shrink in (1.0, 0.86, 0.74):
+                b = base * shrink
+                if b < small:
+                    break
+                box = block_box(laid, pair, b, (0.0, 0.0), size)
+                spot = P.free_spot(people, busy, (box[2], box[3]), area, want)
+                if e.get("place"):  # the hand decides, inside the frame
+                    x = min(max(0.02, want[0] - box[2] / 2), 0.98 - box[2])
+                    y = min(max(0.02, want[1] - box[3] / 2), 0.98 - box[3])
+                    spot = P.Spot((x, y, box[2], box[3]), 0.0)
+                if spot is None:
+                    continue
+                c = (spot.box[0] + box[2] / 2, spot.box[1] + box[3] / 2)
+                off = 1.3 * abs(c[0] - want[0]) + 0.9 * abs(c[1] - want[1])
+                cost = -2.4 * math.log(b / large) + off + 25 * spot.clear
+                if best is None or cost < best[0]:
+                    best = (cost, Block(laid, b, (*spot.box[:2], box[2], box[3]), c, spot.clear))
+                break
+    return best[1] if best else None
+
+
+def by_hand(
+    ws: list[W.Word], counts: list[int], pair: str, room: tuple[float, float], large: float
+) -> tuple[list[W.Word], float]:
+    lines, k = [], 0
+    for q, n in enumerate(counts):
+        lines.append([replace(w, line=q) for w in ws[k : k + int(n)]])
+        k += int(n)
+    if k < len(ws):
+        lines.append([replace(w, line=len(lines)) for w in ws[k:]])
+    lines = [ln for ln in lines if ln]
+    wide = max(D.line_width(pair, ln) for ln in lines)
+    return [w for ln in lines for w in ln], min(large, room[0] / wide, room[1] / W.block_height(W.heights(lines)))
+
+
+def block_box(
+    ws: list[W.Word], pair: str, base: float, centre: tuple[float, float], size: tuple[int, int]
+) -> tuple[float, float, float, float]:
+    lines = [[w for w in ws if w.line == q] for q in range(ws[-1].line + 1)]
+    wide = max(D.line_width(pair, ln) for ln in lines) * base / size[0]
+    high = W.block_height(W.heights(lines)) * base / size[1]
+    return centre[0] - wide / 2, centre[1] - high / 2, wide, high
+
+
+def _blocked(ctx: Ctx, fps: float) -> list[tuple[int, int, str]]:
+    """Output frames the type stays away from, with the reason."""
+    out = [
+        (round(o["out0"] * fps), round(o["out1"] * fps), "a card is on screen")
+        for o in _others(ctx)
+        if o.get("owner") in ("graphics", "cards") and o.get("kind") != "credit"
+    ]
+    out += [
+        (round(o["out0"] * fps), round(o["out1"] * fps), "a drawn scene fills the frame")
+        for o in overlays.load(ctx, owners={"scenes"})
+    ]
+    f = ctx.w("layout.json")
+    if f.exists():
+        out += [
+            (int(a["f0"]), int(a["f1"]), "the camera fills the frame")
+            for a in read_artifact(f, "layout").get("appearances") or []
+        ]
+    f = ctx.w("screen.json")
+    if f.exists():
+        out += [
+            (int(d["f0"]), int(d["f1"]), "a screen recording is on screen")
+            for d in read_artifact(f, "screen").get("segments") or []
+            if "f0" in d and "f1" in d
+        ]
+    return out
+
+
+def ink_of(cfg: dict) -> tuple[int, int, int]:
+    h = cfg["ink"].lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)) if len(h) >= 6 else INK
+
+
+# ------------------------------------------------------------------------------------------------ the stage
+def _needs(profile: Any) -> list[str]:
+    if not is_on(profile):
+        return []
+    base = ["ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll"]
+    out = [f"work/{n}.json" for n in (*base, "layout", "matte")] + ["work/matte/**", "work/broll/**"]
+    return out + [f"work/overlays/{o}.json" for o in UNDER]
+
+
+def _inputs(ctx: Ctx) -> list[Path]:
+    if not is_on(ctx.profile):
+        return []
+    names = ("ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll")
+    paths = [*(ctx.w(f"{n}.json") for n in (*names, "layout", "matte"))]
+    others = [p for p in overlays.files(ctx) if p.stem in UNDER]
+    pair = D.PAIRS.get(settings(ctx)["fonts"])
+    # listed also while it is missing: its own key tells nothing in force from a change, by section
+    return (
+        [ctx.take / "edits.json", *(p for p in paths if p.exists())]
+        + others
+        + ([D.FONTS / pair.small, D.FONTS / pair.big] if pair else [])
+    )
+
+
+def _empty(ctx: Ctx, reason: str, where: str, skipped: list[dict] | None = None) -> None:
+    shutil.rmtree(ctx.w(DIR), ignore_errors=True)
+    overlays.clear(ctx, "spokentype")
+    doc = {"where": where, "reason": reason, "scenes": [], "groups": [], "skipped": skipped or []}
+    write_artifact(ctx.w("type.json"), "type", doc)
+    log(f"spokentype: {reason}")
+
+
+@stage(
+    "spokentype",
+    edits=("type",),
+    reads=["graphics.type", "render.width", "render.height", "matte.enabled", "transcribe.language", "transcribe.vocabulary",
+           "lint.proper", "graphics.lower_third", "graphics.title_card", "graphics.end_card", "graphics.callouts",
+           "broll.inserts", "package.title", "stages.skip", "face"],
+    inputs=_inputs,
+    outputs=["work/type.json"],
+    needs=_needs,
+    writes=[f"work/{DIR}/**", "work/overlays/spokentype.json"],
+    tool="ffmpeg",
+    mem_gb=2.0,
+    cpu_cost=4,
+)  # fmt: skip
+def spokentype(ctx: Ctx) -> None:
+    """The spoken words as large type beside the speaker, with the light falling off behind them."""
+    cfg = settings(ctx)
+    if cfg["where"] == "off":
+        _empty(ctx, 'graphics.type.where = "off"', "off")
+        return
+    if cfg["fonts"] not in D.PAIRS:
+        raise StageFailed(
+            f"graphics.type.fonts {cfg['fonts']!r} is unknown",
+            fix=f"use one of {', '.join(D.PAIRS)}",
+            detail="Choose one of the font pairs for the large words.",
+        )
+    ing, edl = read_artifact(ctx.w("ingest.json"), "ingest"), read_artifact(ctx.w("edl.json"), "edl")
+    pic = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+    fps = output_fps(edl, ing)
+    size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
+    tall = size[1] > size[0]
+
+    src = display_size(Path(str(ing["main"])))
+    pieces, segs = from_dicts(edl["pieces"], fps), load_segments(ctx)
+    total = max((p.f1 for p in pieces), default=0)
+    fit = Fit.of(src, size, str(pic.get("fit", "pad")))
+    an = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
+    shots = shots_of(pieces, (an.get("rushes") or {}).get("main") or {}, fit, segs, fps, 0.0)
+    frame_shots(shots, cfg, tall, size[0] / size[1])
+    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    took = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(words)}
+    edits = by_word(ctx.edits().get("type") or [], took)
+    skipped: list[dict] = []
+    said = []
+    bad = _blocked(ctx, fps)
+    for s in chosen(ctx):
+        why = next((w for a, b, w in bad if a < s.f1 and s.f0 < b), None)
+        if why:
+            skipped.append({"sentence": s.sid, "w0": s.words[0].i, "why": why})
+        else:
+            said.append(s)
+    if not said:
+        _empty(ctx, "no sentence was chosen", cfg["where"], skipped)
+        return
+    under = Under(ctx, pieces, ing, fit, segs, fps, src)
+    join = JOIN_S if tall or bad else JOIN_WIDE_S  # a card in between was placed for the whole picture
+    scenes = scenes_of(said, shots, fps, total, join)
+    shutil.rmtree(ctx.w(DIR), ignore_errors=True)
+    overlays.clear(ctx, "spokentype")
+    ctx.w(DIR).mkdir(parents=True, exist_ok=True)
+    ink = ink_of(cfg)
+    doc_scenes, doc_groups = [], []
+    frames_all = sum(sc.f1 - sc.f0 for sc in scenes)
+    done = 0
+    parts: list[tuple[Scene, Maps, list[dict]]] = []
+    for sc in scenes:
+        ctx.events.progress(fraction=0.3 * done / max(1, frames_all))
+        maps = look(ctx, under, sc, (P.MAP_W, max(2, round(P.MAP_W * size[1] / size[0]))))
+        rows = plan_scene(sc, maps, cfg, size, fps, edits, skipped, under, took)
+        done += sc.f1 - sc.f0
+        parts += trimmed(sc, maps, rows, shots, fps, total, join)
+    done, frames_all = 0, sum(sc.f1 - sc.f0 for sc, _, _ in parts)
+    for n, (sc, maps, rows) in enumerate(parts):
+        for r in rows:
+            seen = maps.people[r["f0"] - sc.f0 : r["f1"] - sc.f0].max(axis=0).astype(np.float32) / 255
+            under.lit[r["id"]] = cv2.GaussianBlur(seen, (0, 0), 0.03 * P.MAP_W)
+        shade, low = shade_for(sc, rows, maps, cfg, size, ink, under)
+        clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
+        draw_scene(ctx, total, clip, sc, rows, cfg, size, fps, ink, shade, under, (done, frames_all))
+        done += sc.f1 - sc.f0
+        boxes = np.array([r["box"] for r in rows])
+        x0, y0 = boxes[:, 0].min(), boxes[:, 1].min()
+        x1, y1 = (boxes[:, 0] + boxes[:, 2]).max(), (boxes[:, 1] + boxes[:, 3]).max()
+        overlays.register(
+            ctx, f"spoken-type-{n:02d}", "spoken-type", sc.f0 / fps, sc.f1 / fps, (0.0, 0.0, 1.0, 1.0), clip, Z,
+            content=(float(x0), float(y0), float(x1 - x0), float(y1 - y0)), layer="base",
+            text_px=round(min(w["size"] for r in rows for w in r["words"]) * size[1], 1),
+        )  # fmt: skip
+        doc_scenes.append(
+            {
+                "id": f"spoken-type-{n:02d}", "f0": sc.f0, "f1": sc.f1, "lead": sc.lead, "tail": sc.tail,
+                "clip": f"work/{DIR}/{clip.name}", "dark": round(shade.side, 4), "contrast": round(low, 2),
+                "cut_out": all(maps.cut),
+                "shots": [
+                    {"f0": max(s.f0, sc.f0), "f1": min(s.f1, sc.f1), "side": {-1: "left", 1: "right"}.get(s.side, "none"),
+                     "view": [round(v, 6) for v in (s.view.x, s.view.y, s.view.s)],
+                     **({"face": [round(v, 5) for v in s.view.box(s.face)]} if s.speaker else {})}
+                    for s in sc.shots
+                ],
+            }
+        )  # fmt: skip
+        doc_groups += [{**r, "scene": f"spoken-type-{n:02d}"} for r in rows]
+    if not doc_groups:
+        _empty(ctx, "no chosen sentence has a place clear of the people in the picture", cfg["where"], skipped)
+        return
+    pair = D.PAIRS[cfg["fonts"]]
+    write_artifact(
+        ctx.w("type.json"),
+        "type",
+        {
+            "where": cfg["where"], "reason": None, "width": size[0], "height": size[1], "fps": fps,
+            "fonts": {"pair": cfg["fonts"], "small": pair.small, "big": pair.big, "tracking": D.TRACKING},
+            "ink": "#{:02x}{:02x}{:02x}".format(*ink), "shade": "#{:02x}{:02x}{:02x}".format(*SHADE),
+            "appear_s": D.APPEAR_S, "leave_s": D.LEAVE_S, "blur_em": D.BLUR,
+            "scenes": doc_scenes, "groups": doc_groups, "skipped": skipped,
+        },
+    )  # fmt: skip
+    log(f"spokentype: {len(doc_groups)} blocks in {len(doc_scenes)} scenes, {len(skipped)} left to the captions")
+
+
+def plan_scene(
+    sc: Scene,
+    maps: Maps,
+    cfg: dict,
+    size: tuple[int, int],
+    fps: float,
+    edits: dict,
+    skipped: list[dict],
+    under: Under,
+    took: dict[int, float],
+) -> list[dict]:
+    """The scene's blocks: words, sizes, lines, places and frames."""
+    every: list[tuple[Said, list[W.Word], dict[int, float]]] = []
+    for s in sc.said:
+        score = dict(enumerate(W.weights(s.words, [False] * (len(s.words) - 1) + [True])))
+        at = {id(w): score[k] for k, w in enumerate(s.words)}
+        in_frames = Said(s.sid, s.words, s.f0, s.f1)
+        for g in grouped(replace(sc, shots=[replace(x, f0=x.f0 / fps) for x in sc.shots]), in_frames, edits):  # type: ignore[arg-type]
+            every.append((s, g, {k: at.get(id(w), 0.0) for k, w in enumerate(g)}))
+    top = {s.sid: max((v for t, _, q in every if t is s for v in q.values()), default=0.0) for s in sc.said}
+    rows, missing = lay_scene(sc, maps, cfg, size, fps, edits, under, took, list(every), top, None)
+    if len(rows) > 1:  # one size and one axis for the whole scene, as far as the people allow
+        sizes = [w["size"] / W.SIZES[w["level"]] for r in rows for w in r["words"][:1]]
+        middle = [r["box"][0] + r["box"][2] / 2 for r in rows]
+        house = (1.12 * float(np.median(sizes)) * size[1], float(np.median(middle)))
+        rows, missing = lay_scene(sc, maps, cfg, size, fps, edits, under, took, list(every), top, house)
+    skipped += missing
+    return rows
+
+
+def lay_scene(
+    sc: Scene, maps: Maps, cfg: dict, size: tuple[int, int], fps: float, edits: dict, under: Under, took: dict[int, float],
+    every: list[tuple[Said, list[W.Word], dict[int, float]]], top: dict[int, float], house: tuple[float, float] | None,
+) -> tuple[list[dict], list[dict]]:  # fmt: skip
+    """The blocks of a scene and the groups left out. ``house``: the scene's largest base size and its middle line."""
+    tall = size[1] > size[0]
+    usual = LARGEST[tall] * (size[0] if tall else size[1]) * cfg["size"]
+    shades = sorted({cfg["dark"], max(cfg["dark"], DEEPEST)})
+
+    def fit(
+        g: list[W.Word], q: list[float], sid: int, after: int, want: tuple[float, float] | None
+    ) -> tuple[dict | None, tuple[float, float] | None, float]:
+        """The block of one group that ends by frame ``after``: its record, its centre and its base size."""
+        e = edits.get(g[0].i) or {}
+        first = max(sc.f0, round(g[0].t0 * fps))
+        ws = edited(g, e)
+        score = q if len(ws) == len(g) else W.weights(ws)
+        ws = W.levels(ws, score, big=max(score) >= 0.48 or max(score) >= top[sid] - 1e-9)
+        if e.get("big") is not None:
+            at = int(e["big"])
+            ws = [replace(w, level="big" if k == at else "plain" if w.level == "big" else w.level) for k, w in enumerate(ws)]
+        ws = W.shown(ws)
+        turn = min((x.f0 for x in sc.shots if x.f0 > first and x.side != _shot(sc, first).side), default=sc.f1)
+        stop = min(after, round((ws[-1].t1 + HOLD_S) * fps), sc.f1, max(turn, round(ws[-1].t0 * fps) + 2))
+        if stop - first < 4:
+            return None, want, 0.0
+        a, b = first - sc.f0, stop - sc.f0
+        people = maps.people[a:b].max(axis=0).astype(np.float32) / 255
+        people = cv2.dilate((people > 0.3).astype(np.float32), np.ones((3, 3), np.uint8))
+        shots = [
+            x for x in sc.shots if x.f0 < stop and first < x.f1 and under.covered((max(x.f0, first) + min(x.f1, stop)) // 2) < 0.5
+        ]
+        area, wish = area_for(shots, tall)
+        if house is not None and shots and _inside((house[1], wish[1]), area):
+            wish = (house[1], wish[1])
+        if want is not None and _inside(want, area):  # blocks of a scene follow each other in the same place
+            wish = (wish[0] if any(x.speaker for x in shots) else want[0], 0.4 * wish[1] + 0.6 * want[1])
+        busy, cap = restless(maps.grey[a:b]) * (1 - shaded(sc, maps, first, stop, size, cfg)), house[0] if house else None
+        # where the style's own shade is enough for the words, else where the deepest one is
+        taken = [np.maximum(people, too_bright(sc, maps, first, stop, size, under, cfg, d)) for d in shades]
+        block = place_block(ws, cfg, size, taken[0], busy, area, wish, e, cap)
+        if len(taken) > 1 and (block is None or block.base < SOFTER * (cap or usual)):
+            deeper = place_block(ws, cfg, size, taken[1], busy, area, wish, e, cap)
+            if deeper and (block is None or block.base < SOFTER * deeper.base):
+                block = deeper
+        if block is None and e.get("big") is None and any(w.level == "big" for w in ws):  # a tight shot: less large
+            calm = [replace(w, level="strong" if w.level == "big" else w.level) for w in ws]
+            block = place_block(calm, cfg, size, taken[-1], busy, area, wish, e, cap)
+        if block is None:
+            return None, want, 0.0
+        laid = D.lay_words(block.words, cfg["fonts"], block.base, (block.centre[0] * size[0], block.centre[1] * size[1]))
+        on = [max(first, min(stop - 1, round(w.t0 * fps))) if cfg["entrance"] == "words" else first for w in block.words]
+        row = {
+            "id": f"type:{g[0].i}", "sentence": sid, "w0": g[0].i, "w1": g[-1].i, "f0": first, "f1": stop,
+            "t0": round(g[0].t0, 4), "t1": round(g[-1].t1, 4), "at": round(took.get(g[0].i, 0.0), 4),
+            "box": [round(v, 5) for v in block.box], "clear": round(block.clear, 4),
+            "words": [
+                {"w": w.i, "text": w.text, "f": f, "level": w.level, "line": w.line,
+                 "x": round(p["x"] / size[0], 6), "y": round(p["y"] / size[1], 6),
+                 "width": round(p["w"] / size[0], 6), "size": round(p["size"] / size[1], 6)}
+                for w, f, p in zip(block.words, on, laid)
+            ],
+            **({"edited": True} if e else {}),
+        }  # fmt: skip
+        return row, block.centre, block.base
+
+    def best(
+        g: list[W.Word], q: list[float], sid: int, after: int, want: tuple[float, float] | None
+    ) -> tuple[list[dict], tuple[float, float] | None, float, list[dict]]:
+        """The group as one block, or as two in a row where fewer words at a time stand clear, or clearly larger."""
+        if (edits.get(g[0].i) or {}).get("off"):
+            return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": "turned off by hand"}]
+        row, at, base = fit(g, q, sid, after, want)
+        whole = ([row], at, base, []) if row else None
+        by_hand = any(w.i in edits for w in g)
+        if not by_hand and len(g) >= 4 and (whole is None or base < ROOMY * usual):
+            k = W.halfway(g)
+            cut = round(g[k].t0 * fps)
+            long = min(cut - round(g[0].t0 * fps), min(after, round((g[-1].t1 + HOLD_S) * fps)) - cut) >= READ_S * fps
+            if whole is None or (long and min(k, len(g) - k) >= 3):
+                one = best(g[:k], q[:k], sid, cut, want)
+                two = best(g[k:], q[k:], sid, after, one[1])
+                if whole is None or (one[0] and two[0] and not one[3] and not two[3] and min(one[2], two[2]) >= 1.2 * base):
+                    small = min((v for v in (one[2], two[2]) if v), default=0.0)
+                    return one[0] + two[0], two[1], small, one[3] + two[3]
+        if whole is None:
+            return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": NO_ROOM}]
+        return whole
+
+    out: list[dict] = []
+    skipped: list[dict] = []
+    want: tuple[float, float] | None = None
+    for n, (s, g, q) in enumerate(every):
+        after = round(every[n + 1][1][0].t0 * fps) if n + 1 < len(every) else sc.f1
+        rows, want, _, left = best(g, [q[k] for k in range(len(g))], s.sid, after, want)
+        out += rows
+        skipped += left
+    # a sentence is shown whole or not at all: half of it large and half of it in the captions reads as a mistake
+    broken = {x["sentence"] for x in skipped if x["why"] == NO_ROOM}
+    broken |= {r["sentence"] for r in out if r["f1"] - r["f0"] < SHORTEST_S * fps}
+    for sid in sorted({r["sentence"] for r in out} & broken - {x["sentence"] for x in skipped if x["why"] == NO_ROOM}):
+        skipped.append(
+            {"sentence": sid, "w0": next(r["w0"] for r in out if r["sentence"] == sid), "why": "it is said too fast to read"}
+        )
+    return [r for r in out if r["sentence"] not in broken or r.get("edited")], skipped
+
+
+def trimmed(
+    sc: Scene, maps: Maps, rows: list[dict], shots: list[Shot], fps: float, total: int, join: float = JOIN_S
+) -> list[tuple[Scene, Maps, list[dict]]]:
+    """The scene cut down to the blocks it really shows: no shade over a stretch whose words stay with the captions."""
+    runs: list[list[dict]] = []
+    for r in rows:
+        if runs and r["f0"] - runs[-1][-1]["f1"] <= join * fps:
+            runs[-1].append(r)
+        else:
+            runs.append([r])
+    out = []
+    for k, run in enumerate(runs):
+        one = Scene(0, 0, sc.said)
+        high = runs[k + 1][0]["f0"] - round(LEAD_S * fps) if k + 1 < len(runs) else sc.f1
+        span(one, run[0]["f0"], run[-1]["f1"], out[-1][0].f1 if out else sc.f0, high, shots, fps, total)
+        one.f1 = min(one.f1, sc.f1)
+        a, b = one.f0 - sc.f0, one.f1 - sc.f0
+        out.append((one, Maps(maps.people[a:b], maps.grey[a:b], maps.cut[a:b]), run))
+    return out
+
+
+def _shot(sc: Scene, f: int) -> Shot:
+    return next((s for s in sc.shots if s.f0 <= f < s.f1), sc.shots[-1])
+
+
+def shaded(sc: Scene, maps: Maps, f0: int, f1: int, size: tuple[int, int], cfg: dict) -> np.ndarray:
+    """How much of the picture the light beside a speaker takes away, 0..1: what is in the dark is not restless."""
+    h, w = maps.grey.shape[1:]
+    out = np.zeros((h, w), np.float32)
+    s = max(sc.shots, key=lambda s: min(f1, s.f1) - max(f0, s.f0))
+    if s.speaker:
+        cut = maps.cut[min(max(f0, s.f0), s.f1 - 1) - sc.f0]
+        out = P.falloff(w, h, s.view.box(s.face), s.side, size[1] > size[0], s.view, cut) * cfg["dark"]  # type: ignore[arg-type]
+    return out
+
+
+def too_bright(
+    sc: Scene, maps: Maps, f0: int, f1: int, size: tuple[int, int], under: Under, cfg: dict, dark: float
+) -> np.ndarray:
+    """1 where the picture beside a speaker stays too light for the words on any of the frames, shade included: a block
+    never reaches out of the shade. Over footage the shade follows the block instead (`shade_for`)."""
+    h, w = maps.grey.shape[1:]
+    out = np.zeros((h, w), np.float32)
+    limit = brightest(float(np.dot(ink_of(cfg), (0.2126, 0.7152, 0.0722))))
+    for s in sc.shots:
+        a, b = max(f0, s.f0), min(f1, s.f1)
+        if b <= a or not s.speaker or under.covered((a + b) // 2) >= 0.5:
+            continue
+        cut = all(maps.cut[a - sc.f0 : b - sc.f0])
+        shade = P.falloff(w, h, s.view.box(s.face), s.side, size[1] > size[0], s.view, cut) * dark  # type: ignore[arg-type]
+        top = maps.grey[a - sc.f0 : b - sc.f0].max(axis=0).astype(np.float32)
+        out = np.maximum(out, (top * (1 - shade) + float(np.mean(SHADE)) * shade > limit).astype(np.float32))
+    return out
+
+
+def brightest(ink: float) -> float:
+    """The lightest grey that still gives the planned contrast with ``ink``."""
+    return float(next((g for g in range(255) if contrast(ink, g) < CONTRAST), 255))
+
+
+def _inside(p: tuple[float, float], a: list[float]) -> bool:
+    return a[0] <= p[0] <= a[0] + a[2] and a[1] <= p[1] <= a[1] + a[3]
+
+
+def restless(grey: np.ndarray) -> np.ndarray:
+    """How much detail, light and movement each cell has over the frames, 0..1."""
+    part = grey[:: max(1, len(grey) // 12)].astype(np.float32) / 255
+    mid = part.mean(axis=0)
+    gx, gy = cv2.Sobel(mid, cv2.CV_32F, 1, 0), cv2.Sobel(mid, cv2.CV_32F, 0, 1)
+    detail = cv2.GaussianBlur(np.abs(gx) + np.abs(gy), (0, 0), 3)
+    return np.clip(0.9 * detail + 0.7 * part.max(axis=0) ** 2 + 2.0 * part.std(axis=0), 0, 1)
+
+
+@dataclass
+class Shade:
+    """How deep a scene's shade is: beside the speaker, and behind each block over footage."""
+
+    side: float
+    wash: dict[tuple[str, int], float]  # by block and shot: a dark shot is not darkened for the bright one after it
+
+
+def depth_at(sc: Scene, rows: list[dict], f: int, fps: float) -> float:
+    """How much of its shade a scene has on frame ``f``: all of it while words stand there and in a short pause, less in a
+    long one. The light comes back slowly, and hardly at all when the pause is just long enough, so it never pumps."""
+    before = max((r["f1"] for r in rows if r["f0"] <= f), default=None)
+    after = min((r["f0"] for r in rows if r["f0"] > f), default=None)
+    if before is not None and f < before:
+        return 1.0
+    ramp = lambda d, s: ease("ease-in-out", min(1.0, max(0.0, 1 - d / (s * fps))))  # noqa: E731
+    back = ramp(f - before + 1, EASE_OUT_S) if before is not None else 0.0
+    down = ramp(after - f, EASE_IN_S) if after is not None else 0.0
+    if before is None:
+        return down if not sc.lead else 1.0  # with a lead the whole scene glides over
+    if after is None:
+        return back if not sc.tail else 1.0
+    pause = (after - before) / fps
+    return 1 - min(1.0, max(0.0, (pause - PAUSE_S) / (OPEN_S - PAUSE_S))) * (1 - max(back, down))
+
+
+def darkness(
+    sc: Scene, f: int, rows: list[dict], size: tuple[int, int], under: Under, soft: bool, memo: dict, deep: Shade
+) -> np.ndarray:
+    """How dark each pixel becomes on output frame ``f`` before the cut-out: the light falling off behind the speaker, a
+    wash from the side of the frame over footage, a mix of both while one fades into the other."""
+    s = _shot(sc, f)
+    share = under.covered(f)
+    tall = size[1] > size[0]
+    out = np.zeros((size[1], size[0]), np.float32)
+    now_deep = depth_at(sc, rows, f, under.fps) if rows else 1.0
+    if share < 1 and s.speaker:
+        key = ("side", s.f0, soft)
+        if key not in memo:
+            face = s.view.box(s.face)  # type: ignore[arg-type]
+            memo[key] = P.slope(*size, face, s.side, tall, s.view, soft), P.border(*size, face, s.view)
+        beside, edge = memo[key]  # the picture's own border stays hidden whatever the light does
+        out = (1 - share) * P.both(now_deep * deep.side * beside, edge)
+    else:
+        share = 1.0
+    if share <= 0 or not rows:
+        return out
+
+    def behind(r: dict) -> np.ndarray:
+        key = ("wash", r["id"], soft)
+        if key not in memo:
+            memo[key] = P.wash(*size, r["box"], tall)
+            if (lit := under.lit.get(r["id"])) is not None and not soft:  # the light stays on the people
+                light = cv2.resize(lit, size, interpolation=cv2.INTER_CUBIC).clip(0, 1)
+                memo[key] = memo[key] * (1 - 0.9 * light * (1 - _behind(size, r["box"])))  # but not behind the words
+        return deep.wash[r["id"], s.f0] * memo[key]
+
+    over = round(WASH_S * under.fps)
+    now = np.zeros_like(out)
+    for r, after in zip(rows, [*rows[1:], None]):  # full from just before its first word until the next block is there
+        gone = after["f0"] if after else f + 1
+        away = max(r["f0"] - f, f - gone + 1, 0)
+        near = f < rows[0]["f0"] and r is rows[0]
+        if near or away <= over:
+            now = np.maximum(now, behind(r) * (1.0 if near else 1 - away / (over + 1)))
+    return out + share * now_deep * now
+
+
+def past_edge(sc: Scene, f: int, under: Under, memo: dict) -> np.ndarray | float:
+    """The dark that hides the recording's own border, also over the person: a hand that reaches out of the picture
+    goes into the dark instead of being cut off upright. Read after `darkness` made the shapes."""
+    s = _shot(sc, f)
+    there = memo.get(("side", s.f0, True))
+    return (1 - under.covered(f)) * there[1] if there else 0.0
+
+
+def _behind(size: tuple[int, int], box: list[float]) -> np.ndarray:
+    """1 behind a block, falling off softly round it."""
+    w, h = size
+    out = np.zeros((h, w), np.float32)
+    x, y, bw, bh = box
+    pad = 0.02
+    out[
+        max(0, int((y - pad) * h)) : math.ceil((y + bh + pad) * h), max(0, int((x - pad) * w)) : math.ceil((x + bw + pad) * w)
+    ] = 1
+    soft: np.ndarray = cv2.GaussianBlur(out, (0, 0), 0.02 * w)
+    return np.maximum(soft, np.clip(2 * soft - 0.8, 0, 1))
+
+
+def shade_for(
+    sc: Scene, rows: list[dict], maps: Maps, cfg: dict, size: tuple[int, int], ink: Any, under: Under
+) -> tuple[Shade, float]:
+    """(how deep the shade is, the lowest contrast it leaves behind any word). Beside a speaker it is the style's; over
+    footage only as deep as the words need, because there the picture is what is being shown."""
+    mh, mw = maps.grey.shape[1:]
+    grey_ink, grey_shade = float(np.dot(ink, (0.2126, 0.7152, 0.0722))), float(np.mean(SHADE))
+    deep = Shade(min(1.0, cfg["dark"]), {(r["id"], s.f0): min(LIGHTEST, cfg["dark"]) for r in rows for s in sc.shots})
+    memo: dict = {}
+
+    def lowest(r: dict, s: Shot) -> float:
+        a0, a1 = max(r["f0"], s.f0), min(r["f1"], s.f1)
+        # the brightest each cell gets on any frame: something light may pass behind the words
+        top = maps.grey[a0 - sc.f0 : a1 - sc.f0].max(axis=0).astype(np.float32)
+        low = 21.0
+        for f in {a0, (a0 + a1) // 2, a1 - 1}:
+            # its own shade alone: what fades over from the block before is not made better by more of it
+            a = darkness(sc, f, [r], (mw, mh), under, maps.cut[f - sc.f0], memo, deep)
+            ground = top * (1 - a) + grey_shade * a
+            for q in r["words"]:  # each word with its margin, as qa measures it on the finished picture
+                y0, y1 = q["y"] - 0.8 * q["size"], q["y"] + 0.25 * q["size"]
+                part = ground[
+                    max(0, int(y0 * mh)) : math.ceil(y1 * mh) + 1,
+                    max(0, int(q["x"] * mw) - 1) : math.ceil((q["x"] + q["width"]) * mw) + 1,
+                ]
+                low = min(low, contrast(grey_ink, float(np.percentile(part, 98))))
+        return low
+
+    low = 21.0
+    for r, s in ((r, s) for r in rows for s in sc.shots if s.f0 < r["f1"] and r["f0"] < s.f1):
+        key = (r["id"], s.f0)
+        x, y, w, h = r["box"]
+        ground = maps.grey[max(r["f0"], s.f0) - sc.f0][
+            int(max(0, y) * mh) : math.ceil((y + h) * mh), int(max(0, x) * mw) : math.ceil((x + w) * mw)
+        ]
+        # words need more over flags and shelves than over sky
+        deep.wash[key] = min(cfg["dark"], deep.wash[key] + min(BUSIER, 1.6 * float(np.std(ground)) / 255))
+        got = lowest(r, s)
+        most = max(cfg["dark"], DEEPEST)
+        while got < CONTRAST and (deep.side < most if s.speaker else deep.wash[key] < 1):
+            deep.wash[key] = min(1.0, deep.wash[key] + 0.04)
+            if s.speaker:
+                deep.side = min(most, deep.side + 0.01)
+            got = lowest(r, s)
+        low = min(low, got)
+    for s in sc.shots:  # one depth for a shot: the light does not pump from block to block
+        mine = [(r["id"], s.f0) for r in rows if s.f0 < r["f1"] and r["f0"] < s.f1]
+        deepest = max((deep.wash[k] for k in mine), default=0.0)
+        deep.wash.update(dict.fromkeys(mine, deepest))
+    return deep, low
+
+
+def draw_scene(
+    ctx: Ctx, total: int, clip: Path, sc: Scene, rows: list[dict], cfg: dict, size: tuple[int, int], fps: float, ink: Any, amount: Shade,
+    under: Under, progress: tuple[int, int],
+) -> None:  # fmt: skip
+    """The scene's transparent clip: exactly its frames, lossless."""
+    Wd, H = size
+    sprites = []
+    for r in rows:
+        gone = r["f1"] + (999 if r["f1"] >= total else 0)  # the last picture may be held: the words stay on it
+        last = (r["f1"] - max(w["f"] for w in r["words"])) / fps
+        leave = min(D.LEAVE_S, 0.25 * last)  # fast speech: the last word is read before it goes
+        for w in r["words"]:
+            face = D.face(cfg["fonts"], w["level"], w["text"])
+            px = w["size"] * H
+            sprites.append((D.sprite(face, w["text"], w["x"] * Wd, w["y"] * H, px), w["f"], gone, px, leave))
+    memo: dict = {}
+    still = np.random.default_rng(7).random((H, Wd), np.float32)  # breaks up the steps of a long gradient
+
+    def one(f: int, alpha: np.ndarray | None) -> bytes:
+        s = _shot(sc, f)
+        u = P.glide(f, sc.f0, sc.f1, sc.lead, sc.tail)
+        view = P.between(P.WHOLE, s.view, u)
+        hold = None
+        if alpha is not None and under.covered(f) < 1:
+            m = under.warp(alpha, f, view, size, soft=False)
+            hold = D.smooth((m - 0.22) / 0.74) * (1 - under.covered(f))  # a hair inside the edge: no bright rim
+        a = darkness(sc, f, rows, size, under, hold is not None, memo, amount) * u
+        if hold is not None:
+            a = np.maximum(a * (1 - hold * (1 - SKIN)), past_edge(sc, f, under, memo) * u)
+        rgba = np.empty((H, Wd, 4), np.uint8)
+        rgba[..., :3] = SHADE
+        rgba[..., 3] = np.floor(a * 255 + still)
+        for sp, on, off, px, leave in sprites:
+            o, blur = D.strength(f, on, off, fps, leave)
+            if o > 0:
+                D.paint(rgba, sp, o, blur * px, ink, hold)
+        return rgba.tobytes()
+
+    r = fps_rational(fps)
+    tmp = clip.with_name(clip.stem + ".part.mkv")
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{Wd}x{H}"]
+    cmd += ["-framerate", f"{r.numerator}/{r.denominator}", "-i", "-", "-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "16"]
+    cmd += ["-pix_fmt", "bgra", str(tmp)]
+    proc = Pipe(cmd, stdin=True)
+    n = sc.f1 - sc.f0
+    try:
+        with ThreadPoolExecutor(3) as pool:
+            alphas = under.alphas(sc.f0, sc.f1)
+            waiting: deque = deque()
+            # the shapes are made once, before the threads share them
+            for f in (sc.f0, *[s.f0 for s in sc.shots if s.f0 > sc.f0], *[r["f0"] for r in rows]):
+                for soft in (False, True):
+                    darkness(sc, f, rows, size, under, soft, memo, amount)
+            for k in range(n):
+                waiting.append(pool.submit(one, sc.f0 + k, next(alphas, None)))
+                if len(waiting) >= 4:
+                    proc.stdin.write(waiting.popleft().result())  # type: ignore[union-attr]
+                if k % 15 == 0:
+                    ctx.events.progress(fraction=0.3 + 0.7 * (progress[0] + k) / max(1, progress[1]))
+            while waiting:
+                proc.stdin.write(waiting.popleft().result())  # type: ignore[union-attr]
+    except BaseException:
+        proc.abort()
+        tmp.unlink(missing_ok=True)
+        raise
+    code, err = proc.finish()
+    if code != 0 or count_frames(tmp) != n:
+        tmp.unlink(missing_ok=True)
+        raise StageFailed(
+            f"spokentype: {clip.name} could not be written: {err[-300:]}", detail="The large words could not be drawn."
+        )
+    put_in_place(tmp, clip)

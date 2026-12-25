@@ -240,7 +240,7 @@ _PLAIN = {
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
-    "scenes": "a drawn scene", "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
+    "scenes": "a drawn scene", "type": "words shown large", "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
 }  # fmt: skip
 
 
@@ -271,6 +271,7 @@ _ANCHORS = {
     "chapters": ("id",),
     "captions": ("t",),
     "scenes": ("t",),
+    "type": ("t",),
     "moves": ("kind", "t"),
     "graphics": ("kind", "sid", "k", "t", "end"),
     "broll": ("insert", "t"),

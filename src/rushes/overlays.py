@@ -38,6 +38,8 @@ def live(ctx: "Ctx", owner: str) -> bool:
     enabled = ctx.p("chapters.strip", False) if owner == "chapterstrip" else ctx.p(f"{owner}.enabled", True)
     if owner == "scenes" and not enabled and (f := _file(ctx, owner)).is_file():  # one written by hand is drawn all the same
         enabled = any(o.get("reason") == "by hand" for o in _read(f))
+    if owner == "spokentype":
+        enabled = str((ctx.p("graphics.type") or {}).get("where", "off")) != "off"
     return owner not in (ctx.p("stages.skip") or []) and (enabled is not False or asked(ctx, owner))
 
 

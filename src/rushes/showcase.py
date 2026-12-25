@@ -41,6 +41,7 @@ _STAGES = (
     "graphics",
     "chapterstrip",
     "scenes",
+    "spokentype",
     "sfx",
 )
 
@@ -77,6 +78,7 @@ LAYERS: tuple[Layer, ...] = (
             "graphics",
             "chapterstrip",
             "scenes",
+            "spokentype",
         ),
     ),
     Layer("soundscape", "Soundscape (SFX + music + ambience)", _switches(*_STAGES)),
