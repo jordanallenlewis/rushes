@@ -54,10 +54,10 @@
             {#if seen.missing && i === 0}<p class="need"><Icon name="flag" size={14} /><span><b>Missing shot.</b> {line}</span></p>
             {:else}<p class:muted={i > 0 || laid > 0}>{line}</p>{/if}
           {/each}
+          {#if part.keep}<BeatPictures {b} {id} />{/if}
           {#each sources as s (s.page)}
             <p class="muted by">By {s.maker}, {#if s.url}<a href={s.url} target="_blank" rel="noopener noreferrer">{s.terms}</a>{:else}{s.terms}{/if}, <a href={s.page} target="_blank" rel="noopener noreferrer">its page</a>{#if s.credit}. The description credits it.{/if}</p>
           {/each}
-          {#if part.keep}<BeatPictures {b} {id} />{/if}
           {#if asks.length && onfootage}
             <p class="ask"><span>Do you have it, or can you film it?</span><button class="btn sm" onclick={onfootage}><Icon name="upload" size={14} />Add footage</button></p>
           {/if}
