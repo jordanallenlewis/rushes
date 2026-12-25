@@ -124,6 +124,7 @@ def test_a_wrong_page_is_found(text, kind):
         "| Key | Default | Meaning |\n|---|---|---|\n| `bokeh.enabled` | `off` | x |",
         "Its schema is `rushes.edits/2`; push with `--force-with-lease`.",
         "The screen stays (`layout.share`, default 50) in `my_first_video` or `out/my-clip.mp4`; [up](../README.md#top).",
+        '```toml\n[plugins]\nallow = ["matte/mine"]\n[matte]\nengine = "matte/mine"\n```',
         '```toml\n[project]\nname = "x"\n```',
         "`cut.max_pause`, `cut.*`, `[cut] max_pause`, `graphics.type.entrance`, `brand.toml`, `rushes.llm.ask_json`",
         "```toml\n[cut]\nmax_pause = 0.6\n```",
