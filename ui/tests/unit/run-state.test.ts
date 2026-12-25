@@ -138,7 +138,7 @@ describe('run summaries', () => {
     // the kind of this version, and how versions before it said the same
     for (const [kind, title] of [['needs_answer', 'Waiting for your storyboard'], ['gate_failed', 'The storyboard comes first']]) {
       const open = summarize(baseInput(waits(kind, title, approval)));
-      expect(open).toMatchObject({ kind: 'needs-you', failure: null, verdict: null, headline: 'Waiting for your storyboard', pill: { label: 'Waiting for your storyboard', tone: 'info' }, needsYou: { group: null, board: 'open', covers: approval } });
+      expect(open).toMatchObject({ kind: 'needs-you', failure: null, verdict: null, headline: 'Waiting for your storyboard', pill: { label: 'Waiting for you', tone: 'info' }, needsYou: { group: null, board: 'open', covers: approval } });
       expect(summarize(baseInput(waits(kind, title, none))).needsYou?.board).toBe('make');
       expect(summarize({ ...baseInput(waits(kind, title, none)), hasBoard: true }).needsYou?.board).toBe('open'); // made since
       expect(phases(waits(kind, title, approval)).map((p) => p.state)).not.toContain('failed');

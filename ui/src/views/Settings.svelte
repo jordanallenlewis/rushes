@@ -66,7 +66,11 @@
     app.client.hardware().then((h) => (hw = h)).catch((e) => app.error(e, 'Could not look at this computer’s hardware'));
     if (app.caps.ai_services) app.client.aiServices().then((a) => (ai = a)).catch(() => undefined);
   });
-  whenBack(() => { if (section === 'models' && !hw) app.client.hardware().then((h) => (hw = h)).catch(() => undefined); });
+  whenBack(() => {
+    if (section !== 'models') return;
+    if (!hw) app.client.hardware().then((h) => (hw = h)).catch(() => undefined);
+    if (!ai && app.caps.ai_services) app.client.aiServices().then((a) => (ai = a)).catch(() => undefined);
+  });
   const service = $derived(ai ? serviceGroups(ai).current : null);
   const estimate = $derived(check ? estimateText(check) : null);
   async function runCheck() {

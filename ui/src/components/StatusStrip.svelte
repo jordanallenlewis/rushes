@@ -4,7 +4,7 @@
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { costLine, failureMeta } from '../lib/runState';
   import { overallProgress, leadStage, type RunView } from '../lib/runModel';
-  import { REPO_URL } from '../lib/home';
+  import { ISSUES_URL } from '../lib/home';
   import { publicTrace, shortPaths } from '../lib/traceback';
   import Icon from './Icon.svelte';
 
@@ -157,7 +157,7 @@
     {/if}
     {#if summary.failure.technical.reportable}
       <button class="btn sm" onclick={copyReport}><Icon name="copy" size={14} />Copy report</button>
-      {#if REPO_URL}<a class="btn sm ghost" href="{REPO_URL}/issues/new/choose" target="_blank" rel="noopener noreferrer">Open an issue</a>{/if}
+      <a class="btn sm ghost" href={ISSUES_URL} target="_blank" rel="noopener noreferrer">Open an issue</a>
     {/if}
     <p class="meta">Your recording is untouched. Finished steps are kept.</p>
     {#if selectReport}<pre class="mono" bind:this={reportText}>{publicReport}</pre>{/if}

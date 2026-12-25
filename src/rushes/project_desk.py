@@ -122,9 +122,19 @@ def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def _approved_since(run: Path, at: str) -> bool:
-    with contextlib.suppress(OSError):
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((run / "storyboard.json").stat().st_mtime)) > at
-    return False
+    """The storyboard was approved after ``at``, and is still the one that was approved."""
+    try:
+        when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((run / "storyboard.json").stat().st_mtime))
+    except OSError:
+        return False
+    if when <= at:
+        return False
+    from .storyboard import approve  # noqa: PLC0415
+
+    with contextlib.suppress(OSError, ValueError, KeyError, RushesError):
+        got = approve.current(run.parent.parent, run, run.name) if run.parent.name == "_rushes" else None
+        return got is None or approve.state(run, got[0], got[2], got[3])["state"] == "approved"
+    return True
 
 
 def waits_for(stages: dict[str, Any], run: Path | None = None) -> str | None:
@@ -150,18 +160,21 @@ def board_approved(stages: dict[str, Any], run: Path) -> bool:
     return waits_for(stages) == "storyboard" and waits_for(stages, run) is None
 
 
-def stopped(stages: dict[str, Any]) -> dict | None:
-    """Why the last build stopped: the step, what it said and what to do."""
-    waits = waits_for(stages) is not None
-    rows = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held")]
-    if not rows:
+def stopped(stages: dict[str, Any], run: Path | None = None) -> dict | None:
+    """Why the last build stopped: the step that waits or, when nothing waits, the first that failed; what it said and
+    what to do. None once what it waited for is done (``run``: approved and signed since then count)."""
+    rows = [(str(s.get("at") or ""), n) for n, s in stages.items() if s.get("status") in ("failed", "held")]
+    failed = sorted(r for r in rows if stages[r[1]]["status"] == "failed")
+    if waits_for(stages, run) is not None and (hold := _held(stages)):
+        name = hold[1]
+    elif failed:
+        name = failed[0][1]  # the ones after it only follow
+    else:
         return None
-    order = [n for _, n, s in sorted(rows, key=lambda r: r[0]) if s.get("status") == ("held" if waits else "failed")]
-    name = order[0] if order else rows[0][1]  # the first step that failed or waits; the ones after it only follow
     s = stages[name]
     return {
         "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
-        "others": sorted(n for _, n, _ in rows if n != name),
+        "others": sorted(n for _, n in rows if n != name),
     }  # fmt: skip
 
 
@@ -178,7 +191,7 @@ def overview(root: Path) -> dict:
             run = Path(r["outdir"])
             rows.append({
                 "profile": r["profile"], "storyboard": _board(run), "video": (run / "out/master.mp4").is_file(),
-                "stopped": stopped(_state(run)) is not None, "running": projects._live(run),  # noqa: SLF001
+                "stopped": stopped(_state(run), run) is not None, "running": projects._live(run),  # noqa: SLF001
             })  # fmt: skip
         n = len(sources(d))
         if n or rows:
@@ -205,7 +218,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out: dict[str, Any] = {
         "take": take.name, "profile": prof.name, "sources": sources(take), "running": run.is_dir() and projects._live(run),  # noqa: SLF001
         "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
-        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages), "outputs": [],
+        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages, run), "outputs": [],
         # null before the work starts: only then is it known whose project it is
         "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run))
         if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"

@@ -49,9 +49,38 @@ for (const width of [320, 393, 600]) {
   });
 }
 
+test.describe('touch', () => {
+  test.use({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true });
+  for (const end of ['board', 'checks', 'internal'] as const) {
+    test(`the buttons keep their place beside a long name and its state: ${end}`, async ({ page }) => {
+      await lay(page, { end, name: LONG, board: true });
+      await page.goto(RUN);
+      await expect(page.locator('.status-pill')).toBeVisible();
+      const [name, buttons] = await Promise.all(['[data-testid=project-name]', '.toolbar .trail'].map(async (s) => (await page.locator(s).boundingBox())!));
+      expect(buttons.y).toBeLessThan(name.y + name.height);
+      expect(buttons.x).toBeGreaterThanOrEqual(name.x + name.width - 1);
+    });
+  }
+  test('text at 200 % leaves no button and no page', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 852 });
+    for (const end of ['checks', 'board'] as const) {
+      await page.goto('about:blank');
+      await lay(page, { end, name: 'Go', board: true });
+      await page.goto(RUN);
+      const button = page.locator('.status-strip .btn.primary');
+      await button.waitFor();
+      await twice(page);
+      expect(await wide(page), end).toBeLessThanOrEqual(0);
+      const spills = await button.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); const w = range.getBoundingClientRect(); const r = el.getBoundingClientRect(); return Math.max(r.top - w.top, w.bottom - r.bottom, w.right - r.right); });
+      expect(spills, end).toBeLessThanOrEqual(1);
+      await page.unrouteAll();
+    }
+  });
+});
+
 test('a short name on a phone stays on one line beside the buttons', async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 852 });
-  await lay(page, { end: 'done', name: 'Harbour' });
+  await lay(page, { end: 'board', board: true, name: 'Harbour' });
   await page.goto(RUN);
   await expect(page.getByTestId('project-name')).toHaveText('Harbour');
   const [name, buttons, bar] = await Promise.all(['[data-testid=project-name]', '.toolbar .trail', '.toolbar'].map(async (s) => (await page.locator(s).boundingBox())!));
@@ -116,6 +145,7 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       expect(await page.locator('body').innerText()).not.toMatch(/Traceback|site-packages|KeyError/);
       await strip.getByRole('button', { name: 'Details' }).click();
       await expect(strip.getByRole('button', { name: 'Try again' })).toBeInViewport({ ratio: 1 });
+      await expect(strip.getByRole('link', { name: 'Open an issue' })).toHaveAttribute('href', /^https:\/\/github\.com\/.+\/issues\/new\/choose$/);
       const technical = strip.locator('.technical');
       await expect(technical).not.toHaveAttribute('open', '');
       await strip.getByRole('button', { name: 'Copy report' }).click();
@@ -133,5 +163,25 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       await strip.getByRole('button', { name: 'Try again' }).click();
       expect((await again).postDataJSON()).toMatchObject({ from: 'thumbnails' });
     });
+  });
+}
+
+// #979, #372: the same is true where only a draft was asked for
+for (const [what, error, says] of [
+  ['waits for the storyboard', { kind: 'needs_answer', message: 'There is no storyboard yet.', stage: 'plan', file: null, fix: 'x' }, /The project waits for its storyboard/],
+  ['met an error in Rushes', { kind: 'internal', message: 'KeyError: x\nTraceback (most recent call last):\n  File "/opt/site-packages/a.py", line 1, in f', stage: 'cut', file: null, fix: 'read the traceback' }, /Something in Rushes went wrong/],
+] as const) {
+  test(`a look preview that ${what} says so in plain words`, async ({ page }) => {
+    const run = { run_id: 'd1', state: 'running', take: 'sample-take', profile: 'talking-head', argv: ['run', '--tier', 'draft'], started: 1, ended: null, events_run: null };
+    const say = (data: unknown) => ({ json: { rushes_json: 1, command: 'x', ok: true, data, error: null, warnings: [] } });
+    await page.route('**/api/takes/sample-take/run', (r) => r.fulfill({ status: 202, ...say(run) }));
+    await page.route('**/api/runs/d1', (r) => r.fulfill(say({ ...run, state: error.kind === 'internal' ? 'failed' : 'waiting', ended: 2, exit_code: 6, stderr_tail: 'some log line', envelope: { rushes_json: 1, command: 'run', ok: false, data: {}, error, warnings: [] } })));
+    await page.goto('#/take/sample-take/talking-head/review');
+    await page.getByRole('button', { name: /^Look/ }).first().click();
+    await page.getByRole('button', { name: /Preview/ }).first().click();
+    const notice = page.locator('.notice').filter({ hasText: 'No draft was made.' });
+    await expect(notice).toContainText(says, { timeout: 10_000 });
+    await expect(notice).not.toContainText(/Traceback|log line|waiting:/);
+    if (error.kind === 'needs_answer') { await notice.getByRole('button', { name: 'Open the storyboard' }).click(); await expect(page).toHaveURL(/\/storyboard$/); }
   });
 }

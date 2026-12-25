@@ -192,8 +192,8 @@ export class Client {
   }
 
   // ---- endpoints
-  async capabilities(): Promise<Capabilities> {
-    const c = await this.get<{ serve?: { capabilities?: Partial<Capabilities> } }>('api/contract');
+  async capabilities(signal?: AbortSignal): Promise<Capabilities> {
+    const c = await this.request<{ serve?: { capabilities?: Partial<Capabilities> } }>('GET', 'api/contract', {}, undefined, signal);
     const caps = c.serve?.capabilities ?? {};
     return {
       feedback: !!caps.feedback,

@@ -130,3 +130,15 @@ def test_a_hold_that_is_over_is_no_wait(tmp_path):
         doc = signoff.sign(doc, group, signoff.fingerprints(stages), at="2026-01-01T14:00:00Z")
     signoff.save(tmp_path, doc)
     assert waits_for(stages, tmp_path) is None, "all three are signed: nothing waits for the person"
+
+
+def test_stopped_names_the_wait_that_is_on(tmp_path):
+    from rushes.project_desk import stopped
+
+    sign = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "review.signoff is on and the final render needs cut signed"}
+    board = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "The storyboard is waiting for your approval."}
+    assert stopped({"render": sign, "plan": board})["stage"] == "plan", "the newest, not the first"
+    assert stopped({"plan": board, "cut": {"status": "done", "at": "2026-01-01T12:00:00Z"}}) is None, "the build went on"
+    assert stopped({"plan": board}, tmp_path)["stage"] == "plan"
+    (tmp_path / "storyboard.json").write_text("{}")
+    assert stopped({"plan": board}, tmp_path) is None, "approved since"

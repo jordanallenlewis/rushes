@@ -27,8 +27,9 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
     if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
   }
-  if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
   if (run.status === 'waiting') return { kind: 'waiting', label: runStatusText(run), progress: null, action: run.waits_for === 'signoff' ? { id: 'review', label: 'Review' } : { id: 'storyboard', label: run.storyboard === false ? 'Make storyboard' : 'Open storyboard' } };
+  if (run.board_approved) return { kind: 'waiting', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Make the video' } };
+  if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
   // the video is there: running it again is not what comes next, seeing what the check found is
   if (run.status === 'failed' && run.checks_failed && run.master) return { kind: 'checks', label: runStatusText(run), progress: null, action: { id: 'checks', label: 'See the checks' } };
   if (run.status === 'failed') return { kind: 'stopped', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Resume' } };
@@ -148,6 +149,8 @@ export const REPO_URL = typeof __RUSHES_REPO_URL__ === 'string' ? __RUSHES_REPO_
 const PACKAGE_URL = 'https://pypi.org/project/rushes/';
 const doc = (path: string): string => (REPO_URL ? `${REPO_URL}/blob/main/docs/${path}` : PACKAGE_URL);
 export const DOCS_URL = REPO_URL ? `${REPO_URL}/tree/main/docs#readme` : PACKAGE_URL;
+/** Where a fault is reported: a build without an address of its own reports to the project itself. */
+export const ISSUES_URL = `${REPO_URL || 'https://github.com/jordanallenlewis/rushes'}/issues/new/choose`;
 export const SIGNOFF_DOCS_URL = doc('how-to/sign-off.md');
 export const FIRST_VIDEO_URL = doc('tutorials/first-video.md');
 export const WORKERS_DOCS_URL = doc('remote-workers.md');

@@ -10,7 +10,7 @@
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
-  import { interrupted } from '../lib/runs';
+  import { interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
@@ -177,9 +177,9 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  // steps were done, but the events that say how it ended have not come yet: that is no project that never started
-  const heard = $derived(s.heard && (!!run.run || ['live', 'norun', 'busy'].includes(s.conn) || !Object.keys(s.status?.stages ?? {}).length));
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, boardApproved: row?.board_approved, heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
+  const heard = $derived(s.heard && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, boardApproved: row?.board_approved, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -479,7 +479,7 @@
     .menu .phone-profile { display: flex; }
     .whole { display: block; } /* the toolbar shows two lines of it */
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
-    .status-pill { display: inline-flex; height: auto; min-height: var(--h-xs); }
+    .status-pill { display: inline-flex; max-width: 100%; height: auto; min-height: var(--h-xs); white-space: normal; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
 

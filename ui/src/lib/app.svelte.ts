@@ -78,15 +78,25 @@ class AppState {
   private asking: Promise<void> | null = null;
   private again: ReturnType<typeof setTimeout> | null = null;
 
-  /** Ask what the server can do; while it does not say, ask again every few seconds. One question at a time. */
-  connect(): Promise<void> {
-    return (this.asking ??= this.ask().finally(() => { this.asking = null; }));
+  private stopAsking: AbortController | null = null;
+
+  /** Ask what the server can do; while it does not say, ask again every few seconds. One question at a time; `now`
+   * (a person pressed) drops the one that is under way and asks a new one. */
+  connect(now = false): Promise<void> {
+    if (this.asking && !now) return this.asking;
+    this.stopAsking?.abort();
+    const mine = (this.stopAsking = new AbortController());
+    const asked = this.ask(mine).finally(() => { if (this.asking === asked) this.asking = null; });
+    return (this.asking = asked);
   }
-  private async ask(): Promise<void> {
+  private async ask(mine: AbortController): Promise<void> {
+    // a computer that fell asleep takes the question and never answers. The first start may take long, a return may not.
+    const limit = setTimeout(() => mine.abort(), this.known || this.lost ? 6000 : 20_000);
     if (this.again) clearTimeout(this.again);
     this.again = null;
     try {
-      const caps = await this.client.capabilities();
+      const caps = await this.client.capabilities(mine.signal);
+      if (this.stopAsking !== mine) return;
       // the same answer after a short break is no news: a page would load again what somebody has not saved yet
       if (!this.known || JSON.stringify(caps) !== JSON.stringify($state.snapshot(this.caps))) this.caps = caps;
       rememberCaps(caps);
@@ -95,10 +105,11 @@ class AppState {
       this.known = true;
       this.lost = false;
     } catch (e) {
+      if (this.stopAsking !== mine) return; // a newer question took its place
       const status = e instanceof ApiError ? e.status : -1;
       this.lost = status === 0 ? 'away' : status === 401 || status === 403 ? 'link' : 'error';
       this.again = setTimeout(() => void this.connect(), 3000);
-    }
+    } finally { clearTimeout(limit); }
   }
   /** A request got no answer: one can be lost on its way, so the server is asked once more before the page says so. */
   private reached(answered: boolean): void {

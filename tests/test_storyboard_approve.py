@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -247,3 +248,24 @@ def test_a_run_that_waits_did_not_fail(sample_run, capsys, started, monkeypatch)
     assert "WAITING:" in err and "FAILED" not in err and "waiting for your approval" in err
     assert main(["run", str(sample_run.take), *SAMPLE_ARGS, *args, "--tier", "draft", "--json"]) == 6
     assert "failed" not in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_a_board_changed_after_its_approval_waits_again(sample_run, capsys, started):
+    from rushes.project_desk import board_approved, waits_for
+
+    run = sample_run.take / "_rushes" / PROF
+    run.parent.mkdir(exist_ok=True)
+    shutil.copytree(sample_run.out, run)
+    here = (
+        type(sample_run)(**{**vars(sample_run), "out": run}) if hasattr(sample_run, "__dict__") else sample_run._replace(out=run)
+    )
+    board(here, capsys)
+    assert go(here, capsys)[0] == 6
+    time.sleep(1.1)  # the times in state.json are whole seconds
+    assert approve_cli(here) == 0
+    stages = load_state(ctx_of(here))["stages"]
+    assert board_approved(stages, run) and waits_for(stages, run) is None
+    a = approve.load(run)["parts"][0]
+    t1 = next(w[2] for w in a["words"][1:] if w[2] - a["t0"] > 0.6)
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "one")
+    assert not board_approved(stages, run) and waits_for(stages, run) == "storyboard"

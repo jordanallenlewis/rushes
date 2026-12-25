@@ -1,7 +1,7 @@
 // A Python traceback as a person can read and send it (#372): the folders in front of a package, and a person's home
 // folder, say nothing about the fault and can name somebody. Every pattern here is bounded or steps over each letter
 // once: a message can be thousands of letters without a space.
-const HOME = /(?:\/(?:home|Users)\/[^/\s"']+|\/root(?=[/\s"']|$)|[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}(?:[^\\/"'\n:;,]{1,60}(?=[\\/])|[^\\/\s"'\n:;,]+))/g;
+const HOME = /\bhttps?:\/\/\S+|(?:\/(?:home|Users)\/[^/\s"']+|\/root(?=[/\s"']|$)|[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}(?:[^\\/"'\n:;,]{1,60}(?=[\\/])|[^\\/\s"'\n:;,]+))/g;
 const PATH = /^(?:[\\/~]|[A-Za-z]:[\\/])/;
 
 /** One path, from the package on for installed code and for the source of Rushes. */
@@ -16,7 +16,7 @@ function short(path: string): string {
 /** The same text with every path in it shortened; the words around a path stay as they are. */
 export function shortPaths(text: string): string {
   return text
-    .replace(HOME, '~')
+    .replace(HOME, (found) => (found.startsWith('http') ? found : '~')) // an address of the web is no folder
     // in quotes a path may have spaces
     .replace(/(["'])([^"'\n]*)(?=["'])/g, (all, quote: string, inside: string) => (PATH.test(inside) ? quote + short(inside) : all))
     .replace(/[^\s"'()<>|,;=]+/g, (word) => (PATH.test(word) ? short(word) : word));
@@ -26,12 +26,15 @@ export function shortPaths(text: string): string {
  * said can hold names of files and words of the recording, so it stays. */
 export function publicTrace(text: string): string {
   const lines = shortPaths(text).split('\n');
-  const last = lines.reduce((at, l, i) => (/^\s*File "/.test(l) ? i : at), -1);
+  // a frame as Python writes it: what an error said can look like one, without the line and the function
+  const FRAME = /^\s+File "([^"]+(?:\.pyw?|>))", line \d+(?:, in \S+)?$/;
+  const last = lines.reduce((at, l, i) => (FRAME.test(l) ? i : at), -1);
   if (last < 0) return '';
   // the last frame is followed by its code, then by the error itself, at the start of a line
-  const kind = lines.slice(last + 1).map((l) => /^([A-Za-z_][\w.]*)(?::|$)/.exec(l)?.[1]).find(Boolean);
-  const frames = lines.map((l) => l.trim()).filter((l) => l.startsWith('File "'))
+  const error = lines.slice(last + 1).find((l) => /^\S/.test(l)) ?? '';
+  const kind = /^([A-Za-z_][\w.<>]*)(?::|$)/.exec(error)?.[1];
+  const frames = lines.map((l) => ({ l: l.trim(), path: FRAME.exec(l)?.[1] })).filter((x) => x.path)
     // code that is not installed lies in a folder of a person: its file's name is enough
-    .map((l) => l.replace(/^File "([^"\n]*)"/, (all, path: string) => (PATH.test(path) ? `File "${path.split(/[\\/]/).at(-1)}"` : all)));
+    .map(({ l, path }) => (PATH.test(path!) ? l.replace(path!, path!.split(/[\\/]/).at(-1)!) : l));
   return [...(kind ? [`Error: ${kind}`] : []), ...frames].join('\n');
 }

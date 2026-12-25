@@ -1,6 +1,7 @@
 <script lang="ts">
   // One shared style. The question it answers: would my video look good like this? The sample first, then a try on your
   // own footage, then what it changes compared with what you use now.
+  import { whenBack } from '../../lib/whenBack.svelte';
   import { needsAnswer, whyEnded } from '../../lib/happenings';
   import { onMount } from 'svelte';
   import { app, styleHref } from '../../lib/app.svelte';
@@ -59,6 +60,7 @@
     take = hub.forTake && takes.some((x) => x.take === hub.forTake) ? hub.forTake : takes[0]?.take ?? '';
   }
   onMount(() => { void load(); void around(); });
+  whenBack(() => { if (wrong) void load(); void around(); });
 
   // what it changes, compared with one of your profiles
   $effect(() => {

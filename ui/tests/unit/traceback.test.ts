@@ -61,4 +61,18 @@ subprocess.TimeoutExpired: Command 'ffmpeg /secret' timed out`;
     }
     expect(publicTrace('EDL rejected by the validator')).toBe('');
   });
+  it('takes nothing from what the error said, whatever its class and its words look like', () => {
+    const text = `Traceback (most recent call last):
+  File "${HOME}/lib/python3.12/site-packages/rushes/a.py", line 3, in f
+    raise Bad(name)
+f.<locals>.Bad: no words
+Anna: said hello
+  File "Anna am See.mp4"
+Lisa: too`;
+    expect(publicTrace(text)).toBe('Error: f.<locals>.Bad\nFile "rushes/a.py", line 3, in f');
+  });
+  it('leaves an address of the web alone', () => {
+    const address = `see https://example.org${HOME}/page for more`;
+    expect(shortPaths(address)).toBe(address);
+  });
 });

@@ -65,7 +65,7 @@
       {#if !app.known && app.lost}
         <!-- nothing is known of this server, so no page claims that something is missing or was not started -->
         <Toolbar crumbs={[{ label: 'Rushes' }]} />
-        <EmptyState icon="warn" title={LOST[app.lost].title}><p>{LOST[app.lost].todo}</p><button class="btn" onclick={() => void app.connect()}>Try again</button></EmptyState>
+        <EmptyState icon="warn" title={LOST[app.lost].title}><p>{LOST[app.lost].todo}</p><button class="btn" onclick={() => void app.connect(true)}>Try again</button></EmptyState>
       {:else if app.route.view === 'new'}
         {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
       {:else if app.route.view === 'settings'}

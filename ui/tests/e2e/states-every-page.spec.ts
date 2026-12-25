@@ -10,7 +10,7 @@ const PROJECT = { run: `${T}run`, review: `${T}review`, outputs: `${T}outputs`, 
 const PAGES = { home: '#/', new: '#/new', setup: '#/setup', settings: '#/settings', hardware: '#/hardware', profiles: '#/profiles', styles: '#/styles', ...PROJECT };
 const ONE_WORD = 'Donaudampfschifffahrtselektrizitaetenhauptbetriebswerkbauunterbeamtengesellschaft and what the camera saw';
 /** Said only by a server that has answered. */
-const CLAIMS = /not started|nothing running|not available|does not list|not open yet|coming soon|no decisions yet|no output is selected|update rushes/i;
+const CLAIMS = /not started|nothing running|not available|does not list|not open yet|coming soon|no decisions yet|no output is selected|update rushes|no decision here|\b0 kept|waveform appears|select an output/i;
 
 const faults = (page: Page) => page.evaluate(() => {
   const width = document.documentElement.clientWidth; const bad: string[] = [];
@@ -87,6 +87,14 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
     test('a project that never ran, and a storyboard that waits to be approved', async ({ page }) => {
       await fresh(page, Object.entries({ home: '#/', ...PROJECT }).map(([n, h]): [string, string, World] => [`fresh-${n}`, h, { fresh: true, board: true }]));
       await fresh(page, [['made-storyboard', PROJECT.storyboard, { end: 'board', board: 'made' }], ['made-long', PROJECT.storyboard, { end: 'board', board: 'made', name: ONE_WORD }]]);
+      await lay(page, { fresh: true, board: true });
+      await page.goto(PROJECT.run);
+      await expect(page.getByRole('heading', { name: 'This project has not run yet' })).toBeVisible();
+      await page.unrouteAll();
+      await lay(page, { end: 'board', board: 'made' });
+      await page.goto(PROJECT.storyboard);
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible();
     });
     test('no project at all', async ({ browser }) => {
       const server = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 'e2e', '--empty', '--ui', process.env.RUSHES_UI_DIST ?? 'dist'], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -120,7 +128,7 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
     });
     test('every open page reads again what it could not read, once the server is back', async ({ page }) => {
       test.setTimeout(120_000);
-      const there: [string, RegExp][] = [['#/profiles', /One person to camera/], [PROJECT.review, /Welcome to this short sample take/], [PROJECT.outputs, /Thumbnails/], ['#/styles', /Calm talk/], [PROJECT.run, /Finished in/]];
+      const there: [string, RegExp][] = [['#/profiles', /One person to camera/], [PROJECT.review, /Welcome to this short sample take/], [PROJECT.outputs, /Thumbnails/], ['#/styles', /Calm talk/], [PROJECT.run, /Finished in/], ['#/settings/ai', /Local model/i], ['#/settings/models', /./], ['#/styles/slow-river/calm-talk', /Calm talk/]];
       for (const [hash, words] of there) {
         const next = await page.context().newPage();
         await next.goto('#/settings');
@@ -136,6 +144,18 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
         await expect(next.locator('main, .view').getByText(/could not (be )?(load|list)|is not (running|reachable)/i)).toHaveCount(0);
         await next.close();
       }
+    });
+    test('a question that is never answered does not stop the next one', async ({ page }) => {
+      let n = 0; let answers = false;
+      await page.route('**/api/contract', (r) => { n++; return answers ? r.continue() : undefined; });
+      await page.goto('#/hardware');
+      await expect(page.getByRole('heading', { name: 'Rushes is not reachable' })).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(3200); // the next question is under way, without an answer
+      const before = n;
+      answers = true;
+      await page.getByRole('button', { name: 'Try again' }).click();
+      await expect(page.getByText('Example GPU 16').first()).toBeVisible();
+      expect(n).toBeGreaterThan(before);
     });
     test('an address that is no longer valid says how to go on, not that Rushes is broken', async ({ page }) => {
       await page.route(/\/api\//, (r) => r.fulfill({ status: 401, json: { rushes_json: 1, command: 'x', ok: false, data: null, warnings: [], error: { kind: 'usage', message: 'missing or wrong token', fix: 'open the URL the server printed' } } }));

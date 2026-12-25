@@ -384,12 +384,17 @@ export function summarize(i: {
   boardApproved?: boolean;
   /** The id in the events of the run that is going; null while it has written none. */
   activeRun?: string | null;
+  /** How the project list says it stands, for a run whose events do not come. */
+  standing?: string;
+  /** When the run that is going started (seconds). */
+  activeSince?: number;
   /** False while the server has not answered about this project. */
   heard?: boolean;
 }): RunSummary {
   // a run that has just started has no events yet, and those on the page are still the last one's: how that one ended
   // is no news of this one
-  const r = i.active && i.r.ended && i.activeRun !== undefined && i.activeRun !== i.r.run ? emptyRun() : i.r;
+  const own = i.activeRun === i.r.run || (!i.activeRun && i.activeSince != null && i.r.started != null && i.r.started >= i.activeSince);
+  const r = i.active && i.r.ended && i.activeRun !== undefined && !own ? emptyRun() : i.r;
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = makeFailure(r, i.lastSecs, i.master);
   const hold = boardHold(r, i.hasBoard, i.boardApproved) ?? signoffHold(r, i.signoff, !!i.renderHeld);
@@ -422,10 +427,10 @@ export function summarize(i: {
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
     if (verdict?.text) parts.push(verdict.text);
     text = parts.join(' · ');
-  } else text = kind === 'loading' ? 'Loading the project' : 'Not started';
+  } else text = kind === 'loading' ? i.standing ?? 'Loading the project' : 'Not started';
 
   const pill = { ...PILLS[kind] };
-  if (needsYou?.board === 'open' || needsYou?.board === 'make') pill.label = BOARD_WAITS;
+  if (kind === 'loading' && i.standing) pill.label = i.standing;
   if (verdict?.short) pill.label = kind === 'done' ? `${pill.label} · ${verdict.short}` : verdict.short;
   return {
     kind,
