@@ -559,6 +559,21 @@ def test_an_agent_cannot_drop_a_level_that_only_the_folder_it_works_in_still_giv
     assert file.read_text() == now
 
 
+def test_an_agent_may_write_over_a_profile_that_loads_only_in_the_folder_it_works_in(tmp_path, home, monkeypatch, capsys):
+    """Its base is beside the project: it loads here, though not elsewhere."""
+    from rushes.cli import main
+
+    (tmp_path / "here" / "profiles").mkdir()
+    (tmp_path / "here" / "profiles" / "show-base.toml").write_text('extends = "talking-head"\n')
+    (home / "mine.toml").write_text(MINE.replace('"talking-head"', '"show-base"'))
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    argv = _style_import(tmp_path, "mine", "show-base", "--out", str(home), "--force")
+    assert main(argv) == 0
+    (home / "mine.toml").write_text(now := MINE.replace('"talking-head"', '"show-base"') + LEVEL)
+    assert main(argv) == 2 and "cannot decide what you are asked" in capsys.readouterr().err
+    assert (home / "mine.toml").read_text() == now
+
+
 def test_a_name_is_refused_only_for_what_ends_a_line(tmp_path, home):
     from rushes.cli import main
 
