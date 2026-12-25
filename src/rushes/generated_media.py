@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .artifacts import read_artifact, write_artifact
-from .generated_facts import KINDS, Facts, beside, card, file_name, from_record, sha256_of
+from .generated_facts import KINDS, Facts, beside, card, file_name, from_record, safely, sha256_of
 from .util import jload, log
 
 if TYPE_CHECKING:
@@ -98,7 +98,7 @@ def _noted(file: Path, row: dict | None) -> bool | None:
     """Whether the thumbnail ``file`` shows a generated picture, by its note; a file the notes do not describe (the
     person put their own there) by the record beside it. None: nobody can say."""
     if row is None or (row.get("sha256") and row["sha256"] != sha256_of(file)):
-        return True if beside(file).found else None
+        return True if safely(lambda: beside(file)).found else None
     return card(row)
 
 

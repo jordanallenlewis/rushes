@@ -131,7 +131,7 @@ def _records(folder: Path) -> list[_Record]:
             kind = UNKNOWN if not isinstance(doc, dict) or _emptied(doc) else "voice" if doc.get("generated") is True else ""
             files = (doc.get("files") if isinstance(doc, dict) else None) or {}
             if kind:
-                under = [k for k in doc.get("under") or [] if isinstance(k, str)] if kind != UNKNOWN else []
+                under = [k for k in doc.get("under") or [] if isinstance(k, str)] if isinstance(doc, dict) else []
                 out.append(_entry(files.get("screen.mkv"), "+".join([kind, *under]), folder / "screen.mkv", True))
                 out.append(_entry(files.get("narration.wav"), kind, folder / "narration.wav", True))
         elif _emptied(doc):
