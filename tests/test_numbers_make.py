@@ -95,3 +95,11 @@ def test_words_that_start_together_stay_together(tmp_path):
     took[7] = took[6]
     (s,), _ = plans(tmp_path, words, took, row(words, data))
     assert (s.i0, s.i1) == (0, len(words) - 1)
+
+
+def test_the_numbers_wait_for_their_word(tmp_path):
+    score = made(tmp_path, "bars", start={"word": "decades"}).score
+    words, _ = case("bars")
+    said = next(w.t0 for w in words if w.text == "decades")
+    first = min(n["on"][0] for n in score["nodes"] if n["id"].startswith("bar"))
+    assert first == round(said * 30) - round(words[0].t0 * 30) == score["facts"][0]["f"]

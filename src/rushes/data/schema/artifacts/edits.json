@@ -395,6 +395,26 @@
                       "maximum": 6,
                       "description": "fewer than the file has"
                     },
+                    "start": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "word"
+                      ],
+                      "properties": {
+                        "word": {
+                          "type": "string",
+                          "maxLength": 60,
+                          "description": "the word it happens on"
+                        },
+                        "t": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "when that word starts, on the clock of the row"
+                        }
+                      },
+                      "description": "the word on which the numbers begin to come in; without it, at once"
+                    },
                     "marks": {
                       "type": "array",
                       "maxItems": 3,

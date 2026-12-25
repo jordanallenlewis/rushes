@@ -94,7 +94,7 @@ SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, marks}. "
                 f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. y: the column (lines: up to four). map, globe: also lat, lon, name, stay, trail; globe: reach. marks: "
-                "[{x, label, word}], a row by its x and the word it is pointed out on. groups (averages): two of {from, to, label, word}. Values come from the file, never from you. "
+                "[{x, label, word}], a row by its x and the word it is pointed out on. start: {word}, when the numbers begin. groups (averages): two of {from, to, label, word}. Values come from the file, never from you. "
                 "Full description: docs/stages/data-pictures.md.",
             },
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},

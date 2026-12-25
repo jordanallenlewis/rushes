@@ -237,3 +237,11 @@ def test_a_video_of_two_recordings(tmp_path):
     assert moved["part"] == "p1" and moved["score"]["frames"] == scene["score"]["frames"]
     got, _ = play({"scenes/0.2": {k: v for k, v in mine.popitem()[1].items() if k != "file"}})
     assert got == []  # on the clock of a take nobody has cut yet, it could be either recording
+
+
+@pytest.mark.parametrize(
+    "data", [{"kind": "record"}, {"kind": "lines", "file": "carbon-dioxide.csv"}, {"kind": "map", "file": "earthquakes.csv"}]
+)
+def test_a_short_part_shows_any_kind_with_nothing_pointed_out(board, data):
+    board.do({**CHANGE, "data": {**DATA, **data, "title": "It keeps changing"}})
+    assert board.view()["parts"][0]["numbers"][0]["problem"] == ""

@@ -26,6 +26,7 @@ Box = tuple[float, float, float, float]
 TITLE, NOTE, SOURCE, VALUE, NAME, AXIS = 72.0, 36.0, 30.0, 108.0, 38.0, 34.0
 LEAD = 1.12  # of a title's size, from line to line
 WRITE_S, SETTLE_S = 0.40, 0.70
+END_S = 2.4  # with nothing pointed out, the last number comes this long before the end: time to read it
 MARK_CONTRAST, TEXT_CONTRAST = 3.0, 4.6
 MINUS = "\u2212"
 
@@ -101,7 +102,7 @@ class When:
     def sweep(self, least: float = 0.9, most: float = 5.0) -> tuple[float, float]:
         """From when until when the numbers come in: before the first mark is talked about, never in a hurry."""
         until = min(self.marks) - self.fr(0.25) if self.marks else self.end
-        until = min(until, self.start + self.fr(most), self.frames - self.fr(1.8))
+        until = min(until, self.start + self.fr(most), self.frames - self.fr(1.0 if self.marks else END_S))
         if self.marks and until - self.start < self.fr(least):
             raise ValueError("what is pointed out comes too soon after the numbers begin. Start them on an earlier word")
         return self.start, max(until, self.start + self.fr(least))

@@ -135,10 +135,10 @@ def build(
         raise ValueError(f"{table.name} was changed just now")
     if wrong := check.problems(score, rows, again, text_px):
         raise ValueError("; ".join(wrong))
-    words = max(
-        (len(n["_text"].split()) for n in score["nodes"] if "_text" in n and n["on"][0] >= max(frames, default=1)), default=2
-    )
-    if (left := (score["frames"] - check.last_change(score)) / fps) < check.rest(words) - 0.35:
+    done = check.last_change(score)
+    late = [len(n["_text"].split()) for n in score["nodes"] if "_text" in n and n["on"][0] >= max(1, done - fps)]  # came last
+    words = max(late, default=2)
+    if (left := (score["frames"] - done) / fps) < check.rest(words) - 0.35:
         raise ValueError(
             f"the finished picture would stand for {max(0.0, left):.1f} s, too short to read. End it on a later word, or point out sooner"
         )

@@ -63,6 +63,10 @@ SCHEMA: dict[str, Any] = {
         "unit": _text(12, "written after a value, with its space, such as ' °C'"),
         "source": _text(SOURCE, "where the numbers come from; always shown", 3),
         "decimals": {"type": "integer", "minimum": 0, "maximum": 6, "description": "fewer than the file has"},
+        "start": {
+            "type": "object", "additionalProperties": False, "required": ["word"], "properties": _WHEN,
+            "description": "the word on which the numbers begin to come in; without it, at once",
+        },
         "marks": {
             "type": "array", "maxItems": MARKS, "description": "the rows that are pointed out, each on its word",
             "items": {

@@ -50,6 +50,7 @@ It stands in a row of `scenes` in `edits.json`:
 | `title`, `note`, `source` | the one idea, what is measured, and where it comes from (`source` is required) |
 | `unit`, `decimals` | written after a value; fewer decimals than the file has |
 | `marks` | what is pointed out: a row by its `x`, a label, and when |
+| `start` | the moment the numbers begin to come in; without it, at once |
 | `groups` | `averages`: two stretches `from` .. `to`, each with a label and when |
 | `stay`, `trail` | `map` and `globe`: how many values of `x` a dot stays (0: to the end), and whether a small one is left |
 
