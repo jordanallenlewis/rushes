@@ -126,6 +126,10 @@ def finish_report(ctx) -> list[str]:
     report.pop("copilot", None)
     if "copilot" in ctx._shared:
         report["copilot"] = ctx._shared["copilot"]
+    left_out = getattr(ctx._shared.get("storyboard"), "left_out", None)
+    report.setdefault("info", {}).pop("storyboard_left_out", None)
+    if left_out:  # the check itself may be from an earlier run
+        report["info"]["storyboard_left_out"] = left_out
     lost = without_skills(rows)
     if ctx.p("llm.routing") or "copilot" in report or any("skills" in row for row in rows):
         report["ai_jobs"] = rows
