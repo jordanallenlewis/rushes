@@ -74,8 +74,9 @@ def test_a_project_deleted_while_the_clock_stood_in_the_past_keeps_its_week(tmp_
     assert len(projects.purge(take)["removed"]) == 1
 
 
-def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch):
+def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch, tmp_path):
     pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
     from rushes.serve.app import ClockWatch
 
     at = {"wall": 1e9, "steady": 0.0}
@@ -86,7 +87,9 @@ def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch):
         at["steady"] += seconds
         at["wall"] += seconds + jump
 
-    watch = ClockWatch()
+    assert ClockWatch(tmp_path).right()  # the first look ever has nothing to compare with
+    later(3600)
+    watch = ClockWatch(tmp_path)  # the studio starts again
     assert watch.right()
     later(3600)
     assert watch.right()  # an hour is an hour
@@ -98,6 +101,9 @@ def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch):
     assert not watch.right()
     later(120)
     assert watch.right()
+    later(60, jump=8 * DAY)  # wrong while the studio is closed
+    assert not ClockWatch(tmp_path).right()
+    assert ClockWatch(tmp_path / "another").right()
 
 
 def test_a_server_that_did_not_answer_is_asked_again_after_the_clock_went_back(monkeypatch, clock):

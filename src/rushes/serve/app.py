@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import ipaddress
 import itertools
 import json
@@ -2777,7 +2778,7 @@ def build_app(cfg: Config) -> Starlette:
     else:
         routes.append(Route("/", placeholder))
 
-    clock = ClockWatch()
+    clock = ClockWatch(root)
 
     def cleanup() -> None:
         if not clock.right():
@@ -2833,15 +2834,26 @@ def build_app(cfg: Config) -> Starlette:
 
 class ClockWatch:
     """Whether the computer's clock may be trusted to say that something is a week old. For ``HOLD_S`` after somebody or
-    something set it by more than a minute, it may not: a clock that is wrong for an hour must not empty the trash."""
+    something set it by more than a minute, it may not: a clock that is wrong for an hour must not empty the trash. Nor
+    when the studio starts at a time that is before its last look or more than ``GAP_S`` after it (a long holiday, or a
+    wrong clock: the trash waits one more day)."""
 
     HOLD_S = 86400.0
+    GAP_S = 5 * 86400.0
 
-    def __init__(self) -> None:
+    def __init__(self, root: Path) -> None:
         from .. import copies  # noqa: PLC0415
 
         self._wall, self._steady, self._jump = lambda: copies.wall(), lambda: copies.steady(), copies.JUMP_S
         self._ahead, self._hold = self._wall() - self._steady(), 0.0
+        name = hashlib.sha256(os.fsencode(os.path.realpath(root))).hexdigest()[:16]
+        self._seen = copies.user_cache_dir() / "studio-clock" / f"{name}.json"
+        try:
+            last = float(json.loads(self._seen.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            last = self._wall()  # the first look at this folder: nothing to compare with
+        if not last - self._jump <= self._wall() <= last + self.GAP_S:
+            self._hold = self._steady() + self.HOLD_S
 
     def right(self) -> bool:
         steady = self._steady()
@@ -2849,6 +2861,9 @@ class ClockWatch:
         if abs(ahead - self._ahead) > self._jump:
             self._hold = steady + self.HOLD_S
         self._ahead = ahead
+        with contextlib.suppress(OSError):
+            self._seen.parent.mkdir(parents=True, exist_ok=True)
+            self._seen.write_text(json.dumps(round(self._wall())), encoding="utf-8")
         return steady >= self._hold
 
 
