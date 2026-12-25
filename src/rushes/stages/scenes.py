@@ -169,7 +169,9 @@ def scenes(ctx: Ctx) -> None:
             clip.unlink(missing_ok=True)
             skipped.append(about | {"why": str(e)[:400] or type(e).__name__})
             log(f"WARNING: scenes: left out the scene at {s.t0:.1f} s: {str(e)[:200] or type(e).__name__}")
-            ctx.events.notice("warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.")
+            ctx.events.notice(
+                "warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.", video_t=round(s.t0, 3)
+            )
             continue
         id_ = f"scene-{n:02d}"
         overlays.register(
