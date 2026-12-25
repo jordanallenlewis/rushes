@@ -3,6 +3,7 @@ import pytest
 
 from rushes.scenes import draw
 from rushes.scenes import make as M
+from rushes.scenes.check import boxes as check_boxes
 from rushes.scenes.numbers import base
 from tests.number_scenes import CASES, made
 
@@ -280,3 +281,31 @@ def test_every_kind_is_painted_in_4k(tmp_path, name):
         frame.shape == (2160, 3840, 3)
         and (np.abs(frame.astype(int) - draw.rgb(score["palette"]["paper"])).max(2) > 24).mean() > 0.01
     )
+
+
+@pytest.mark.parametrize("size, floor", [((1920, 1080), 0.8), ((1080, 1920), 0.65), ((1080, 1080), 0.8)])
+@pytest.mark.parametrize(
+    "title, note",
+    [
+        ("Sandy", None),
+        (
+            "A title that is long and takes the room of the words",
+            "And a note that is as long as a note may be, so that it takes up all the lines there are",
+        ),
+    ],
+)
+def test_what_is_told_never_lies_on_the_reach(tmp_path, size, floor, title, note):
+    from rushes.scenes import play
+
+    try:
+        score = made(tmp_path, "globe", size, floor, title=title, note=note).score
+    except M.Refused as e:
+        assert "room" in str(e)
+        return
+    last = score["frames"] - 1
+    globe = next(op for op in play.moment(play.ready(score), last) if op["kind"] == "globe")
+    x, y, *_, km, _ = globe["spots"][-1]
+    far = globe["s"] * np.sin(km / play.EARTH_KM)
+    for n, _, box in check_boxes(score, last):
+        if "_text" in n and n["on"][0] > 1:
+            assert not (box[0] < x + far and x - far < box[2] and box[1] < y + 0.9 * far and y - 0.9 * far < box[3]), n["_text"]

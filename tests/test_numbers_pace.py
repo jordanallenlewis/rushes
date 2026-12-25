@@ -125,7 +125,7 @@ def test_no_date_contradicts_what_is_pointed_out(tmp_path):
     """The large date is the one of the row that is pointed out when that is the last one; otherwise every row is still in
     sight, and the time they cover stands there while the row says its own date."""
     for name, change, big, said in (
-        ("globe", {}, "29 October 2012", "on its widest side"),
+        ("globe", {}, "29 October 2012", "off New Jersey"),
         ("globe", {"to": None}, "22 October to 31 October 2012", "29 October 2012"),
         ("map", {}, "1905 to 2025", "Chile, 1960"),
     ):

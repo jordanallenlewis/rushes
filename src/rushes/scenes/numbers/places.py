@@ -11,6 +11,7 @@ import numpy as np
 
 from .. import shapes as S
 from ..build import disc
+from ..play import EARTH_KM
 from .base import AXIS, LEAST_S, NAME, SETTLE_S, VALUE, Box, Page, paced
 from .series import beside
 
@@ -329,7 +330,7 @@ def turning(lon: np.ndarray, lat: np.ndarray, end: tuple[float, float]) -> tuple
 
 def _lift(p: Page) -> float:
     """Upright, the place is seen a little above the middle of the ball, which can be larger then."""
-    return 20.0 if p.tall else 0.0
+    return 34.0 if p.tall else 0.0
 
 
 def closer(
@@ -351,7 +352,7 @@ def closer(
         else:  # its left edge beside the words
             x, y = max(box[0] + big, (box[0] + p.w) / 2), 0.46 * low
         spots = at[:, :2] * big + (x, y)
-        if (spots > (box[0] + 40, top + 40)).all() and (spots < (right - 60, low - 50)).all():
+        if (spots > (box[0] + 40, top + 40)).all() and (spots < (right - 60, low - (24 if p.tall else 50))).all():
             best = (x, y, float(big))
             break
     return best
@@ -433,8 +434,12 @@ def globe(p: Page) -> None:
     f = p.when.marks[0]
     dots = [(a - z / 2 - 6, b - z / 2 - 6, a + z / 2 + 6, b + z / 2 + 6) for a, b, z, *_ in spots.tolist() if z > 0]
     value, name, cell = told(p, k, s.marks[0])
-    made = _beside_the_date(p, value, name, words, date, f, VALUE if cell else 64.0)
-    if not made:
+    big = VALUE if cell else 64.0
+    made = _beside_the_date(p, value, name, words, date, f, big) or _beside_the_date(p, value, name, words, date, f, 0.75 * big)
+    if not made:  # on the globe then, and clear of the area that is reached
+        far = r * math.sin(min(math.pi / 2, reach[-1] / EARTH_KM))
+        a, b = float(spots[-1, 0]), float(spots[-1, 1])
+        dots.append((a - far - 8, b - far - 8, a + far + 8, b + far + 8))
         room = (box[0], p.area[1], p.area[2], p.foot + NAME)
         made = p.callout(value, name, (float(spots[-1, 0]), float(spots[-1, 1])), room, dots, f, VALUE if cell else 64.0)
     if cell:
