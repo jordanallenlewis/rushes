@@ -133,7 +133,11 @@ def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
     return np.array(out, float)
 
 
-SYSTEM_LIBRARIES = {"libGLESv2.so.2": "libgles2", "libEGL.so.1": "libegl1", "libGL.so.1": "libgl1"}  # Debian's package
+SYSTEM_LIBRARIES = {
+    "libGLESv2.so.2": "libgles2 libegl1",
+    "libEGL.so.1": "libgles2 libegl1",
+    "libGL.so.1": "libgl1",
+}  # it needs both
 
 
 def no_mouth() -> str | None:
