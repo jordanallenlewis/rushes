@@ -336,7 +336,7 @@ DAMAGED = [
 ]
 
 
-@pytest.mark.parametrize("text", DAMAGED)
+@pytest.mark.parametrize("text", [*DAMAGED, "[" * 200_000])
 def test_a_damaged_file_breaks_no_list(take, capsys, text):  # noqa: F811
     from rushes.cli import main
 
@@ -348,6 +348,15 @@ def test_a_damaged_file_breaks_no_list(take, capsys, text):  # noqa: F811
     assert main(["storyboard", "pictures", str(take)]) == 0 and a in capsys.readouterr().out
     assert made.stop(take) == [] and made.jobs(take) == []
     made.tidy(take)
+
+
+@pytest.mark.parametrize("looked", [None, "x", 7, []])
+def test_a_record_that_does_not_say_who_looked_is_not_checked(take, looked):  # noqa: F811
+    from rushes.storyboard.make_picture import looked_text
+
+    one(take, looked=looked)
+    (row,) = made.records(take)
+    assert row["looked"]["model"] == "" and looked_text(row).startswith("Not checked.")
 
 
 def test_the_name_of_a_file_is_no_phone_number_by_chance(take):  # noqa: F811

@@ -93,8 +93,8 @@ A made picture in the finished video is named with its service, request and seed
 generated pictures. `publish.synthetic_media` set by hand comes first. Tell the people who watch, where it could be taken
 for real.
 
-The mark follows the picture. A copy you put among your recordings, under any name, is still named as generated, also after
-you deleted the version. Rushes knows it by what is in the file, so a copy that another program saved again counts as a
+The mark follows the picture within its project. A copy you put among the recordings of this project, under any name, is still named as generated, also after
+you deleted the version. Rushes knows it by what is in the file, so a copy that another program saved again, or one in another project, counts as a
 recording of yours. So does one that you use as a recording of its own, and not as a picture over the voice. Then set
 `publish.synthetic_media = true` yourself.
 

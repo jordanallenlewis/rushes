@@ -63,7 +63,7 @@ _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 # A decision id such as "cut:8ab4769d9f": about one in a hundred has only digits, which reads as a phone number.
 # A clash makes one longer, equal decisions are numbered, and an option of a part puts its verb first ("drop:beat:...").
-_DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
+_DECISION_ID = re.compile(r"((?:drop:|keep:|part:|back:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
 # The fields that hold such ids, or the digests that name an entry of the history. Free text is never in one of them.
 _ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
 _ENTRY_FIELDS = frozenset({"entry", "ops", "history"})

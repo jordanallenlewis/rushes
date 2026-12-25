@@ -348,6 +348,9 @@ def test_the_names_rushes_gives_are_told_from_what_a_person_wrote():
 
     hits = lambda **data: scan_text(gate.outgoing_text({"data": data}))  # noqa: E731
     assert not hits(key=f"{DIGITS}-r1")
+    for verb in ("drop", "keep", "part", "back"):  # what the storyboard offers to do with a part
+        assert not hits(options=[{"id": f"{verb}:beat:4155550133"}]), verb
+    assert hits(options=[{"id": "call:beat:4155550133"}])
     for data in (
         {"key": DIGITS},
         {"key": f"{DIGITS}-r1 call me"},

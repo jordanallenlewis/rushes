@@ -335,7 +335,7 @@ class Stage:
     cpu_cost: int = 1  # relative weight when concurrently admitted stages divide the run's CPU budget
     edits: tuple[str, ...] = ()  # the sections of the take's edits.json it reads; "redact?": only whether there is any
     pins: list[str] = field(default_factory=list)  # other steps whose part of the approved storyboard it reads too
-    # called when an earlier result was put back instead of run (``rushes.kept``, the take store): what the stage says in
+    # called when an earlier result was put back instead of run (``rushes.kept``): what the stage says in
     # a file it shares with others, such as decisions.json, is said again for that result
     restored: Callable[["Ctx"], None] | None = None
 
@@ -1275,8 +1275,6 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
         return False
     if any(stale_reason(ctx.outdir / o) for o in st.outputs) or not all((ctx.outdir / o).exists() for o in st.outputs):
         return False
-    if st.restored:
-        st.restored(ctx)
     mark(ctx, st.name, "done", key=key, secs=0.0, inputs=_run_inputs(ctx, st), note="take store", **rec)
     _record_produced(ctx, st.name, key, before, st)
     if st.name not in ctx.events.unneeded():

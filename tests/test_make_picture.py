@@ -726,6 +726,19 @@ def test_no_part_of_the_check_costs_a_picture(it, service, monkeypatch, step):
     assert said.startswith("Checked for jumps only.") if step == "_frames" else "jumps" not in said or step != "_by_rule"
 
 
+def test_a_light_copy_that_cannot_be_made_costs_no_picture(it, service, monkeypatch):
+    from rushes.storyboard import read
+
+    def broken(*a):
+        raise OSError("ffmpeg could not be started")
+
+    monkeypatch.setattr(read, "light_copy", broken)
+    got = it.make(request="A stream")
+    (row,) = made.records(it.take)
+    assert got["state"] == "done" and made.file_of(it.take, row["file"]) and row["seconds"] > 1.9
+    assert "jumps" not in make_picture.looked_text(row)
+
+
 def test_a_model_on_another_computer_looks_where_the_style_lets_it(it, service, elsewhere, monkeypatch):
     """It is a picture Rushes made, so no words of the recording can be in it: only what is asked is checked."""
     monkeypatch.setattr(make_picture, "_letters", lambda frames: ("", True))

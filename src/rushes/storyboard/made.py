@@ -61,7 +61,7 @@ def folder(take: Path) -> Path:
 def _load(path: Path) -> dict:
     try:
         doc = json.loads(read_text_shared(path))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return doc if isinstance(doc, dict) else {}
 
@@ -87,6 +87,8 @@ def record_of(take: Path, name: str) -> dict:
 
 def _record(path: Path) -> dict:
     doc = _load(path)
+    if not isinstance(doc.get("looked"), dict):
+        doc["looked"] = {"model": "", "letters": False, "jumps": False, "why": "Nobody wrote down who looked at it."}
     whole = all(isinstance(doc.get(k), t) for k, t in RECORD.items()) and doc["kind"] in KINDS
     return doc if whole and all(isinstance(d, dict) and d.get("say") for d in doc["doubts"]) else {}
 

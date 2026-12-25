@@ -645,7 +645,8 @@ def prepare(take: Path, path: Path) -> dict:
     row = read.look_at_file(path, Path(take), rushes / "hashes.json", rushes / read.LOOK_DIR)
     if row["kind"] not in ("video", "still"):
         raise _no("What came back is not a picture.", "try again")
-    copy = read.light_copy(row, read.pieces_of(row)[0], 2, True) if row["kind"] == "video" else None
+    video = row["kind"] == "video"  # without its light copy it is still the picture somebody waited, and perhaps paid, for
+    copy = _tried(lambda: read.light_copy(row, read.pieces_of(row)[0], 2, True), None) if video else None
     return {
         "key": Path(row["dir"]).name, "seconds": row["duration"], "width": row["width"], "height": row["height"], "row": row,
         "copy": copy, "path": path,
@@ -713,7 +714,7 @@ def _tried(what: Callable[[], Any], otherwise: Any) -> Any:
     try:
         return what()
     except Exception as e:  # noqa: BLE001 - other programs and other people's models: whatever they do, the picture stays
-        log(f"storyboard: a part of the check of a made picture did not work ({type(e).__name__})")
+        log(f"storyboard: a part of the look at a made picture did not work ({type(e).__name__})")
         return otherwise
 
 
@@ -728,7 +729,8 @@ def _frames(view: dict, n: int) -> list[Path]:
     for k in range(n):
         at = round(end * k / max(1, n - 1), 2)
         dst = folder / f"check-{k}.jpg"
-        src = ["-i", str(view["path"])] if view["copy"] is None else ["-ss", str(at), "-i", view["copy"]["file"]]
+        src = ["-ss", str(at), "-i", view["copy"]["file"] if view["copy"] else str(view["path"])]
+        src = src if view["row"]["kind"] == "video" else src[2:]
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *src, "-frames:v", "1", "-vf"]
         cmd += ["scale=960:960:force_original_aspect_ratio=decrease", "-f", "mjpeg", str(dst)]
         if subprocess.run(cmd, capture_output=True, check=False, timeout=60).returncode == 0 and dst.is_file():
