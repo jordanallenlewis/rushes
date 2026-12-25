@@ -328,6 +328,7 @@ EXAMPLES = {
     "sound": lambda b: {"sound": {"music": "none", "place": "up"}},
     "strategy": lambda b: {"strategy/point": {"choice": "x", "by": "person"}},
     "brief": lambda b: {"brief": "For friends"},
+    "offers": lambda b: {"offers/0123abcd": {"left": True}},
 }
 
 
