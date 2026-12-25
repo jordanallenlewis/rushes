@@ -132,7 +132,7 @@ from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
-from ..util import fhash, log, out, run, stderr_of
+from ..util import fhash, log, mmss, out, run, stderr_of
 from ..voice_activity import voice_envelope
 
 Gates = dict[str, bool]
@@ -309,6 +309,34 @@ def bed_dip_info(r: QARun) -> None:
         return
     r.info["bed_dip_before_peak_db"] = dip.get("measured_db")
     r.info["bed_dip"] = {k: dip.get(k) for k in ("t", "sid", "reason", "db", "recovered_db")}
+
+
+def music_gaps(aj: dict) -> list[list[float]]:
+    """Where the music cannot be heard for a few seconds although the edit has music there (s of the edit): from the laid
+    music before its levels (``music_bed``) and from the music as it went into the mix."""
+    bed = aj.get("music_bed") or {}
+    over = bed.get("over_s")  # it closed with its own ending there
+    without = [d for d in (aj.get("sound") or {}).get("decisions") or [] if d.get("kind") == "music" and not d.get("chosen")]
+    found = [*(bed.get("silent") or []), *((aj.get("stages") or {}).get("music_silent") or [])]
+    out: list[list[float]] = []
+    for a, b in sorted((float(a), float(b if over is None else min(b, over))) for a, b in found):
+        if any(float(d["t0"]) - 1 <= a and b <= float(d["t1"]) + 1 for d in without) or b - a <= 3:
+            continue
+        if out and a <= out[-1][1] + 0.5:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def music_info(r: QARun) -> None:
+    """``info.music_silent`` and a notice when the music disappears for more than a few seconds and nobody asked for it."""
+    gaps = music_gaps(r.art("work/audio.json", "audio", {}) or {})
+    if not gaps:
+        return
+    r.info["music_silent"] = gaps
+    said = ", ".join(f"from {mmss(a)} to {mmss(b)}" for a, b in gaps)
+    r.notices.append(f"The music cannot be heard {said} of the edit. Choose other music, or have it made again.")
 
 
 def voice_dynamics_info(r: QARun) -> None:
@@ -550,6 +578,7 @@ def sound_gates(r: QARun) -> None:
     harshness_check(r, wav)
     voice_dynamics_info(r)
     bed_dip_info(r)
+    music_info(r)
     env = trimlib.envelope_file(wav, 0.01)
     delivery_audio_gates(r, wav, env)
     cuts_on_beat_gate(r, wav)
