@@ -671,6 +671,9 @@ def test_qa_caption_picture_gate():
     caption_picture_gate(r, bad)
     assert r.gates["caption_picture"] is False and r.info["caption_picture"][0]["sliver"] == 0.2
     good = {"cues": [{"t0": 41.0, "t1": 42.5, "text": "in intense rainfall"}]}
+    r = _QA(spans)  # a person set it there: it is listed, and no fault; one the rules put there still is
+    caption_picture_gate(r, {"cues": [bad["cues"][0] | {"flags": ["moved"]}]})
+    assert r.gates["caption_picture"] is True and r.info["caption_picture"][0]["sliver"] == 0.2
     r = _QA(spans)
     caption_picture_gate(r, good)
     assert r.gates["caption_picture"] is True and r.info["caption_picture"] == []

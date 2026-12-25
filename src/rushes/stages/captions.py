@@ -1445,7 +1445,8 @@ def cue_records(
     overrides changed the chunks. ``accent`` (the ``[captions]`` keys) adds ``accents``, the cue's words that
     ``captions.accent_numbers`` / ``accent_words`` paint, when there are any. ``asked``: each cue as it was planned and what
     a person asked of it (``apply_overrides``). From it come ``said_t0``, when the first word is said that a new text leaves
-    out, ``row``, the ``t`` the change is written under when that is another word's, and ``long``, the length (s) the cue
+    out, ``row``, the ``t`` the change is written under when that is another word's, ``set``, the start and the length asked for
+    (a cue that only gives way to another has none), and ``long``, the length (s) the cue
     would have with room for it, when it shows for another."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     out = []
@@ -1473,6 +1474,8 @@ def cue_records(
                 rec["said_t0"] = planned[0][0]
             if ask:
                 rec["row"] = ask["row"]
+                if by_hand := {n: ask[n] for n in ("shift", "hold") if n in ask}:
+                    rec["set"] = by_hand
         if free and abs((long := holds.get(k, free[k][1] - free[k][0])) - (t1 - t0)) > 0.5 / rules.fps:
             rec["long"] = round(long, 3)
         out.append(rec)
@@ -1559,7 +1562,8 @@ def left_cues(
             remove_pause_commas(ow)
         chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), replace(rules, restart_frames=frozenset(), moved=()))
         spans, asks = chunk_spans(chunks, own), []
-        apply_overrides(chunks, own, words, list(overrides), spans=spans, asks=asks)  # set before it went out
+        said = [{**by_i[i], "i": i} for i in own]  # its own words: a long recording has thousands of these sentences
+        apply_overrides(chunks, own, said, list(overrides), spans=spans, asks=asks)  # set before it went out
         out.append(
             {
                 "sid": int(s["id"]),
@@ -1567,7 +1571,7 @@ def left_cues(
                 "src1": float(s["t1"]),
                 "cues": [
                     cue | ({"narrow": n} if (n := narrow(_txt(c))) else {})
-                    for cue, c in zip(laid_cues(chunks, spans, asks, words, C), chunks)
+                    for cue, c in zip(laid_cues(chunks, spans, asks, said, C), chunks)
                 ],
             }
         )
@@ -1684,7 +1688,7 @@ def apply_overrides(
         if asks is not None:
             asks.extend([None] * len(chunks))
         return chunks, spans
-    from ..caption_edits import text_left, whose  # noqa: PLC0415
+    from ..caption_edits import outside, text_left, whose  # noqa: PLC0415
     from ..review_pack import ms  # noqa: PLC0415
 
     start = {int(w.get("i", k)): ms(float(w["t0"])) for k, w in enumerate(words)}
@@ -1705,8 +1709,11 @@ def apply_overrides(
             o = by_t.get(old_t)
         found.append(o)
     said = sorted((int(w.get("i", k)), ms(float(w["t0"])), str(w["w"])) for k, w in enumerate(words) if not w.get("unheard"))
+    at_word = [start.get(i) for i in src_idx] if len(src_idx) == sum(map(len, chunks)) else []
     out_c, out_s = [], []
+    n = 0
     for c, sp, o in zip(chunks, spans, whose(spans, start, overrides, found)):
+        here, n = at_word[n : n + len(c)], n + len(c)
         if o is None:
             if asks is not None:
                 asks.append(None)
@@ -1718,6 +1725,12 @@ def apply_overrides(
             own = [(i, w) for i, t, w in said if ms(float(o["t"])) <= t <= ms(float(o["to"]))]
             if out := {k for k, (i, _) in enumerate(own) if i in gone}:
                 text = text_left(text, [w for _, w in own], out)
+        # words the text was not written for (one put back beside them) are said as they are
+        first, last, toks = 0, len(c), text.split()
+        if text and here and o.get("to") is not None:
+            first, last = outside(here, ms(float(o["t"])), ms(float(o["to"])))
+        if first or last < len(c):
+            text = " ".join([*(str(w[2]) for w in c[:first]), text, *(str(w[2]) for w in c[last:])])
         if asks is not None:
             asks.append(
                 {k: o[k] for k in ("hide", "shift", "hold") if k in o} | ({"text": text} if text else {}) | {"row": float(o["t"])}
@@ -1725,7 +1738,7 @@ def apply_overrides(
         if o.get("hide"):
             continue
         if text:
-            toks = text.split()
+            before, c, after = c[:first], c[first:last], c[last:]
             if len(toks) == len(c):
                 c = [[w[0], w[1], tok] for w, tok in zip(c, toks)]
             elif (kept := _words_left(toks, [str(w[2]) for w in c])) is not None:
@@ -1737,6 +1750,7 @@ def apply_overrides(
                     [round(a + i * d, 3), round(a + (i + 1) * d, 3) if i + 1 < len(toks) else b, tok]
                     for i, tok in enumerate(toks)
                 ]
+            c = [*before, *c, *after]
         out_c.append(c)
         out_s.append(sp)
     return out_c, out_s

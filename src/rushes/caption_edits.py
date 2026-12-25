@@ -2,10 +2,12 @@
 
 A change is written down with the take times of the first and the last word of its caption (``edits.json`` ``captions``
 ``t`` and ``to``). The caption that starts on ``t`` has it. When that word is not in the edit any more, the caption that
-shows the most of the others has it. A text a person wrote loses only the words that went out.
+shows the most of the others has it. A text a person wrote loses only the words that went out, and a word that comes back
+beside the ones it was written for is said as it is.
 
 Invariants:
 - A time a person set survives when the first word goes. Test: tests/test_review_times.py::test_a_caption_keeps_its_time_and_its_words_when_the_first_one_goes_out
+- A word put back beside a corrected text is in the caption. Test: tests/test_review_times.py::test_a_word_put_back_beside_a_corrected_text_is_in_the_caption
 - The player pairs the words of a text the same way (``pairWords`` in ui/src/lib/captionRules.ts). Test: tests/test_player_rules.py::test_the_player_runs_the_same_cases
 
 Pure functions.
@@ -66,6 +68,13 @@ def text_left(text: str, old: Sequence[str], gone: Collection[int]) -> str:
         if not there or any(n not in gone for n in there):
             keep.append(word)
     return " ".join(keep)
+
+
+def outside(at: Sequence[int | None], a: int, b: int) -> tuple[int, int]:
+    """Where in a caption the words lie that a text for ``a`` to ``b`` was written for: the place of the first one and the
+    place after the last one, for the take times (ms) ``at`` of its words. All of it when that is not known."""
+    inside = [k for k, t in enumerate(at) if t is not None and a <= t <= b]
+    return (inside[0], inside[-1] + 1) if inside else (0, len(at))
 
 
 def whose(spans: Sequence[tuple], start: dict[int, int], overrides: list[dict], found: list[dict | None]) -> list[dict | None]:

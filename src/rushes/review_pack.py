@@ -167,10 +167,10 @@ def caption_cues(words_out: list[list], max_chars: int, lines: int, cuts: list[f
 
 # ------------------------------------------------------------------------------------------------ ids
 def _by_hand(cue: dict) -> list:
-    """What a person set of a cue's time, for its rev: when it starts after its first word, and how long it stays."""
-    if "moved" not in (cue.get("flags") or []) or cue.get("word_t0") is None:
-        return []
-    return [_r(float(cue["t0"]) - _said(cue)), _r(float(cue["t1"]) - float(cue["t0"]))]
+    """What a person asked of a cue's time, for its rev: the start after its first word and the length. A cue that gives way
+    to one beside it was not changed itself: what waits for it still fits."""
+    asked = cue.get("set") or {}
+    return [asked.get("shift"), asked.get("hold")] if asked else []
 
 
 def _said(cue: dict) -> float:

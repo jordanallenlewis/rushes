@@ -2039,7 +2039,8 @@ def caption_picture_gate(r: QARun, cj: dict) -> None:
     r.info["caption_picture"] = rows[:20]
     if (cj.get("reading") or {}).get("max_late_s") == 0:
         return  # strict speech sync keeps the same line visible across the cut
-    r.gates["caption_picture"] = not any(x["sliver"] < MIN_FLASH_S for x in rows)
+    by_hand = {k for k, c in enumerate(cues) if "moved" in (c.get("flags") or [])}  # a person set it there: listed, no fault
+    r.gates["caption_picture"] = not any(s < MIN_FLASH_S and k not in by_hand for k, _b, s in split)
 
 
 def caption_broll_text_gate(r: QARun, cj: dict) -> None:

@@ -141,6 +141,12 @@
             "type": "number",
             "description": "The t of the edits.json captions entry this cue follows."
           },
+          "set": {
+            "type": "object",
+            "description": "The start after its first word (shift, s) and the length (hold, s) a person asked for.",
+            "properties": {"shift": {"type": "number"}, "hold": {"type": "number"}},
+            "additionalProperties": false
+          },
           "long": {
             "type": "number",
             "minimum": 0,
