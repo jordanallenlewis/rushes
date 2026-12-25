@@ -43,6 +43,16 @@ class Letter:
 _NONE = np.zeros((0, 0), bool)
 
 
+def _cap(rises: list[float]) -> float:
+    """The height of the tall letters of a row, also where only two of twenty are tall: at least two agree on it."""
+    top = float(np.percentile(rises, 88))
+    if len(rises) >= 6:
+        most = 1.8 * float(np.median(rises))
+        high = sorted((v for v in rises if v <= most), reverse=True)
+        top = max(top, next((a for a, b in zip(high, high[1:]) if a - b <= 0.06 * a + 0.5), top))
+    return top
+
+
 @dataclass
 class Row:
     letters: list[Letter]
@@ -55,7 +65,7 @@ class Row:
     def __post_init__(self) -> None:
         self.base = float(np.median([c.y + c.h for c in self.letters]))
         self.rises = [self.base - c.y for c in self.letters]
-        self.cap = float(np.percentile(self.rises, 88))
+        self.cap = _cap(self.rises)
 
     @property
     def x0(self) -> int:
@@ -169,11 +179,32 @@ def rows(rgb: np.ndarray, least: int = LEAST, side: int = 0) -> list[Row]:
     for i, a in enumerate(out):
         for b in out[i + 1 :]:
             if a.light != b.light and _over(a, b):
-                x, y = _shut_in(rgb, a, b), _shut_in(rgb, b, a)
-                for r, edged in ((a, x), (b, y)):  # words in the colour of the wall need an edge round every one of them
-                    r.same = r.same and edged < 0.85
-                gone.add(id(b if _fits(a) * (0.25 + x) >= _fits(b) * (0.25 + y) else a))
+                better = _is_ink(rgb, a, b)
+                gone.add(id(b if better else a))
     return sorted((r for r in out if id(r) not in gone and not r.same), key=lambda r: r.base)
+
+
+def _is_ink(rgb: np.ndarray, a: Row, b: Row) -> bool:
+    """Of a light and a dark row in one place: whether ``a`` is the writing, and ``b`` its edge or the gaps in it."""
+    x, y = _shut_in(rgb, a, b), _shut_in(rgb, b, a)
+    for r, edged in ((a, x), (b, y)):  # words in the colour of the wall need an edge round every one of them
+        r.same = r.same and edged < 0.85
+    if a.same != b.same:
+        return b.same
+    # a row in the colour of the picture over and under it is a row of gaps, or words on a wall of their colour: those are
+    # shut in all round, and more like writing than their edge is
+    p, q = _clear(rgb, a), _clear(rgb, b)
+    if (p < 0.6) != (q < 0.6):
+        low, high, edged = (a, b, x) if p < 0.6 else (b, a, y)
+        if not (edged >= 0.85 and _share(low) > _share(high)):
+            return high is a
+    return _fits(a) * (0.25 + x) >= _fits(b) * (0.25 + y)
+
+
+def _clear(rgb: np.ndarray, r: Row) -> float:
+    """1 where the letters stand out from the picture over and under them; the gaps between bare letters hardly do."""
+    off = [min(float(np.abs(g - c.rgb).max()) for g in near) for c, near in zip(r.letters, grounds(rgb, r.letters)) if near]
+    return min(1.0, 0.1 + float(np.median(off)) / 45) if off else 1.0
 
 
 def _shut_in(rgb: np.ndarray, a: Row, b: Row) -> float:
@@ -211,11 +242,19 @@ def _rows_of(rgb: np.ndarray, found: list[Letter], light: bool, least: int) -> l
 
 def _fits(r: Row) -> float:
     """How well shapes make a line of writing: on one foot, at two heights, side by side, over a long way."""
+    good = _good(r)
+    return (sum(good) / len(good)) ** 2 * sum(min(c.w, 0.9 * r.cap) for c, ok in zip(r.letters, good) if ok)
+
+
+def _share(r: Row) -> float:
+    return sum(good := _good(r)) / len(good)
+
+
+def _good(r: Row) -> list[bool]:
     low = np.array([c.y + c.h for c in r.letters]) - r.base
     good = [abs(d) <= 0.1 * r.cap + 1 or (0.1 < d / r.cap < 0.4 and c.h > 0.6 * r.cap) for d, c in zip(low, r.letters)]
     tall = [0.55 * r.cap <= c.h <= 1.45 * r.cap and c.w <= 1.6 * r.cap for c in r.letters]
-    share = sum(a and b for a, b in zip(good, tall)) / len(r.letters)
-    return share * share * sum(min(c.w, 0.9 * r.cap) for c, a, b in zip(r.letters, good, tall) if a and b)
+    return [a and b for a, b in zip(good, tall)]
 
 
 def worth(r: Row) -> float:
@@ -355,21 +394,22 @@ class Shape:
     def serif(self) -> float:
         """Over 0: feet and thin level strokes, a face with serifs; under 0: a plain one. 0.1 is a clear answer either way."""
         feet = min(2.2, max(1.0, self.feet))
-        lean = 0.065 if self.slant >= 6 else 0.0  # a leaning letter's level strokes run longer
+        lean = 0.11 if self.slant >= 6 else 0.0  # a leaning letter's level strokes run longer
         return 0.645 + 0.25 * (feet - 1.5) + lean - self.thin
 
 
-def solid(rgb: np.ndarray, r: Row) -> float:
-    """The pen in widths of the letters' own edge: under 2, no point of a stroke is free of what lies beside it, so its colour
+def solid(rgb: np.ndarray, r: Row) -> tuple[float, float]:
+    """The pen and the capital's height in widths of the letters' own edge: with a pen under 2, no point of a stroke is free of what lies beside it, so its colour
     and its exact shape cannot be told. A small copy and a blurry one both end there."""
     level = (rgb.max(axis=2) if r.light else 255 - rgb.min(axis=2)).astype(np.float32)
-    got = []
+    got, edges = [], []
     for c in r.letters:
         part = level[max(0, c.y - 3) : c.y + c.h + 3, max(0, c.x - 3) : c.x + c.w + 3]
         steep = cv2.magnitude(cv2.Sobel(part, cv2.CV_32F, 1, 0, scale=0.125), cv2.Sobel(part, cv2.CV_32F, 0, 1, scale=0.125))
         low, high = np.percentile(part, (5, 95))
-        got.append(c.pen * float(np.percentile(steep, 97)) / max(1.0, float(high - low)))
-    return float(np.median(got))
+        edges.append(max(1.0, float(high - low)) / max(0.1, float(np.percentile(steep, 97))))
+        got.append(c.pen / edges[-1])
+    return float(np.median(got)), r.cap / float(np.median(edges))
 
 
 def _sharp(gray: np.ndarray, r: Row) -> tuple[np.ndarray, float]:

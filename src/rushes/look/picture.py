@@ -82,19 +82,27 @@ def split_of(pics: list[np.ndarray], frame: dict[str, Any]) -> tuple[str, float]
     y, x = round(frame["across"] * h), round(frame["down"] * w)
     best = ("", 0.0)
     for how, turned in (("side by side", False), ("one over the other", True)):
-        lines = []
+        lines, tips = [], []
         for p in pics:
             g = cv2.cvtColor(p[y : h - y, x : w - x], cv2.COLOR_RGB2GRAY).astype(np.int16)
             g = g.T if turned else g
             step = np.abs(g[:, 2:] - g[:, :-2]) > 12
             lines.append(step.mean(axis=0))
+            k = max(1, len(step) // 8)
+            tips.append((step[:k].mean(axis=0), step[-k:].mean(axis=0)))
         a = np.array(lines)
         n = a.shape[1]
         mid = a[:, n // 4 : n - n // 4]
+        reach = [np.array([t[q] for t in tips])[:, n // 4 : n - n // 4] for q in (0, 1)]
         here = np.maximum(mid[:, :-1], mid[:, 1:])
         at = int(np.median(here, axis=0).argmax())
         around = np.concatenate([mid[:, max(0, at - 8) : max(0, at - 3)], mid[:, at + 5 : at + 10]], axis=1)
-        clear = (here[:, at] >= 0.62) & (here[:, at] >= 2.2 * np.maximum(0.05, np.median(around, axis=1) if around.size else 1.0))
+        ends = [np.maximum(e[:, :-1], e[:, 1:])[:, at] for e in reach]  # it goes from edge to edge, as no box of words does
+        clear = (
+            (np.minimum(*ends) >= 0.35)
+            & (here[:, at] >= 0.62)
+            & (here[:, at] >= 2.2 * np.maximum(0.05, np.median(around, axis=1) if around.size else 1.0))
+        )
         if clear.mean() >= 0.7 and clear.mean() > best[1]:
             best = (how, float(clear.mean()))
     return best

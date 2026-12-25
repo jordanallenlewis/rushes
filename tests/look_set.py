@@ -14,6 +14,7 @@ import hashlib
 import multiprocessing
 import os
 import random
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,7 @@ OURS = REPO / "src/rushes/data/fonts"
 SYSTEM = Path("/usr/share/fonts/truetype")
 REAL = REPO / "tests/fixtures/real"
 FPS = 25
-VERSION = 4
+VERSION = 5
 SURE = 0.7
 
 
@@ -150,6 +151,18 @@ def _px(file: Path, cap: float) -> int:
     return max(6, round(cap * 1000 / (bottom - top)))
 
 
+@lru_cache(maxsize=64)
+def _cell(file: Path) -> tuple[float, float]:
+    """How far a font reaches over and under its baseline, per em, as its own table says (Pillow reads another for some)."""
+    b = file.read_bytes()
+    tables = {
+        b[k : k + 4]: struct.unpack(">I", b[k + 8 : k + 12])[0] for k in range(12, 12 + 16 * struct.unpack(">H", b[4:6])[0], 16)
+    }
+    em = struct.unpack(">H", b[tables[b"head"] + 18 : tables[b"head"] + 20])[0]
+    up, down = struct.unpack(">hh", b[tables[b"hhea"] + 4 : tables[b"hhea"] + 8])
+    return up / em, -down / em
+
+
 def phrases(c: Clip) -> list[tuple[float, float, list[str]]]:
     """(from, to, words) of each caption, as wide as fits the picture."""
     said = (SAYS_HELD if c.says else SAYS_TUNE)[:]
@@ -220,8 +233,8 @@ def _ass(c: Clip) -> str:
     w, h = c.size
     cap = c.cap * h
     # libass counts a font's whole cell where Pillow counts its em
-    f = ImageFont.truetype(str(c.font.file), 1000)
-    size = _px(c.font.file, cap) * sum(f.getmetrics()) / 1000
+    up, down = _cell(c.font.file)
+    size = _px(c.font.file, cap) * (up + down)
 
     def col(x: str, a: float = 1.0) -> str:
         r, g, b = rgb(x)
@@ -230,7 +243,7 @@ def _ass(c: Clip) -> str:
     def at(t: float) -> str:
         return f"0:00:{t:05.2f}"
 
-    below = f.getmetrics()[1] / sum(f.getmetrics()) * size  # from the baseline to the bottom of the cell
+    below = down / (up + down) * size  # from the baseline to the bottom of the cell
     edge = (3, 0.45 * cap, "#000000", c.box) if c.box else (1, c.outline * cap, "#0a0a0a", 1.0)
     style = f"Style: D,{c.font.family},{size:.2f},{col(c.ink)},{col(c.ink)},{col(edge[2], edge[3])},{col('#000000', 0)},{-1 if c.font.heavy else 0},0,0,0,100,100,0,0,{edge[0]},{edge[1]:.2f},0,2,0,0,0,1"  # fmt: skip
     x, y = w / 2, c.y * h + below

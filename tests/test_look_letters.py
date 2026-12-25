@@ -118,3 +118,13 @@ def test_white_words_over_a_sky_that_is_white_in_places():
     d.text((60, 240), "nobody had moved the boats", font=f, fill="#ffffff", anchor="ls", stroke_width=5, stroke_fill="#0a0a0a")
     best = max(L.rows(np.asarray(sky)), key=L.worth)
     assert best.light and len(best.letters) >= 19 and min(np.median([c.rgb for c in best.letters], axis=0)) > 245
+
+
+def test_the_gaps_in_figures_do_not_push_them_out():
+    """Bare light figures on a soft ground: now and then the ground in and between them won, and was then dropped itself."""
+    ground = C._footage(960, 540, 1)[:540, :960]
+    for text in ("00:01:18", "00:02:07", "00:03:00", "00:00:24"):
+        im = Image.fromarray(ground.copy())
+        ImageDraw.Draw(im).text((29, 16), text, font=ImageFont.truetype(str(C.SANS), 24), fill=(235, 235, 235))
+        got = [r for r in L.rows(np.asarray(im)) if r.base < 60 and r.x0 < 60]
+        assert [(r.light, len(r.letters)) for r in got] == [(True, 6)], text

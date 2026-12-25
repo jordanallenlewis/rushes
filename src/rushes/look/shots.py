@@ -126,8 +126,8 @@ def _unlike(p: np.ndarray, q: np.ndarray) -> bool:
     x, y = (cv2.resize(cv2.GaussianBlur(m, (0, 0), 2), (32, 18), interpolation=cv2.INTER_AREA).astype(np.float32) for m in (p, q))
     spread = max(2.0, float(x.std()), float(y.std()))
     if min(float(x.std()), float(y.std())) < 0.5:
-        return float((np.abs(x - y) > 0.35 * spread).mean()) > 0.5
-    return float((np.abs(x - y) > 0.35 * spread).mean()) > 0.5 and float(np.corrcoef(x.ravel(), y.ravel())[0, 1]) < 0.7
+        return float((np.abs(x - y) > max(5.0, 0.35 * spread)).mean()) > 0.5
+    return float((np.abs(x - y) > max(5.0, 0.35 * spread)).mean()) > 0.5 and float(np.corrcoef(x.ravel(), y.ravel())[0, 1]) < 0.7
 
 
 def _soft(a: np.ndarray, move: np.ndarray, fps: float) -> list[tuple[int, int, str]]:

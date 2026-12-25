@@ -112,3 +112,26 @@ def test_a_room_is_not_music():
     t = np.arange(32000) / 16000
     chord = np.sin(2 * np.pi * 220 * t) + np.sin(2 * np.pi * 330 * t)
     assert sound.flatness(g.normal(0, 0.01, 32000)) > sound.NOISE and sound.flatness(chord) < sound.TONAL
+
+
+def _row(text: str, x0: float = 100.0, font=C.SANS):
+    """A row of letters as the reader finds it."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    from rushes.look import letters as L
+
+    im = Image.new("RGB", (960, 540), "#404040")
+    ImageDraw.Draw(im).text((x0, 300), text, font=ImageFont.truetype(str(font), 40), fill="#ffffff", anchor="ls")
+    return max(L.rows(np.asarray(im)), key=L.worth)
+
+
+def test_captions_of_one_length_are_no_mark():
+    """Lines that start and end in the same places were taken for a logo, and a video full of words had none."""
+    one, two, three = _row("people walk to the pier"), _row("before the storm came"), _row("somebody left the light")
+    looks = [(k / 5, [(one, two, three)[k // 16]]) for k in range(48)]
+    tracks = R.tracks_of(looks)
+    assert max(t.row.x0 for t in tracks) - min(t.row.x0 for t in tracks) <= 1 and len(tracks) == 3
+    assert R.without_marks(tracks, len(looks), 540) == (tracks, 0)
+    still = R.tracks_of([(k / 5, [one] if k % 16 else []) for k in range(48)])
+    assert R.without_marks(still, 48, 540)[0] == []

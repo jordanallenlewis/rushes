@@ -13,6 +13,7 @@ Invariants:
 from __future__ import annotations
 
 import collections
+import functools
 import statistics
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -71,6 +72,7 @@ class Phrase:
     bare: list[bool] = field(default_factory=list)  # for each of them: it has the colour of the picture right over or under it
     around: list[dict] = field(default_factory=list)
     solid: list[float] = field(default_factory=list)  # the pen of each row, in widths of its letters' edge
+    fine: list[float] = field(default_factory=list)  # and the height of its capitals
     caps: list[float] = field(default_factory=list)  # heights of its rows, share of the picture's
 
     @property
@@ -81,9 +83,18 @@ class Phrase:
     def t1(self) -> float:
         return max(t.t1 for t in self.tracks)
 
-    @property
+    @functools.cached_property
     def rows(self) -> list[L.Row]:
-        return sorted((t.row for t in self.tracks), key=lambda r: r.base)
+        """Its lines. A word that is hard to see leaves two rows on one line: they are one."""
+        out: list[L.Row] = []
+        for r in sorted((t.row for t in self.tracks), key=lambda r: r.base):
+            o = out[-1] if out else None
+            if o and o.light == r.light and abs(o.base - r.base) <= 0.3 * min(o.cap, r.cap) and 0.7 <= o.cap / r.cap <= 1.43:
+                new = [c for c in r.letters if not any(abs(c.x - q.x) < 0.3 * r.cap for q in o.letters)]
+                out[-1] = L.Row(sorted(o.letters + new, key=lambda c: c.x), r.light)
+            else:
+                out.append(r)
+        return out
 
     @property
     def full(self) -> float:
@@ -101,6 +112,13 @@ def _goes_on(a: L.Row, b: L.Row) -> bool:
     at = np.array([c.x + c.w / 2 for c in many.letters])
     hit = sum(1 for c in few.letters if float(np.abs(at - c.x - c.w / 2).min()) <= 0.08 * cap + 0.6)
     return hit >= 0.7 * len(few.letters)
+
+
+def _counts_on(a: L.Row, b: L.Row) -> bool:
+    """A clock a moment later: as many figures, each about where one stood before."""
+    if len(a.letters) != len(b.letters) or len(a.letters) > 12 or abs(a.cap - b.cap) > 0.2 * a.cap:
+        return False
+    return max(abs(x.x + x.w / 2 - y.x - y.w / 2) for x, y in zip(a.letters, b.letters)) <= 0.5 * a.cap
 
 
 def tracks_of(looks: list[tuple[float, list[L.Row]]]) -> list[Track]:
@@ -151,13 +169,12 @@ def without_marks(tracks: list[Track], looks: int, side: int) -> tuple[list[Trac
         cells[round(r.x0 / side / 0.03), round(r.base / side / 0.03)].append(k)
     marks = []
     for near in cells.values():
-        long = sum(len(k.seen) for k in near) >= MARK * looks
-        # captions set flush left start in one place too, but their lines are of many lengths
-        ends = [k.row.x1 for k in near]
-        if long and looks >= 6 * STEP_FPS and max(ends) - min(ends) <= 0.08 * side:
-            marks.append(near)
-        elif looks >= 6 * STEP_FPS and any(k.t1 - k.t0 >= MARK * looks / STEP_FPS for k in near):  # no caption stands this long
-            marks.append(near)
+        first = max(near, key=lambda k: len(k.seen))
+        # the same letters in the same place, not lines that only start and end alike
+        same = [k for k in near if _goes_on(first.row, k.row) or _counts_on(first.row, k.row)]
+        long = sum(len(k.seen) for k in same) >= MARK * looks
+        if looks >= 6 * STEP_FPS and long:
+            marks.append(same)
     gone = {id(k) for near in marks for k in near}
     return [k for k in tracks if id(k) not in gone], len(marks)
 
@@ -182,7 +199,8 @@ def written(tracks: list[Track]) -> list[Track]:
                 cap = max(k.row.cap, o.row.cap)
                 if (
                     min(k.t1, o.t1) - max(k.t0, o.t0) >= 0.5 * (k.t1 - k.t0)
-                    and 0.25 <= k.row.cap / o.row.cap <= 4
+                    and 0.3 <= k.row.cap / o.row.cap <= 3.4
+                    and min(k.row.x1, o.row.x1) > max(k.row.x0, o.row.x0)
                     and 0.6 * cap <= abs(k.row.base - o.row.base) <= 2.6 * cap
                     and k.row.light == o.row.light
                     and apart(_ink(k), inks[id(o)]) <= NEAR
@@ -190,7 +208,10 @@ def written(tracks: list[Track]) -> list[Track]:
                     return True
             return False
 
-        return [k for k in tracks if id(k) in inks or (worth[id(k)] >= 1 and beside(k))]
+        def neat(k: Track) -> bool:
+            return worth[id(k)] >= max(1.0, 0.4 * len(k.row.letters))
+
+        return [k for k in tracks if id(k) in inks or (neat(k) and beside(k))]
     some = [k for k in tracks if worth[id(k)] >= 1.2 and k.t1 - k.t0 < 2]
     best: list[Track] = []
     for k in some:
@@ -427,7 +448,7 @@ def _elsewhere(pics: np.ndarray, a: int, b: int, rows: list[L.Row], side: int) -
             if over < 0.5 * (q.x1 - q.x0) or abs(q.base - r.base) > 1.6 * r.cap or not 0.35 <= q.cap / r.cap <= 1.3:
                 continue
             wide = (q.x1 - q.x0) / max(1, r.x1 - r.x0)
-            same = len(q.letters) >= 0.75 * len(r.letters)
+            same = len(q.letters) >= 0.6 * len(r.letters)
             if (
                 same
                 and q.cap < 0.92 * r.cap
@@ -543,7 +564,7 @@ def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video) -> No
 
 # how thick strokes have to be, in widths of their own edge, to be half and fully sure of a value
 NEEDS = {
-    "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (0.8, 1.6), "text.outline": (2.0, 3.4),
+    "text.bold": (1.2, 2.2), "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (0.8, 1.6), "text.outline": (2.0, 3.4),
     "colour.ink": (1.5, 2.5), "colour.accent": (1.5, 2.5), "colour.job": (1.0, 2.0), "text.entrance": (1.2, 2.4),
 }  # fmt: skip
 
@@ -671,14 +692,17 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                     any(apart(c.rgb, _rgb(g)) <= NEAR for g in near) for c, near in zip(r.letters, L.grounds(pic, r.letters))
                 ]
                 p.around.append(_around(pic, r))
-                p.solid.append(L.solid(pic, r))
+                pen, tall = L.solid(pic, r)
+                p.solid.append(pen)
+                p.fine.append(tall)
                 if t == p.full and (s := L.shape(gray, r)):
                     p.shapes.append((r, s))
     _face(out, picked, large)
-    solid = float(np.median([s for p in picked for s in p.solid] or [0.0]))
+    solid = float(np.percentile([s for p in picked for s in p.solid] or [0.0], 30))
     out["text.solid"] = {"value": round(solid, 2), "sure": 1.0, "at": [], "seen": "strokes against the softness of their edges"}
     _colours(out, picked, use, large, size)
-    _place(out, use, size, large, y)
+    fine = float(np.median([f for p in picked for f in p.fine] or [0.0]))
+    _place(out, use, size, large, y, fine)
     some = picked[:: max(1, len(picked) // 8)][:8]
     came = [(p.full, e) for p, e in zip(some, pool.map(lambda p: entrance_of(v, p, size), some)) if e]
     if came:
@@ -837,7 +861,7 @@ def _runs_along(p: Phrase, accent: Rgb, ink: Rgb) -> bool:
     return len({round(x / max(1.0, 1.5 * p.rows[0].cap)) for _, x in spots}) >= 2
 
 
-def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: float) -> None:
+def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: float, fine: float) -> None:
     w, h = size
     n, at = len(use), [p.full for p in use]
     enough = _enough(n)
@@ -847,7 +871,7 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
         out,
         "text.size",
         round(float(np.median(caps)), 4),
-        max(0.3, 1 - 2 * spread) * enough,
+        max(0.3, 1 - 3 * spread) * enough * min(1.0, max(0.3, (fine - 3) / 7)),
         at,
         f"{round(100 * float(np.median(caps)), 1)} % of the height",
     )
