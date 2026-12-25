@@ -1107,7 +1107,8 @@ class Film(film.Film):
         size = (self.w, self.h - first)
         here = cv2.warpPerspective(deep, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(-1e3, 0))
         here, rough = here[..., 0], here[..., 1]
-        wide = trip.wide / v.per  # of the picture, in degrees
+        mid = trip.view(a + 0.55 * (b - a))  # the same measure all the time: land only grows
+        wide = trip.wide / mid.per  # of the picture, in degrees
         cap = 0.10 * wide
         w = glide((u - GROWS[0]) / (GROWS[1] - GROWS[0]))
         y = (np.arange(first, self.h) / k - v.cy).astype(np.float32)
@@ -1116,7 +1117,14 @@ class Film(film.Film):
         away = away - 0.13 * wide * rough * (1 - w) * np.clip(z - 1, 0, 1)[:, None]
         # far inland it goes on, only slower: an edge is always somewhere, and never a land that fades in
         inner = np.minimum(here, cap) + 0.30 * np.clip(here - cap, 0, 3 * cap) + 0.25 * cap * rough
-        far = np.maximum(inner, -0.6 * cap) - 1.9 * cap + 3.0 * cap * w - away  # over 0 where the map is there already
+        # the first land near the start comes at once, whether it is a wide one or an island
+        x, y = mid.back(trip.wide / 2, 0.62 * trip.high)
+        i, j, n = int((y - box[1]) * per), int((x - box[0]) * per), max(2, int(0.4 * wide * per))
+        most = float(deep[max(0, i - n) : i + n, max(0, j - n) : j + n, 0].max(initial=0.0)) / cap
+        begin = min(1.9, min(most, 1.0) + 0.30 * max(0.0, most - 1) + 0.1)
+        far = (
+            np.maximum(inner, -0.6 * cap) - begin * cap + (begin + 1.1) * cap * w - away
+        )  # over 0 where the map is there already
         px = np.maximum(z, 0.3)[:, None] / (v.per * k) / max(0.25, math.sin(v.pitch))  # a pixel, in degrees
         far = far.astype(np.float32)
         steep = np.hypot(cv2.Sobel(far, cv2.CV_32F, 1, 0), cv2.Sobel(far, cv2.CV_32F, 0, 1)) / 8

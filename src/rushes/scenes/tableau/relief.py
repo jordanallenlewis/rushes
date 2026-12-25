@@ -344,7 +344,7 @@ def by_water(way: np.ndarray, middle: float) -> np.ndarray | None:
     def open_sea(q: np.ndarray) -> np.ndarray:
         i = np.clip(np.floor(q).astype(int), 0, (w - 1, h - 1))
         port = np.minimum(np.hypot(*(q - at[0]).T), np.hypot(*(q - at[-1]).T)) / FINE
-        return free[i[:, 1], i[:, 0]] & (room[i[:, 1], i[:, 0]] >= np.minimum(0.7, 0.3 * port))
+        return free[i[:, 1], i[:, 0]] & (room[i[:, 1], i[:, 0]] >= np.minimum(0.4, 0.3 * port))
 
     at = sea.straight(at, open_sea, 0.5)
     for far in [s for s in (64, 24, 8, 3) if 4 * s < len(at) for _ in range(40)] + [1] * 120:

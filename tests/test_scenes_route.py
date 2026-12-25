@@ -333,3 +333,20 @@ def test_the_number_lies_in_the_open_sea_when_there_is_room(tmp_path):
     v = t.view(t.frames - 1)
     x, y = np.meshgrid(big.x + np.linspace(0, big.box[2], 9), big.y - np.linspace(0, big.size, 9))
     assert relief.dry(v.back(x.ravel(), y.ravel()), t.middle).mean() < 0.42
+
+
+@pytest.mark.parametrize("name", ["long", "over the date line"])
+def test_the_land_only_grows_while_the_camera_rises(tmp_path, name):
+    film = trip(ROUTES[name], tmp_path)[0].film
+    a, b = film.trip.rises
+    much = []
+    for u in np.linspace(0.14, 0.75, 9):
+        f = a + u * (b - a)
+        v = film.trip.view(f)
+        img = np.full((film.h, film.w, 3), 0, np.uint8)
+        film._plain(img, film.stage.set.camera(f), v, f)
+        plain, first = img.copy(), int((max(0.0, v.horizon) + 40) * film.k)
+        film._grows(img, v, f)
+        full = np.abs(film._land(v).astype(int) - plain).max(-1)[first:] > 40
+        much.append(float((np.abs(img.astype(int) - plain).max(-1)[first:] > 40)[full].mean()) if full.any() else 0.0)
+    assert all(y > x - 0.06 for x, y in zip(much, much[1:])), much
