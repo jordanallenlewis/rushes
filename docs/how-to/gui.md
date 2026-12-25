@@ -251,9 +251,10 @@ wrong always shows.
 
 The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
 
-## If the page says the UI is not built
+## If the page says the studio is missing
 
-A pip-installed Rushes ships the built studio. In a source checkout, build it once (Node 22 or newer):
+A Rushes from PyPI has the studio inside. A copy made from git without Node.js does not: the page then shows the command to
+get it ([install](install.md#from-git-without-node)). In a source checkout, build it once (Node 22 or newer):
 
 ```bash
 cd ui && npm ci && npm run build

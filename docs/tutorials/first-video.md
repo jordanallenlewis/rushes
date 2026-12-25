@@ -1,7 +1,7 @@
 # Your first video
 
-This tutorial takes the CC0 sample take that ships with Rushes from raw footage to a checked master, a vertical short
-and thumbnails, then changes one decision and re-runs. It needs no GPU, no model download and no network: the take
+This tutorial takes the CC0 sample take of Rushes from raw footage to a checked master, a vertical short
+and thumbnails, then changes one decision and re-runs. It needs no GPU, and no model download: the take
 comes with its transcript. It takes about ten minutes, most of it reading.
 
 You need Rushes and `ffmpeg` on your `PATH`: see [Install](../how-to/install.md) (the plain `rushes` install is enough
@@ -19,9 +19,12 @@ then prefix every command with `uv run`.)
 
 ## 2. Look at the take
 
+Get the sample take into a folder `my-take`: two downloads, as [Install](../how-to/install.md#pick-your-install) says. In a
+clone of the repository it is `examples/sample-take`.
+
 ```bash
-ls examples/sample-take
-# MANIFEST.md  take.mp4  transcript.json
+ls my-take
+# take.mp4  transcript.json
 ```
 
 `take.mp4` is a 51-second synthetic talking take with deliberate retakes ("let me say that again"), a filler "um" and
@@ -31,14 +34,14 @@ transcribes the audio itself once you install `rushes[asr]`).
 ## 3. Run it
 
 ```bash
-rushes run examples/sample-take --profile talking-head
+rushes run my-take --profile talking-head
 ```
 
 Each stage prints one line as it starts and finishes. On a laptop CPU the whole run takes well under a minute. The results
 land next to the take:
 
 ```text
-examples/sample-take/_rushes/talking-head/
+my-take/_rushes/talking-head/
   out/master.mp4        the finished video, captions burned in
   out/captions.srt|vtt  caption tracks
   out/meta.json         title, description with chapters, tags, privacy = private
@@ -55,8 +58,8 @@ that fails a gate.
 ## 4. See why it cut what it cut
 
 ```bash
-cat examples/sample-take/_rushes/talking-head/work/transcript.txt
-rushes review examples/sample-take --profile talking-head
+cat my-take/_rushes/talking-head/work/transcript.txt
+rushes review my-take --profile talking-head
 ```
 
 `transcript.txt` lists every sentence with its id and source times; `work/edl.json` says which were cut
@@ -70,15 +73,15 @@ Keep a sentence the retake detector cut, or cut one it kept, with an `edits.json
 `transcript.txt`). Say you prefer the first try at the pacing sentence:
 
 ```bash
-echo '{"keep": [5], "cut": [7]}' > examples/sample-take/edits.json
-rushes run examples/sample-take --profile talking-head
+echo '{"keep": [5], "cut": [7]}' > my-take/edits.json
+rushes run my-take --profile talking-head
 ```
 
 Only the stages that read the edits and the ones downstream re-run; ingest, analysis, transcription and the retake
 analysis come from the cache. The same goes for a profile change:
 
 ```bash
-rushes run examples/sample-take --profile talking-head --set cut.max_pause=0.5
+rushes run my-take --profile talking-head --set cut.max_pause=0.5
 ```
 
 re-runs the cut and everything after it, nothing before. Delete `edits.json` to go back.
