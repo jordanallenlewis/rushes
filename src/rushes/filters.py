@@ -288,7 +288,7 @@ def works(root: Path) -> bool:
     cmd = [sys.executable, "-P", "-c", "import sys; from rushes import filters; filters.check(sys.argv[1])", str(root)]
     hidden: dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=CHECK_S, check=False, **hidden)
+        r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=CHECK_S, check=False, **hidden)
     except (OSError, subprocess.TimeoutExpired) as e:
         log(f"graphics filters: the check did not finish ({type(e).__name__})")
         return False
