@@ -160,6 +160,16 @@ def test_a_thumbnail_says_whether_its_broll_was_generated(ctx_factory, tmp_path,
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "band"])
+def test_the_frames_of_a_generated_recording_are_noted(ctx_factory, tmp_path, style):
+    ctx = _take(ctx_factory, tmp_path, **{"thumbnails.count": 1, "thumbnails.style": style})
+    main = json.loads(ctx.w("ingest.json").read_text())["main"]
+    Path(f"{main}.json").write_text('{"generated": true, "capability": "video_clip"}')
+    [card] = _cards(ctx)
+    assert card["generated"] is True and len(card["sha256"]) == 64
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("enabled", [True, False])
 def test_broll_plates_are_offered_and_chosen_only_when_on(ctx_factory, tmp_path, enabled):
     ctx = _take(ctx_factory, tmp_path, **{"thumbnails.count": 1, "thumbnails.broll_plates": enabled})

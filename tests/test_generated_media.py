@@ -743,6 +743,30 @@ def test_a_thumbnail_from_broll_knows_what_the_broll_is(tmp_path, monkeypatch, s
     assert [r["generated"] for r in rows] == [said]
 
 
+def test_a_choice_of_one_run_that_the_profile_replaces_does_not_end_in_silence(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    run = Run(tmp_path, asked=True)
+    run.ctx.profile.source["publish.synthetic_media"] = "--set"
+    run.package()
+    run.ctx.profile.values["publish.synthetic_media"] = False
+    run.ctx.profile.source["publish.synthetic_media"] = "mine.toml"
+    run.package()
+    assert "was true for the run before, not for this one: false" in capsys.readouterr().err
+
+
+def test_a_short_without_the_clip_is_not_marked_for_it(tmp_path, sent):
+    run = Run(tmp_path)
+    run.broll(made="clip", file="a.mp4")
+    run.short_shows = set()
+    run.make()
+    assert sent(run, "publish") == YES and sent(run, "short") == NO
+
+
+def test_a_file_that_only_has_the_same_name_does_not_answer_for_one_that_is_gone(tmp_path):
+    (tmp_path / "sky.mp4").write_bytes(b"filmed")
+    assert F.of_span({"file": "/gone/gen/sky.mp4"}, tmp_path).generated is None
+
+
 def test_an_older_mark_by_hand_does_not_end_in_silence(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("rushes.util.QUIET", False)
     run = Run(tmp_path)

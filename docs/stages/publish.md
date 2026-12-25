@@ -17,7 +17,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - `public` needs `--confirm-public` on the command line, even if the profile says `public`.
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
-- It never says "no generated media" when it is not sure: it stops and tells you how to answer (`--set publish.synthetic_media=true` or `false`). `--dry-run` shows the same sentence.
+- It never says "no generated media" when it is not sure (what it [cannot see](package.md#generated-media) is listed there): it stops and tells you how to answer (`--set publish.synthetic_media=true` or `false`). `--dry-run` shows the same sentence.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
