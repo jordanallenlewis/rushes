@@ -1331,6 +1331,10 @@ def test_a_broken_letter_is_no_error(it):
         "Please hold on to the city.",
         "Nobody cuts the city.",
         "The city shouldn't go anywhere.",
+        "And the city stays of course.",
+        "At all costs keep the city.",
+        "It should still have the city in it.",
+        "The city, I want to keep.",
     ],
 )
 def test_a_length_never_takes_out_what_was_said_to_stay(it, stay):
@@ -1356,6 +1360,7 @@ def test_a_length_before_two_that_stay_is_carried_out(it, joint):
         "Water warms faster than land",
         "The coast is always a few weeks ahead of the hills",
         "Wrap up with how would anyone know that a year is the hottest",
+        "My father kept a diary of the first frost is unimportant",
         "Never open with: my father kept a diary of the first frost",
         "My father kept a diary of the first frost should be the second line",
         "even when it is warmer than normal, we do not go back to what it was",
@@ -1419,6 +1424,13 @@ def test_the_numbers_of_a_list_are_no_wishes(it):
         "Make it 2 minutes. It should stay interesting.",
         "Make it 2 minutes. It should keep people watching.",
         "Make it 2 minutes ok?",
+        "Make it 2 minutes ok thanks",
+        "Make it 2 minutes. My voice sounds odd in the video.",
+        "Make it 2 minutes. The guy mumbles a lot in it.",
+        "Make it 2 minutes. The message is there.",
+        "Make it 2 minutes. Nobody touches their phone then.",
+        "- 2 minutes\n- leave out the city",
+        "– Leave out the city\n– 90 seconds",
     ],
 )
 def test_a_remark_does_not_hold_a_length_back(it, text):
@@ -1438,6 +1450,10 @@ def test_a_remark_does_not_hold_a_length_back(it, text):
         ("“How would anyone know that a year is the hottest” is what it is about", QUESTION),
         ("My father kept a diary of the first frost, because it is so personal", "My father"),
         ("People forget to ask: how would anyone know that a year is the hottest?", QUESTION),
+        ("Even when it is cooler than normal, we don't go back to what it was", "Cooler than normal"),
+        ("I would like people to look at the long line, not at its last point", "What I would like"),
+        ("People get this wrong: how would anyone know that a year is the hottest?", QUESTION),
+        ("We are in the middle of it: how would anyone know that a year is the hottest?", QUESTION),
         ("Never forget: how would anyone know that a year is the hottest?", QUESTION),
     ],
 )
@@ -1501,3 +1517,11 @@ def test_a_limit_on_a_version_of_long_parts_does_not_cut_far_below(it):
     it.ask("no longer than 2 minutes")
     over(it, "a", left=(3, 4, 13, 18), together=2)
     assert 100 <= it.view()["seconds"] <= 120.5
+
+
+@pytest.mark.parametrize(
+    "text, title", [("call it Everything is ok", "Everything is ok"), ("The title should be Are we ok", "Are we ok")]
+)
+def test_ok_at_the_end_of_a_title_stays(it, text, title):
+    it.ask(text)
+    assert it.view()["title"] == title

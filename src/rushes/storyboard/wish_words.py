@@ -638,7 +638,10 @@ def _bare_start(c: str) -> str:
         c = shape.sub(plain, c)
     while (short := _POLITE.sub("", c)) != c:
         c = short
-    return re.sub(r"(?:[\s,]+(?:please|thanks?|thank you)|(?<!\bit)[\s,]+ok(?:ay)?)$", "", c, flags=re.I).strip(" ,;:")
+    polite = (
+        r"(?:[\s,]+(?:please|thanks?|thank you)|(?:,\s*|(?<=minutes|seconds)\s+)ok(?:ay)?)+$"  # "Everything is ok" is a title
+    )
+    return re.sub(polite, "", c, flags=re.I).strip(" ,;:")
 
 
 def _limits(rows: list[dict]) -> list[dict]:
@@ -668,10 +671,10 @@ _CALLED = re.compile(
 
 
 def _line(x: str) -> str:
-    """A line of a list without what counts it. "- 30 seconds" may still mean less there."""
-    x = re.sub(r"^\s*([-–−—])(?=\d)", r"\1 ", x)
-    rest = re.sub(r"^\s*(?:[-–−—•*]|(?:\d{1,2}[.)-]|\(?\w{1,2}\)))\s+", "", x)
-    return x if re.match(r"\s*[-–−—]", x) and LENGTH.fullmatch(rest.strip(" .!,;")) else rest
+    """A line of a list without what counts it. "-2 minutes" and "- 30 seconds" may still mean less there."""
+    rest = re.sub(r"^\s*(?:[-–−—•*]\s*(?=\d)|[-–−—•*]\s+|(?:\d{1,2}[.)-]|\(?\w{1,2}\))\s+)", "", x)
+    m = LENGTH.fullmatch(rest.strip(" .!,;")) if re.match(r"\s*[-–−—]", x) else None
+    return f"- {rest}" if m and (_seconds(m) < 60 or re.match(r"\s*\S\S", x)) else rest
 
 
 def read(text: str) -> list[dict]:

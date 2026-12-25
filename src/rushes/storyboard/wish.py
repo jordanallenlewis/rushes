@@ -72,10 +72,10 @@ _FROM = re.compile(r"^(?:(?:everything|anything|all|the parts|the rest)\s+)?(aft
 
 
 _TO_STAY = re.compile(  # said of something that no rule read: it may be just what a length takes out
-    r"\b(?:stays?|remains?|(?:be|is|are) (?:kept|included|there|left in|in))(?=\s*$|,| (?:in|as|there|put|too|untouched|please)\b)|"
-    r"\b(?:survives?|untouched|neither|no circumstances|(?:nobody|no one) (?:cuts?|touch(?:es)?)|(?:anything|everything|all) (?:but|except))\b|"
+    r"\b(?:stays?|remains?|be (?:kept|included|there|left in|in))(?=\s*$|,| (?:in|as|there|put|too|untouched|please|of course)\b)|"
+    r"\b(?:survives?|untouched|neither|no circumstances|(?:nobody|no one) (?:cuts?|touch(?:es)?) (?:the|my|our)|keep (?:the|my|our|his|her)|to keep$|be in (?:it|there|the video)|have (?:the|my|our) .+ in|(?:anything|everything|all) (?:but|except))\b|"
     r"(?:\bnot|\bnever|n['’]t) (?:be |get )?(?:go|cut|removed|dropped|left out|taken out|touched)\b|^(?:protect|preserve|hold on to|(?:but )?not the)\b|"
-    r"^(?:the|my|our|his|her|their) (?!.*\b(?:is|are|was|were)\b).+ in (?:it|there|the (?:video|film))$",
+    r"^(?:the|my|our|his|her|their) (?:\w+ ){1,2}in (?:it|there|the (?:video|film))$",
     re.I,
 )
 _FORBIDS = "I am not sure what {} forbids, and a new length could do just that. Name the parts that have to stay"
@@ -1839,28 +1839,30 @@ def _by_hand(row: dict) -> dict:
 
 
 _ELSE = re.compile(
-    r"\b(?:avoid|hate|dislike|ignore|boring|dull|wrong|irrelevant|too \w+|second|next|middle|ends?|ending|conclu(?:de|sion)|wrap up|round off|last|finally|finish|clos(?:e|es|ing) (?:with|on|it)|instead|rather|except|skip|cut|remove|drop|delete|omit|exclude|"
-    r"later|(?:leave|take|keep) (?:\w+ ){0,3}?(?:out|away)|get rid of)\b"
+    r"\b(?:avoid|hate|dislike|ignore|ends?|ending|conclu(?:de|sion)|wrap up|round off|last|finally|finish|clos(?:e|es|ing) (?:with|on|it)|"
+    r"instead|rather|except|skip|cut|remove|drop|delete|omit|exclude|later|(?:leave|take|keep) (?:\w+ ){0,3}?(?:out|away)|get rid of)\b"
 )
+_NO_GOOD = re.compile(r"\b(?:boring|dull|wrong|irrelevant|unimportant|too \w+|second|next|middle)\b")  # said after the line
 
 
 def _asks_else(f: Finder, words: str, line: dict) -> bool:
     """Whether an answer that names a line says more than that: that it should come last, or go, or that it is not so."""
+    plain = lambda x: phrase_tokens(re.sub(r"\b(ca|do|does|did|is|are|was|were|would|could|should|have|has)n['’]t\b", r"\1 not", x, flags=re.I))  # noqa: E731  # fmt: skip
     said: list[str] = []
     for w in f.words(str(f.part_at(line["file"], line["t0"]))):  # from the start of its sentence: "we do not" may stand there
         if w[1] < line["t1"]:
-            said += phrase_tokens(w[0])
+            said += plain(w[0])
             if w[1] < line["t0"] - 0.01 and re.search(r"[.!?]$", w[0]):
                 said = []
-    told = phrase_tokens(words)
+    told = plain(words)
     same = difflib.SequenceMatcher(None, told, said, autojunk=False).get_matching_blocks()
     # a word or two that both have by chance is not the line
-    long = [m for m in same if m.size > 2 or m.size == len(said)]
+    long = [m for m in same if m.size > 1 or m.size == len(said)]
     beside = [x for n, x in enumerate(told) if not any(m.a <= n < m.a + m.size for m in long)]
     unsaid = [x for n, x in enumerate(said) if not any(m.b <= n < m.b + m.size for m in long)]
-    before = told[: long[0].a] if long else told
+    before, after = (told[: long[0].a], told[long[-1].a + long[-1].size :]) if long else (told, told)
     more = re.sub(r"\b(?:never|dont|don't|do not) forget\b", "", " ".join(beside))  # that is just what to remember
-    return denies(more.split()) or denies(unsaid) or "but" in before or bool(_ELSE.search(more) or re.match(r"(?:please )?(?:forget|stop)\b", more))  # fmt: skip
+    return denies(more.split()) or denies(unsaid) or "but" in before or bool(_ELSE.search(more) or _NO_GOOD.search(" ".join(after)) or re.match(r"(?:please )?(?:forget|stop)\b", more))  # fmt: skip
 
 
 def own_words(boards: Any, take: Path, run: Path, prof: str, row: dict) -> dict:
