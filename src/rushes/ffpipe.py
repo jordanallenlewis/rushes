@@ -3,6 +3,9 @@
 Reading frames from (or writing them to) an ffmpeg pipe while stderr is also a pipe can stall: once ffmpeg has written
 a pipe buffer's worth of messages it blocks on stderr, and the stream stops. ``Pipe`` sends stderr to an unnamed
 temporary file instead, so it can never fill, and keeps the text for the error message on failure.
+
+On Windows ``ffmpeg`` is often a small starter of the real one (winget, Chocolatey): every end here ends both, because the
+real one would keep its output file in use.
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ import subprocess
 import tempfile
 from collections.abc import Sequence
 
+from . import procs
 from .util import fitting_command
 
 
@@ -29,7 +33,9 @@ class Pipe:
                 stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                 stdout=subprocess.PIPE if stdout else subprocess.DEVNULL,
                 stderr=self._err,
+                creationflags=procs.start_flags(),
             )
+            procs.put_in_job(self.proc)  # Windows: it runs only once it is in its job; nothing elsewhere
         except BaseException:
             self._err.close()
             self._command.__exit__(None, None, None)
@@ -56,6 +62,7 @@ class Pipe:
         """Close the pipes, wait for the process; ``(exit code, stderr text)``."""
         self._close_pipes()
         code = self.proc.wait()
+        procs.close_job(self.proc)
         text = self.stderr_text()
         self._err.close()
         self._command.__exit__(None, None, None)
@@ -66,15 +73,14 @@ class Pipe:
         then ``-9`` (killed) or ``-13`` (it hit the closed pipe), which callers treat as no failure."""
         if self.stdout:
             self.stdout.close()
-        if self.proc.poll() is None:
-            self.proc.kill()
+        procs._kill(self.proc)
         return self.finish()
 
     def abort(self) -> None:
         """Kill the process and release everything (an error elsewhere: its result is not wanted)."""
-        if self.proc.poll() is None:
-            self.proc.kill()
+        procs._kill(self.proc)
         self._close_pipes()
         self.proc.wait()
+        procs.close_job(self.proc)
         self._err.close()
         self._command.__exit__(None, None, None)

@@ -4,13 +4,17 @@ the stream, and its text still reaches the error message."""
 from __future__ import annotations
 
 import ast
+import os
 import sys
 import threading
 from pathlib import Path
 
 import pytest
 
+from rushes import ffpipe
 from rushes.ffpipe import Pipe
+
+from .programs import fake_program, gone
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "rushes"
 # writes 1 MB to stderr (far past a pipe buffer) before any frame, then 4 frames of 1000 bytes, then fails
@@ -55,6 +59,32 @@ def test_abort_kills_and_cleans_up():
     p = Pipe([sys.executable, "-c", "import time; time.sleep(30)"], stdout=True)
     p.abort()
     assert p.proc.returncode is not None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="programs behind a starter are how Windows installs them")
+@pytest.mark.parametrize("end", ["abort", "stop"])
+def test_a_program_behind_a_starter_is_ended_too(tmp_path, end):
+    """winget's and Chocolatey's ffmpeg.exe start the real one: ending only the first left the output file in use."""
+    pid = tmp_path / "pid"
+    body = f"import os, time\nopen({str(pid)!r}, 'w').write(str(os.getpid()))\nprint('x', flush=True)\ntime.sleep(60)\n"
+    pipe = Pipe([str(fake_program(tmp_path / "bin", "ffmpeg", body))], stdout=True)
+    assert pipe.stdout.read(1) == b"x"
+    getattr(pipe, end)()
+    assert gone(int(pid.read_text()))
+
+
+def test_every_end_ends_what_the_program_started(monkeypatch):
+    """The same on every system, by the calls: the kill goes through the job, and the job is let go once."""
+    said = []
+    real = ffpipe.procs._kill
+    monkeypatch.setattr(ffpipe.procs, "put_in_job", lambda p: said.append("in"))
+    monkeypatch.setattr(ffpipe.procs, "_kill", lambda p: (said.append("kill"), real(p)))
+    monkeypatch.setattr(ffpipe.procs, "close_job", lambda p: said.append("out"))
+    wait = [sys.executable, "-c", "import time; time.sleep(60)"]
+    Pipe(wait, stdout=True).abort()
+    Pipe(wait, stdout=True).stop()
+    assert Pipe([sys.executable, "-c", ""], stdout=True).finish()[0] == 0
+    assert said == ["in", "kill", "out"] * 2 + ["in", "out"]
 
 
 def _piped(node: ast.expr, pipe_names: set[str]) -> bool:
