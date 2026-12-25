@@ -108,10 +108,11 @@ def test_a_gap_that_shows_the_room_stays_open(room):
         assert a[mattes[i] >= 1].min() >= 0.5, i
 
 
-def test_a_gap_the_model_never_sees_clearly_opens_on_its_leaning():
+def test_a_gap_never_seen_clearly_opens_where_it_looks_like_the_room_beside_it():
     pictures, mattes, gaps = _shot([40] * N)
     out = _settled([np.where(gaps[0], 0.3, m).astype(np.float32) for m in mattes], pictures)
-    assert all(_half(a) == 0 and a[ndi.binary_erosion(gaps[0], iterations=3)].max() < 0.05 for a in out)
+    core = ndi.binary_erosion(gaps[0], iterations=3)
+    assert all(_half(a) == 0 and np.mean(a[core] < 0.05) > 0.99 for a in out)  # its square corners may round off
 
 
 def test_a_covered_place_stays_covered():
@@ -132,6 +133,62 @@ def test_a_print_on_the_shirt_is_no_gap():
         p[spot] = (250, 220, 20)
     out = _settled([np.where(spot, 0.6, m).astype(np.float32) for m in mattes], pictures)
     assert all(a[spot].min() >= 0.99 for a in out)
+
+
+@pytest.mark.parametrize("said", [0.88, 0.7, 0.45])
+@pytest.mark.parametrize("colour", [WALL, (250, 220, 20)])
+def test_a_print_the_model_always_doubts_never_becomes_a_hole(colour, said):
+    """In the wall's own colour too: nothing ever showed the room there."""
+    pictures, mattes, _ = _shot([0] * 12)
+    y, x = np.mgrid[:H, :W]
+    spot = (np.abs(x - 150) < 15) & (np.abs(y - 140) < 15)
+    for p in pictures:
+        p[spot] = colour
+    out = _settled([np.where(spot, said, m).astype(np.float32) for m in mattes], pictures)
+    assert all(a[spot].min() >= 0.99 for a in out)
+
+
+def test_a_cup_in_the_colour_of_the_wall_stays_whole_while_it_moves():
+    pictures, mattes, _ = _shot([0] * 20)
+    y, x = np.mgrid[:H, :W]
+    model, cups = [], []
+    for i, p in enumerate(pictures):
+        cup = (np.abs(x - 130 - 6 * i) < 14) & (np.abs(y - 170) < 16) & (x < 268)
+        p[cup] = WALL
+        cups.append(cup)
+        model.append(np.where(cup, 0.8 if 8 <= i < 13 else 1.0, mattes[i]).astype(np.float32))
+    assert all(a[c].min() >= 0.95 for a, c in zip(_settled(model, pictures), cups))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("lead", [0, 12])
+def test_a_title_card_before_the_shot_answers_nothing(tmp_path, lead):
+    """A real engine is given half a second before the piece: a black card there is not the room behind a black shirt."""
+    from rushes.engines import EngineCtx
+
+    y, x = np.mgrid[:H, :W]
+    body = ((np.abs(x - 160) <= 80) & (y >= 40)).astype(np.float32)
+    spot = (np.abs(x - 150) < 15) & (np.abs(y - 140) < 15)
+    pictures, model = [], []
+    for i in range(24):
+        p = np.full((H, W, 3), (22, 22, 24), float)
+        if i < 12:
+            p[100:120, 300:420] = 235
+        else:
+            p[:] = (150, 155, 160)
+            p[body > 0] = (28, 27, 30)
+        pictures.append(np.clip(p + np.random.default_rng(i).normal(0, 1.5, p.shape), 0, 255).astype(np.uint8))
+        model.append(np.zeros((H, W), np.float32) if i < 12 else np.where(spot & (i < 14), 0.8, body).astype(np.float32))
+    clip = tmp_path / "card.mkv"
+    write_rgb(clip, pictures, FPS)
+    decoded = list(decode_range(clip, 0, 24, FPS))
+
+    def infer(rgb):
+        return model[int(np.argmin([np.abs(rgb[::3, ::3].astype(int) - d[::3, ::3]).sum() for d in decoded]))]
+
+    req = MatteReq(clip, 12 - lead, 24, FPS, stride=1, temporal_reset=lead)
+    res = run_matte(req, EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda _s: None), infer, work_width=W)
+    assert all(a[ndi.binary_erosion(spot, iterations=2)].min() > 0.95 for a in list(read_alpha(res.alpha))[lead:])
 
 
 def test_the_answer_does_not_flicker_while_the_picture_stands_still():

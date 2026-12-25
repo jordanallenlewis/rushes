@@ -79,7 +79,6 @@ from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
 from ..picture.bokeh import (
     band_range_luma,
-    clamp_shows,
     composite_yuv,
     composite_yuv_backgrounds,
     defocus,
@@ -408,12 +407,13 @@ def _grain_luma(  # noqa: ANN202
 ):
     """Add a stored-code luma delta, clamped to the declared full/limited range.
 
-    ``clipped`` marks samples whose stored code the clamp changed by enough to be seen at that brightness
-    (`rushes.picture.bokeh.clamp_shows`) and that left the range further than ``source`` (the frame before the composite)
-    already did: neither footroom nor grain in black is a clip."""
+    ``clipped`` marks samples whose stored code the clamp changed (beyond the half code rounding absorbs) and that
+    left the range further than ``source`` (the frame before the composite) already did: footroom is not a clip. Grain in
+    black reaches here all the time; `band_range_luma` counts what can be seen."""
     lo, hi = plane_bounds(lay, rng, 0)
     raw = y.astype(np.float32) + np.asarray(delta, np.float32)
-    clipped = clamp_shows(raw, source, float(lo), float(hi))
+    lo_ok, hi_ok = (lo, hi) if source is None else (np.minimum(lo, source), np.maximum(hi, source))
+    clipped = (raw < lo_ok - 0.5) | (raw > hi_ok + 0.5)
     out = np.clip(np.rint(raw), lo, hi).astype(lay.dtype)
     return (out, clipped) if return_clipped else out
 
@@ -705,7 +705,7 @@ def _bokeh_piece(
                 if m is not None:
                     out = sharpen_face(out, m, p["face_sharpen"])
                     keep &= m <= 0
-                clipped_full = clamp_shows(out, None, 0.0, 1.0).any(-1)
+                clipped_full = ((out < 0.0) | (out > 1.0)).any(-1)
                 out = np.clip(out, 0.0, 1.0)
                 planes = rgb_to_yuv(out, colour.matrix, colour.src_range, lay)
                 rec709 = np.array([0.2126, 0.7152, 0.0722], np.float32)

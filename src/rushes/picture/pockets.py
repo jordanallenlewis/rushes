@@ -4,13 +4,14 @@ When the arm moves, the small gap beside it opens or closes within a few frames.
 the whole patch, on the frames it looks at itself too, and the background shines through the person for a moment. No
 real thing looks like that: each point of the patch shows either the subject or the room. `settle` decides which:
 
-1. The same picture has the same answer. Where a neighbouring frame shows the same colours at the same place and its
-   matte is sure there, that answer is taken, the frame before first. A patch so keeps its answer until the picture
-   there changes.
-2. Else the colours decide: what the room looked like at this place on nearby frames, against the solid subject right
-   beside the patch and the subject seen at this place on nearby frames.
-3. Where the room behind was never seen and the patch does not look like the room next to it either, or subject and room look alike, the answer of the frame before stays, and
-   without one the model's own leaning.
+1. The same picture has the same answer. Where a neighbouring frame of the same shot shows the same colours at the same
+   place and its matte is sure there, that answer is taken; where none is, what was decided for the frame before. A patch
+   so keeps its answer until the picture there changes or the model is sure of it.
+2. Else the colours decide: what the room looked like at this place on nearby frames of the shot, against the solid
+   subject right beside the patch and the subject seen at this place.
+3. Else the answer of the frame before stays, and without one the patch is subject. A hole through the person needs more
+   than a guess: only where the model leans to room (`LEANS_TO_ROOM`) and the patch looks like the room next to it, on the
+   other side of the arm, is it a gap. A print on a shirt in the colour of the wall stays a print.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
@@ -29,13 +30,12 @@ import numpy as np
 
 from .alpha_health import CLEAR_ALPHA, _silhouette, soft_components
 from .dropout import (
-    DIFF_HIGH,
+    BACKGROUND_ALPHA,
     DIFF_LOW,
     REACH,
     STILL_DIFF,
     WIDTH,
     Box,
-    _background,
     _camera_still,
     _distance,
     _picture,
@@ -47,6 +47,9 @@ POCKET_VERSION = 1  # cache boundary: bump when a settled pixel can change
 SURE = 0.9  # at or above this the matte says subject (the limit of the final check), below CLEAR_ALPHA room
 THICK = 2  # px on the measuring grid: a patch holds a diamond of this radius, a soft rim or contour does not
 FEW = 0.02  # share of a patch left undecided by the same picture that is not worth a look at the colours
+LEANS_TO_ROOM = 0.4  # a patch of at most this mean alpha may be a gap on the word of the room next to it ...
+OPENS_TO_ROOM = 0.75  # ... and up to this one where the picture just changed from the subject to that
+CUT_SHARE = 0.5  # more of the picture than this differs between two frames: another shot
 ROOM_SAMPLES = 8  # pictures the room's colour at the patch is taken over, at most
 RIM = 6  # px on the measuring grid: how far the soft rim of a thick patch belongs to it
 
@@ -100,22 +103,58 @@ def _nearest(values: np.ndarray, known: np.ndarray) -> np.ndarray:
     return values[tuple(index)]
 
 
+def _shot(rgbs: Sequence[np.ndarray], i: int) -> tuple[int, int]:
+    """The frames ``[first, end)`` around ``i`` with no picture cut between them: a sure answer of another shot, a title
+    card too, says nothing about this one."""
+
+    def cut(k: int) -> bool:  # between frames k - 1 and k
+        a, b = (rgbs[j][::8, ::8].astype(np.float32) / 255.0 for j in (k - 1, k))
+        return float(np.mean(_distance(a, b) > DIFF_LOW)) > CUT_SHARE
+
+    first, end = i, i + 1
+    while first > 0 and not cut(first):
+        first -= 1
+    while end < len(rgbs) and not cut(end):
+        end += 1
+    return first, end
+
+
+def _room(pictures: Sequence[np.ndarray], alphas: Sequence[np.ndarray]) -> np.ndarray:
+    """`rushes.picture.dropout._background`, sorted instead of masked: a patch can last a whole piece."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    stack = np.stack(pictures)
+    for x, alpha in zip(stack, alphas):
+        x[ndi.binary_dilation(alpha > BACKGROUND_ALPHA, iterations=2)] = np.nan
+    stack.sort(axis=0)  # NaN goes last
+    seen = np.isfinite(stack[..., 0]).sum(axis=0)
+    middle = np.maximum(seen - 1, 0)
+    lo, hi = (np.take_along_axis(stack, k[None, ..., None], axis=0)[0] for k in (middle // 2, (middle + 1) // 2))
+    return (lo + hi) / 2.0
+
+
 def _gap(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """`_distance`, infinite where either picture is unknown."""
     return np.nan_to_num(_distance(a, b), nan=np.inf)
 
 
-def settle(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int) -> tuple[np.ndarray, np.ndarray] | None:
+def settle(
+    alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int, decided: Sequence[np.ndarray | None] = ()
+) -> tuple[np.ndarray, np.ndarray] | None:
     """``(alpha, where)`` for frame ``i``: its matte with every half see-through patch made subject or room, and the pixels
     that were decided. None when the frame has no such patch.
 
-    ``alphas`` / ``rgbs``: the shot's mattes (0..1; the frames before ``i`` already settled) and pictures on the grid."""
+    ``alphas`` / ``rgbs``: the shot's mattes (0..1; the frames before ``i`` already settled) and pictures on the grid.
+    ``decided``: for the frames before ``i``, the pixels this function decided; the model's own answers go before them."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
     alpha = alphas[i]
     patch = half_open(alpha)
     if patch is None:
         return None
+    first, end = _shot(rgbs, i)
+    ours = [decided[k] if k < min(i, len(decided)) else None for k in range(first, end)]
+    alphas, rgbs, i = alphas[first:end], rgbs[first:end], i - first
     h, w = alpha.shape
     px = max(1, round(w / 320))
     ys, xs = np.nonzero(patch)
@@ -133,22 +172,28 @@ def settle(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int) -> 
     done = ~here
     seen_subject = np.full(here.shape, np.inf, np.float32)
 
-    # 1. the same picture with a sure answer: the frame before, the one after, and so on outwards
+    # 1. the same picture with a sure answer of the model: the frame before, the one after, and so on outwards
     for step in range(1, REACH + 1):
         for k in (i - step, i + step):
             if not 0 <= k < len(alphas):
                 continue
             other = alphas[k][box]
             change = _distance(now, _picture(rgbs[k], box))
-            is_subject = other >= SURE
+            sure = np.ones(here.shape, bool) if ours[k] is None else ~ours[k][box]
+            is_subject = (other >= SURE) & sure
             seen_subject = np.where(is_subject, np.minimum(seen_subject, change), seen_subject)
-            take = ~done & (is_subject | (other < CLEAR_ALPHA)) & (change < STILL_DIFF)
+            take = ~done & (is_subject | ((other < CLEAR_ALPHA) & sure)) & (change < STILL_DIFF)
             subject[take] = is_subject[take]
             done |= take
 
+    if i > 0:  # ... then what was decided for the frame before
+        still = _distance(now, _picture(rgbs[i - 1], box)) < STILL_DIFF
+        take = ~done & still
+        subject[take] = (alphas[i - 1][box] >= 0.5)[take]
+        done |= take
     todo = ~done
-    if i > 0:
-        subject[todo] = (alphas[i - 1][box] >= 0.5)[todo]
+    before = alphas[i - 1][box] if i > 0 else np.ones(here.shape, np.float32)
+    subject[todo] = (before >= 0.5)[todo]
     if np.count_nonzero(todo) > FEW * np.count_nonzero(here):  # a few noisy pixels follow the ones around them, below
         # 2. the colours of the room at this place, and of the subject beside the patch and at this place
         near = sorted((k for k in range(len(alphas)) if k != i), key=lambda k: (abs(k - i), k))
@@ -156,31 +201,31 @@ def settle(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int) -> 
             near = [near[round(j)] for j in np.linspace(0, len(near) - 1, ROOM_SAMPLES)]
         room = np.full_like(now, np.nan)
         if near and _camera_still(alphas, rgbs, i, near, box):
-            room = _background((_picture(rgbs[k], box) for k in near), (alphas[k][box] for k in near))
+            room = _room([_picture(rgbs[k], box) for k in near], [alphas[k][box] for k in near])
         seen = np.isfinite(room[..., 0])
         known = ndi.binary_dilation(seen, iterations=4 * px) if seen.any() else seen
         to_room = np.where(known, _gap(now, _nearest(room, seen)), np.inf)
-        # The room on the other side of the arm, in this very frame: it says something only where the patch looks like it.
-        wide = around(40 * px)
-        clear_now = ndi.binary_erosion(alphas[i][wide] < CLEAR_ALPHA, iterations=px)
-        inner = tuple(slice(b.start - v.start, b.stop - v.start) for b, v in zip(box, wide))
-        to_near_room = _gap(now, _nearest(_picture(rgbs[i], wide), clear_now)[inner])
-        alike = to_near_room < DIFF_LOW
-        known |= alike
-        to_room = np.where(alike, np.minimum(to_room, to_near_room), to_room)
         solid = ndi.binary_erosion(a >= SURE, iterations=px)
         to_subject = np.minimum(seen_subject, _gap(now, _nearest(now, solid)))
         apart = np.abs(np.where(known, to_room, 0.0) - np.where(np.isfinite(to_subject), to_subject, 1.0))
-        clear = np.where(known, apart >= DIFF_LOW / 2, to_subject <= DIFF_HIGH)
-        by_colour = np.where(known, to_subject < to_room, True)
-        # 3. no colour to go by: the frame before, else the model's leaning over the whole patch
+        clear = known & (apart >= DIFF_LOW / 2)
+        # 3. no colour to go by: the frame before, else the subject
+        rest = before >= CLEAR_ALPHA
         labels, count = ndi.label(here)
-        mean = ndi.mean(a, labels, np.arange(count + 1)) if count else np.zeros(1)
-        leaning = np.asarray(mean)[labels] >= 0.5
-        if i > 0:
-            before = alphas[i - 1][box]
-            leaning = np.where(before >= SURE, True, np.where(before < CLEAR_ALPHA, False, leaning))
-        subject[todo] = np.where(clear, by_colour, leaning)[todo]
+        mean = np.asarray(ndi.mean(a, labels, np.arange(count + 1)))[labels]
+        opens = (mean <= OPENS_TO_ROOM) & (before >= 0.5) if i > 0 else np.zeros(here.shape, bool)  # it changed: see 1
+        leans = todo & ~known & ((mean <= LEANS_TO_ROOM) | opens)
+        if leans.any():
+            wide = around(40 * px)
+            clear_now = ndi.binary_erosion(alphas[i][wide] < CLEAR_ALPHA, iterations=px)
+            inner = tuple(slice(b.start - v.start, b.stop - v.start) for b, v in zip(box, wide))
+            around_it = _picture(rgbs[i], wide)
+            rows, cols = np.ogrid[wide]
+            to_near_room = np.full(here.shape, np.inf, np.float32)
+            for side in (cols < xs.min(), cols > xs.max(), rows < ys.min(), rows > ys.max()):  # a wall here, a chair there
+                to_near_room = np.minimum(to_near_room, _gap(now, _nearest(around_it, clear_now & side)[inner]))
+            rest &= ~(leans & (to_near_room < DIFF_LOW) & (to_near_room < to_subject))
+        subject[todo] = np.where(clear, to_subject < to_room, rest)[todo]
 
     # One answer per area, not per pixel: a noisy pixel follows the ones around it.
     on = np.where(here, subject, a >= 0.5)

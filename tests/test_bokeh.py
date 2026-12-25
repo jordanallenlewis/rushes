@@ -1198,47 +1198,60 @@ def test_grain_clip_is_measured_against_the_source():
     assert lay is not None
     y = np.array([[16, 16, 100]], np.uint8)
     source = np.array([[8, 40, 100]], np.uint8)
-    grain = np.array([[-17.0, -17.0, -0.2]], np.float32)
+    grain = np.array([[-3.0, -3.0, -0.2]], np.float32)
     got, clipped = _grain_luma(y, grain, "tv", lay, return_clipped=True, source=source)
     assert got.tolist() == [[16, 16, 100]]
     assert clipped.tolist() == [[False, True, False]]
 
 
-@pytest.mark.parametrize(("pix", "rng"), [("yuv420p", "tv"), ("yuv420p", "pc"), ("yuv420p10le", "tv")])
-def test_a_clamp_counts_only_when_it_can_be_seen_at_that_brightness(pix, rng):
-    """#991: a few codes under black are still black; the same few codes over white are not."""
-    from rushes.picture.yuv import layout, plane_bounds
-    from rushes.stages.bokeh import _grain_luma
-
-    lay = layout(pix)
-    assert lay is not None
-    lo, hi = plane_bounds(lay, rng, 0)
-    code = (hi - lo) / 219.0
-    y = np.array([[lo, lo, hi, hi, lo + 2 * code]], lay.dtype)
-    grain = np.array([[-6.0, -14.0, 1.5, 6.0, -8.0]], np.float32) * code
-    got, clipped = _grain_luma(y, grain, rng, lay, return_clipped=True, source=np.full_like(y, (lo + hi) // 2))
-    assert got.tolist() == [[lo, lo, hi, hi, lo]]
-    assert clipped.tolist() == [[False, True, False, True, False]]
-
-
-def test_a_clamped_pixel_is_no_fault_where_black_belongs_and_one_where_it_does_not():
+@pytest.mark.parametrize(
+    ("out", "source", "blurred", "counts"),
+    [
+        (0.0, 0.02, 0.03, False),  # black on black
+        (0.03, 0.06, 0.05, False),  # dark clothes, a few codes darker
+        (1.0, 1.0, 0.995, False),  # white on white
+        (0.0, 0.02, 0.4, True),  # a black rim against a lit wall
+        (0.0, 0.4, 0.02, True),  # the subject's lit edge gone black
+        (0.0, 0.08, 0.08, True),  # black beside something only a little brighter
+        (1.0, 0.96, 0.96, True),  # the same number of codes shows in white
+        (0.4, 0.4, 0.4, True),  # a colour pushed out of range: the luma alone looks right
+    ],
+)
+def test_a_clamp_counts_only_when_it_can_be_seen_at_that_brightness(out, source, blurred, counts):
+    """#991: the clamp changed the pixel by ``out`` against what belongs there."""
     from rushes.picture.bokeh import band_range_luma
 
     shape = (64, 96)
     a = np.full(shape, 0.5, np.float32)
     clipped = np.zeros(shape, bool)
     clipped[20:24, 30:40] = True
+    maps = [np.full(shape, v, np.float32) for v in (out, source, blurred)]
+    maps[2][:, ::12], maps[2][:, 6::12] = 0.0, 1.0  # black and white nearby: the local range excuses any rim
+    maps[2][20:24, 30:40] = blurred
+    assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, clipped=clipped)[0] == (40 if counts else 0)
 
-    def count(out, source, blurred):  # noqa: ANN001, ANN202
-        maps = [np.full(shape, v, np.float32) for v in (out, source, blurred)]
-        maps[2][:, :8] = 0.0  # black somewhere near, so the local range alone excuses a black rim
-        return band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, clipped=clipped)[0]
 
-    assert count(0.0, 0.02, 0.03) == 0  # black on black
-    assert count(1.0, 1.0, 0.995) == 0  # white on white
-    assert count(0.0, 0.02, 0.4) == 40  # a black rim against a lit wall
-    assert count(0.0, 0.4, 0.02) == 40  # the subject's lit edge gone black
-    assert count(1.0, 0.5, 0.5) >= 40  # a white rim
+@pytest.mark.parametrize(("subject", "background"), [(131, 131), (180, 90), (60, 60)])
+def test_a_black_rim_with_black_nearby_counts(subject, background):
+    """A black line in the picture lets the local range allow black; the rim it hides behind still shows."""
+    from rushes.picture.bokeh import band_range_luma
+    from rushes.picture.yuv import layout
+    from rushes.stages.bokeh import _grain_luma
+
+    lay = layout("yuv420p")
+    assert lay is not None
+    x = np.mgrid[:270, :480][1]
+    a = np.clip((240 - x) / 6 + 0.5, 0, 1).astype(np.float32)
+    source = np.where(x < 240, subject, background).astype(np.uint8)
+    source[:, 230:233] = 16
+    out = source.copy()
+    out[(a > 0.1) & (a < 0.9)] = 16
+    grain = np.random.default_rng(0).normal(0, 2, a.shape).astype(np.float32) * (1 - a)
+    luma, clipped = _grain_luma(out, grain, "tv", lay, return_clipped=True, source=source)
+    share = lambda y: (y.astype(np.float32) - 16) / 219  # noqa: E731
+    blurred = np.full(a.shape, (background - 16) / 219, np.float32)
+    bad, total, _ = band_range_luma(share(luma), a, blurred, share(source), quantum=1 / 219, clipped=clipped)
+    assert bad / total > 0.1
 
 
 def _dark_edge_frame(i: int) -> np.ndarray:

@@ -242,6 +242,7 @@ def recovered(
 
     source = iter(items)
     past: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=HISTORY)
+    settled_at: deque[np.ndarray | None] = deque(maxlen=HISTORY)  # the pixels of each one that `pockets` decided
     recent: deque[float] = deque(maxlen=REACH)
     waiting: deque[tuple[tuple, np.ndarray, np.ndarray]] = deque()
     shape: tuple[int, int] | None = None
@@ -268,6 +269,7 @@ def recovered(
                 [a for a, _ in past] + [alpha] + [a for _, a, _ in list(waiting)[1:]],
                 [r for _, r in past] + [r for _, _, r in waiting],
                 len(past),
+                settled_at,
             )
             assert decided is not None
             alpha, where = decided
@@ -303,6 +305,7 @@ def recovered(
                     note(index, found)
         waiting.popleft()
         past.append((alpha, rgb))
+        settled_at.append(where)
         recent.append(area)
         index += 1
         yield item

@@ -38,7 +38,8 @@ the take, caches one stationary attached-foreground mask per rush, unions it int
 pixels over time. This keeps desk microphones and arms opaque without widening the matte stage's scoped ranges.
 
 A held stretch of the edit (``rushes.holds``: another shot under kept speech) takes the cut-out of the still the picture
-shows there, and the engine is never asked about the other shot at a piece's start or end.
+shows there. The range the engine is asked for leaves the other shot at a piece's start or end out; a real engine still
+reads it as the half second of lead it throws away.
 
 Invariants:
 - A frame that shows a held picture has that picture's cut-out. Test: tests/test_held_frames.py::test_a_piece_that_starts_inside_a_card_gets_the_persons_cut_out_and_blur

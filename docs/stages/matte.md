@@ -87,8 +87,10 @@ put back. The log names the restored frames.
 **A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
 a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
 makes each such patch clearly subject or clearly room. A neighbouring frame that shows the same picture there and is sure
-decides, the frame before first, so the answer stays the same until the picture there changes. Else the colours decide: the
-room seen at that place on nearby frames against the subject beside the patch. Only a thick patch that the subject
+decides, so the answer stays the same until the picture there changes. Else the colours decide: the room seen at that place
+on nearby frames of the same shot against the subject beside the patch. Without any view of the room there, the patch is
+subject, unless it looks like the room right beside it and the model leans that way: a print on a shirt never becomes a
+hole. Only a thick patch that the subject
 encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the model made them. The log names the
 settled frames.
 
@@ -116,8 +118,8 @@ over any engine but MediaPipe) BiRefNet's alphas, range-cache keys and stage key
 existed.
 
 Where the edit holds the picture over another shot (a title card under the first or last frames of a piece, a
-transition under speech), the cut-out is the one of the still the picture shows, and the engine is not asked about the
-other shot at the piece's start or end. Depth and background blur work on the same still.
+transition under speech), the cut-out is the one of the still the picture shows, and the range the engine is asked for
+leaves the other shot out at the piece's start and end. Depth and background blur work on the same still.
 
 A piece where the analyze face track has no face at any sample (a screen-only piece, the camera pointed away) is
 **skipped** with a reason in `matte.json`; it never gets an empty subject. Without a face track (analyze skipped, or no
