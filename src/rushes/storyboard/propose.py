@@ -1343,7 +1343,7 @@ class Maker:
 
     def _scenes(self, doc: dict, look: dict) -> None:
         """The pictures of its made scenes, so that the player can show them (``scenes.style``)."""
-        if not self.prof.get("scenes.enabled", False) or self.prof.get("scenes.style") == "icons" or not doc["beats"]:
+        if not doc["beats"]:
             return
         from . import drawn, edits, films  # noqa: PLC0415
 

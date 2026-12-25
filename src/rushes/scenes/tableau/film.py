@@ -391,7 +391,7 @@ def _over(part: np.ndarray, got: np.ndarray) -> None:
         cv2.add(part, got, part)
     else:
         cv2.multiply(part, cv2.merge([rest, rest, rest]), part, 1 / 255)
-        cv2.add(part, cv2.cvtColor(got, cv2.COLOR_BGRA2BGR), part)
+        cv2.add(part, cv2.cvtColor(got, cv2.COLOR_RGBA2RGB), part)
 
 
 def _levels(rgba: np.ndarray) -> list[np.ndarray]:

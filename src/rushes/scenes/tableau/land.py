@@ -226,7 +226,7 @@ def _cloud(look: Look, wide: float, high: float, k: float, rng: np.random.Genera
         r = min(r, high * 0.62)
         cx = 30 + r + (wide - 2 * r) * u
         c = (round(cx * k * 16), round((base - r * k * 0.92) * 16))
-        cv2.circle(m, c, round(r * k * 16), 255, -1, cv2.LINE_AA, 4)
+        cv2.circle(m, c, round(r * k * 16), 255, -1, lineType=cv2.LINE_AA, shift=4)
     cv2.rectangle(
         m, (round((30 + 0.12 * wide) * k), round(base - 0.30 * high * k)), (round((30 + 0.88 * wide) * k), round(base)), 255, -1
     )
