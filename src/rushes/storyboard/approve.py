@@ -13,18 +13,17 @@ Invariants:
 - ``off`` without an approved storyboard changes no key and writes nothing. Test: tests/test_storyboard_approve.py::test_off_changes_nothing
 - Changing one part keeps the approval of the others. Test: tests/test_storyboard_approve.py::test_one_changed_part_keeps_the_other_approvals
 - Full words that do not support a part hold the run until a person has seen which part and why. Test: tests/test_storyboard_bind.py::test_a_part_the_recording_does_not_say_holds_the_run
-- An agent never approves. Test: tests/test_storyboard_approve.py::test_an_agent_cannot_approve
+- An agent approves only what ``agent_rights`` lets it, naming the version it looked at, and is recorded as the agent. Test: tests/test_storyboard_approve.py::test_an_agent_cannot_approve_a_persons_storyboard
 """
 
 from __future__ import annotations
 
 import json
-import os
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log
+from .. import agent_rights, edit_log, origin
 from ..artifacts import read_artifact, write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
@@ -181,11 +180,6 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     return doc, rev, entries, boards.said(take, doc, rev, files), boards.words(take, files)
 
 
-def _person_only() -> None:
-    if os.environ.get("RUSHES_AGENT_GUARD") == "1":
-        raise RushesError("usage", "an agent cannot approve a storyboard", fix="the person approves it in the studio")
-
-
 def said_rev(approved: dict) -> str:
     """The version of what was approved, whoever approved it and when: the check of the finished video depends on this
     much of ``storyboard.json``, so the same storyboard approved again needs no new check."""
@@ -219,8 +213,13 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
 def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str | None = None) -> dict:
     """Freeze the storyboard as it is now. ``seen``: the version the person looked at; another one is refused, so a
     change made elsewhere meanwhile is never approved unseen."""
-    if by == "person":
-        _person_only()
+    if by == "person" and origin.guarded():
+        agent_rights.check(run, "approve the storyboard")
+        by = origin.AGENT
+        if seen is None:
+            raise RushesError(
+                "usage", "Say which version of the storyboard you looked at.", fix="--seen, from `rushes storyboard view`"
+            )
     got = current(take, run, prof)
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
@@ -253,7 +252,7 @@ def state(run: Path, doc: dict, entries: dict, said: dict[str, dict]) -> dict:
 
 def withdraw(run: Path) -> bool:
     """Take the approval back; the next run no longer follows it."""
-    _person_only()
+    agent_rights.check(run, "take the approval back")
     path = Path(run) / FILE
     there = path.is_file()
     path.unlink(missing_ok=True)

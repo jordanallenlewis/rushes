@@ -261,7 +261,7 @@
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
-    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
+    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
   {/if}
 {/snippet}
 {#snippet progress()}

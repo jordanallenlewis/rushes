@@ -45,7 +45,7 @@ import jsonschema
 from .. import skill_guides
 from ..contract import RushesError, contract, envelope
 from ..setkeys import SAFE_SET_KEYS
-from . import gate, procs
+from . import gate, procs, studio_tools
 
 DEFAULT_TOOL_TIMEOUT_S = 7200.0
 
@@ -56,6 +56,7 @@ AGENT_SET_KEYS: frozenset[str] = SAFE_SET_KEYS
 _BARE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # fullmatch: a profile or preset name (no /, no ., no newline)
 
 # Transport flags, unsafe overrides and arguments for other CLI actions stay off the tool surface.
+BACKGROUND = frozenset({"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make"})  # take `background`
 _OMIT = {
     "contract": {"markdown"},
     "doctor": {"run", "target", "rush", "landmarker", "accel", "profile", "wake_remote"},
@@ -128,6 +129,10 @@ class ToolSpec:
 
         schema = deepcopy(_commands()[self.command]["inputSchema"])
         props = schema["properties"]
+        if self.name in BACKGROUND:
+            props["background"] = studio_tools.BACKGROUND
+        if self.name == "rushes_run":
+            props["hands_on"] = studio_tools.HANDS_ON
         omit = {"json", "profile_path"} | _OMIT.get(self.command, set())
         if self.name in ("rushes_run_stage", "rushes_export"):
             omit.update(("from", "to", "only", "tier", "height"))
@@ -169,7 +174,7 @@ class ToolSpec:
         if self.name == "rushes_run_stage":
             argv += ["--only", args["stage"]]
         for key in self.schema["properties"]:
-            if key not in args or key in ("take", "name", "stage"):
+            if key not in args or key in ("take", "name", "stage", "background", "hands_on"):
                 continue
             value = args[key]
             flag = "--" + key.replace("_", "-")
@@ -182,7 +187,12 @@ class ToolSpec:
                 argv += [flag, *value]
             else:
                 argv += [flag, str(value)]
+        if args.get("hands_on"):  # fixed words, so these two keys stay off the list of what `set` takes
+            argv += ["--set=review.storyboard=ask", "--set=review.signoff=true"]
         return argv
+
+    def stdin(self, args: dict) -> str | None:
+        return None
 
 
 _T: list[ToolSpec] = [
@@ -252,19 +262,20 @@ _T: list[ToolSpec] = [
         "run",
     ),
 ]
-TOOLS: dict[str, ToolSpec] = {t.name: t for t in _T}
+TOOLS: dict[str, ToolSpec | studio_tools.StudioTool] = {t.name: t for t in _T} | studio_tools.STUDIO
 
 
 # The guide is served in-process by MCP and has no child command.
 GUIDE_TASKS = {
     "edit": ("rushes", "talking-head", *dict.fromkeys(name for group in skill_guides.JOBS.values() for name in group)),
     "feedback": ("rushes", "review-and-apply-notes"),
+    "storyboard": ("rushes", *skill_guides.JOBS["storyboard"]),
     "export": ("rushes",),
     "recipes": skill_guides.RECIPES,  # no tool asks for it: read the one for the kind of video
 }
 GUIDE_TOOL = {
     "name": "rushes_guide",
-    "description": "Read bundled skills for edit (run or stage), feedback (apply) or export before changing an edit. Read one skill per call. Repeat with the returned next skill until next is null. recipes is optional: the one skill for a vlog or a talking head.",
+    "description": "Read bundled skills for storyboard (change), edit (run or stage), feedback (apply) or export before changing an edit. Read one skill per call. Repeat with the returned next skill until next is null. recipes is optional: the one skill for a vlog or a talking head.",
     "inputSchema": {
         "type": "object",
         "properties": {"task": {"type": "string", "enum": list(GUIDE_TASKS)}, "skill": {"type": "string"}},
@@ -277,6 +288,10 @@ GUIDE_TOOL = {
 def required_guide(tool: str, args: dict) -> str | None:
     if tool == "rushes_feedback_apply":
         return None if args.get("dry_run") is True else "feedback"
+    if tool == "rushes_storyboard_edit":
+        return "storyboard"
+    if tool == "rushes_say" and args.get("action", "say") == "say" or tool == "rushes_feedback" and args.get("action") != "show":
+        return "feedback"
     if tool == "rushes_export":
         return "export"
     if tool in ("rushes_run", "rushes_run_stage"):
@@ -287,7 +302,7 @@ def required_guide(tool: str, args: dict) -> str | None:
 def tool_table() -> list[dict[str, Any]]:
     """The tools as MCP lists them: name, description, inputSchema (sorted by name)."""
     entries = [{"name": n, "description": t.description, "inputSchema": t.schema} for n, t in TOOLS.items()]
-    return sorted([*entries, GUIDE_TOOL], key=lambda t: t["name"])
+    return sorted([*entries, GUIDE_TOOL, *studio_tools.SERVER_TOOLS.values()], key=lambda t: t["name"])
 
 
 def _refuse(msg: str, fix: str) -> RushesError:
@@ -370,7 +385,12 @@ def checked_args(tool: str, args: dict | None, root: Path | None = None) -> dict
         raise RushesError(
             "usage", f"{tool}: {where}: {e.message}", fix=f"see the input schema of {tool} (`rushes mcp --list --json`)"
         ) from None
-    return confine(a, (root or Path.cwd()).resolve())
+    root = (root or Path.cwd()).resolve()
+    if tool in studio_tools.STUDIO:
+        if not _finite(a):
+            raise _refuse(f"{tool}: values must be finite numbers", fix="send real numbers")
+        return studio_tools.confine(tool, a, lambda v, what: _inside(v, root, what), _bare_name)
+    return confine(a, root)
 
 
 def argv_for(tool: str, args: dict | None, root: Path | None = None) -> list[str]:
@@ -394,29 +414,39 @@ def call_tool(
     root: Path | None = None,
     timeout: float | None = None,
     on_start: Callable[[subprocess.Popen], None] | None = None,
+    extra: tuple[str, ...] = (),
 ) -> dict:
     """Run one tool call as `rushes <argv>` (through ``rushes.agent.child``: the same ``cli.main`` with the agent
     session's profile search and guard) in ``root`` and return its envelope (an error envelope on a bad
     call, a timeout, a child that printed no envelope, or a result the agent may not see: ``rushes.agent.gate``).
-    Nothing starts unless the call passes ``checked_args``."""
+    Nothing starts unless the call passes ``checked_args``. ``extra``: options of the server's own (``jobs``)."""
     root = (root or Path.cwd()).resolve()
     try:
         a = checked_args(tool, args, root)
+        argv = [*TOOLS[tool].argv(a), *extra, "--json"]
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments
         return envelope(tool, False, {}, e)
-    env = gate.hide_words(_run_child([*TOOLS[tool].argv(a), "--json"], root, timeout, on_start))
+    env = gate.hide_words(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a)))
+    if isinstance(env.get("data"), dict):
+        env["data"].pop("utilization", None)  # how busy the processor was: long, and of no use to an agent
     why = gate.refusal(tool, a, env)
     return env if why is None else gate.withheld(env, why)
 
 
-def _run_child(argv: list[str], root: Path, timeout: float | None, on_start: Callable[[subprocess.Popen], None] | None) -> dict:
+def _run_child(
+    argv: list[str],
+    root: Path,
+    timeout: float | None,
+    on_start: Callable[[subprocess.Popen], None] | None,
+    stdin: str | None = None,
+) -> dict:
     limit = timeout if timeout is not None else tool_timeout()
     child = [sys.executable, "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
     p = procs.popen(
         child,
         cwd=root,
         stdout=subprocess.PIPE,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
         encoding="utf-8",
@@ -426,7 +456,7 @@ def _run_child(argv: list[str], root: Path, timeout: float | None, on_start: Cal
         if on_start:
             on_start(p)
         try:
-            out, _ = p.communicate(timeout=limit)
+            out, _ = p.communicate(stdin, timeout=limit)
             procs.reap_group(p)  # the leader exited: nothing it left running in its group outlives the call
         except subprocess.TimeoutExpired:
             procs.stop_group(p)

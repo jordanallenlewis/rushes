@@ -63,7 +63,7 @@ export interface Strategy {
 }
 export interface Decision {
   id: string; about: string; ask: string; depends: string; free: 'brief' | 'title' | 'note'; unknown: boolean;
-  state: 'open' | 'decided' | 'handed' | 'known'; by: 'person' | 'rushes'; chosen: string; why: string;
+  state: 'open' | 'decided' | 'handed' | 'known'; by: 'person' | 'agent' | 'rushes'; chosen: string; why: string;
   options: Option[]; brief: string;
   /** The changes that take back the answer it has; `handed`: those of "You decide". */
   clear: Change[]; handed: Change[]; op: string | null;
@@ -88,7 +88,7 @@ export function heard(entries: Entries): Heard | null {
 export interface Approval {
   state: 'none' | 'approved' | 'changed';
   /** The version of what is shown: approving sends it back, so nothing unseen is ever approved. */
-  seen: string; at: string | null; by: 'person' | 'profile' | null;
+  seen: string; at: string | null; by: 'person' | 'agent' | 'profile' | null;
   changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' | 'unsupported'; why?: string }[];
 }
 /** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */

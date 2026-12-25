@@ -26,13 +26,22 @@ const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/** A picture laid over a part, by the bare name of its file; `{kind: 'filmed'}` for none. */
+function picture(v: unknown): boolean {
+  const s = (v && typeof v === 'object' ? v : {}) as Entries;
+  if (s.kind === 'filmed') return Object.keys(s).length === 1;
+  return ['clip', 'still', 'screen'].includes(s.kind as string) && name(s.file) && !/^\.|[/\\\0]/.test(s.file)
+    && number(s.from) && s.from >= 0 && number(s.hold) && s.hold > 0;
+}
+
 function checkValue(k: string, value: unknown) {
   const row = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Entries;
   const section = k.split('/', 1)[0];
   function valid() {
     switch (section) {
       case 'order': return number(row.rank);
-      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row)
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row)
+        && (!('seen' in row) || picture(row.seen))
         && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
@@ -42,7 +51,7 @@ function checkValue(k: string, value: unknown) {
       case 'brief': return typeof value === 'string';
       case 'title': return name(value);
       case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
-      case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'rushes');
+      case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'agent' || row.by === 'rushes');
       case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
       case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
       case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;

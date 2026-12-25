@@ -8,7 +8,7 @@ started in one can be opened in another.
 |---|---|---|
 | **Command line** (`rushes run`, `--json`) | Available | Scripts, batch runs, CI, GPU machines with no screen |
 | **Studio** (`rushes serve`, in your browser) | Available | Watching a run, reviewing decisions, changing the look, signing off |
-| **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Skill available; MCP server is a spike | Asking an agent to run and adjust an edit for you |
+| **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Beta | Asking an agent to make a whole video for you, or to work on it with you: [connect one](../how-to/mcp.md) |
 | **[Desktop app](../desktop.md)** | Comes with Rushes 0.4 | Editing on your own computer every day, without a terminal |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 
