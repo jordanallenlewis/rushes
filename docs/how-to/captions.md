@@ -6,14 +6,15 @@ how to change their look and place, correct a word, turn them off, and find the 
 Try a setting with `--set` for one run. Keep it by putting it in
 [your own profile](first-run-profile.md#make-a-profile). 
 
-A change to the captions does not repeat the transcript, the cut or the sound. These steps run again:
+A `[captions]` setting does not repeat the transcript, the cut or the voice. These steps run again:
 
-- the captions;
-- for a new size, place or length of line, everything that keeps clear of them, where your profile has it: extra footage,
-  source cards, the camera in the corner, cards, the chapter strip and drawn scenes;
-- the last render, the check, and what is made with the video: the Shorts and, after a change to what keeps clear, the
-  title text and the thumbnails.
+- the captions, the last render, the check and the Shorts;
+- when their size, their place or the room they need changes, or you turn them off, also everything that keeps clear of
+  them: extra footage, source cards, the camera in the corner, cards, the chapter strip and drawn scenes;
+- then also what is built on those, as far as your profile uses it: the layout, the camera moves, the cut-out of the
+  person, the skin, the background blur, large words, the sound effects, the title text and the thumbnails.
 
+A corrected word in `[lint.proper]` or another language starts earlier, at the transcript.
 [What each edit makes again](../reference/edits.md) has the full list.
 
 ## Change the size and the look

@@ -5,9 +5,10 @@ Each part can be turned off on its own.
 
 The examples use `--set` for one run. The next run without it uses your profile again. To keep a setting, put it in
 [your own profile](first-run-profile.md#make-a-profile). A run makes only the steps again that your change touches:
-the sound, the sound effects, the last render, the check and the Shorts, not the picture work. Another choice of music is
-the exception: some styles cut on its beat, so the cut is worked out again, and the picture work too when the cut comes
-out different.
+the sound, the sound effects, the last render, the check and the Shorts, not the picture work. There are two exceptions.
+A change of the music or of the folder it comes from can move cuts that lie on its beat, so the cut is worked out again,
+and every step after it when the cut comes out different. Another sound track of the recording (`ingest.audio_track`)
+starts from the beginning.
 
 ## Set the loudness
 

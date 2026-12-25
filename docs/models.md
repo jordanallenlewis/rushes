@@ -27,7 +27,8 @@ all. `rushes models fetch --core` fetches all of them, and `rushes doctor` print
 (and whether filler cuts can run).
 
 `rushes run` does not download any of these by default. It does fetch the speech model the first time it transcribes with
-faster-whisper; after that a run needs no network. When a stage degrades because a model is
+faster-whisper; after that a run needs no network. (For a speech model Rushes does not know by name, the library asks Hugging
+Face for a newer one each time.) When a stage degrades because a model is
 missing (analyze finds no face engine; transcribe cannot align the words for filler cuts; the thumbnail cut-out has no
 BiRefNet model and no remote worker offers it),
 the run logs one `WARNING` per run naming the command, and emits a `notice` event (`kind`, `message`, `fix`,
@@ -99,8 +100,10 @@ no outbound call, in any of these cases:
 
 The stage then keeps its local or rules result, and the attempt record says why. A model on loopback is not a
 disclosure and is not checked. The scan writes coverage records (source digest, member, modality, interval, detector
-and version, policy revision, state) to `work/scan.json`, also when it is disabled. Every network call in the code is
-listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not.
+and version, policy revision, state) to `work/scan.json`, also when it is disabled. Every network call that
+Rushes makes itself is listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for
+one that is not. The two model downloads that a library does (the speech model and `local:diffusers`) are not in that
+list; they carry no take data.
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a

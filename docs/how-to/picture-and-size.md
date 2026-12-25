@@ -107,7 +107,8 @@ place = "start"
 ```
 
 An outro that shows one flat colour, even for a moment, fails the last check with `The picture briefly goes blank`. So
-does such an intro when the video starts with it. After your opening line it passes. If your profile has a
+does such an intro when the video starts with it. After your opening line such an intro passes, unless it is black: more
+than a moment of black fails with `Part of the picture went black`. If your profile has a
 brand file, `rushes style sting` draws an intro from it ([profiles](../profiles.md)).
 
 ## Where next

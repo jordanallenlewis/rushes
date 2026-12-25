@@ -16,8 +16,8 @@ fix bugs. This page says what 1.0 means and where you can help. The live issue l
 4. **Install and run on Linux, macOS and Windows**, documented, with `rushes doctor` output to compare against and the
    test suite green on all three in CI.
 5. **Private by default.** Your footage and its transcript leave your machine only for something you set up or start: a hosted
-   model, a worker, a source card, an agent or an upload. A test finds every place in the code that uses the network
-   ([the list](../SECURITY.md#what-can-use-the-network)).
+   model, a worker, a source card, an agent or an upload. [Every case is listed](../SECURITY.md#what-can-use-the-network), and tests
+   cover what is sent.
 6. **Documented**: every page follows [Diátaxis](https://diataxis.fr/), with a check that catches drift.
 
 Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is

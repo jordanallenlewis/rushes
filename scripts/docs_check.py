@@ -194,7 +194,7 @@ def _page(root: Path, name: str) -> Page:
 def check_links(page: Page, root: Path) -> Iterator[Finding]:
     named = {m[1].lower() for _, x in page.prose if (m := re.match(r"^ {0,3}\[([^\]]+)\]:", x))}
     for no, line in page.prose:
-        for m in re.finditer(r"\]\[([^\]]+)\]", _CODE.sub("", line)):
+        for m in re.finditer(r"(?<!\w)\[(?:[^\[\]]|\[[^\]]*\])*\]\[([^\]]+)\]", _CODE.sub("", line)):
             if m[1].lower() not in named:
                 yield Finding(page.name, no, "link", f"[{m[1]}] is not defined on the page")
     for no, target in links(page):
@@ -358,7 +358,7 @@ def _variants(command: str) -> Iterator[str]:
 
 def words(command: str) -> list[list[str]]:
     """The simple commands of a line, as words: split at pipes and `&&`, comments and redirections left out."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer = shlex.shlex(re.sub(r"^\(([a-z].*)\)$", r"\1", command.strip()), posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
     lexer.commenters = "#"
     out: list[list[str]] = [[]]
@@ -382,7 +382,7 @@ def _bare(argv: list[str]) -> list[str]:
     """Without what stands before the program: VAR=x, sudo, `do`, uv run [flags], python -m, the folder it lies in."""
     while argv and (
         re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", argv[0])
-        or argv[0] in ("sudo", "time", "nice", "do", "then", "if", "env", "uvx", "exec")
+        or argv[0] in ("(", "xargs", "sudo", "time", "nice", "do", "then", "if", "env", "uvx", "exec")
     ):
         argv = argv[1:]
     if argv[:1] == ["--from"]:  # uvx --from <package> <program>
@@ -888,14 +888,33 @@ def _option_defaults() -> dict[str, set[str]]:
     return out
 
 
-_VALUE = r"`?(?P<said>-?\d+(?:\.\d+)?|true|false|on|off)`?(?!\w| and| to|\.\d| LUFS /)"
-_KEY = r"`(?P<key>[a-z_]+\.[a-z0-9_.]+)`"
-_STATED = (
-    re.compile(rf"{_KEY}[^`|]{{0,160}}?\((?:the\s+)?default(?:\s+is|:)?\s+{_VALUE}"),  # `key` ... (default 5)
-    re.compile(rf"{_KEY}[^`|]{{0,160}}?[Dd]efault\s+is\s+{_VALUE}"),  # `key` ... The default is 5
-    re.compile(rf"{_KEY}\s+is\s+{_VALUE}(?:\s+(?:[a-z]+|%))?\s+by\s+default"),  # `key` is 5 seconds by default
-    re.compile(rf"\b[Bb]y\s+default,?\s+{_KEY}\s+is\s+{_VALUE}"),  # By default `key` is 5
+_VALUE = (
+    r"(?:`(?P<text>[^`\n]+)`|(?P<said>-?\d+(?:\.\d+)?|true|false|on|off))(?!\w|\.\d| (?:and|to) `?-?\d| LUFS /)"
+    r"(?P<unit>\s*(?:ms|milliseconds?|min|minutes?|%)(?!\w))?"
 )
+_KEY = r"`(?P<key>[a-z_]+\.[a-z0-9_.]+)`(?:\*\*)?"
+_NEAR = r"(?:(?!`|\||\.\s).){0,160}?"  # in the same sentence
+_STATED = tuple(
+    re.compile(p, re.S)
+    for p in (
+        rf"{_KEY}{_NEAR}\((?:the\s+)?[Dd]efault(?:\s+is|:)?\s+{_VALUE}",  # `key` ... (default 5)
+        rf"{_KEY}[^`|]{{0,160}}?\b(?:The\s+|the\s+|[,;(]\s*)default\s+is\s+{_VALUE}",  # `key` ... The default is 5
+        rf"{_KEY}\s+is\s+{_VALUE}(?:\s+[a-z]+)?\s+by\s+default",  # `key` is 5 seconds by default
+        rf"{_KEY}\s+defaults\s+to\s+{_VALUE}",
+        rf"{_KEY}\s+\({_VALUE}(?:\s+[a-z]+)?\s+by\s+default",
+        rf"\b[Bb]y\s+default,?\s+{_KEY}\s+is\s+{_VALUE}",
+        rf"\bdefault\s+(?:of|for)\s+{_KEY}\s+is\s+{_VALUE}",
+    )
+)
+_UNITS = {"ms": 0.001, "mi": 60, "%": 0.01}
+
+
+def _forms(said: str, unit: str) -> set[str]:
+    """The number as told, and in the unit the profile may keep it in: 900 ms is 0.9, 60 % is 0.6 or 60."""
+    if not unit or not re.fullmatch(r"-?[\d.]+", said):
+        return {said}
+    unit = "ms" if unit.startswith(("ms", "milli")) else unit[:2]
+    return {str(round(float(said) * _UNITS[unit], 6))} | ({said} if unit == "%" else set())
 
 
 @functools.lru_cache(maxsize=1)
@@ -910,19 +929,19 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
     the paragraph names."""
     if not page.held:
         return
-    text = "\n".join(line for _, line in page.prose)
+    text = "\n".join(re.sub(r"^\s*(?:>\s?)+", "", line) for _, line in page.prose)
     for pattern in _STATED:
         for m in pattern.finditer(text):
-            key, said = m["key"], m["said"]
-            if key not in _known()[0] or "\n\n" in m[0]:
+            key, said = m["key"], m["said"] or m["text"]
+            if _styles()["base"].get(key) is None or "\n\n" in m[0] or _placeholder(said):
                 continue
             around = text[text.rfind("\n\n", 0, m.start()) + 1 : (text.find("\n\n", m.end()) + 1 or len(text) + 1) - 1]
             held = [
                 v.get(key) for name, v in _styles().items() if name == "base" or re.search(rf"(?<![\w-]){name}(?![\w-])", around)
             ]
-            is_share = re.match(r"`?\s*%", text[m.end("said") :]) and re.fullmatch(r"[\d.]+", said)
-            forms = [said, str(round(float(said) / 100, 6))] if is_share else [said]
-            if not any(_same(form, v) for form in forms for v in held):
+            if m["said"] in ("on", "off"):  # in words: "auto" is on, "off" and none are off
+                held = [v if isinstance(v, bool) else v not in ("off", "none", "", 0, None) for v in held]
+            if not any(_same(form, v) for form in _forms(said, (m["unit"] or "").strip()) for v in held):
                 no = page.prose[text.count("\n", 0, m.start())][0]
                 yield Finding(
                     page.name, no, "default", f"{key} is {json.dumps(_styles()['base'].get(key))}, the page says {said}"

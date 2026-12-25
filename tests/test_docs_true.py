@@ -113,6 +113,19 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ("`cut.max_pause` is the longest wait. The default is\n5.9 seconds.", "1 default"),
         ("`cut.max_pause` is the longest wait. The\ndefault is 5.9 seconds.", "1 default"),
         ("`audio.warmth` is off by default.", "1 default"),
+        ("`cut.max_pause` is the wait. The default is 5.9 and it stays.", "1 default"),
+        ("**`hardware.quality`** is 35 by default.", "1 default"),
+        ("> `hardware.quality` is 35\n> by default.", "1 default"),
+        ("`hardware.quality` defaults to 35.", "1 default"),
+        ("`hardware.quality` (35 by default)", "1 default"),
+        ("The default of `hardware.quality` is 35.", "1 default"),
+        ("`cut.max_pause` (Default 5.9)", "1 default"),
+        ("`hardware.codec` is `av1` by default.", "1 default"),
+        ("`render.audio_bitrate` is `1k` by default.", "1 default"),
+        ("`cut.max_pause` (default 0.9 ms)", "1 default"),
+        ("`cut.max_pause` (default 0.9 minutes)", "1 default"),
+        ("```bash\n(rushes explode)\n```", "2 command"),
+        ("```bash\nls | xargs rushes explode\n```", "2 command"),
         ("The key `cut.max_pauze` is not removed.", "1 setting"),
         ("Pauses are removed with `cut.max_pauze`.", "1 setting"),
         ("Pauses are removed, see `src/rushes/no_such.py`.", "1 path"),
@@ -152,6 +165,9 @@ def test_a_wrong_page_is_found(text, kind):
         "In `short-vertical`, `cut.max_pause` is 0.45 by default.",
         "`x`: `rushes review-pack take --set cut.max_pause=1`",
         "[a](<../README.md>)",
+        "`cut.max_pause` is the wait (default 900 ms). `picture.exposure` is on by default. `hardware.codec` is `h264` by default.",
+        "`hardware.quality` sets the quality. The number of tries (default 3) is fixed. The font size default is 12.",
+        "The list `a` holds a[0][1] and x[1][2].",
         "[the start](../README.md), [a part](../README.md#often-needed), [outside](https://example.com/gone)",
     ],
 )
@@ -271,7 +287,8 @@ def test_every_place_says_beta():
 SAID = {
     "docs/how-to/captions.md": {
         "captions": "the captions", "broll": "extra footage", "cards": "source cards", "camoverlay": "the camera in the corner",
-        "graphics": "cards,", "chapterstrip": "the chapter strip", "scenes": "drawn scenes", "render": "the last render",
+        "graphics": "in the corner, cards,", "layout": "the layout", "moves": "the camera moves", "matte": "the cut-out", "skin": "the skin",
+        "bokeh": "the background blur", "spokentype": "large words", "sfx": "the sound effects", "chapterstrip": "the chapter strip", "scenes": "drawn scenes", "render": "the last render",
         "qa": "the check", "shorts": "Shorts", "package": "title text", "thumbnails": "thumbnails",
     },
     "docs/how-to/sound.md": {
@@ -283,7 +300,7 @@ SAID = {
 
 @pytest.mark.parametrize("name", SAID)
 def test_a_guide_names_every_step_its_settings_make_again(name):
-    from rushes import edit_effects
+    from rushes import edit_effects, profiles
     from rushes.pipeline import load_stages
 
     text = (ROOT / name).read_text("utf-8")
@@ -291,8 +308,12 @@ def test_a_guide_names_every_step_its_settings_make_again(name):
     for section, body in re.findall(r"```toml\n\[(\w+)\]\n(.*?)```", text, re.S):
         keys |= {f"{section}.{k}" for k in re.findall(r"(?m)^(\w+) =", body)} if section != "lint.proper" else set()
     assert len(keys) > 8
-    again = edit_effects.readers(load_stages(), set(), set(), keys) | {"render", "qa", "shorts"}
-    top = " ".join(text[: text.index("\n## ")].split())
+    stages, top = load_stages(), " ".join(text[: text.index("\n## ")].split())
+    again = edit_effects.readers(stages, set(), set(), keys) | {"render", "qa", "shorts"}
+    if "cut" in again:
+        assert "every step after it" in top
+    else:
+        again = edit_effects.after(profiles.load("talking-head", overrides=dc.ALL_ON, validate_it=False), stages, again)
     for step in again:
         assert SAID[name][step] in top, step
 
@@ -302,7 +323,7 @@ def test_no_page_promises_what_the_network_table_denies():
     absolute = re.compile(
         r"(everything|all of it) stays on (your|this|the) (machine|computer)|nothing (ever )?leaves (your|this|the) (machine|computer)"
         r"|(is|are) never uploaded|never leaves? your|`rushes run`[^.]{0,20} never (\w+ or )?downloads?"
-        r"|`rushes run` downloads (no model|nothing)",
+        r"|`rushes run` downloads (no model|nothing)|no cloud upload",
         re.I,
     )
     names = [n for n in dc.page_names(ROOT) if dc._page(ROOT, n).held] + [
