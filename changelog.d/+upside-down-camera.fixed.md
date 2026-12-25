@@ -1,0 +1,1 @@
+A second camera or recorder whose sound is upside down (a cable or an adapter does that) is lined up with the main recording. Rushes looked for the place where both sound the same and could take a wrong one, seconds off.

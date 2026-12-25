@@ -295,3 +295,71 @@ def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at,
     for k in at:
         far[max(0, k - 2400) : k + 48000] = False
     assert (y[far] == 0.5).all()
+
+
+def test_every_other_listener_hears_a_voice_whose_channels_cancel(tmp_path, monkeypatch):
+    """The footage log, the check of picture against sound, and a second camera."""
+    from rushes import footage_log, sync_probe
+    from rushes.stages import transcribe
+
+    v = voice()
+    ctx = _take(tmp_path, v, -v)
+    clip = ctx.take / "main.mp4"
+
+    class Heard(Exception):
+        pass
+
+    def listen(c: Ctx) -> None:
+        raise Heard(_loud(sf.read(c.w("voice.wav"), dtype="float32")[0]))
+
+    monkeypatch.setattr(transcribe, "transcribe", listen)
+    with pytest.raises(Heard) as e:
+        footage_log.transcript(clip, tmp_path / "log", ctx.profile, True)
+    assert e.value.args[0] == pytest.approx(_loud(v), rel=0.1)
+
+    envelopes, real = [], sync_probe._envelope
+    monkeypatch.setattr(sync_probe, "_envelope", lambda au, n: envelopes.append(_loud(au)) or real(au, n))
+    sync_probe.measure(clip, ranges=[(0.0, 4.0)], signal_extractor=lambda frames: np.array([float(np.mean(f)) for f in frames]))
+    assert envelopes[0] == pytest.approx(_loud(v), rel=0.1)
+
+
+@pytest.mark.parametrize("sides", [(1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)])
+def test_a_second_camera_is_lined_up_whichever_side_is_upside_down(tmp_path, sides):
+    """The search for the place where two recordings match looked for a peak only; upside down it is a valley."""
+    from rushes.stages.ingest import ingest
+
+    moments = np.repeat(np.random.default_rng(2).uniform(0, 0.3, 80), RATE // 10)  # no two of them alike
+    v = moments * np.random.default_rng(3).standard_normal(8 * RATE)
+    ctx = _take(tmp_path, v[: 4 * RATE], v[: 4 * RATE])
+    (ctx.take / "main.mp4").rename(ctx.take / "screen.mp4")
+    late = v[RATE // 2 : RATE // 2 + 4 * RATE]
+    _take(tmp_path, sides[0] * late, sides[1] * late)
+    (ctx.take / "main.mp4").rename(ctx.take / "cam.mp4")
+    ctx.profile.values |= {"ingest.cam": "cam*", "ingest.main": "screen*", "ingest.sync": "xcorr"}
+    ingest(ctx)
+    assert abs(jload(ctx.w("ingest.json"))["offsets"]["cam"]) == pytest.approx(0.5, abs=0.02)
+
+
+@settings(max_examples=40, deadline=None)
+@given(seed=st.integers(0, 9999), lag=st.integers(-8000, 8000), sign=st.sampled_from([1, -1]), noise=st.floats(0, 1))
+def test_two_recordings_are_lined_up_whatever_their_sign(seed, lag, sign, noise):
+    from rushes.stages.ingest import xcorr_offset
+
+    dice = np.random.default_rng(seed)
+    x = dice.standard_normal(40_000)
+    a, b = x[10_000:30_000], sign * x[10_000 - lag : 30_000 - lag] + noise * dice.standard_normal(20_000)
+    assert xcorr_offset(a, b, 8000)[0] == pytest.approx(lag / 8000)
+
+
+def test_the_final_check_knows_that_nobody_listened(tmp_path, monkeypatch):
+    import json
+
+    from rushes import listened
+    from rushes.stages import qa
+
+    ctx = _take(tmp_path, voice(), voice())
+    sf.write(ctx.w("voice.wav"), voice().astype(np.float32), RATE, subtype="FLOAT")
+    ctx.w("words.json").write_text('{"schema": "rushes.words/1", "words": []}')
+    ctx.w("transcribe.json").write_text(json.dumps({"schema": "rushes.transcribe/1", "engine": "none", "timing": "none"}))
+    monkeypatch.setattr(listened, "speech_spans", lambda _p: [(0.4, 3.0)])
+    assert qa.QARun(ctx=ctx, Q={}, master=tmp_path / "none.mp4", probe={}).transcript is None

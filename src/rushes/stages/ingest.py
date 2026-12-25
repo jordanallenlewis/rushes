@@ -183,13 +183,17 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 
 def xcorr_offset(a: np.ndarray, b: np.ndarray, sr: int, max_lag_s: float = 10.0) -> tuple[float, float]:
-    """Offset (s) such that b(t) ~ a(t - offset), plus a peak/background confidence. Clap-free sync."""
+    """Offset (s) such that b(t) ~ a(t - offset), plus a peak/background confidence. Clap-free sync. One of two recorders
+    can have its sound upside down (a cable does it): then their match is the deepest valley, which counts where it is
+    clearly deeper than the highest peak is high."""
     a = (a - a.mean()) / (a.std() + 1e-9)
     b = (b - b.mean()) / (b.std() + 1e-9)
     c = fftconvolve(b, a[::-1], mode="full")
     lags = np.arange(-len(a) + 1, len(b))
     win = np.abs(lags) <= max_lag_s * sr
-    k = int(np.argmax(np.where(win, c, -np.inf)))
+    k, low = int(np.argmax(np.where(win, c, -np.inf))), int(np.argmin(np.where(win, c, np.inf)))
+    if -c[low] > 1.2 * c[k]:
+        c, k = -c, low
     bg = np.sort(np.abs(c[win]))
     conf = float(c[k] / (bg[max(0, len(bg) - 200)] + 1e-9))
     return float(lags[k] / sr), conf
