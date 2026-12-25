@@ -13,13 +13,30 @@ Invariants:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .join_style import CUT_S, FALLBACK, cut_join, join_s
 
 SECONDS = ("strip_duration", "max_pause", "key_pause", "loud_max_s", "min_piece", "hold", "lead_in", "tail", "pre_roll",
            "post_roll", "key_post", "min_gap")  # fmt: skip
-MOVES_PRESET = {"subtle": 8, "energetic": 10}  # moves.max_per_min = 0 means the style's preset (schema text)
+# 0 means "as moves.style has it" (schema text): what that is, per style. Test: tests/test_style_say.py::test_presets_are_the_planners
+PRESETS = {
+    "moves.max_per_min": {"subtle": 8, "energetic": 10},
+    "moves.min_gap_s": {"subtle": 6, "energetic": 4},
+    "moves.min_salience": {"subtle": 0.5, "energetic": 0.4},
+    "moves.idle_s": {"subtle": 8, "energetic": 6},
+}
+MOVES_PRESET = PRESETS["moves.max_per_min"]
+
+
+def preset(key: str, v: Any, prof: Any) -> Any:
+    """What a 0 stands for in this style, or None when the value says it itself."""
+    if key not in PRESETS or v != 0 or isinstance(v, bool) or prof is None:
+        return None
+    return PRESETS[key].get(str(prof.get("moves.style")))
+
+
 JOINS = {
     "cut": "At cuts", "chapter": "At the start of a chapter", "broll_in": "Into extra clips", "broll_out": "Out of extra clips",
     "layout": "Between you and your screen", "bumper": "At the edges of the intro and outro",
@@ -99,6 +116,17 @@ def _bound(key: str) -> float | None:
     return _bounds(key)[1]
 
 
+def _whole(key: str) -> bool:
+    from .schema import SPEC  # noqa: PLC0415
+
+    sec, _, name = key.partition(".")
+    kind = (SPEC.get(sec, {}).get(name) or (None,))[0]
+    return kind == "integer"
+
+
+_ONE = re.compile(r"\b1 (line|letter|cut|camera move|sound effect|extra clip|short|thumbnail)s\b")
+
+
 def value(key: str, v: Any, *, height: int | None = None, exact: bool = False) -> str:
     """A value with its unit: on / off, pixels of a ``height`` px high video (else a percentage), seconds, decibels."""
     from .style_notes import label  # noqa: PLC0415
@@ -128,7 +156,7 @@ def value(key: str, v: Any, *, height: int | None = None, exact: bool = False) -
         return f"{text} LUFS"
     if name == "true_peak":
         return f"{text} dB"
-    if name == "size" or (isinstance(v, float) and top is not None and 0 < top <= 1.5 and v >= 0):
+    if name == "size" or (not _whole(key) and top is not None and 0 < top <= 1.5 and v >= 0):
         share = float(v) * 100
         return f"{round(share, 0 if share >= 10 and not exact else 1):g} %"
     return text
@@ -168,8 +196,8 @@ def _phrase(key: str, v: Any, prof: Any, height: int | None, exact: bool) -> tup
     choice = CHOICES.get(key, {}).get(v) if isinstance(v, (str, bool)) else None
     if choice:
         return "", choice
-    if key == "moves.max_per_min" and v == 0 and prof is not None:
-        v = MOVES_PRESET.get(str(prof.get("moves.style")), 0)
+    if (stands := preset(key, v, prof)) is not None:
+        v = stands
     if key == "captions.position" and not height and isinstance(v, (int, float)):
         v = 1 - float(v)  # the sentence counts from the bottom edge
     return "", value(key, v, height=height, exact=exact)
@@ -205,7 +233,7 @@ def says(key: str, now: Any, was: Any = None, *, prof: Any = None, height: int |
     elif chosen:
         whole = text
     elif around and isinstance(now, (int, float)) and not isinstance(now, bool):
-        whole = around.format(text)
+        whole = _ONE.sub(r"1 \1", around.format(text))
         if key == "captions.lines" and now == 1:
             whole = "Captions of one line"
         if key == "shorts.count" and now == 0:

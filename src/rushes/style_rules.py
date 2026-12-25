@@ -51,19 +51,20 @@ def settable(key: str) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ what the file says
-def _states(path: Path) -> dict[str, tuple[str, Any, str]]:
-    """key -> ``(on | off, value, where from)`` of one version of the file."""
+def _states(path: Path) -> dict[str, tuple[str, Any, str]] | None:
+    """key -> ``(on | off, value, where from)`` of one version of the file; None for one that cannot be read. The style
+    notes are among them, so that a change of the words can be undone like a rule."""
     from .profiles import flatten  # noqa: PLC0415
 
     try:
         doc = tomllib.loads(read_text_shared(path))
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
+    except (OSError, ValueError):
+        return None
     why = doc.get("provenance") or {}
     flat = flatten({k: v for k, v in doc.items() if k != "provenance"})
     off = flat.get("style.off")
     out = {k: ("off", v, str(why.get(k, ""))) for k, v in (off if isinstance(off, dict) else {}).items() if is_rule(k)}
-    return out | {k: ("on", v, str(why.get(k, ""))) for k, v in flat.items() if is_rule(k)}
+    return out | {k: ("on", v, str(why.get(k, ""))) for k, v in flat.items() if is_rule(k) or k == NOTES}
 
 
 _MISSING = ("", None, "")
@@ -77,6 +78,8 @@ def _before(path: Path, now: dict[str, tuple], keys: set[str]) -> dict[str, tupl
         if not left:
             break
         then = _states(Path(v["path"]))
+        if then is None:
+            continue  # broken by hand once: it says nothing about any rule
         for k in left:
             old = then.get(k, _MISSING)
             if old[:2] != now.get(k, _MISSING)[:2]:
@@ -141,10 +144,9 @@ def _edit(key: str, v: Any, prof: Any) -> dict | None:
         return {"kind": "switch"}
     if isinstance(v, (int, float)) and {"number", "integer"} & set(kinds):
         height = style_say.lines(prof) or 1080
-        whole = "number" not in kinds
-        return {"kind": "number", "min": extra.get("minimum"), "max": extra.get("maximum"), "whole": whole} | _shown_in(
-            key, extra, height
-        )
+        out = {"kind": "number", "min": extra.get("minimum"), "max": extra.get("maximum"), "whole": "number" not in kinds}
+        stands = style_say.preset(key, v, prof)
+        return out | _shown_in(key, extra, height) | ({} if stands is None else {"stands": stands})
     return {"kind": "text", "max": extra.get("maxLength") or 200} if isinstance(v, str) and "string" in kinds else None
 
 
@@ -175,10 +177,13 @@ def _held(key: str, locks: list[str]) -> bool:
 
 
 def own_file(prof: Any) -> Path | None:
+    from .profiles import shared_file  # noqa: PLC0415
+
     try:
-        return profile_proposal.target(prof)
+        path = profile_proposal.target(prof)
     except RushesError:
         return None
+    return None if shared_file(path) else path
 
 
 def without(prof: Any, keys: set[str]) -> Any:
@@ -199,7 +204,7 @@ def rules(prof: Any) -> dict:
     path = own_file(prof)
     if path is None:
         return {"profile": prof.name, "own": False, "notes": "", "rules": []}
-    now = _states(path)
+    now = {k: v for k, v in (_states(path) or {}).items() if k != NOTES}
     past = _before(path, now, set(now))
     under = without(prof, set(now))
     free = {r["key"]: r["state"] for r in settings(prof, list(now))}
@@ -242,7 +247,7 @@ def conflicts(prof: Any, key: str, proposed: Any, *, height: int | None = None) 
     if path is None:
         return []
     out = []
-    now = _states(path)
+    now = _states(path) or {}
     if (held := now.get(key)) and held[1] != proposed:
         at = _before(path, now, {key}).get(key, ("",))[0]
         when = f", {_day(at)}" if at else ""
@@ -272,7 +277,14 @@ def _against_notes(prof: Any, key: str, proposed: Any) -> list[str]:
             if e["key"] != key:
                 continue
             was = prof.get(key)
-            if e["op"] in ("set", "at_most", "at_least"):
+            goal = e["value"]
+            if e["op"] == "set" and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (goal, proposed)):
+                # "few zooms" set 3: 2 is fewer still, 6 goes back towards where the style started
+                start = without(prof, {key}).get(key)
+                start = style_say.preset(key, start, prof) or start
+                way = (goal > start) - (goal < start) if isinstance(start, (int, float)) else 0
+                against = (proposed - goal) * way < 0 if way else proposed != goal
+            elif e["op"] in ("set", "at_most", "at_least"):
                 try:
                     against = style_notes.value(e, proposed) != proposed
                 except ValueError:
@@ -342,18 +354,26 @@ def change(
 ) -> dict:
     """Change rules of the person's own profile, all in one step of its history. Returns ``{changed, reason}``."""
     from . import profile_edit  # noqa: PLC0415
-    from .profiles import value_errors  # noqa: PLC0415
-    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
 
     if origin.guarded():
         raise _usage("an agent session cannot change the rules of a style", "change them yourself: rushes profile rules")
     path = profile_proposal.target(prof)
+    profile_edit._ours(path)
+    with profile_edit.alone(path):  # what a rule is now is read where no other change can come in between
+        return _change(prof, path, set_, off, on, undo, remove, list(lock or []), list(unlock or []))
+
+
+def _change(prof: Any, path: Path, set_, off, on, undo, remove, lock: list[str], unlock: list[str]) -> dict:  # noqa: ANN001, PLR0913
+    from . import profile_edit  # noqa: PLC0415
+    from .profiles import value_errors  # noqa: PLC0415
+    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
+
     given = {"set": set_ or {}, "off": off or [], "on": on or [], "undo": undo or [], "remove": remove or []}
     keys = [k for part in given.values() for k in part]
     if twice := sorted({k for k in keys if keys.count(k) > 1}):
         raise _usage(f"{', '.join(twice)}: named twice", "one change for each rule")
-    now, out = _states(path), {}
-    if missing := [k for part in ("off", "on", "remove") for k in given[part] if k not in now]:
+    now, out = _states(path) or {}, {}
+    if missing := [k for part in ("off", "on", "remove") for k in given[part] if k not in now or k == NOTES]:
         raise _usage(f"no rule for {', '.join(missing)} in {prof.name}", f"rushes profile rules {prof.name} lists them")
     for k, v in given["set"].items():
         if k != NOTES and not settable(k):
@@ -376,7 +396,6 @@ def change(
     if errs := value_errors(prof, live):
         raise _usage("; ".join(errs), "docs/profile-reference.md lists what each setting takes")
     lists = {}
-    lock, unlock = list(lock or []), list(unlock or [])
     if lock or unlock:
         held = list(prof.get("locks") or [])
         whole = [x for k in unlock for x in held if k != x and k.startswith(f"{x}.")]
@@ -390,7 +409,7 @@ def change(
         raise _usage("nothing to change", "name a rule")
     done = [f"{name} {', '.join(part)}" for name, part in ({**given, "lock": lock, "unlock": unlock}).items() if part]
     reason = "rules: " + "; ".join(done)
-    profile_edit.set_rules(path, out, lists=lists, reason=reason)
+    profile_edit.set_rules(path, out, lists=lists, reason=reason, inside=True)
     return {"changed": [*out, *lock, *unlock], "reason": reason}
 
 

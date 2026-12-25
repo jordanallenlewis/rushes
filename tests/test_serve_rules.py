@@ -79,3 +79,14 @@ def test_export_gives_both_files_and_what_stays_here(root) -> None:
     assert d["lock_file"].endswith(".lock.json") and json.loads(d["lock"])
     assert "my own words" not in d["text"] and "style.notes" in {x["key"] for x in d["left_out"]}
     assert not c.get("/api/profiles/talking-head/export", headers=AUTH).json()["ok"]
+
+
+def test_looking_at_suggestions_writes_nothing(root) -> None:
+    for n in "abc":
+        (root / n / "_rushes" / "mine").mkdir(parents=True)
+        (root / n / "take.mp4").write_bytes(b"x")
+        (root / n / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "profile": {"captions.size": 0.05926}}))
+    c, before = make_client(root), sorted((p, p.read_bytes()) for p in root.rglob("*") if p.is_file())
+    d = c.get("/api/profiles/mine/learn", headers=AUTH).json()["data"]
+    assert [r["says"] for r in d["rows"]] == ["Captions 64 px high instead of 80"] and d["copy_name"]
+    assert sorted((p, p.read_bytes()) for p in root.rglob("*") if p.is_file()) == before

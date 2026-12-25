@@ -954,7 +954,7 @@ paths:
   /api/profiles/{profile}/rules:
     get:
       tags: [cli]
-      summary: "rushes profile rules <profile> [--keys K ...] --json (capability style_rules): what the person's own profile says, newest first {profile, own, notes, rules: [{key, label, says (one plain sentence), value, on (false: switched off), else (what holds without it), from, at (the day), state: locked|ai|fixed, edit: {kind: number|switch|choice|join|text, ...} or null, undo (what undoing brings back) or null}]}; with keys also settings: [{key, value, says, edit, state}] for these settings, own or not. Writes nothing"
+      summary: "rushes profile rules <profile> [--keys K ...] --json (capability style_rules): what the person's own profile says, newest first {profile, own, notes, rules: [{key, label, says (one plain sentence), value, on (false: switched off), else (what holds without it), from, at (the day), state: locked|ai|fixed, edit: {kind: number|switch|choice|join|text, ...} or null, undo (what undoing brings back) or null}]}; with keys also settings: [{key, label, value, says, edit, state}] for these settings, own or not. Writes nothing"
       parameters:
         - {$ref: "#/components/parameters/profile_path"}
         - {name: keys, in: query, schema: {type: string}, description: "settings, comma-separated"}

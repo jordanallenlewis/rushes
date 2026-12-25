@@ -102,11 +102,13 @@ def version_file(profile_file: Path, n: int) -> Path:
 def restore(profile_file: Path, n: int) -> Path:
     """Put version ``n`` back; the current file goes into the history first."""
     from .cache import atomic_write  # noqa: PLC0415
+    from .profile_edit import alone  # noqa: PLC0415
 
-    src = version_file(profile_file, n)
-    snapshot(profile_file, f"before restoring @{n}")
-    with atomic_write(Path(profile_file)) as tmp:
-        Path(tmp).write_bytes(src.read_bytes())
+    with alone(Path(profile_file)):
+        src = version_file(profile_file, n)
+        snapshot(profile_file, f"before restoring @{n}")
+        with atomic_write(Path(profile_file)) as tmp:
+            Path(tmp).write_bytes(src.read_bytes())
     return Path(profile_file)
 
 

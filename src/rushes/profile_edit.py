@@ -14,7 +14,7 @@ import json
 import re
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -46,9 +46,46 @@ def toml_value(v: Any) -> str:
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
     if isinstance(v, dict):  # an entry of [transitions]: one line, as people write it
-        bare = lambda k: k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)  # noqa: E731
-        return "{ " + ", ".join(f"{bare(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
+        return "{ " + ", ".join(f"{toml_key(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
     raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
+
+
+def toml_key(k: str) -> str:
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else toml_value(k)
+
+
+def _comment(line: str) -> str:
+    """The comment behind a value on its line, with the space before it."""
+    for m in re.finditer("#", line):
+        try:
+            tomllib.loads(line[: m.start()])
+        except tomllib.TOMLDecodeError:
+            continue  # a # inside the value
+        return "  " + line[m.start() :].rstrip()
+    return ""
+
+
+def _save(path: Path, text: str) -> None:
+    """Write the file whole, with the line ends it had."""
+    from .cache import atomic_write  # noqa: PLC0415
+
+    crlf = path.is_file() and b"\r\n" in path.read_bytes()
+    with atomic_write(path) as tmp:
+        Path(tmp).write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
+
+
+def _ours(path: Path) -> None:
+    """Refuse a file that came from somebody else: its versions never change."""
+    from .profiles import hub_ref, shared_file  # noqa: PLC0415
+
+    if ref := hub_ref(path):
+        raise RushesError(
+            "usage",
+            f"{ref} is a shared style, and its versions never change",
+            fix=f"make your own: rushes profile new my-style --extends hub:{ref}, then change that",
+        )
+    if shared_file(path):
+        raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
 
 
 def _flat(d: dict, pre: str = "") -> dict[str, Any]:
@@ -81,7 +118,7 @@ def _set_in_table(lines: list[str], table: str | None, name: str, value: str) ->
     pat = _name_re(name)
     for i in range(start, end):
         if pat.match(lines[i]):
-            return [*lines[:i], f"{name} = {value}", *lines[i + 1 :]]
+            return [*lines[:i], f"{name} = {value}{_comment(lines[i])}", *lines[i + 1 :]]
     at = end
     while at > start and not lines[at - 1].strip():
         at -= 1  # after the table's last line, before its trailing blank lines
@@ -104,35 +141,25 @@ def set_keys(
 ) -> None:
     """Verify the entire batch in memory before replacing the profile once; the old file goes into the profile's
     history first (``rushes.profile_history``, with ``reason``)."""
-    from .cache import atomic_write  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
-    from .profiles import hub_ref, shared_file  # noqa: PLC0415
 
     path = Path(path)
-    if ref := hub_ref(path):
-        raise RushesError(
-            "usage",
-            f"{ref} is a shared style, and its versions never change",
-            fix=f"make your own: rushes profile new my-style --extends hub:{ref}, then change that",
-        )
-    if shared_file(path):
-        raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
+    _ours(path)
     with alone(path):
         text = read_text_shared(path)
         for key, value, provenance in changes:
             text = _edit(path, text, key, value, provenance, lock, effective_locks)
         snapshot(path, reason)
-        with atomic_write(path) as tmp:
-            Path(tmp).write_text(text, encoding="utf-8")
+        _save(path, text)
 
 
 def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     """Take ``keys`` and their provenance out of the profile file, so that what it builds on holds again. Verified before
     it is written; the old file goes into the profile's history."""
-    from .cache import atomic_write  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
 
     path = Path(path)
+    _ours(path)
     with alone(path):
         text = path.read_text(encoding="utf-8")
         before, lines, table = tomllib.loads(text), [], ""
@@ -157,8 +184,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
                 file=str(path),
             )
         snapshot(path, f"{reason}: {', '.join(keys)}")
-        with atomic_write(path) as tmp:
-            Path(tmp).write_text(new, encoding="utf-8")
+        _save(path, new)
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:
@@ -189,12 +215,15 @@ OFF = "style.off"  # a rule that is switched off: its key with its value, so it 
 
 
 def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
-    """``lines`` without ``name`` in ``table``."""
+    """``lines`` without ``name`` in ``table``, also where it stands as a table of its own (``[transitions.cut]``)."""
     now, pat, out = None, _name_re(name), []
+    own = f"{table}.{name}" if table else name
     for line in lines:
         if m := _HEADER.match(line):
             now = m.group(1).strip()
         elif now == table and pat.match(line):
+            continue
+        if now == own:
             continue
         out.append(line)
     return out
@@ -221,22 +250,25 @@ def set_rules(
     rules: dict[str, tuple[str, Any, str] | None],
     *,
     lists: dict[str, Callable[[list[str]], list[str]]] | None = None,
+    inside: bool = False,
     reason: str,
 ) -> None:
     """Write whole rules in one go: key -> ``("on", value, provenance)``, ``("off", value, provenance)`` (kept under
-    ``[style.off]``, so what the profile builds on holds meanwhile) or None (gone). ``lists``: what
-    becomes of the file's own ``locks`` and ``style.choose``. The result is parsed back and must hold exactly that and everything else as it was, or nothing is
-    written; the old file goes into the profile's history first."""
-    from .cache import atomic_write  # noqa: PLC0415
+    ``[style.off]``, so what the profile builds on holds meanwhile) or None (gone). ``lists``: what becomes of the file's
+    own ``locks`` and ``style.choose``. ``inside``: the caller is ``alone`` already. The result is parsed back and must
+    hold exactly that and everything else as it was, or nothing is written; the old file goes into the history first."""
     from .profile_history import snapshot  # noqa: PLC0415
 
     path = Path(path)
-    with alone(path):
+    _ours(path)
+    with nullcontext() if inside else alone(path):
         text = read_text_shared(path)
         lines, want = text.splitlines(), tomllib.loads(text)
         for key, rule in rules.items():
             table, _, name = key.rpartition(".")
             state, value, why = rule or ("", None, "")
+            if state == "on" and any((m := _HEADER.match(x)) and m.group(1).strip() == key for x in lines):
+                lines = _drop(lines, table or None, name)
             lines = (
                 _set_in_table(lines, table or None, name, toml_value(value))
                 if state == "on"
@@ -268,5 +300,4 @@ def set_rules(
                 "usage", f"{path.name}: cannot change {named} by line edits", fix="change it in the file", file=str(path)
             )
         snapshot(path, reason)
-        with atomic_write(path) as tmp:
-            Path(tmp).write_text(new, encoding="utf-8")
+        _save(path, new)

@@ -71,7 +71,7 @@ rows into a new profile built on this one, and `--ask-again sound` takes such an
 In the studio, the same rows come to you: after you apply feedback in Review, "Make this part of your style?" says each
 one as a sentence ("Captions 64 px high instead of 80"), with the videos you did it in. **Every video** writes it into your
 style, **Only this video** leaves the style alone and is not asked again for the same videos. With a built-in style, the
-first answer makes your own copy. The Style tab in Profiles shows the same rows.
+first "Every video" makes your own copy. The Style tab in Profiles shows the same rows, to add or to leave out.
 
 ### See, change and undo your rules
 

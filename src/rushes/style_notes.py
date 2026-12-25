@@ -123,7 +123,9 @@ def label(key: str) -> str:
     if key in _labels():
         return _labels()[key]
     sec, _, name = key.rpartition(".")
-    words = lambda s: s.replace("_", " ").replace(".", " ")  # noqa: E731
+    words = lambda s: re.sub(
+        r" (s|db|ms)$", lambda m: {"db": " (dB)"}.get(m[1], f" ({m[1]})"), s.replace("_", " ").replace(".", " ")
+    )  # noqa: E731
     return f"{words(sec).capitalize()}: {words(name)}" if sec else words(name).capitalize()
 
 

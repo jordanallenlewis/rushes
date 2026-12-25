@@ -45,6 +45,13 @@ def test_one_sentence_with_its_number(prof, key, now, was, said) -> None:  # noq
     assert got == said
 
 
+def test_presets_are_the_planners() -> None:
+    from rushes.picture.moves import STYLES
+
+    for key, per in S.PRESETS.items():
+        assert per == {style: getattr(STYLES[style], key.partition(".")[2]) for style in per}, key
+
+
 def test_pixels_are_those_of_the_video(prof) -> None:  # noqa: ANN001
     assert S.says("captions.size", 0.05, prof=prof, height=2160) == "Captions 108 px high"
     assert S.says("captions.size", 0.05) == "Captions 5 % high"
@@ -74,3 +81,19 @@ def test_no_sentence_shows_a_key(prof) -> None:  # noqa: ANN001
     for key in sorted(SAFE_SET_KEYS & known_keys()):
         got = S.says(key, prof.get(key), prof=prof)
         assert got and key not in got and not re.search(r"[a-z]_[a-z]|[{}\"]", got), (key, got)
+
+
+def test_whole_numbers_keep_their_unit_and_one_is_one(prof) -> None:  # noqa: ANN001
+    assert S.says("captions.size", 1, prof=prof) == "Captions 1080 px high"  # a whole number out of a JSON body
+    for key in S.NUMBERS:
+        assert not re.search(
+            r"\b1 (sound |camera |extra )?(lines|letters|cuts|moves|effects|clips|shorts|thumbnails)\b", S.says(key, 1, prof=prof)
+        ), key
+
+
+def test_a_label_names_its_unit_in_brackets() -> None:
+    from rushes.style_notes import label
+    from rushes.style_rules import settable
+
+    raw = {k: label(k) for k in load("base").values if settable(k)}
+    assert not {k: v for k, v in raw.items() if re.search(r" (s|db|ms)$", v)}

@@ -514,7 +514,7 @@ def _carried(old: str, new: str, own: set[str]) -> str:
     """``new`` with what the file before it (``old``) holds that a draft of the studio cannot show: rules learned from
     corrections, transitions, locks, targets, style notes, rules that are switched off, and where each came from.
     ``own``: the keys the draft decides."""
-    from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
+    from .profile_edit import _set_in_table, toml_key, toml_value  # noqa: PLC0415
 
     try:
         was = tomllib.loads(old)
@@ -524,27 +524,36 @@ def _carried(old: str, new: str, own: set[str]) -> str:
     had, has = profiles.flatten(was), profiles.flatten(tomllib.loads(new))
     lines = new.splitlines()
 
-    def put(table: str | None, name: str, value: Any) -> None:
+    def put(table: tuple[str, ...], name: str, value: Any) -> None:
         nonlocal lines
-        lines = _set_in_table(lines, table, name, toml_value(value))
+        lines = _set_in_table(lines, ".".join(map(toml_key, table)) or None, toml_key(name), toml_value(value))
 
-    for key, value in had.items():
-        if key in own or key in has:
-            continue
-        table, _, name = key.rpartition(".")
-        if key in profiles.MERGED_KEYS and isinstance(value, dict):
-            for entry, x in value.items():
-                put(key, json.dumps(entry), x)
-        else:
-            put(table or None, name, value)
+    def walk(doc: dict, at: tuple[str, ...] = ()) -> None:
+        for name, value in doc.items():
+            key = ".".join((*at, name))
+            if isinstance(value, dict) and (key not in profiles._DICT_KEYS or key in profiles.MERGED_KEYS):
+                if key in profiles.MERGED_KEYS and key not in own and key not in has:
+                    for entry, x in value.items():
+                        put((*at, name), entry, x)
+                elif key not in profiles.MERGED_KEYS:
+                    walk(value, (*at, name))
+            elif key not in own and key not in has:
+                put(at, name, value)
+
+    walk(was)
     for key, value in off.items():
         if key not in has:
-            put("style.off", json.dumps(key), value)
+            put(("style", "off"), key, value)
     for key, why in whence.items():
         if key in off or key not in own or (key in has and has[key] == had.get(key)):
-            put("provenance", json.dumps(key), why)
+            put(("provenance",), key, why)
     text = "\n".join(lines) + "\n"
-    tomllib.loads(text)
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ProfileBuilderError(
+            "This profile's file holds something the studio cannot carry over: change it in the file"
+        ) from e
     return text
 
 
@@ -564,15 +573,23 @@ def save_profile(
     root = (directory or user_profiles_dir()).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
+    candidate = root / f"{slug}.toml"
+    if not (overwrite and candidate.is_file() and not candidate.is_symlink()):
+        return _publish(text, root, slug, overwrite)
+    from .profile_edit import alone  # noqa: PLC0415
+    from .profile_history import snapshot  # noqa: PLC0415
+
+    with alone(candidate):  # a rule changed at the same moment ends up in one of the two versions, never in none
+        if cleared is not None:
+            own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
+            text = _carried(candidate.read_text(encoding="utf-8"), text, own)
+        snapshot(candidate, "the profile builder replaced it")
+        return _publish(text, root, slug, overwrite)
+
+
+def _publish(text: str, root: Path, slug: str, overwrite: bool) -> Path:
     filename = f"{slug}.toml"
     candidate = root / filename
-    if overwrite and cleared is not None and candidate.is_file() and not candidate.is_symlink():
-        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
-        text = _carried(candidate.read_text(encoding="utf-8"), text, own)
-    if overwrite and candidate.is_file() and not candidate.is_symlink():
-        from .profile_history import snapshot  # noqa: PLC0415
-
-        snapshot(candidate, "the profile builder replaced it")
     if not _supports_profile_dir_fd():
         _save_profile_by_path(root, filename, slug, text, overwrite)
         return candidate

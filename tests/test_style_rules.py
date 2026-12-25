@@ -280,3 +280,89 @@ def test_every_setting_can_be_typed_in_the_unit_it_is_said_in(mine) -> None:
     assert not any(k.endswith(("library", "lut", "_env", "url")) for k in rows)  # never a file or an address
     for r in rows.values():
         assert r["label"] and r["says"], r["key"]
+
+
+# ------------------------------------------------------------------------------------------------ files people write
+def test_a_shared_file_never_changes(mine, monkeypatch) -> None:
+    prof = mine.load()
+    monkeypatch.setattr(P, "shared_file", lambda path: True)
+    for call in (
+        lambda: R.change(prof, set_={"captions.size": 0.05}),
+        lambda: profile_edit.set_rules(mine.path, {"captions.size": None}, reason="x"),
+        lambda: profile_edit.unset_keys(mine.path, ["captions.size"], reason="x"),
+    ):
+        with pytest.raises(RushesError, match="shared style"):
+            call()
+    assert mine.path.read_text() == FILE and not R.rules(prof)["own"]
+
+
+def test_comments_and_line_ends_stay(mine) -> None:
+    mine.path.write_bytes(FILE.replace("\n", "\r\n").encode())
+    mine.change(set_={"captions.size": 0.05, "sound.music": "auto"}, unlock=["sound.music"])
+    raw = mine.path.read_bytes()
+    assert b"size = 0.05  # as big as on my first video\r\n" in raw and raw.count(b"\n") == raw.count(b"\r\n")
+    profile_edit.set_key(mine.path, "captions.size", 0.06, provenance="a # b", lock=False)
+    assert b"size = 0.06  # as big as on my first video\r\n" in mine.path.read_bytes()
+
+
+def test_a_rule_that_stands_as_a_table_of_its_own(mine) -> None:
+    mine.path.write_text(FILE + '\n[transitions.cut]\nstyle = "dissolve"\nduration_s = 0.4\n\n[cut]\nmax_pause = 0.5\n')
+    assert mine.change(set_={"transitions.cut": {"style": "none"}})["transitions.cut"]["value"] == {"style": "none"}
+    rows = mine.change(undo=["transitions.cut"])
+    assert rows["transitions.cut"]["value"] == {"style": "dissolve", "duration_s": 0.4} and rows["cut.max_pause"]["value"] == 0.5
+    mine.path.write_text(FILE + '\n[transitions.cut]\nstyle = "dissolve"\n')
+    assert not mine.change(off=["transitions.cut"])["transitions.cut"]["on"]
+
+
+def test_words_saved_alone_can_be_undone(mine) -> None:
+    mine.change(set_={"style.notes": "calm"})
+    mine.change(undo=["style.notes"])
+    assert mine.doc()["style"]["notes"].startswith("Big captions") and "style.notes" not in mine.rules()
+
+
+def test_a_version_that_cannot_be_read_says_nothing_about_a_rule(mine) -> None:
+    mine.change(set_={"captions.size": 0.05})
+    good = mine.path.read_text()
+    mine.path.write_text("[captions\n")
+    profile_history.snapshot(mine.path, "broken by hand")
+    mine.path.write_text(good)
+    rows = mine.rules()
+    assert rows["captions.size"]["undo"] == "Captions 80 px high" and rows["captions.bold"]["undo"] is None
+    assert mine.change(undo=["captions.size"])["captions.size"]["value"] == 0.074074
+
+
+def test_a_wish_for_fewer_does_not_argue_with_fewer_still(mine) -> None:
+    mine.path.write_text(FILE.replace("Big captions, no music. Keep my jokes.", "a few zooms"))
+    mine.change(set_={"moves.max_per_min": 3})
+    notes = lambda v: [c for c in R.conflicts(mine.load(), "moves.max_per_min", v) if c["kind"] == "notes"]  # noqa: E731
+    assert not notes(2) and notes(6)
+
+
+def test_a_slider_saved_while_a_rule_changes_loses_neither(tmp_path) -> None:
+    from rushes.profile_builder import defaults, save_profile
+
+    given = {**defaults(), "name": "Mine", "base_profile": "talking-head"}
+    save_profile(given, directory=tmp_path, keys={})
+    prof = P.load("mine", [str(tmp_path)])
+    keys = {"cut.min_piece": 0.8, "graphics.hold": 3.0, "broll.max_per_min": 4.0, "moves.max_per_min": 4.0}
+    ts = [threading.Thread(target=R.change, args=(prof,), kwargs={"set_": {k: v}}) for k, v in keys.items()]
+    save = {"directory": tmp_path, "overwrite": True, "keys": {"captions.size": 0.07}, "cleared": []}
+    ts[2:2] = [threading.Thread(target=save_profile, args=(given,), kwargs=save) for _ in range(3)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    now = P.load("mine", [str(tmp_path)])
+    assert {k: now.get(k) for k in keys} == keys and now.get("captions.size") == 0.07
+
+
+def test_quoted_names_are_carried_over(tmp_path) -> None:
+    from rushes.profile_builder import defaults, save_profile
+
+    given = {**defaults(), "name": "Mine", "base_profile": "talking-head"}
+    path = save_profile(given, directory=tmp_path, keys={})
+    path.write_text(
+        path.read_text()
+        + '\n[style.targets]\n"cuts_per_min" = { value = 9.0 }\n\n["graphics"]\n"hold" = 3.0\n\n[lint.proper]\n"rocket 🚀" = "Rocket"\n'
+    )
+    save_profile(given, directory=tmp_path, overwrite=True, keys={"captions.size": 0.07}, cleared=[])
+    now = P.load("mine", [str(tmp_path)])
+    assert now.get("lint.proper")["rocket 🚀"] == "Rocket"
+    assert now.get("graphics.hold") == 3.0 and now.get("style.targets") == {"cuts_per_min": {"value": 9.0}}
