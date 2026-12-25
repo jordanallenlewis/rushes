@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import pipeline
+from rushes import history, pipeline
 from rushes.cli import build_parser, main
 from rushes.profiles import load
 from rushes.publish.in_step import OTHER, before_publishing
@@ -64,7 +64,7 @@ class Project:
         for rel in outputs:
             (self.run / rel).parent.mkdir(parents=True, exist_ok=True)
             # what is decided comes out the same for the same edits, as in a real run
-            said = {"edits": edits} if rel in pipeline.CONTENT_KEYED else {"by": n, "edits": edits}
+            said = {"cut": edits.get("cut")} if rel in pipeline.CONTENT_KEYED else {"by": n, "edits": edits}
             (self.run / rel).write_text(json.dumps(said))
         out = self.run / "out"
         if n == "render":
@@ -229,7 +229,15 @@ def test_a_step_that_is_switched_off(publish, project):
     assert publish("--set", skip) is None  # from an earlier run, and still right
     project.edits(cut=[3])
     project.make(to="qa")
-    assert "take thumbnails out of stages.skip, then rushes run" in publish("--set", skip)["fix"]
+    for later in (False, True):  # also when only a whole run helps
+        if later:
+            project.edits(cut=[3, 4])
+            project.make("cut", "scan")
+        error = publish("--set", skip)
+        assert "(thumbnails is switched off in stages.skip)" in error["message"]
+        assert build_parser().parse_args(shlex.split(error["fix"])[1:]).set[-1] == "stages.skip=[]"
+    project.command(error["fix"])
+    assert publish("--set", skip) is None
 
 
 # ------------------------------------------------------------------------------------------------------ still right
@@ -246,6 +254,12 @@ def test_still_right_after_a_change_of_the_captions(publish, project):
     """Neither the description nor a thumbnail has the captions in it."""
     project.edits(captions=[{"t": 0.0, "text": "Other words"}])
     assert "render" in project.make(to="qa")
+    assert publish() is None
+
+
+@pytest.mark.parametrize("key", ["graphics.enabled=false", "cut.max_cuts_per_min=7"])
+def test_still_right_after_a_change_of_the_look(publish, project, key):
+    project.make(to="qa", **dict([key.split("=")]))
     assert publish() is None
 
 
@@ -272,35 +286,86 @@ def test_still_right_in_a_copied_project(publish, project, tmp_path):
     assert publish() is None
 
 
-def test_an_earlier_version_put_back(publish, project):
-    """`rushes version revert` puts the files back, not the records of the run: the two files say it themselves."""
-    first = project.run.parent / "first"
-    shutil.copytree(project.run / "out", first)
-    project.edits(cut=[3])
-    project.make(to="qa")
-    refused(publish())
-    second = project.run.parent / "second"  # a version whose text was old already
-    shutil.copytree(project.run / "out", second)
-    shutil.copytree(first, project.run / "out", dirs_exist_ok=True)
-    (project.take / "edits.json").unlink()
-    assert publish() is None
-    project.make()
-    assert publish() is None
-    shutil.copytree(second, project.run / "out", dirs_exist_ok=True)
-    assert "--only" not in refused(publish(), "the title, the description and the chapters")["fix"]
+class Versions:
+    """`rushes version`, with the real files."""
+
+    def __init__(self, project):
+        self.p, self.n = project, 0
+
+    def keep(self):
+        self.n += 1
+        history.keep(self.p.run, self.p.take, self.n)
+        turns = [{"n": k, "version": f"versions/{k}", "outputs": [], "log_n": 0} for k in range(1, self.n + 1)]
+        (self.p.run / history.FILE).write_text(json.dumps({"schema": "rushes.history/1", "turns": turns}))
+
+    def back(self, n):
+        for f in (self.p.run / "out").iterdir():
+            if f.is_file():
+                f.unlink()
+        for f in (self.p.run / f"versions/{n}/out").iterdir():
+            shutil.copy2(f, self.p.run / "out" / f.name)
+        edits = self.p.run / f"versions/{n}/edits.json"
+        (self.p.take / "edits.json").unlink(missing_ok=True)
+        if edits.exists():
+            shutil.copy2(edits, self.p.take / "edits.json")
 
 
-def test_an_earlier_version_of_the_same_video_put_back(publish, project):
-    """Finished to the check only, then brought up to date, then the version from in between put back."""
+@pytest.fixture
+def versions(project):
+    return Versions(project)
+
+
+def test_a_version_put_back_is_judged_by_its_own_records(publish, project, versions):
+    versions.keep()  # 1: complete
+    project.edits(redact=[{"t0": 1.0, "t1": 2.0, "x": 0, "y": 0, "w": 0.2, "h": 0.2}])
+    project.make(to="qa")
+    versions.keep()  # 2: blurred, with the thumbnail from before; as long as the first
+    assert "the thumbnails" in publish()["message"]
+    project.edits(cut=[3])
+    project.make()
+    versions.keep()  # 3: complete
+    assert publish() is None
+    versions.back(1)
+    assert publish() is None
+    project.make(to="qa")  # the video is made again; the text is still its own
+    assert publish() is None
+    versions.back(2)
+    error = refused(publish(), "the thumbnails")
+    project.command(error["fix"])
+    assert publish() is None
+
+
+def test_an_earlier_version_of_the_same_video_put_back(publish, project, versions):
+    """The runner sees no difference, so the command makes the two steps again whatever it thinks."""
     project.edits(cut=[3])
     project.make(to="qa")
-    text = (project.run / "out/meta.json").read_text()
+    versions.keep()
     project.make()
+    versions.keep()
     assert publish() is None
-    (project.run / "out/meta.json").write_text(text)
-    fix = refused(publish(), "the title, the description and the chapters")["fix"]
-    assert fix.endswith("--force")
+    versions.back(1)
+    fix = refused(publish())["fix"]
+    assert fix.endswith("--only package thumbnails --force")
     project.command(fix)
+    assert publish() is None
+
+
+def test_a_version_kept_without_records(publish, project, versions):
+    """By an older Rushes: only the two lengths can say something."""
+    versions.keep()
+    project.edits(cut=[3])
+    project.make(to="qa")
+    versions.keep()
+    project.edits(cut=[3, 4])
+    project.make()
+    for f in project.run.glob("versions/*/state.json"):
+        f.unlink()
+    versions.back(1)
+    assert publish() is None
+    versions.back(2)
+    error = refused(publish(), "the title, the description and the chapters")
+    assert "--only" not in error["fix"]
+    project.command(error["fix"])
     assert publish() is None
 
 
@@ -328,9 +393,23 @@ def test_an_older_rushes_says_so_and_the_command_helps(publish, project):
     """Its records do not name the edit. The times then say whether the cut came later."""
     project.state(without_inputs)
     assert publish() is None
-    project.state(lambda d: d["stages"]["cut"].update(at="2099-01-01T00:00:00Z"))
+    project.state(lambda d: [d["stages"][n].update(at="2020-01-01T00:00:00Z") for n in ("package", "thumbnails")])
     fix = refused(publish(), WORDS, "were made by an older Rushes, which did not note the edit they belong to")["fix"]
     assert fix.endswith("--only package thumbnails --force")
+    project.command(fix)
+    assert publish() is None
+
+
+def test_an_older_project_whose_cut_moved_on(publish, project):
+    """Nothing says of which cut the video is, so nothing is called right, and the text alone does not help."""
+    project.state(without_inputs)
+    project.edits(cut=[3])
+    project.make("cut", "scan")
+    project.state(lambda d: [d["stages"][n].update(at="2020-01-01T00:00:00Z") for n in ("render", "package", "thumbnails")])
+    fix = publish()["fix"]
+    assert "--only" not in fix
+    project.make("package", "thumbnails", force=True)
+    assert publish()["kind"] == "gate_failed"
     project.command(fix)
     assert publish() is None
 
@@ -350,7 +429,7 @@ def test_records_that_say_nothing(publish, project, records):
 # ------------------------------------------------------------------------------------- the command, and who shows it
 
 
-@pytest.mark.parametrize("how", ["to-qa", "failed", "older", "newer", "put-back"])
+@pytest.mark.parametrize("how", ["to-qa", "failed", "older", "newer", "damaged"])
 def test_the_command_ends_the_refusal(publish, project, how):
     project.edits(cut=[3])
     if how == "newer":
@@ -362,9 +441,8 @@ def test_the_command_ends_the_refusal(publish, project, how):
     elif how == "older":
         project.state(without_inputs)
         project.state(lambda d: d["stages"]["cut"].update(at="2098-01-01T00:00:00Z"))
-    elif how == "put-back":
-        (project.run / "out/master.mp4").write_bytes(b"another")
-        (project.run / "out/master.json").write_text('{"runtime": 99}')
+    elif how == "damaged":
+        project.state(lambda d: d["stages"]["package"]["inputs"].update({"work/edl.json": None}))
     error = publish()
     project.command(error["fix"])
     assert publish() is None
@@ -381,6 +459,21 @@ def test_the_command_keeps_the_settings_of_the_call(publish, project):
         assert args.only == ["package", "thumbnails"]
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda d: d["files"].update({"out/master.mp4": "x"}),
+        lambda d: d["files"]["out/master.mp4"].update(id=5),
+        lambda d: d["stages"]["thumbnails"]["inputs"].update({"out/meta.json": 5}),
+        lambda d: d["stages"].update(package="x"),
+    ],
+)
+def test_damaged_records_are_no_traceback(publish, project, capsys, damage):
+    project.state(damage)
+    error = publish()
+    assert error is None or error["kind"] == "gate_failed"
+
+
 def test_the_studio_and_the_agent_tools_say_it_before(project, capsys):
     """`rushes status` is what both read."""
 
@@ -394,6 +487,7 @@ def test_the_studio_and_the_agent_tools_say_it_before(project, capsys):
     project.make(to="qa")
     said = status()
     assert said["why"] == f"{WORDS} {OTHER}" and said["fix"].startswith("rushes run")
+    assert said["run"] == {"only": ["package", "thumbnails"]}
     project.state(lambda d: d["stages"]["package"].update(status="running"))
     assert status() is None  # it is being made
     project.state(lambda d: d["stages"]["package"].update(status="done"))

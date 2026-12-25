@@ -12,7 +12,7 @@ async function says(page: Page, now: () => string | null) {
     const r = await route.fetch();
     const body = await r.json();
     const why = now();
-    if (why && body.data) body.data.publish_outdated = { why, fix: 'rushes run sample-take --only package thumbnails' };
+    if (why && body.data) body.data.publish_outdated = { why, fix: 'rushes run sample-take --only package thumbnails', run: { only: ['package', 'thumbnails'] } };
     await route.fulfill({ response: r, json: body });
   });
 }
@@ -38,8 +38,8 @@ test('the Run and Outputs pages say what is not of the finished video, and one b
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   await note.getByRole('button', { name: 'Bring them up to date' }).click();
   await expect.poll(() => asked).not.toBeNull();
-  expect(asked!).toMatchObject({ profile: 'talking-head' });
-  expect(asked!).not.toHaveProperty('to');
+  expect(asked!).toMatchObject({ profile: 'talking-head', only: ['package', 'thumbnails'] });
+  expect(asked!).not.toHaveProperty('copilot');
 });
 
 test('nothing is said about a video whose text is its own', async ({ page }) => {

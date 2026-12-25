@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CopilotLevel } from '../lib/types';
+  import type { CopilotLevel, RunRequest } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -224,6 +224,16 @@
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
   }
+  /** What `rushes publish` names (#1117): mostly the title, the description and the thumbnails only. */
+  async function update(what: RunRequest) {
+    busy = true;
+    try {
+      await autonomy.ready(app.client);
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, 'off', app.caps.storyboard_approval), ...what });
+      await s.refreshRun(); app.go({ view: 'run' });
+    } catch (error) { app.error(error, 'Could not start the run'); }
+    finally { busy = false; }
+  }
   async function startFromHeader() {
     if (hasRun) {
       confirmState = { title: 'Run from the start?', message: `Run “${named.name}” again? A new full run may replace its videos for the profile ${profileName(profile)}.${copilot === 'off' ? '' : copilot === 'advise' ? ' The co-pilot will suggest changes.' : ' The co-pilot will apply changes automatically.'}`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
@@ -347,7 +357,7 @@
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
-{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} live={!!s.active} {busy} onupdate={readOnly ? undefined : () => void startRun()} />{/if}
+{#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>

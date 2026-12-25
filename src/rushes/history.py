@@ -228,7 +228,8 @@ def _same(a: list[dict], b: list[dict]) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ versions (#43)
-VERSIONS = "versions"  # <run>/versions/<n>/: out/ (its files, not its folders) and the take's edits.json then
+# <run>/versions/<n>/: out/ (its files, not its folders), the take's edits.json then, and state.json: what they were made from
+VERSIONS = "versions"
 
 
 def _out_files(folder: Path) -> list[Path]:
@@ -236,7 +237,7 @@ def _out_files(folder: Path) -> list[Path]:
 
 
 def keep(run: Path, take: Path, n: int) -> str:
-    """Copy ``out/`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
+    """Copy ``out/``, ``state.json`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
     Copies, never links: a stage may write an output in place, which would change a linked version too."""
 
     dest = Path(run) / VERSIONS / str(n)
@@ -250,6 +251,8 @@ def keep(run: Path, take: Path, n: int) -> str:
     edits = Path(take) / "edits.json"
     if edits.is_file():
         shutil.copy2(edits, tmp / "edits.json")
+    if (Path(run) / "state.json").is_file():  # publish asks it when this version is back (publish.in_step)
+        shutil.copy2(Path(run) / "state.json", tmp / "state.json")
     move_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
