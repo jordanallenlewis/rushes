@@ -9,6 +9,7 @@ Invariants:
 - A time is only said when every step was measured here. Test: tests/test_edit_effects.py::test_time_is_measured_or_not_known
 - A step that keeps its pieces counts only the ones the edit touches. Test: tests/test_edit_effects.py::test_the_time_counts_only_the_touched_pieces
 - A run that will ask for the cut first counts up to that question. Test: tests/test_edit_effects.py::test_the_time_ends_at_the_next_question
+- So does one that will ask for the look or the package. Test: tests/test_edit_effects.py::test_the_time_of_a_look_change_ends_at_its_question
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from .pipeline import (
     stage_graph,
 )
 from .profiles import Profile
-from .signoff import GROUPS, ORDER
+from .signoff import GATED_STAGE, GROUPS, ORDER
 from .storyboard.bind import STEPS
 
 NOT_KNOWN = "not known yet"
@@ -136,7 +137,8 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
     share = touched(ctx, before, now) if changed and sections <= {*BY_PLACE} and not values and was == asks else 1.0
     out["seconds"] = seconds(ctx, names, share)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
-    question = " Then it asks you again." if len(names) < len(every) and names[-1] in GROUPS["cut"] else ""
+    asks_next = len(names) < len(every) and (names[-1] in GROUPS["cut"] or (GATED_STAGE in every and GATED_STAGE not in names))
+    question = " Then it asks you again." if asks_next else ""
     return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{question}{then}"}
 
 
@@ -228,12 +230,17 @@ def _measured(st: Stage, record: dict, share: float) -> float | None:
 
 
 def until_the_question(ctx: Ctx, names: list[str]) -> list[str]:
-    """Those of ``names`` that a run makes before it asks its person: a new cut is asked for before anything after it.
-    Steps that an edit which already waits has not come to yet are not made *again*."""
+    """Those of ``names`` that a run makes before it asks its person: a new cut is asked for before anything after it, a
+    new look or package before the final video. Steps that an edit which already waits has not come to yet are not made
+    *again*."""
     records = load_state(ctx)["stages"]
     waits = any(r.get("status") == "held" and r.get("waits_for") in ORDER for r in records.values())
-    if (waits or ctx.p("review.signoff", False)) and any(n in GROUPS["cut"] for n in names):
+    if not (waits or ctx.p("review.signoff", False)):
+        return names
+    if any(n in GROUPS["cut"] for n in names):
         return [n for n in names if n in GROUPS["cut"]]
+    if waits or any(n in GROUPS[g] for g in ORDER for n in names):
+        names = [n for n in names if STAGE_NAMES.index(n) < STAGE_NAMES.index(GATED_STAGE)]
     return [n for n in names if finished_record(records.get(n))] if waits else names
 
 

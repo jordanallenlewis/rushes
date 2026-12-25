@@ -228,3 +228,19 @@ def test_the_time_ends_at_the_next_question(measured):
     assert fx.until_the_question(measured, every) == ["cut", "scan"]
     assert fx.seconds(measured, ["cut", "scan"]) == 2.0
     assert fx.until_the_question(measured, ["bokeh", "captions"]) == ["captions"]  # nothing to make *again*
+
+
+def test_the_time_of_a_look_change_ends_at_its_question(measured):
+    """Sign-off on and nothing waiting: a changed caption or look is asked about before the final video is made."""
+    measured.profile.values["review.signoff"] = True
+    assert fx.until_the_question(measured, ["bokeh", "render", "qa", "shorts"]) == ["bokeh"]
+    assert fx.until_the_question(measured, ["captions", "render", "qa", "shorts"]) == ["captions"]
+    # what no sign-off covers asks nothing again: the final video follows at once
+    assert fx.until_the_question(measured, ["render", "qa"]) == ["render", "qa"]
+    assert fx.until_the_question(measured, ["cut", "matte", "render"]) == ["cut"]
+    words = {"schema": "rushes.edits/2", "captions": [{"t": 0.0, "text": "Hi"}]}
+    got = fx.effect(measured, {}, words)
+    assert got["stages"] == ["captions"] and got["seconds"] == 1.0
+    assert got["say"] == "Makes 1 step again. Time: a few seconds. Then it asks you again."
+    measured.profile.values["review.signoff"] = False
+    assert "render" in fx.effect(measured, {}, words)["stages"]
