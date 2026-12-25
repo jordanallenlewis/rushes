@@ -147,20 +147,15 @@ def _records(folder: Path) -> list[_Record]:
 
 
 def _left_manifest(path: Path) -> _Record | None:
-    """The manifest of a montage that has another name now, or is gone."""
-    film = path.with_suffix(".mp4")
-    if film.is_file() or path.stat().st_size > 1 << 22:
-        return None
+    """The manifest of a montage from before the mark inside it, whose file has another name now or is gone."""
     try:
-        doc = jload(path)
-    except (OSError, ValueError):
+        doc = jload(path) if path.stat().st_size < 1 << 22 else None
+    except (OSError, ValueError, RecursionError):
+        return None  # another program's file, or a link that leads nowhere
+    if not isinstance(doc, dict) or not {"clip", "steps", "gates"} <= doc.keys() or isinstance(doc.get("generated"), dict):
         return None
-    if not isinstance(doc, dict) or not {"clip", "steps", "gates"} <= doc.keys():
-        return None
-    noted = doc.get("generated")
-    found, unsure = (noted.get("found"), noted.get("unsure")) if isinstance(noted, dict) else (None, True)
-    kinds = [str(k) for k in found] if isinstance(found, list) else []
-    return _Record("+".join(dict.fromkeys(kinds + ([UNKNOWN] if unsure else []))), film)
+    film = path.with_name(file_name(doc["clip"]) or "a montage.mp4")
+    return None if film.is_file() else _Record(UNKNOWN, film)
 
 
 def _marked(path: Path) -> str | None:

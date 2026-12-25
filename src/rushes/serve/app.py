@@ -1885,7 +1885,7 @@ def build_app(cfg: Config) -> Starlette:
             with home.Folder(root, SAMPLE_TAKE) as folder:
                 if folder.regular("take.mp4"):
                     return False  # already there: nothing copied
-                for name in ("take.mp4", "transcript.json", "MANIFEST.md"):
+                for name in ("take.mp4", "take.mp4.json", "transcript.json", "MANIFEST.md"):
                     if (src / name).is_file() and not folder.lexists(name):
                         home.copy_new(folder, src / name, name)
                 return True

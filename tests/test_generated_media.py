@@ -563,6 +563,8 @@ def test_files_that_are_not_records_say_nothing(tmp_path, sent):
     (run.take / "notes.json").write_text("not json")
     (run.take / "talk.json").write_text('{"t": 1}\n{"t": 2}\n')  # lines, from another program
     (run.take / "list.mp4.json").write_text("[1, 2]")
+    (run.take / ".#notes.json").symlink_to("me@host.1:2")  # an editor's lock
+    (run.take / "deep.json").write_text("[" * 200_000)
     _record(run.take / "unused.mp4", "video_clip")
     _record(run.take / "old-plate.png", "image").unlink()  # a picture is no recording under another name
     assert set(sent(run.make()).values()) == {NO}
@@ -810,8 +812,18 @@ def test_a_link_to_a_finished_video_and_a_montage_under_a_new_name(tmp_path):
     (folder / "intro.mp4").write_bytes(b"wall")
     (folder / "opener.json").write_text('{"clip": "opener.mp4", "steps": [], "gates": {}}')
     assert F.look(folder / "intro.mp4").generated is None
+    (folder / "opener.json").write_text('{"clip": "opener.mp4", "steps": [], "gates": {}, "generated": {}}')
+    assert F.look(folder / "intro.mp4").generated is False  # a montage of today has its own mark: the manifest is not needed
+    (folder / "opener.json").write_text('{"clip": "opener.mov", "steps": [], "gates": {}}')
+    (folder / "opener.mov").write_bytes(b"own wall")
+    assert F.look(folder / "intro.mp4").generated is False  # nothing was renamed
     (folder / "opener.json").rename(folder / "intro.json").write_text("")
     assert F.look(folder / "intro.mp4").generated is None
+
+
+def test_the_sample_take_says_that_its_voice_is_generated():
+    take = Path(__file__).parents[1] / "examples" / "sample-take" / "take.mp4"
+    assert F.look(take, heard=True).found == {"take.mp4": "voice"}
 
 
 def test_a_damaged_older_meta_file_is_written_anew(tmp_path):
