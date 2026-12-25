@@ -234,7 +234,7 @@ def shows(shot: dict) -> str:
 
 def remarks(shot: dict) -> str:
     """What to say of a picture that is not quite what was asked for (``shot``)."""
-    soft = "" if shot["sharp"] else "It will look soft: the screenshot has fewer points than the video."
+    soft = "" if shot["sharp"] else "It will look soft: the picture has fewer points than the video."
     said = " ".join(x for x in (soft, shot["note"]) if x)
     return f". {said.removesuffix('.')}" if said else ""
 

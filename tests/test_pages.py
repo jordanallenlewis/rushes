@@ -929,6 +929,8 @@ def test_a_form_to_sign_in_is_no_page(tmp_path, body):
         "<h1>Tides of the bay</h1><form><input type=text><input type=password></form><p>{law}</p>",
         "<h1>How to sign in without a password</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
         "<h1>How to sign in without a password</h1><p>{law}</p><form><input type=email autocomplete=email></form>",
+        "<h1>Boats for sale</h1><h2>Log in</h2><form><input name=username><input type=password></form><p>{law}</p>",
+        "<article><h1>Boats for sale</h1><p>{law}</p><aside><h2>Sign in</h2><form><input type=password></form></aside></article>",
         "<h1>Sign in sheets for the harbour</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
         "<h1>Connexion des bateaux</h1><p>{law}</p><form><input type=email></form>",
     ],
@@ -1010,6 +1012,10 @@ def test_the_shot_shows_the_pictures_and_lines_of_the_first_look(tmp_path):
     "part",
     [
         "<section class='consent-form'><h2>Taking part in the study</h2><p>You give your consent to take part.</p><button>I agree to take part</button></section>",
+        "<section class='consent-form'><h2>The tide study</h2><p>You give your consent. We keep your personal data for two years.</p><button>I agree</button></section>",
+        "<div id='parent-consent'><p>We ask for consent for the trip with our partner school.</p><button>Continue</button></div>",
+        "<div class='cookie-tip'><p>Store the oat cookies in a tin for a week.</p><button>Got it</button></div>",
+        "<section id='session-cookies'><p>The server sets cookies with one header.</p><button>Close</button></section>",
         "<div id='informed-consent'><p>Everybody signs a consent form before the trip.</p><button>Continue</button></div>",
         "<div role='dialog'><p>Parents give consent for the boat trip here.</p><button>Accept</button></div>",
         "<div class='cmp-teaser'><h3>Privacy settings in the new app</h3><button>Continue</button></div>",
@@ -1029,6 +1035,9 @@ def test_a_part_that_only_sounds_like_a_notice_stays(tmp_path, part):
     [
         "We use cookies to improve this site. <a href=#>Got it!</a>",
         "By using this site you agree to our use of cookies.",
+        "We use cookies. <a href=#>Got it</a>",
+        "This site uses cookies. <a>OK</a>",
+        "We use cookies on this site. <span class=btn>Accept</span>",
         "We use cookies to improve this site. <span class=btn>Accept</span>",
         "<nav><a>Purpose</a></nav>We use cookies to improve this site. <button>Accept</button>",
         "We use cookies to improve this site. " + "Harbour partner number one. " * 180 + "<button>Accept</button>",
@@ -1069,9 +1078,6 @@ def test_a_shot_whose_boxes_are_not_on_it_is_left_alone(tmp_path, change):
 def test_a_search_box_makes_no_sign_in(tmp_path):
     body = "<h1>How to sign in at the pier</h1><form><input name=q></form><p>Ask the harbour master.</p>"
     assert len(_said(_look(tmp_path, body))) == 2
-    law = f"<h1>Bay Notes</h1><h2>Sign in</h2><form><input type=email><input type=password></form><p>{LAW}</p>"
-    with pytest.raises(P.PageError, match="sign-in"):
-        _look(tmp_path, law, fresh=True)
 
 
 # ----------------------------------------------------------------------------- what a second look at the repair found
@@ -1158,3 +1164,37 @@ def test_every_link_in_place_of_a_page_is_refused(tmp_path, monkeypatch):
         with pytest.raises(P.PageError, match="link"):
             P.look(tmp_path, ARTICLE, fetcher=Site(), resolver=resolver)
         back()
+
+
+@browser
+@pytest.mark.parametrize("wide", [0, 1330, 3000])
+def test_a_line_of_a_page_from_right_to_left_is_where_it_says(tmp_path, wide):
+    child = f"<div style='width:{wide}px;height:5px'></div>" if wide else ""
+    page = f"<html dir=rtl><body><h1>Tide</h1>{child}<p style='margin-top:60px'>Low water at four</p></body></html>"
+    doc = P.look(tmp_path, ARTICLE, look="light", fetcher=_site(body=page.encode()), resolver=resolver)
+    line = P.find_line(doc, "Low water at four")
+    shot = P.take_shot(tmp_path, doc["id"], (1920, 1080), line=line)
+    for path, (x, y, w, h) in (
+        (tmp_path / P.FOLDER / shot["file"], shot["line"]["box"]),
+        (tmp_path / P.KEPT / doc["id"] / "page.jpg", [v * 1.5 for v in doc["lines"][line]["box"]]),
+    ):
+        with Image.open(path) as im:
+            row = im.convert("L").crop((0, int(y), im.width, int(y + h)))
+            ink = row.point(lambda v: 255 if v < 100 else 0).getbbox()
+        assert abs(ink[0] - x) < 8 and abs(ink[2] - x - w) < 8
+
+
+@browser
+def test_a_very_large_video_gets_its_picture(tmp_path):
+    doc = _look(tmp_path, "<h1>Tide</h1><p>Low water at four</p>")
+    shot = P.take_shot(tmp_path, doc["id"], (7680, 4320), line=1)
+    assert list(P.shots(tmp_path)) == [shot["file"]] and shot["width"] * shot["height"] <= 90_000_000
+
+
+@browser
+def test_many_words_of_partners_do_not_hold_the_page_up(tmp_path):
+    import time
+
+    begun = time.monotonic()
+    assert _look(tmp_path, "<h1>Tide</h1>" + "<p>One partner of the harbour.</p>" * 4000)["notices"] == 0
+    assert time.monotonic() - begun < 12

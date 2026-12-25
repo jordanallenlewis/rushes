@@ -55,6 +55,7 @@ KEEP_LOOKS = 40
 OWN_MOST = 40 * 1024 * 1024
 OWN_PIXELS = 80_000_000
 OWN_SIDE = 30_000
+SHOT_PIXELS = 89_000_000  # more than any 4K video needs; Pillow warns of larger ones
 REST_S = 0.4  # the whole page stands this long before the move
 SPEED = 0.55  # frame widths per second at most: calmer than a push into a screen recording
 MARK_S = 0.5
@@ -599,7 +600,7 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
     folder = Path(take) / KEPT / key
     out = Path(take) / FOLDER
     if doc["kind"] == "page":
-        scale = max(1.0, size[0] * zoom / fw)
+        scale = max(1.0, min(size[0] * zoom / fw, math.sqrt(SHOT_PIXELS / (wide * high))))
         clip = {"x": x, "y": y, "width": wide, "height": high}
     else:
         scale, clip = 1.0, {}

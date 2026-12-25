@@ -265,11 +265,16 @@ _NOTICE_JS = r"""
   const cookie = 'cookie|kaker|kakor|kapsler|ciastecz|eväste|çerez|süti|クッキー|쿠키|куки|печив';
   const agreed = 'consent|gdpr|dsgvo|einwillig|rgpd';
   // consent alone is no cookie notice: a study, a boat trip and a form for parents ask for it too
-  const says = new RegExp(`${cookie}|(${agreed})[^]*(tracking|partner|advertis|personal data|personenbezogen|données)|(tracking|partner|advertis|personal data|personenbezogen|données)[^]*(${agreed})`, 'i');
+  const named_ = new RegExp(cookie, 'i'), asked = new RegExp(agreed, 'i');
+  const says = text => named_.test(text) || (asked.test(text) && /tracking|partner|advertis|personal data|personenbezogen|données/i.test(text));
   const about = new RegExp(`${cookie}|consent|privacy|datenschutz|gdpr|partner|personal data`, 'i');
   const names = /cookie|consent|gdpr|cmp-|privacy-(banner|notice)/i;
   // "has-cookie-banner" on a page says that there is one, not that this is it
   const named = e => names.test((e.id + ' ' + (e.getAttribute('class') || '')).replace(/(^|\s)(has|with|show|no|is)-\S+/gi, ' '));
+  // in the page's own flow a name has to say what it is: "cookie-banner", not "cookie-tips" or "consent-form"
+  const what = 'cookies?|consent|gdpr|cmp|privacy', kind = 'banner|bar|notice|popup|modal|overlay|layer|message|wall|dialog';
+  const called = e => new RegExp(`(${what})[-_ ]?(consent[-_ ]?)?(${kind})(?![a-z])|(${kind})[-_ ]?(${what})(?![a-z])`, 'i')
+    .test((e.id + ' ' + (e.getAttribute('class') || '')).replace(/(^|\s)(has|with|show|no|is)-\S+/gi, ' '));
   // it has to speak of using them: a shop and a list of recipes name cookies too
   const plain = /(us(e|es|ed|ing)|stor(e|es|ing)|sets?|plac(e|es|ing)|policy|third.party|necessary|essential|non-essential|verwende\w*|nutze\w*|utilis\w*|utiliz\w*|usa\w*|usiamo)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|help us|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
   const uses = 'gebruik|plaats|bruker|benytter|bruger|anvend|använd|używa|korzyst|stosuj|käytä|käyttä|použív|utiliz|usamos|usiamo|kullan|haszn|folosi|использ|использу|використ|使用|利用|사용';
@@ -290,7 +295,7 @@ _NOTICE_JS = r"""
   const notice = e => {
     if (!e.checkVisibility() || e.matches(own) || e.querySelector('main, article, nav')) return false;
     const text = e.innerText || '';
-    if (!text.trim() || text.length > 4000 || !says.test(text) || !(plain.test(text) || other.test(text))) return false;
+    if (!text.trim() || text.length > 4000 || !says(text) || !(plain.test(text) || other.test(text))) return false;
     return [...e.querySelectorAll(`a, ${press}`)].filter(seen)
       .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && (strong.test(t) || weak.test(t)) && (b.tagName !== 'A' || b.getAttribute('role') === 'button' || (over(e) && strong.test(t))); });
   };
@@ -321,7 +326,7 @@ _NOTICE_JS = r"""
     kept.set(e, is);
     return is;
   };
-  const found = all.filter(e => notice(e) && (over(e) || edge(e) || named(e)) && !page(e));
+  const found = all.filter(e => notice(e) && (over(e) || edge(e) || called(e)) && !page(e));
   // of boxes in boxes the innermost one, with those around it whose other words are about the notice, too: a box around it
   // may be the page itself, whatever its name is
   const drawn = e => [...e.querySelectorAll('img, video, svg, canvas')].some(p => { const r = p.getBoundingClientRect(); return r.width > 120 && r.height > 80; });
@@ -353,7 +358,7 @@ _NOTICE_JS = r"""
   // what is left and may be one, in any language: a box over the page, at an edge or named like it that speaks of using
   // cookies, or of cookies or privacy with something to press; a box in the page that would be one but for its place; a frame
   const more = 'עוגיות|ملفات تعريف|كوكيز|คุกกี้|kolačić|slapuk|sīkdat|küpsis|piškot|бисквит|колачић';
-  const word = new RegExp(`${says.source}|${cookie}|${agreed}|${more}|privacy|datenschutz|privacidad|privacidade|confidentialité|personvern|prywatno|integritet|プライバシー|隐私|隱私|개인정보|конфиденц|information on (your|a) device`, 'i');
+  const word = new RegExp(`${cookie}|${agreed}|${more}|privacy|datenschutz|privacidad|privacidade|confidentialité|personvern|prywatno|integritet|プライバシー|隐私|隱私|개인정보|конфиденц|information on (your|a) device`, 'i');
   const roots = all.filter(e => e.shadowRoot && shown(e));
   const words = e => (e.innerText || '') + (e.shadowRoot ? ' ' + [...e.shadowRoot.childNodes].filter(c => !['STYLE', 'SCRIPT'].includes(c.nodeName)).map(c => c.textContent).join(' ') : '');
   const tap = `${press}, a, label, [onclick], [class*=btn], [class*=button]`;
@@ -370,9 +375,8 @@ _NOTICE_JS = r"""
     if (!word.test(text)) return false;
     if (notice(e)) return true;
     if (!placed && !inside.includes(e)) return false;
-    const speaks = (plain.test(text) || other.test(text)) && (text.length > 40 || !!e.querySelector(press) || inside.length > 0);
     const pressed = [...e.querySelectorAll(tap)].some(seen) || inside.some(r => r.shadowRoot.querySelector(tap));
-    return speaks || (pressed && text.length > 40);
+    return (plain.test(text) || other.test(text)) ? pressed || text.length > 40 : pressed && text.length > 40;
   });
   return {gone: go.length, left};
 }
@@ -451,7 +455,7 @@ _SIGN_IN_JS = r"""
     + '|identifiez-vous|accedi|accesso|iniciar sess[aã]o|entrar|fazer login|logga in|logg inn|log ind|zaloguj|logowanie|kirjaudu|přihlá(sit|šení)|bejelentkezés|autentificare'
     + '|giriş yap|oturum aç|войти|вход|увійти|ログイン|サインイン|登录|登錄|登入|로그인';
   const says = new RegExp(`(?<![\\p{L}\\p{N}])(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])`, 'iu');
-  const title = document.title, head = [...document.querySelectorAll('h1, h2')].map(h => (h.innerText || '').trim()).find(t => says.test(t)) || '';
+  const title = document.title, head = document.querySelector('h1, h2')?.innerText || '';
   const there = [...document.querySelectorAll('input')].filter(e => e.checkVisibility());
   const secret = there.some(e => e.type === 'password');
   const finds = e => e.type === 'search' || [e.name, e.id].some(n => /search|query|^q$/i.test(n)) || !!e.closest('[role=search]');
@@ -501,6 +505,9 @@ def _page(request: dict) -> dict:
         page.evaluate("() => document.getAnimations().forEach(a => { try { a.finish(); } catch { a.cancel(); } })")
         # drawn larger by the camera, not by a denser screen: that would ask for other pictures than the ones that were kept,
         # and move the lines
+        # a page written from right to left that is wider than its window goes on to the left: the camera counts from there
+        back = page.evaluate("() => { scrollTo(-1e6, 0); const x = -scrollX; scrollTo(0, 0); return x; }")
+        clip = {**clip, "x": clip["x"] + back}
         ask = {"format": "png", "captureBeyondViewport": True, "clip": {**clip, "scale": float(request["scale"])}}
         shot = context.new_cdp_session(page).send("Page.captureScreenshot", ask)
         Path(request["image"]).write_bytes(base64.b64decode(shot["data"]))
