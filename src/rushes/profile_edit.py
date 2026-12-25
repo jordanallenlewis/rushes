@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -40,16 +41,21 @@ def _char(c: str) -> str:
     return json.dumps(c)[1:-1] if ord(c) < 0x10000 else f"\\U{ord(c):08x}"
 
 
+def _one_line(text: str) -> bool:
+    """No line break, no control character, and nothing that cannot be written as UTF-8."""
+    return not any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in text)
+
+
 def one_line(name: str) -> str:
     """The name of a profile, which also stands in a comment of its file: refused when it could end that line."""
-    if not name.isprintable():
+    if not _one_line(name):
         raise RushesError("usage", f"{name!r} cannot be the name of a profile", fix="use letters, digits, - and _")
     return name
 
 
 def comment(text: str) -> str:
     """``text`` as part of a comment: what could end the line is escaped."""
-    return text if text.isprintable() else toml_value(text)
+    return text if _one_line(text) else toml_value(text)
 
 
 def _flat(d: dict, pre: str = "") -> dict[str, Any]:

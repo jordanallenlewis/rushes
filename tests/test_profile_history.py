@@ -526,6 +526,22 @@ def test_no_text_put_into_a_new_profile_becomes_a_setting(tmp_path, home, monkey
     assert not [f for f in home.iterdir() if "\n" in f.name]
 
 
+def test_a_name_is_refused_only_for_what_ends_a_line(tmp_path, home):
+    from rushes.cli import main
+
+    for name in ("ブランド\u3000キット", "caf\u00a0é", "\U0001f469\u200d\U0001f3a8"):  # wide space, fixed space, joined emoji
+        (tmp_path / name).mkdir()
+        assert main(["style", "import", str(tmp_path / name), "--extends", "talking-head"]) == 0
+        assert P.load(name).get("description") == f"talking-head with the {name} brand kit"
+        profile_edit.set_keys(home / f"{name}.toml", [("captions.size", 0.06, "p")])  # still a file that can be edited
+        assert name in (home / f"{name}.toml").read_text(encoding="utf-8").splitlines()[0]
+        assert main(["profile", "new", f"{name}2"]) == 0 and P.load(f"{name}2")
+    for bad in "\n\r\t\x00\x0b\x0c\x1b\x1c\x7f\x85\u2028\u2029\udc80":
+        assert main(["profile", "new", f"x{bad}y"]) == 2, repr(bad)
+        assert main(["style", "import", str(tmp_path / "kit"), "--name", f"x{bad}y"]) == 2, repr(bad)
+        assert len(profile_edit.comment(f"x{bad}[review]").splitlines()) == 1 and bad not in profile_edit.comment(f"x{bad}y")
+
+
 def test_an_agent_cannot_change_a_level_through_what_a_style_builds_on(tmp_path, home, agent):
     """A file nobody uses by name can still be the base of one, by its path too."""
     from rushes.cli import main
