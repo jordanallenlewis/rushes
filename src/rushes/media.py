@@ -94,11 +94,16 @@ def lone_channel(blocks: Iterable[Any]) -> int | None:
     return int(right > left)
 
 
+# Silence where a stream has a hole (a damaged place the decoder leaves out), so what comes after stays at its time. A
+# stream without one passes as it is. Holes under 0.1 s stay: some recorders write times that shake by that much.
+KEEP_TIME = "aresample=async=1"
+
+
 def mono_args(p: str | Path, track: int = 0) -> list[str]:
-    """ffmpeg output options that turn audio stream ``track`` of ``p`` into one channel: the plain mix, or one side alone
-    where the mix would be silent (`lone_channel`)."""
+    """ffmpeg output options that turn audio stream ``track`` of ``p`` into one channel, every sound at its time: the
+    plain mix, or one side alone where the mix would be silent (`lone_channel`)."""
     k = one_side(p, track)
-    return ["-ac", "1"] if k is None else ["-af", f"pan=mono|c0=c{k}"]
+    return ["-af", KEEP_TIME if k is None else f"pan=mono|c0=c{k},{KEEP_TIME}", "-ac", "1"]
 
 
 def one_side(p: str | Path, track: int = 0) -> int | None:

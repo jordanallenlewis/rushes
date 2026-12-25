@@ -246,7 +246,50 @@ def test_the_good_sound_behind_a_damaged_place_is_kept(tmp_path):
     for t in (5, 15, 32, 40, 47):  # the same sound at the same time, before and behind the damage
         a, b = (x[t * 48000 : (t + 2) * 48000] for x in (voice, whole))
         assert np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)) > 0.95, t
-    assert len(warnings) == 1 and "from 24.3 to 2" in warnings[0]
+    assert "from 2" in warnings[-1] and "louder than any recording" in warnings[-1]
+
+
+@pytest.mark.parametrize("seed", [100, 103, 104, 109])
+def test_the_voice_behind_unreadable_sound_stays_with_its_picture(tmp_path, seed):
+    """The decoder leaves out what it cannot read; the voice behind it then came up to two seconds early."""
+    import random
+
+    from scipy.signal import correlate
+
+    dice, data = random.Random(seed), (SAMPLE / "take.mp4").read_bytes()
+    size, at = dice.randint(2000, 40_000), int(len(data) * dice.uniform(0.1, 0.7))
+    (tmp_path / "card.mp4").write_bytes(data[:at] + dice.randbytes(size) + data[at + size :])
+    voice, warnings = _voice_of(tmp_path, tmp_path / "card.mp4")
+    raw = ["ffmpeg", "-v", "error", "-i", SAMPLE / "take.mp4", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"]
+    whole = np.frombuffer(subprocess.run(raw, capture_output=True, check=True).stdout, np.float32)
+    match = correlate(voice[44 * 48000 : 50 * 48000], whole[46 * 48000 : 47 * 48000], "valid", "fft")
+    assert np.argmax(match) / 48000 == pytest.approx(2.0, abs=0.002)
+    assert len(voice) == len(whole) and any("card.mp4 cannot be read" in w for w in warnings)
+
+
+@pytest.mark.parametrize("late", [0.0, 0.08, 0.5])
+def test_sound_behind_a_roar_keeps_its_time_when_it_starts_late(tmp_path, monkeypatch, late):
+    """The sound of many recordings starts a little after the picture; the part read afresh was moved by that much."""
+    from rushes.stages import ingest as I
+
+    x = 0.3 * np.sin(2 * np.pi * 900 * np.arange(16 * 48000) / 48000) * (np.arange(16 * 48000) % 48000 < 2400)
+    sf.write(tmp_path / "beeps.wav", x.astype(np.float32), 48000)
+    argv = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=16", "-itsoffset", str(late)]
+    argv += ["-i", tmp_path / "beeps.wav", "-c:v", "libx264", "-c:a", "aac", tmp_path / "cam.mp4"]
+    subprocess.run(argv, check=True)
+    before, _ = _voice_of(tmp_path, tmp_path / "cam.mp4")
+    real = I.silence_bursts
+
+    def confused(wav: Path, again) -> list:  # noqa: ANN001 - the decoder roars from 5 s to 12 s
+        y, rate = sf.read(wav, dtype="float32")
+        y[5 * rate : 12 * rate] = 20.0
+        sf.write(wav, y, rate, subtype="FLOAT")
+        return real(wav, again)
+
+    monkeypatch.setattr(I, "silence_bursts", confused)
+    after, warnings = _voice_of(tmp_path, tmp_path / "cam.mp4")
+    assert len(after) == len(before) and "to 5.1 s" in warnings[-1]
+    np.testing.assert_allclose(after[6 * 48000 :], before[6 * 48000 :], atol=0.02)
 
 
 def test_sound_that_is_mostly_damaged_is_refused_in_plain_words(tmp_path):
@@ -287,7 +330,7 @@ def test_only_the_burst_and_a_moment_around_it_is_silenced(tmp_path_factory, at,
     x = np.full(96_000, 0.5, np.float32)
     x[at] = size
     sf.write(wav, x, 48000, subtype="FLOAT")
-    spans = silence_bursts(wav, lambda t, s: x[round(t * 48000) :][: None if s is None else round(s * 48000)])
+    spans = silence_bursts(wav, lambda t, s: [x[round(t * 48000) :][: round(s * 48000)]])
     y = sf.read(wav, dtype="float32")[0]
     assert len(y) == len(x) and bool(spans) == bool(at)
     assert np.isfinite(y).all() and (not at or not y[at].any())

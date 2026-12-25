@@ -16,7 +16,7 @@ import fnmatch
 import os
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from numbers import Real
 from pathlib import Path
@@ -30,6 +30,7 @@ from ..cache import atomic_write
 from ..contract import RushesError, name_error
 from ..media import (
     AUDIO_EXT,
+    KEEP_TIME,
     VIDEO_EXT,
     audio_streams,
     detect_vfr,
@@ -583,7 +584,7 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
             side = f"pan=stereo|c0=c{k}|c1=c{k}," if k is not None else ""
             src = f"[{i}:a:{j}]{side}" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
             graph.append(
-                f"{src}aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
+                f"{src}{KEEP_TIME},aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
                 f"atrim=end_sample={round(d * 48000)},asetpts=N/SR/TB[a{i}_{j}]"
             )
             legs.append(f"[a{i}_{j}]")
@@ -744,43 +745,50 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
             confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
         )
     mono = mono_args(src_audio, track)
-    if "-af" in mono:
-        side = "left" if mono[-1].endswith("c0") else "right"
+    if (k := one_side(src_audio, track)) is not None:
+        side = ("left", "right")[k]
         msg = (
             f"the two sound channels of {src_audio.name} cancel each other out (one is upside down): only the {side} one is used"
         )
         info["warnings"].append(msg)
         log("ingest: WARNING: " + msg)
-    run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            src_audio,
-            "-map",
-            f"0:a:{track}",
-            *mono,
-            "-ar",
-            "48000",
-            "-c:a",
-            "pcm_f32le",
-            ctx.w("voice.wav"),
-        ]
-    )
+
+    def decode(how: list[str], dst: Path) -> str:
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", src_audio, "-map", f"0:a:{track}", *how, "-ar", "48000", "-c:a", "pcm_f32le"]
+        said = run([*cmd, dst], stderr=subprocess.PIPE, encoding="utf-8", errors="replace").stderr.strip()
+        return said
+
+    if said := decode(mono, ctx.w("voice.wav")):  # damaged: here every hole counts, the shortest too
+        log("ingest: " + said.splitlines()[0][:200])
+        decode([x.replace(KEEP_TIME, KEEP_TIME + ":min_hard_comp=0.02") for x in mono], ctx.w("voice.wav"))
+        plain = ctx.w(".voice.plain.wav")
+        try:
+            decode(["-ac", "1"], plain)
+            away = sf.info(ctx.w("voice.wav")).duration - sf.info(plain).duration
+        finally:
+            plain.unlink(missing_ok=True)
+        if away >= 0.06:
+            msg = f"{away:.1f} s of the sound of {src_audio.name} cannot be read (the file is damaged): silent there"
+            info["warnings"].append(msg)
+            log("ingest: WARNING: " + msg)
+            ctx.events.notice("warning", msg)
     sources = [src_streams] if clips is None else [audio_streams(probe(c)) for c in clips]
     if all(str(st.get("codec_name")) in EXACT_SOUND for streams in sources for st in streams[track : track + 1]):
         return
 
-    def again(start: float, seconds: float | None) -> np.ndarray:
-        """The same sound from ``start`` on, by a decoder that has not seen what comes before."""
-        side = mono[1] + "," if "-af" in mono else ""
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.6f}", *(["-t", str(seconds)] if seconds else [])]
-        cmd += ["-i", str(src_audio), "-map", f"0:a:{track}", "-af", side + "aresample=async=1:first_pts=0"]
-        r = subprocess.run([*cmd, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], capture_output=True, check=False)
-        return np.frombuffer(r.stdout[: len(r.stdout) // 4 * 4], np.float32)
+    def again(start: float, seconds: float) -> Iterator[np.ndarray]:
+        """The same sound from ``start`` on, in blocks, by a decoder that has not seen what comes before."""
+        how = [x + ":min_hard_comp=0.02:first_pts=0" if x.endswith(KEEP_TIME) else x for x in mono]
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start + late:.6f}", "-t", f"{seconds:.6f}", "-i", str(src_audio)]
+        cmd += ["-map", f"0:a:{track}", *how, "-ar", "48000", "-f", "f32le", "-"]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            assert proc.stdout is not None
+            while data := proc.stdout.read(4 << 20):
+                yield np.frombuffer(data[: len(data) // 4 * 4], np.float32)
 
+    # voice.wav starts with the first sound, which can come after the first picture
+    pr = probe(src_audio)
+    late = float(audio_streams(pr)[track].get("start_time") or 0.0) - float((pr.get("format") or {}).get("start_time") or 0.0)
     lost = silence_bursts(ctx.w("voice.wav"), again)
     if not lost:
         return
@@ -807,19 +815,24 @@ PROBE_S = 0.25  # a confused decoder is loud within its first few packets
 MOST_LOST = 0.25  # more of the sound than this silenced: no film
 
 
-def _bursts(x: np.ndarray, start: int, stop: int | None = None) -> np.ndarray:
-    """The first block with samples over `BURST` or no number at all, from ``start`` on: where they are."""
-    stop = len(x) if stop is None else stop
+def _bursts(x: np.ndarray, start: int, stop: int, apart: int) -> list[list[int]]:
+    """Where samples of ``x`` are over `BURST` or no number at all, as ``[first, last + 1]``; places less than ``apart``
+    samples from each other are one."""
+    found: list[list[int]] = []
     for a in range(start, stop, 1 << 20):
-        if len(k := np.flatnonzero(~(np.abs(x[a : min(stop, a + (1 << 20))]) <= BURST))):
-            return a + k
-    return np.empty(0, np.int64)
+        k = a + np.flatnonzero(~(np.abs(x[a : min(stop, a + (1 << 20))]) <= BURST))
+        for place in np.split(k, np.flatnonzero(np.diff(k) > apart) + 1) if len(k) else []:
+            if found and place[0] - found[-1][1] < apart:
+                found[-1][1] = int(place[-1]) + 1
+            else:
+                found.append([int(place[0]), int(place[-1]) + 1])
+    return found
 
 
-def silence_bursts(wav: Path, again: Callable[[float, float | None], np.ndarray]) -> list[tuple[float, float]]:
+def silence_bursts(wav: Path, again: Callable[[float, float], Iterable[np.ndarray]]) -> list[tuple[float, float]]:
     """Silence what a decoder made out of damaged packets in ``wav`` and return the places in seconds; one bang would set
     the loudness of the whole edit. A decoder can stay confused to the end of the file although only a moment is
-    damaged, so from the first place on that ``again(start, seconds)`` reads well, its sound is used."""
+    damaged: such a roar is replaced by ``again(start, seconds)``, from the first place on where that reads well."""
     with sf.SoundFile(wav) as f:
         rate, total, subtype = f.samplerate, f.frames, f.subtype
         if not any((~(np.abs(block) <= BURST)).any() for block in f.blocks(blocksize=1 << 20, dtype="float32")):
@@ -828,8 +841,9 @@ def silence_bursts(wav: Path, again: Callable[[float, float | None], np.ndarray]
     pad, step, spans = round(BURST_PAD_S * rate), round(0.1 * rate), []
 
     def reads_well(at: int) -> bool:
-        got = again(at / rate, PROBE_S)
-        return len(got) >= min(round(PROBE_S * rate), total - at) // 2 and not len(_bursts(got, 0))
+        blocks = list(again(at / rate, PROBE_S))
+        got = np.concatenate(blocks) if blocks else np.empty(0, np.float32)
+        return len(got) >= min(round(PROBE_S * rate), total - at) // 2 and not _bursts(got, 0, len(got), 1)
 
     try:
         x = np.memmap(raw, np.float32, "w+", shape=(total,))
@@ -838,29 +852,34 @@ def silence_bursts(wav: Path, again: Callable[[float, float | None], np.ndarray]
             for block in f.blocks(blocksize=1 << 20, dtype="float32"):
                 x[at : at + len(block)] = block
                 at += len(block)
-        at = 0
-        while len(k := _bursts(x, at)):
-            first = int(k[0])
-            bad, good, far = first, None, step
-            while good is None and first + far < total:  # look further and further ahead ...
-                if reads_well(first + far):
-                    good = first + far
-                else:
-                    bad, far = first + far, 2 * far
-            while good is not None and good - bad > step:  # ... then back to where it starts
-                mid = (bad + good) // 2
-                bad, good = (bad, mid) if reads_well(mid) else (mid, good)
-            a, b = max(0, first - pad), total if good is None else good
+        todo = _bursts(x, 0, total, 5 * step)
+        while todo:
+            first, last = todo.pop(0)
+            a, b = max(0, first - pad), min(total, last + pad)
+            if last - first > 5 * step:  # no bang but a roar
+                bad, good, far = first, None, step
+                while good is None and first + far < last:  # look further and further ahead ...
+                    if reads_well(first + far):
+                        good = first + far
+                    else:
+                        bad, far = first + far, 2 * far
+                while good is not None and good - bad > step:  # ... then back to where it starts
+                    mid = (bad + good) // 2
+                    bad, good = (bad, mid) if reads_well(mid) else (mid, good)
+                if good is not None:
+                    x[good:b] = 0
+                    at = good
+                    for block in again(good / rate, (b - good) / rate):
+                        block = block[: b - at]
+                        x[at : at + len(block)] = block
+                        at += len(block)
+                    todo = _bursts(x, good, b, 5 * step) + todo
+                    b = good
             x[a:b] = 0
-            if good is not None:
-                got = again(good / rate, None)[: total - good]
-                x[good : good + len(got)] = got
-                x[good + len(got) :] = 0
             if spans and a <= spans[-1][1]:
-                spans[-1][1] = b
+                spans[-1][1] = max(b, spans[-1][1])
             else:
                 spans.append([a, b])
-            at = b
         with sf.SoundFile(clean, "w", rate, 1, subtype) as out:
             for a in range(0, total, 1 << 20):
                 out.write(x[a : a + (1 << 20)])
