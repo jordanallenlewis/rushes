@@ -192,11 +192,12 @@
     if (!app.caps.live_edit || !(activeId || s.live.busy)) return;
     return whileVisible(() => void s.live.refresh(), 1000);
   });
-  let ran = false; // a run that ended has everything that was applied: what is kept on top goes
+  let ran = false; // a run that finished has everything that was applied: what is kept on top goes
   $effect(() => {
     if (activeId) ran = true;
-    else if (ran) {
+    else if (ran && ended) {
       ran = false;
+      if (!s.run.ok) return; // one that failed or was stopped has not made it all: each step that ran lets go of its own
       // not when a run stops only to go on with a change: that one is on the picture and not made yet
       void Promise.all([s.live.refresh(), s.refreshRun()]).then(() => { if (!s.active && !s.live.waits) s.live.forget(); });
     }

@@ -241,9 +241,12 @@ def test_the_colours_of_another_format_or_recording_do_not_count(sample_run):
     tall = built(ctx_of(sample_run, **{"render.width": 1080, "render.height": 1920}))
     assert wide["ready"]["colour"] and wide["width"] > wide["height"]
     assert not tall["ready"]["colour"] and tall["width"] < tall["height"]
+    says = lambda got: [x["say"] for x in got["stand_ins"] if x["id"] == "colour"]  # noqa: E731
+    assert says(wide) == [] and says(tall) == ["The colours are the recording's own here."]  # never without a word
     path = sample_run.out / "work/analysis.json"  # what the step measured is not what is there now
     path.write_text(path.read_text() + " ")
-    assert not built(ctx_of(sample_run))["ready"]["colour"]
+    got = built(ctx_of(sample_run))
+    assert not got["ready"]["colour"] and says(got)
 
 
 def test_an_overlay_clip_keeps_its_transparency(tmp_path):

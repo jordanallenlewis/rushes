@@ -535,7 +535,8 @@ class Plans:
         # -- the picture plan: the frame, the fit and the colour
         # the step does not read the cut: what it made before the last change of the cut is still the edit's own, for the
         # same recording and the same shape of picture
-        looks["colour"] = "picture" in done and (work / "picture.json").is_file() and _as_recorded(run, state, "picture")
+        made = "picture" in done and (work / "picture.json").is_file()
+        looks["colour"] = made and _as_recorded(run, state, "picture")
         plan = read_artifact(work / "picture.json", "picture") if looks["colour"] else {}
         wanted = int(ctx.p("render.width")) / int(ctx.p("render.height"))
         if plan.get("width") and abs(int(plan["width"]) / int(plan["height"]) / wanted - 1) > 0.02:
@@ -550,7 +551,7 @@ class Plans:
         looks_of = {p: exposure_match.filters([(0, 1, p)], 0, 1).lstrip(",") for *_, p in (*lit, *around)}
         colours = dict(zip(looks_of, grades(pre, tuple(looks_of.values())))) if looks_of else {}
         shades, scenes = ([(a, b, colours[p]) for a, b, p in spans] for spans in (lit, around))
-        if colour is None:
+        if colour is None or (made and not looks["colour"]):  # they were made for other files or another format: not used
             stand_ins.append({"id": "colour", "say": "The colours are the recording's own here.", "ready": False})
 
         # -- the pieces, from the recording or, once it is there, from the finished picture
