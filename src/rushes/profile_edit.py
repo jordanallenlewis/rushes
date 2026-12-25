@@ -21,7 +21,8 @@ from typing import Any
 from .cache import read_text_shared
 from .contract import RushesError
 
-_HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$")
+# A [[list of tables]] ends the table before it too. Its name is read as "[name]", so it is never taken for a table.
+_HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?|\[[^\[\]]+\])\s*\]\s*(#.*)?$")
 
 
 @contextmanager

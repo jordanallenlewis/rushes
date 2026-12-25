@@ -511,6 +511,20 @@ def test_only_what_was_taken_back_leaves_the_file(tmp_path, monkeypatch) -> None
     assert not {"render.width", "brand_values.font"} & now.keys() and now["render.height"] == 720
 
 
+@pytest.mark.parametrize("header", ["[[cards.sources]]", "[[ cards.sources ]]  # mine"])
+def test_a_rule_before_a_list_of_tables_goes_off_on_and_back(mine, header) -> None:
+    source = f'{header}\nphrase = "the paper"\nurl = "https://example.com"\n\n'
+    mine.path.write_text(FILE.replace("[sound]\n", source + "[sound]\n"))
+    sources = mine.doc()["cards"]
+    assert mine.change(off=["captions.size"])["captions.size"]["on"] is False
+    assert mine.change(on=["captions.size"])["captions.size"]["on"] is True
+    mine.change(set_={"captions.size": 0.05, "captions.lines": 2})
+    assert mine.change(undo=["captions.size"])["captions.size"]["value"] == 0.074074
+    mine.change(remove=["captions.bold"])
+    doc = mine.doc()
+    assert doc["captions"] == {"size": 0.074074, "lines": 2} and doc["cards"] == sources and doc["sound"] == {"music": "none"}
+
+
 def test_quotes_in_a_comment_lose_no_comment(mine) -> None:
     several = """locks = [\n  "sound.music",  # not ''' a text\n]  # the end"""
     mine.path.write_text(FILE.replace('locks = ["sound.music"]', several))
