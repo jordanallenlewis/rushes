@@ -209,6 +209,107 @@ def test_a_cup_in_the_colour_of_the_wall_stays_whole_while_it_moves(said):
     assert all(a[c].min() >= 0.95 for a, c in zip(_settled(model, pictures), cups))
 
 
+def _hand(speed, said, skin=SKIN, wall=WALL, shade=0.0, n=34):
+    """The wall is seen first, then an arm in a dark jacket comes in from the right with a hand lying on it, and rests.
+    ``speed``: px a frame (4 times that at 1080p). ``said``: what the model answers on the hand. ``shade``: its light
+    and shade, in codes."""
+    y, x = np.mgrid[:H, :W]
+    rng = np.random.default_rng(1)
+    body = (np.abs(x - 110) <= 70) & (y >= 40)
+    pictures, model, hands = [], [], []
+    for i in range(n):
+        left = max(250, 430 - speed * i)
+        arm = (x > left - 90) & (y > 110) & (y < 215)
+        hand = ((x - left + 20) / 34.0) ** 2 + ((y - 162) / 26.0) ** 2 < 1
+        p = np.empty((H, W, 3))
+        p[:], p[body], p[arm] = wall, SHIRT, (30, 30, 36)
+        p[hand] = (np.array(skin, float) + shade * np.sin((x - left) / 4.0)[..., None])[hand]
+        pictures.append(np.clip(p + rng.normal(0, 2, p.shape), 0, 255).astype(np.uint8))
+        model.append(np.where(hand, said, body | arm).astype(np.float32))
+        hands.append(hand)
+    return pictures, model, hands
+
+
+@pytest.mark.parametrize("said", [0.85, 0.6, 0.45])
+@pytest.mark.parametrize("speed", [4.5, 9.0])
+@pytest.mark.parametrize(
+    ("skin", "wall", "shade"),
+    [(SKIN, WALL, 0), (SKIN, (195, 150, 120), 25), ((120, 80, 60), (120, 95, 75), 10), ((225, 180, 155), (210, 190, 170), 18)],
+)
+def test_a_hand_in_front_of_a_sleeve_is_no_hole(speed, said, skin, wall, shade):
+    """Nearer to the colour of the wall than to that of the jacket is not the wall: the hand stays, moving and at rest."""
+    pictures, model, hands = _hand(speed, said, skin, wall, shade)
+    for i, (a, hand) in enumerate(zip(_settled(model, pictures), hands)):
+        assert _half(a) == 0 and a[ndi.binary_erosion(hand, iterations=2)].min() > 0.95, i
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("stride", [1, 2, 3])
+def test_a_hand_in_front_of_a_sleeve_is_no_hole_at_any_stride(tmp_path, stride):
+    if stride > 1:
+        pytest.importorskip("cv2")
+    from rushes.engines import EngineCtx
+
+    pictures, model, hands = _hand(9.0, 0.85, shade=10)
+    clip = tmp_path / "hand.mkv"
+    write_rgb(clip, pictures, FPS)
+    decoded = list(decode_range(clip, 0, len(pictures), FPS))
+
+    def infer(rgb):
+        return model[int(np.argmin([np.abs(rgb[::3, ::3].astype(int) - d[::3, ::3]).sum() for d in decoded]))]
+
+    ctx = EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda _s: None)
+    out = list(read_alpha(run_matte(MatteReq(clip, 0, len(pictures), FPS, stride=stride), ctx, infer, work_width=W).alpha))
+    for i, (a, hand) in enumerate(zip(out, hands, strict=True)):
+        assert a[ndi.binary_erosion(hand, iterations=4)].min() > 0.9, i
+        assert interior_dips(a)["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+@pytest.mark.parametrize(("colour", "said"), [(WALL, 0.85), ((200, 200, 200), 0.6), ((250, 220, 20), 0.45)])
+def test_a_print_that_comes_in_front_of_the_wall_is_no_hole(colour, said):
+    """The wall was seen at every place the print passes; in exactly its colour the model must at least doubt it more."""
+    y, x = np.mgrid[:H, :W]
+    pictures, model, prints = [], [], []
+    for i in range(22):
+        middle = 60 + min(130, 14 * i)
+        body = (np.abs(x - middle) <= 80) & (y >= 40)
+        spot = (np.abs(x - middle) < 16) & (np.abs(y - 140) < 15)
+        p = np.empty((H, W, 3))
+        p[:], p[body], p[spot] = WALL, SHIRT, colour
+        pictures.append(np.clip(p + np.random.default_rng(i).normal(0, 2, p.shape), 0, 255).astype(np.uint8))
+        model.append(np.where(spot, said, body).astype(np.float32))
+        prints.append(spot)
+    assert all(a[s].min() > 0.95 for a, s in zip(_settled(model, pictures), prints))
+
+
+@pytest.mark.parametrize("noise", [2.0, 14.0])
+@pytest.mark.parametrize("room", [CHAIR, WALL, (180, 125, 100)])
+def test_a_gap_that_is_doubted_for_long_opens_as_one(room, noise):
+    """It opens over five frames and the model answers 0.6 for 19 more. No part of the open gap is filled for a while, and
+    it neither shuts again nor waits for the model. The last room is close to the sleeve's colour."""
+    widths = [0] * 12 + [8, 16, 24, 32] + [40] * 24
+    pictures, mattes, gaps = _shot(widths, room=room, noise=noise)
+    said = {**dict(zip(OPENING, HALF)), **dict.fromkeys(range(17, 36), 0.6)}
+    model = [np.where(gaps[-1], said[i], m).astype(np.float32) if i in said else m for i, m in enumerate(mattes)]
+    shares = []
+    for i, a in enumerate(_settled(model, pictures)):
+        assert _half(a) == 0, i
+        core = ndi.binary_erosion(gaps[i], iterations=2)
+        shares.append(float(np.mean(a[core] < 0.5)) if core.any() else 0.0)
+    assert min(shares[14:]) > 0.85, [round(s, 2) for s in shares]
+
+
+def test_an_opening_stays_open_while_the_picture_stands():
+    """A patterned wall nobody saw before: the first narrow opening is known, the rest is not. What is open does not shut."""
+    y, x = np.mgrid[:H, :W]
+    pattern = (25 * np.sign(np.sin(x / 6) + np.sin(y / 9)))[..., None]
+    pictures, mattes, gaps = _shot([10, 20, 30] + [40] * 12, room=WALL)
+    pictures = [np.where(g[..., None], np.clip(p + pattern, 0, 255), p).astype(np.uint8) for p, g in zip(pictures, gaps)]
+    model = [mattes[0]] + [np.where(gaps[-1], 0.6, m).astype(np.float32) for m in mattes[1:]]
+    first = ndi.binary_erosion(gaps[0], iterations=3)
+    assert first.any() and all(a[first].max() < 0.5 for a in _settled(model, pictures))
+
+
 @ffmpeg_only
 @pytest.mark.parametrize("lead", [0, 12])
 @pytest.mark.parametrize("wall", [(150, 155, 160), (30, 30, 33)])

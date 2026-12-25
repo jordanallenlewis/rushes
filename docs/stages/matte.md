@@ -87,12 +87,17 @@ put back. The log names the restored frames.
 **A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
 a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
 makes each such patch clearly subject or clearly room. A neighbouring frame that shows the same picture there and is sure
-decides, so the answer stays the same until the picture there changes. Else the colours decide: the room seen at that place
-on nearby frames of the same shot against the subject beside the patch. Without any view of the room there, the patch is
-subject, unless it looks like the room right beside it and the model leans that way clearly (0.4 or less): a print on a shirt never becomes a
-hole. Only a thick patch that the subject
-encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the model made them. A frame without such
-a patch costs a fraction of a millisecond more, one with a patch about 40 ms at 1080p. The log names the settled frames.
+decides, and an open gap stays open until the picture there changes. Else the picture decides: a place opens only where it
+shows the room that was seen there on nearby frames of the same shot. A gap opens as one, also where nobody saw the room,
+as long as it looks the same all over. If a good part of the patch looks like neither the room nor the subject beside it,
+a hand or a print lies there, and the whole patch stays subject. The same goes where the model rather sees subject (above
+0.75). Where nobody saw the room at all, the patch opens only if it looks like the room right beside it and the model
+leans that way clearly (0.4 or less). On doubt a patch stays subject: a filled gap is the smaller harm than a hole. So a
+gap can stay filled when the camera moves, when the light on the room changes, or when its background was never seen. And a
+print in exactly the colour of the wall can still open where that wall was seen before; the hole then shows the same colour.
+Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the
+model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch about 70 ms at 1080p
+and 80 ms at 4K (measured on one processor core). The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside

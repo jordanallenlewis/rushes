@@ -1,1 +1,1 @@
-With a blurred background, the small gap between a moving arm and the body no longer flickers half see-through: each such patch is now clearly the person or clearly the room.
+With a blurred background, the small gap between a moving arm and the body no longer flickers half see-through: each such patch is now clearly the person or clearly the room. On doubt it stays the person, so a hand or a print does not become a hole.
