@@ -127,7 +127,9 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    - Words that are not clear choose nothing, and the clip plays as if no time were named: a number of things ("2000
      people", but "in 2012 people noticed" is a year), an age ("in her early thirties"), and "now", "today" or "so far"
      about the video ("now you see how", "I uploaded this today"). A year something is compared with does not count
-     either: "warmer today than in 1950" is about now. The words are read in English (`rushes.clip_time`).
+     either: "warmer today than in 1950" is about now. The words are read in English (`rushes.clip_time`)
+     and by rules, so a sentence can be missed; `at_s` and `window` in the insert, or **Earlier part** and **Later part** on
+     the storyboard, settle it by hand.
    - A year that is named comes before words about now: "in 1950 there was more ice than today" shows 1950. So does "in
      1950 it was cool. Today it is hot." for a clip that shows during both sentences. Both count where they are joined
      ("from 1950 to today") or set against each other ("in 1950 it was cool, but now it is hot").
