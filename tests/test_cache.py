@@ -393,9 +393,11 @@ def test_a_folder_that_vanishes_while_the_run_is_listed_is_no_error(ctx_factory,
     (gone / "deep" / "part.bin").write_bytes(b"x")
     ctx.w("kept.json").write_text("{}", encoding="utf-8")
     scan = os.scandir
+    removed = []
 
     def scandir(path="."):
-        if str(path).endswith("tmp"):
+        if str(path).endswith("tmp") and not removed:
+            removed.append(path)  # once: on Windows rmtree lists the folder with this same function
             shutil.rmtree(gone, ignore_errors=True)
         return scan(path)
 

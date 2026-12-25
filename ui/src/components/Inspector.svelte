@@ -63,7 +63,7 @@
   .edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--m-fast) var(--ease); }
   .edge:hover::after, .edge:focus-visible::after, .dragging .edge::after { background: var(--c-line-strong); }
   .edge:focus-visible { outline: none; }
-  .edge:focus-visible::after { background: var(--c-accent); }
+  .edge:focus-visible::after { background: var(--c-focus); }
   .tabs { flex: none; display: flex; align-items: center; height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); }
   .tabs .seg { width: 100%; }
   .tabs .seg button { position: relative; flex: 1; }

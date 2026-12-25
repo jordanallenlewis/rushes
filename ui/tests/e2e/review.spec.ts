@@ -391,11 +391,11 @@ test('pieces without words are listed with their reason, and can be rejected and
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
 });
 
-// A dragged edge stays where it was dragged, in the colour of a person's change, until it is applied, dropped or undone.
+// A dragged edge stays where it was dragged, in gold, the colour of what a person did, until it is applied, dropped or undone.
 test('a dragged cut stays in the timeline until it is undone, also after a reload', async ({ page }) => {
   await resetFeedback(page);
   await page.reload();
-  const gold = 'rgb(227, 179, 65)'; // what waits to be applied is drawn in the one gold
+  const gold = 'rgb(227, 179, 65)';
   const band = page.locator('.lane.wave [data-changed="2-in"]');
   const handle = page.getByRole('button', { name: 'Drag the start of piece 3' });
   await dragStart(page, 3, 5.1);

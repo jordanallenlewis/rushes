@@ -478,7 +478,8 @@ def _length(
         f"leaves out {len(gone)} sentence{'s' if len(gone) > 1 else ''}" if gone else "",
         "" if e.get("sids") else f"it lasts {new:g} s",
     ]
-    say = _say(f"make {name(sec, e)} {amt}: ", ", ".join(w for w in what if w)) + (f" ({'; '.join(warn)})" if warn else "")
+    did = ", ".join(w for w in what if w)  # nothing more to say when only the wait after the piece comes in
+    say = _say(f"make {name(sec, e)} {amt}" + (f": {did}" if did else "")) + (f" ({'; '.join(warn)})" if warn else "")
     return [_change(entry, sec, say + note, float(e["out1"]))]
 
 

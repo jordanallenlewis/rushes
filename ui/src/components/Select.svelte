@@ -21,7 +21,7 @@
     text-overflow: ellipsis; cursor: pointer; transition: background-color var(--m-fast) var(--ease), border-color var(--m-fast) var(--ease);
   }
   select:hover:not(:disabled) { background: var(--c-hover); }
-  select:focus-visible { outline: 2px solid var(--c-text); outline-offset: 1px; }
+  select:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
   select:disabled { color: var(--c-faint); cursor: default; }
   .select :global(svg) { position: absolute; right: var(--s-3); color: var(--c-muted); pointer-events: none; }
   .select :global(option) { background: var(--c-raised); color: var(--c-text); }

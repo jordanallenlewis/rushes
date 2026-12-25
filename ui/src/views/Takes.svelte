@@ -108,8 +108,8 @@
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
     if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile });
     if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
-    if (state.action.id === 'review') return app.go({ view: 'review', take: t.take, profile });
-    if (state.action.id === 'open') return app.go({ view: app.caps.outputs ? 'outputs' : 'review', take: t.take, profile });
+    // a finished project opens where its video plays and can be changed; the files are one tab further
+    if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
     return void start(t.take, profile);
   }
   async function tryExample() { trying = true; try { const r = await app.client.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
@@ -171,7 +171,7 @@
 {/snippet}
 {#snippet actions(r: Row)}
   <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
-  {#if r.state.kind === 'done'}<button class="btn sm ghost" onclick={() => app.go({ view: 'review', take: r.t.take, profile: r.profile })}>Review</button>{/if}
+  {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
   {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
 
@@ -313,7 +313,7 @@
   .state.run { color: var(--c-text); }
   .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
   .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: var(--c-warning); }
+  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
   .state.ask .dot { background: var(--c-text); }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }

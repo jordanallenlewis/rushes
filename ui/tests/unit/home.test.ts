@@ -35,7 +35,7 @@ describe('home project state', () => {
     const status = { schema: 's', take: 't', profile: 'p', stages: { a: { status: 'done' }, b: { status: 'skipped' }, c: { status: 'running' }, d: { status: 'pending' } } };
     expect(projectState(1, row({ running: 'r', status: 'partial' }), status)).toMatchObject({ kind: 'running', progress: .5, action: { id: 'watch' } });
     expect(projectState(1, row({ status: 'partial', draft: true })).kind).toBe('review');
-    expect(projectState(1, row({ status: 'done', master: true })).kind).toBe('done');
+    expect(projectState(1, row({ status: 'done', master: true }))).toMatchObject({ kind: 'done', action: { label: 'Open' } });
     expect(projectState(1, row({ status: 'failed' })).kind).toBe('stopped');
     expect(statusProgress(null)).toBeNull();
   });

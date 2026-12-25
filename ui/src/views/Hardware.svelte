@@ -627,7 +627,7 @@
   .pick { display: grid; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
   .pick::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-sm); }
   .pick:focus-visible { outline: none; }
-  .pick:focus-visible::after { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+  .pick:focus-visible::after { outline: 2px solid var(--c-focus); outline-offset: -2px; }
   .name { font-weight: 550; overflow-wrap: anywhere; }
   .kind { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .meter { display: grid; gap: var(--s-2); min-width: 0; }

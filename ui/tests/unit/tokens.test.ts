@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRAST_PAIRS, CONTRASTS, MODES, THEMES, TYPE, contrast, cssVars, mix, oklch, palette, scale, tokensCss } from '../../src/lib/tokens';
+import { CONTRAST_PAIRS, CONTRASTS, GOLD, MODES, THEMES, TYPE, contrast, cssVars, mix, oklch, palette, scale, tokensCss } from '../../src/lib/tokens';
 
 // The one Rushes palette (studio, desktop app, website, marketing). tokens.ts computes it; these are the published
 // values it must come out as, so a change to the generator that moves a colour fails here.
 const PUBLISHED = {
-  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', success: '#6dc88f', warning: '#e3b341', danger: '#f2716a' },
-  light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', success: '#1e7546', warning: '#955e00', danger: '#b63132' },
+  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', you: '#e3b341', youText: '#e3b341', danger: '#f2716a' },
+  light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', you: '#a67c00', youText: '#8e6400', danger: '#b63132' },
 } as const;
 
 describe('design tokens', () => {
@@ -57,15 +57,25 @@ describe('design tokens', () => {
     expect(new Set(names).size).toBe(1);
   });
 
-  it('has no blue "running" and no purple "info": colour only carries pass, unsure and fail', () => {
+  it('has no blue "running" and no purple "info": the only hues are gold for you and red for what failed', () => {
     const names = Object.keys(cssVars('dark'));
-    expect(names.filter((n) => /running|info/.test(n))).toEqual([]);
-    expect(cssVars('dark')['--c-playhead']).toBe('var(--c-danger)');
+    expect(names.filter((n) => /running|info|changed/.test(n))).toEqual([]);
+    expect(cssVars('dark')['--c-playhead']).toBe('var(--c-text)');
+    expect(cssVars('dark')['--c-focus']).toBe('var(--c-you)');
+    for (const mode of MODES) {
+      const p = THEMES[mode];
+      expect([p.success, p.warning]).toEqual([p.text, p.text]);
+      const grey = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return Math.max(r, g, b) - Math.min(r, g, b) <= 8; };
+      const hued = Object.entries(p).filter(([, hex]) => !grey(hex)).map(([name]) => name).sort();
+      expect(hued).toEqual(['danger', 'dangerFill', 'dangerTint', 'you', 'youText']);
+    }
   });
 
-  it('what waits to be applied is the gold, never a colour of its own', () => {
-    expect(THEMES.dark.warning).toBe('#e3b341');
-    for (const mode of MODES) expect(cssVars(mode)['--c-changed']).toBe('var(--c-warning)');
+  it('gold is the star gold on dark, and a darker gold of the same hue on light', () => {
+    expect(GOLD).toBe('#e3b341');
+    expect(THEMES.dark.you).toBe(GOLD);
+    expect(contrast(THEMES.light.you, THEMES.light.surface)).toBeGreaterThan(3);
+    expect(contrast(GOLD, THEMES.light.surface)).toBeLessThan(3); // why the light theme has its own
   });
 
   it('exports the type ramp, one spacing scale, four heights and four radii', () => {

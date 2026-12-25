@@ -158,7 +158,7 @@
   .yn:active { transform: scale(0.94); }
   .yn:hover { background: color-mix(in oklch, var(--c-text) 12%, transparent); color: var(--c-text); }
   .yn.yes { color: var(--c-text); background: color-mix(in oklch, var(--c-text) 12%, transparent); }
-  .yn.no { color: var(--c-danger); background: var(--c-danger-tint); }
+  .yn.no { color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
   .ro { padding: 0 var(--s-3); color: var(--c-faint); font-size: var(--fs-sm); }
   .empty { padding: var(--s-6) var(--s-5); color: var(--c-muted); }
   @media (pointer: coarse) {
