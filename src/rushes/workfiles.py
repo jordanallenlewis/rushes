@@ -32,7 +32,7 @@ import shutil
 import stat
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -165,6 +165,15 @@ def leftovers(outdir: Path) -> list[Item]:
 
 
 # ---------------------------------------------------------------------------------------------------------- the ranges
+@contextlib.contextmanager
+def _keeping() -> Generator[None, None, None]:
+    """The list is the runner's own, never something the step that happens to run reads or writes."""
+    from .pipeline import as_runner  # noqa: PLC0415
+
+    with _lock, as_runner():
+        yield
+
+
 def _read_used(d: Path) -> dict[str, dict[str, list[str]]]:
     try:
         doc = json.loads((d / USED).read_text(encoding="utf-8"))
@@ -186,7 +195,7 @@ def _write_used(d: Path, steps: dict[str, dict[str, list[str]]]) -> None:
 def step_begins(outdir: Path, step: str) -> None:
     """``step`` runs again: until it is done, what it used so far stays in use as well."""
     d = Path(outdir) / "work" / RANGES
-    with _lock:
+    with _keeping():
         steps = _read_used(d) if d.is_dir() else {}
         if step in steps:
             old = steps[step]
@@ -207,7 +216,7 @@ def step_done(outdir: Path, step: str) -> None:
     """``step`` finished: what it used in this run is what the current settings use. A step that asked for nothing is
     listed too: one that is missing from the list ran in an older version (`_unlisted_since`)."""
     d = Path(outdir) / "work" / RANGES
-    with _lock:
+    with _keeping():
         steps = _read_used(d)
         mine = steps.get(step)
         if (mine is None and step in RANGE_STEPS) or (mine and mine["before"]):
@@ -220,7 +229,7 @@ def step_done(outdir: Path, step: str) -> None:
 def range_used(outdir: Path, step: str | None, name: str) -> None:
     """``step`` was handed ``work/ranges/<name>``."""
     d = Path(outdir) / "work" / RANGES
-    with _lock:
+    with _keeping():
         steps = _read_used(d)
         mine = steps.setdefault(step or "", {"now": [], "before": []})
         if name not in mine["now"]:
