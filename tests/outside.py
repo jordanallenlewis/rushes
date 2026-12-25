@@ -54,6 +54,7 @@ READERS = frozenset(
         "tests/test_desktop_scripts.py",
         "tests/test_desktop_sync.py",
         "tests/test_doctor_remote.py",
+        "tests/test_draft.py",
         "tests/test_edit_effects.py",
         "tests/test_encode_stall.py",
         "tests/test_engine_use.py",
