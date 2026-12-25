@@ -16,6 +16,7 @@ Invariants:
 - The same for the storyboard, its approval and its withdrawal. Test: tests/test_undo_storyboard.py::test_undoing_a_storyboard_edit_makes_nothing_again
 - A result comes back only for its own pins, settings and stage version. Test: tests/test_undo_storyboard.py::test_a_kept_result_belongs_to_its_pins_profile_and_version
 - A copy that is gone or damaged only makes its stage run. Test: tests/test_kept.py::test_a_cleaned_or_damaged_copy_runs_the_stage
+- What a stage says of its result in a file of all stages is said again. Test: tests/test_storyboard_made.py::test_the_decisions_follow_a_result_that_undo_brings_back
 - Files of the newer result that the earlier one did not have are removed. Test: tests/test_kept.py::test_files_only_the_newer_result_had_are_gone
 """
 
@@ -224,6 +225,8 @@ def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
         p.write_artifact(p.state_path(ctx), "state", state)
     if any(p.stale_reason(ctx.outdir / o) or not (ctx.outdir / o).exists() for o in st.outputs):
         return False
+    if st.restored:
+        st.restored(ctx)
     also = {"asked_key": man["asked"]} if man.get("asked") != man["key"] else {}
     p.mark(
         ctx, st.name, "done", key=man["key"], secs=man.get("secs") or 0.0, inputs=p._run_inputs(ctx, st),
