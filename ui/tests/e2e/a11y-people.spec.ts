@@ -437,6 +437,29 @@ test.describe('by keyboard alone', () => {
     answer();
     await expect(page.locator('.effect')).toBeVisible();
     await expect.poll(under).toBeLessThanOrEqual(0);
+    // somebody who scrolls it away means to: a window made lower does not bring it back
+    const list = page.locator('.dl ol');
+    await list.hover();
+    await page.mouse.wheel(0, -3000);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await frames(page);
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  });
+
+  test('Space plays on the grips of Arrange', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/review');
+    await expect(page.locator('li.dec').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Arrange' }).click();
+    const plays = () => page.locator('.stage video').evaluate((v: HTMLVideoElement) => !v.paused);
+    await page.keyboard.press('Tab');
+    for (const grip of [/^Captions baseline/, /^Place camera/i, /^Resize camera/i]) {
+      await page.getByRole('button', { name: grip }).focus();
+      await page.keyboard.press('Space');
+      await expect.poll(plays, `${grip}`).toBe(true);
+      await page.keyboard.press('Space');
+      await expect.poll(plays).toBe(false);
+    }
   });
 
   test('the camera is made larger and smaller with the arrow keys', async ({ page }) => {
@@ -964,7 +987,7 @@ async function walk(page: Page, state: State): Promise<string[]> {
     if (last?.id === s.id) continue; // the browser's own controls in a video: one element, many stops
     if (seen.has(s.id)) break;
     seen.add(s.id);
-    if (s.cut > 1.5) { await frames(page); s.cut = (await stop(page))?.cut ?? s.cut; } // a pane that got smaller this moment is scrolled before it is drawn
+    if (s.cut > 1.5) { await frames(page); const again = await stop(page); if (again?.id === s.id) s.cut = again.cut; } // a pane that got smaller this moment is scrolled before it is drawn
     const twin = `${s.role} “${s.name}”${s.more && `, ${s.more}`} in ${s.part}`;
     if (s.name) twins.set(twin, (twins.get(twin) ?? 0) + 1);
     if (!s.name) wrong.push(`no name: ${s.role} in ${s.part}`);
