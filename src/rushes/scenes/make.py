@@ -2,6 +2,7 @@
 
 Invariants:
 - A scene that breaks a rule raises, with the rule in words. Test: tests/test_scenes_make.py::test_a_rule_that_is_broken_is_named
+- A scene opens and ends on a picture. Test: tests/test_scenes_make.py::test_a_scene_never_opens_or_ends_on_an_empty_stage
 - The storyboard and the render get the same score for the same words. Test: tests/test_scenes_make.py::test_same_words_same_score
 """
 
@@ -18,6 +19,7 @@ from .style import FACES, FONTS, Style, palette
 
 BY_HAND = "by hand"
 ACCENT = "#e3b341"
+AHEAD_S = 0.3  # the first picture is this far on when the scene opens on its word
 AIR = 0.035  # of the height, between the drawing and the captions' strip
 
 
@@ -102,6 +104,7 @@ def _made(
     if f1 - f0 < fps:
         raise Refused("it is shorter than a second")
     on = [min(f1 - f0 - 1, max(0, round(w.t0 * fps) - f0)) for w in part]
+    on[s.doc["steps"][0]["word"]] = -max(1, round(AHEAD_S * fps))
     off = [min(f1 - f0, max(1, round(w.t1 * fps) - f0)) for w in part]
     doc = D.resolve(s.doc, part)
     tall = size[1] > size[0]

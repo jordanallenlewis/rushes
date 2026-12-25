@@ -19,9 +19,8 @@ from .doc import MANY, ROW
 
 BETWEEN_S = 0.26  # two changes are at least this far apart
 ROOM_S = 0.7  # and this far when a picture has to leave for the next one
-MIN_S, MAX_S = 4.0, 24.0
+MIN_S, MAX_S = 3.9, 24.0
 QUIET_S = 4.5  # a longer time without a change is dull
-LEAD_S = 0.12  # the scene opens this much before its first change
 HOLD_S = 0.9  # the last picture stays at least this long after its last change
 ENOUGH = 3.2  # what a scene must be worth
 INTO = {"into", "become", "becomes", "became", "turns", "turn", "turned"}
@@ -246,7 +245,7 @@ def _finish(got: tuple[dict, float, str], words: Sequence[Y.Word], i0: int, end:
     if not steps:
         return None
     ts = [words[s["word"]].t0 for s in steps]
-    t0, t1 = max(0.0, ts[0] - LEAD_S), end
+    t0, t1 = ts[0], end  # it opens on the word of its first picture, never on an empty stage
     longest = max([b - a for a, b in zip(ts, ts[1:])] or [0.0])
     if not MIN_S <= t1 - t0 <= MAX_S or longest > QUIET_S + 1.5:
         return None
@@ -258,7 +257,7 @@ def _finish(got: tuple[dict, float, str], words: Sequence[Y.Word], i0: int, end:
 def scene_of(doc: dict, words: Sequence[Y.Word], i0: int, i1: int, why: str) -> Scene:
     """A document written by someone else, on words ``i0..i1``."""
     first, last = (words[i0 + doc["steps"][k]["word"]].t0 for k in (0, -1))
-    return Scene(max(0.0, first - LEAD_S), max(words[i1].t1 + 0.1, last + HOLD_S), i0, i1, doc, 0.0, why)
+    return Scene(first, max(words[i1].t1 + 0.1, last + HOLD_S), i0, i1, doc, 0.0, why)
 
 
 def choose(
