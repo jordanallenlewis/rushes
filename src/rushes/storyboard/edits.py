@@ -36,6 +36,7 @@ CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
 CAPTION_CHARS_TALL = 18  # and of short-vertical
 BRIEF_MOST = 2000
 PICTURES = ("clip", "still", "screen")  # what can be laid over a part
+PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound")
 
 
@@ -168,7 +169,7 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             if value is not None and not (set(value) == {"type"} and fits(value["type"])):
                 raise _no("This change does not fit the large words.")
             continue
-        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}.get(what)
+        field = PART_FIELDS.get(what)
         if field is None or (value is not None and set(value) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]

@@ -196,6 +196,36 @@ def test_a_changed_style_is_said(it):
     assert "broll.library" in said and "cut.max_pause" in said and "new clip new.mp4" in said
 
 
+def test_large_words_are_rewritten_moved_and_taken_away(it, monkeypatch):
+    from rushes.storyboard import large_type
+
+    with pytest.raises(RushesError, match="no words large"):
+        it.do({"do": "large_words", "part": 1, "word": "boat", "text": "Under the harbour"})
+    it.prof = load("talking-head", overrides=['graphics.type.where="all"'])
+    it.do = lambda *changes: steer.change(it.take, it.run, it.prof, list(changes))
+    words = steer.Table(it.take, it.run, it.prof).said[A]["words"]
+    block = {"t": words[0][1], "t1": words[3][2], "n": 4, "text": "The boat lay under", "dur": 1.0, "place": [0.5, 0.5]}
+    monkeypatch.setattr(large_type, "placed", lambda *a: a[-1] | {A: a[-1][A] | {"type": [block]}})
+    (shown,) = steer.view(it.take, it.run, it.prof)["parts"][0]["large_words"]
+    assert shown["text"] == "The boat lay under" and shown["at"] >= 0
+
+    entry = f"beats/{A}/type@{round(words[0][1] * 1000)}"
+    now = lambda: steer.Table(it.take, it.run, it.prof).entries.get(entry)  # noqa: E731
+    same = {"do": "large_words", "part": 1, "word": "boat"}  # any word of them names them
+    it.do({**same, "text": "Under the harbour"}, {**same, "x": 0.3, "y": 0.7, "size": 1.2})
+    assert now() == {"type": {"words": 4, "text": "Under the harbour", "place": [0.3, 0.7], "size": 1.2}}
+    it.do({**same, "to": "off"})
+    assert now()["type"]["off"] is True
+    it.do({**same, "later": 0.2})  # large again
+    assert "off" not in now()["type"] and now()["type"]["shift"] == 0.2
+    it.do({**same, "to": "auto"})
+    assert now() is None
+    for bad in ({}, {"x": 0.2}, {"text": " "}, {"to": "off", "size": 1}, {"to": "larger"}):
+        with pytest.raises(RushesError) as e:
+            it.do({**same, **bad})
+        assert "Nothing was changed" in e.value.fix
+
+
 def test_every_setting_the_storyboard_reads_is_compared():
     """A new ``prof.get`` in what makes a storyboard belongs in STYLE_KEYS."""
     read = set()

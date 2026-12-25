@@ -2411,12 +2411,14 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     from . import agent_rights  # noqa: PLC0415
     from .agent.gate import PICTURES_ENV  # noqa: PLC0415
     from .agent.mcp_server import serve  # noqa: PLC0415
+    from .hub import GET_LEAVE  # noqa: PLC0415
 
     root = Path(args.root or ".").resolve()
     if not root.is_dir():
         raise RushesError("usage", f"--root is not a folder: {root}", fix="rushes mcp --root <session folder>")
-    os.environ[agent_rights.ENV] = args.sign_off  # the children of the server read both; no tool can set them
+    os.environ[agent_rights.ENV] = args.sign_off  # the children of the server read these; no tool can set them
     os.environ[PICTURES_ENV] = "1" if args.pictures else "0"
+    os.environ[GET_LEAVE] = "1" if args.shared_styles else "0"
     serve(root)
     return 0
 
@@ -3522,15 +3524,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "look",
-        help="frames as small pictures in work/looks/: of the finished video, a draft, an older version, a recording or the "
-        "storyboard; without --at one sheet of the whole video",
+        help="frames as small pictures in work/looks/: of the finished video, a draft, a vertical cut, an older version, a "
+        "recording or the storyboard, and the thumbnails; without --at one sheet of the whole video",
     )
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument(
         "--of",
-        choices=["video", "draft", "storyboard", "recording"],
+        choices=["video", "draft", "storyboard", "recording", "thumbnails", "vertical"],
         help="what to look at (default: the finished video, or the draft while there is none)",
     )
     p.add_argument("--at", type=float, action="append", metavar="SECONDS", help="a time in it (repeatable, at most 12)")
@@ -3600,6 +3602,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="let the agent program see frames (rushes_look); its model is usually hosted. Each frame is read for private "
         "text first, which needs rushes[ocr]",
+    )
+    p.add_argument(
+        "--shared-styles",
+        action="store_true",
+        help="let the agent program get styles other people share, as profiles of yours (rushes_style_get); without it only you can",
     )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)

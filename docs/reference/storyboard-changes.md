@@ -24,6 +24,7 @@ has only an id.
 | `end_at` | `part`, `word` | The part ends with this word or phrase. |
 | `whole` | `part` | Undoes `start_at` and `end_at`. |
 | `camera` | `part`, `to`: `push-in`, `still`, `auto` | Moves in, holds still, or leaves it to the storyboard. |
+| `large_words` | `part`, `word`, and `text`, `size`, `x` with `y`, `later`, or `to`: `off`, `auto` | Changes the words shown large that contain `word`: retypes them, makes them larger or smaller (0.4 to 2), puts their middle somewhere else (0 to 1), or shows them later (seconds). `off` shows captions instead, `auto` goes back to the proposal. Only in a style with `graphics.type.where`. |
 | `picture` | `part`, `file`; optional `word`, `from`, `seconds` | Shows a file over the voice, in place of what was there. `file` is a name from `pictures` in the view, `word` is where it starts, `from` the second of the clip. |
 | `no_picture` | `part` | Shows what was filmed. |
 | `proposed_picture` | `part` | Goes back to the picture Rushes proposed. |

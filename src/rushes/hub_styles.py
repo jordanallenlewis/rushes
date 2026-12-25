@@ -344,7 +344,7 @@ def _own_settings(f: Path) -> dict[str, Any]:
 
 def get(text: str, name: str | None = None) -> Plan:
     """A profile of yours that builds on the style."""
-    hub.person_only("install a style")
+    hub.person_only("install a style", leave=hub.GET_LEAVE)
     f = _new_file(name or split(text)[0].partition("/")[2])
     here = bring(text)
     data, lines = _facts(here)

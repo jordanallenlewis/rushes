@@ -180,9 +180,18 @@ def in_agent_session() -> bool:
     return os.environ.get("RUSHES_AGENT_GUARD") == "1"
 
 
-def person_only(what: str) -> None:
-    """An agent session may read about styles. What changes profiles, or says something in the person's name, is theirs."""
-    if in_agent_session():
+GET_LEAVE = "RUSHES_AGENT_STYLES"  # "1": the person lets the agent program get shared styles (``rushes mcp --shared-styles``)
+
+
+def person_only(what: str, leave: str = "") -> None:
+    """An agent session may read about styles. What changes profiles, or says something in the person's name, is theirs.
+    ``leave``: the variable with which the person allowed this one thing when they started the session."""
+    if in_agent_session() and leave and os.environ.get(leave) != "1":
+        raise HubError(
+            "agent", f"an agent session cannot {what}: that is for the person to do, unless they allow it",
+            "ask the person to get it, or to start the server with `rushes mcp --shared-styles`", "usage",
+        )  # fmt: skip
+    if in_agent_session() and not leave:
         raise HubError(
             "agent", f"an agent session cannot {what}: that is for the person to do", "run the command yourself", "usage"
         )

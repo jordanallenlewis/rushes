@@ -35,6 +35,27 @@ def test_a_sheet_and_single_frames(look):
     assert all((run / p["path"]).stat().st_size > 1000 for p in two["pictures"])
 
 
+def test_thumbnails_and_vertical_cuts(look):
+    import json
+
+    from PIL import Image
+
+    take, run, at = look
+    for of in ("thumbnails", "vertical"):
+        with pytest.raises(RushesError, match="yet"):
+            at(of=of)
+    for n in (1, 2):
+        Image.new("RGB", (1280, 720), (90 * n, 0, 0)).save(run / "out" / f"thumbnail_{n}.jpg")
+    (run / "out" / "short_1.mp4").write_bytes((take / "take.mp4").read_bytes())
+    (run / "out" / "shorts.json").write_text(json.dumps({"items": [{"file": str(run / "out" / "short_1.mp4"), "dur": 3.0}]}))
+    assert [(p["part"], p["file"]) for p in at(of="thumbnails")["pictures"]] == [(1, "thumbnail_1.jpg"), (2, "thumbnail_2.jpg")]
+    assert len(at(of="thumbnails", part="2")["pictures"]) == 1
+    assert len(at(of="vertical")["pictures"][0]["times"]) == 12
+    for bad in ({"of": "thumbnails", "part": "3"}, {"of": "vertical", "part": "2"}):
+        with pytest.raises(RushesError, match="there is no"):
+            at(**bad)
+
+
 def test_only_known_files_are_read(look, tmp_path):
     take, run, at = look
     (tmp_path / "secret.mp4").write_bytes((take / "take.mp4").read_bytes())
