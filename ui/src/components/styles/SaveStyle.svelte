@@ -8,7 +8,7 @@
   const on = $derived(hub.isSaved(style.id));
 </script>
 
-{#if small}
+{#if hub.elsewhere}<!-- the list belongs to the person at that computer -->{:else if small}
   <button class="mark" class:on aria-pressed={on} aria-label="Save {styleName(style.name)}" title={on ? 'Saved. Click to take it out' : 'Save for later'} onclick={() => void hub.save(style, !on)}><Icon name="bookmark" size={16} /></button>
 {:else}
   <button class="btn lg save" class:on aria-pressed={on} title={on ? 'Click to take it out of your saved styles' : 'Keeps it in a list on this computer. Nobody else sees it'} onclick={() => void hub.save(style, !on)}><Icon name="bookmark" size={14} />{on ? 'Saved' : 'Save'}</button>

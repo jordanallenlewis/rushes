@@ -35,6 +35,9 @@ class Hub {
   /** The quick look there is: one at a time, on this computer. */
   trial = $state.raw<StyleLook | null>(null);
   private following: ReturnType<typeof setTimeout> | undefined;
+  /** Goes up with every look begun or ended here: an answer that was asked for before that knows nothing of it. */
+  private turnOfLook = 0;
+  private saving: Promise<void> = Promise.resolve();
   /** The styles somebody keeps for later. Private: a list on this computer. Null before it was read. */
   saved = $state.raw<StyleCard[] | null>(null);
   /** What the last check for updates said. Only asked when the person opens shared styles or presses the button. */
@@ -78,8 +81,9 @@ class Hub {
 
   async load(): Promise<void> {
     if (!app.caps.hub) return;
+    const turn = this.turnOfLook;
     try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ return; }
-    if (this.state.look?.id !== this.trial?.id) { this.trial = this.state.look ?? null; this.follow(); } // after a reload, or from another tab
+    if (turn === this.turnOfLook && this.state.look?.id !== this.trial?.id) { this.trial = this.state.look ?? null; this.follow(); } // after a reload, or from another tab
     if (this.open && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
   }
   /** A sign-in is under way: the code is out, or the person is asked whether the account is theirs. */
@@ -136,17 +140,21 @@ class Hub {
     try { this.saved = (await app.client.savedStyles()).styles; } catch { this.saved ??= []; }
   }
   /** Keep a style for later, or take it out. The list on screen changes at once and goes back when it could not be written. */
-  async save(style: StyleCard, on: boolean): Promise<void> {
-    const before = this.saved ?? [];
-    this.saved = on ? [style, ...before.filter((s) => s.id !== style.id)] : before.filter((s) => s.id !== style.id);
-    try { this.saved = (await app.client.saveStyle(style.id, on)).styles; } catch (e) { this.saved = before; const t = trouble(e); app.toast('error', on ? 'It could not be saved' : 'It is still saved', t.text); }
+  save(style: StyleCard, on: boolean): Promise<void> {
+    const others = (this.saved ?? []).filter((s) => s.id !== style.id);
+    this.saved = on ? [style, ...others] : others;
+    const mine = this.saved;
+    // one after the other, in the order somebody clicked
+    this.saving = this.saving.then(async () => {
+      try { const now = (await app.client.saveStyle(style.id, on)).styles; if (this.saved === mine) this.saved = now; } catch (e) { const t = trouble(e); app.toast('error', on ? 'It could not be saved' : 'It is still saved', t.text); await this.readSaved(); }
+    });
+    return this.saving;
   }
 
   /** Try a style on the start of a project. A look that is under way ends. */
   async startTrial(style: string, take: string): Promise<void> {
-    clearTimeout(this.following);
-    this.trial = await app.client.styleLook(style, take);
-    this.follow();
+    this.turnOfLook++; clearTimeout(this.following);
+    try { this.trial = await app.client.styleLook(style, take); } finally { this.turnOfLook++; this.follow(); } // refused: the one before goes on
   }
   private follow(): void {
     clearTimeout(this.following);
@@ -161,7 +169,7 @@ class Hub {
   }
   /** End it, and leave nothing of it. */
   async endTrial(): Promise<void> {
-    const now = this.trial; this.trial = null; clearTimeout(this.following);
+    const now = this.trial; this.turnOfLook++; this.trial = null; clearTimeout(this.following);
     if (now) try { await app.client.stopLook(now.id); } catch { /* it was over */ }
   }
   async turn(on: boolean): Promise<void> {

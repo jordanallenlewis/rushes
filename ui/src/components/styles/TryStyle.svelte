@@ -42,7 +42,7 @@
       <div class="row"><span class="quiet">{(look.step && stepDoing(look.step)) || 'Reading the start of your video'}. {first ? 'The first look at a project takes longest, the next style is quicker.' : 'Your project stays as it is.'}</span><button class="btn ghost end" onclick={() => void hub.endTrial()}>Stop</button></div>
     {:else if look.state === 'done'}
       <div class="row"><b class="grow" role="status">{what} in this style</b><span class="seg" role="group" aria-label="What to look at"><button aria-pressed={show === 'mine'} onclick={() => (show = 'mine')}>Your video</button><button aria-pressed={show === 'sample'} onclick={() => (show = 'sample')}>The sample</button></span>{#if projects.length > 1}<button class="btn ghost" onclick={() => start()}>Another project</button>{/if}</div>
-      <p class="quiet">A fast look in a small size: cards are plain boxes here, and finishing touches come with the full edit.</p>
+      <p class="quiet">A fast look in a small size, without changes you made yourself. Cards are plain boxes here, and finishing touches come with the full edit.</p>
     {:else}
       <div role="alert"><p class="bad"><Icon name="warn" size={14} /><span>{what} could not be shown in this style.{why ? ` ${why}` : ''}</span></p>{#if fix}<p class="quiet">{fix}</p>{/if}</div>
       <div class="row"><button class="btn" disabled={starting} onclick={() => start(look.take)}>Try again</button>{#if projects.length > 1}<button class="btn" onclick={() => start()}>Another project</button>{/if}<button class="btn ghost" onclick={() => void hub.endTrial()}>Close</button></div>

@@ -1044,7 +1044,7 @@ export interface SharedStyle extends StyleCard {
   ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>;
   /** What was measured on the sample, by its name. */ measured?: Record<string, number>;
   /** Your own use of it, known on this computer only: finished videos, and whether you tried it. */ used?: { videos: number; tried: boolean };
-  /** What the site takes now. */ takes?: { writing: boolean; publishing: boolean; rating_kind: boolean; videos: boolean };
+  /** What the site takes now. */ takes?: { writing: boolean; rating_kind: boolean; videos: boolean };
   copy_of: string | null; copy_because?: string; list_old?: string | null;
 }
 export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }

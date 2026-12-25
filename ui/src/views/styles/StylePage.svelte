@@ -53,7 +53,11 @@
   $effect(() => { document.title = `${styleName(slug)} · Rushes`; });
 
   async function load() {
-    try { style = await app.client.sharedStyle(id); wrong = null; } catch (e) { wrong = trouble(e); style = null; }
+    try { style = await app.client.sharedStyle(id); wrong = null; } catch (e) {
+      const t = trouble(e);
+      if (style && t.kind !== 'gone' && t.kind !== 'blocked') return; // what is on the page stays; it was only to be looked at again
+      wrong = t; style = null;
+    }
   }
   async function refresh() { await Promise.all([hub.load(), load()]); }
   async function around() {

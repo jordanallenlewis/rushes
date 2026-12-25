@@ -75,7 +75,7 @@
     </header>
     {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
     <SignedOutHere />
-    {#if !person}<nav class="seg which" aria-label="Which styles"><a href={styleHref()} aria-current={saved ? undefined : 'page'}>All styles</a><a href={styleHref('saved')} aria-current={saved ? 'page' : undefined}>Saved{#if hub.saved?.length}<span class="n num">{hub.saved.length}</span>{/if}</a></nav>{/if}
+    {#if !person && !hub.elsewhere}<nav class="seg which" aria-label="Which styles"><a href={styleHref()} aria-current={saved ? undefined : 'page'}>All styles</a><a href={styleHref('saved')} aria-current={saved ? 'page' : undefined}>Saved{#if hub.saved?.length}<span class="n num">{hub.saved.length}</span>{/if}</a></nav>{/if}
     {#if person && wrong?.kind === 'gone'}
       <EmptyState level={2} icon="profile" title={mine ? 'You share no style yet' : `${person} shares no style right now`}><p>{mine ? 'Open a style of yours and choose “Share this style”. You see everything that becomes public before it does.' : 'Styles you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your styles</a>{:else}<a class="btn" href="#/styles">Find another style</a>{/if}</div></EmptyState>
     {:else if wrong}<HubTrouble trouble={wrong} onagain={() => void load()} />

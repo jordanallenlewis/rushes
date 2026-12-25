@@ -20,7 +20,7 @@ const BASES = { 'short-vertical': { 'cut.max_pause': 0.45, 'render.width': 1080,
 
 export function hub({ route, send, env, fail, body, sendFile, argv, profiles, builtIn, takeExists, startTry }) {
   const at = argv.indexOf('--hub');
-  const s = { state: at >= 0 ? argv[at + 1] : 'open', handle: '', signin: null, own: [], said: new Map(), rated: new Map(), blocked: new Set(), gone: new Set(), slow: 0, news: new Map(), saved: [], about: {}, used: {}, tried: new Set(), look: null, takes: { writing: true, publishing: true, rating_kind: true, videos: true } };
+  const s = { state: at >= 0 ? argv[at + 1] : 'open', handle: '', signin: null, own: [], said: new Map(), rated: new Map(), blocked: new Set(), gone: new Set(), slow: 0, news: new Map(), saved: [], about: {}, used: {}, tried: new Set(), look: null, takes: { writing: true, rating_kind: true, videos: true } };
   const speed = Number(argv[argv.indexOf('--speed') + 1]) || 1;
   const mine = new Map(); // profile -> {style, version, before}
   const fresh = () => {
@@ -94,7 +94,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
-    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.ending = false; s.server = false; s.away = false; s.paused = false; s.revoked = false; s.state = 'open'; s.saved = []; s.about = {}; s.used = {}; s.tried.clear(); s.look = null; s.fail = false; s.takes = { writing: true, publishing: true, rating_kind: true, videos: true }; fresh(); }
+    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.ending = false; s.server = false; s.away = false; s.paused = false; s.revoked = false; s.state = 'open'; s.saved = []; s.about = {}; s.used = {}; s.tried.clear(); s.look = null; s.fail = false; s.takes = { writing: true, rating_kind: true, videos: true }; fresh(); }
     if (b.used) Object.assign(s.used, b.used); // style -> finished videos
     if (b.takes) Object.assign(s.takes, b.takes); // what the site takes now
     if ('fail' in b) s.fail = b.fail; // the next quick look does not work

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // Shared styles (#826, #827): a mock of its own, since these change who is signed in and which profiles there are.
 const Q = 'paper-boat/quick-cuts';
@@ -301,6 +301,12 @@ test('the page says what was measured, which versions there are, and what the st
   const does = page.getByRole('region', { name: 'What it does' });
   await expect(does).toContainText('Caption look');
   await expect(does).toContainText('the spoken word stands out');
+  const changes = page.getByRole('region', { name: 'What it changes' }).locator('dl.rows > div');
+  await page.getByLabel('compared with').selectOption({ label: 'Talking head' });
+  await expect(changes.filter({ hasText: 'Pauses' })).toHaveText(/Pauses\s*up to 0.9 s becomes up to 0.25 s/);
+  await page.getByLabel('compared with').selectOption({ label: 'Vlog' });
+  await expect(changes.filter({ hasText: 'Pauses' })).toHaveText(/Pauses\s*up to 1.1 s becomes up to 0.25 s/);
+  await expect(page.getByRole('region', { name: 'Ratings' }).locator('.sums > div')).toHaveText([/Does well\s*Pace, Captions/, /Could be better\s*Camera moves/]);
   await page.getByText('Older versions').click();
   await expect(page.getByText(/^Version 2, /)).toBeVisible();
   await expect(page.getByText(/^Version 1, /)).toBeVisible();
@@ -436,7 +442,12 @@ test('while the site is open for reading only, nothing offers to write, and repo
   await expect(page.locator('#st-comments')).toBeVisible();
   await expect(page.getByText('Does it also work when two people talk at once?')).toBeVisible();
   for (const name of ['Rate it', 'Write a comment', /^Reply to/]) await expect(page.getByRole('button', { name })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Report the comment of/ }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Report the comment of kitchen-table' }).click();
+  await page.getByLabel('What is wrong?').selectOption('spam');
+  const sent = page.waitForResponse((x) => /\/report$/.test(x.url()) && x.ok());
+  await page.getByRole('dialog').getByRole('button', { name: 'Report' }).click();
+  await sent;
+  await expect(page.getByText('Reported. A person will look at it.').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Use this style' })).toBeEnabled();
 });
 
@@ -499,6 +510,7 @@ test('by keyboard alone: find, look at, save, try and use a style', async ({ pag
 test('an update shows what it changes, keeps your changes, and one click goes back', async ({ page }) => {
   await set(page, { have: ['fast', Q, 2] });
   const asked: string[] = []; page.on('request', (r) => { if (/\/api\/hub\/./.test(r.url())) asked.push(r.url()); });
+  const taken: string[] = []; page.on('request', (r) => { if (/\/update$/.test(r.url()) && r.postDataJSON()?.yes) taken.push(r.url()); });
   await page.goto('#/profiles/fast');
   await expect(page.getByRole('link', { name: 'Its shared style' })).toBeVisible();
   await page.waitForTimeout(500);
@@ -507,9 +519,12 @@ test('an update shows what it changes, keeps your changes, and one click goes ba
   await page.getByRole('link', { name: 'See the update' }).click();
   const yours = page.getByTestId('style-yours');
   await expect(yours).toContainText('What version 3 changes');
+  await expect(yours.locator('dl.rows > div')).toHaveText([/Caption place\s*at the bottom becomes in the lower part/]);
+  expect(taken, 'nothing is taken before the click').toEqual([]);
   await expect(yours).not.toContainText('yours stays'); // what does not change is no change
   await expect(yours).toContainText('Your own changes stay: Caption size.');
   await yours.getByRole('button', { name: 'Update fast' }).click();
+  await expect.poll(() => taken.length).toBe(1);
   await expect(yours).toContainText('version 3');
   await yours.getByRole('button', { name: 'Back to version 2' }).click();
   await expect(yours).toContainText('You have it as fast, version 2.');
@@ -533,8 +548,10 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
   await page.getByRole('radio', { name: '5 of 5' }).check();
   await page.getByRole('group', { name: 'Captions' }).getByRole('button', { name: 'Good' }).click();
   await page.getByLabel('What does it do well? (optional)').fill('Easy to follow');
+  await page.getByLabel('What could be better? (optional)').fill('The captions hide the lower third');
   await page.getByRole('button', { name: 'Publish my rating' }).click();
   await expect(page.getByText('Easy to follow')).toBeVisible();
+  await expect(page.getByText('Could be better: The captions hide the lower third')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Change your rating' })).toBeVisible();
   await page.getByRole('button', { name: 'Write a comment' }).click();
   await page.getByLabel('Your comment').fill('see https://example.org');
@@ -570,6 +587,9 @@ test('share a style: all of it is shown, the name is typed, and it can be withdr
   await expect(page.getByText('Words you look for can be private')).toBeVisible();
   const exact = page.getByRole('region', { name: 'What becomes public' });
   await expect(exact).toContainText('My own style');
+  const rows = (of: Locator) => of.locator('dl > div').evaluateAll((all) => all.map((d) => [...d.children].map((x) => x.textContent?.trim()).join(': ')));
+  expect(await rows(exact)).toEqual(['By: morning-light', 'Name: my-show', 'Description: My own styleFrom your style. Change it there.', 'Pauses: up to 0.35 s', 'Caption size: big', 'Caption look: the spoken word stands out']);
+  expect(await rows(page.locator('section', { has: page.getByRole('heading', { name: 'What stays with you' }) }))).toEqual(['Words you look for can be private: scan.words', 'A file on your computer: sound.music_file', 'The AI service you use: llm.model']);
   await page.getByText('Show the exact files').click();
   await expect(page.getByTestId('publish-lock')).toContainText('hardware.where.matte');
   await expect(page.getByTestId('publish-file')).toContainText('id = "morning-light/my-show"');
@@ -697,4 +717,131 @@ test('an old list of blocked styles is said on the list, on a style and on the p
     await page.waitForSelector(ready);
     if (to !== '#/profiles') await expect(page.getByTestId('list-old')).toHaveText('The list of blocked styles is from 10 December 2026, and no newer one came. A style that was blocked since then may still be shown here.');
   }
+});
+
+test('by keyboard alone: use a style, rate it, report, update and share, and always see where you are', async ({ page }) => {
+  await set(page, { handle: 'morning-light', own: 'my-show', have: ['fast', Q, 2], used: { [Q]: 1 } });
+  const seen = () => page.evaluate(() => {
+    const e = document.activeElement as HTMLElement; const drawn = (x: Element | null, p?: string) => { if (!x) return false; const c = getComputedStyle(x, p); return c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) >= 1; };
+    return { name: (e.getAttribute('aria-label') ?? (e as HTMLInputElement).labels?.[0]?.textContent ?? e.textContent ?? '').trim(), ring: drawn(e) || drawn(e, '::after') || drawn(e.closest('label')) };
+  });
+  const to = async (name: string | RegExp, key = 'Tab') => {
+    const fits = (n: string) => (typeof name === 'string' ? n === name : name.test(n));
+    for (let n = 0; n < 90 && !fits((await seen()).name); n++) await page.keyboard.press(key);
+    const now = await seen(); expect(fits(now.name), `${name}, not ${now.name}`).toBe(true); expect(now.ring, `${now.name} shows where the keyboard is`).toBe(true);
+  };
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.locator('#st-comments')).toBeVisible();
+  await to(/see what changes$/); await page.keyboard.press('Enter');
+  await expect(page.getByTestId('style-yours')).toContainText('What version 3 changes');
+  await to('Update fast'); await page.keyboard.press('Enter');
+  await expect(page.getByTestId('style-yours')).toContainText('You have it as fast, version 3.');
+  await to('Rate it', 'Shift+Tab'); await page.keyboard.press('Enter');
+  await expect(page.getByRole('radio', { name: '1 of 5' })).toBeFocused();
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('radio', { name: '3 of 5' })).toBeChecked();
+  await to('Publish my rating'); await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Change your rating' })).toBeVisible();
+  await to('Report the comment of north-room'); await page.keyboard.press('Enter');
+  await expect(page.getByLabel('What is wrong?')).toBeFocused();
+  await page.keyboard.type('It does not work');
+  await to('Report'); await page.keyboard.press('Enter');
+  await expect(page.getByText('Reported. A person will look at it.').first()).toBeVisible();
+  await page.goto('#/styles/slow-river/calm-talk');
+  await to('Use this style'); await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Its name among your styles')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('You have it as calm-talk')).toBeVisible();
+  await page.goto('#/profiles/my-show/share');
+  await expect(page.getByTestId('publish-confirm')).toBeVisible();
+  await to(/^Type morning-light\/my-show/); await page.keyboard.type('morning-light/my-show');
+  await to('Publish'); await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'morning-light/my-show is public' })).toBeVisible();
+});
+
+test('every text can be read in both themes', async ({ browser, baseURL }) => {
+  for (const colorScheme of ['dark', 'light'] as const) {
+    const c = await browser.newContext({ viewport: { width: 1600, height: 1000 }, colorScheme, baseURL, reducedMotion: 'reduce' });
+    const page = await c.newPage();
+    await set(page, { reset: true }); await set(page, { have: ['fast', Q, 2], own: 'my-show', handle: 'morning-light', used: { [Q]: 1 } });
+    await page.goto('');
+    for (const [to, ready, act] of [['#/styles', '.tile', ''], [`#/styles/${Q}`, '.words', 'Rate it'], ['#/styles/slow-river/calm-talk', '.words, #st-comments', 'Use this style'], ['#/profiles/my-show/share', '[data-testid=publish-confirm]', ''], ['#/styles/saved', '.empty', '']]) {
+      await page.goto(to); await page.waitForSelector(ready); if (act) await page.getByRole('button', { name: act }).click();
+      await page.waitForTimeout(300);
+      const poor = await page.evaluate(() => {
+        const px = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!; px.canvas.width = px.canvas.height = 1;
+        const lum = () => { const [r, g, b] = [...px.getImageData(0, 0, 1, 1).data].map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const paint = (colour: string) => { px.fillStyle = colour; px.fillRect(0, 0, 1, 1); };
+        const out: string[] = []; const top = document.querySelector('[role=dialog]') ?? document.querySelector('main')!;
+        for (const el of top.querySelectorAll('*')) {
+          const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join(' ').trim(); const r = el.getBoundingClientRect();
+          if (!text || r.width < 2 || r.height < 2 || el.closest('.sr-only, .media, :disabled, option')) continue;
+          const under: string[] = []; for (let e: Element | null = el; e; e = e.parentElement) under.unshift(getComputedStyle(e).backgroundColor);
+          paint('#888'); under.forEach(paint); const back = lum(); paint(getComputedStyle(el).color); const front = lum();
+          const ratio = (Math.max(back, front) + 0.05) / (Math.min(back, front) + 0.05); if (ratio < 4.5) out.push(`${ratio.toFixed(1)} ${text.slice(0, 40)}`);
+        }
+        return out;
+      });
+      expect(poor, `${colorScheme} ${to}`).toEqual([]);
+      if (act) await page.keyboard.press('Escape');
+    }
+    await c.close();
+  }
+});
+
+const look = (page: Page, name: 'Try it on my video' | 'Try it') => page.getByRole('button', { name, exact: true }).click();
+
+test('a look that is made stays, also when the site refuses the page', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await page.route(`**/api/hub/styles/${Q}*`, (r) => r.fulfill({ status: 429, json: { rushes_json: 1, command: 'x', ok: false, data: { code: 'rate_limited', retry_after: 60 }, error: { kind: 'usage', message: 'no', stage: null, file: null, fix: '' }, warnings: [] } }));
+  await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(600);
+  await expect(page.getByTestId('try-video')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Quick cuts' })).toBeVisible();
+});
+
+test('a try that is refused leaves the look before it going', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await expect(page.getByTestId('try')).toHaveAttribute('data-state', 'running');
+  await page.route('**/calm-talk/look', (r) => r.fulfill({ status: 503, json: { rushes_json: 1, command: 'x', ok: false, data: { code: 'unreachable' }, error: { kind: 'usage', message: 'no', stage: null, file: null, fix: '' }, warnings: [] } }));
+  await page.goto('#/styles/slow-river/calm-talk');
+  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await expect(page.getByRole('alert')).toContainText('The site cannot be reached');
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
+});
+
+test('a late answer about the state takes no new look away', async ({ page }) => {
+  let held = false;
+  await page.route(/\/api\/hub(\?.*)?$/, async (r) => { const answer = await r.fetch(); if (held) await new Promise((x) => setTimeout(x, 1500)); await r.fulfill({ response: answer }).catch(() => undefined); });
+  await page.goto('#/styles');
+  await expect(tile(page, Q)).toBeVisible();
+  held = true;
+  await page.goto('#/profiles'); await page.goto(`#/styles/${Q}`); // both ask for the state, and it takes its time
+  await look(page, 'Try it on my video'); await look(page, 'Try it');
+  await expect(page.getByTestId('try')).toBeVisible();
+  await page.waitForTimeout(2000);
+  await expect(page.getByTestId('try')).toBeVisible();
+});
+
+test('two quick clicks on Save end where the second one says', async ({ page }) => {
+  let first = true;
+  await page.route('**/api/hub/saved*', async (r) => { if (r.request().method() === 'POST' && first) { first = false; await new Promise((x) => setTimeout(x, 700)); } await r.continue(); });
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
+  await page.waitForTimeout(1500);
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+});
+
+test('on another device nothing is saved: the list is for the person at that computer', async ({ page }) => {
+  await set(page, { away: true });
+  await page.goto('#/styles');
+  await expect(tile(page, Q)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /^Saved/ })).toHaveCount(0);
 });
