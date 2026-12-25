@@ -10,16 +10,18 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
+  import FirstPicture from '../components/FirstPicture.svelte';
   import Transport from '../components/Transport.svelte';
 
-  let { s, runs }: { s: Session; runs: TakeRuns } = $props();
+  let { s, runs, onrepeat }: { s: Session; runs: TakeRuns; onrepeat?: () => void } = $props();
   const take = $derived(s.take);
   const profile = $derived(s.profile);
 
@@ -114,7 +116,10 @@
   const videoUrl = $derived(
     current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; });
+  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
+  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
+  let untouched = $state(true);
+  $effect(() => { if (playing || t > 0) untouched = false; });
   function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
   function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
 
@@ -131,14 +136,7 @@
   const desc = $derived(texts['out/description.txt'] ?? '');
   const title = $derived(meta?.title ?? desc.split('\n')[0] ?? '');
   const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
-  const thumbInfo = $derived.by(() => {
-    try {
-      const list = (JSON.parse(texts['out/thumbnails.json'] ?? '{}').items ?? []) as { file?: string; pass?: boolean; fails?: string[] }[];
-      return Object.fromEntries(list.map((x, i) => [x.file ?? `out/thumbnail_${i + 1}.jpg`, x]));
-    } catch {
-      return {};
-    }
-  });
+  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
@@ -158,7 +156,7 @@
     if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
     try {
       const r = await app.client.openFolder(take, profile, 'out');
-      app.toast('ok', `Opened ${r.path}`);
+      app.toast('ok', `Opened the folder “${fileName(r.path.replaceAll('\\', '/').replace(/\/+$/, ''))}”`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
     }
@@ -255,11 +253,12 @@
           {#if current.kind === 'video' && duration}<dt>Length</dt><dd class="num">{fmtTime(duration)}</dd>{/if}
           {#if natural}<dt>Picture</dt><dd class="num">{natural.w} × {natural.h}</dd>{/if}
           {#if file.mtime}<dt>Written</dt><dd class="num">{new Date(file.mtime * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</dd>{/if}
-          <dt>Path</dt><dd class="mono path">{pathOf(file)}</dd>
+          <dt>Folder</dt><dd class="mono path">{folderName(outdir, file.path)}</dd>
         </dl>
         {#if current.kind === 'thumbnails'}
           {@const line = gateLine(thumbInfo[file.path])}
           {#if line}<p class="gate" class:bad={line.bad}>{line.text}</p>{/if}
+          {#each thumbInfo[file.path]?.needs_a_look_reasons ?? [] as why (why)}<p class="hint">{why}</p>{/each}
         {/if}
       {:else}
         <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
@@ -315,6 +314,7 @@
           </section>
         {/if}
       </div>
+      <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
       {#if qa}
         {#if qa.skills.length}
           <details class="checks">
@@ -361,6 +361,7 @@
             <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
               onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
               onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
+            <FirstPicture src={videoUrl} shown={untouched} />
           {/key}
         </div>
         <Transport {playing} time={t} {duration} command="outputs.play" ontoggle={toggle} onseek={seek}>
@@ -373,12 +374,14 @@
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
+              {@const look = thumbInfo[f.path]?.needs_a_look}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
                   {#if i === 0}<span class="chip best">Best</span>{/if}
+                  {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
-                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
               </li>
             {/each}
           </ol>
@@ -467,6 +470,7 @@
   .checks { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .checks summary { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); padding: 0 var(--s-6); color: var(--c-muted); list-style: none; }
   .checks summary::-webkit-details-marker { display: none; }
+  .checks summary:focus-visible { outline-offset: -2px; }
   .checks summary :global(svg) { color: var(--c-success); }
   .checks.bad summary { color: var(--c-danger); }
   .checks.bad summary :global(svg) { color: var(--c-danger); }
@@ -499,12 +503,14 @@
   .stage.empty { background: var(--c-surface); }
 
   /* thumbnails: three across, the result of the checks as a line under each */
+  .unmade:not(:empty) { padding: 0 var(--s-5) var(--s-4) var(--s-6); }
   .grid3 { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-6); }
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
   .th[aria-pressed='true'] { outline-color: var(--c-text); }
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
   .best { position: absolute; top: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
+  .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }
   .gate { color: var(--c-muted); font-size: var(--fs-sm); }
   .gate.bad { color: var(--c-danger); }
   .hint { margin-top: var(--s-8); font-size: var(--fs-sm); }

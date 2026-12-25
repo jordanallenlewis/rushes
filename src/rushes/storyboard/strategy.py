@@ -117,7 +117,7 @@ class Sheet:
         return not any(c["entry"].startswith("strategy/") for c in row["set"])
 
     def touched_by_hand(self, key: str) -> bool:
-        return any(self.by_hand(f"beats/{key}/{what}") for what in ("keep", "start", "end", "camera")) or self.by_hand(
+        return any(self.by_hand(f"beats/{key}/{what}") for what in ("keep", "start", "end", "camera", "seen")) or self.by_hand(
             f"order/{key}"
         )
 
@@ -255,6 +255,9 @@ class Choice:
         elif known:
             state, label, why = "known", chosen[0] or label, known
             by = "person" if known.startswith("you ") else by
+            wrote = s.last.get("title" if self.what == "title" else "brief") or {}
+            if by == "person" and self.what != "opening" and wrote.get("by") == "agent":
+                by, why = "agent", known.replace("you ", "your AI agent ", 1)
         clear, _ = s.changes(self.what, {})
         for o in row["options"]:
             o["set"] = _answer(self.what, o["set"], o.pop("wanted"), o["id"], "person")
@@ -378,6 +381,8 @@ def _can_go(s: Sheet, held: set[str]) -> list[str]:
     for a, b in zip(s.kept[1:-1], s.kept[2:]):
         key = a["id"]
         if key in held or s.bold(key) or s.touched_by_hand(key) or s.beats[key].get("again"):
+            continue
+        if s.speech and not s.text(key):  # a loud moment nobody talks over is no weak line
             continue
         if s.speech and (leans(s.text(b["id"])) or s.text(key).rstrip().endswith("?")):
             continue

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
+from .trims import norm
 
 MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
 # --propose it would go to the language model whole)
@@ -41,7 +42,7 @@ LENGTHS = ("graphics", "broll", "cuts")
 MIN_S = 0.5  # the shortest a direction makes a graphic, an insert or a piece
 UNDERSTANDS = (
     "it understands “2 seconds longer” or “shorter”, “5 seconds long”, “remove this”, “put this back”, "
-    "“move the camera to the top left” and “put the captions at the top”, about the selected decision, the one at "
+    "“take out the uh at 1:44”, “move the camera to the top left” and “put the captions at the top”, about the selected decision, the one at "
     "the playhead or one named by its name"
 )
 
@@ -61,10 +62,32 @@ _A = (
 _T = rf"(?P<t>(?:this|that)(?: (?:{'|'.join(NOUNS)}))?|it|the [a-z0-9-]+(?: [a-z0-9-]+){{0,3}}?|piece \d+)"
 _CORNER = r"the (?P<v>top|upper|bottom|lower)[ -](?P<h>left|right)(?: corner)?"
 _PLACE = r"(?P<where>top|middle|centre|center|bottom)"
+# one word of the recording: in quotation marks (or "the word uh"), or bare with where it is ("take out the uh at 1:44")
+_QUOTED = r"(?:the |a |one )?(?:(?:word )?[\"“'](?P<word>[^\s\"“”]+?)[,.]?[\"”']|word (?P<named>[^\s\"“”]+))"
+_BARE = r"(?:the |a |one )?(?P<word>[^\W\d_][\w'-]*)"
+_AT = r" (?:at|around|near) (?P<when>\d+:\d\d(?:\.\d+)?|\d+(?:\.\d+)? ?(?:s|secs?|seconds?))"
+WORD_NEAR_S = 1.5  # s: a word said to be at 1:44 may be this far from it
+_CAPTION = re.compile(
+    r"""(?:please )?(?:change|correct|fix) (?:this|the|that) caption(?: ["“](?P<old>.+?)["”])? to ["“](?P<new>.+?)["”][.!]?""",
+    re.I,
+)
 CAMERA = ("camera", "webcam", "facecam")
+
+
+def _word_clauses(word: str, at: str) -> list[tuple[str, str]]:
+    ways = (
+        rf"(?:remove|delete|drop|cut|lose|get rid of|take out) {word}{at}",
+        rf"take {word} out{at}",
+        rf"(?P<back>put|bring) {word} back(?: in)?{at}",
+        rf"(?P<back>put back|bring back|restore) {word}{at}",
+    )
+    return [("word", w) for w in ways]
+
+
 CLAUSES = [
     (kind, re.compile(pat))
     for kind, pat in [
+        *_word_clauses(_QUOTED, f"(?:{_AT})?"),
         ("by", rf"(?:(?:make|hold|keep) )?(?:{_T} )?{_A} (?P<dir>longer|shorter)"),
         ("by", rf"(?:make|hold|keep) {_T} (?P<dir>longer|shorter) by {_A}"),
         ("by", rf"(?P<verb>lengthen|extend|shorten|trim) {_T} by {_A}"),
@@ -77,6 +100,7 @@ CLAUSES = [
         ("back", rf"(?:put|bring) {_T} back"),
         ("back", rf"(?:put|bring) back {_T}"),
         ("back", rf"restore {_T}"),
+        *_word_clauses(_BARE, _AT),
         ("camera", rf"(?:(?:move|put) )?(?:the )?(?:{'|'.join(CAMERA)}) (?:to|in|into|at) {_CORNER}"),
         ("captions", rf"(?:(?:move|put) )?(?:the )?(?:captions|subtitles) (?P<exact>exactly )?(?:to|at|in) the {_PLACE}"),
     ]
@@ -222,6 +246,9 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     s, question = _words(text)
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
+    if match := _CAPTION.fullmatch(" ".join(text.split())):
+        got = _caption_text(match, pack, at, selected)
+        return no(got) if isinstance(got, str) else {"understood": True, "changes": got, "message": got[0]["say"]}
     if selected and (
         match := re.fullmatch(r"remove (zoom|camera move|dissolve|all music|background sound)(?: at [0-9]+:[0-5][0-9])?", s)
     ):
@@ -286,11 +313,73 @@ def _to(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list
 def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
     hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
     if isinstance(hit, str):
-        return hit
+        name_ = re.fullmatch(r"the (?P<word>[^\s]+)", m["t"])  # "take out the uh" names no decision, but may name a word
+        got = _word(name_, pack, at, selected) if name_ and at is not None else hit
+        return hit if isinstance(got, str) else got
     sec, e = hit
     when = f" at {_fmt(s[0])}" if (s := _span(sec, e)) else ""
     say = _say("remove", name(sec, e)) + when
     return [_change({"id": e["id"], "rev": e["rev"], "action": "reject"}, sec, say, s and s[0], e)]
+
+
+def _word(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    """One word of a kept piece to take out, or to put back, by what it says and about where it is."""
+    said, when = m.groupdict().get("word") or m.groupdict().get("named") or "", m.groupdict().get("when")
+    if when:
+        mins, _, secs = when.rpartition(":")
+        at = int(mins or 0) * 60 + float(re.match(r"[\d.]+", secs)[0])  # type: ignore[index]
+    whole = 1.0 if when and "." not in when else 0.0  # 1:44 is all of that second
+    back = bool(m.groupdict().get("back"))
+    rows = [(e, w) for e in pack.get("cuts") or [] for w in e.get("words") or []]
+    found, rests = [], []
+    same = lambda k: 0 <= k < len(rows) and norm(rows[k][1]["text"]) == norm(said)  # noqa: E731
+    for k, (e, w) in enumerate(rows):
+        rest = bool(w.get("rest")) and not back  # it is out, but a part of its sound can still be heard
+        if not same(k) or bool(w.get("out")) != back and not rest:
+            continue
+        t = min(max(float(w["src0"]), float(e["src0"])), float(e["src1"])) - float(e["src0"]) + float(e["out0"])
+        row = (max(at - t, t - at - whole, 0.0) if at is not None else 0.0, t, e, w)
+        if not back and same(k - 1) and rows[k - 1][1].get("rest"):
+            continue  # "in, in" with the first one cut: what is left of that one is meant, not the word that stays
+        twice = same(k + 1) and not rows[k + 1][1].get("out")
+        (rests if rest and not twice else found).append(row)
+    found = found or rests
+    if when:
+        found = [f for f in found if f[0] <= WORD_NEAR_S]
+    elif selected and (own := [f for f in found if f[2]["id"] == selected]):
+        found = own
+    elif at is not None and (near := [f for f in found if f[0] <= WORD_NEAR_S]):
+        found = near
+    state = "was taken out" if back else "is said"
+    if not found:
+        return f"no “{said}” {state}" + (f" near {_fmt(at)}" if at is not None else " in this video")
+    if at is None and len(found) > 1:
+        places = ", ".join(_fmt(f[1]) for f in found[:6])
+        return f"“{said}” {state} {len(found)} times ({places}): say which, as in “take out “{said}” at {_fmt(found[0][1])}”"
+    _, t, e, w = min(found, key=lambda f: f[0])
+    entry = {"id": e["id"], "rev": e["rev"], "action": "change", "words": {"back" if back else "out": [w["ref"]]}}
+    return [_change(entry, "cuts", f"{'Put back' if back else 'Take out'} “{w['text']}” at {_fmt(t)}", t, e)]
+
+
+def _caption_text(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    """New words for the selected caption, the one at the playhead, or the one that reads ``old`` now."""
+    new = " ".join(m["new"].split())
+    plain = lambda x: " ".join(norm(w) for w in str(x).split())  # noqa: E731
+    if m["old"]:
+        hits = [c for c in pack.get("captions") or [] if plain(c["text"]) == plain(m["old"])]
+        hits = [c for c in hits if c["id"] == selected] or sorted(hits, key=lambda c: abs(float(c["t0"]) - (at or 0.0)))
+        if not hits:
+            return f"no caption reads “{m['old']}”"
+        e = hits[0]
+    else:
+        hit = _this(pack, ("captions",), selected, at)
+        if isinstance(hit, str):
+            return hit
+        e = hit[1]
+    if str(e["text"]) == new:
+        return f"the caption reads “{new}” already"
+    entry = {"id": e["id"], "rev": e["rev"], "action": "change", "text": new}
+    return [_change(entry, "captions", f"Change the caption “{e['text']}” to “{new}”", float(e["t0"]), e)]
 
 
 def _back(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
@@ -399,7 +488,7 @@ def caption_scene(ctx: Any, *, moves_camera: bool = False) -> Any:
     )
 
 
-_HANDLE = {"by": _by, "to": _to, "remove": _remove, "back": _back, "camera": _camera, "captions": _captions}
+_HANDLE = {"by": _by, "to": _to, "remove": _remove, "back": _back, "word": _word, "camera": _camera, "captions": _captions}
 
 
 def _room(pack: dict, sec: str, e: dict) -> tuple[float, float, str]:
@@ -478,7 +567,8 @@ def _length(
         f"leaves out {len(gone)} sentence{'s' if len(gone) > 1 else ''}" if gone else "",
         "" if e.get("sids") else f"it lasts {new:g} s",
     ]
-    say = _say(f"make {name(sec, e)} {amt}: ", ", ".join(w for w in what if w)) + (f" ({'; '.join(warn)})" if warn else "")
+    did = ", ".join(w for w in what if w)  # nothing more to say when only the wait after the piece comes in
+    say = _say(f"make {name(sec, e)} {amt}" + (f": {did}" if did else "")) + (f" ({'; '.join(warn)})" if warn else "")
     return [_change(entry, sec, say + note, float(e["out1"]))]
 
 
@@ -505,6 +595,11 @@ def describe(entry: dict, pack: dict) -> str:
         parts.append(f"move {what} to the {str(entry['place']).replace('-', ' ')}")
     if "params" in entry:
         parts.append(f"set {what}: " + ", ".join(f"{k} {v}" for k, v in entry["params"].items()))
+    if "words" in entry:
+        text = {w["ref"]: w["text"] for w in e.get("words") or []}
+        for k, do in (("out", "take out"), ("back", "put back")):
+            if refs := entry["words"].get(k):
+                parts.append(f"{do} “{' '.join(text.get(r, r) for r in refs)}”")
     if "edges" in entry:
         parts.append(f"move the edges of {what} to " + ", ".join(f"{k} {float(v):g} s" for k, v in entry["edges"].items()))
     if "move" in entry:

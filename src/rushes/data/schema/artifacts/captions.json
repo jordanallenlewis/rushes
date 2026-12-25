@@ -24,6 +24,19 @@
     "chunks": {
       "type": "integer"
     },
+    "aside": {
+      "type": "array",
+      "description": "Output times [t0, t1] in seconds without a burned line, because its words stand there as large type (work/type.json). Absent without any.",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
     "lint": {
       "type": "array"
     },

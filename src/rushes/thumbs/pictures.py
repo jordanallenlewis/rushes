@@ -17,6 +17,13 @@ LARGE_LETTERS = 0.045  # of the picture height: letters a viewer reads on a cove
 SIGN_FACTOR, SAME_WORDS_FACTOR = 0.5, 0.3  # what large words, and the headline's own words, leave of the score
 ANOTHER_PORTRAIT = 0.85  # after the first portrait, for a middling one: something else goes before an about equal picture
 STRONG_PORTRAIT = 0.8  # needs no such handicap
+CLOSER_VIEW = 0.65  # the closest part of a picture that is shown, of its height
+SMALL_SUBJECT = 0.5  # `extent` under which a subject is hard to see in a feed
+OVER_TEXT = 0.5  # what a place for the words keeps when text burned into the footage lies there
+BURNED_IN = 0.75  # what a picture with such text in it keeps: an equal one without goes first
+OTHER_SHOT = 0.65  # of the first picture's score: below it another shot does not go before a second view of a better one
+OTHER_FRAMING = 0.6  # of a view's score: from here its other framing is good enough for variety
+OTHER_LOOK = 60  # the same difference from which a picture counts in full beside the chosen ones; a similar one waits
 MAX_READS = 16
 SAME_LIGHT = 14  # mean difference (0 to 255) of two small previews: below it, nearly the same picture
 
@@ -134,6 +141,34 @@ def subject_map(rgb: np.ndarray) -> np.ndarray:
     return found / max(1e-6, float(found.sum()))
 
 
+def _held(where: np.ndarray, size: float) -> np.ndarray:
+    """How much of the subject a box of ``size`` times the picture holds, for each place of its upper left corner."""
+    rows, cols = where.shape
+    total = np.zeros((rows + 1, cols + 1))
+    total[1:, 1:] = where.cumsum(0).cumsum(1)
+    h, w = max(1, round(rows * size)), max(1, round(cols * size))
+    return total[h:, w:] - total[:-h, w:] - total[h:, :-w] + total[:-h, :-w]
+
+
+def extent(where: np.ndarray) -> float:
+    """How large the subject is: the size, of the picture's, of the smallest box that holds most of it."""
+    return next((float(size) for size in np.arange(0.2, 1.0, 0.05) if _held(where, size).max() >= 0.7), 1.0)
+
+
+def closer_view(
+    view: tuple[int, int, int, int], where: np.ndarray, closest: float = CLOSER_VIEW
+) -> tuple[int, int, int, int] | None:
+    """The part of ``view`` that brings a small subject near, with room around it; None when the subject is large already."""
+    size = max(closest, extent(where) * 1.5)
+    if size > 0.8:
+        return None
+    x0, y0, width, height = view
+    held = _held(where, size * 2 / 3)
+    row, col = np.unravel_index(int(held.argmax()), held.shape)
+    left, top = (float(np.clip(at - size / 6, 0, 1 - size)) for at in (col / where.shape[1], row / where.shape[0]))
+    return round(x0 + left * width), round(y0 + top * height), round(width * size), round(height * size)
+
+
 def face_quality(rgb: np.ndarray, face: dict, looks: dict | None = None) -> float:
     """0 to 1: how good a portrait the face (``box`` in pixels, ``yaw``) makes: in focus, lit, the whole head, not in
     full profile and, when ``looks`` measured it (empty: no face found), open eyes and a mouth that is not mid-word. Looking past the camera is fine."""
@@ -163,6 +198,27 @@ def face_quality(rgb: np.ndarray, face: dict, looks: dict | None = None) -> floa
             good *= 1 - 0.5 * float(np.clip(((looks.get("mar") or 0) - 0.05) / 0.1, 0, 1))
         good *= 1 + 0.3 * float(looks.get("smile") or 0)
     return min(1.0, good)
+
+
+def tones(small: np.ndarray) -> list[str]:
+    """The colours that carry a picture, in words: ``small`` in RGB."""
+    hsv = cv2.cvtColor(small, cv2.COLOR_RGB2HSV).astype(np.int16)
+    hue, vivid, value = hsv[..., 0] * 2, hsv[..., 1] > 90, hsv[..., 2]
+    names = {
+        "red": (345, 15),
+        "orange": (15, 45),
+        "yellow": (45, 70),
+        "green": (70, 165),
+        "blue": (165, 260),
+        "violet": (260, 345),
+    }
+    share = {}
+    for name, (low, high) in names.items():
+        inside = (hue >= low) & (hue < high) if low < high else (hue >= low) | (hue < high)
+        share[name] = float((inside & vivid & (value > 60)).mean())
+    share["black"], share["white"] = float((value < 40).mean()), float(((value > 225) & ~vivid).mean())
+    found = sorted((name for name in share if share[name] >= 0.12), key=lambda name: -share[name])
+    return found[:3]
 
 
 def crispness(rgb: np.ndarray, core: np.ndarray) -> float:
@@ -197,12 +253,15 @@ def picture(
     height_share: float = 0.47,
     keep_clear: list[list[float]] | None = None,
     screen: bool = False,
+    text: list[tuple[float, float, float, float]] | None = None,
 ) -> tuple[dict, np.ndarray]:
     """Score what a viewer sees of a cover, with or without people, on one scale: a clear subject beside the words, in
     focus, lit, in colour. ``position`` is the headline's place; ``auto`` takes the one that hides least of the subject
     (``wide``: left and right too), ``side`` the better of left and right. ``faces``: ``box`` in pixels and ``yaw``.
     ``height_share``: how far from the top or bottom edge the headline and its shade reach.
     ``keep_clear``: boxes that may be a face (a visor, a mask, an animal): no portrait, but the words stay off them.
+    ``height_share`` 0: a picture without words, all of it counts. ``text``: boxes in pixels of text burned into the
+    footage: the words stay off it, and a picture that shows it loses a little.
     ``screen``: a recorded screen. ``scene`` in the result is the total without what a good portrait adds."""
     height, width = rgb.shape[:2]
     image = Image.fromarray(rgb)
@@ -240,7 +299,19 @@ def picture(
             max(0, int(x * 160 / width)) : int((x + w) * 160 / width) + 1,
         ] = True
     reach = round(90 * height_share)
-    words = {"bottom": np.s_[90 - reach :, :], "top": np.s_[:reach, :], "left": np.s_[:, :80], "right": np.s_[:, 80:]}
+    half = 80 if reach else 0
+    words = {
+        "bottom": np.s_[90 - reach :, :],
+        "top": np.s_[:reach, :],
+        "left": np.s_[:, :half],
+        "right": np.s_[:, 160 - half :],
+    }
+    burned = np.zeros((90, 160), bool)
+    for x, y, w, h in text or []:
+        burned[
+            max(0, int(y * 90 / height)) : max(0, int((y + h) * 90 / height)) + 1,
+            max(0, int(x * 160 / width)) : max(0, int((x + w) * 160 / width)) + 1,
+        ] = True
 
     def seen(place: str) -> dict[str, float]:
         shown = np.ones((90, 160), bool)
@@ -248,6 +319,8 @@ def picture(
         subject = float(0.4 * where[shown].sum() + 0.6 * (core & shown).sum() / max(1, core.sum()))
         if guard.any():
             subject *= 1 - 0.7 * float((guard & ~shown).sum() / guard.sum())
+        if (burned & ~shown).any():
+            subject *= OVER_TEXT
         return {
             "subject": subject,
             "focus": float((lit & shown & (edges > FOCUS_EDGE)).sum() / max(1, (lit & shown).sum())),
@@ -277,6 +350,10 @@ def picture(
         hidden[words[place]] = True
         people_factor = 1.15 if (guard & hidden).sum() < 0.3 * guard.sum() else 1.0
     total = clarity * crisp * exposure * look(view) * (0.4 + 0.6 * view["focus"]) * min(1.0, detail / 3) * people_factor
+    size = extent(where)
+    if not people and not screen:
+        total *= 0.8 + 0.2 * min(1.0, size / SMALL_SUBJECT)
+    total *= BURNED_IN if burned.any() else 1.0
     metrics = dict(
         headline_position=place,
         sharpness=quality["sharpness"],
@@ -285,6 +362,9 @@ def picture(
         exposure=exposure,
         contrast=contrast,
         portrait=round(portrait * share, 4) if people else None,
+        subject_at=[round(float((where * axis).sum()), 3) for axis in np.meshgrid(np.linspace(0, 1, 160), np.linspace(0, 1, 90))],
+        tones=tones(small),
+        extent=round(size, 2),
         **view,
         total=total,
         scene=total / max(1.0, people_factor),
@@ -325,6 +405,19 @@ def alike(one: np.ndarray, other: np.ndarray, minimum: int) -> bool:
     return max((a ^ b).bit_count() for a, b in pairs) < minimum or float(np.mean(np.abs(one - other))) < SAME_LIGHT
 
 
+def _reframe(row: dict, previews: dict[float, np.ndarray], hashes: dict[float, tuple[int, int]], selected: list[dict]) -> None:
+    """A second picture of one camera shot is wide where the first was close, or the other way round: ``instead`` holds
+    that view of the same frame, taken when it is not much weaker."""
+    near = [old.get("close") for old in selected if old.get("camera", old["shot"]) == row.get("camera", row["shot"])]
+    if not row.get("instead") or row["close"] not in near or (not row["close"]) in near:
+        return
+    record, preview = row["instead"]
+    if record["total"] >= OTHER_FRAMING * row["total"]:
+        row.update(record, instead=None)
+        previews[row["t"]] = preview
+        hashes[row["t"]] = views_hash(preview)
+
+
 def distinct(
     rows: list[dict],
     previews: dict[float, np.ndarray],
@@ -332,12 +425,14 @@ def distinct(
     minimum: int,
     reread: Callable[[dict], float] | None = None,
     unusable: list[dict] | None = None,
+    whole: dict[float, np.ndarray] | None = None,
 ) -> list[dict]:
-    """The best pictures first: new views from different shots, then a second view within a shot. After a first portrait
+    """The best pictures first: from different camera shots (``camera``), then from different pieces of the edit (``shot``: an
+    edit cuts one camera shot into many), then a second view within a piece. After a first portrait
     a view of something else goes before an equal second one. A dissolve, a (nearly) blank or washed-out picture and a
     blurred one are never used, so the list can be shorter than ``n`` or empty. ``reread(row)`` gives the factor for the
     words in a picture; it is slow, so only the pictures about to be chosen are read, at most ``MAX_READS``.
-    ``unusable`` receives the best row of each shot that has no usable picture, best first."""
+    ``whole``: previews of the uncropped frames, which must differ too. ``unusable`` receives the best row of each shot that has no usable picture, best first."""
     # During a dissolve the middle picture closely approximates a blend of two different views.
     for left, row, right in zip(rows, rows[1:], rows[2:], strict=False):
         if left["shot"] == right["shot"] and right["t"] - left["t"] <= 2:
@@ -353,27 +448,35 @@ def distinct(
         lost = {row["shot"] for row in rows} - {row["shot"] for row in usable}
         by_shot = [max((row for row in rows if row["shot"] == shot), key=lambda row: row["total"]) for shot in lost]
         unusable += sorted(by_shot, key=lambda row: (-row["total"], row["t"]))
-    hashes = {t: views_hash(rgb) for t, rgb in previews.items()}
+    looks = [(small, {t: views_hash(rgb) for t, rgb in small.items()}) for small in (previews, whole) if small]
+
+    def same(one: float, other: float) -> bool:
+        return any(
+            max((a ^ b).bit_count() for a, b in zip(hashes[one], hashes[other], strict=True)) < minimum
+            or np.mean(np.abs(small[one] - small[other])) < SAME_LIGHT
+            for small, hashes in looks
+        )
 
     def is_portrait(row: dict) -> bool:
         return (row.get("portrait") or 0) >= 0.3
 
     def handicap(row: dict) -> float:
         weak = is_portrait(row) and row["portrait"] < STRONG_PORTRAIT
-        return ANOTHER_PORTRAIT if weak and any(is_portrait(old) for old in selected) else 1.0
+        factor = ANOTHER_PORTRAIT if weak and any(is_portrait(old) for old in selected) else 1.0
+        away = min((float(np.mean(np.abs(previews[row["t"]] - previews[old["t"]]))) for old in selected), default=OTHER_LOOK)
+        return factor * (0.3 + 0.7 * min(1.0, away / OTHER_LOOK))
 
     selected: list[dict] = []
     reads = 0
-    for first in (True, False):
+    for level in ("camera", "shot", ""):
         pool = [row for row in usable if row not in selected]
         while pool:
             row = max(pool, key=lambda r: r["total"] * handicap(r))
-            same_shot = first and any(old["shot"] == row["shot"] for old in selected)
-            if same_shot or any(
-                max((a ^ b).bit_count() for a, b in zip(hashes[row["t"]], hashes[old["t"]], strict=True)) < minimum
-                or np.mean(np.abs(previews[row["t"]] - previews[old["t"]])) < SAME_LIGHT
-                for old in selected
-            ):
+            seen = level and any(old.get(level, old["shot"]) == row.get(level, row["shot"]) for old in selected)
+            weak = level and selected and row["total"] < OTHER_SHOT * selected[0]["total"]
+            if not (seen or weak):
+                _reframe(row, previews, looks[0][1], selected)
+            if seen or weak or any(same(row["t"], old["t"]) for old in selected):
                 pool.remove(row)
                 continue
             if reread is not None and "words_factor" not in row and reads < MAX_READS:

@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import sys
 import time
 
@@ -92,6 +93,19 @@ def test_rerun_maps_to_force_only(root, fake, monkeypatch):
     _wait(c, r.json()["data"]["run_id"], lambda v: v["state"] == "done")
     argv = json.loads(argv_file.read_text())
     assert argv[argv.index("--only") + 1] == "captions" and "--force" in argv and "--from" not in argv
+
+
+def test_repeat_what_the_rules_made_is_one_flag_and_not_for_a_draft(root, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_SLEEP", "0")
+    c = make_client(root)
+    argv_file = fake(c)
+    r = c.post("/api/takes/take1/run", json={"retry_model": True, "tier": "draft"}, headers=AUTH)
+    assert r.status_code == 400 and "retry_model" in r.json()["error"]["fix"]
+    r = c.post("/api/takes/take1/run", json={"retry_model": True}, headers=AUTH)
+    assert r.status_code == 202
+    _wait(c, r.json()["data"]["run_id"], lambda v: v["state"] == "done")
+    argv = json.loads(argv_file.read_text())
+    assert "--retry-model" in argv and "--force" not in argv and "--only" not in argv
 
 
 def test_run_409_when_locked(root, fake):
@@ -355,32 +369,26 @@ def test_ws_drops_a_runaway_line(root, monkeypatch):
 
 # ------------------------------------------------------------------------------------------------ fix round 2
 
-# The leader exits on SIGTERM; its child (same process group) ignores SIGTERM and lives on.
+# The leader exits on SIGTERM; its child (same process group) ignores SIGTERM and lives on. The leader holds the signal
+# back and waits for it: a handler and a sleep lose one that comes between the two, and the leader sleeps on.
 LEADER = r"""
 import os, signal, sys, time
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 pid = os.fork()
 if pid == 0:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     fd = os.open(os.devnull, os.O_RDWR)
     for i in (0, 1, 2):
         os.dup2(fd, i)
-    time.sleep(60)
+    time.sleep(300)
     os._exit(0)
 open(os.environ["CHILD_PID"], "w").write(str(pid))
-signal.signal(signal.SIGTERM, lambda *a: os._exit(1))
-time.sleep(60)
+signal.sigwait({signal.SIGTERM})
+os._exit(1)
 """
 
 
-def _alive(pid: int) -> bool:
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().split(") ")[1][0] != "Z"
-    except (FileNotFoundError, ProcessLookupError):  # reaped between open and read
-        return False
-
-
-@pytest.mark.skipif(not os.path.isdir("/proc"), reason="POSIX process groups and /proc (Linux)")
+@pytest.mark.skipif(not hasattr(os, "pidfd_open"), reason="POSIX process groups and pidfd (Linux)")
 def test_cancel_kills_children_that_outlive_the_leader(root, tmp_path, monkeypatch):
     script = tmp_path / "leader.py"
     script.write_text(LEADER)
@@ -394,13 +402,14 @@ def test_cancel_kills_children_that_outlive_the_leader(root, tmp_path, monkeypat
     while not pid_file.exists() or not pid_file.read_text():
         assert time.time() - t0 < 10
         time.sleep(0.05)
-    child = int(pid_file.read_text())
-    runs.cancel(run, grace_s=30)  # the leader exits at once on SIGTERM; the kill timer would be far too late
-    assert run.done.wait(10) and run.state == "cancelled"
-    t0 = time.time()
-    while _alive(child) and time.time() - t0 < 5:
-        time.sleep(0.05)
-    assert not _alive(child)
+    child = os.pidfd_open(int(pid_file.read_text()))  # this process and no later one with its number
+    try:
+        runs.cancel(run, grace_s=300)  # the leader exits at once on SIGTERM; the kill timer would be far too late
+        assert run.done.wait(30) and run.state == "cancelled"
+        # the system says when it has ended; it would live for minutes. A busy machine may take seconds over it.
+        assert select.select([child], [], [], 30)[0], "the child outlived the cancelled run"
+    finally:
+        os.close(child)
 
 
 # The program of an edit starts another one (as it starts FFmpeg), which writes as long as it lives.

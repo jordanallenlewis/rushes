@@ -22,6 +22,11 @@ for longer than ``Style.idle_s``; it counts in ``max_per_min`` / ``min_gap_s`` a
 (punch-in, static cover, the cut back to wide) is at most ``1 + HARD_MAX`` and a cut that steps ``SOFT_FROM`` or more
 can get a short soft dissolve (``_soften``); qa's ``moves_cut_step`` fails a cut that steps more than ``MAX_CUT_STEP``.
 
+With ``moves.close_up`` above 1 (off by default, #1043) the punch-in is a **close-up** instead (``close`` true): the
+sentence's piece is held in a deliberate closer framing, whether or not the face jumps at the cut, and the next cut goes
+back to wide. Each of its steps is at least ``moves.min_cut_step``, never softened, and the framing beside it stays
+within ``HARD_MAX`` of wide and that step below it; one that cannot have clear steps is not placed (``_unclear``).
+
 A jump cut no move changes the framing across gets a **cut cover** (the quiet category, ``COVER_KINDS``, id prefix
 ``cover:``; never animated, no SFX, outside ``max_per_min`` and ``min_gap_s``). A visible face jump gets a static
 reframe or a clean cut. Only closely matching face boxes may dissolve on the same rush, and only where the body did
@@ -46,6 +51,8 @@ decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids`
 Invariants:
 - A short still before a push holds the previous framing across a visible face cut below moves.min_cut_step.
   Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
+- A close-up's steps are at least moves.min_cut_step, every other step at most MAX_CUT_STEP, also after a review veto.
+  Test: tests/test_moves_close_up.py::test_no_step_between_seven_percent_and_min_cut_step_on_random_edits
 - Without face tracking, leave presenter shots still and warn why. Test: tests/test_moves.py::test_no_face_engine_places_nothing_and_says_why
 - Move IDs must be unique within a plan and stable across identical plans. Test: tests/test_moves.py::test_ids_are_r2_decision_ids_and_stable
 """
@@ -96,6 +103,7 @@ POSE_JUMP = 0.08  # from this share on the pose visibly jumps: a deliberate punc
 MIN_GLIDE_S = 1.5  # a framing change that is not deliberate is a slow move over at least this long, never a step
 DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
 MAX_CUT_STEP = 0.07  # qa: a larger instant scale step at a cut reads as a jolt (the old 1.10x punch stepped 0.10)
+CLOSE_MIN_S = 1.0  # a close-up (``moves.close_up``) held for less than this flashes by: none
 # flow (``moves.flow``): slow continuous push-ins, pull-outs and drifts on the face pieces no other move takes
 FLOW_STEP = 0.05  # the scale step a flow move makes at a visible jump cut (at least MIN_STEP, under SOFT_FROM)
 TURN_HOLD_S = 0.5  # hold the scale before reversing a slow zoom
@@ -201,6 +209,7 @@ class Plan:
             "cuts": self.cuts,
             "dissolves": self.dissolves,
             "warnings": self.warnings,
+            **({"close_up": c["_close_up"], "min_cut_step": c["_close_step"]} if c.get("_close_up") else {}),
             **(
                 {"source_size": list(c["source_size"])}
                 if c.get("source_size") and any(m["kind"] in BOX_PUNCHES for m in self.moves)
@@ -335,6 +344,10 @@ def plan(
     # selection, when it had already taken its piece and a budget slot from the push-ins and the flow (#452).
     min_step = float(cfg.get("min_cut_step") or 0.0)
     small_punch = punch_ok and min_step > HARD_MAX + 1e-9
+    close, close_step, close_warn = _close_scale(cfg, cap, min_step) if style != "off" else (0.0, 0.0, [])
+    beside = min(1.0 + HARD_MAX, close - close_step)  # the most a framing beside a close-up may be scaled
+    if close:
+        out.cfg["_close_up"], out.cfg["_close_step"] = _round(close), _round(close_step)
 
     # edits.json moves: review rejects (hide) and framings (a crop centre and / or scale a reviewer set in the studio)
     vetoes = [(str(v["kind"]), float(v["t"])) for v in cfg.get("vetoes") or [] if v.get("hide")]
@@ -392,7 +405,18 @@ def plan(
         p = pieces[k]
         dur = i["o1"] - i["o0"]
         if i["kind"] == "face":
-            if k > 0 and not i["chapter"] and punch_ok and info[k - 1]["kind"] == "face":
+            if close and k > 0 and not i["chapter"] and info[k - 1]["kind"] == "face":
+                mo = opening(i)
+                why = (cfg.get("_unclear") or {}).get(k)
+                if mo and not why and dur < CLOSE_MIN_S - 1e-9:
+                    why = f"{dur:.1f} s is too short to hold a close-up"
+                if mo and not why and str(p.get("rush", "main")) not in tracks:
+                    why = "no face track for this recording to frame a close-up on"
+                if mo and why:
+                    out.considered.append(_skip(p, "punch-in", why))
+                elif mo:
+                    cands.append({"kind": "punch-in", "k": k, "score": mo["score"], "mo": mo, "t": i["o0"], "close": True})
+            elif not close and k > 0 and not i["chapter"] and punch_ok and info[k - 1]["kind"] == "face":
                 mo = opening(i)
                 jump = _face_jump(info[k - 1]["edge1"], i["edge0"])
                 if mo and flow and jump < SEE_PX and not i["after"]:  # a hard punch only covers a jump cut
@@ -452,7 +476,7 @@ def plan(
     chosen: dict[int, dict] = {}
     used: set[int] = set()  # one move per moment
     still = set(cfg.get("asked_still") or ())  # approved: here only a cut cover may change the framing
-    push_room = S.push[0] <= lo_p - MIN_STEP + 1e-9
+    push_room = S.push[0] <= (beside if close else lo_p - MIN_STEP) + 1e-9
     for k in dict.fromkeys((cfg.get("asked_push") or {}).values()):  # approved: no budget or gap turns it down
         i = info[k]
         length = i["o1"] - i["o0"]
@@ -479,7 +503,12 @@ def plan(
             why = "another move already covers this piece"
         elif kd == "punch-in" and any(j in chosen and chosen[j]["kind"] == "punch-in" for j in (k - 1, k + 1)):
             why = "a punch-in right next to it already covers the cut"
-        elif kd == "punch-in" and k - 1 in chosen and chosen[k - 1]["kind"] == "push-in" and not push_room:
+        elif (
+            kd == "punch-in"
+            and k - 1 in chosen
+            and chosen[k - 1]["kind"] == "push-in"
+            and not (push_room or (close and chosen[k - 1].get("asked") and close - close_step >= 1.01 - 1e-9))
+        ):
             why = "no room for a push-in before the punch-in"
         elif kd == "push-in" and k + 1 in chosen and chosen[k + 1]["kind"] == "punch-in" and not push_room:
             why = "no room for a push-in before the next punch-in"
@@ -505,6 +534,9 @@ def plan(
         c = chosen[k]
         if c["kind"] != "punch-in":
             continue
+        if c.get("close"):
+            scale[k] = close
+            continue
         want = hi_p if (c["score"] >= STRONG or info[k]["after"]) else lo_p
         alt = lo_p if want == hi_p else hi_p
         scale[k] = want if last_tight is None or abs(want - last_tight) > 1e-9 else alt
@@ -519,19 +551,31 @@ def plan(
         span = (dur - S.push_dur[0]) / max(1e-9, S.push_dur[1] - S.push_dur[0])
         if c["kind"] == "punch-in":
             ctr = _centre(i["box"], scale[k])
-            why = _say("punch-in", mo, W)
+            why = _say("close-up" if c.get("close") else "punch-in", mo, W)
+            if c.get("close"):
+                why += f"; held at {close:.2f}x until the next cut"
             m = _move("punch-in", k, p, int(p["f0"]), f1, scale[k], scale[k], ctr, ctr, "hold", why, c["score"], head)
             m["cands"] = [{"scale": round(lo_p, 4), "score": round(1 - c["score"], 3)}, {"scale": round(hi_p, 4), "score": round(c["score"], 3)}]  # fmt: skip
+            if c.get("close"):
+                m["close"] = True
+                m["cands"] = [{"scale": 1.0, "score": round(1 - c["score"], 3)}, {"scale": round(close, 4), "score": round(c["score"], 3)}]  # fmt: skip
         elif c["kind"] == "push-in":
             f0 = max(int(p["f0"]), f1 - round(c["length"] * fps))
             nxt = scale[k + 1] if k + 1 < len(pieces) and scale[k + 1] > 1.0 else math.inf  # room under a next punch-in
+            if close and nxt < math.inf:
+                nxt = (close - close_step if c.get("asked") else beside) + MIN_STEP  # a clear step under a close-up
             # the cut back to wide after it steps at most HARD_MAX (qa moves_cut_step)
             s1 = min(S.push[0] + (S.push[1] - S.push[0]) * min(1.0, span), nxt - MIN_STEP, capped(S.push[1]), 1.0 + HARD_MAX)
             least = S.push[0]
             if c.get("asked"):  # an approved move in a short shot goes less far, never faster
                 far = 1.0 + S.slow_rate * (f1 - f0) / fps
                 s1, least = (
-                    min(max(S.push[0], S.push[0] + (S.push[1] - S.push[0]) * min(1.0, span)), far, nxt, capped(S.push[1])),
+                    min(
+                        max(S.push[0], S.push[0] + (S.push[1] - S.push[0]) * min(1.0, span)),
+                        far,
+                        nxt - (MIN_STEP if close else 0.0),
+                        capped(S.push[1]),
+                    ),
                     1.01,
                 )
             if s1 < least - 1e-9:
@@ -554,8 +598,9 @@ def plan(
         moves.append(m)
 
     if flow:
-        moves += _plan_flow(out, pieces, info, moves, set(chosen) | still, fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of)
-    covers, dissolves, seen = _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head)
+        moves += _plan_flow(out, pieces, info, moves, set(chosen) | still, fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of,
+                            beside=beside)  # fmt: skip
+    covers, dissolves, seen = _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside)
     moves += covers
     moves.sort(key=lambda m: m["f0"])
     for m in moves:
@@ -582,8 +627,14 @@ def plan(
             _move_anchor(part, pieces[part["piece"]], fps, ms)
         visible.extend(parts)
     moves = visible
+    if close:
+        _review_close(moves, framings, vetoes, frames, cap, head, close_step, cfg.get("_full") or {})
     for m in moves:
-        fr = next((v for v in framings if v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None)
+        fr = (
+            None
+            if m.get("close")
+            else next((v for v in framings if v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None)
+        )
         if fr is not None and m["kind"] in BOX_PUNCHES:
             # Preserve the ease and the wide endpoints, even when a card split the sampled path.
             old = max(q[1] for q in m["path"])
@@ -596,7 +647,8 @@ def plan(
             m["upscale"] = _round(peak / head)
             m["reason"] += f"; framed in review at {peak:.2f}x"
         elif fr is not None and m["kind"] not in COVER_KINDS and not m.get("flow"):
-            reframe(m, fr, cap, head)
+            up = next((q["scale0"] for q in moves if q.get("close") and q["f0"] == m["f1"]), math.inf)
+            reframe(m, fr, min(cap, up - close_step), head)  # a clear step under a close-up it leads into
         elif m.get("path") and _slow_rate(m) > S.slow_rate + 1e-9:
             # A source card can expose just the fastest part of an ease. Hold the
             # end away from the card so the adjoining visible shot stays continuous.
@@ -625,6 +677,26 @@ def plan(
     moves = kept
     if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
         moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, S.slow_rate)
+    if close:
+        gone = {m["piece"] for m in kept if m.get("close")} - {m["piece"] for m in moves if m.get("close")}
+        unclear = _unclear(pieces, moves, frames, opaque, close_step) | {k: NO_CLEAR_STEP for k in gone}
+        for j in (cfg.get("asked_push") or {}).values():  # an approved move is never given up for a close-up
+            if j + 1 in {m["piece"] for m in moves if m.get("close")} and not any(
+                m["piece"] == j and m["scale1"] > m["scale0"] + 1e-6 for m in moves
+            ):
+                unclear[j + 1] = "the approved storyboard moves in right before it"
+        full = {
+            int(m["piece"]): close
+            for m in kept
+            if m.get("close") and m.get("reviewed") and m["piece"] in unclear and m["piece"] not in (cfg.get("_full") or {})
+        }  # a reviewer's smaller scale that lost its clear step goes back to the planned one before it is given up
+        if full:
+            unclear = {k: why for k, why in unclear.items() if k not in full}
+        if unclear or full:  # plan the edit without these close-ups, so what is beside them gets its ordinary framing
+            again = {**cfg, "_unclear": (cfg.get("_unclear") or {}) | unclear, "_full": (cfg.get("_full") or {}) | full}
+            return plan(pieces, words, faces, fps, again, chapters=chapters, flags=flags, sentences=sentences,
+                        cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
+    close_cuts = {f for m in moves if m.get("close") for f in (int(m["f0"]), int(m["f1"]))}
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
     # Check the final camera path, including review edits. Cards show the unscaled source.
     total = max([frames, *(g.f1 for g in segments(moves))])
@@ -642,6 +714,8 @@ def plan(
         body = _body(info, k)
         if not (_boxes_match(a, b) and _boxes_match(left, right)) or (body is not None and body > POSE_MATCH):
             clean.add(f)  # displaced faces, or a moved body (#695): no dissolve of any kind mixes the two
+    face_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "face"}
+    clean |= close_cuts & face_cuts  # a close-up lands as a cut, however small the face is
     kept_d = []
     for d in dissolves:
         hid = opaque_cut(d["f"])
@@ -657,7 +731,7 @@ def plan(
             seen[d["piece"]] = "clean cut to avoid mixing displaced faces"
         else:
             kept_d.append(d)
-    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps)
+    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts)
     if min_step > 0:
         dissolves += _morph_cuts(
             out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
@@ -679,7 +753,7 @@ def plan(
         screen_cut = i["kind"] == "screen" and prev["kind"] == "screen"
         hidden = hidden_cut(opaque, f)
         morphed = any(d["f"] == f and d.get("morph") for d in dissolves)
-        if i["chapter"] and not screen_cut and not morphed:
+        if i["chapter"] and not screen_cut and not morphed and f not in close_cuts:
             why = "chapter start"
         elif k in vetoed_punch:
             why = "vetoed in review"
@@ -728,7 +802,7 @@ def plan(
         m.pop("_ord", None)
         crit = (
             ["what is said at the cut (salience)", "how it is said (pause, loudness, pitch)", "minimum gap and per-minute cap",
-             "differs from the previous punch-in", "within the headroom cap"]
+             "a clear step from the framing beside it" if m.get("close") else "differs from the previous punch-in", "within the headroom cap"]
             if m["kind"] == "punch-in"
             else ["the face jumps across the cut", "room for a static reframe (neighbouring framing)", "headroom cap", "B-roll opaque part"]
             if m["kind"] == "cut-cover"
@@ -792,7 +866,68 @@ def plan(
     out.dissolves = dissolves
     _judge_pushes(out, pieces, cfg)
     _say_why_empty(out, info, moves, S, thr, flow)
+    if close and not close_cuts and not vetoed_punch and any(i["kind"] == "face" for i in info):
+        why = sorted({c["reason"].split(": ", 1)[-1] for c in out.considered if c["subject"].startswith("punch-in")})
+        close_warn.append(
+            "moves.close_up: no close-up was placed ("
+            + ("; ".join(why[:3]) or f"no sentence reaches moves.min_salience {thr:g} right after a cut") + ")"
+        )  # fmt: skip
+    out.warnings += close_warn
     return out
+
+
+NO_CLEAR_STEP = "the framing beside it leaves no clear step to a close-up"
+
+
+def _close_scale(cfg: dict, cap: float, min_step: float) -> tuple[float, float, list[str]]:
+    """``moves.close_up``: the scale of a close-up under the headroom cap (0.0 = none), the least step it may make at a
+    cut (``moves.min_cut_step``; ``DELIBERATE_STEP`` when that is off or inside what qa allows any cut), and a
+    warning when the wish cannot be met."""
+    want = float(cfg.get("close_up") or 1.0)
+    step = min_step if min_step > MAX_CUT_STEP else DELIBERATE_STEP
+    if want <= 1.0 + 1e-9:
+        return 0.0, step, []
+    least, got = 1.0 + step, min(want, cap)
+    if want < least - 1e-9:
+        why = f"moves.close_up: {want:.2f}x is under the smallest clear step ({least:.2f}x, moves.min_cut_step): no close-ups"
+        return 0.0, step, [why]
+    if got < least - 1e-9:
+        why = f"moves.close_up: no room for close-ups: the recording allows {max(got, 0.0):.2f}x and a clear step needs {least:.2f}x"
+        return 0.0, step, [why]
+    if got < want - 1e-9:
+        return got, step, [f"moves.close_up: close-ups at {got:.2f}x instead of {want:.2f}x, the most the recording allows"]
+    return got, step, []
+
+
+def _review_close(moves, framings, vetoes, frames, cap, head, step, full) -> None:  # noqa: ANN001, PLR0913
+    """A reviewer's framing on a close-up, in place: its centre as asked, its scale kept a clear step above the framing
+    beside it (``full``: pieces where only the planned scale leaves one). One pulled out to the whole picture is a veto."""
+    sc, _, _ = sample(segments(moves), max([frames, *(g.f1 for g in segments(moves))]) + 1)
+    for m in [m for m in moves if m.get("close")]:
+        fr = next((v for v in framings if v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None)
+        if fr is None:
+            continue
+        asked = float(fr.get("scale", m["scale1"]))
+        if asked < 1.0 + MIN_STEP:
+            vetoes.append((m["kind"], float(m["src0"])))
+            continue
+        least = max(sc[max(0, m["f0"] - 1)], sc[m["f1"]] if m["f1"] < frames else 1.0) + step
+        least = max(least, full.get(m["piece"], 0.0))
+        reframe(m, {**fr, "scale": max(asked, least)}, cap, head)
+        if asked < least - 1e-9:
+            m["reason"] += f" at {m['scale1']:.2f}x, not {asked:.2f}x: a smaller step reads as an accident"
+
+
+def _unclear(pieces: list[dict], moves: list[dict], frames: int, opaque: list, step: float) -> dict[int, str]:
+    """The close-ups whose step in or out, on the final camera path, is under ``step`` (piece -> why)."""
+    sc, _, _ = sample(segments(moves), max([frames, *(g.f1 for g in segments(moves))]))
+    cuts = {int(p["f0"]) for p in pieces[1:]}
+    return {
+        int(m["piece"]): NO_CLEAR_STEP
+        for m in moves
+        if m.get("close")
+        and any(f in cuts and hidden_cut(opaque, f) is None and abs(sc[f] - sc[f - 1]) < step - 1e-6 for f in (m["f0"], m["f1"]))
+    }
 
 
 def _say_why_empty(out: Plan, info: list[dict], moves: list[dict], S: Style, thr: float, flow: bool) -> None:
@@ -908,7 +1043,7 @@ def _flow_centre(box: list[float] | None, s: float, off: float) -> tuple[float, 
     return (min(hi, max(lo, x)) if lo <= hi else cx), y
 
 
-def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of):  # noqa: ANN001, ANN202, PLR0913, C901, PLR0912, PLR0915
+def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of, beside=1.0):  # noqa: ANN001, ANN202, PLR0913, C901, PLR0912, PLR0915
     """Flow (``moves.flow``): the face pieces no moment took get one continuous, slowly eased camera path, so the frame
     is never still for long. The path is cut into moves of about ``Style.idle_s`` (at least ``min_gap_s``, inside
     ``max_per_min`` with the moments' moves): a slow push-in (up to ``Style.push[1]``, at most ``push[1] - 1`` per
@@ -917,7 +1052,8 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
     the speed carries across the cut; ``stroke`` = ``[part, parts]``). A move ends on a cut with a big face jump near
     its planned end and the next one starts ``FLOW_STEP`` tighter or wider there (the jump cut's cover); never two
     hard steps in a row, so other visible jumps inside the flow get the cut covers' dissolve. Where the flow meets a
-    piece it does not plan, the scale steps at most ``HARD_MAX``. A move the budget or a review veto refuses leaves the
+    piece it does not plan, the scale steps at most ``HARD_MAX``; into a close-up it ends at most at ``beside`` and after
+    one it starts wide. A move the budget or a review veto refuses leaves the
     previous one running longer (or the piece wide). Returns the moves (``flow`` true)."""
     smax = min(S.push[1], cap)
     if smax < 1.0 + FLOW_ROOM - 1e-9:
@@ -925,6 +1061,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         return []
     idle = float(out.cfg["_idle_s"])
     n = len(pieces)
+    tight = {m["piece"] for m in moves if m.get("close")}
     fixed = segments(moves) if moves else []  # the moments' moves, then each planned flow region (entries look back)
 
     def fixed_at(f: int) -> float:
@@ -966,7 +1103,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         vis, _big = jump(k0)
         prev_hard = k0 > 1 and step_at(int(pieces[k0 - 1]["f0"])) >= MIN_STEP - 1e-9
         s_in = min(e, smax)
-        if k0 == 0 or info[k0]["chapter"]:
+        if k0 == 0 or info[k0]["chapter"] or k0 - 1 in tight:
             s_in = 1.0
         elif vis and not prev_hard:
             if e - 1.0 >= MIN_STEP - 1e-9:
@@ -979,6 +1116,8 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         if k1 + 1 < n:  # meet the next piece within HARD_MAX; across a visible jump, change the framing by MIN_STEP
             nf = fixed_at(B)
             exit_ = (max(1.0, nf - HARD_MAX), nf + HARD_MAX, nf if jump(k1 + 1)[0] else None)
+            if k1 + 1 in tight:
+                exit_ = (1.0, max(1.0, beside), None)
         big_cuts = {int(pieces[k]["f0"]) for k in R[1:] if jump(k)[1]}
 
         strokes: list[dict] = []
@@ -1515,7 +1654,7 @@ def _morph_cuts(
     return kept
 
 
-def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps) -> list[dict]:  # noqa: ANN001, PLR0913
+def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
     """The dissolves the approved storyboard has between two parts, where the picture allows one."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
 
@@ -1534,6 +1673,8 @@ def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps) -> list[dict]
         why = (
             "the two parts run straight on, there is no cut to dissolve"
             if p is None
+            else "the picture cuts to or from a closer view there, so it stays a cut"
+            if f in close_cuts
             else "the speaker is in another place after it, so a dissolve would show two of them; it stays a cut"
             if f in clean
             else "another picture is shown there"
@@ -1574,7 +1715,7 @@ def _judge_pushes(out: Plan, pieces: list[dict], cfg: dict) -> None:
         out.odd[key] = ("adjusted" if "vetoed" in gone else "not_possible", why)
 
 
-def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: ANN001, ANN202, PLR0913
+def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0):  # noqa: ANN001, ANN202, PLR0913
     """Cut covers, the quiet category (never animated, no SFX, not counted in ``max_per_min`` / ``min_gap_s``): at a
     jump cut the moves leave unchanged, where the face visibly jumps (``_face_jump``), a static reframe alternates the
     piece between wide and ``S.cover`` (centred on the face, no animation); where the room for that is missing, or the
@@ -1586,6 +1727,7 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: 
     start = [sc[int(p["f0"])] if int(p["f0"]) < len(sc) else 1.0 for p in pieces]
     end = [sc[int(p["f1"]) - 1] if 0 < int(p["f1"]) <= len(sc) else 1.0 for p in pieces]
     fixed = {m["piece"] for m in moves}
+    tight = {m["piece"] for m in moves if m.get("close")}
     cov = min(S.cover, cap)
     static_ok = cov >= 1.0 + MIN_STEP - 1e-9
     covers: list[dict] = []
@@ -1644,6 +1786,7 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: 
             continue
         p = pieces[k]
         nxt_clash = k + 1 < n and k + 1 in fixed and abs(start[k + 1] - cov) < MIN_STEP - 1e-9
+        nxt_clash = nxt_clash or (k + 1 in tight and cov > beside + 1e-9)
         room = static_ok and k not in fixed and not nxt_clash and abs(cov - end[k - 1]) >= MIN_STEP - 1e-9
         score = min(1.0, max(delta / (2 * STATIC_PX), (body or 0.0) / (2 * POSE_JUMP)))
         if (delta >= STATIC_PX or big) and room:
@@ -1766,7 +1909,7 @@ def _say(kind: str, mo: dict, words: list[dict], secs: float = 0.0, s1: float = 
     elif kind == "push-in":
         text = f"push-in toward {label}: '{q}'"
     else:
-        text = f"punch-in on {label}: '{q}'"
+        text = f"{kind} on {label}: '{q}'"
     if mo["delivery"]:
         text += f" ({', '.join(mo['delivery'])})"
     if kind == "push-in":
@@ -1942,7 +2085,8 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     """qa gates on ``work/moves.json``: ``moves_smooth`` (per move the sampled scale and centre are monotonic and not
     stepped), ``moves_softness`` (effective upscale at most ``max_upscale``; any upscale above 1.0 is reported in
     ``info``), ``moves_jump_cuts`` (PF1: every jump cut that is not exempt changes the scale by ``MIN_STEP``) and
-    ``moves_cut_step`` (the instant scale step at every cut at most ``MAX_CUT_STEP``: a bigger one reads as a jolt;
+    ``moves_cut_step`` (the instant scale step at every cut at most ``MAX_CUT_STEP``: a bigger one reads as a jolt,
+    except into and out of a close-up the plan marks (``close``) when it is at least the plan's ``min_cut_step``;
     screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured) and ``moves_soft_pose`` (#426: no
     dissolve, soft or morph, whose two sides' face boxes differ by more than ``MATCH_PX``: two faces)."""
     moves = doc.get("moves") or []
@@ -1988,6 +2132,11 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         and not str(c.get("exempt") or "").startswith("hidden under")
         and not {int(c["f"]) - 1, int(c["f"])} & screen_f
     ]
+    ups = [m for m in moves if m.get("close") and m.get("kind") == "punch-in"]
+    at = {int(f) for m in ups for f in (m["f0"], m["f1"])}
+    least = max(float(doc.get("min_cut_step") or DELIBERATE_STEP), MAX_CUT_STEP)
+    meant = [(f, st) for f, st in steps if f in at and st >= least - 1e-6]  # the cuts to and from a planned close-up
+    steps = [x for x in steps if x not in meant]
     jarring = [f for f, st in steps if st > MAX_CUT_STEP + 1e-9]
     uncovered = uncovered_jumps(doc, sc)
     mixed, unmeasured = [], []  # a dissolve (soft or morph) over a pose the face box says differs: two faces
@@ -2034,6 +2183,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "max_cut_step": round(max((st for _f, st in steps), default=0.0), 4),
             "cut_step_limit": MAX_CUT_STEP,
             "jarring_cuts": jarring,
+            **({"close_ups": len(ups), "max_close_up_step": round(max((st for _f, st in meant), default=0.0), 4)} if ups else {}),
             "uncovered_jumps": uncovered,
             "mixed_pose_dissolves": mixed,
             "unmeasured_pose_dissolves": unmeasured,

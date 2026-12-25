@@ -350,7 +350,7 @@
   {@const words = spoken(d)}
   <div class="msg" data-testid="agent-decision">
     <div class="sentence">
-      <p>{#if d.video_t != null && !/\d+:[0-5]\d/.test(words.did)}<button class="btn sm ghost num" onclick={() => show(d.video_t)}>{fmtTime(d.video_t)}</button>{/if}{@render timed(words.did, d.video_t)}{words.why ? ' ' : ''}{#if words.why}<span class="why">{words.why}</span>{/if}</p>
+      <p>{#if d.video_t != null && !/\d+:[0-5]\d/.test(words.did)}<button class="time num" onclick={() => show(d.video_t)}>{fmtTime(d.video_t)}</button>{' '}{/if}{@render timed(words.did, d.video_t)}{words.why ? ' ' : ''}{#if words.why}<span class="why">{words.why}</span>{/if}</p>
       <button class="btn sm ghost dots" aria-label="Actions for {words.did}" aria-expanded={open.includes('actions-' + d.id)} onclick={() => toggle('actions-' + d.id)}>…</button>
     </div>
     {#if open.includes('actions-' + d.id)}
@@ -504,7 +504,7 @@
         <dl class="folded">
           {#each settledOn as d (d.id)}
             <div>
-              <dt>{d.about}<small>{d.by === 'person' ? 'You decided' : d.state === 'known' ? 'Already known' : 'I decided'}</small></dt>
+              <dt>{d.about}<small>{d.by === 'person' ? 'You decided' : d.by === 'agent' ? 'Your AI agent decided' : d.state === 'known' ? 'Already known' : 'I decided'}</small></dt>
               <dd>{d.chosen}{#if d.why && d.by === 'rushes'}<small class="why">{sentenceOf(d.why)}</small>{/if}</dd>
               {#if canWrite && (d.options.length > 1 || d.unknown)}<dd><button class="btn sm ghost" disabled={!s.board?.settled} aria-label="Let me decide this: {d.about}" onclick={() => reopen(d)}>{d.by === 'person' ? 'Change it' : 'Let me decide this'}</button></dd>{/if}
             </div>

@@ -39,14 +39,15 @@ class GateHelp:
 _CORRUPT = "The voice track is clipped or corrupted ({what} not a number)."
 _CORRUPT_FIX = "Try {track_hint}, or turn the de-esser off with audio.deesser = false, then re-run."
 
+LOWER_MUSIC = "Lower the music with sound.music_under_db. "  # final_dialogue, with music
+
 GATE_HELP: dict[str, GateHelp] = {
     # ---- sound (audio stage and qa)
     "integrated": GateHelp(
         "The sound level is outside the selected range.",
         "audio.target_lufs",
         "The finished loudness ({I} LUFS) missed the target ({target} LUFS) by more than the tolerance.",
-        "Check audio.target_lufs, or widen qa.loudness_tolerance; a voice with long silences or one loud burst may need "
-        "audio.compress = true.",
+        "Lower audio.target_lufs, or widen qa.loudness_tolerance: more level than this would squash the loudest sounds.",
         _CORRUPT.format(what="loudness"),
         _CORRUPT_FIX,
         "I",
@@ -84,9 +85,9 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     "final_dialogue": GateHelp(
         "The volume of the voice changes during the last few words.",
-        "sound.music_under_db",
+        None,  # sound.music_under_db when there is music (``failed_checks``)
         "Voice gain changes by more than 3 dB over the closing words.",
-        "Check the dialogue bus and lower the music with sound.music_under_db.",
+        "{closing_fix}Compare work/voice_bus.wav with the finished sound to hear where it changes.",
     ),
     "audible_tail": GateHelp(
         "The video ends with a stretch of silence.",
@@ -278,7 +279,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "cut.filler_words",
         "A filler sound (uh, um, er) is still in the captions although cut.fillers removes them.",
         "Read out/qa.json info.disfluency; add the word to cut.filler_words if the speaker uses another one, check that "
-        "transcribe.align ran (work/trims.json why: unaligned), or keep it on purpose with edits.json keep_trims.",
+        "transcribe.align ran (work/trims.json why: unaligned), take that one out in Review (edits.json cut_words), or keep it on purpose with edits.json keep_trims.",
     ),
     "edit_no_repeats": GateHelp(
         "A repeated phrase or a false start is still in the video.",
@@ -701,7 +702,8 @@ GATE_HELP: dict[str, GateHelp] = {
     "moves_cut_step": GateHelp(
         "The framing changes abruptly at a cut.",
         "moves.style",
-        "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt.",
+        "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt. Only "
+        "a planned close-up (moves.close_up) may step further, by at least moves.min_cut_step.",
         'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
         "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
         "a punch-in or cut cover makes the jolt again: lower or remove it.",
@@ -981,6 +983,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
         "re-run the thumbnails stage.",
     ),
+    "clear_of_burned_in_text": GateHelp(
+        "The thumbnail's words lie over text in the footage.",
+        "thumbnails.poster.position",
+        "The footage has text burned in (a counter, a clock, a caption), and the thumbnail's words cover some of it.",
+        "Set thumbnails.poster.position or thumbnails.band.position to the other edge, or choose another frame in Review.",
+    ),
     "clear_of_faces": GateHelp(
         "The thumbnail text covers a face.",
         "thumbnails.poster.position",
@@ -1060,6 +1068,14 @@ GATE_HELP: dict[str, GateHelp] = {
         'Say "put the captions at the bottom" (or in the middle): Rushes takes the nearest line there that stays clear of faces, and sets captions.position. '
         "To keep them where they are, set captions.over_faces = true: the check then only warns.",
         rerun_from="broll",
+    ),
+    "large_type": GateHelp(
+        "Words shown large cannot be read, or cover a face or a hand.",
+        "graphics.type",
+        "A spoken word set as large type has under 4.5:1 contrast on a frame, touches a face, a hand or an arm, or is too small on a phone; "
+        "info.large_type names the word and the frame.",
+        "Leave that sentence to the captions (edits.json type, off = true), move it (place), or set graphics.type.dark higher.",
+        rerun_from="spokentype",
     ),
     "overlay_overlap": GateHelp(
         "Two graphics cover each other.",
@@ -1257,7 +1273,8 @@ def lookup(gate: str) -> GateHelp | None:
 _UNKNOWN = {
     "pause_where": "",
     "track_hint": "the raw microphone track (ingest.audio_track)",
-    "repeat_fix": "cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
+    "closing_fix": "",
+    "repeat_fix": "take the extra word out in Review (edits.json cut_words), cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
 }
 
 

@@ -1,0 +1,107 @@
+"""The slices of the suite CI runs (tests/sharding.py): balanced by measured times, and no test is ever lost."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from . import sharding
+
+_p = Path(__file__).resolve().parents[1] / "scripts/ci/test_times.py"
+_spec = importlib.util.spec_from_file_location("test_times", _p)
+T = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(T)
+
+PLAIN = frozenset()
+files = st.dictionaries(st.text("abc", min_size=1, max_size=4), st.integers(1, 50), max_size=30)
+
+
+@given(files, st.integers(1, 8), st.dictionaries(st.text("abc", min_size=1, max_size=4), st.floats(0, 900), max_size=30))
+def test_every_file_is_in_exactly_one_shard(tests, count, known):
+    owner = sharding.split(tests, count, known)
+    assert owner.keys() == tests.keys() and all(0 <= k < count for k in owner.values())
+    assert owner == sharding.split(dict(reversed(tests.items())), count, known), "every job computes the same split"
+
+
+def test_the_slices_are_even_in_time_and_the_first_leaves_room_for_the_budgets():
+    known = {f"f{i}": float(s) for i, s in enumerate([600, 500, 400, 300, 200, 100, *[10] * 90])}
+    tests = dict.fromkeys(known, 3)
+    owner = sharding.split(tests, 3, known, first_extra_s=100)
+    load = [sum(s for f, s in known.items() if owner[f] == k) for k in range(3)]
+    assert max(load[0] + 400, *load[1:]) - min(load[0] + 400, *load[1:]) <= 20, load
+
+
+some = st.lists(
+    st.tuples(st.sampled_from([0, 0, 0, 7, 30, 90]), st.sampled_from(["", "sample_run", "built", "approved_run"])), max_size=80
+)
+
+
+@given(some, st.integers(1, 6))
+def test_the_order_keeps_every_test_once(rows, workers):
+    tests = [(f"t{i}", frozenset({f} - {""})) for i, (_, f) in enumerate(rows)]
+    got = sharding.order(tests, workers, {f"t{i}": s for i, (s, _) in enumerate(rows) if s})
+    assert sorted(got) == list(range(len(tests)))
+
+
+def test_every_worker_begins_with_slow_tests_and_only_the_first_with_the_sample_run():
+    sample = frozenset({"sample_run"})
+    slow = {f"s{i}": 100.0 - i for i in range(8)} | {f"r{i}": 50.0 - i for i in range(4)}
+    tests = [(f"q{i}", PLAIN) for i in range(88)] + [(n, sample if n[0] == "r" else PLAIN) for n in slow]
+    out = [tests[i] for i in sharding.order(tests, 4, slow)]
+    size = len(tests) // 4
+    first = [out[k * size] for k in range(4)]
+    assert all(name in slow for name, _ in first)
+    assert [name[0] for name, _ in first] == ["r", "s", "s", "s"]
+
+
+def test_the_tests_of_one_shared_run_go_to_one_worker():
+    tests = [(f"q{i}", PLAIN) for i in range(60)] + [(f"b{i}", frozenset({"sample_run", "built"})) for i in range(4)]
+    out = sharding.order(tests, 4, {})
+    assert {out.index(i) // 16 for i in range(60, 64)} in ({0}, {1}, {2}, {3})
+
+
+def test_the_times_are_read_from_what_pytest_prints(tmp_path):
+    run = "{a}s call     tests/test_a.py::test_x[a b]\n9.00s setup    tests/test_a.py::test_x[a b]\n1.50s call     tests/test_a.py::test_y\n"
+    got = T.read([run.format(a="6.00"), "2026-01-01T00:00:00Z " + run.format(a="8.00"), run.format(a="30.00")])
+    assert got == {"files": {"tests/test_a.py": 9.5}, "slow": {"tests/test_a.py::test_x[a b]": 8.0}}
+
+
+def test_the_kept_times_can_be_used():
+    kept = sharding.times()
+    assert kept == json.loads(sharding.TIMES.read_text(encoding="utf-8")) and kept.keys() == {"files", "slow"}
+    assert all(s >= 0 for part in kept.values() for s in part.values())
+    known = [f for f in kept["files"] if (sharding.TIMES.parents[1] / f).exists()]
+    assert len(known) > 0.8 * len(kept["files"]), "most of the files are gone: run scripts/ci/test_times.py again"
+
+
+@pytest.mark.parametrize("shard", [1, 2, 3])
+def test_a_slice_is_what_split_says(slices, shard):
+    """The hook itself (conftest.pytest_collection_modifyitems): the three slices of these files are the whole."""
+    assert slices[shard - 1]
+    everything = [t for part in slices for t in part]
+    assert len(everything) == len(set(everything)) == len(slices.all)
+
+
+@pytest.fixture(scope="module")
+def slices():
+    import os
+    import subprocess
+    import sys
+
+    names = [f"tests/{n}.py" for n in ("test_tooling", "test_ci_scripts", "test_no_runner_retry", "test_sharding")]
+
+    def collected(shard):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "RUSHES_TEST_"))} | {
+            "RUSHES_TEST_SHARD": shard
+        }
+        cmd = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *names]
+        out = subprocess.run(cmd, env=env, cwd=_p.parents[2], capture_output=True, encoding="utf-8", check=True).stdout
+        return [line for line in out.splitlines() if "::" in line]
+
+    class Parts(list):
+        all = collected("")
+
+    return Parts(collected(f"{k}/3") for k in (1, 2, 3))

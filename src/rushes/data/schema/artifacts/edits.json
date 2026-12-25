@@ -31,6 +31,14 @@
       },
       "description": "word-level trims to keep (veto), by anchor (trim:<rush>:<ms0>-<ms1>) or review-pack id (trim:<hex>) from work/trims.json"
     },
+    "cut_words": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^word:[A-Za-z0-9_-]+:[0-9]+-[0-9]+$"
+      },
+      "description": "words to take out one by one, whatever the storyboard or the cut decided: word:<rush>:<start>-<end> in milliseconds of the recording, the word's times in work/words.json (a longer stretch names every word whose middle lies in it). work/trims.json hand says how each was cut"
+    },
     "cut_spans": {
       "type": "array",
       "items": {
@@ -203,6 +211,276 @@
         "additionalProperties": false
       },
       "description": "caption overrides: change the text of, or hide, the cue that starts on the word at take time t"
+    },
+    "scenes": {
+      "type": "array",
+      "description": "drawn scenes: one written by hand or by an agent (scene, with words), or hide: true to leave out the one the rules draw there",
+      "items": {
+        "type": "object",
+        "required": [
+          "t"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "take time (s) of the first word the scene covers"
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "how many kept words it covers from there on; the steps count them from 0"
+          },
+          "scene": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "objects",
+              "steps"
+            ],
+            "properties": {
+              "objects": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 8,
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_]{0,23}$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "icon": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "icon",
+                        "map",
+                        "chart"
+                      ]
+                    }
+                  }
+                }
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 14,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "word",
+                    "do",
+                    "of"
+                  ],
+                  "properties": {
+                    "word": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "do": {
+                      "enum": [
+                        "show",
+                        "next",
+                        "become",
+                        "count",
+                        "share",
+                        "number",
+                        "label",
+                        "map",
+                        "place",
+                        "bar"
+                      ]
+                    },
+                    "of": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000.0
+                            },
+                            "before": {
+                              "type": "string",
+                              "maxLength": 3
+                            },
+                            "after": {
+                              "type": "string",
+                              "maxLength": 9
+                            },
+                            "source": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 60
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "label": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "text",
+                            "source"
+                          ],
+                          "properties": {
+                            "text": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            },
+                            "source": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 60
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "place": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "hide": {
+            "const": true,
+            "description": "no scene there"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "scene",
+              "words"
+            ]
+          },
+          {
+            "required": [
+              "hide"
+            ]
+          }
+        ]
+      }
+    },
+    "type": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "t"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "take time (s) of the group's first word (work/type.json groups at)"
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "how many words the group holds from there on"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "what the group says instead"
+          },
+          "big": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "which word of the group is large, from 0; -1: none"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "words on each line"
+          },
+          "size": {
+            "type": "number",
+            "minimum": 0.4,
+            "maximum": 2,
+            "description": "times the usual size"
+          },
+          "place": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "the block's centre, shares of the frame"
+          },
+          "shift": {
+            "type": "number",
+            "minimum": -5,
+            "maximum": 5,
+            "description": "seconds the words show later (negative: earlier)"
+          },
+          "off": {
+            "const": true,
+            "description": "the group is left to the captions"
+          }
+        }
+      },
+      "description": "spoken words shown as large type (graphics.type.where): change a group of words, move it or leave it out"
     },
     "moves": {
       "type": "array",

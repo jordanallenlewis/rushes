@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any
 
-from .gatehelp import explain, lookup, pause_where, plain_detail
+from .gatehelp import LOWER_MUSIC, explain, lookup, pause_where, plain_detail
 from .lint import MIN_FLASH_S
 
 # Only these paths refer to edit time. Add the lead-in exactly once.
@@ -87,6 +87,7 @@ _MEASURES = {
     "broll_readable": ("broll_unreadable.0.opaque_s", "broll_unreadable.0.read_s"),
     "broll_focus_legible": ("broll_focus_small.0.phone_px", "broll_focus_small.0.min_px"),
     "captions_clear_of_faces": ("captions_clear_of_faces.share", "captions_clear_of_faces.fail_over"),
+    "large_type": ("large_type.lowest.contrast", "large_type.min_contrast"),
     "caption_broll_text": ("caption_broll_text.covered.0.overlap", 0),
     "card_broll_text": ("card_broll_text.covered.0.overlap", 0),
     "insert_start_jump": ("insert_edges.insert_start.ratio", 2),
@@ -257,6 +258,10 @@ def failed_checks(
         facts = speech_facts(info)
         if gate == "first_choice":
             facts |= {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+        elif gate == "final_dialogue":  # without music there is no music to lower
+            if _get(info, "final_dialogue_music"):
+                key = "sound.music_under_db"
+                facts |= {"closing_fix": LOWER_MUSIC}
         elif gate == "pauses":
             limit = limit if (planned := number("pauses.over.0.limit_s")) is None else planned
             facts |= {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}

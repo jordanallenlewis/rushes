@@ -37,7 +37,7 @@ Upgrading from 0.3: <one line, or a link to the migration notes>.
 <generated>
 
 Thanks to @handle, @handle and @handle for their first contributions.
-[Quick start](https://github.com/jordanallenlewis/rushes#quick-start-60-seconds) ·
+[Quick start](https://github.com/jordanallenlewis/rushes#quick-start) ·
 [Docs](https://github.com/jordanallenlewis/rushes/tree/main/docs) · [rushes.cloud](https://rushes.cloud)
 ```
 

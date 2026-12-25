@@ -13,10 +13,11 @@
   import LiveScrub from '../components/LiveScrub.svelte';
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
+  import ModelNotice from '../components/ModelNotice.svelte';
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
     if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
@@ -118,6 +119,8 @@
     } catch (error) { app.error(error, `Could not sign off the ${group}`); }
     finally { busy = false; }
   }
+  // from the first step on: finished steps are skipped when nothing about them changed, also after an update
+  const resume = () => startRun();
   async function rerun() {
     if (!selected) return;
     try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
@@ -137,9 +140,10 @@
         {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
         allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
         ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}
-        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
+        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
       />
     {/if}
+    {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}
     {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
     {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}
       <details><summary>Outputs and versions</summary>
@@ -161,6 +165,9 @@
   summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
   .run-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-5); min-height: 0; flex: 1; container-type: size; }
   .top { min-width: 0; max-height: min(38dvh, 48cqh); overflow: auto; }
+  /* it scrolls, so it clips what is outside it: the focus ring of a button at its edge is drawn inside the button */
+  .top :global(.btn:focus-visible) { outline-offset: -2px; }
+  .top :global(.btn.primary:focus-visible) { outline-offset: -4px; outline-color: var(--c-accent-text); }
   /* what went wrong comes before the picture: it gets the room it needs */
   .top.open { max-height: 72cqh; }
   .preview { min-height: 0; }

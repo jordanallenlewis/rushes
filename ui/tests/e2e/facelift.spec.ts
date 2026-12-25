@@ -515,8 +515,12 @@ test.describe('review', () => {
     await page.keyboard.press('Control+Alt+i');
     await expect(page.getByRole('complementary', { name: 'Run assistant' })).toBeHidden();
     await expect.poll(async () => (await stage.boundingBox())!.width).toBeGreaterThanOrEqual(1240);
-    // the picture has a poster, so the pane is never an empty black box while the video loads
-    await expect(page.locator('.stage video')).toHaveAttribute('poster', /.+/);
+    // the picture has a poster, so the pane is never an empty black box while the video loads: the video's start, not its
+    // end, and only until the video itself is there
+    await expect(page.locator('.stage video')).not.toHaveAttribute('poster');
+    await page.route('**/media/sample-take/talking-head/master*', () => {}); // it never loads
+    await page.reload();
+    await expect(page.locator('.stage video')).toHaveAttribute('poster', /live\/render\/0\.jpg/);
   });
 
   test('few boxes: at most 30 bordered elements, none nested more than two deep, 5 radii, 4 button heights', async ({ page }) => {
@@ -611,6 +615,31 @@ test.describe('review', () => {
     await expect(page.getByRole('button', { name: /^Apply \d+ changes?$/ })).toBeEnabled();
   });
 
+  test('the list stays while the decisions are read again: a key pressed meanwhile acts, and the focus is kept', async ({ page }) => {
+    const gate = () => {
+      let open = () => {};
+      return { shut: new Promise<void>((done) => (open = done)), open: () => open() };
+    };
+    const [cut, second] = [gate(), gate()];
+    let shown = false;
+    // the page asks for the decisions again once it knows the cut: that comes only after the list is there
+    await page.route('**/data/edl*', async (route) => { await cut.shut; await route.continue(); });
+    await page.route('**/review-pack*', async (route) => { if (shown) await second.shut; await route.continue(); });
+    await review(page);
+    shown = true;
+    const asked = page.waitForRequest('**/review-pack*');
+    cut.open();
+    await asked;
+    const row = decisions(page).locator('li.dec[aria-current="true"] button.body');
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    const again = page.waitForResponse('**/review-pack*');
+    second.open();
+    await again;
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+  });
+
   test('Apply is off with the reason while nothing is pending; N puts the caret in the note bar, D in the agent’s one box', async ({ page }) => {
     await review(page);
     const apply = page.getByRole('button', { name: 'Apply', exact: true });
@@ -640,7 +669,7 @@ test.describe('review', () => {
     const head = (await tl.getByTestId('playhead').boundingBox())!;
     const over = (await page.getByTestId('overview').boundingBox())!;
     const notes = (await tl.locator('.lane.pins').boundingBox())!;
-    expect(head.width).toBe(1);
+    expect(head.width).toBe(2); // in the text colour, so it is heavier than a cut line (1 px)
     expect(head.y).toBeLessThanOrEqual(over.y);
     expect(head.y + head.height).toBeGreaterThanOrEqual(notes.y + notes.height - 1);
     // a click on the overview moves the playhead there and the detail window with it
@@ -740,7 +769,7 @@ test.describe('run', () => {
     await expect(steps).toBeHidden();
   });
 
-  test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
+  test('dark mode: nothing on the run screen is blue or purple; colour is only gold and danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
     await page.locator('.phases button').first().click(); // the steps and the lanes too
@@ -765,7 +794,7 @@ test.describe('run', () => {
       };
       // the hues that are allowed to carry colour, read from the tokens themselves
       const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
-      const allowed = ['--c-success', '--c-warning', '--c-danger', '--c-playhead'].map((name) => {
+      const allowed = ['--c-you', '--c-danger'].map((name) => {
         probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         probe.fillRect(0, 0, 1, 1);
         const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
@@ -839,12 +868,12 @@ test.describe('background tasks', () => {
     // over, it stays in the list for the day
     await expect(row).toHaveAttribute('data-state', 'cancelled');
     await expect(row).toContainText(/Cancelled just now/);
-    await expect(row.getByRole('button', { name: 'Open video' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Outputs' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
   });
 
-  test('a run that finished today stays listed with Review and Open video', async ({ page }) => {
+  test('a run that finished today stays listed with Review and Outputs', async ({ page }) => {
     const now = Date.now() / 1000;
     await fakeRuns(page, 'obs-take', () => [going('sample-take', now - 400, { state: 'done', ended: now - 300 }), going('obs-take', now - 2 * 86400, { state: 'done', ended: now - 86400 - 60 })]);
     await home(page);
@@ -853,7 +882,7 @@ test.describe('background tasks', () => {
     await expect(pop.locator('.task')).toHaveCount(1);
     const row = pop.locator('.task[data-run="fake-sample-take"]');
     await expect(row).toContainText('Finished 5 min ago');
-    await expect(row.getByRole('button', { name: 'Open video' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Outputs' })).toBeVisible();
     await row.getByRole('button', { name: 'Review' }).click();
     await expect(page).toHaveURL(/\/take\/sample-take\/talking-head\/review$/);
     await expect(pop).toBeHidden();
@@ -912,7 +941,7 @@ test.describe('home', () => {
     await rows.nth(2).hover();
     await expect(actions).toHaveCSS('opacity', '1');
     await page.mouse.move(0, 0);
-    await rows.nth(2).getByRole('button', { name: 'Open video', exact: true }).focus();
+    await rows.nth(2).getByRole('button', { name: 'Open', exact: true }).focus();
     await expect(actions).toHaveCSS('opacity', '1');
   });
 
@@ -1091,7 +1120,7 @@ test.describe('outputs', () => {
     // the inspector's Item tab says what the file is
     const item = page.getByRole('tabpanel');
     await expect(item).toContainText('master.mp4');
-    await expect(item).toContainText(/out\/master\.mp4/);
+    await expect(item).toContainText('talking-head/out'); // the folder's name, not the full path
   });
 
   test('export, reveal and copy the path from the keyboard', async ({ page, context }) => {

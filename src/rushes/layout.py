@@ -57,6 +57,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from heapq import heappop, heappush
 
 import numpy as np
@@ -244,9 +245,15 @@ def frame_units(units: list[Unit], pieces: list[Piece], runtime: float, fps: flo
         u.f0, u.f1 = bounds[k], bounds[k + 1]
 
 
+@lru_cache(maxsize=4096)
+def _tokens(phrase: str) -> list[str]:
+    """The words of a cue as they are compared. The cues of a style are looked for in every sentence."""
+    return [t for t in (norm(x) for x in phrase.split()) if t]
+
+
 def _find(toks: list[str], phrase: str) -> int | None:
     """Index of the first token where ``phrase`` (normalised words) occurs as consecutive whole tokens."""
-    pt = [t for t in (norm(x) for x in phrase.split()) if t]
+    pt = _tokens(phrase)
     if not pt:
         return None
     for k in range(len(toks) - len(pt) + 1):

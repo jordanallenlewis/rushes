@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import examples from '../../../tests/data/edit-log-examples.json';
-import { addUp, leanedOn, reasons, type Operation } from '../../src/lib/editLog';
+import { addUp, leanedOn, plain, reasons, type Operation } from '../../src/lib/editLog';
 
 const operations = examples.operations as Record<string, Operation>;
 it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: string[]; expected: unknown; keys?: string[] }[])('$name', ({ start, ops, expected, keys }) => {
@@ -52,4 +52,10 @@ describe('leanedOn', () => {
     expect(leanedOn(rows, [], 'b')).toBe(false);
     expect(leanedOn(rows, [], 'd')).toBe(false);
   });
+});
+
+it('names the large words of a part, and refuses an empty change to them', () => {
+  expect(plain('beats/a/type@11415', { a: 'Records' })).toBe('the large type in \u201cRecords\u201d');
+  const bad = { ...operations.words, set: [{ entry: 'beats/a/type@1', to: { type: {} } }] };
+  expect(() => addUp({}, [bad])).toThrow();
 });

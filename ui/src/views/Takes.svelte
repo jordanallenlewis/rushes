@@ -108,8 +108,8 @@
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
     if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile });
     if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
-    if (state.action.id === 'review') return app.go({ view: 'review', take: t.take, profile });
-    if (state.action.id === 'open') return app.go({ view: app.caps.outputs ? 'outputs' : 'review', take: t.take, profile });
+    // a finished project opens where its video plays and can be changed; the files are one tab further
+    if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
     return void start(t.take, profile);
   }
   async function tryExample() { trying = true; try { const r = await app.client.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
@@ -161,7 +161,7 @@
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
+  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
   {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
@@ -171,12 +171,13 @@
 {/snippet}
 {#snippet actions(r: Row)}
   <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
-  {#if r.state.kind === 'done'}<button class="btn sm ghost" onclick={() => app.go({ view: 'review', take: r.t.take, profile: r.profile })}>Review</button>{/if}
+  {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
   {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
-{#if takes?.length}
+<!-- the row is there while the list loads: the cards do not move down when it has come -->
+{#if takes?.length || (takes === null && !failed)}
   <div class="display">
     <div class="filters" role="group" aria-label="Show">
       {#each HOME_FILTERS as f (f.id)}
@@ -184,7 +185,7 @@
       {/each}
       {#if app.caps.projects && hiddenCount}<button class="chip" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye-off" size={12} />Hidden<span class="num n">{hiddenCount}</span></button>{/if}
     </div>
-    <span class="count num" aria-live="polite">{shown.length} {shown.length === 1 ? 'project' : 'projects'}</span>
+    <span class="count num" aria-live="polite">{#if takes}{shown.length} {shown.length === 1 ? 'project' : 'projects'}{/if}</span>
     <label class="sort"><span class="sr-only">Sort by</span>
       <select class="input" value={sort} onchange={(e) => setSort(e.currentTarget.value)}><option value="recent">Last run</option><option value="name">Name</option></select>
     </label>
@@ -277,6 +278,7 @@
   .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
   .chip { flex: none; border: 0; background: transparent; }
   .chip:hover { color: var(--c-text); }
+  .chip:focus-visible { outline-offset: -2px; }
   .chip[aria-pressed='true'] { background: var(--c-hover); color: var(--c-text); }
   .chip .n { color: var(--c-faint); }
   .count { flex: none; color: var(--c-faint); font-size: var(--fs-sm); }
@@ -311,7 +313,7 @@
   .state.run { color: var(--c-text); }
   .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
   .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: var(--c-warning); }
+  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
   .state.ask .dot { background: var(--c-text); }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }

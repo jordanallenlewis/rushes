@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
   Capabilities,
@@ -79,6 +80,7 @@ import type {
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
 import type { ThreadSay } from './thread';
+import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
 
@@ -192,6 +194,7 @@ export class Client {
     return {
       feedback: !!caps.feedback,
       draft: !!caps.draft,
+      pause: caps.pause !== false,
       open_folder: !!caps.open_folder,
       frame_history: !!caps.frame_history,
       thread: caps.thread === true,
@@ -203,6 +206,7 @@ export class Client {
       new_take: caps.new_take === true,
       upload: caps.upload === true,
       upload_resume: caps.upload_resume === true,
+      imports: caps.imports === true,
       doctor: caps.doctor === true,
       example: caps.example === true,
       source_media: caps.source_media === true,
@@ -222,6 +226,7 @@ export class Client {
       keep: caps.keep === true,
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
+      live_edit: caps.live_edit === true,
       hub: caps.hub === true,
     };
   }
@@ -266,12 +271,24 @@ export class Client {
     return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile, rev });
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
-  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
+  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true }): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, choice ?? {}, { profile });
   }
   /** What Apply would make again for these decisions; nothing is written. */
   previewFeedback(take: string, profile: string, feedback: Feedback): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, { dry_run: true, feedback }, { profile });
+  }
+  /** The planned edit as it plays before it is rendered (#1050); `rev` of the last answer: only when it changed. */
+  planned(take: string, profile: string, rev?: string): Promise<LiveAnswer> {
+    return this.get<LiveAnswer>(`api/takes/${enc(take)}/live`, { profile, rev });
+  }
+  liveUrls(take: string, profile: string): LiveUrls {
+    return {
+      light: (key, path) => this.light(take, key, path),
+      still: (key, at) => this.light(take, key, 'still.jpg', at),
+      sound: (name, stamp) => this.url(`media/${enc(take)}/${enc(profile)}/@sound/${name}.wav`, { v: stamp }, true),
+      font: (key) => this.url(`media/${enc(take)}/@font/${key}`, {}, true),
+    };
   }
   /** Every change of the edit, its named versions, and what the video does not show yet. */
   edits(take: string, profile: string): Promise<EditsView> {
@@ -293,8 +310,8 @@ export class Client {
     return this.get<DoctorAnswer>('api/doctor');
   }
   /** `rushes thread show`: the take's steering thread (#40), as saved; it survives a reload and a serve restart. */
-  thread(take: string): Promise<Thread> {
-    return this.get<Thread>(`api/takes/${enc(take)}/thread`);
+  thread(take: string, profile?: string): Promise<Thread> {
+    return this.get<Thread>(`api/takes/${enc(take)}/thread`, { profile });
   }
   /** `rushes thread say`, then the run it needs (with the body's sign-off choice, never chosen by serve). */
   say(take: string, body: ThreadSay): Promise<ThreadSaid> {
@@ -529,6 +546,7 @@ export class Client {
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */
   music(take: string, profile: string, mood: string): string { return this.url(`media/${enc(take)}/@music/${enc(mood)}`, { profile }, true); }
+  typeFont(take: string, pair: string, level: 'small' | 'big'): string { return this.url(`media/${enc(take)}/@type/${enc(pair)}/${level}`, {}, true); }
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string, at?: number): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, { at }, true); }
@@ -559,6 +577,14 @@ export class Client {
   styleBack(profile: string): Promise<{ version: number }> { return this.post(`api/profiles/${enc(profile)}/back`, {}); }
   stylePublish(profile: string, body: Record<string, string | number>, signal?: AbortSignal): Promise<StylePlan> { return this.request('POST', `api/profiles/${enc(profile)}/publish`, {}, body, signal); }
 
+  /** What the server copies into this project from places like Google Drive, and which places it has. */
+  imports(take?: string): Promise<Imports> { return this.get<Imports>('api/imports', { take }); }
+  /** Puts a recording that is with the server already (`here`) into this project. */
+  useImport(take: string, id: string): Promise<unknown> { return this.post('api/imports', { take, id }); }
+  /** Stops a copy, or takes a failed one off the list. */
+  dropImport(id: string): Promise<unknown> { return this.request('DELETE', `api/imports/${enc(id)}`); }
+  /** The page that opens in a window of its own, where the person picks the file. */
+  importUrl(take: string, place: string): string { return this.url(`api/imports/start/${enc(place)}`, { take }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
   async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);

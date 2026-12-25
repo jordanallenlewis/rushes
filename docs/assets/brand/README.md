@@ -57,25 +57,26 @@ never carries a maintainer's or contributor's personal brand (their logo, intro 
 | Ground | `#0b0b0c` | Backgrounds, video plates |
 | Surface | `#141416` | Panels, cards |
 | Line | `#2e2e33` | Borders, rules |
-| Ink | `#ededef` | Text, the accent (emphasis by weight or underline, not hue) |
+| Ink | `#ededef` | Text, the main button (emphasis by weight or underline, not hue) |
 | Muted | `#8b8b95` | Secondary text |
 | Graphics palette | `#ededef`, `#a9a9b2`, `#6b6b75` | Default stroke colours for motion graphics (`graphics/cinetic`) |
 | Type | Inter; JetBrains Mono for code and figures | Both under the SIL Open Font License |
 
-### Launch films: the Aurora palette
+### The one accent: gold
 
-Release and launch films may add the Aurora palette on top of the tokens above. Each colour carries one meaning and is
-never decoration:
+Rushes is black, white and neutral grey with one accent, the gold of GitHub's star. Official material uses no other
+hue: no gradients, colour fields or glows in other colours, in the program, on the site or in films.
 
 | Token | Value | Meaning |
-| --- | --- | --- |
-| Cut | `#FF3DCB` | Something Rushes removes or proposes to remove |
-| Built | `#7B61FF` | Something Rushes built or reasoned (layers, decision reasons) |
-| You | `#2EE6B6` | Something the person did (Undo, Keep, a config change, Star) |
+|---|---|---|
+| Gold | `#e3b341` | You: what the person picked, did or changed (Undo, Keep, a dragged cut, Star) |
+| Gold on light | `#a67c00` lines and fills, `#8e6400` words | The same gold on a light ground, where `#e3b341` is too pale to read |
 | Paper | `#f4f4f2` | Light ground for config and code panels |
 
-Colour fields, gradients and glows in these hues are allowed behind type and footage. The mark itself stays one solid
-colour as described above: no Aurora colours, gradients or glows on it.
+What Rushes built and keeps is white (solid, in the text colour); what it cut out is dim grey and hatched, struck
+through, hollow or lower. Gold is rare: one or two places in a frame, or it says nothing. The full grammar, with the
+measured contrast, is in `docs/design/DESIGN.md` 8.10. The mark itself stays one solid black or white as described
+above: never gold.
 
 A profile's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
 Rushes'.

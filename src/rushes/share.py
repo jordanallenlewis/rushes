@@ -411,6 +411,7 @@ _shared(
     "how the camera moves",
     "style cover_screen_cuts flow over_headroom",
     min_cut_step=(0, 0.5),
+    close_up=(1, 1.5),
     idle_s=(0, 60),
     max_per_min=(0, 30),
     min_gap_s=(0, 120),
@@ -490,13 +491,25 @@ _shared("graphics.lower_third", "the card's template and place", "at", template=
 _shared("graphics.title_card", "the card's template and time", template=_template, hold=(0, 15))
 _shared("graphics.end_card", "the card's template", template=_template)
 _shared("graphics.end_screen", "the end screen's shape and time", "layout side background", hold=(5, 20))
-_shared("graphics.type", "how words enter on a card", "entrance", accent=(0, 4))
+_shared(
+    "graphics.type",
+    "how words enter on a card, and how spoken words are set large",
+    "entrance where fonts side colour",
+    accent=(0, 4),
+    size=(0.5, 1.6),
+    dark=(0.4, 0.97),
+    max_zoom=(1, 2),
+)
 _shared("graphics.credit", "where a credit line sits", "place when", size=(16, 80))
 _shared("graphics.params", "colours and layout of the cards", "endscreen_layout", palette=_at_most(8))
 for _card in ("lower_third", "title_card", "end_card", "end_screen"):
     _local(f"graphics.{_card}", "the text of one video", "title subtitle")
 _local("graphics.credit", "names the footage of one video", "text main")
 _local("graphics", "texts and web addresses of one video", "callouts quotes links")
+_shared(
+    "scenes", "where explained things are drawn, and how", "enabled style paper ink accent fonts", most=(0, 20), apart_s=(0, 600)
+)
+_never("scenes", "asks a language model", "llm")
 _shared(
     "captions",
     "how captions look and read",

@@ -3,7 +3,7 @@ import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, Si
 import { DECISION_ID, PROPOSED } from './changes';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
 
-export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption';
+export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
 
 export interface Decision {
   id: string;
@@ -24,10 +24,12 @@ export interface Decision {
 
 export const KIND_COLOR: Record<DecisionKind, string> = {
   cut: 'var(--c-muted)', removed: 'var(--c-faint)', chapter: 'var(--c-muted)', graphic: 'var(--c-muted)',
-  overlay: 'var(--c-muted)', caption: 'var(--c-muted)', trim: 'var(--c-line-strong)', move: 'var(--c-muted)',
+  overlay: 'var(--c-muted)', caption: 'var(--c-muted)', trim: 'var(--c-line-strong)', move: 'var(--c-muted)', picture: 'var(--c-muted)', sound: 'var(--c-muted)',
 };
 
-const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7 };
+const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7, picture: 5, sound: 8 };
+
+const SOUND: Record<string, string> = { music: 'Music', ambience: 'Room sound', sfx: 'Sound effect' };
 
 function trim(s: string | undefined, n = 140): string {
   const t = (s ?? '').replace(/\s+/g, ' ').trim();
@@ -70,6 +72,10 @@ export function decisions(pack: ReviewPack): Decision[] {
   }
   for (const o of pack.overlays)
     out.push({ id: o.id, rev: o.rev, kind: 'overlay', t0: o.out0, t1: o.out1, label: overlayName(String(o.kind)), text: plainOverlay(String(o.owner)), stale: o.stale, votable: true });
+  for (const [list, label] of [[pack.broll, 'Extra footage'], [pack.cards, 'Source card'], [pack.layout, 'Full-screen camera']] as const)
+    for (const b of list ?? []) out.push({ id: b.id, rev: b.rev, kind: 'picture', t0: b.out0, t1: b.out1, label, text: trim(b.phrase || b.text || b.kind), reason: b.reason, stale: b.stale, votable: true });
+  for (const x of pack.sound ?? [])
+    if (x.out0 != null && x.out1 != null && x.choice !== 'none') out.push({ id: x.id, rev: x.rev, kind: 'sound', t0: x.out0, t1: x.out1, label: SOUND[x.kind] ?? 'Sound', text: trim(x.choice), reason: x.reason, stale: x.stale, votable: true });
   for (const c of pack.captions)
     out.push({ id: c.id, rev: c.rev, kind: 'caption', t0: c.t0, t1: c.t1, label: 'Caption', text: trim(c.text), stale: c.stale, votable: true });
   for (const d of out) if (d.votable) d.votable = DECISION_ID.test(d.id);

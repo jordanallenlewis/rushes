@@ -54,6 +54,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   (``rushes.caption_band``).
 - ``captions_clear_of_faces_family``: ``captions_clear_of_faces``, the burned captions do not lie over the speaker's
   face (``rushes.caption_faces``): a warning over 10 % of the time they show, a failure over 60 %.
+- ``large_type_family``: ``large_type``, every spoken word set as large type keeps 4.5:1 on every frame, clear of faces
+  and readable on a phone (``rushes.bigtype.check``).
 - ``caption_legibility_family``: ``caption_legibility``, no burned running caption sits on busy detail (B-roll
   graphics in the band) too close to the text's brightness after the scrim it was given (``rushes.caption_scrim``).
 - ``vmaf_family``: VMAF of the master against the mezzanine, only when ffmpeg has libvmaf and both have the same
@@ -95,7 +97,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,7 +123,7 @@ from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks, speech_facts
-from ..gatehelp import failure, pause_where, track_hint
+from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
@@ -518,6 +520,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         closing = [(w[0] - start / sr, w[1] - start / sr) for w in words if w[1] > start / sr]
         change = dialogue_change(mono(wav, head + start), mono(voice, start), sr, closing)
         r.info["final_dialogue_change_db"] = change
+        r.info["final_dialogue_music"] = soundrun.has_music(r.art("work/audio.json", "audio", {}) or {})
         if change is not None:
             r.gates["final_dialogue"] = abs(change) <= 3
     doc = r.art("work/sfx.json", "sfx", {})
@@ -1638,8 +1641,9 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     return "", None
 
 
-def caption_alignment_errors(subs, words: list, active: str, single: bool) -> list[str]:
-    """Compare actual ASS colour runs to the edited transcript, including offsets and missing words."""
+def caption_alignment_errors(subs, words: list, active: str, single: bool, aside: list | tuple = ()) -> list[str]:
+    """Compare actual ASS colour runs to the edited transcript, including offsets and missing words. ``aside``: times
+    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``)."""
     from .captions import ONSET_BACK_S  # noqa: PLC0415
 
     colour = active.lstrip("#")
@@ -1650,6 +1654,11 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool) -> li
     # the light stays on its word up to the next one; the last word keeps it until the captions end
     end = max((ev.end for ev in subs if ev.layer == 1), default=0) / 1000
     latest = [n[0] for n in words[1:]] + [end]
+    if aside:
+        burned = [k for k, w in enumerate(words) if not any(a - 0.02 <= w[0] < b - 0.02 for a, b in aside)]
+        cut = lambda k: min((a for a, _ in aside if words[k][0] < a), default=math.inf)  # noqa: E731
+        latest = [min(latest[k], cut(k)) for k in burned]
+        words = [(words[k][0], min(words[k][1], cut(k)), words[k][2]) for k in burned]
     lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:
         if ev.layer != 1:
@@ -1753,7 +1762,11 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
     errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
     path = ctx.w("captions.ass")
     if path.exists():
-        errors.extend(caption_alignment_errors(pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single))
+        errors.extend(
+            caption_alignment_errors(
+                pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single, cj.get("aside") or ()
+            )
+        )
     else:
         errors.append("missing captions.ass")
     r.gates["caption_alignment"] = not errors
@@ -2752,7 +2765,9 @@ def _repeat_fix(r: QARun, off: list[str]) -> str:
         todo.append(f"get the words aligned and re-run transcribe ({how}), so the cut knows where they are")
     if (r.info.get("disfluency") or {}).get("repeated"):
         todo.append("raise cut.max_restart_words for a long abandoned phrase")
-    todo.append("cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims")
+    todo.append(
+        "take the extra word out in Review (edits.json cut_words), cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims"
+    )
     return "; ".join(todo)
 
 
@@ -4065,6 +4080,53 @@ def captions_clear_of_faces_family(r: QARun) -> None:
         )
 
 
+def large_type_family(r: QARun) -> None:
+    """``large_type``: the spoken words set as large type (#1047), measured on the master. Every word keeps
+    ``check.MIN_CONTRAST`` on every frame it is settled, stands clear of every face the face finder sees, of hands and arms and of text in the footage,
+    and is large enough on a phone; the places were planned clear of the cut-out (``clear``: what is left of a person in a block)."""
+    from ..bigtype import check  # noqa: PLC0415
+    from ..bigtype.saved import load  # noqa: PLC0415
+    from ..engines.matte_mediapipe import bare_skin  # noqa: PLC0415
+    from .matte import decode_range  # noqa: PLC0415
+    from .spokentype import faces_at, text_under  # noqa: PLC0415
+
+    doc = load(r.ctx)
+    if doc is None or not r.size:
+        return
+    size = (check.WIDTH, max(2, round(check.WIDTH * r.size[1] / r.size[0] / 2) * 2))
+    off = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    words = check.glyphs(doc, size)
+    step = max(1, round(r.fps / 6))
+    kept: list[tuple[int, np.ndarray]] = []
+
+    def frames() -> Iterator[tuple[int, np.ndarray]]:
+        for sc in doc["scenes"]:
+            for k, rgb in enumerate(decode_range(r.master, sc["f0"] + off, sc["f1"] + off, r.fps, size=size)):
+                f = sc["f0"] + k
+                if k % step == 0:
+                    kept.append((f, check.without_words(rgb, f, doc, words)))
+                yield f, rgb.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+    worst, n = check.lowest(frames(), words)
+    if worst is None:
+        return
+    seen = faces_at(r.ctx, kept)
+    hits = check.covered(seen or [], doc["groups"])
+    skin = bare_skin(rgb for _, rgb in kept)
+    hands = check.on_hands(zip([f for f, _ in kept], skin or []), doc["groups"])
+    texts = check.covered(text_under(r.ctx, doc), doc["groups"])  # its own numbers and signs
+    phone = check.smallest_on_a_phone(doc)
+    clear = max(float(g["clear"]) for g in doc["groups"])
+    r.gates["large_type"] = worst["contrast"] >= check.MIN_CONTRAST and not (hits or hands or texts) and phone >= check.PHONE_PX
+    r.info["large_type"] = {
+        "blocks": len(doc["groups"]), "frames": n, "lowest": worst, "min_contrast": check.MIN_CONTRAST,
+        "faces_seen": None if seen is None else len(seen), "over_faces": hits[:10],
+        "hands_seen": None if skin is None else sum(bool(m.any()) for m in skin), "over_hands": hands[:10],
+        "over_text": [{"text" if k == "face" else k: v for k, v in t.items()} for t in texts[:10]], "person_share": round(clear, 4),
+        "phone_px": round(phone, 1), "min_phone_px": check.PHONE_PX, "skipped": len(doc["skipped"]),
+    }  # fmt: skip
+
+
 def caption_legibility_check(
     cues: list[dict],
     frame_at: Callable[[float], np.ndarray | None],
@@ -4421,6 +4483,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     broll_overlay_fade_family,
     caption_band_family,
     captions_clear_of_faces_family,
+    large_type_family,
     caption_legibility_family,
     vmaf_family,
 ]
@@ -4613,6 +4676,7 @@ def _needs(profile: object) -> list[str]:
         "work/words_out.json",
         "work/voice_edit.wav",
         "work/overlays/*.json",
+        *(["work/type.json"] if (profile.get("graphics.type") or {}).get("where", "off") != "off" else []),  # type: ignore[attr-defined]
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",
@@ -4708,6 +4772,7 @@ def _facts(r: QARun) -> dict:
         "sting_level_dbfs": sting.get("window_level_dbfs"),
         "sting_floor_dbfs": sting.get("floor_dbfs"),
         "track_hint": track_hint(read_artifact(ing, "ingest") if ing.exists() else None),
+        "closing_fix": LOWER_MUSIC if r.info.get("final_dialogue_music") else None,
         "subject_p75": (r.info.get("subject_exposure") or {}).get("subject_p75"),
         "scene_p95": (r.info.get("subject_exposure") or {}).get("scene_p95"),
         "scene_p99": (r.info.get("subject_exposure") or {}).get("scene_p99"),

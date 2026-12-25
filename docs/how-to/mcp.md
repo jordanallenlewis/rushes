@@ -1,5 +1,9 @@
 # Connect Rushes to an MCP client
 
+An agent program that speaks MCP can make a whole video with Rushes: from a folder of footage over the storyboard, the
+sign-offs and the finished video to a second version. You need no other window for that, but you can keep the studio open
+beside it, because both work on the same project.
+
 The server is local only and off by default. Your client starts `rushes mcp` and talks to it over
 standard input and output. It opens no port. Closing the connection stops the server.
 The client may send tool results to a hosted model. Rushes checks results before returning them.
@@ -17,6 +21,21 @@ Replace `/path/to/python` with the absolute path printed by `python -c "import s
 Replace `/path/to/takes` with an existing folder containing your takes. Tool paths resolve under
 this root, including symlinks. Choose a narrow root. This limit applies only to Rushes tools.
 Use profile and hardware names, and pass overrides as a list of allowed `KEY=VALUE` strings in `set`.
+
+## Choose what the agent may do
+
+Add these to `args` in the entries below. The agent cannot change them.
+
+| Option | Meaning |
+|---|---|
+| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you. |
+| `--sign-off all` | It may do that in your projects too. |
+| `--sign-off none` | You approve and sign everything. The final video waits for you. |
+| `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame and keeps back every frame with private text, or all of them if `rushes[ocr]` is not installed. Without this option the agent only learns where the pictures are. |
+
+What an agent approved or signed says so, in the project files and in the studio. Signing in to an AI service, pairing or sharing a
+device, publishing, installing somebody's style, emptying the trash and changing how Rushes runs stay with you: there is
+no tool for them.
 
 ## Connect a client
 
@@ -63,6 +82,28 @@ command = "/path/to/python"
 args = ["-m", "rushes", "mcp", "--root", "/path/to/takes"]
 ```
 
+### Any other program
+
+Every MCP client that starts a local server needs the same three things: the command `/path/to/python`, the arguments
+`-m rushes mcp --root /path/to/takes`, and stdio as the transport. The server needs no address, port or key.
+
+## Make a video
+
+Ask for the whole thing in one sentence, for example "Make a two-minute video from the recordings in `clips/harbour`. Show me
+the storyboard first." These are the steps the agent takes:
+
+1. `rushes_project` with `new`, then `add` for the recordings. They are copied; yours stay where they are.
+2. `rushes_storyboard_make`, then `rushes_storyboard` to read it: each part with its words, length, reason and pictures.
+3. `rushes_storyboard_edit` until it is right, then `rushes_storyboard_approve`. Nothing slow has run yet.
+   All changes are in [storyboard changes](../reference/storyboard-changes.md).
+4. `rushes_run` with `hands_on` and `background`. `rushes_progress` says how far it is.
+   The final video waits for the sign-offs.
+5. `rushes_run` with `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
+6. `rushes_run` again for the final video, then `rushes_qa_result`.
+7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better.
+
+If a run stops, `rushes_project` with `show` says at which step, why, and what to do.
+
 ## Check the connection
 
 Ask the client to call `rushes_stages` with `{}`. You should see the stages in pipeline order.
@@ -72,7 +113,7 @@ Each response contains one full skill. Use `data.next` as the next skill name, f
 `{"task":"edit","skill":"talking-head"}`, or read `rushes://guide/edit/talking-head`. The `parts` list
 names every required skill. Read them in any order until `next` is null. Tool and resource reads count
 together for the current connection. A read counts only after the skill and house rules both load.
-Use the same steps with `feedback` before applying decisions and `export` before exporting.
+Use the same steps with `storyboard` before changing one, `feedback` before asking for changes and `export` before exporting.
 A missing guide blocks the command and `error.fix` gives the exact call. Status, QA and feedback previews stay open.
 
 An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
@@ -84,20 +125,46 @@ The envelope itself is unchanged.
 
 | Tool | What it does |
 |---|---|
-| `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |
-| `rushes_contract` | List commands, input schemas, error kinds and exit codes. |
-| `rushes_doctor` | Check hardware and installed tools. |
-| `rushes_stages` | List stages and the profile keys they read. |
-| `rushes_profile_show` | Show the effective settings for a named profile. |
-| `rushes_profile_validate` | Check a profile and its overrides for errors. |
+| **Projects** | |
+| `rushes_projects` | List the projects in the session folder. |
+| `rushes_project` | Show one: what waits, why the last build stopped, the next step. Make one, add footage, rename it, put it in the trash and back. |
+| **Storyboard** | |
+| `rushes_storyboard_make` | Read the recordings and make a storyboard. |
+| `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
+| `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, title and music. Answer its questions. |
+| `rushes_storyboard_approve` | Approve the version you read, or take that back. |
+| **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |
 | `rushes_run_stage` | Run one stage using existing inputs. |
+| `rushes_export` | Run only the render stage to write the local master from existing inputs. |
+| `rushes_progress` | How far a background run is, and its result once it ended. |
+| `rushes_job` | Pause, resume or stop a background run. |
 | `rushes_status` | Read the recorded state of each stage. |
+| **Look and decide** | |
+| `rushes_look` | Frames of the video, a draft, an older version, a recording or the storyboard. |
+| `rushes_signoff` | Sign off cut, look and package, or see who signed what. |
 | `rushes_qa_result` | Read the latest quality checks and whether they cover the current master. |
 | `rushes_review` | Write a contact sheet, cut previews and a table of checks. |
 | `rushes_review_pack` | Write a review with a stable ID for each decision. |
+| `rushes_style_match` | How close the video is to the targets of its style. |
+| **Changes and versions** | |
+| `rushes_say` | Ask for a change in plain words. |
+| `rushes_feedback` | Write a verdict on decisions by their stable ID. |
 | `rushes_feedback_apply` | Apply decisions from [feedback.json](feedback.md) to `edits.json` and report conflicts. |
-| `rushes_export` | Run only the render stage to write the local master from existing inputs. |
+| `rushes_edits` | The history of all changes: undo, redo, go back, name a point. |
+| `rushes_versions` | List finished versions, compare two, go back to one. |
+| **Styles** | |
+| `rushes_styles` | List and explain styles, and search the ones people share. |
+| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it. |
+| `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a style, and a check of them. |
+| **Rushes itself** | |
+| `rushes_guide` | Read the bundled skills for `storyboard`, `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |
+| `rushes_doctor` | Check hardware and installed tools. |
+| `rushes_devices` | The other devices Rushes may use, and what each can do. |
+| `rushes_stages`, `rushes_contract` | The stages with their settings; the commands with their schemas. |
+
+A call that takes longer than your program waits for can fail there while Rushes works on. Use `background: true` for those.
+Pausing a run needs Linux or macOS. A run ends with the connection; its finished steps are kept.
 
 Preview feedback with `dry_run: true`. Check `data.conflicts` even on success. Free-text notes appear
 in `data.for_agent`.

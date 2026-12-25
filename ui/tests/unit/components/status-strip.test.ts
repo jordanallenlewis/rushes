@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StatusStrip from '../../../src/components/StatusStrip.svelte';
+import { app } from '../../../src/lib/app.svelte';
 import { emptyRun } from '../../../src/lib/runModel';
 import { summarize, type RunSummary } from '../../../src/lib/runState';
 
 const callbacks = { ontoggle: vi.fn(), onremedy: vi.fn(), onsign: vi.fn(), onreview: vi.fn(), onoutputs: vi.fn(), onresume: vi.fn() };
 const stage = (name: string, index: number) => ({ name, index, status: 'waiting', layer: 'picture', fraction: null, piece: null, pieces: null, frames: null, fps: null, eta_s: null, eta_updated: null, message: null, secs: null, cache: null, backend: null, engine: null, started: null, frame: null, previews: [], error: null, lane: null, waits_on: [], waits_known: false });
-const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null, stoppedStage: null };
+const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null };
 
 describe('StatusStrip', () => {
   afterEach(cleanup);
@@ -15,6 +16,17 @@ describe('StatusStrip', () => {
     expect(screen.getByText('about 2 min left')).toBeInTheDocument();
     expect(screen.queryByText(/elapsed/)).toBeNull(); // no start time, no clock
     expect(screen.queryByRole('button', { name: /Re-run/ })).toBeNull();
+  });
+  it('offers Pause, and Cancel where the server cannot hold a run', () => {
+    const show = () => render(StatusStrip, { summary: base, run: emptyRun(), lastSecs: {}, oncontrol: vi.fn(), ...callbacks });
+    show();
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
+    cleanup();
+    app.caps.pause = false;
+    show();
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    delete app.caps.pause;
   });
   it('counts the current step and omits an unknown estimate', () => {
     const run = emptyRun();

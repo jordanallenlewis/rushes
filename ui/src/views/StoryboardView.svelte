@@ -261,7 +261,7 @@
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
-    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
+    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
   {/if}
 {/snippet}
 {#snippet progress()}
@@ -415,7 +415,7 @@
   .fit { display: grid; grid-template-columns: min(100cqw - 340px, (100cqh - 40px) * var(--ratio, 1.78)) minmax(300px, 1fr); gap: var(--s-8); height: 100cqh; }
   .watch { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; min-height: 0; }
   .screen-wrap { flex: 1; display: grid; place-items: center start; min-height: 0; container-type: size; }
-  .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; background: black; cursor: pointer; }
+  .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; isolation: isolate; background: black; cursor: pointer; } /* isolate: the player's layers stay under every dialog */
   .stand { width: min(100cqw, 100cqh * 1.78); aspect-ratio: 16 / 9; border-radius: var(--r-lg); }
   .controls { display: flex; align-items: center; gap: var(--s-4); }
   .play { min-width: 92px; }

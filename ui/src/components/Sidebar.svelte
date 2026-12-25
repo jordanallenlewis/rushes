@@ -3,6 +3,7 @@
   // at the foot the runs that are going and the version. It folds to a rail of icons; a phone gets the same list as a sheet.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { rememberRow, rowSeen } from '../lib/capsSeen';
   import { commands } from '../lib/commands.svelte';
   import { projectState } from '../lib/home';
   import { dragRegion } from '../lib/platform';
@@ -40,22 +41,28 @@
   onMount(() => shell.watch());
   // who is signed in, from this computer's own files: nobody is asked
   $effect(() => { if (app.caps.hub) void hub.load(); });
+  // the account's row comes with the answer about shared styles: where it was shown last time, its place is kept until then
+  const accountShown = $derived(!!hub.state && !hub.elsewhere && (!!hub.handle || !!hub.state.enabled));
+  const accountSeen = rowSeen('account');
+  $effect(() => { if (hub.state) rememberRow('account', accountShown); });
   const onAccount = $derived(app.route.view === 'settings' && app.route.section === 'account');
   const onProjects = $derived(app.route.view === 'takes' || (!app.route.take && app.route.view !== 'new' && app.route.view !== 'settings' && app.route.view !== 'hardware' && app.route.view !== 'profiles' && app.route.view !== 'styles' && app.route.view !== 'setup'));
 </script>
 
 {#snippet account(sheet: boolean)}
-  {#if hub.state && !hub.elsewhere && (hub.handle || hub.state.enabled)}
+  {#if accountShown && hub.state}
     <a class="row" href="#/settings/account" data-testid="account-entry" aria-current={onAccount ? 'page' : undefined} aria-label={hub.handle ? `Account: ${hub.handle}` : undefined} title={shell.rail && !sheet ? hub.handle || 'Sign in' : undefined} onclick={() => (shell.navOpen = false)}>
       {#if hub.handle}<AccountMark handle={hub.handle} size={shell.rail && !sheet ? 20 : 16} />{:else}<Icon name="person" />{/if}<span class="txt one">{hub.handle || (hub.state.signin?.state === 'confirm' ? 'Finish signing in' : 'Sign in')}</span>
     </a>
+  {:else if !hub.state && accountSeen && app.has('hub')}
+    <span class="row hold" aria-hidden="true"></span>
   {/if}
 {/snippet}
 
 {#snippet nav(sheet: boolean)}
   <nav aria-label={sheet ? 'Mobile' : 'Main'}>
     <a class="row" href="#/" aria-current={onProjects ? 'page' : undefined} title={shell.rail && !sheet ? 'Projects' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="home" /><span class="txt">Projects</span></a>
-    {#if app.caps.new_take}<a class="row" href="#/new" aria-current={app.route.view === 'new' ? 'page' : undefined} title={shell.rail && !sheet ? 'New project' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="plus" /><span class="txt">New project</span></a>{/if}
+    {#if app.has('new_take')}<a class="row" href="#/new" aria-current={app.route.view === 'new' ? 'page' : undefined} title={shell.rail && !sheet ? 'New project' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="plus" /><span class="txt">New project</span></a>{/if}
     {#if recent.length}
       <h2 class="label">Recent</h2>
       <ul class="recent" aria-label="Recent projects">
@@ -66,7 +73,7 @@
     {/if}
     <span class="grow"></span>
     <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Profiles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Profiles</span></a>
-    {#if app.caps.setup}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
+    {#if app.has('setup')}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' && !onAccount ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
     <button class="row" data-command="help.open" title={shell.rail && !sheet ? 'Help' : undefined} onclick={() => { shell.navOpen = false; commands.toggle('?'); }}><Icon name="question" /><span class="txt">Help</span></button>
@@ -100,8 +107,12 @@
   .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); font-weight: 600; text-decoration: none; }
   nav { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-1); overflow-y: auto; overflow-x: hidden; }
   .grow { flex: 1; min-height: var(--s-5); }
-  .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; }
+  .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
   .row:hover { background: var(--c-hover); color: var(--c-text); }
+  .hold { visibility: hidden; }
+  .row:active { background: color-mix(in oklch, var(--c-text) 10%, var(--c-hover)); }
+  /* the list scrolls and so clips what is outside a row: the ring is drawn inside it */
+  .row:focus-visible { outline-offset: -2px; }
   .row[aria-current='page'], .row[aria-expanded='true'] { background: var(--c-hover); color: var(--c-text); }
   /* words wrap when the text is large; a project's name stays on one line until less than 12 letters fit */
   .row .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -114,7 +125,7 @@
   /* a dot sits where an icon would: the same 16 px column */
   .dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; margin: 0 var(--s-2); border-radius: 50%; background: var(--c-faint); }
   .dot.success { background: var(--c-success); }
-  .dot.warning { background: var(--c-warning); }
+  .dot.warning { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
   .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

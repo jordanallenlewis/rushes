@@ -4,12 +4,43 @@ name: CI full tier (label)
 # and because it is skipped the called workflow never starts, so it takes no concurrency group and cancels nothing.
 # The checks this writes are named `full-ci / <job>`, never the required check names, so neither a skipped nor a
 # running full-tier job can stand in for a required check of the fast-tier run on the same commit.
+#
+# One commit gets one full run. A pull request that is opened with the label, or labelled in the same moment, starts the
+# full tier in ci.yml itself, under the required names: `once` sees that run (its run-name says the tier) and nothing
+# more starts here. When ci.yml ran the fast tier, or its full run failed or was cancelled, everything runs as before.
 on:
   pull_request:
     types: [labeled]
 permissions: {}
 jobs:
-  full-ci:
+  once:
+    name: full tier not running yet
     if: github.event.label.name == 'full-ci'
+    runs-on: ubuntu-latest
+    permissions: {actions: read}
+    timeout-minutes: 5
+    outputs: {needed: "${{ steps.look.outputs.needed }}"}
+    steps:
+      - name: Look for a full run of this commit
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          # ci.yml's run may be made a moment after this one; without an answer the full tier runs
+          for _ in 1 2 3 4 5 6; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=pull_request&per_page=100") || runs='{"workflow_runs": []}'
+            mine=$(jq -c --arg branch "$BRANCH" '[.workflow_runs[] | select(.head_branch == $branch)]' <<< "$runs")
+            [ "$mine" = '[]' ] || break
+            sleep "${LOOK_AGAIN_S:-5}"
+          done
+          full=$(jq -r '[.[] | select(.display_title | startswith("full tier: ")) | select(.status != "completed" or .conclusion == "success") | .html_url][0] // ""' <<< "$mine")
+          if [ -n "$full" ]; then echo "the full tier of this commit is here: $full" | tee -a "$GITHUB_STEP_SUMMARY"; needed=false; else needed=true; fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  full-ci:
+    needs: once
+    if: needs.once.outputs.needed == 'true'
     permissions: {contents: read}  # the most any ci.yml job asks for
     uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository] the documented local form; actionlint checks it

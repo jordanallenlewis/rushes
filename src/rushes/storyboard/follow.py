@@ -6,6 +6,7 @@ approved clips and stills over the voice, as the storyboard page plays them.
 
 Invariants:
 - An approved picture starts on its word and stays inside its part. Test: tests/test_storyboard_follow.py::test_pictures_lie_where_the_storyboard_shows_them
+- Only to keep the speaker from flashing between two pictures does one run on or start early. Test: tests/test_storyboard_follow.py::test_the_speaker_never_flashes_between_two_pictures
 - What could not be done as asked is said with a reason. Test: tests/test_storyboard_follow.py::test_every_reason_is_said_once
 """
 
@@ -14,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..broll import VETO_TOL
+from ..broll import FLASH_S, VETO_TOL
 from ..decision_id import decision_key, ms
 
 HARD = ("none", "cut", "end", "")
@@ -75,6 +76,7 @@ def pictures(
     (key -> (state, reason)). ``frames``: file -> its length in output frames (a still: any). ``vetoes``: what was
     changed in Review (edits.json ``broll``), which comes before the storyboard."""
     fps, spans, odd = clock.fps, [], {}
+    stills = {s["file"] for ask in asks for s in ask["shows"] if s["still"]}
 
     def say(ask: dict, state: str, why: str) -> None:
         odd.setdefault(ask["key"], (state, why))
@@ -141,8 +143,13 @@ def pictures(
                 spans[-1]["joins"]["out"] = "cut"
     spans.sort(key=lambda s: s["f0"])
     for a, b in zip(spans, spans[1:]):
-        if 0 < b["f0"] - a["f1"] < round(EDGE_S * fps) and not any(a["f1"] <= x and y <= b["f0"] for x, y in gaps):
-            a["f1"], a["out1"] = b["f0"], b["out0"]
+        gap = b["f0"] - a["f1"]
+        if 0 < gap < round(FLASH_S * fps) and not any(a["f1"] <= x and y <= b["f0"] for x, y in gaps):
+            # the first runs on as far as its clip goes; the next one starts early for the rest: nothing freezes
+            left = gap if a["insert"] in stills else max(0, a["clip_f1"] - a["clip_f0"] - (a["f1"] - a["f0"]))
+            b["f0"] -= max(0, gap - left)
+            a["f1"] = b["f0"]
+            a["out1"] = b["out0"] = b["word_out"] = round(b["f0"] / fps, 6)
         if a["f1"] == b["f0"]:  # picture to picture is a cut: a fade would show the speaker between them
             a["join_out"], b["join_in"] = b["id"], a["id"]
             style = a["joins"]["out"] or b["joins"]["in"]

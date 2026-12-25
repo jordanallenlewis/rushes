@@ -103,6 +103,17 @@ chapter_min_gap = 10.0
 min_chapters = 3
 llm = true  # the model tier proposes when one exists (llm.provider = auto: a local server only if one answers)
 
+[scenes]
+enabled = false
+most = 3
+apart_s = 20.0
+style = "paper"     # paper | ink: pictures of the things from the image service of [generate]; icons: line icons
+llm = false
+paper = "#f4efe4"
+ink = "#1b1813"
+accent = ""
+fonts = "clean"
+
 [chapters]
 strip = false
 strip_corner = "top-left"
@@ -349,6 +360,7 @@ style = "subtle"
 cover_screen_cuts = true
 flow = true
 min_cut_step = 0.12
+close_up = 1.0  # 1 = off; 1.15 to 1.35 = a held close-up on a key point at a cut
 idle_s = 0.0
 max_per_min = 0.0
 min_gap_s = 0.0

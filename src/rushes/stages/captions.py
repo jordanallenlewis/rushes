@@ -1446,6 +1446,19 @@ def clean_caption_chunks(
     return out, spans
 
 
+def _words_left(toks: list[str], old: list[str]) -> list[int] | None:
+    """Which words of ``old`` the text ``toks`` still has, when it only leaves some out."""
+    at, k = [], 0
+    for tok in toks:
+        while k < len(old) and bare(old[k]) != bare(tok):
+            k += 1
+        if k == len(old):
+            return None
+        at.append(k)
+        k += 1
+    return at
+
+
 def apply_overrides(
     chunks: list[list[list]],
     src_idx: list[int],
@@ -1457,10 +1470,10 @@ def apply_overrides(
 ) -> tuple[list[list[list]], list[tuple]]:
     """edits.json ``captions`` (``{t, text?, hide?}``) applied to the chunks. An override matches the cue whose first
     source word starts at take time ``t`` (to the millisecond, as the review pack's caption ``src``). ``hide`` drops
-    the cue; ``text`` replaces its words, spread evenly over the cue's span when the word count differs, so the ASS,
-    SRT/VTT, the lint and the cue list agree. The cue keeps its source span (``w0``/``w1``): its review-pack id
+    the cue; ``text`` replaces its words, so the ASS, SRT/VTT, the lint and the cue list agree. The cue keeps its source span (``w0``/``w1``): its review-pack id
     stays, its rev changes. ``legacy_src_idx`` accepts overrides saved before trimmed words were removed from source
-    ranges; the corrected anchor always wins. Returns the chunks and their spans (for ``cue_records``)."""
+    ranges; the corrected anchor always wins. Words the text only leaves out go, and the others keep their times; with
+    another number of words they are spread evenly over the cue's span. Returns the chunks and their spans (for ``cue_records``)."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     if not overrides:
         return chunks, spans
@@ -1488,6 +1501,8 @@ def apply_overrides(
             toks = str(o["text"]).split()
             if len(toks) == len(c):
                 c = [[w[0], w[1], tok] for w, tok in zip(c, toks)]
+            elif (kept := _words_left(toks, [str(w[2]) for w in c])) is not None:
+                c = [[*c[k][:2], tok] for k, tok in zip(kept, toks)]
             else:
                 a, b = float(c[0][0]), float(c[-1][1])
                 d = (b - a) / len(toks)
@@ -2199,6 +2214,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     ]
     if ctx.w("screen.json").exists():
         paths.append(ctx.w("screen.json"))
+    if _large_words(ctx):
+        paths.append(ctx.w("type.json"))
     paths += moves_input(ctx)  # faces move with the camera moves (only when one is placed)
     paths += broll_input(ctx)  # the A-roll face is off screen under a B-roll span (only when one is placed)
     paths += layout_input(ctx)  # inside a face beat the camera face is the face to keep clear of
@@ -2210,6 +2227,49 @@ def _inputs(ctx: Ctx) -> list[Path]:
     if ctx.p("captions.mode", "running") == "emphasis":
         paths += [p for p in (ctx.w("plan.json"), ctx.w("salience.json")) if p.exists()]
     return paths + ([Path(main)] if main and Path(main).is_file() else [])
+
+
+def _large_words(ctx: Ctx) -> list[dict]:
+    """The word groups shown as large type (work/type.json), none without it."""
+    from ..bigtype.saved import load  # noqa: PLC0415
+
+    return list((load(ctx) or {}).get("groups") or [])
+
+
+def step_aside(
+    subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[Sequence], groups: list[dict], fps: float
+) -> list[list[float]]:
+    """Take the burned-in line off while its own words stand there as large type (#1047); the caption files keep every
+    cue. A line whose words are all shown large goes whole; one that shares a sentence end with it comes back for the
+    rest. ``spans``: the first and last source word of every cue, ``frames`` its output frames. Returns the output times
+    without a line ([t0, t1] in seconds), for the record and qa."""
+    gone: list[list[float]] = []
+    for own, (f0, f1, *_) in zip(spans, frames):
+        mine = [g for g in groups if own is not None and own[0] <= g["w1"] and g["w0"] <= own[1]]
+        if not mine:
+            continue
+        start, end = frame_ms(f0, fps), frame_ms(f1, fps)
+        events = [e for e in subs.events if start <= (e.start + e.end) / 2 < end]
+        start, end = min([start, *(e.start for e in events)]), max([end, *(e.end for e in events)])
+        parts = []
+        if any(not any(g["w0"] <= w <= g["w1"] for g in mine) for w in range(own[0], own[1] + 1)):
+            parts = [(start, end)]
+            for g in mine:
+                a, b = frame_ms(g["f0"], fps), frame_ms(g["f1"], fps)
+                parts = [q for x, y in parts for q in ((x, min(y, a)), (max(x, b), y)) if q[1] - q[0] >= 400]  # less only flashes
+        by_word = len({e.start for e in events}) > 1  # one event a word: the line comes back with a word, never inside one
+        for e in events:
+            part = next(((x, y) for x, y in parts if x <= e.start < y or not by_word and e.start < x < e.end), None)
+            if part is None:
+                subs.events.remove(e)
+            else:
+                e.start, e.end = max(e.start, part[0]), min(e.end, part[1])
+        at = start
+        for x, y in [*parts, (end, end)]:
+            if x > at:
+                gone.append([at / 1000, x / 1000])
+            at = y
+    return gone
 
 
 def _caption_edits(ctx: Ctx) -> Path:
@@ -2690,7 +2750,7 @@ def _emphasis_captions(
         "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
-        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json"),
+        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json", "work/type.json"),
     ],
     writes=[
         "work/followed/captions.json",
@@ -2842,6 +2902,7 @@ def captions(ctx: Ctx) -> None:
                 lead, tail = _span_fades(bspans, w0, w1)
                 p["scrim_fade"] = [lead, tail]
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
+    aside = step_aside(subs, spans, frs, _large_words(ctx), fps)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
@@ -2884,6 +2945,7 @@ def captions(ctx: Ctx) -> None:
         {
             "chunks": len(chunks),
             **({"display_words": [w for c in shown for w in c]} if ov else {}),
+            **({"aside": aside} if aside else {}),
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),

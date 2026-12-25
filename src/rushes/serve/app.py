@@ -36,6 +36,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import hidden as hidden_mod
 from .. import projects
+from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
@@ -43,7 +44,9 @@ from ..util import jload, log, open_shared
 from . import asked as asked_mod
 from . import guard, home, spec
 from . import history as history_mod
+from . import live_plan as live_mod
 from . import media as media_mod
+from . import pickup as pickup_mod
 from . import storyboard as story_mod
 from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -323,6 +326,13 @@ def build_app(cfg: Config) -> Starlette:
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
+    plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
+
+    def on_done(run: Any, stage: str) -> None:
+        if stage == "ingest":  # the recording is known: the light copies are there when the edit is
+            threading.Thread(target=plans.prepare, args=(root / run.take, run.outdir), daemon=True).start()
+
+    runs.on_done = on_done
     going = Going()
 
     def take_dir(take: str) -> Path:
@@ -737,6 +747,25 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--force")
         if body.get("dry_run") is True:
             argv.append("--dry-run")
+        live = runs.live_for(run)
+        if body.get("during") is True and live is not None and not body.keys() - {"during", "profile"}:
+            # a run works: it picks the decisions up, or the answer says why not
+            from .. import feedback  # noqa: PLC0415
+
+            def look() -> tuple[dict, set]:
+                ctx, base = history_mod.context(t, run, prof, profile_dirs())
+                return pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile))
+
+            got, touches = await anyio.to_thread.run_sync(look)
+            if not got["edits_changed"]:
+                return _ok("feedback apply", got | {"waiting": None})
+
+            def write() -> dict:
+                ctx, base = history_mod.context(t, run, prof, profile_dirs())
+                return feedback.apply_to_run(ctx, base)
+
+            item = pickup.add(live, "review", f"{len(got['changes'])}", touches, write)
+            return _ok("feedback apply", got | {"waiting": item}, 202)
         # edits.json is the take's: a run of any profile this server accepted holds it from the moment it is
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
         with runs.hold(take):
@@ -793,7 +822,39 @@ def build_app(cfg: Config) -> Starlette:
         from ..conversation import history  # noqa: PLC0415
 
         in_run(t, "thread.json")
-        return _ok("thread show", await anyio.to_thread.run_sync(history, t))
+        prof = profile_of(request.query_params.get("profile"))
+        waiting = [c for c in pickup.view(request.path_params["take"], prof) if c["kind"] == "chat"]
+        return _ok("thread show", await anyio.to_thread.run_sync(history, t) | {"waiting": waiting})
+
+    async def _say_during(t: Path, run: Path, prof: str, live: Any, body: dict) -> Response:
+        """A change asked for in the conversation while a run works: the run picks it up."""
+        from ..conversation import turn  # noqa: PLC0415
+        from ..directions import MAX_TEXT, parse_to_run  # noqa: PLC0415
+
+        if len(body["text"]) > MAX_TEXT:
+            raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
+        said = [body.get(k) for k in ("text", "at", "id", "undo", "words")]
+        text, at, about, undo, words = said
+
+        def look() -> set:
+            ctx, base = history_mod.context(t, run, prof, profile_dirs())
+            stages = []
+            if body["mode"] == "change":
+                stages = [c.get("stage") for c in parse_to_run(ctx, base, text, at=at, selected=about).get("changes") or []]
+                if not stages:  # not understood without help: it is read, and answered, when this run ends
+                    return set()
+            graph = pickup_mod.graph_of(ctx.profile)
+            return set().union(*(pickup_mod.touched(graph, s) for s in stages or [None]))
+
+        def write() -> dict:
+            ctx, _ = history_mod.context(t, run, prof, profile_dirs())
+            return turn(ctx, body["mode"], text, at, about, undo, words)
+
+        touches = await anyio.to_thread.run_sync(look)
+        item = pickup.add(live, "chat", str(words or text), touches, write)
+        return _ok(
+            "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
+        )
 
     @handle("thread say")
     async def thread_say_ep(request: Request) -> Response:
@@ -804,7 +865,8 @@ def build_app(cfg: Config) -> Starlette:
         t = take_dir(take)
         body = await _small_body(request)
         unknown = sorted(
-            set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words"}
+            set(body)
+            - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during"}
         )
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
@@ -823,6 +885,9 @@ def build_app(cfg: Config) -> Starlette:
         _run_argv(t, run_body)  # a bad signoff choice is refused before anything is written
         from ..cli import call  # noqa: PLC0415
 
+        _, folder = run_dir(take, prof)
+        if body.get("during") is True and body.get("mode") in ("change", "undo") and (live := runs.live_for(folder)) is not None:
+            return await _say_during(t, folder, prof, live, body)
         # Questions read edit snapshots and record the conversation and model attempts.
         with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):
             if "mode" in body:
@@ -974,6 +1039,8 @@ def build_app(cfg: Config) -> Starlette:
             argv.append(f"--set={s}")
         if body.get("force"):
             argv.append("--force")
+        if body.get("retry_model"):
+            argv.append("--retry-model")
         if "signoff" in body:  # hands-on: the render waits for sign-off. Only on: off is no_signoff
             if body["signoff"] is not True:
                 raise RushesError(
@@ -1003,11 +1070,11 @@ def build_app(cfg: Config) -> Starlette:
 
             if not capabilities(build_parser())["draft"]:
                 raise NotImplementedError("the draft tier (R1) is not in this build")
-            if any(body.get(k) for k in ("from", "to", "only", "no_signoff", "signoff")):
+            if any(body.get(k) for k in ("from", "to", "only", "no_signoff", "signoff", "retry_model")):
                 raise RushesError(
                     "usage",
                     "the draft tier runs its own stage set",
-                    fix="drop from, to, only, signoff and no_signoff for a draft",
+                    fix="drop from, to, only, signoff, no_signoff and retry_model for a draft",
                 )
             argv += ["--tier", "draft"]
             if body.get("height") is not None:
@@ -1376,7 +1443,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         prof = profile_of(body.get("profile"))
         t, run = run_dir(take, prof)
-        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body))
+        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body, profile_dirs()))
 
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
@@ -1393,8 +1460,45 @@ def build_app(cfg: Config) -> Starlette:
         missing = ("this light copy is not there yet", "it is made while the storyboard is made")
         if not story_mod.PART.fullmatch(part):
             raise _NotFound(*missing, plain=True)
-        kind = "audio/wav" if part.endswith(".wav") else "video/mp4"
+        kind = mimetypes.guess_type(part)[0] or "application/octet-stream"
+        kind = {"wav": "audio/wav", "webm": "video/webm"}.get(part.rsplit(".", 1)[-1], kind)
         return _send_beneath(t, f"_rushes/{story_mod.read.LOOK_DIR}/{key}/{part}", missing, LIGHT, kind)
+
+    @handle("serve live")
+    async def live_plan_ep(request: Request) -> Response:
+        """The edit as the studio plays it before it is rendered, and the changes that wait for the run."""
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        t, run = run_dir(take, prof)
+        waiting = pickup.view(take, prof)
+        if not in_run(run, "work/edl.json").is_file():
+            return _ok("serve live", {"state": "none", "waiting": waiting})
+
+        def build() -> dict:
+            return plans.build(history_mod.context(t, run, prof, profile_dirs())[0])
+
+        got = await anyio.to_thread.run_sync(build)
+        if got.get("rev") and got["rev"] == request.query_params.get("rev"):
+            got = {"state": "ready", "same": True, "rev": got["rev"], "making": got["making"]}
+        return _ok("serve live", got | {"waiting": waiting})
+
+    @handle("serve media")
+    async def live_sound_ep(request: Request) -> Response:
+        _, _, run = _media(request)
+        name = request.path_params["name"]
+        missing = ("the mix is not there yet", "wait for the audio step")
+        if name not in ("mix", "mix_sfx", "voice_bus"):
+            raise _NotFound(*missing, plain=True)
+        return _send_beneath(run, f"work/{name}.wav", missing, {"Cache-Control": "no-store"}, "audio/wav")
+
+    @handle("serve media")
+    async def live_font_ep(request: Request) -> Response:
+        """A font the captions are drawn with, by the address the live edit gave it: never by a path."""
+        take_dir(request.path_params["take"])
+        file = plans.fonts.get(request.path_params["key"])
+        if file is None or not file.is_file():
+            raise _NotFound("no such font", "take the address from GET /api/takes/{take}/live", plain=True)
+        kind = "font/otf" if file.suffix.lower() == ".otf" else "font/ttf"
+        return Response(await anyio.to_thread.run_sync(file.read_bytes), media_type=kind, headers=LIGHT)
 
     @handle("serve media")
     async def music_ep(request: Request) -> Response:
@@ -1410,6 +1514,17 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(*missing, plain=True)
         kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         return _send_beneath(file.resolve().parent, file.resolve().name, missing, {"Cache-Control": "private, no-store"}, kind)
+
+    @handle("serve media")
+    async def type_font_ep(request: Request) -> Response:
+        """The faces the large words are set in, for the storyboard: named by the pair and the size, never by a path."""
+        missing = ("no such font", "take the pair from GET /storyboard")
+        pair, level = type_draw.PAIRS.get(request.path_params["pair"]), request.path_params["level"]
+        if pair is None or level not in ("small", "big"):
+            raise _NotFound(*missing, plain=True)
+        return _send_beneath(
+            type_draw.FONTS, getattr(pair, level), missing, {"Cache-Control": "private, max-age=86400"}, "font/ttf"
+        )
 
     @handle("serve media")
     async def light_still_ep(request: Request) -> Response:
@@ -2604,6 +2719,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
+        Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
@@ -2612,7 +2728,10 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/source/{name}/poster.jpg", source_poster_ep, methods=["GET", "HEAD"]),
         # "@" starts no profile name, so this never hides one
+        Route("/media/{take}/@font/{key}", live_font_ep),
+        Route("/media/{take}/{profile}/@sound/{name}.wav", live_sound_ep),
         Route("/media/{take}/@music/{mood}", music_ep, methods=["GET", "HEAD"]),
+        Route("/media/{take}/@type/{pair}/{level}", type_font_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
         Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),
@@ -2691,7 +2810,7 @@ def build_app(cfg: Config) -> Starlette:
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)
-    app.state.runs, app.state.makers, app.state.going = runs, makers, going
+    app.state.runs, app.state.makers, app.state.going, app.state.pickup = runs, makers, going, pickup
     app.add_middleware(Gate, going=going, refuse=lambda: _err("serve", "locked", RESTARTS, "wait a moment, then try again", 503))
     app.add_middleware(Guard, cfg=cfg)
     return app

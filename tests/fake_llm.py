@@ -21,6 +21,7 @@ class FakeLLM:
         self.models_doc = models_doc  # override the /v1/models answer (an unrelated service, a malformed list)
         self.respond = None  # callable(body) -> reply text, used instead of the queue when set
         self.refuse_schema = False
+        self.loading = None  # callable() -> True while the model loads: completions get HTTP 503, as from llama.cpp
         self.thinks = False  # a reasoning model: thinks (empty content) unless chat_template_kwargs turns it off
         self.requests: list[dict] = []
         fake = self
@@ -50,6 +51,9 @@ class FakeLLM:
                 fake.requests.append({"method": "POST", "path": self.path, "headers": dict(self.headers), "body": body})
                 if self.path != "/v1/chat/completions":
                     self._send(404, {"error": "not found"})
+                    return
+                if fake.loading is not None and fake.loading():
+                    self._send(503, {"error": {"code": 503, "message": "Loading model", "type": "unavailable_error"}})
                     return
                 if fake.refuse_schema and {"response_format", "json_schema", "tools"} & set(body):
                     self._send(400, {"error": {"message": "response_format is not supported"}})

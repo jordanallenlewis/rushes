@@ -110,6 +110,20 @@ test('shows the video as parts with what is heard, seen and why', async ({ page 
   await expect(page.getByText('Thumbnail idea')).toHaveCount(0);
 });
 
+test('a dialog over the picture can be clicked', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.screen > div > div').first()).toBeAttached();
+  await page.getByRole('button', { name: /^More/ }).first().click();
+  await page.getByRole('menuitem', { name: 'Rename project' }).click();
+  const dialog = page.getByRole('dialog');
+  const [d, s] = [(await dialog.boundingBox())!, (await page.locator('.screen').boundingBox())!];
+  // the middle of the dialog where it lies over the picture belongs to the dialog, not to a layer of the player
+  const x = (Math.max(d.x, s.x) + Math.min(d.x + d.width, s.x + s.width)) / 2;
+  const y = (Math.max(d.y, s.y) + Math.min(d.y + d.height, s.y + s.height)) / 2;
+  expect(x > s.x && x < s.x + s.width && y > s.y && y < s.y + s.height).toBe(true);
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.screen'), [x, y])).toBe(false);
+});
+
 test('plays, and the part being played is the one that is shown', async ({ page }) => {
   await open(page);
   await expect(part(page, TITLES[0])).toHaveAttribute('aria-current', 'true');

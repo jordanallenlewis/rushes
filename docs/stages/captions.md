@@ -79,7 +79,7 @@ strip, the camera card and source cards move instead: beside the band if they fi
 above it, else (source cards) shrunk into the room above it, else left out with the reason. Each move is a `decided`
 event of the stage that made it. In emphasis mode the band only has to be clear while a card shows: with
 `captions.emphasis_overlays = false` the cards are timed around graphics and source cards, so those keep their own
-anchors and only the chapter strip and the camera card keep out of the band. The optional halo follows picture brightness. A cue that an overlay
+anchors and only the chapter strip and the camera card keep out of the band. While spoken words are set as large type ([spoken type](spoken-type.md)) the burned line that would show the same words steps aside; the SRT and VTT files keep every cue. The optional halo follows picture brightness. A cue that an overlay
 enters anyway (one forced by an edit) keeps its place with a warning, and qa gate `caption_band` fails the run:
 every cue's baseline must be the band's within 2 px at 1080p (scaled with the height) and no overlay box may enter
 the band while a caption shows. `work/captions.json` records the band (`placement.band`: `x`, `y`, `w`, `h`,

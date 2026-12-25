@@ -21,10 +21,22 @@ from typing import Any
 
 from ..broll import norm
 from ..decision_id import rev_of
+from ..trims import is_filler
+from .edits import taken_out
 
 NEAR_S = 1.0  # a word may be heard this much earlier or later
 SAME_PLACE_S = 0.35  # another word at the same moment is the same sound, heard differently
-STEPS = ("cut", "broll", "graphics", "moves", "captions", "package", "thumbnails", "audio")  # whom ``pins_of`` can ask
+STEPS = (
+    "cut",
+    "broll",
+    "graphics",
+    "moves",
+    "captions",
+    "spokentype",
+    "package",
+    "thumbnails",
+    "audio",
+)  # whom ``pins_of`` can ask
 SUPPORT = 0.5  # share of a part's words the full transcript has to hear too
 
 
@@ -81,10 +93,9 @@ def places(ingest: dict) -> dict[str, float]:
 
 
 def _inside(part: dict, w: list) -> bool:
-    mid = (w[1] + w[2]) / 2
     if w[1] < part["t0"] - 0.02 or w[2] > part["t1"] + 0.02:
         return False
-    return not any(a <= mid <= b for a, b in part["trims"])
+    return not taken_out(w[1], w[2], part["trims"])
 
 
 def _spans(part: dict, add: float, end: float) -> list[list[float]]:
@@ -99,7 +110,7 @@ def _spans(part: dict, add: float, end: float) -> list[list[float]]:
 
 def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
     """Per approved part ``{id, words, sure, spans, why}``: indices of the full words it plays (``sure``: also heard by the
-    quick read), its stretches in take time, and why the full words do not support it ("" when they do)."""
+    quick read; an "uh" it heard as part of another word was never approved), its stretches in take time, and why the full words do not support it ("" when they do)."""
     add, end = places(ingest), float(ingest["duration"])
     full = [[w["w"], float(w["t0"]), float(w["t1"])] for w in words]
     heard = approved["heard"]
@@ -132,9 +143,10 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         pairs = found[p["file"]]
         row["words"] = _own_words(own, pairs, light, full, add[p["file"]])
         said = [i for i in own if norm(light[i][0])]
-        agree = {i for i, like in pairs.values() if like}
+        agreed = {j for j, (_, like) in pairs.items() if like}
+        agree = {pairs[j][0] for j in agreed}
         text = [" ".join(norm(w) for w in ws) for ws in ([light[i][0] for i in sorted(own)], [full[j][0] for j in row["words"]])]
-        row["sure"] = [j for j in row["words"] if j in pairs]
+        row["sure"] = [j for j in row["words"] if j in agreed or (j in pairs and not is_filler(full[j][0]))]
         if sum(i in agree for i in said) < SUPPORT * len(said) and SequenceMatcher(None, *text).ratio() < SUPPORT:
             theirs = " ".join(full[j][0] for j in row["words"])
             ours = " ".join(w[0] for w in p["words"]) or p["text"]
@@ -155,7 +167,11 @@ def _shown(p: dict) -> list[dict]:
 
 
 def _moments(p: dict) -> list[float]:
-    return [s["start"]["t"] for s in _shown(p) if s.get("start")] + [c["t"] for c in p["cards"] if c.get("t") is not None]
+    return (
+        [s["start"]["t"] for s in _shown(p) if s.get("start")]
+        + [c["t"] for c in p["cards"] if c.get("t") is not None]
+        + [g["t"] for g in p.get("type") or []]
+    )
 
 
 def _short(text: str, most: int = 60) -> str:
@@ -254,6 +270,13 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
     if approved["spelling"]:
         words = [{"heard": s["heard"], "write": s["write"]} for s in approved["spelling"]]
         out["captions"] = [{"key": "spelling", "id": "", "spelling": words}]
+    if any("type" in p for p in parts):  # these words stand large, and no others
+        from . import large_type  # noqa: PLC0415
+
+        out["spokentype"] = [{"key": "only", "id": ""}]
+        for k, (p, r) in enumerate(zip(parts, rows)):
+            if r["spans"] and p.get("type"):
+                out["spokentype"] += large_type.asks(p, r["words"], r["at"], where[k])
     if approved["title"]:
         out["package"] = [{"key": "title", "id": "", "title": approved["title"]}]
     if thumb := approved.get("thumbnail"):

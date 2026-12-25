@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.scenes/1",
+  "title": "Drawn scenes (work/scenes.json)",
+  "description": "The scenes drawn for the words (#1048): where each is, its document, the frame every change lands on, who wrote it, and what was left out and why.",
+  "type": "object",
+  "required": [
+    "schema",
+    "reason",
+    "scenes",
+    "skipped"
+  ],
+  "properties": {
+    "schema": {
+      "const": "rushes.scenes/1"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "why there is no scene"
+    },
+    "fps": {
+      "type": "number"
+    },
+    "width": {
+      "type": "integer"
+    },
+    "height": {
+      "type": "integer"
+    },
+    "palette": {
+      "type": "object"
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "t",
+          "text",
+          "f0",
+          "f1",
+          "words",
+          "scene",
+          "why",
+          "writer",
+          "clip",
+          "changes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "t": {
+            "type": "number",
+            "description": "take time (s) of the first word: the key of edits.json scenes"
+          },
+          "text": {
+            "type": "string"
+          },
+          "f0": {
+            "type": "integer"
+          },
+          "f1": {
+            "type": "integer"
+          },
+          "words": {
+            "type": "integer"
+          },
+          "scene": {
+            "type": "object"
+          },
+          "why": {
+            "type": "string"
+          },
+          "worth": {
+            "type": "number"
+          },
+          "writer": {
+            "type": "object"
+          },
+          "clip": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "f",
+                "word",
+                "do"
+              ],
+              "properties": {
+                "f": {
+                  "type": "integer"
+                },
+                "word": {
+                  "type": "string"
+                },
+                "do": {
+                  "type": "string"
+                },
+                "of": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "style": {
+            "enum": [
+              "paper",
+              "ink",
+              "icons"
+            ],
+            "description": "what it is made of (scenes.style)"
+          },
+          "style_why": {
+            "type": "string",
+            "description": "why it is drawn with icons though pictures were wanted"
+          },
+          "pictures": {
+            "type": "array",
+            "description": "every picture an image service made for it",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "file",
+                "generated",
+                "provider",
+                "prompt",
+                "sha256"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string",
+                  "description": "beside the recording"
+                },
+                "generated": {
+                  "const": true
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "t",
+          "why"
+        ],
+        "properties": {
+          "t": {
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
