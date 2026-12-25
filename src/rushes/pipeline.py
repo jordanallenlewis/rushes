@@ -452,6 +452,8 @@ class Ctx:
     # ``park(why)``: a context manager the runner sets for a running stage that waits for something outside the run (a
     # GPU another run holds, ``rushes.lease``); the stage gives up its lane slot and memory claim meanwhile
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
+    # ``room_gb()``: the memory the run's other stages leave this one, set by the runner for a running stage
+    room_gb: Callable[[], float] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
 
@@ -518,6 +520,28 @@ class Ctx:
         compute = importlib.import_module(".compute", __package__)
         host = compute.thread_count(self.p("hardware.threads", 0), reserve=self.p("hardware.reserve_cores", 1))
         return min(host, int(compute.share(default=host)))
+
+    def memory_room_gb(self) -> float:
+        """The memory this stage may take now, in GB: ``hardware.max_memory_gb`` less what the run gave to the stages
+        beside it (they come and go, so a stage that starts work bit by bit asks again)."""
+        if self.room_gb is not None:
+            return self.room_gb()
+        hardware = importlib.import_module(".hardware", __package__)  # like the threads: no part of a stage's result
+        return hardware.max_memory_gb(self.p("hardware.max_memory_gb", 0))
+
+    @contextmanager
+    def stage_worker(self, children: Any = None) -> Iterator[None]:
+        """Inside a thread this stage started: what it does counts as the stage's (events, file access), and the programs
+        it starts belong to ``children`` (`rushes.procs.Group`)."""
+        before, was = running_stage(), procs.current()
+        _RUNNING.stage = self.stage
+        if children is not None:
+            children.bind()
+        try:
+            with self.events.stage_thread(self.stage):
+                yield
+        finally:
+            _RUNNING.stage, procs._local.children = before, was
 
     def remote_utilization(self, worker: str, sample: dict) -> None:
         recorder = self._shared.get("utilization_recorder")
@@ -1105,6 +1129,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
+    if short := ctx._shared.pop("space_notice", None):
+        ctx.events.notice("warning", short, fix="rushes cache gc <take>", stage=st.name)
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
@@ -1175,6 +1201,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     )
     heartbeat.start()
     run_token = RUN.set(ctx)  # disclosure checks (rushes.privacy) are made against this run
+    workfiles = importlib.import_module(".workfiles", __package__)
+    workfiles.step_begins(ctx.outdir, st.name)
     try:
         st.fn(ctx)
         ok, err, info = True, None, {}
@@ -1219,6 +1247,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
+        workfiles.step_done(ctx.outdir, st.name)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
             from . import stage_store  # noqa: PLC0415
@@ -1992,6 +2021,8 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
+    workfiles = importlib.import_module(".workfiles", __package__)
+    workfiles.before_run(ctx)  # what stopped and older runs left; the caller holds the folder's lock
     ctx.failed = None
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
@@ -2002,6 +2033,7 @@ def _run(
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
     ctx._shared.pop("said_left_out", None)
+    ctx._shared.pop("space_notice", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
@@ -2053,6 +2085,9 @@ def _run(
             )
         ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
         return False
+    if short := workfiles.lack_of_space(ctx, [n for n in names if n not in done]):
+        log(f"WARNING: {short}")
+        ctx._shared["space_notice"] = short  # told on the event stream too, by the first step (a notice needs one)
     sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
         ctx.outdir,
@@ -2118,6 +2153,7 @@ def _run(
                 _without_the_model(sctx, n, stages[n].engine, sctx.engines.select(stages[n].engine))
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
+        sctx.room_gb = lambda: rules["budget_gb"] - sum(p.mem_gb for m, p in ex.running().items() if m != n and not p.free)
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
@@ -2127,6 +2163,7 @@ def _run(
         finally:
             sctx.on_backend = None
             sctx.park = None
+            sctx.room_gb = None
 
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
     ex = Executor(

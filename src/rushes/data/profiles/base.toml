@@ -41,6 +41,7 @@ allow = []
 
 [cache]
 range_max_gb = 20
+take_ranges_max_gb = 5
 
 [models]
 auto_fetch_core = false

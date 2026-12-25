@@ -690,7 +690,7 @@ _never(
     "where remote_families remote_busy remote_wait_max remote_cold_start_s",
 )
 _never("plugins", "lets a program run", "allow")
-_never("cache", "the disk of one computer", "range_max_gb")
+_never("cache", "the disk of one computer", "range_max_gb take_ranges_max_gb")
 _never(
     "generate",
     "starts paid or remote generators",

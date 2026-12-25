@@ -312,6 +312,7 @@ NON_OUTPUT_KEYS = frozenset(
         "hardware.missing",
         "analyze.workers",
         "cache.range_max_gb",
+        "cache.take_ranges_max_gb",
     }
 )
 
