@@ -87,7 +87,10 @@ export class Updates {
   async lookAtEdits(wait?: boolean): Promise<void> {
     if (!this.waits && !(this.here?.newer && this.here.here && !this.byApp)) return void (this.losing = null);
     const body = { ...(this.byApp ? { steps: this.told!.steps ?? null } : {}), ...(wait === undefined ? {} : { wait }) };
-    try { this.losing = await app.client.updateLoses(body); } catch { /* the next look asks again */ }
+    try { this.losing = await app.client.updateLoses(body); } catch (e) {
+      if (wait !== undefined) throw e; // the person chose something: it did not happen
+      /* the next look asks again */
+    }
   }
   /** Whether it matters what goes on: only while an update could be installed. */
   get waits(): boolean { return this.byApp && ['available', 'downloading', 'ready', 'waiting', 'soon', 'failed'].includes(this.told!.phase); }
@@ -108,30 +111,42 @@ export class Updates {
     this.checking = true;
     try { this.here = await app.client.checkUpdates(); } catch (e) { app.error(e, 'Could not check for updates'); } finally { this.checking = false; }
   }
-  install(): void {
+  install(anyway = false): void {
     const t = this.told;
     if (!t || !this.byApp) return;
     // shown at once; the app says how it really goes
     this.told = { ...t, asked: true, later: false, phase: t.phase !== 'ready' ? 'downloading' : this.busy ? 'waiting' : 'installing' };
-    this.ask('install');
+    this.ask(anyway ? 'install-now' : 'install'); // `install`: the app itself makes sure that no edit loses finished steps
     this.expect();
   }
   /** The default when finished work would be lost: the app waits, as it waits for anything that goes on. */
   async after(): Promise<void> {
-    await this.lookAtEdits(true);
-    if (this.losing?.waits) this.work = [...new Set([...this.work, 'person'])];
+    if (!(await this.wait(true))) return;
+    if (this.losing?.edits.length) this.work = [...new Set([...this.work, 'person'])];
     this.install();
   }
   async now(): Promise<void> {
+    if (this.byApp) {
+      if (!(await this.wait(false))) return;
+      this.work = this.work.filter((k) => k !== 'person');
+    }
     this.anyway = this.next;
-    if (!this.byApp) return;
-    await this.lookAtEdits(false);
-    this.work = this.work.filter((k) => k !== 'person');
-    if (this.told!.phase !== 'waiting') this.install(); // an app that waits sees that there is nothing left to wait for
+    if (this.byApp && this.told!.phase !== 'waiting') this.install(true); // an app that waits sees that there is nothing left to wait for
+  }
+  /** Whether the engine noted that the update waits for the open edits, or no longer. Nothing is installed without it. */
+  private async wait(on: boolean): Promise<boolean> {
+    try {
+      await this.lookAtEdits(on);
+      if (this.losing?.waits === on) return true;
+      throw new Error('The engine did not note it.');
+    } catch (e) {
+      app.error(e, on ? 'The update could not be made to wait, so nothing was installed' : 'Nothing was installed');
+      return false;
+    }
   }
   stop(): void {
     this.ask('stop');
-    if (this.losing?.waits) void this.lookAtEdits(false);
+    if (this.losing?.waits) void this.lookAtEdits(false).catch(() => undefined); // the app tells the engine as well
   }
   reload(): void { window.location.reload(); }
   later(): void {
@@ -167,7 +182,12 @@ export class Updates {
     clearTimeout(this.waiting);
     const news = told.phase !== this.told?.phase;
     this.told = told;
-    if (news && this.waits) { void this.lookAtWork(); void this.lookAtEdits(); }
+    if (news && this.waits) { void this.lookAtWork(); void this.lookAtEdits().then(() => this.goOn()); }
+  }
+  /** The app started anew while an update waited for an edit: it goes on waiting. */
+  private goOn(): void {
+    const t = this.told!;
+    if (this.losing?.waits && this.losing.edits.length && !t.asked && !t.later && (t.phase === 'ready' || t.phase === 'available')) void this.after();
   }
   /** Never "Installing" for ever: when the app says nothing, say so. */
   private expect(): void {

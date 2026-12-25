@@ -109,6 +109,49 @@ describe('with the desktop app', () => {
     expect(u.standing.act).toMatchObject({ id: 'install', label: 'Update and restart' });
     losing.mockRestore(); going.mockRestore();
   });
+  const LOSES = { edits: [{ take: 'trip', profile: 'p', name: 'My trip', running: false, again: ['bokeh'], names: ['Blur'] }], say: 'Updating now makes 1 finished step again.' };
+  it.each([['no answer', () => Promise.reject(new Error('gone'))], ['not noted', () => Promise.resolve({ ...LOSES, waits: false })]])('after this edit: %s installs nothing', async (_, answer) => {
+    const going = vi.spyOn(app.client, 'going').mockResolvedValue({ busy: false, closed: false, work: [] });
+    const error = vi.spyOn(app, 'error').mockImplementation(() => undefined);
+    const losing = vi.spyOn(app.client, 'updateLoses').mockResolvedValue({ ...LOSES, waits: false });
+    hear({});
+    await vi.advanceTimersByTimeAsync(0);
+    losing.mockImplementation(answer);
+    await u.after();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([asked, u.told!.phase, error.mock.calls.length]).toEqual([[], 'ready', 1]);
+    losing.mockImplementation(() => Promise.reject(new Error('gone')));
+    await u.now();
+    expect([asked, u.told!.phase, u.loses]).toEqual([[], 'ready', LOSES.say]); // the choice is still open
+    for (const m of [losing, going, error]) m.mockRestore();
+  });
+  it('now goes past the edits, and says so to the app', async () => {
+    const going = vi.spyOn(app.client, 'going').mockResolvedValue({ busy: false, closed: false, work: [] });
+    const losing = vi.spyOn(app.client, 'updateLoses').mockResolvedValue({ ...LOSES, waits: false });
+    hear({});
+    await vi.advanceTimersByTimeAsync(0);
+    await u.now();
+    expect(asked).toEqual(['/desktop/updates/install-now?key=k3y']);
+    losing.mockRestore(); going.mockRestore();
+  });
+  it('an app that starts anew goes on waiting for the edit, and never by itself past "Later"', async () => {
+    const going = vi.spyOn(app.client, 'going').mockResolvedValue({ busy: true, closed: false, work: [{ kind: 'person', count: 1 }] });
+    const losing = vi.spyOn(app.client, 'updateLoses').mockResolvedValue({ ...LOSES, waits: true });
+    hear({ later: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(asked).toEqual([]);
+    hear({ phase: 'idle' });
+    losing.mockResolvedValue({ edits: [], say: null, waits: true });
+    hear({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(asked).toEqual([]); // the edit is finished: the card asks before it restarts
+    hear({ phase: 'idle' });
+    losing.mockResolvedValue({ ...LOSES, waits: true });
+    hear({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(asked).toEqual(['/desktop/updates/install?key=k3y']);
+    losing.mockRestore(); going.mockRestore();
+  });
   it('Later goes to the app, and the card stays away until it says so', () => {
     hear({});
     notices.dismiss(card()!.id);

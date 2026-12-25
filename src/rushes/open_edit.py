@@ -10,29 +10,46 @@ changes nothing about it. While an edit is open, ``<run>/open-edit.json`` keeps 
   different defaults (``frozen``).
 
 Everything else in the key is as it is now. A finished step is made again when an input, a setting of the person, its
-engine or the ``version`` of the stage changed. ``version`` is how a change of the code says that older results are wrong.
+engine, its program (ffmpeg) or the ``version`` of the stage changed. ``version`` is how a change of the code says that
+older results are wrong, also those of a step before the one that failed. ``--force`` makes a step again in any case.
 
-An edit opens with its first run and ends when the video is finished, or when a step failed: a fault may come from any
-step before it, and the update may be there to repair it. ``--force`` makes a step again whatever is known of it.
+An edit opens with its first run and ends when the video is finished. A step that failed, a stop and a run of a part leave
+it open.
+
+A project from before this file has no such record. ``data/released.json`` (scripts/gen_released.py) knows the code of the
+versions that wrote none. With it the key of a finished step is computed again as each of them did; the one that comes out
+the same proves what the step was made from.
 
 ``data/steps.json`` holds what each step of this Rushes makes its results from. The release list and the release tag have
 the same of the next one, so ``redone`` can say before an update which finished steps it would make again.
 
+Both records are files a person can copy, cut short or edit. What does not have its shape counts as not there.
+
 Invariants:
 - An update between two sign-offs runs no finished step again. Test: tests/test_open_edit.py::test_an_update_between_two_signoffs_runs_no_finished_step_again
 - A changed input, setting, stage version or engine still makes the step again. Test: tests/test_open_edit.py::test_a_result_that_is_out_of_date_is_made_again
+- One failed step costs that step alone, before and after an update. Test: tests/test_open_edit.py::test_one_failed_step_after_an_update_costs_only_that_step
+- A project of a released version keeps what its keys prove. Test: tests/test_open_edit.py::test_a_project_of_a_released_version_keeps_its_steps
+- A step that is made again because of its version says so. Test: tests/test_open_edit.py::test_a_project_of_an_unknown_version_says_that_it_starts_over
+- A damaged record stops no run and hides no other project. Test: tests/test_open_edit.py::test_one_damaged_project_hides_no_other
 - A finished edit takes the new Rushes as a whole. Test: tests/test_open_edit.py::test_a_finished_edit_takes_the_new_code
 - What an update makes again is said before it. Test: tests/test_open_edit.py::test_what_an_update_makes_again_is_known_before_it
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import functools
 import hashlib
 import importlib
 import inspect
+import io
 import json
-from collections.abc import Iterable
+import textwrap
+import tokenize
+import types
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -46,17 +63,81 @@ if TYPE_CHECKING:
 FILE = "open-edit.json"
 SCHEMA = "rushes.open_edit/1"
 STEPS = Path(__file__).parent / "data" / "steps.json"
+RELEASED = Path(__file__).parent / "data" / "released.json"
 # in a stage key beside the settings, and decided by the Rushes that runs, never by the person
 OF_THE_BUILD = ("llm.guidance", "llm.job_order", "rapidocr")
 
 
+def _texts(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _build(b: Any) -> bool:
+    """A Rushes that worked on an edit: the code of its steps, or the name of a released one, and the settings it knew."""
+    if not isinstance(b, dict) or not _texts(b.get("settings")):
+        return False
+    return isinstance(b.get("released"), str) or (isinstance(b.get("codes"), dict) and bool(b["codes"]))
+
+
 def read(outdir: Path) -> dict:
-    """The open edit of a run folder, or {}: none was begun, or it is finished."""
+    """The open edit of a run folder, or {}: none was begun, or it is finished. Only what has its shape."""
     try:
         doc = jload(Path(outdir) / FILE)
+    except FileNotFoundError:
+        return _before(Path(outdir))
     except (OSError, ValueError):
         return {}
-    return doc if isinstance(doc, dict) and doc.get("schema") == SCHEMA and doc.get("open") else {}
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not doc.get("open"):
+        return {}
+    table = lambda k, fits: {n: v for n, v in doc[k].items() if fits(v)} if isinstance(doc.get(k), dict) else {}  # noqa: E731
+    return {
+        **doc,
+        "defaults": table("defaults", lambda v: isinstance(v, dict)),
+        "deps": table("deps", _texts),
+        "chosen": doc["chosen"] if _texts(doc.get("chosen")) else [],
+        "builds": [b for b in doc["builds"] if _build(b)] if isinstance(doc.get("builds"), list) else [],
+    }
+
+
+def records(outdir: Path) -> dict[str, dict]:
+    """The steps in ``state.json``: {} when there are none, ValueError when it is damaged."""
+    try:
+        doc = jload(Path(outdir) / "state.json")
+    except FileNotFoundError:
+        return {}
+    stages = doc.get("stages") if isinstance(doc, dict) else None
+    if not isinstance(stages, dict) or not all(isinstance(r, dict) for r in stages.values()):
+        raise ValueError("it does not have the shape of a state.json")
+    return stages
+
+
+def made_from(record: dict) -> dict | None:
+    """What a finished step was made from (``made_of``), None when its record does not say it."""
+    m = record.get("made_of")
+    fits = isinstance(m, dict) and isinstance(m.get("code"), str) and _texts(m.get("reads")) and _texts(m.get("edits"))
+    return {**m, "tool": m.get("tool")} if fits and isinstance(m.get("own"), dict) else None
+
+
+# --------------------------------------------------------------------------------------- a project from before this record
+@functools.cache
+def released() -> dict[str, dict]:
+    """The versions that kept no record: version -> step -> its ``code``, ``reads`` and ``edits``."""
+    return jload(RELEASED)
+
+
+def _before(outdir: Path) -> dict:
+    """The open edit of a version that kept no record: it may be any of them."""
+    try:
+        stages, values = records(outdir), jload(outdir / "state.json").get("profile_values")
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(values, dict) or not any(r.get("status") == "done" and not r.get("made_of") for r in stages.values()):
+        return {}
+    names = importlib.import_module("rushes.pipeline").STAGE_NAMES
+    if all((stages.get(n) or {}).get("status") in ("done", "skipped") for n in names if n in stages) and "shorts" in stages:
+        return {}  # finished
+    builds = [{"released": v, "settings": sorted(values)} for v in released()]
+    return {"schema": SCHEMA, "open": True, "defaults": {}, "deps": {}, "chosen": [], "builds": builds}
 
 
 def layer(source: str | None) -> str | None:
@@ -101,23 +182,32 @@ def made_of(st: Stage, tool: str | None, values: dict) -> dict:
     return {"version": st.version, "code": code, "tool": tool, "reads": list(st.reads), "edits": list(st.edits), "own": own}
 
 
-def carried(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> dict | None:
-    """What an earlier Rushes made the finished result of ``st`` from, for the key it had there. None: the edit is not
-    open, this very Rushes made it, or the step reads something now that it did not and that somebody chose."""
-    made = record.get("made_of")
-    if not made or (made["code"], made["tool"]) == (cache.code_fingerprint(st.module or "rushes.pipeline"), tool):
-        return None
-    doc = read(ctx.outdir)
-    build = next((b for b in doc.get("builds") or [] if b["codes"].get(st.name) == made["code"]), None)
-    if build is None:
-        return None
-    before = ctx.profile.subset(made["reads"]).keys() & set(build["settings"])
-    new = ctx.profile.subset(st.reads).keys() - before
-    if any(layer(ctx.profile.source.get(k)) is None for k in new):
-        return None
-    if asked(ctx.take, set(st.edits) - set(made["edits"])):
-        return None
-    return {**made, "new": new}
+def _makers(name: str, record: dict, doc: dict) -> Iterator[tuple[dict, dict]]:
+    """The versions of this open edit that may have made a finished step: what it was made from there, and the version."""
+    made = made_from(record)
+    for build in doc.get("builds") or []:
+        if made:
+            if (build.get("codes") or {}).get(name) == made["code"]:
+                yield made, build
+        elif not record.get("made_of") and (then := released().get(build.get("released") or "", {}).get(name)):
+            yield {**then, "own": {}}, build  # what the version itself decided is not known: as it is now
+
+
+def carried(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> Iterator[dict]:
+    """What an earlier Rushes may have made the finished result of ``st`` from, for the key it had there. None at all when
+    the edit is not open, this very Rushes made it, its program has another version now, or the step reads something now
+    that it did not and that somebody chose."""
+    now_ = cache.code_fingerprint(st.module or "rushes.pipeline")
+    made = made_from(record)
+    if made and (made["code"] == now_ or made["tool"] != tool):
+        return
+    for made, build in _makers(st.name, record, read(ctx.outdir)):
+        before = ctx.profile.subset(made["reads"]).keys() & set(build["settings"])
+        new = ctx.profile.subset(st.reads).keys() - before
+        if any(layer(ctx.profile.source.get(k)) is None for k in new):
+            continue
+        if not asked(ctx.take, set(st.edits) - set(made["edits"])):
+            yield {**made, "new": new}
 
 
 def asked(take: Path, sections: Iterable[str]) -> bool:
@@ -129,17 +219,34 @@ def asked(take: Path, sections: Iterable[str]) -> bool:
     return isinstance(doc, dict) and any(doc.get(s.rstrip("?")) for s in sections)
 
 
-def changed(st: Stage, record: dict) -> bool:
-    """Whether a finished result is out of date because an update changed how the step works."""
-    made = record.get("made_of")
-    if not made:
-        return False
-    if made["version"] != st.version:
-        return True
-    ports = importlib.import_module("rushes.engines").PORTS
-    engines = ports[st.engine].engines() if st.engine in ports else {}
-    used = [e for e in record.get("engines") or [] if e.get("engine") in engines]
-    return any(e.get("version") != engines[e["engine"]].manifest.version for e in used)
+def _engines(record: dict) -> list[dict]:
+    """The engines a finished step says it used."""
+    used = record.get("engines")
+    return [e for e in used if isinstance(e, dict)] if isinstance(used, list) else []
+
+
+OLDER = "An earlier version of Rushes made this step. This version cannot take it over, so it is made again."
+
+
+def why_again(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> str | None:
+    """Why a finished step is made again, when it is not for something the person did. ``OLDER`` once in a run."""
+    made = made_from(record)
+    if made:
+        ports = importlib.import_module("rushes.engines").PORTS
+        engines = ports[st.engine].engines() if st.engine in ports else {}
+        used = [e for e in _engines(record) if e.get("engine") in engines]
+        if made.get("version") != st.version or any(e.get("version") != engines[e["engine"]].manifest.version for e in used):
+            return "The update changed how this step works, so it is made again."
+        if made["tool"] != tool:
+            return f"{st.tool or 'Its program'} has another version now, so this step is made again."
+        if made["code"] == cache.code_fingerprint(st.module or "rushes.pipeline"):
+            return None
+        if any(True for _ in _makers(st.name, record, read(ctx.outdir))):
+            return None  # it is taken over, so an input or a setting changed
+    if ctx._shared.get("said_older"):
+        return None
+    ctx._shared["said_older"] = True
+    return OLDER
 
 
 # ------------------------------------------------------------------------------------------------------ begin and end
@@ -149,8 +256,8 @@ def begin(ctx: Ctx, stages: dict[str, Stage]) -> None:
     codes = {n: cache.code_fingerprint(st.module or "rushes.pipeline") for n, st in stages.items()}
     build = {"version": __version__, "codes": codes, "settings": sorted(ctx.profile.values)}
     builds = [b for b in doc.get("builds") or [] if b != build]
-    if builds:
-        log("open edit: Rushes was updated since this edit began; its finished steps are kept")
+    if any(b.get("codes") != codes for b in builds):
+        log("open edit: Rushes was updated since this edit began; what it finished is kept as long as it still fits")
     graph = importlib.import_module("rushes.pipeline").stage_graph(ctx.profile, stages)
     doc = {
         "schema": SCHEMA, "open": True, "since": doc.get("since") or now(),
@@ -163,7 +270,7 @@ def begin(ctx: Ctx, stages: dict[str, Stage]) -> None:
 
 
 def end(ctx: Ctx) -> None:
-    """The video is finished, or a step failed: the next run follows the Rushes that is there then."""
+    """The video is finished: the next run follows the Rushes that is there then."""
     if doc := read(ctx.outdir):
         _write(ctx.outdir, {**doc, "open": False})
 
@@ -180,12 +287,73 @@ def _digest(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
+def _bare(f: Callable) -> str:
+    """The source of a function without its comments and empty lines: they change no result."""
+    text = textwrap.dedent(inspect.getsource(f))
+    lines = text.splitlines()
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(text).readline):
+            if t.type == tokenize.COMMENT:
+                lines[t.start[0] - 1] = lines[t.start[0] - 1][: t.start[1]]
+    except (tokenize.TokenError, IndentationError):  # a lambda in the middle of a call
+        pass
+    return "\n".join(x.rstrip() for x in lines if x.strip())
+
+
+# they read and write files and settings for everyone: a change there says nothing about one step
+_PLUMBING = ("rushes.artifacts", "rushes.cache", "rushes.util")
+
+
+def _plain(v: Any) -> Any:
+    """A constant as JSON, the same in every run; ValueError for anything that is not one."""
+    if v is None or isinstance(v, str | int | float):
+        return v
+    if isinstance(v, set | frozenset):
+        return sorted(map(_plain, v), key=repr)
+    if isinstance(v, tuple | list):
+        return [_plain(x) for x in v]
+    if isinstance(v, dict):
+        return [[_plain(k), _plain(x)] for k, x in v.items()]
+    raise ValueError(type(v).__name__)
+
+
+def sources(f: Callable) -> dict[str, Any]:
+    """What decides the key of a step that names ``f`` as its ``inputs`` or ``key_values``: the source of ``f``, of the
+    functions of its own module it calls, of those they call in other modules, and the constants all of them name."""
+    found: dict[str, Any] = {}
+    todo = [f]
+    while todo:
+        one = inspect.unwrap(todo.pop())
+        name = f"{one.__module__}.{one.__qualname__}"
+        if name in found:
+            continue
+        found[name] = _bare(one)
+        codes, names = [one.__code__], set()
+        while codes:
+            code = codes.pop()
+            names |= set(code.co_names)
+            codes += [c for c in code.co_consts if isinstance(c, types.CodeType)]
+        near = {n: one.__globals__[n] for n in names if n in one.__globals__}
+        for n, v in near.items():
+            if n.strip("_").isupper():
+                with contextlib.suppress(ValueError):
+                    found[f"{one.__module__}.{n}"] = _plain(v)
+        if one.__module__ != f.__module__:
+            continue
+        # ``soundrun.library_files``: a function of a module that is named here
+        there = [vars(m) for m in near.values() if isinstance(m, types.ModuleType)]
+        for v in [*near.values(), *(m[n] for m in there for n in names if n in m)]:
+            if isinstance(v, types.FunctionType) and v.__module__.startswith("rushes.") and v.__module__ not in _PLUMBING:
+                todo.append(v)
+    return dict(sorted(found.items()))
+
+
 def steps(names: dict[str, str]) -> dict[str, dict]:
     """What every step of this Rushes makes its results from, for ``data/steps.json``: a finished result stays right
     under another Rushes whose entry says the same. ``names``: what a person calls each step."""
     engines = importlib.import_module("rushes.engines")
     engines.builtin_ports()
-    source = lambda f: inspect.getsource(f) if callable(f) else f  # noqa: E731
+    source = lambda f: sources(f) if callable(f) else f  # noqa: E731
     out = {}
     for name, st in importlib.import_module("rushes.pipeline").load_stages().items():
         algorithm = getattr(importlib.import_module(st.module), "ALGO", None)
@@ -206,33 +374,91 @@ def steps(names: dict[str, str]) -> dict[str, dict]:
 
 def known_steps(doc: Any) -> dict[str, dict] | None:
     """The steps of another Rushes as it published them, or None when that is not what this is."""
-    keys = {"is": str, "reads": list, "edits": list, "engines": dict}
     if not isinstance(doc, dict) or not doc:
         return None
-    fits = lambda v: isinstance(v, dict) and all(isinstance(v.get(k), t) for k, t in keys.items())  # noqa: E731
+
+    def fits(v: Any) -> bool:
+        there = isinstance(v, dict) and isinstance(v.get("is"), str) and isinstance(v.get("engines"), dict)
+        return there and _texts(v.get("reads")) and _texts(v.get("edits"))
+
     return doc if all(fits(v) for v in doc.values()) else None
 
 
+def run_folders(root: Path) -> list[Path]:
+    """The edits below ``root``: a folder of projects, one project, or the folder of one edit (``--out``)."""
+    root = Path(root)
+    found = [*root.glob("*/_rushes/*/state.json"), *root.glob("_rushes/*/state.json"), *root.glob("state.json")]
+    return [f.parent for f in sorted(found) if f.parent == root or not f.parent.name.startswith(".")]
+
+
+_DAMAGED: set[tuple] = set()
+
+
+def _said_damaged(run: Path, why: Exception) -> None:
+    """Once for each state of the file: the studio asks every few seconds."""
+    file = run / "state.json"
+    key = (str(file), file.stat().st_mtime_ns if file.exists() else 0)
+    if key not in _DAMAGED:
+        _DAMAGED.add(key)
+        log(f"open edit: {file} is damaged, so this edit is left out ({why})")
+
+
 def open_edits(root: Path) -> list[dict]:
-    """The edits below ``root`` that run or are stopped for their person: ``take``, ``profile``, ``outdir``, ``running``
-    and the finished steps ``done``."""
+    """The edits below ``root`` that are not finished, running or not: ``take``, ``profile``, ``outdir``, ``running`` and
+    ``done``, the finished steps this Rushes would keep. An edit without one has nothing to lose."""
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
     from .serve.runs import _lock_held  # noqa: PLC0415
 
     out = []
-    for file in sorted(Path(root).glob(f"*/_rushes/*/{FILE}")):
-        run = file.parent
-        if run.name.startswith(".") or not read(run):
-            continue
+    for run in run_folders(root):
         try:
-            stages = jload(run / "state.json")["stages"]
-        except (OSError, ValueError, KeyError):
+            if not (doc := read(run)):
+                continue
+            stages = records(run)
+            finished = {n: r for n, r in stages.items() if n in STAGE_NAMES and r.get("status") == "done"}
+            kept = _standing(run, finished, doc)
+        except Exception as e:  # noqa: BLE001 - whatever is wrong with one project, the others are still looked at
+            _said_damaged(run, e)
             continue
-        running = _lock_held(run)
-        if not running and not any(r.get("status") == "held" for r in stages.values()):
-            continue
-        done = [n for n in STAGE_NAMES if stages.get(n, {}).get("status") == "done"]
-        out.append({"take": run.parents[1].name, "profile": run.name, "outdir": run, "running": running, "done": done})
+        if done := [n for n in STAGE_NAMES if n in kept]:
+            home = run.parent.name == "_rushes"
+            take, profile = (run.parents[1].name if home else run.name), run.name
+            out.append({"take": take, "profile": profile, "outdir": run, "running": _lock_held(run), "done": done, "doc": doc,
+                        "stages": stages})  # fmt: skip
+    return out
+
+
+def _standing(run: Path, finished: dict[str, dict], doc: dict) -> set[str]:
+    """The finished steps whose maker this Rushes knows. Those of a project from before the record are proved by key."""
+    pipeline = importlib.import_module("rushes.pipeline")
+    stages = pipeline.load_stages()
+    kept, unknown = set(), {}
+    for n, r in finished.items():
+        if made := made_from(r):
+            code = cache.code_fingerprint(stages[n].module or "rushes.pipeline")
+            if made["code"] == code or any(True for _ in _makers(n, r, doc)):
+                kept.add(n)
+        elif not r.get("made_of") and any(True for _ in _makers(n, r, doc)):
+            unknown[n] = r
+    return kept | (_proved(run, tuple(sorted(unknown)), (run / "state.json").stat().st_mtime_ns) if unknown else set())
+
+
+@functools.lru_cache(maxsize=256)
+def _proved(run: Path, names: tuple[str, ...], mtime_ns: int) -> set[str]:  # noqa: ARG001 - the time: a newer file is asked anew
+    """The steps whose key an earlier Rushes gives with the settings and files that are there."""
+    pipeline = importlib.import_module("rushes.pipeline")
+    state = jload(run / "state.json")
+    prof = Profile(name=str(state.get("profile") or run.name), path=run / "state.json", values=state["profile_values"])
+    take = Path(state["take"]) if run.parent.name != "_rushes" else run.parents[1]
+    ctx = pipeline.Ctx(take=take, outdir=run, profile=prof, apply_take_profile=False)
+    stages = pipeline.load_stages()
+    out = set()
+    for n in names:
+        try:
+            if pipeline.finished_key(ctx, stages[n], state["stages"][n]) is not None:
+                out.add(n)
+        except Exception as e:  # noqa: BLE001 - footage that is gone, say: the step cannot stand
+            log(f"open edit: {n} of {run} was not looked at ({e})")
     return out
 
 
@@ -242,14 +468,16 @@ def redone(edit: dict, theirs: dict | None, ours: dict | None = None) -> list[st
     if theirs is None:
         return None
     ours = jload(STEPS) if ours is None else ours
-    run, doc = edit["outdir"], read(edit["outdir"])
-    stages, chosen = jload(run / "state.json")["stages"], doc.get("chosen") or []
+    run, doc, stages = edit["outdir"], edit["doc"], edit["stages"]
+    chosen = doc["chosen"]
 
     def differs(name: str) -> bool:
         record, new, old = stages[name], theirs.get(name), ours.get(name)
-        if new is None or old is None or not record.get("made_of"):
+        if new is None or old is None:
             return new is not None
-        ran = {e.get("engine") for e in record.get("engines") or []} | {(record.get("chosen") or {}).get("engine")}
+        choice = record.get("chosen")
+        ran = {str(e.get("engine")) for e in _engines(record)}
+        ran |= {str(choice.get("engine"))} if isinstance(choice, dict) else set()
         more = [r for r in new["reads"] if r not in old["reads"]]
         return (
             new["is"] != old["is"]
@@ -260,7 +488,7 @@ def redone(edit: dict, theirs: dict | None, ours: dict | None = None) -> list[st
 
     again: set[str] = set()
     for name in edit["done"]:  # in the order of the steps: each comes after what it uses
-        if differs(name) or again & set((doc.get("deps") or {}).get(name, ())):
+        if differs(name) or again & set(doc["deps"].get(name, ())):
             again.add(name)
     return [n for n in edit["done"] if n in again]
 
@@ -273,7 +501,7 @@ def before_update(root: Path, theirs: dict | None) -> dict:
     ours, edits = jload(STEPS), []
     for edit in open_edits(root):
         again = redone(edit, theirs, ours)
-        if again or (again is None and edit["done"]):
+        if again is None or again:
             name = display_name(edit["take"], edit["outdir"])["name"]
             edits.append({"take": edit["take"], "profile": edit["profile"], "name": name, "running": edit["running"],
                           "again": again, "names": [ours[n]["name"] for n in again or []]})  # fmt: skip

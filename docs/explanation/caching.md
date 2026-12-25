@@ -59,15 +59,28 @@ The code of a stage is in its key, so an update of Rushes changes every key. For
 runs or waits for you is different: an hour of finished work would be made again because of code that changes nothing
 about it. So while an edit is open, `<run>/open-edit.json` remembers the code of every Rushes that worked on it and the
 built-in defaults it began with. A finished step made by one of them stands as long as its inputs, your settings, its
-engine and the `version` of the stage are the same. A new default counts from the next edit on.
+engine, its program (another FFmpeg makes its steps again) and the `version` of the stage are the same. A new default
+counts from the next edit on.
 
-The edit ends when the video is finished. It also ends when a step fails: the fault may lie in any step before that one,
-and the update may be there to repair it. `--force` makes a step again in any case.
+The edit ends when the video is finished. The next change to it then follows the new version as a whole and says so. A step
+that fails, a stop and a run of only a part (`--to`) leave the edit open: a failure costs the step that failed, not the
+ones before it. When the fault lies in an earlier step, its `version` is raised, and that step is made again. `--force`
+makes a step again in any case.
+
+**A project from before this.** 0.4.0b2 and older kept no such record. Their projects still keep a finished step when its
+key proves what made it: `src/rushes/data/released.json` has the code of those versions, and the key is computed again
+with it. A step whose `version` was raised since is made again, and so is what follows from it, such as everything after
+the transcript of a 0.4.0b2 project. The run says so.
 
 This puts a duty on whoever changes a stage. **When the results of the code before are wrong, raise `version` in
 `@stage(...)`** and run `uv run python scripts/gen_steps.py`. It writes `src/rushes/data/steps.json`, which says per step
 what its results are made from. Every release carries it (`latest.json` for the desktop app), so the Rushes that is
-installed can compare the two before an update and name the finished steps the new one would make again.
+installed can compare the two before an update and name the finished steps the new one would make again. It looks at every
+edit that is not finished: one that runs, one that waits for you, one you stopped and one that did only a part.
+
+`steps.json` follows the functions and constants that `inputs` and `key_values` name in the stage's own module, and the
+functions these call in other modules. What a function imports inside itself is not seen: raise `version` when such a
+change matters.
 
 ## The take store: "has another profile of this take made it already?"
 

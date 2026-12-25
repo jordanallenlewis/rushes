@@ -1,5 +1,6 @@
 """An update of Rushes in the middle of an edit (rushes.open_edit, #1045)."""
 
+import importlib
 import json
 import os
 import shutil
@@ -77,6 +78,24 @@ class Desk:
     def update(self, build: str = "new") -> None:
         self.build = build
 
+    def notices(self) -> list[tuple[str, str]]:
+        lines = (self.take / "_rushes/t/work/events.ndjson").read_text().splitlines()
+        return [(e["stage"], e["message"]) for e in map(json.loads, lines) if e["type"] == "notice"]
+
+    def forget(self) -> None:
+        """The project as a version from before all this left it: no record of what worked on it."""
+        run = self.take / "_rushes" / "t"
+        (run / open_edit.FILE).unlink()
+        state = json.loads((run / "state.json").read_text())
+        for r in state["stages"].values():
+            r.pop("made_of", None)
+        (run / "state.json").write_text(json.dumps(state))
+
+    def released(self) -> dict:
+        """What ``data/released.json`` holds of this version."""
+        code = cache.code_fingerprint("rushes.pipeline")
+        return {self.build: {n: {"code": code, "reads": st.reads, "edits": list(st.edits)} for n, st in self.stages.items()}}
+
 
 @pytest.fixture
 def desk(tmp_path, monkeypatch) -> Desk:
@@ -125,11 +144,7 @@ def test_a_step_the_new_version_changed_says_so(desk):
     desk.update()
     desk.stages["matte"].version = 2
     desk.go()
-    lines = (desk.take / "_rushes/t/work/events.ndjson").read_text().splitlines()
-    said = [e for e in map(json.loads, lines) if e["type"] == "notice"]
-    assert [(e["stage"], e["message"]) for e in said] == [
-        ("matte", "The update changed how this step works, so it is made again.")
-    ]
+    assert desk.notices() == [("matte", "The update changed how this step works, so it is made again.")]
 
 
 def test_a_finished_edit_takes_the_new_code(desk):
@@ -139,14 +154,45 @@ def test_a_finished_edit_takes_the_new_code(desk):
     assert desk.go() == sorted(NAMES)
 
 
-def test_an_edit_that_failed_takes_the_new_code(desk):
-    """The update may be the repair, and the fault may lie in any step before the one that failed."""
+def test_one_failed_step_after_an_update_costs_only_that_step(desk):
+    """Signed, updated, and the render fails once: the hour of work before it stays, and so do the sign-offs."""
+    desk.begin()
+    desk.sign(*signoff.ORDER)
+    desk.update()
+    desk.fail = {"render"}
+    assert desk.go() == ["render"] and not desk.ok
+    desk.update("newer")
+    desk.fail = set()
+    assert desk.go() == ["render"] and desk.ok
+
+
+def test_what_a_failure_hides_is_repaired_by_the_stage_version(desk):
+    """The fault may lie in an earlier step. The update that repairs it raises the version of that step."""
     desk.values["review.signoff"] = False
     desk.fail = {"render"}
-    assert "render" in desk.go() and not desk.ok
+    desk.go()
     desk.update()
     desk.fail = set()
-    assert desk.go() == sorted(NAMES) and desk.ok
+    desk.stages["matte"].version = 2
+    assert desk.go() == ["matte", "render"] and desk.ok
+
+
+@pytest.mark.parametrize("finished", [False, True])
+@pytest.mark.parametrize("updated", [False, True])
+def test_another_ffmpeg_makes_its_steps_again(desk, monkeypatch, finished, updated):
+    """What a program of another version made is not what this one makes, whoever updated it."""
+    monkeypatch.setattr(pipeline, "tool_fingerprint", lambda tool: tool and f"{tool} {desk.tool}")
+    desk.tool = "7.0"
+    desk.stages["matte"].tool = "ffmpeg"
+    desk.begin()
+    if finished:
+        desk.sign(*signoff.ORDER)
+        assert desk.go() == ["render"] and desk.ok
+    desk.tool = "8.0"
+    if updated and not finished:
+        desk.update()
+    assert "matte" in desk.go()
+    assert ("matte", "ffmpeg has another version now, so this step is made again.") in desk.notices()
 
 
 def test_results_of_the_edit_before_do_not_come_along(desk):
@@ -189,6 +235,38 @@ def test_another_built_in_style_is_a_choice(desk):
     assert Ctx(take=desk.take, outdir=desk.take / "_rushes" / "t", profile=prof).p("matte.enabled") == "new"
 
 
+def test_a_new_setting_of_the_person_costs_nothing_after_the_update(desk):
+    """The step was made with it before the update, so it is not made with it once more."""
+    desk.begin()
+    desk.values["captions.new"] = 1
+    desk.own.add("captions.new")
+    assert desk.go() == ["captions"]
+    desk.update()
+    assert desk.go() == []
+
+
+def test_the_log_speaks_of_an_update_only_after_one(desk, monkeypatch):
+    desk.begin()
+    desk.values["captions.new"] = 1
+    said = []
+    monkeypatch.setattr(open_edit, "log", said.append)
+    desk.go()
+    assert not said
+    desk.update()
+    desk.go()
+    assert ["Rushes was updated" in line for line in said] == [True]
+
+
+def test_undo_after_an_update_brings_the_earlier_result_back(desk):
+    desk.begin()
+    edits = desk.take / "edits.json"
+    edits.write_text('{"captions": [{"t": 0, "text": "x"}]}')
+    assert desk.go() == ["captions"]
+    desk.update()
+    edits.unlink()
+    assert desk.go() == []
+
+
 def test_an_edit_stopped_for_the_update_goes_on_where_it_was(desk):
     """After "Stop it and update", what was finished until then is finished."""
     desk.values["review.signoff"] = False
@@ -198,6 +276,100 @@ def test_an_edit_stopped_for_the_update_goes_on_where_it_was(desk):
     desk.stages["captions"] = desk.step("captions", ["captions"], ["work/cut.json"])
     desk.update()
     assert desk.go() == ["captions", "matte", "render"]
+
+
+# ------------------------------------------------------------------------------------- a project from before all this
+def test_a_project_of_a_released_version_keeps_its_steps(desk, monkeypatch):
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    desk.update()
+    desk.values["captions.new"] = 1  # the new version has one more setting
+    assert desk.go() == []
+    desk.sign("look", "package")
+    desk.update("newer")
+    assert desk.go() == ["render"] and desk.ok
+
+
+def test_a_project_of_a_released_version_is_still_checked(desk, monkeypatch):
+    """The key proves it: another setting since then makes the step again."""
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    desk.update()
+    desk.values["matte.enabled"] = "other"
+    assert desk.go() == ["matte"]
+
+
+def test_a_project_of_an_unknown_version_says_that_it_starts_over(desk, monkeypatch):
+    monkeypatch.setattr(open_edit, "released", dict)
+    desk.begin()
+    desk.forget()
+    desk.update()
+    assert "matte" in desk.begin()
+    desk.forget()
+    desk.update("newer")
+    assert desk.go() == ["captions", "cut", "matte"]
+    said = "An earlier version of Rushes made this step. This version cannot take it over, so it is made again."
+    assert [m for _, m in desk.notices()] == [said], "once, not for every step"
+
+
+def test_a_finished_edit_says_that_it_takes_the_new_code(desk):
+    desk.values["review.signoff"] = False
+    desk.go()
+    desk.update()
+    desk.go()
+    assert ["earlier version of Rushes" in m for _, m in desk.notices()] == [True]
+
+
+# ------------------------------------------------------------------------------------------------------- damaged records
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"defaults": [1]}, {"defaults": {"base.toml": [1]}}, {"builds": [{}]}, {"builds": {}}, {"builds": [3]}, {"builds": [{"codes": [], "settings": 1}]},
+        {"builds": [{"codes": {}, "settings": [1]}]}, {"deps": [1], "chosen": 3}, {"deps": {"matte": 4}}, {"chosen": [1]}, {"builds": [{"released": 1, "settings": []}]},
+    ],
+)  # fmt: skip
+def test_a_damaged_record_stops_nothing(desk, bad):
+    desk.begin()
+    file = desk.take / "_rushes/t" / open_edit.FILE
+    file.write_text(json.dumps(json.loads(file.read_text()) | bad))
+    desk.update()
+    open_edit.before_update(desk.take.parent, published(desk, cut={"is": "2"}))
+    assert set(desk.go()) <= {"cut", "matte", "captions"}
+    assert desk.begin() is not None
+
+
+@pytest.mark.parametrize("bad", ["", "[]", "nonsense", '{"schema": "rushes.open_edit/1", "open": true}'])
+def test_a_broken_file_stops_nothing(desk, bad):
+    desk.begin()
+    (desk.take / "_rushes/t" / open_edit.FILE).write_text(bad)
+    desk.update()
+    desk.go()
+
+
+@pytest.mark.parametrize("bad", [[1], {}, {"code": 1}, {"code": "old:rushes.pipeline", "tool": None, "reads": 3}, "x"])
+def test_a_damaged_step_is_made_again(desk, bad):
+    desk.begin()
+    file = desk.take / "_rushes/t/state.json"
+    state = json.loads(file.read_text())
+    state["stages"]["matte"]["made_of"] = bad
+    file.write_text(json.dumps(state))
+    desk.update()
+    assert desk.go() == ["matte"]
+
+
+BAD_STATES = ["", "[]", '{"stages": []}', '{"stages": {"cut": 1}}', '{"stages": {"cut": {"status": "done", "engines": 4}}}', "{}"]
+
+
+@pytest.mark.parametrize("bad", BAD_STATES)
+def test_one_damaged_project_hides_no_other(desk, bad):
+    desk.begin()
+    other = desk.take.parent / "aaa" / "_rushes" / "t"
+    shutil.copytree(desk.take / "_rushes" / "t", other)
+    (other / "state.json").write_text(bad)
+    got = open_edit.before_update(desk.take.parent, published(desk, matte={"is": "matte 2"}))
+    assert [e["take"] for e in got["edits"]] == ["take"] and "again" in got["say"]
 
 
 # ------------------------------------------------------------------------------------------------------ before the update
@@ -227,16 +399,81 @@ def test_what_an_update_makes_again_is_known_before_it(desk):
     assert told(published(desk, matte={"edits": ["moves"]})) == ["matte"]
 
 
+def test_an_edit_that_did_only_a_part_is_named_too(desk):
+    """Neither running nor held: stopped, or asked for only a part. Its finished steps are as dear."""
+    run(desk.ctx(), stop="captions")
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    assert edit["done"] == ["cut", "matte", "captions"] and not edit["running"]
+
+
+def test_a_step_this_version_makes_again_anyway_is_no_loss(desk):
+    """Only what the update takes away counts: the cut-out of a finished edit was out of date before it."""
+    desk.values["review.signoff"] = False
+    desk.go()
+    desk.update()
+    run(desk.ctx(), stop="cut")
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    assert edit["done"] == ["cut"]
+
+
+def test_a_project_nobody_opened_since_is_named(desk, monkeypatch):
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    desk.update()
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    assert edit["done"] == ["cut", "matte", "captions"]
+    assert open_edit.redone(edit, published(desk, matte={"is": "matte 2"}), published(desk)) == ["matte"]
+
+
+def test_the_folder_may_be_the_project_or_the_edit_itself(desk):
+    desk.begin()
+    for folder in (desk.take.parent, desk.take, desk.take / "_rushes" / "t"):
+        assert [(e["take"], e["profile"]) for e in open_edit.open_edits(folder)] == [("take", "t")], folder
+    assert open_edit.open_edits(desk.take.parent.parent / "nothing") == []
+
+
 def test_a_finished_edit_waits_for_no_update(desk):
     desk.values["review.signoff"] = False
     desk.go()
     assert open_edit.open_edits(desk.take.parent) == []
 
 
+def test_a_helper_of_the_inputs_counts(monkeypatch):
+    """``inputs`` and ``key_values`` decide the key of a step together with the functions and constants they name."""
+    from rushes.stages import matte
+
+    st = pipeline.load_stages()["matte"]
+    was = open_edit.sources(st.key_values)
+    assert {"rushes.stages.matte._key_values", "rushes.stages.matte.resolve_refine"} <= was.keys()
+    assert not any(n.startswith(open_edit._PLUMBING) for n in was)
+
+    def resolve_refine(*args):
+        return "another way"
+
+    resolve_refine.__module__ = "rushes.stages.matte"
+    monkeypatch.setattr(matte, "resolve_refine", resolve_refine)
+    assert open_edit.sources(st.key_values) != was
+
+
+def test_a_comment_in_a_step_changes_nothing():
+    def a():
+        x = "#1"  # why
+
+        return x
+
+    def b():
+        x = "#1"
+        return x
+
+    assert open_edit._bare(a).splitlines()[1:] == open_edit._bare(b).splitlines()[1:]
+
+
 def test_steps_of_another_version_are_checked():
     ours = json.loads(open_edit.STEPS.read_text(encoding="utf-8"))
     assert open_edit.known_steps(ours) == ours and list(ours) == STAGES
-    for bad in (None, [], {}, "x", {"cut": 1}, {"cut": {"is": 1}}, {"cut": {"is": "a", "reads": [], "edits": []}}):
+    for bad in (None, [], {}, "x", {"cut": 1}, {"cut": {"is": 1}}, {"cut": {"is": "a", "reads": [], "edits": []}},
+                {"cut": {"is": "a", "reads": [1], "edits": [], "engines": {}}}):  # fmt: skip
         assert open_edit.known_steps(bad) is None
 
 
@@ -247,6 +484,24 @@ def test_the_published_steps_are_those_of_this_version(monkeypatch):
     import gen_steps
 
     assert json.loads(open_edit.STEPS.read_text(encoding="utf-8")) == gen_steps.steps()
+
+
+def gen_released():
+    path = str(Path(__file__).parents[1] / "scripts")
+    sys.path.insert(0, path)
+    try:
+        return importlib.import_module("gen_released")
+    finally:
+        sys.path.remove(path)
+
+
+def test_the_released_versions_are_known():
+    """`python3 scripts/gen_released.py` writes them; a line that matches nothing any more only costs its own step."""
+    known = open_edit.released()
+    assert "0.4.0b2" in known and all(steps.keys() <= set(STAGES) for steps in known.values())
+    rows = [r for steps in known.values() for r in steps.values()]
+    assert all(len(r["code"]) == 16 and open_edit._texts(r["reads"]) and open_edit._texts(r["edits"]) for r in rows)
+    assert gen_released().FILE == open_edit.RELEASED
 
 
 # --------------------------------------------------------------------------------------------- a real update, on a real edit
@@ -277,6 +532,22 @@ def test_a_real_update_keeps_a_real_edit(sample_run, tmp_path):
     assert rushes(old, "run", *hands_on)[0] == 1 and at()["stages"]["render"]["status"] == "held"
     finished = {n: r["key"] for n, r in at()["stages"].items() if r["status"] == "done"}
     assert "captions" in finished
+
+    # the same project as a version without a record left it: the key of each step proves what made it
+    before = tmp_path / "before" / "take"
+    shutil.copytree(sample_run.take, before)
+    was = before / "_rushes" / "talking-head"
+    (was / open_edit.FILE).unlink()
+    state = json.loads((was / "state.json").read_text())
+    for r in state["stages"].values():
+        r.pop("made_of", None)
+    (was / "state.json").write_text(json.dumps(state))
+    env = {**os.environ, "PYTHONPATH": str(old), "PYTHONDONTWRITEBYTECODE": "1"}
+    got = subprocess.run([sys.executable, "-c", gen_released().ASK], env=env, capture_output=True, text=True, check=True)
+    (new / "rushes" / "data" / "released.json").write_text(json.dumps({"old": json.loads(got.stdout)["steps"]}))
+    assert rushes(new, "run", str(before), *hands_on[1:])[0] == 1
+    after = json.loads((was / "state.json").read_text())
+    assert [r["stage"] for r in after["history"][len(state["history"]) :] if r["status"] == "running"] == []
     seen = len(at()["history"])
 
     assert rushes(new, "run", *hands_on)[0] == 1

@@ -6,6 +6,7 @@ use rushes_desktop_core::environment::{self, Os};
 use rushes_desktop_core::managed::{Bundle, Engines};
 use rushes_desktop_core::restarts::Restarts;
 use rushes_desktop_core::state::State;
+use rushes_desktop_core::updates::Edits;
 use rushes_desktop_core::{http, runs, updates};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -277,16 +278,28 @@ impl Shared {
         }
     }
 
-    /// What an update to a version with these steps would make again, in a sentence (`rushes.open_edit`).
-    pub fn loses(&self, steps: Option<serde_json::Value>) -> Option<String> {
-        let body = serde_json::json!({ "steps": steps }).to_string();
+    /// What an update to a version with these steps would make again (`rushes.open_edit`). `wait`: whether it waits for
+    /// those edits from now on; the engine keeps that on disk. `None`: the engine did not say.
+    pub fn edits(&self, steps: Option<serde_json::Value>, wait: Option<bool>) -> Option<Edits> {
+        let Some(ready) = self.ready() else {
+            // no engine, no question: an update may be what makes it start again
+            return Some(Edits {
+                say: None,
+                waits: true,
+            });
+        };
+        let mut body = serde_json::json!({ "steps": steps });
+        if let Some(wait) = wait {
+            body["wait"] = wait.into();
+        }
         let answer = http::post(
-            &self.ready()?,
+            &ready,
             "/api/updates/edits",
-            &body,
-            Duration::from_secs(10),
-        );
-        updates::loses(&answer.ok()?.body)
+            &body.to_string(),
+            Duration::from_secs(30),
+        )
+        .ok()?;
+        updates::edits(answer.status, &answer.body)
     }
 
     fn set_closed(&self, ready: &Ready, closed: bool) -> io::Result<http::Answer> {

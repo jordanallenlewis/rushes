@@ -148,15 +148,17 @@ pub fn asked(app: &AppHandle, url: &Url) {
                     look(&app, Asked::User);
                 }
             }
-            Ask::Install => install_when_idle(&app),
+            Ask::Install => install_when_idle(&app, false),
+            Ask::InstallNow => install_when_idle(&app, true),
             Ask::Stop | Ask::Later => {
-                updates.stop.store(true, Ordering::SeqCst);
                 let next = lock(&updates.told).next.clone();
                 if let Some(next) = next {
                     app.state::<Shared>()
                         .change(|s| s.later = Some(Later::from(&next, now())));
                 }
+                updates.stop.store(true, Ordering::SeqCst);
                 tell(&app, |t| t.asked = false);
+                wait_no_longer(&app);
             }
             Ask::Automatic(on) => {
                 set_automatic(&app, on);
@@ -290,8 +292,32 @@ fn fetch(app: &AppHandle) -> bool {
     }
 }
 
-/// "Update and restart" on the page. An edit that is going is never stopped for it: the update waits until none is.
-fn install_when_idle(app: &AppHandle) {
+/// The steps of the version that was found.
+fn steps_found(app: &AppHandle) -> Option<Value> {
+    lock(&app.state::<Updates>().found)
+        .as_ref()
+        .and_then(|f| updates::steps(&f.update.raw_json))
+}
+
+/// The user stopped it: the engine keeps nothing waiting.
+fn wait_no_longer(app: &AppHandle) {
+    let _ = app.state::<Shared>().edits(None, Some(false));
+}
+
+/// Let the update wait for the edits that would lose finished steps, or, when the user said so (`anyway`), for none. The
+/// page asks the same, but it may be from before an edit that began since. Without an answer nothing is installed.
+fn edits_first(app: &AppHandle, anyway: bool) -> bool {
+    let said = app.state::<Shared>().edits(steps_found(app), Some(!anyway));
+    let settled = said.is_some_and(|e| anyway || e.waits);
+    if !settled {
+        failed(app, "install", updates::NOT_ASKED);
+    }
+    settled
+}
+
+/// "Update and restart" on the page. An edit that is going is never stopped for it: the update waits until none is, and
+/// until none would lose finished steps, unless the user takes that (`anyway`).
+fn install_when_idle(app: &AppHandle, mut anyway: bool) {
     let updates = app.state::<Updates>();
     if updates.installing.swap(true, Ordering::SeqCst) {
         return;
@@ -304,10 +330,11 @@ fn install_when_idle(app: &AppHandle) {
         let known = lock(&updates.found).is_some(); // not in the next line: `look` takes the same lock
         let mut there = known || look(app, Asked::User);
         tell(app, |t| t.asked = true);
-        while there && fetch(app) && wait_until_idle(app) {
+        while there && fetch(app) && edits_first(app, anyway) && wait_until_idle(app) {
             match still_offered(app) {
                 Still::Gone => break,
                 Still::Other => {
+                    anyway = false; // it was said of the version before
                     there = look(app, Asked::User);
                     continue;
                 }
@@ -327,6 +354,9 @@ fn install_when_idle(app: &AppHandle) {
             }
             thread::sleep(Duration::from_secs(2));
         }
+    }
+    if updates.stop.load(Ordering::SeqCst) {
+        wait_no_longer(app); // stopped while the engine was asked to wait
     }
     updates.installing.store(false, Ordering::SeqCst);
 }
@@ -427,7 +457,18 @@ fn recheck(app: &AppHandle, version: &str, signature: &str) -> Result<Still, Str
 /// For the app's own dialogs: no open edit loses finished steps, nothing goes on and nothing can begin, or the user agreed
 /// to stop it. The studio's page asks the first by itself, and offers to update now all the same.
 fn may_restart(app: &AppHandle, manifest: &Value) -> bool {
-    if let Some(what) = app.state::<Shared>().loses(updates::steps(manifest)) {
+    let Some(edits) = app.state::<Shared>().edits(updates::steps(manifest), None) else {
+        say(
+            app,
+            "The update was not installed",
+            &format!(
+                "{} Try again in a moment.",
+                updates::plain(updates::NOT_ASKED)
+            ),
+        );
+        return false;
+    };
+    if let Some(what) = edits.say {
         say(
             app,
             "Update after this edit",

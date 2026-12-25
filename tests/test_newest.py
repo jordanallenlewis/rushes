@@ -3,13 +3,14 @@
 import io
 import json
 import re
+import shutil
 import time
 import urllib.error
 from pathlib import Path
 
 import pytest
 
-from rushes import newest, open_edit
+from rushes import newest, open_edit, pipeline
 
 NOTES = "Rushes 9.1 finds every pause.\n\n### Added\n\n- x"
 
@@ -151,7 +152,8 @@ def held(root):  # noqa: F811
     """``take1``, stopped for its person: the words and the cut-out are finished."""
     run = root / "take1" / "_rushes" / "talking-head"
     run.mkdir(parents=True, exist_ok=True)
-    made = lambda n: {"status": "done", "key": n, "made_of": {"version": 1}}  # noqa: E731
+    now = pipeline.load_stages()
+    made = lambda n: {"status": "done", "key": n, "made_of": open_edit.made_of(now[n], None, {})}  # noqa: E731
     stages = {n: made(n) for n in ("ingest", "transcribe", "cut", "matte", "bokeh")} | {"render": {"status": "held"}}
     (run / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "stages": stages, "history": []}))
     deps = {"cut": ["transcribe"], "matte": ["cut"], "bokeh": ["matte"]}
@@ -184,6 +186,59 @@ def test_the_update_waits_for_an_edit_it_would_make_again(github, root, held):  
     github.steps = NEXT
     newest.check()
     assert ask()["say"] == SAYS, "without the app, by the newest release the engine knows"
+
+
+def test_the_wait_is_on_disk_and_of_one_version(github, root, held, monkeypatch):  # noqa: F811
+    going = lambda c: c.get("/api/going", headers=AUTH).json()["data"]["work"]  # noqa: E731
+    assert make_client(root).post("/api/updates/edits", json={"steps": NEXT, "wait": True}, headers=AUTH).json()["data"]["waits"]
+    again = make_client(root)  # the engine started anew
+    assert going(again) == [{"kind": "person", "count": 1}]
+    assert again.post("/api/updates/edits", json={"steps": NEXT}, headers=AUTH).json()["data"]["waits"]
+    monkeypatch.setattr(newest, "__version__", "9.1.0")
+    assert newest.waiting() is None and going(again) == [], "the update is there: it waits no longer"
+
+
+def test_an_edit_that_is_stopped_is_still_waited_for(github, root, held):  # noqa: F811
+    """Stop on the edit that runs: nothing is held, and its finished steps are as dear as before."""
+    c = make_client(root)
+    c.post("/api/updates/edits", json={"steps": NEXT, "wait": True}, headers=AUTH)
+    state = json.loads((held / "state.json").read_text())
+    state["stages"]["render"] = {"status": "failed", "kind": "interrupted"}
+    (held / "state.json").write_text(json.dumps(state))
+    assert c.get("/api/going", headers=AUTH).json()["data"]["work"] == [{"kind": "person", "count": 1}]
+
+
+def test_a_wait_that_cannot_be_noted_is_no_wait(github, root, held, monkeypatch):  # noqa: F811
+    def full(change):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(newest, "_save", full)
+    r = make_client(root).post("/api/updates/edits", json={"steps": NEXT, "wait": True}, headers=AUTH)
+    assert r.status_code == 500 and not r.json()["ok"] and "Free some space" in r.json()["error"]["fix"]
+
+
+@pytest.mark.parametrize("bad", [1, [], {"for": newest.__version__}, {"for": newest.__version__, "steps": [1]}, {"steps": NEXT}])
+def test_a_damaged_wait_breaks_nothing(github, root, held, bad):  # noqa: F811
+    newest._save({"wait": bad})
+    assert make_client(root).get("/api/going", headers=AUTH).status_code == 200
+
+
+def test_rushes_update_finds_the_project_it_runs_in(github, root, held, capsys, tmp_path):  # noqa: F811
+    from rushes.cli import main
+
+    github.steps = NEXT
+    for folder in (root / "take1", root / "take1" / "_rushes", held):
+        assert main(["update", str(folder)]) == 0
+        assert SAYS in capsys.readouterr().out, folder
+    elsewhere = tmp_path / "elsewhere"
+    shutil.copytree(held, elsewhere)
+    assert main(["update", str(elsewhere)]) == 0
+    assert "Updating now makes 2 finished steps" in capsys.readouterr().out
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main(["update", str(empty)]) == 0
+    said = capsys.readouterr().out
+    assert "No edits were found" in said and "--out" in said and "pip install" in said
 
 
 def test_rushes_update_says_it_and_waits_by_default(github, root, held, capsys):  # noqa: F811

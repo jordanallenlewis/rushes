@@ -48,11 +48,11 @@ def routes(
     going: Going,
     root: Path,
 ) -> list[Route]:
-    held: dict[str, Any] = {}  # "Update after this edit": the steps of the version that waits
-
     def waits() -> int:
-        """How many edits the update waits for. The person finishes them, so nothing here ends it but that."""
-        return len(open_edit.before_update(root, held["steps"])["edits"]) if held else 0
+        """How many edits the update waits for ("Update after this edit"). The person finishes them, so nothing here ends
+        it but that."""
+        wait = newest.waiting()
+        return len(open_edit.before_update(root, wait["steps"])["edits"]) if wait else 0
 
     going.sources.append(("person", waits))
 
@@ -91,11 +91,13 @@ def routes(
         if set(sent) - {"steps", "wait"} or not isinstance(sent.get("wait", False), bool):
             raise RushesError("usage", "unknown field", fix='send {"steps": {...}, "wait": true}, both optional')
         theirs = open_edit.known_steps(sent["steps"]) if "steps" in sent else await anyio.to_thread.run_sync(newest.steps)
-        if "wait" in sent:
-            held.clear()
-            held.update({"steps": theirs} if sent["wait"] else {})
+        if "wait" in sent:  # an answer without an error means that it is on disk
+            try:
+                await anyio.to_thread.run_sync(newest.wait_for_edits, theirs, sent["wait"])
+            except OSError as e:
+                raise refuse(500, "internal", f"Rushes could not note that: {e}", "Free some space, then try again.") from e
         got = await anyio.to_thread.run_sync(open_edit.before_update, root, theirs)
-        return ok("serve updates edits", got | {"waits": bool(held)})
+        return ok("serve updates edits", got | {"waits": await anyio.to_thread.run_sync(newest.waiting) is not None})
 
     @handle("serve room")
     async def room_ep(request: Request) -> Response:

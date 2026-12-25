@@ -43,7 +43,7 @@ export function workWords(kinds: readonly string[]): { it: string; when: string 
   return (kinds.length === 1 && WORK[kinds[0]]) || { it: 'what is going on', when: 'this finishes' };
 }
 
-export type ShellAsk = 'hello' | 'check' | 'install' | 'stop' | 'later' | 'auto-on' | 'auto-off';
+export type ShellAsk = 'hello' | 'check' | 'install' | 'install-now' | 'stop' | 'later' | 'auto-on' | 'auto-off';
 
 /** The Python way to write a version: the app says 0.4.0-beta.2 where the engine says 0.4.0b2. */
 export const plainVersion = (v: string): string => v.replace(/^v/, '').replace(/-?(alpha|beta|rc)\.?(\d+)$/, (_, s: string, n: string) => (s === 'rc' ? 'rc' : s[0]) + n);

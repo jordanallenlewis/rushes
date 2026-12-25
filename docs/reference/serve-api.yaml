@@ -437,7 +437,7 @@ paths:
   /api/updates/edits:
     post:
       tags: [serve]
-      summary: "The open edits (running, or stopped for their person) that would lose finished steps to an update: {edits: [{take, profile, name, running, again (the steps made again, null when the new version does not say), names}], say (that in a sentence, null when nothing is lost), waits}. steps: what the steps of the new version are made from (latest.json's steps; null when it has none), else those of the newest release the last check found. wait: true makes the update wait until these edits are finished (kind person in GET /api/going), false ends that. Only from the device itself (403)"
+      summary: "The edits that are not finished (running, waiting for their person, stopped or done in part) and would lose finished steps to an update: {edits: [{take, profile, name, running, again (the steps made again, null when the new version does not say), names}], say (that in a sentence, null when nothing is lost), waits}. steps: what the steps of the new version are made from (latest.json's steps; null when it has none), else those of the newest release the last check found. wait: true makes the update wait until these edits are finished (kind person in GET /api/going), false ends that; it is kept on disk, and an answer without an error means that it was noted. Only from the device itself (403)"
       requestBody:
         required: true
         content:
@@ -454,6 +454,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+        "500": {$ref: "#/components/responses/Error"}
   /api/telemetry:
     get:
       tags: [cli]

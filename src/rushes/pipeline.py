@@ -659,12 +659,12 @@ def _engine_choice(ctx: Ctx, st: Stage) -> dict[str, Any] | None:
         return None
 
 
-def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
+def finished_key(ctx: Ctx, st: Stage, record: dict, *, asked: bool = False) -> str | None:
     """The recorded key of a finished stage while its result still stands, else None. The devices in front decide
     ``"auto"`` values, so a key computed now changes when a worker comes or goes. Here the recorded choice
     (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
     code, inputs, settings. Asks no worker anything. In an open edit the code may also be that of the Rushes that made
-    the result, with the stage version of now (``rushes.open_edit``)."""
+    the result, with the stage version of now (``rushes.open_edit``). ``asked``: by ``asked_key``, as in ``cache_key``."""
     chosen = record.get("chosen")
     if record.get("status") != "done" or not record.get("key"):
         return None
@@ -687,12 +687,12 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         view.chosen_engine = chosen["engine"]
         if cache_key(view, st, fp) == record["key"]:
             return record["key"]
-    made = _open_edit().carried(ctx, st, record, tool_fingerprint(st.tool))
-    if made is None:
-        return None
     # the key it was planned with stands for a fallback's own, as it did there (``_run_stage``)
-    key = cache_key(view, st, fp, made=made)
-    return key if key in (record["key"], record.get("planned_key")) else None
+    known = [record.get("asked_key") or record["key"]] if asked else [record["key"], record.get("planned_key")]
+    for made in _open_edit().carried(ctx, st, record, tool_fingerprint(st.tool)):
+        if (key := cache_key(view, st, fp, made=made, asked=asked)) in known:
+            return record["key"] if asked else key
+    return None
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:
@@ -947,7 +947,7 @@ def cache_key(
         st.version,
         st.module or "rushes.pipeline",
         engine_fp if engine_fp is not None else _engine_fp(ctx, st),
-        tool_fingerprint(st.tool) if made is None else made["tool"],
+        tool_fingerprint(st.tool),
         values,
         _input_fps(ctx, st.input_paths(ctx), st.name, asked=asked, sections=None if made is None else tuple(made["edits"])),
         code=None if made is None else made["code"],
@@ -1196,8 +1196,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.name == "render" and not _signoff_gate(ctx):
         return False
-    if prev.get("status") == "done" and not force and _open_edit().read(ctx.outdir) and _open_edit().changed(st, prev):
-        ctx.events.notice("notice", "The update changed how this step works, so it is made again.")
+    if prev.get("status") == "done" and not force and (why := _open_edit().why_again(ctx, st, prev, tool_fingerprint(st.tool))):
+        ctx.events.notice("notice", why)
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
@@ -1413,10 +1413,11 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
+            ctx._shared.pop("said_older", None)
             ctx._shared["ran"] = set()
             _open_edit().begin(ctx, load_stages())
             ok = _run_and_repair(ctx, start, stop, force, only, names)
-            if _edit_is_over(ctx, names, ok):
+            if ok and _edit_is_over(ctx, names):
                 _open_edit().end(ctx)
             return ok
     finally:
@@ -1425,13 +1426,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
 
 
-def _edit_is_over(ctx: Ctx, names: list[str], ok: bool) -> bool:
-    """The video is finished, or a step failed. A run that waits for its person, was stopped or did only a part leaves
-    the edit open."""
-    if not ok:
-        rec = load_state(ctx)["stages"].get(ctx.failed or "") or {}
-        ran = ctx.failed == "qa" or ctx.failed in ctx._shared["ran"]
-        return ran and rec.get("status") == "failed" and rec.get("kind") != "interrupted"
+def _edit_is_over(ctx: Ctx, names: list[str]) -> bool:
+    """The video is finished: this run did every step, or those it left out stand as well."""
     kept, skip = importlib.import_module(".kept", __package__), ctx.p("stages.skip") or []
     return all(n in names or n in skip or kept.finished(ctx, st) for n, st in load_stages().items())
 

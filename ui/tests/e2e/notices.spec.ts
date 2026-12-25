@@ -486,8 +486,26 @@ test('an update that would lose finished work waits for the edit, unless the per
   await expect(state.getByRole('button', { name: 'Update after this edit' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('settings.png') });
   await state.getByRole('button', { name: 'Update now' }).click();
-  await expect.poll(() => app.asked.at(-1)).toBe('install');
+  await expect.poll(() => app.asked.at(-1)).toBe('install-now');
   await expect(state).toContainText('Installing Rushes 0.5.0');
+  await set(page, 'losing', { edits: [], say: null });
+});
+
+test('an update that could not be made to wait is not installed', async ({ page }) => {
+  const app = await shellBridge(page);
+  await set(page, 'losing', LOSING);
+  await page.goto('');
+  await expect.poll(() => app.asked).toContain('hello');
+  await app.tell(READY);
+  const c = card(page, 'Rushes 0.5.0 is ready');
+  await expect(c).toContainText(LOSING.say);
+  await page.route('**/api/updates/edits', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":{"kind":"internal","message":"The disk is full."}}' }));
+  await c.getByRole('button', { name: 'Update after this edit' }).click();
+  await expect(page.getByText('The update could not be made to wait, so nothing was installed')).toBeVisible();
+  await page.waitForTimeout(600);
+  expect(app.asked).not.toContain('install');
+  await page.unroute('**/api/updates/edits');
+  await expect(c).toBeVisible();
   await set(page, 'losing', { edits: [], say: null });
 });
 

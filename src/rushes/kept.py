@@ -191,13 +191,13 @@ def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
 
 def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
     """The manifest of the kept result that stands for the stage now. One an engine made stands with the device that
-    made it, whatever is here now (``pipeline.finished_key``)."""
+    made it, whatever is here now, and one from before an update in an open edit (``pipeline.finished_key``)."""
     p = _pipeline()
     if not (rows := [man for _, man in _entries(ctx, st.name)]):
         return None
     for man in rows:
-        record = {**(man.get("record") or {}), "status": "done", "key": man["key"]}
-        if record.get("chosen") and p.finished_key(ctx, st, record) == man["key"]:
+        record = {**(man.get("record") or {}), "status": "done", "key": man["key"], "asked_key": man.get("asked")}
+        if any(p.finished_key(ctx, st, record, asked=asked) == man["key"] for asked in (False, True)):
             return man
     by_key = {m.get("asked"): m for m in rows} | {m["key"]: m for m in rows}
     return by_key.get(key) or by_key.get(p.cache_key(ctx, st, asked=True))

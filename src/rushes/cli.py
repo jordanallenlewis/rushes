@@ -629,6 +629,9 @@ def cmd_update(args: argparse.Namespace) -> int:
     folder = Path(args.folder).resolve()
     if not folder.is_dir():
         raise RushesError("usage", f"folder not found: {folder}", fix="pass the folder that holds your projects")
+    if folder.name == "_rushes":
+        folder = folder.parent
+    looked = len(open_edit.run_folders(folder))
     state = newest.check()
     lost = open_edit.before_update(folder, newest.steps()) if state["newer"] else {"edits": [], "say": None}
     first = bool(lost["edits"]) and not args.now
@@ -648,8 +651,11 @@ def cmd_update(args: argparse.Namespace) -> int:
                 state["how"],
                 *([f"  {state['command']}"] if state["command"] else []),
             ]
+        if not looked:
+            lines += [f"No edits were found in {folder}, so none was checked.",
+                      "Give the folder that holds your projects, or the one an edit went to with --out."]  # fmt: skip
     keep = ("version", "newest", "newer", "method", "how", "command", "url", "why")
-    _out(args, {**{k: state[k] for k in keep}, **lost, "after_this_edit": first}, "\n".join(lines))
+    _out(args, {**{k: state[k] for k in keep}, **lost, "after_this_edit": first, "looked_at": looked}, "\n".join(lines))
     return 1 if state["why"] else 0
 
 
@@ -3099,7 +3105,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_status)
 
     p = sub.add_parser("update", help="look for a newer Rushes, how to get it, and whether an open edit would lose steps")
-    p.add_argument("folder", nargs="?", default=".", help="the folder that holds your projects (default: this one)")
+    p.add_argument(
+        "folder",
+        nargs="?",
+        default=".",
+        help="the folder that holds your projects, one project, or the --out folder of an edit (default: this one)",
+    )
     p.add_argument("--now", action="store_true", help="show how to update although an open edit loses finished steps")
     common(p, profile=False)
     p.set_defaults(fn=cmd_update)

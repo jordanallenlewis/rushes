@@ -1,0 +1,1 @@
+When a new version has to make finished steps of an unfinished edit again, Rushes names the edit and the steps before the update and offers **Update after this edit**, in the desktop app, the studio and the new `rushes update`. The app keeps waiting when you stop the edit or restart it, and installs nothing when it cannot find out.

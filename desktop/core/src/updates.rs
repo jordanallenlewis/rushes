@@ -117,8 +117,10 @@ pub enum Ask {
     /// The page is there and shows updates itself. Tell it how things are.
     Hello,
     Check,
-    /// Update and restart, once no edit is going.
+    /// Update and restart, once no edit is going and none would lose finished steps.
     Install,
+    /// The same, although an edit loses finished steps: the user read which.
+    InstallNow,
     /// Do not install after all, while the app still waits.
     Stop,
     Later,
@@ -151,6 +153,7 @@ pub fn ask(path: &str, query: Option<&str>, key: &str) -> Option<Ask> {
         "hello" => Ask::Hello,
         "check" => Ask::Check,
         "install" => Ask::Install,
+        "install-now" => Ask::InstallNow,
         "stop" => Ask::Stop,
         "later" => Ask::Later,
         "auto-on" => Ask::Automatic(true),
@@ -276,12 +279,37 @@ pub fn steps(manifest: &Value) -> Option<Value> {
     manifest.get("steps").filter(|s| s.is_object()).cloned()
 }
 
-/// What the engine says a person has to know before an update, from its answer to `/api/updates/edits`: which finished
-/// steps of which edit are made again. `None` when nothing is, or when it is no such answer (an older engine).
-pub fn loses(body: &str) -> Option<String> {
-    let answer: Value = serde_json::from_str(body).ok()?;
-    answer.get("data")?.get("say")?.as_str().map(str::to_string)
+/// What the engine says to `/api/updates/edits`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Edits {
+    /// Which finished steps of which edit an update makes again, in a sentence. `None` when nothing is lost.
+    pub say: Option<String>,
+    /// It keeps the update waiting for those edits.
+    pub waits: bool,
 }
+
+/// `None`: it did not say, so finished work may be lost. An engine from before this question has nothing to say (404).
+pub fn edits(status: u16, body: &str) -> Option<Edits> {
+    if status == 404 {
+        return Some(Edits {
+            say: None,
+            waits: true,
+        });
+    }
+    let answer: Value = serde_json::from_str(body).ok()?;
+    let data = answer.get("data").filter(|_| status == 200)?;
+    let say = match data.get("say")? {
+        Value::Null => None,
+        said => Some(said.as_str()?.to_string()),
+    };
+    Some(Edits {
+        say,
+        waits: data.get("waits")?.as_bool()?,
+    })
+}
+
+/// The app did not hear which edits are open. In [`plain`] words, it is the reason why nothing was installed.
+pub const NOT_ASKED: &str = "the engine did not say which edits are open";
 
 /// Why something did not work, in words for the person. The log keeps the original.
 pub fn plain(why: &str) -> String {
@@ -289,7 +317,9 @@ pub fn plain(why: &str) -> String {
         let why = why.to_lowercase();
         words.iter().any(|w| why.contains(w))
     };
-    if has(&["signature", "minisign", "public key"]) {
+    if why == NOT_ASKED {
+        "Rushes could not find out whether an edit would lose finished steps.".into()
+    } else if has(&["signature", "minisign", "public key"]) {
         "The download is not the file this project signed, so Rushes did not use it.".into()
     } else if has(&["no space", "os error 28", "os error 112"]) {
         "There is not enough free space on this device.".into()
@@ -328,13 +358,37 @@ mod tests {
             ..Told::default()
         };
         assert!(tell(&told).contains(r#""steps":{"matte":{"is":"a"}}"#));
-        let said = r#"{"ok": true, "data": {"edits": [{}], "say": "Updating now makes 2 finished steps again."}}"#;
+        let said = r#"{"ok": true, "data": {"edits": [{}], "say": "Updating now makes 2 finished steps again.", "waits": true}}"#;
         assert_eq!(
-            loses(said).as_deref(),
-            Some("Updating now makes 2 finished steps again.")
+            edits(200, said),
+            Some(Edits {
+                say: Some("Updating now makes 2 finished steps again.".into()),
+                waits: true
+            })
         );
-        assert_eq!(loses(r#"{"ok": true, "data": {"say": null}}"#), None);
-        assert_eq!(loses("not found"), None);
+        let none = r#"{"ok": true, "data": {"edits": [], "say": null, "waits": false}}"#;
+        assert_eq!(edits(200, none), Some(Edits::default()));
+        // an engine from before this question has no such edits to tell of
+        assert_eq!(
+            edits(404, "not found").map(|e| (e.say, e.waits)),
+            Some((None, true))
+        );
+    }
+
+    #[test]
+    fn no_answer_is_never_taken_for_nothing_is_lost() {
+        for (status, body) in [
+            (500, r#"{"ok": true, "data": {"say": null, "waits": true}}"#),
+            (503, ""),
+            (200, ""),
+            (200, "[]"),
+            (200, r#"{"ok": false, "data": {}}"#),
+            (200, r#"{"data": {"say": null}}"#),
+            (200, r#"{"data": {"say": 3, "waits": true}}"#),
+        ] {
+            assert_eq!(edits(status, body), None, "{status} {body}");
+        }
+        assert!(plain(NOT_ASKED).contains("lose finished steps"));
     }
 
     #[test]
@@ -429,6 +483,10 @@ mod tests {
         assert_eq!(
             at("/desktop/updates/install", Some("key=k3y")),
             Some(Ask::Install)
+        );
+        assert_eq!(
+            at("/desktop/updates/install-now", Some("key=k3y")),
+            Some(Ask::InstallNow)
         );
         assert_eq!(
             at("/desktop/updates/auto-off", Some("key=k3y")),

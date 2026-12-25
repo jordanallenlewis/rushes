@@ -222,6 +222,20 @@ def steps() -> dict | None:
     return known_steps(_saved().get("steps"))
 
 
+def wait_for_edits(steps: dict | None, on: bool) -> None:
+    """ "Update after this edit": the desktop app's update waits for the edits it would make again. ``steps``: those of the
+    version that waits. On disk, so an engine that starts anew still knows it, and only for the Rushes that waits."""
+    _save({"wait": {"for": __version__, "steps": steps} if on else None})
+
+
+def waiting() -> dict | None:
+    """What the update that waits is made from, ``{"steps": ...}``; None when none waits."""
+    wait = _saved().get("wait")
+    if not isinstance(wait, dict) or wait.get("for") != __version__:
+        return None
+    return {"steps": known_steps(wait.get("steps"))}
+
+
 def check(auto: bool = False) -> dict[str, Any]:
     """Ask GitHub now, and keep the answer. ``auto``: only when that is switched on and a day has passed."""
     now = state()
