@@ -68,6 +68,7 @@
     {"name": "a step taken back comes back in force", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "b", "say": "b", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "u", "undo": ["a"]}, {"op": "r", "undo": ["u"]}, {"op": "v", "undo": ["r", "b"]}], "op": "a", "undo": [["u"]]},
     {"name": "a name stays taken away", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "n", "name": "Calm"}, {"op": "f", "undo": ["n"]}, {"op": "v", "undo": ["a"]}], "op": "a", "undo": [["v"]]},
     {"name": "the version it was made on goes with it", "rows": [{"op": "p", "set": [{"entry": "storyboard/x", "to": 1}]}, {"op": "a", "say": "a", "set": [{"entry": "beats/a/keep", "to": 1}]}, {"op": "b", "say": "b", "set": [{"entry": "beats/b/keep", "to": 1}]}, {"op": "v", "undo": ["p", "a", "b"]}], "op": "b", "undo": [["a"], ["v"]]},
+    {"name": "a version noted with something else is a change of its own", "rows": [{"op": "p", "set": [{"entry": "storyboard/x", "to": 1}, {"entry": "title", "to": 1}]}, {"op": "a", "say": "a", "set": [{"entry": "beats/a/keep", "to": 1}]}, {"op": "v", "undo": ["p", "a"]}], "op": "a", "undo": [["p"], ["v"]]},
     {"name": "no version for an edit of the file", "rows": [{"op": "p", "set": [{"entry": "storyboard/x", "to": 1}]}, {"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "v", "undo": ["p", "a"]}], "op": "a", "undo": [["p"], ["v"]]}
   ]
 }

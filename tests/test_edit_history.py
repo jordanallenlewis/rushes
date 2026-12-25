@@ -319,6 +319,16 @@ def test_a_later_hand_edit_that_moves_nothing_keeps_no_order(tmp_path, then):
     assert read(tmp_path)["shorts"] == shorts((1, 2), *then)
 
 
+def test_a_swap_by_hand_after_another_hand_edit_is_a_change(tmp_path):
+    write(tmp_path, shorts=SHORTS)
+    edit_log.load(tmp_path)
+    write(tmp_path, shorts=[SHORTS[0], {"from": 5, "to": 9}])
+    edit_log.load(tmp_path)
+    write(tmp_path, shorts=[{"from": 5, "to": 9}, SHORTS[0]])
+    rows = edit_log.load(tmp_path)["operations"]
+    assert len(rows) == 2 and rows[-1]["lists"] == {"shorts": ["shorts/5", "shorts/1"]}
+
+
 def test_an_undone_order_that_was_changed_again_says_so(tmp_path):
     write(tmp_path, shorts=SHORTS)
     more = [*SHORTS, {"from": 9, "to": 10}]
@@ -332,6 +342,7 @@ def test_an_undone_order_that_was_changed_again_says_so(tmp_path):
     assert read(tmp_path) == before
 
 
+@pytest.mark.budget
 def test_many_new_things_after_a_long_history_are_quick(tmp_path):
     import time
 

@@ -70,6 +70,29 @@ def test_undo_runs_nothing(project):
 
 
 @pytest.mark.e2e
+def test_undo_and_redo_in_the_history_run_nothing(project):
+    """The same through the history itself, the way the studio and the commands do it."""
+    from rushes import edit_history, edit_log
+
+    keys, files = project.keys(), project.files()
+    edit_log.write(
+        project.take,
+        [
+            edit_history.row(
+                "person", say="Other words", set=[{"entry": "captions/0.56", "to": {"t": 0.56, "text": "Other words"}}]
+            )
+        ],
+    )
+    assert "render" in project.run()
+    changed = project.keys(), project.files()
+    assert changed[1]["out/master.mp4"] != files["out/master.mp4"]
+    assert edit_history.act(project.take, "undo", by="person")["changed"]
+    assert project.run() == set() and (project.keys(), project.files()) == (keys, files)
+    assert edit_history.act(project.take, "redo", by="person")["changed"]
+    assert project.run() == set() and (project.keys(), project.files()) == changed
+
+
+@pytest.mark.e2e
 def test_a_caption_makes_its_seconds_of_the_video_and_its_undo_none(project):
     """Through a whole run, by the stage that really makes captions: the rest of the video is copied, the undo starts no
     step, and the change after it finds the master it can take the rest from."""
