@@ -260,6 +260,8 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
     for e in doc.get("events") or []:
         a = assets.get(str(e["asset"]))
         path: Path | None = a.path if a is not None else None
+        if e.get("file"):  # a sound of a family, made for this place
+            path = ctx.w("sfx") / str(e["file"])
         if path is None and files.get(str(e["asset"])):
             path = (
                 next(iter(sorted(ctx.w("generate").rglob(files[str(e["asset"])]))), None) if ctx.w("generate").is_dir() else None
