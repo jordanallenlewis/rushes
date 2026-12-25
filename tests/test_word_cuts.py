@@ -244,7 +244,14 @@ def test_a_repaired_cut_stays_out_of_a_sentence_cut_by_hand(tmp_path):
     words = read_artifact(ctx.w("words.json"), "words")
     rows = [(0, 0, 4), (1, 5, 6), (2, 7, 8)]
     sents = [
-        {"id": n, "t0": words[a]["t0"], "t1": words[b]["t1"], "w0": a, "w1": b, "text": " ".join(w["w"] for w in words[a : b + 1])}
+        {
+            "id": n,
+            "t0": words[a]["t0"],
+            "t1": words[b]["t1"],
+            "w0": a,
+            "w1": b,
+            "text": " ".join(w["w"] for w in words[a : b + 1]),
+        }
         for n, a, b in rows
     ]
     write_artifact(ctx.w("sentences.json"), "sentences", sents)

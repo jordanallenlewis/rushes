@@ -492,6 +492,17 @@ def test_a_fault_fails_the_check_in_plain_words_and_asks_for_the_repair(ctx_fact
     assert check["sentence"] in explain("master_speech", qa.speech_facts(r.info))[0]
 
 
+def test_a_repaired_word_does_not_leave_a_pause_that_is_none(ctx_factory):
+    """The transcript ended the word too early. After the repair its voice runs on to the cut."""
+    spoken = [[0.2, 0.4, "it"], [0.5, 0.6, "stays"], [2.0, 2.3, "here"]]
+    for moved, passes in (([], False), ([{"side": "end", "t": 1.6}], True), ([{"side": "start", "t": 0.9}], True)):
+        r = qa.QARun(ctx=ctx_factory(), Q={"max_pause": 1.2}, master=Path("unused.mp4"), probe={"format": {"duration": 3.0}})
+        r._arts |= {"work/edl.json": {"fps": 30.0, "pieces": CLEAN, "moved_cuts": moved}, "speech": spoken}
+        qa.pauses_gate(r)
+        assert r.gates["pauses"] is passes
+    assert spoken[1][1] == 0.6
+
+
 @pytest.mark.parametrize("kind", ["twice", "removed"])
 def test_words_a_person_put_back_are_no_fault(ctx_factory, monkeypatch, kind):
     """The check found "home" said twice and took it out; the person wants it in. The run does not fail over that."""

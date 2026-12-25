@@ -2227,12 +2227,28 @@ def privacy_reocr_gate(r: QARun) -> None:
     r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": count + 1, "hits": hits[:50]}
 
 
+def _to_moved_cuts(words: list, moved: list[dict]) -> list:
+    """``words`` (``[t0, t1, w]``) with the voice of a word up to a cut that was moved to its end or start: its written
+    times ended too early, which is why the cut went through it."""
+    from ..listen import RELEASE_S  # noqa: PLC0415
+
+    out = [list(w) for w in words]
+    for m in moved:
+        at = float(m["t"])
+        if m.get("side") == "end" and (w := next((w for w in reversed(out) if w[0] < at), None)):
+            w[1] = max(w[1], at - RELEASE_S)
+        elif m.get("side") == "start" and (w := next((w for w in out if w[1] > at), None)):
+            w[0] = min(w[0], at + RELEASE_S)
+    return out
+
+
 def pauses_gate(r: QARun) -> None:
     """``pauses``: every pause between two heard words is within ``qa.max_pause`` or as long as the edit planned it
     (``edl.json`` ``pauses``, ``rushes.pauses``). ``info.pauses.over``: the others, with the words around them."""
     limit, sting = float(r.Q["max_pause"]), pauselib.sting_span(r.edl)
-    over = pauselib.over(r.speech_words, r.edl.get("pauses"), limit, sting)
-    long = sum(s > limit for _k, s in pauselib.gaps(r.speech_words, sting))
+    heard = _to_moved_cuts(r.speech_words, r.edl.get("moved_cuts") or [])
+    over = pauselib.over(heard, r.edl.get("pauses"), limit, sting)
+    long = sum(s > limit for _k, s in pauselib.gaps(heard, sting))
     r.info["long_pauses"] = [row["s"] for row in over[:20]]
     r.info["pauses"] = {"planned": long - len(over), "over": over[:20]}
     r.gates["pauses"] = not over
