@@ -52,6 +52,7 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
+        self._missing: dict[tuple[str, str], set[str]] = {}  # clips a board names that are nowhere
         self.films = films.Films()
         self.large = large_type.Maker()
         self._lock = threading.Lock()
@@ -172,6 +173,8 @@ class Boards:
         # any second of a found clip can be shown, so its light copies are made as they are needed
         wanted |= {s["file"] for s in shows if (f := files.get(s["file"])) and f.get("found") and not all(_ready(f, s))}
         spot = (str(take), prof)
+        # a clip that was missing is not looked for with every poll; one that was found meanwhile is
+        wanted -= self._missing.get(spot, set()) - {p.name for p in sources.files(take)}
         if not wanted:
             return
         with self._lock:
@@ -208,9 +211,10 @@ class Boards:
         except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
             log(f"storyboard: the profile's own clips could not be prepared ({type(e).__name__}: {e})")
         finally:
-            # it stays "busy" when a clip is missing: asking again with every poll would not bring it back
-            if wanted <= done | set(self._library.get((str(take), prof), {})):
-                self._busy.discard((str(take), prof))
+            spot = (str(take), prof)
+            there = done | set(self._library.get(spot, {}))
+            self._missing[spot] = (self._missing.get(spot, set()) | wanted) - there
+            self._busy.discard(spot)
 
 
 def _ready(file: dict, seen: dict) -> list[bool]:

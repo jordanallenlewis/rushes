@@ -11,7 +11,7 @@ from rushes.footage import fetch, find, net, sources
 
 from .conftest import has_ffmpeg
 from .footage_fake import make_film, stand_in
-from .test_serve_storyboard import B, client, take  # noqa: F401 - the fixtures
+from .test_serve_storyboard import A, B, client, take  # noqa: F401 - the fixtures
 
 URL = "/api/takes/harbour"
 needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg missing")
@@ -147,3 +147,31 @@ def test_a_file_that_fails_says_why(client, take, monkeypatch):  # noqa: F811
     web.film.write_text("<html>")
     client.post(f"{URL}/footage/get", json={"id": row["id"], "part": B})
     assert "does not open as a video" in wait(client, "failed")["error"]
+
+
+@needs_ffmpeg
+def test_a_clip_that_is_missing_does_not_hold_up_a_found_one(client, take, tmp_path, monkeypatch):  # noqa: F811
+    """The board names a clip of the style's folder that is not there; footage found afterwards still gets its copy."""
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 4))
+
+    def put(op, part, name):
+        seen = {"kind": "clip", "file": name, "from": 0.0, "hold": 2.0, "shows": "x"}
+        ops = [{"op": op, "say": "x", "set": [{"entry": f"beats/{part}/seen", "to": {"seen": seen}}]}]
+        assert client.post(f"{URL}/storyboard/edits", json={"operations": ops}).status_code == 200
+
+    def files():
+        return client.get(f"{URL}/storyboard").json()["data"]["files"]
+
+    put("a", B, "nowhere.mp4")
+    for _ in range(10):
+        assert "nowhere.mp4" not in files()
+        time.sleep(0.05)
+    row = search(client).json()["data"]["results"][0]
+    client.post(f"{URL}/footage/get", json={"id": row["id"], "part": B})
+    name = wait(client, "done")["file"]["file"]
+    put("b", A, name)
+    for _ in range(200):
+        if name in files():
+            break
+        time.sleep(0.05)
+    assert files()[name]["source"]["maker"].startswith("NASA")
