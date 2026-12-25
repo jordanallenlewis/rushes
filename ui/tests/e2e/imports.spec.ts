@@ -33,7 +33,7 @@ test('a recording that is in the account already is offered, and goes into the p
   await expect(page.getByText('garden walk.mp4 is already in your account. You can use it in the next step.')).toBeVisible();
   await project(page);
   const here = page.getByTestId('here');
-  await expect(here).toContainText(/garden walk\.mp4\s*8\.4 MB\. Deleted on .+ at .+ if you don't use it\./);
+  await expect(here).toContainText(/garden walk\.mp4\s*8\.4 MB\. Deleted on .+ at .+ unless you edit it before then\./);
   await here.getByRole('button', { name: 'Use garden walk.mp4' }).click();
   await expect(page.getByTestId('take-files')).toContainText('garden walk.mp4');
   await expect(page.getByText('Already in your account')).toHaveCount(0);

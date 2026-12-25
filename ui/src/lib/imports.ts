@@ -26,7 +26,7 @@ export interface HereFile { id: string; name: string; bytes: number; until?: num
 export function hereSays(f: HereFile, size: (n: number) => string): string {
   if (!f.until) return size(f.bytes);
   const at = new Date(f.until * 1000);
-  return `${size(f.bytes)}. Deleted on ${at.toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} at ${at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} if you don't use it.`;
+  return `${size(f.bytes)}. Deleted on ${at.toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} at ${at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} unless you edit it before then.`;
 }
 
 export const copying = (f: ImportFile): boolean => f.state === 'waiting' || f.state === 'moving';
