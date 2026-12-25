@@ -859,6 +859,7 @@ class Worker:
         self.preparation.audit = _log
         self.active_lock = self.preparation.lock
         self.pending_cancel: dict[str, float] = {}
+        self._job_started = threading.Event()
         self._machine: str | None = None
         self.blob_lock = threading.Lock()
         self.last_request = time.monotonic()
@@ -1102,8 +1103,12 @@ class Worker:
 
     # ---- jobs
     def _watch_leases(self) -> None:
-        while True:
-            time.sleep(0.1)
+        while not self._closed or self.active:  # after `close` until the last running job has ended
+            if self.active or self.pending_cancel:
+                time.sleep(0.1)
+            else:  # an idle worker rests until a job starts
+                self._job_started.wait(1.0)
+                self._job_started.clear()
             now = time.monotonic()
             with self.active_lock:
                 controls = list(self.active.values())
@@ -1131,6 +1136,7 @@ class Worker:
             self.active[jid] = control
             if self.pending_cancel.pop(jid, None) is not None:
                 control.cancel("client request")
+        self._job_started.set()
         return control
 
     def _finish_job(self, control: JobControl) -> None:
