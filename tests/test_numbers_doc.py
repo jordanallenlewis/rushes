@@ -457,7 +457,7 @@ def numbers_of(raw, **doc):
         ("week", "1 2 50 51", ""), ("week", "5 4 3 2", ""), ("month", "2 1", ""), ("hour", "0 6 12 18", ""), ("day", "9 8 6 1", ""),
         ("time", "20 23 2 5", "23, then 2"), ("Period", "50 52 1 2", "52, then 1"), ("Qtr", "3 4 1 2", "4, then 1"), ("mo", "9 11 2 4", "11, then 2"), ("DOY", "350 360 5 20", "360, then 5"),
         ("Kalendermonat", "9 11 2 4", "11, then 2"), ("day of the year", "350 360 5 20", "360, then 5"), ("ISO week no", "50 52 2 4", "52, then 2"),
-        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", ""), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", ""), ("day", "1 2 3 4", ""),
+        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", ""), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", ""), ("day", "1 2 3 4", ""), ("day", "1000 2000 500 700", ""),
     ],
 )  # fmt: skip
 def test_rows_that_begin_again_are_asked(name, cells, says):
@@ -485,6 +485,10 @@ def test_an_hour_is_a_time_and_hours_of_sleep_are_an_amount(name):
 def test_a_stretch_of_rows_that_begin_again_is_asked_too():
     raw = "week,v\n50,1\n51,2\n52,3\n1,4\n2,5\n"
     assert "52, then 1" in numbers_of(raw, **{"from": 2, "to": 50})[0]
+    from rushes.scenes.numbers import wish
+
+    with pytest.raises(ValueError, match="52, then 1"):
+        wish.read("as bars, mark the last, source NASA", T.parse("a.csv", raw.encode()))
     assert "52, then 1" in numbers_of(raw, kind="averages", groups=[{"from": 1, "to": 2}, {"from": 50, "to": 52}])[0]
 
 

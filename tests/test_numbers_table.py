@@ -89,3 +89,10 @@ def test_a_name_too_long_for_a_disk_is_answered_in_words(tmp_path):
             T.read(tmp_path, "\u6e29" * letters + ".csv")
         (tmp_path / T.FOLDER).mkdir(exist_ok=True)
     assert T.keep(tmp_path, "\u6e29" * 78 + ".csv", raw).name in T.names(tmp_path)
+
+
+def test_a_name_too_long_on_the_command_line(tmp_path, capsys):
+    (take := tmp_path / "take").mkdir()
+    (long := tmp_path / ("\u6e29" * 80 + ".csv")).write_text("a,b\n1,2\n2,3\n")
+    assert main(["project", "add", str(take), "--file", str(long)]) != 0
+    assert "shorter" in "".join(capsys.readouterr())

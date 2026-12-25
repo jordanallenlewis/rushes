@@ -209,7 +209,7 @@
             <textarea rows="2" maxlength="2000" bind:value={text} placeholder="The yearly change as bars, mark 2024, source NASA"></textarea></label>
           <div class="row">
             <button class="btn" class:primary={!doc} disabled={!text.trim() || busy || open} onclick={() => void ask()}>Make the picture</button>
-            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...told }; before = null; void attempt(); }}>Fill in the fields</button>{/if}
+            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...told }; void attempt(); }}>Fill in the fields</button>{/if}
           </div>
         {/if}
         {#if doc}

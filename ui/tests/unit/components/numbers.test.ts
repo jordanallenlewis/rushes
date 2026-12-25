@@ -184,6 +184,27 @@ describe('numbers on a part', () => {
     await waitFor(() => expect(asked).toHaveLength(3), { timeout: 2000 });
     expect(asked[2].data).toMatchObject({ kind: 'bars', y: ['wind (knots)'], title: 'wind (knots)' });
   });
+  it('draws nothing of an earlier picture after a new request', async () => {
+    const map = { ...row, scene: { data: { ...doc, kind: 'map', y: undefined, title: 'Storm' } } };
+    const { asked } = open(true, (b) => ({ tables: [table], entry: ENTRY, row: b.text ? map : row, drop: [], scene: { score } }));
+    await fireEvent.click(screen.getByText('Change'));
+    await fireEvent.change(screen.getByLabelText('Column'), { target: { value: 'wind' } });
+    for (const kind of ['map', 'bars']) await fireEvent.change(screen.getByLabelText('Picture'), { target: { value: kind } });
+    await fireEvent.input(screen.getByLabelText('What should it show?'), { target: { value: 'map, source me' } });
+    await fireEvent.click(screen.getByText('Make the picture'));
+    await waitFor(() => expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Storm'));
+    await fireEvent.change(screen.getByLabelText('Picture'), { target: { value: 'bars' } });
+    expect(chosen('Column')).toBe('metres');
+    expect(asked.length).toBeGreaterThan(1);
+  });
+  it('takes no latitude when the rows are ordered by the column that was drawn', async () => {
+    const few = { ...storm, columns: storm.columns.slice(0, 4) };
+    open(false, () => ({}), '', [few]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.click(screen.getByText('Fill in the fields'));
+    await fireEvent.change(screen.getByLabelText('One row for each'), { target: { value: 'wind (knots)' } });
+    expect(chosen('Column')).toBe('');
+  });
   it('shows the column of a picture that names none', async () => {
     const { y: _, ...none } = doc;
     const { asked } = open(true, () => ({ tables: [storm], entry: ENTRY, row, drop: [], scene: { score } }), '', [storm], none);
@@ -285,6 +306,10 @@ describe('the document', () => {
     expect(orderedBy({ ...doc, x: 'hour', title: 'metres' }, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ y: ['hour'], title: 'hour' });
     expect(drawing({ ...doc, title: 'Metres' }, ['wind']).title).toBe('wind');
     expect(drawing(doc, ['wind']).title).toBe('High water');
+    const two = { ...doc, kind: 'lines', y: ['metres', 'wind'], title: 'Metres and wind' };
+    expect(ofKind(two, 'bars')).toMatchObject({ y: ['metres'], title: 'metres' });
+    expect(ofKind(ofKind(two, 'map'), 'bars', table as never, two)).toMatchObject({ y: ['metres'], title: 'metres' });
+    expect(drawing({ ...doc, title: 'metres' }, ['x'.repeat(80)]).title).toHaveLength(60);
     const map = ofKind({ ...doc, title: 'metres' }, 'map');
     expect(map.title).toBe('Numbers'); // its dots are all the same and show no metres
     expect(drawing(map, ['wind']).title).toBe('wind');

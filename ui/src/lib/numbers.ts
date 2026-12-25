@@ -53,7 +53,7 @@ export function firstOf(table?: TableInfo, x = table?.found?.x ?? table?.columns
 export function blank(table: TableInfo): NumbersDoc {
   const { x, y: first } = table.found ?? {};
   const y = first ?? firstOf(table);
-  return { kind: 'bars', file: table.file, title: y ?? NO_TITLE, source: '', ...(x && { x }), ...(y && { y: [y] }) };
+  return { kind: 'bars', file: table.file, title: titled(y ? [y] : []), source: '', ...(x && { x }), ...(y && { y: [y] }) };
 }
 
 /** Another column orders the rows: it is not drawn as well. */
@@ -64,11 +64,12 @@ export function orderedBy(doc: NumbersDoc, x: string, numbers: string[]): Number
 }
 
 const NO_TITLE = 'Numbers';
-/** Whether the title is only the name of a column, or none yet: it goes with what is drawn. */
-const named = (doc: NumbersDoc, column?: string) => doc.title === NO_TITLE || (!!column && doc.title.toLowerCase() === column.toLowerCase());
+const titled = (y: string[] = []) => y.join(' and ').slice(0, 60) || NO_TITLE;
+/** Whether the title only names the columns, or none yet: it goes with what is drawn. */
+const named = (doc: NumbersDoc, y?: string[]) => [NO_TITLE, titled(y)].some((t) => t.toLowerCase() === doc.title.toLowerCase());
 /** Other columns are drawn, and each keeps the unit it had. */
 export function drawing(doc: NumbersDoc, y: string[]): NumbersDoc {
-  const title = named(doc, doc.y?.[0]) ? y[0] ?? NO_TITLE : doc.title;
+  const title = named(doc, doc.y) ? titled(y) : doc.title;
   const units = y.map((c) => { const n = doc.y?.indexOf(c) ?? -1; return n < 0 ? '' : unitOf(doc, n); });
   return { ...doc, title, y: y.length ? y : undefined, unit: y.length > 1 ? units : units[0] };
 }
@@ -86,7 +87,7 @@ export function ofKind(doc: NumbersDoc, kind: string, table?: TableInfo, before?
     const first = firstOf(table, out.x);
     if (!out.y?.length && before?.y?.length && !before.y.includes(out.x ?? '')) { out.y = before.y; out.unit = before.unit; }
     else if (!out.y?.length && first) out.y = [first];
-    if (out.y?.length && named(out, before?.y?.[0])) out.title = out.y[0];
+    if (out.y?.length && named(out, before?.y)) out.title = titled(out.y);
   }
   if (kind !== 'averages') delete out.groups;
   else {
@@ -96,7 +97,7 @@ export function ofKind(doc: NumbersDoc, kind: string, table?: TableInfo, before?
   if (!onMap(kind)) for (const k of ['lat', 'lon', 'name', 'reach', 'stay', 'trail'] as const) delete out[k];
   if (kind !== 'globe') delete out.reach;
   else if (out.marks) out.marks = out.marks.slice(0, 1);
-  if (onMap(kind) && !onMap(doc.kind)) { if (named(doc, doc.y?.[0])) out.title = NO_TITLE; delete out.y; delete out.unit; }
+  if (onMap(kind) && !onMap(doc.kind)) { if (named(doc, doc.y)) out.title = NO_TITLE; delete out.y; delete out.unit; }
   if (kind === 'lines' || (out.y?.length ?? 0) < 2) return out;
   return drawing(out, out.y!.slice(0, 1));
 }

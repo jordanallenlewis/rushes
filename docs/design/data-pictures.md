@@ -101,7 +101,7 @@ test as the others.
   that and the next. The last value comes with the last words and stands long enough to be read.
 - It never stands still while somebody speaks: a ring breathes round the point that is talked about, or a faint shade runs through
   the bars.
-- Rows with names of their own are all named; years and dates by the first and the last. A year without a value keeps its empty
+- Rows with names of their own are all named; years and dates by the first and the last. A year between others without a value keeps its empty
   place, and a line stays open there.
 - When a map or a globe points out a place, the large date is the one of that place.
 - Everything eases. A running counter only ever stands on values of the file.

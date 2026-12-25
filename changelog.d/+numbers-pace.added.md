@@ -1,1 +1,1 @@
-A picture of numbers has values on its first frame, takes as long as the words that explain it, keeps moving a little and leaves its last value time to be read. Bars with names are all named or the picture is refused, and a year without a value keeps its empty place
+A picture of numbers has values on its first frame, takes as long as the words that explain it, keeps moving a little and leaves its last value time to be read. Bars with names are all named or the picture is refused, and a year between others without a value keeps its empty place
