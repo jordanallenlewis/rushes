@@ -7,6 +7,7 @@ and the run says so.
 
 Invariants:
 - Each logo shows once, at its first mention. Test: tests/test_logos.py::test_two_products_show_each_logo_once_clear_of_face_and_captions
+- A name of one word needs its capital letter: "a lantern" does not show the logo of Lantern. Test: tests/test_logos.py::test_a_name_of_one_word_needs_its_capital_letter
 - Without a registered logo nothing is drawn and nothing is recorded. Test: tests/test_logos.py::test_nothing_registered_nothing_shown
 - A file without a licence note is never shown. Test: tests/test_logos.py::test_a_logo_without_a_note_is_not_shown_and_the_run_says_so
 """
@@ -90,31 +91,55 @@ def files(cfg: dict[str, dict] | None, home: Path) -> list[Path]:
     return [p for p in dict.fromkeys(rows) if p.is_file()]
 
 
+def _spelled(text: str) -> list[str]:
+    """The words of a text as they are written; what belongs to a name stays with it: "C++", "C#", ".NET"."""
+    text = unicodedata.normalize("NFKC", text).replace("’", "'")
+    return [re.sub(r"'[sS]$", "", t) for t in re.findall(r"(?:(?<!\S)\.)?[^\W_]+(?:'[^\W_]+)?[+#]*", text)]
+
+
 def _tokens(text: str) -> list[str]:
-    """The words of a text; what belongs to a name stays with it: "C++", "C#", ".NET"."""
-    text = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
-    return [t.removesuffix("'s") for t in re.findall(r"(?:(?<!\S)\.)?[^\W_]+(?:'[^\W_]+)?[+#]*", text)]
+    return [t.lower() for t in _spelled(text)]
+
+
+def _big(word: str) -> bool:
+    return any(c.isupper() for c in word)
+
+
+def _needs_capital(phrase: str) -> bool:
+    """Whether only its capital letter tells this name from an ordinary word: "Lantern", not "Tern Desk", "C++" or one written small."""
+    words = _spelled(phrase)
+    return len(words) == 1 and words[0].replace("'", "").isalpha() and _big(words[0])
 
 
 def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float, str]]]:
     """Name -> every ``(output time, the words)`` it is said at, in order. ``words``: ``[[t0, t1, text]]`` of the edit. Where
     one name begins or holds another ("Tern", "Tern Desk"), the longer one is meant. A name does not run over the end of a
-    sentence, unless it has a full stop of its own."""
+    sentence, unless it has a full stop of its own. A name of one word is meant only with its capital letter; one that begins
+    a sentence says nothing where the same word is also said small."""
     said: list[tuple[str, float, bool]] = []
+    big: list[bool] = []
     for w in words:
-        own = _tokens(str(w[2]))
+        spelled = _spelled(str(w[2]))
+        own = [t.lower() for t in spelled]
+        big += [_big(t) for t in spelled]
         ends = bool(re.search(r"[.?!][\"')”’]*$", str(w[2])))
         ends = ends and not (own and own[-1] in SHORT)
         said += [(t, float(w[0]), ends and k == len(own) - 1) for k, t in enumerate(own)]
     tokens, hits = [t for t, _, _ in said], []
+    small = {t for t, b in zip(tokens, big) if not b}
+
+    def meant(k: int) -> bool:
+        return big[k] and not (tokens[k] in small and (k == 0 or said[k - 1][2]))
+
     for logo in logos:
         for phrase in logo["phrases"]:
             if want := _tokens(phrase):
-                n = len(want)
+                n, capital = len(want), _needs_capital(phrase)
                 hits += [
                     (k, k + n, logo["name"], phrase)
                     for k in range(len(tokens) - n + 1)
                     if tokens[k : k + n] == want
+                    and (not capital or meant(k))
                     and (re.search(r"[.?!]", phrase) or not any(end for _, _, end in said[k : k + n - 1]))
                 ]
     out: dict[str, list[tuple[float, str]]] = {logo["name"]: [] for logo in logos}
@@ -122,6 +147,12 @@ def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float
         if not any(x <= a and b <= y and y - x > b - a and other != name for x, y, other, _ in hits):
             out[name].append((said[a][1], phrase))
     return out
+
+
+def only_small(words: list[list], logo: dict) -> bool:
+    """Whether a name of one word is said, but never as a name (``mentions``)."""
+    there = {t for w in words for t in _tokens(str(w[2]))}
+    return any(_needs_capital(p) and _tokens(p)[0] in there for p in logo["phrases"])
 
 
 # ------------------------------------------------------------------------------------------------------- the card

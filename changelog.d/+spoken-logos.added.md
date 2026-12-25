@@ -1,1 +1,1 @@
-`graphics.logos` shows a logo of your own beside the speaker the first time its name is said, clear of the face and the captions. Each file needs a note that says why you may show it; Rushes brings no logos.
+`graphics.logos` shows a logo of your own beside the speaker the first time its name is said, clear of the face and the captions. A name of one word needs its capital letter, so an ordinary word shows no logo. Each file needs a note that says why you may show it; Rushes brings no logos.

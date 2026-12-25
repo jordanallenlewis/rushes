@@ -33,8 +33,8 @@ browser never touches camera or screen footage (ADR 0008).
    reading time, for `card_reading_time`) and leaves in 7 frames. A phrase whose window meets another card waits for the
    section's next sentence. qa's `phrase_cards` gate checks at most 5 words, at most one accent word, and a box inside
    title-safe, off the face boxes seen while it shows and out of the caption band.
-   With `graphics.logos` a logo you supply shows beside the speaker the first time its name is said, once per logo, and
-   leaves after `graphics.logo_hold` seconds. It stands next to the face at its height, on the side with more room, clear of the
+   With `graphics.logos` a logo you supply shows beside the speaker the first time its name is said, once per logo (a name
+   of one word needs its capital letter, so an ordinary word shows none), and leaves after `graphics.logo_hold` seconds. It stands next to the face at its height, on the side with more room, clear of the
    face, the caption band, other cards and the text of a B-roll clip; without room at one mention it waits for the next. The logo
    is never recoloured, stretched or cut: it stands on a light or a dark plate, whichever it reads on. It needs no card
    renderer. `work/graphics.json` `logos` lists each logo with its licence note, and why one did not show.

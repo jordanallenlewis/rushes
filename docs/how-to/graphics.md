@@ -139,8 +139,10 @@ logo_hold = 3.0
 "Tern Desk" = { file = "tern-desk.png" }
 ```
 
-Each logo shows once, beside the speaker, the first time its name is said, and leaves again. It keeps clear of the face, the
-captions and other cards. A PNG with a transparent ground looks best. A logo without a note is not shown, and the run says so.
+Each logo shows once, beside the speaker, the first time its name is said, and leaves again. A name of one word counts only
+where it is said as a name, with its capital letter: a product called "Lantern" shows its logo, "a lantern in the harbour" does
+not. At the start of a sentence it does not count when the same word is also said in small letters. A name you write in small
+letters yourself matches them. The logo keeps clear of the face, the captions and other cards. A PNG with a transparent ground looks best. A logo without a note is not shown, and the run says so.
 Rushes brings no logos, and a shared style leaves yours out. To take one out of a single video, add
 `{"kind": "logo-card", "t": <src from work/graphics.json>, "hide": true}` to `graphics` in `edits.json`.
 

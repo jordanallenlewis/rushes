@@ -256,3 +256,52 @@ def test_two_names_at_once_and_an_earlier_card_stand_apart(show, monkeypatch):
     monkeypatch.setattr(G, "_overlay_boxes", lambda ctx, a, b: [there])
     for r in show(NAMES, said=said, step=0.4)[1]["logos"]["shown"]:
         assert apart(corners(r["box"]), corners(first["box"]))
+
+
+@pytest.mark.parametrize(
+    ("said", "at"),
+    [
+        ("we hang up a lantern", []),
+        ("we hang the lantern up and we plan it in Lantern", [9.0]),
+        ("we plan it in Lantern.", [4.0]),
+        ("we plan it in LANTERN's app", [4.0]),
+        ("Lantern is where we plan", [0.0]),  # it may begin a sentence
+        ("Lantern light is dim. Bring me another lantern.", []),  # here it is an ordinary word: said small as well
+        ("Lantern light needs a lantern. We like Lantern", [7.0]),
+    ],
+)
+def test_a_name_of_one_word_needs_its_capital_letter(said, at):
+    words = [[float(k), k + 0.5, w] for k, w in enumerate(said.split())]
+    got = LG.mentions(words, [{"name": "Lantern", "phrases": ["Lantern"]}])["Lantern"]
+    assert [t for t, _ in got] == at
+
+
+@pytest.mark.parametrize(
+    ("phrase", "said", "count"),
+    [
+        ("iPaint", "we use iPaint", 1),
+        ("iPaint", "we use Ipaint", 1),
+        ("iPaint", "we use ipaint", 0),
+        ("C++", "written in c++ here", 1),  # its signs already say that it is no ordinary word
+        ("Paint3", "made in paint3 today", 1),
+        ("ternctl", "we type ternctl here", 1),  # its owner writes it small
+        ("潮", "これは 潮 です", 1),  # no capital letters in this script
+        ("Paint", "we use PAINTED walls", 0),
+    ],
+)
+def test_what_stands_for_the_capital_letter(phrase, said, count):
+    words = [[k, k + 0.5, w] for k, w in enumerate(said.split())]
+    assert len(LG.mentions(words, [{"name": "x", "phrases": [phrase]}])["x"]) == count
+
+
+def test_an_ordinary_word_shows_no_logo_and_the_run_says_why(show):
+    _, doc = show({"Lantern": {"file": "tern.png"}}, said="we hang up a lantern".split())
+    assert doc["logos"]["shown"] == [] and "ordinary word" in doc["logos"]["skipped"][0]["reason"]
+
+
+def test_a_logo_with_damaged_camera_data_is_skipped_and_named(show):
+    im = Image.new("RGB", (300, 200), "navy")
+    im.save(show.folder / "hurt.webp", exif=b"Exif\x00\x00broken data that is no TIFF header")
+    (show.folder / "hurt.licence.txt").write_text("ours")
+    _, doc = show({"Tern Desk": {"file": "hurt.webp"}})
+    assert doc["logos"]["shown"] == [] and "hurt.webp does not open" in doc["logos"]["skipped"][0]["reason"]

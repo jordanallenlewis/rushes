@@ -1310,7 +1310,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "logos": (
             D,
-            "Logos of your own that show beside the speaker the first time their name is said, once each: name -> { file, "
+            "Logos of your own that show beside the speaker the first time their name is said, once each (a name of one word only with its capital letter): name -> { file, "
             'aliases }, e.g. "Harbour Paint" = { file = "harbour-paint.png", aliases = ["the paint app"] }. A PNG, WebP or JPEG '
             "in graphics.logo_dir; each file needs a note beside it that says why you may show it: <name>.licence.json (licence, "
             "source, terms) or <name>.licence.txt. Rushes brings no logos. Needs graphics.enabled.",

@@ -79,8 +79,6 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from .. import closed, overlays, tools
 from .. import credit as CR
 from .. import logos as LG
@@ -1220,7 +1218,8 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     overrides = (ctx.edits() if (ctx.take / "edits.json").exists() else {}).get("graphics") or []
     logos = LG.registered(ctx.p("graphics.logos"), _logo_home(ctx))
-    said = LG.mentions(words_in_pieces(_read(ctx, "words", []), pieces), logos)
+    heard = words_in_pieces(_read(ctx, "words", []), pieces)
+    said = LG.mentions(heard, logos)
     segs, band = load_segments(ctx), reserved(ctx, "graphics")
     text = _BrollText(ctx) if ctx.p("graphics.avoid_text", True) else None
     taken = [(c["out0"], c["out1"], tuple(c["box"][k] for k in ("x", "y", "w", "h"))) for c in cards]
@@ -1236,7 +1235,13 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
     for logo in sorted(logos, key=lambda x: said[x["name"]][:1] or [(math.inf, "")]):
         rows = said[logo["name"]]
         if not rows:
-            leave(logo, "its name is not said in the edit")
+            small = LG.only_small(heard, logo)
+            leave(
+                logo,
+                "its name is only said as an ordinary word, without its capital letter"
+                if small
+                else "its name is not said in the edit",
+            )
             continue
         if logo["problem"]:
             leave(
@@ -1247,8 +1252,8 @@ def _logos(ctx: Ctx, cards: list[dict]) -> dict:
             continue
         try:
             plate = LG.card(logo["path"], W, H)
-        except (OSError, ValueError, Image.DecompressionBombError) as e:
-            leave(logo, f"{logo['path'].name} does not open ({e})", "use a PNG with a transparent ground")
+        except Exception as e:  # noqa: BLE001 - a damaged picture fails in a dozen ways (SyntaxError for its camera data)
+            leave(logo, f"{logo['path'].name} does not open ({e or type(e).__name__})", "use a PNG with a transparent ground")
             continue
         w, h, why = plate.width / W, plate.height / H, ""
         for t, phrase in rows:
