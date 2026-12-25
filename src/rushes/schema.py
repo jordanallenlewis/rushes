@@ -979,7 +979,10 @@ SPEC: dict[str, dict[str, tuple]] = {
             "work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). With sfx_family also scenes (the changes "
             "of the drawn scenes) and type (the large spoken words). "
             "The default is graphics only; camera moves stay silent.",
-            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes", "moments", "scenes", "type"]}, "uniqueItems": True},
+            {
+                "items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes", "moments", "scenes", "type"]},
+                "uniqueItems": True,
+            },
         ),
         "sfx_family": (
             S,

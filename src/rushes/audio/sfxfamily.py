@@ -269,7 +269,7 @@ def sound(family: str, role: str, sr: int, lead_s: float, tail_s: float, semis: 
             y = y * (0.55 + 0.45 * np.sin(2 * np.pi * np.cumsum(rate) / sr)) + 0.5 * np.sin(
                 2 * np.pi * np.cumsum(lo * k * (1 + t / max(lead_s, 1e-6))) / sr
             )
-        up = np.sin(np.pi / 2 * (np.arange(a) + 1) / a) ** 3
+        up = np.sin(np.pi / 2 * (np.arange(a) + 1) / a) ** 2
         env = np.concatenate([up, np.cos(np.pi / 2 * np.arange(b) / b) ** 2])
     y = y * env
     fade = min(n, round(0.004 * sr))
@@ -427,7 +427,7 @@ def check(done: np.ndarray, base: np.ndarray, sr: int, doc: dict, words: list, f
         "loudness_follows_weight": order <= 2.0,
         "on_their_frame": all(abs(r["peak_off_frames"]) <= HIT_OFF + 0.5 for r in hits)
         and all(
-            abs(r["peak_off_frames"]) <= SWEEP_OFF + 0.5 and LEAD[0] - 2 <= r["early_frames"] <= LEAD[1] + 0.5 for r in sweeps
+            abs(r["peak_off_frames"]) <= SWEEP_OFF + 0.5 and LEAD[0] - 1 <= r["early_frames"] <= LEAD[1] + 0.5 for r in sweeps
         ),
         "steps_rise": all(abs(v) <= 0.3 for v in rises),
         "repeats_vary": repeats == 0,
