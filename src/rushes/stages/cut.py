@@ -2315,7 +2315,8 @@ def build_edl(
         if note := board_beats(ctx, board, pieces, words, [*frame_drops, *avoid], shots, out_fps, float(ing["duration"])):
             warn_edges.append(note)
     moved: list[dict] = []
-    if eng == "words" and heal.get("speech"):  # cuts the last check heard go through a word (rushes.moved_cuts)
+    listening = bool(ctx.p("qa.listen", True) or ctx.p("qa.retranscribe", False))
+    if eng == "words" and heal.get("speech") and listening:  # cuts the last check heard go through a word (rushes.moved_cuts)
         spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans
         frame = 1 / float(ing["fps"])  # a cut may end on the frame in which a word taken out by hand begins, no later
         silent = {k for d in taken if "cut0" not in d for k in d["out"]}  # these have no sound of their own
@@ -2329,7 +2330,12 @@ def build_edl(
         refused = lambda ps: set(validate(ps, words, kept, sents, E, removed, spans, by_hand=by_sound)[0])  # noqa: E731
         before = refused(pieces)
         pieces, moved = moved_cuts.apply(
-            pieces, heal["speech"], float(ing["fps"]), [*frame_drops, *avoid, *by_person], lambda ps: refused(ps) <= before
+            pieces,
+            heal["speech"],
+            float(ing["fps"]),
+            [*frame_drops, *avoid, *by_person],
+            lambda ps: refused(ps) <= before,
+            spanlib.seconds(ed, "keep_spans"),  # what a person put back in Review stays in
         )
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:
@@ -2759,6 +2765,8 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
         "render.fps",
         "qa.min_lead_s",
         "qa.min_tail_s",
+        "qa.listen",
+        "qa.retranscribe",
         "graphics.enabled",
         "graphics.end_card",
         "graphics.end_screen",

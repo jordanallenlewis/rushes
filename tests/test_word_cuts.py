@@ -207,6 +207,43 @@ def test_a_repaired_cut_stays_out_of_a_stretch_left_out_by_hand(tmp_path):
     assert len(again(ctx, [])[0]["moved_cuts"]) == 1, "without that choice it moves"
 
 
+def _said_twice(tmp_path):
+    """An edit with a second voice the transcript does not know, and the repair the last check asked for."""
+    ctx, before, _ = cut_of(tmp_path, [{"line": 0}])
+    p = before["pieces"][-1]
+    a, b = round(p["src1"] - 0.2, 4), p["src1"]  # after the last word
+    fix = {"kind": "twice", "t": 1.0, "words": "x", "out": [a, b]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    return ctx, before, (a, b)
+
+
+@pytest.mark.parametrize(("start", "stop"), [(0.0, 0.0), (-0.1, 0.1), (0.08, 0.0)])
+def test_a_repair_never_takes_out_what_a_person_put_back(tmp_path, start, stop):
+    ctx, before, (a, b) = _said_twice(tmp_path)
+    fixed, _ = again(ctx, [])
+    assert fixed["pieces"][-1]["src1"] < before["pieces"][-1]["src1"] and len(fixed["moved_cuts"]) == 1
+    back = f"main:{round((a + start) * 1000)}-{round((b + stop) * 1000)}"  # all of it, more than it, or a part
+    after, _ = again(ctx, [], keep_spans=[back])
+    assert "moved_cuts" not in after and after["pieces"][-1]["src1"] >= before["pieces"][-1]["src1"]
+    beside = f"main:{round(a * 1000) - 60}-{round(a * 1000)}"  # what it put back only touches the repair
+    assert len(again(ctx, [], keep_spans=[beside])[0]["moved_cuts"]) == 1
+
+
+def test_repairs_made_before_listening_was_switched_off_no_longer_count(tmp_path):
+    ctx, before, _ = _said_twice(tmp_path)
+    for listen, retranscribe, made in ((True, False, 1), (False, True, 1), (False, False, 0)):
+        ctx.profile.values |= {"qa.listen": listen, "qa.retranscribe": retranscribe}
+        edl, _ = again(ctx, [])
+        assert len(edl.get("moved_cuts") or []) == made
+    assert edl["pieces"] == before["pieces"]
+
+
+def test_the_cut_is_made_again_when_listening_is_switched():
+    from rushes.pipeline import load_stages
+
+    assert {"qa.listen", "qa.retranscribe"} <= set(load_stages()["cut"].reads)
+
+
 def test_a_hand_entry_that_finds_no_word_is_said(tmp_path):
     ctx, _, _ = cut_of(tmp_path, [{"line": 0}])
     edl, said = again(ctx, ["word:main:39000-39100"])
