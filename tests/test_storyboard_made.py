@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import time
 from types import SimpleNamespace
 
@@ -495,3 +496,45 @@ def test_a_long_history_is_read_quickly(take, monkeypatch):  # noqa: F811
     assert made.records(take) == [] and len(asked) <= 2
     _undo(take, off)
     assert [r["file"] for r in made.records(take)] == [a]
+
+
+def test_a_light_copy_that_is_missing_is_made_again(take, monkeypatch):  # noqa: F811
+    """One that failed once, and the one of a style's clip that went with an identical version."""
+    from rushes.stages import ingest
+    from rushes.storyboard import read
+
+    from .conftest import has_ffmpeg
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    a, style = one(take), take.parent / "styles-own.mp4"
+    clip = make_clip(style)
+    made.file_of(take, a).write_bytes(clip)
+    look, prof, run = take / "_rushes/.look", load("talking-head"), take / "_rushes/talking-head"
+    monkeypatch.setattr(ingest, "library_videos", lambda ctx: [style])
+    row = read.look_at_file(made.folder(take) / a, take, take / "_rushes/hashes.json", look)
+    boards = Boards()
+
+    def until_light(name, wanted=()):
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            files = boards.files(take, prof.name)
+            if files.get(name, {}).get("light") == [True]:
+                return True
+            boards.prepare(take, run, prof, set(wanted), files)
+            time.sleep(0.05)
+        return False
+
+    assert boards.files(take, prof.name)[a]["light"] == [False]
+    assert until_light(a) and until_light(style.name, [style.name])
+    shutil.rmtree(row["dir"])
+    made.delete(take, a)
+    assert until_light(style.name, [style.name])
+
+
+def make_clip(path):
+    import subprocess
+
+    src = ["-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=1"]
+    subprocess.run(["ffmpeg", "-v", "error", *src, "-pix_fmt", "yuv420p", str(path)], check=True)
+    return path.read_bytes()

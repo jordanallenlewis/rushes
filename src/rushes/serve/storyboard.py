@@ -204,11 +204,14 @@ class Boards:
         return self._length[key]
 
     def prepare(self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict]) -> None:
-        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background."""
-        there = self._there(take, run, prof) if wanted - set(files) else {}
+        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background. Also of a
+        made picture that has none: it is kept without one when that failed at the time."""
+        bare = {n for n, r in files.items() if r.get("light", [])[:1] == [False] and made.NAME.fullmatch(n)}
+        wanted = (wanted - set(files)) | bare
+        there = self._there(take, run, prof) if wanted else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
-            todo = [there[n][0] for n in sorted(wanted - set(files)) if n in there]
+            todo = [there[n][0] for n in sorted(wanted) if n in there and there[n][1] != "deleted"]
             todo = [p for p in todo if (spot, _ident(p)) not in self._tried]
             if not todo or spot in self._busy:
                 return
@@ -225,6 +228,7 @@ class Boards:
                     read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
                     if p.parent != take:
                         self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+                    self._tried.discard((spot, _ident(p)))  # it is there; should it go, it is made again
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
         self._busy.discard(spot)

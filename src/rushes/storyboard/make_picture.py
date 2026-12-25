@@ -601,7 +601,8 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
                 made.drop_place(take, n)
             raise
         with stop.held():
-            made.keep(take, n, {**{k: v for k, v in kept.items() if k != "looking"}, "doubts": doubts, "looked": looked})
+            gone = {k: v for k, v in made.record_of(take, dst.name).items() if k in ("deleted", "deleted_at")}  # meanwhile
+            made.keep(take, n, {**{k: v for k, v in kept.items() if k != "looking"}, **gone, "doubts": doubts, "looked": looked})
             address = generate._endpoint_identity(generate._provider_settings(own, _provider(s["id"])), _provider(s["id"]))  # noqa: SLF001
             if not cut_off:
                 _remember(

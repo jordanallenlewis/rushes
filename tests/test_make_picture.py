@@ -608,6 +608,16 @@ def test_a_process_that_is_killed_during_the_check_loses_nothing(it, service, mo
     assert len(made.records(it.take)) == 1
 
 
+def test_a_version_deleted_during_the_check_stays_deleted(it, service, monkeypatch):
+    def look(*a):
+        with origin.acting(origin.AGENT):
+            made.delete(it.take, next(p.name for p in made.folder(it.take).glob("made-001-*.mp4")))
+        return [], make_picture.NOT_LOOKED
+
+    monkeypatch.setattr(make_picture, "look_over", look)
+    assert it.make(request="A hill")["state"] == "done" and made.records(it.take) == []
+
+
 def test_only_a_model_that_got_nothing_is_said_to_have_got_nothing(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
