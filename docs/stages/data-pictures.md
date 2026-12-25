@@ -30,8 +30,16 @@ The rest of this page does the same on the command line. An agent has the same c
 
 ## Give Rushes the file
 
-A table in plain text (`.csv` or `.tsv`): the first line names the columns, every other line is a row. Commas, semicolons and
-tabs work, and so do dates like `2012-10-29`. Empty cells are gaps, not zeros. At most 2 MB, 5,000 rows and 60 columns.
+A table in plain text (`.csv` or `.tsv`): the first line names the columns, every other line is a row. Commas, semicolons, tabs and
+bars work between the cells, and so does what a spreadsheet saves on Windows in another language. At most 2 MB, 20,000 rows and 60 columns.
+
+- **Numbers** may have a decimal point or a decimal comma, thousands with a comma, a point, a space or an apostrophe, an exponent
+  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown.
+- **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
+  both readings, and draws nothing before you have answered.
+- **Dates** like `2012-10-29`, `2012-10` or `29.10.2012`, years, and seasons like `2008-09`.
+- **Empty cells**, `n/a` and `#N/A` are gaps, not zeros. A cell that is no number among numbers is refused with its line.
+- The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
 
 ```bash
 rushes project add talks/climate --file temperature.csv     # copied to talks/climate/data/
@@ -82,16 +90,23 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `source` | who measured it: always shown |
 | `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year or the first column, and the first column of numbers |
 | `from`, `to` | the first and the last row, by their `x` |
-| `note`, `unit`, `decimals` | what is measured, what is written after a value, fewer decimals than the file has |
+| `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file), fewer decimals than the file has. An average has one more than the file |
+| `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
 | `marks` | up to three rows that are pointed out (`globe`: one): `x`, `label`, and the `word` it happens on; on a map also a part of the `name`, when an `x` has several rows |
 | `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out |
 | `lat`, `lon`, `name` | `map`, `globe`: the columns of the place and of what it is called. `lat` and `lon` are found by their names |
 | `reach` | `globe`: the column of how far each place reaches, in km |
 | `stay`, `trail` | `map`, `globe`: how long a dot stays, counted in `x` (years, days; 0: to the end), and whether a small one is left |
-| `start` | the `word` on which the numbers begin to come in; without it, at once |
+| `start` | the `word` on which the rest of the numbers begins to come in; without it, at once. The first ones stand from the start |
 
 It is kept in `edits.json` under `scenes`, with the times of its words and the checksum of the file, so every change can be
 undone and the picture can be made again.
+
+## How it moves
+
+The first frame has values on it already. The others come in for as long as you talk: until the word of the first row that is pointed
+out, then on to the next. With nothing pointed out the last value comes with your last words. It stays long enough to read, and
+something always moves a little while you speak. Bars with names are all named; a year without a value keeps its empty place.
 
 ## What is checked
 

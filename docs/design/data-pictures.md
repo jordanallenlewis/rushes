@@ -48,9 +48,10 @@ It stands in a row of `scenes` in `edits.json`:
 | `lat`, `lon`, `reach`, `name` | `map` and `globe`: the columns of the place, of how far it reaches (km) and of its name |
 | `from`, `to` | the first and the last row, by their `x`; without them, all |
 | `title`, `note`, `source` | the one idea, what is measured, and where it comes from (`source` is required) |
-| `unit`, `decimals` | written after a value; fewer decimals than the file has |
+| `unit`, `decimals` | written after a value (without it, the unit the cells of the file have); fewer decimals than the file has. An average has one more |
+| `decimal` | `.` or `,`: the mark before the decimals in the file, only when nothing in the file settles it |
 | `marks` | what is pointed out: a row by its `x`, a label, and when |
-| `start` | the moment the numbers begin to come in; without it, at once |
+| `start` | the moment the rest of the numbers begins to come in; without it, at once. The first ones are there from the start |
 | `groups` | `averages`: two stretches `from` .. `to`, each with a label and when |
 | `stay`, `trail` | `map` and `globe`: how many values of `x` a dot stays (0: to the end), and whether a small one is left |
 
@@ -63,11 +64,17 @@ moment is the next word that is still there. The row's `t` and `until` are the f
 A number inside the title, the note or a label must be in the file or be said in the words the picture covers. The checksum has to match: a file that was changed is a
 picture somebody has to look at again.
 
+**What was read.** `1,234` is a thousand in one country and a little more than one in another. A column is read by what its
+own cells prove (`1,234,567`, `1.234,5`, `0,25`), then by what the other columns prove; coordinates prove nothing, and a decimal point
+in a file with semicolons does not settle another column. When nothing is proven, the table says so (`asks`: the line, the cell, both
+readings) and no value of the column is shown before somebody has answered with `decimal`. A cell that is no number among numbers,
+a row with more cells than names, a second unit, `-999` among small numbers: each is refused with its line.
+
 ## From the document to frames
 
 `rushes.scenes.numbers`:
 
-1. `table`: reads the file. No spreadsheet library, no formula, nothing is run. Limits: 2 MB, 5,000 rows, 60 columns.
+1. `table`: reads the file. No spreadsheet library, no formula, nothing is run. Limits: 2 MB, 20,000 rows, 60 columns.
 2. `doc`: the schema and what is wrong with a document, in words.
 3. `base`, `series`, `places`: the page (title, note, source) and the six kinds, as a score.
 4. `check`: the rules on every frame.
@@ -84,6 +91,14 @@ test as the others.
 - Colours come from the profile's `[scenes]`: paper, ink and accent. A second colour stands for "below" or "before".
   A mark's colour is at least 3 : 1 on the paper; text is always ink or a quiet ink of at least 4.5 : 1.
 - What is not talked about steps back when something is.
+- The first frame has values on it: the first rows, the first dot, the counter on its first value.
+- The rest comes in while the words are said, for as long as they are: until the first thing that is pointed out, and between
+  that and the next. The last value comes with the last words and stands long enough to be read.
+- It never stands still while somebody speaks: a ring breathes round the point that is talked about, or a faint shade runs through
+  the bars.
+- Rows with names of their own are all named; years and dates by the first and the last. A year without a value keeps its empty
+  place, and a line stays open there.
+- When a map or a globe points out a place, the large date is the one of that place.
 - Everything eases. A running counter only ever stands on values of the file.
 
 ## What is checked
@@ -91,6 +106,7 @@ test as the others.
 A picture that breaks a rule is not drawn, and the reason is said where it was asked for:
 
 - the shared rules of a scene (text in the frame, never on text, nothing sudden, everything on its word);
+- values can be seen on the first and on the last frame;
 - the source is on every frame, from the first to the last;
 - every bar, point, dot, level and figure, measured *from the finished score*, is the value of the file, which is read again for it;
 - the last picture rests long enough to read.
