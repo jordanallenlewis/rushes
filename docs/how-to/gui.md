@@ -190,6 +190,16 @@ draft](feedback.md)) and runs the take again; the captions, sound, B-roll and gr
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.
 
+## Choose the pictures over a part
+
+On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
+word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
+
+When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
+in it yet. It takes you to the part where each belongs: **Show it** or **Leave it out**. A new file in the footage folder
+is offered too, on the part that says its name, or on any part you choose. Nothing changes until you decide, and an approved
+storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
+style that were left out.
 ## Take out one word, or put it back
 
 Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.
