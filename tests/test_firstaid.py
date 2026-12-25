@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from rushes import firstaid, hardware, pipeline
+from rushes.artifacts import write_artifact
 from rushes.cli import main
 from rushes.contract import RushesError, envelope
 
@@ -495,9 +496,9 @@ def test_nobody_is_refused_captions_for_a_recording_that_may_be_silent(words, tm
     err = capsys.readouterr().err
     assert len(no_libass) == 1 and "WARNING: This ffmpeg cannot draw captions" in err and "captions.mode=off" in err
     ctx = no_libass[0]
-    (ctx.work / "words.json").write_text("[]", encoding="utf-8")
+    write_artifact(ctx.w("words.json"), "words", [])
     pipeline._stop_without_caption_filter(ctx, "cut")  # nothing is said: the edit goes on
-    (ctx.work / "words.json").write_text('[{"w": "hello", "t0": 0, "t1": 1}]', encoding="utf-8")
+    write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
     pipeline._stop_without_caption_filter(ctx, "transcribe")
     with pytest.raises(RushesError, match="cannot draw captions"):
         pipeline._stop_without_caption_filter(ctx, "cut")
@@ -525,7 +526,7 @@ def test_a_finished_video_is_not_refused(tmp_path, no_libass, monkeypatch):
     monkeypatch.setattr(pipeline, "_standing", lambda ctx, stages, names, deps, of=None: {"render"})
     work = _spoken(tmp_path) / "_rushes" / "talking-head" / "work"
     work.mkdir(parents=True)
-    (work / "words.json").write_text('[{"w": "hello", "t0": 0, "t1": 1}]', encoding="utf-8")
+    write_artifact(work / "words.json", "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
     main(["run", str(tmp_path)])
     assert len(no_libass) == 1
     assert main(["run", str(tmp_path), "--force"]) == 127 and len(no_libass) == 1

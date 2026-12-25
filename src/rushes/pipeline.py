@@ -1135,7 +1135,7 @@ def burns_captions(ctx: Ctx, force: bool = False) -> bool | None:
 def _stop_without_caption_filter(ctx: Ctx, stage: str) -> None:
     """The run began with an ffmpeg that cannot draw captions and without knowing whether there will be any (the CLI
     said so). Now the words are there: stop before the long steps, with the transcript kept."""
-    if stage == "cut" and ctx._shared.get("no_caption_filter") and jload(ctx.w("words.json")):
+    if stage == "cut" and ctx._shared.get("no_caption_filter") and read_artifact(ctx.w("words.json"), "words"):
         raise no_captions()
 
 
