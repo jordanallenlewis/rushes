@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import __version__, cache
 from .profiles import BUILTIN, Profile, value_errors
-from .util import jload, jsave, log, now
+from .util import jload, jsave, log
 
 if TYPE_CHECKING:
     from .pipeline import Ctx, Stage
@@ -299,7 +299,7 @@ def begin(ctx: Ctx, stages: dict[str, Stage]) -> None:
     for name, was in (doc.get("defaults") or {}).items():
         defaults[name] = {**defaults.get(name, {}), **was}
     doc = {
-        "schema": SCHEMA, "open": True, "since": doc.get("since") or now(),
+        "schema": SCHEMA, "open": True,
         "defaults": defaults,
         "chosen": sorted(k for k in ctx.profile.values if layer(ctx.profile.source.get(k)) is None),
         "deps": {n: sorted(d) for n, d in graph.items()},
@@ -474,14 +474,15 @@ def _said_damaged(run: Path, why: Exception) -> None:
 def open_edits(root: Path) -> list[dict]:
     """The edits below ``root`` that are not finished, running or not: ``take``, ``profile``, ``outdir``, ``running`` and
     ``done``, the finished steps this Rushes would keep. An edit without one has nothing to lose."""
-    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, finished_record  # noqa: PLC0415
     from .serve.runs import _lock_held  # noqa: PLC0415
 
     out = []
     for run in run_folders(root):
         try:
             stages = records(run)
-            finished = {n: r for n, r in stages.items() if n in STAGE_NAMES and r.get("status") == "done"}
+            # also one that is held until its person answered: its result is still there
+            finished = {n: made for n, r in stages.items() if n in STAGE_NAMES and (made := finished_record(r))}
             if doc := read(run):
                 kept = _standing(run, finished, doc)
                 if any(not r.get("made_of") for r in finished.values()) and not doc["deps"]:
@@ -497,7 +498,7 @@ def open_edits(root: Path) -> list[dict]:
             home = run.parent.name == "_rushes"
             take, profile = (run.parents[1].name if home else run.name), run.name
             out.append({"take": take, "profile": profile, "outdir": run, "running": _lock_held(run), "done": done, "doc": doc,
-                        "stages": stages, "folder": _take(run)})  # fmt: skip
+                        "stages": finished, "folder": _take(run)})  # fmt: skip
     return out
 
 

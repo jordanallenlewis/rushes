@@ -525,6 +525,18 @@ def test_what_an_update_makes_again_is_known_before_it(desk):
     assert told(published(desk, matte={"edits": ["moves"]})) == ["matte"]
 
 
+def test_a_finished_step_that_waits_for_a_signoff_is_named(desk):
+    """The cut changed and waits for its person: the cut-out from before is still there, and an undo finds it."""
+    desk.begin()
+    (desk.take / "_rushes/t/work/cut.json").write_text('{"cut": "by hand"}')
+    desk.go()
+    desk.go()
+    stages = load_state(desk.ctx())["stages"]
+    assert "held" in {r["status"] for r in stages.values()}
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    assert edit["done"] == ["cut", "matte", "captions"]
+
+
 def test_an_edit_that_did_only_a_part_is_named_too(desk):
     """Neither running nor held: stopped, or asked for only a part. Its finished steps are as dear."""
     run(desk.ctx(), stop="captions")
