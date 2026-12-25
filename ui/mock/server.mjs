@@ -1540,6 +1540,12 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   // like serve: the file is the take's own <take>/feedback.json
   send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
 });
+// The mock's own, serve has nothing like it: the take as nobody has reviewed it. Saving empty feedback is not enough: what
+// was applied stays in the log and in the edits, and the same change applied again then changes nothing.
+route('POST', '/api/mock/forget/{take}', (req, res, p) => {
+  for (const kept of [feedback, appliedLog, edits]) kept.delete(fbKey(p));
+  send(res, 200, env('mock forget', { take: p.take }));
+});
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
 // no run (the studio re-runs the take when edits.json changed; the cache picks the stages).
 route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
