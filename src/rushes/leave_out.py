@@ -53,9 +53,12 @@ def apply(edits: dict, sentences: list[dict], a: float, b: float) -> list[int]:
     return sorted(gone)
 
 
-def leave_out(take: Path, sentences: list[dict], text: str, by: str, *, dry: bool = False) -> dict:
-    """Record it as one change: ``{say, changed, sentences, before, after}``. ``dry``: only what would happen."""
+def leave_out(take: Path, sentences: list[dict], text: str, by: str, *, length: float | None = None, dry: bool = False) -> dict:
+    """Record it as one change: ``{say, changed, sentences, before, after}``. ``dry``: only what would happen.
+    ``length``: of the recording in seconds, where it is known."""
     a, b = stretch(text)
+    if length is not None and a >= length:
+        raise RushesError("usage", f"the recording ends at {clock(length)}", fix="give a stretch before that")
     state, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
     before = edit_log.file_part(state["entries"])
     doc = edit_log.document(before, edit_log.emptied(history["operations"], state))

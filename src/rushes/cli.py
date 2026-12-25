@@ -2854,7 +2854,11 @@ def cmd_edits(args: argparse.Namespace) -> int:
         ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
         heard = ctx.w("sentences.json")
         rows = list(read_artifact(heard, "sentences")) if heard.is_file() else []
-        got = leave_out(take, rows, " ".join(args.what), origin.who(), dry=args.dry_run)
+        looked = ctx.w("ingest.json")
+        length = float(read_artifact(looked, "ingest").get("duration") or 0) or None if looked.is_file() else None
+        got = leave_out(take, rows, " ".join(args.what), origin.who(), length=length, dry=args.dry_run)
+        if not heard.is_file():
+            got["say"] += ". What is said there is not known yet, so words in it stay: run the project, then leave it out again"
         got["effect"] = edit_effects.step(ctx, got.pop("before"), got.pop("after"))
         _out(args, got, "\n".join([got["say"], *([got["effect"]["say"]] if got["changed"] or args.dry_run else [])]))
         return 0

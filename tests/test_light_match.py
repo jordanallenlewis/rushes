@@ -130,7 +130,7 @@ def test_near_white_loses_its_colour_softly_and_the_middle_keeps_it():
     white, never a step and never a stronger colour again."""
     n = 220
     y = np.repeat(np.arange(16, 16 + n), 16)
-    frame = np.r_[np.tile(y, 16), np.full(n * 8 * 8, 140), np.full(n * 8 * 8, 116)].astype(np.uint8)
+    frame = np.r_[np.tile(y, 16), np.full(n * 8 * 8, 135), np.full(n * 8 * 8, 122)].astype(np.uint8)
     for pix in ("yuv420p", None):
         vf = filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1, pix)[1:]
         cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{n * 16}x16", "-i", "-", "-vf", vf]
@@ -141,7 +141,7 @@ def test_near_white_loses_its_colour_softly_and_the_middle_keeps_it():
         light = 1.4 * np.arange(n) / 219
         plain = light <= 0.89
         assert abs(luma[plain] - (16 + 219 * light[plain])).max() <= 1
-        assert set(u[plain][1:]) == {17} and set(v[plain][1:]) <= {-17, -16}
+        assert set(u[plain][1:]) == {10} and set(v[plain][1:]) == {-8}
         assert np.diff(luma).min() >= 0 and luma.max() == 235
         near = np.diff(u[~plain])
         assert near.max() <= 0 and near.min() >= -4
@@ -327,3 +327,65 @@ def test_a_window_that_fills_the_side_does_not_tint_the_room():
     rgb[:, :70, 128:] = rgb[:, 20:21, 10:11]
     rows = planned(rgb)[1]
     assert abs(np.median(rows[2:28], axis=0)[3:5]).max() <= 0.5
+
+
+def through(rgb, params, pix, tags="setparams=colorspace=bt709:range=tv,setsar=1"):
+    """One frame of ``rgb`` through one correction, tagged as the render tags its frames."""
+    vf = f"scale=out_color_matrix=bt709:out_range=tv,format={pix},{tags}{filters([(0, 1, params)], 0, 1, pix)}"
+    vf += ",scale=in_color_matrix=bt709:in_range=tv:flags=neighbor+accurate_rnd+full_chroma_int,format=rgb24"
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{rgb.shape[1]}x{rgb.shape[0]}", "-i", "-", "-vf", vf]
+    out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=rgb.tobytes(), capture_output=True, check=True).stdout
+    return np.frombuffer(out, np.uint8).reshape(rgb.shape).astype(int)
+
+
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p", "yuv422p10le", "yuv444p10le"])
+def test_tagged_frames_keep_the_colour_of_light_skin(pix):
+    """Frames carry a range and square pixels in a real render: the copy of the brightness must stay as it is."""
+    skin = np.empty((36, 64, 3), np.uint8)
+    skin[:] = (190, 162, 147)
+    want = np.array([190, 162, 147]) * 1.32
+    assert abs(through(skin, (0.0, 1.0, 0, 0, 1.32, 1.05), pix)[18, 32] - want).max() <= 4
+
+
+@pytest.mark.parametrize("colour", [(254, 238, 119), (255, 248, 205)])
+def test_a_bright_colour_that_is_not_white_stays(colour):
+    """A yellow or cream surface beside the reference, and the last step of a ramp back to it."""
+    dim = np.empty((36, 64, 3), np.uint8)
+    dim[:] = np.rint((np.array(colour) - 0.0) / 1.3)
+    assert abs(through(dim, (0.0, 1.0, 0, 0, 1.3, 1.05), "yuv420p")[18, 32] - colour).max() <= 16
+    dim[:] = colour
+    assert abs(through(dim, (0.0, 1.0, 0, 0, 1.005, 1.05), "yuv420p")[18, 32] - colour).max() <= 10
+
+
+def test_an_overexposed_white_wall_is_no_window():
+    """The part in which a white wall is blown out has lost something; it is not the one to follow."""
+
+    def look(exposure):
+        light = dict(wall=(0.75, 0.75, 0.73), window=(0.05, 0.04, 0.03), dark=(0.05, 0.04, 0.03), card=(0.05, 0.04, 0.03))
+
+        def of(name):
+            x = np.array(light.get(name, LIGHT[name])) * exposure
+            return 255 * np.clip(1.099 * np.power(x, 0.45) - 0.099, 0, 1)
+
+        return of
+
+    rec, _ = planned(film(look(1.0), look(1.6), (80, 120)), scenes=({"t": 8.0},))
+    assert "less clipping" in rec["reference_reason"]
+
+
+def test_a_fade_from_and_to_black_is_no_step():
+    rgb = film(seen, seen).astype(float)
+    for seconds in (3, 4):
+        k = seconds * FPS
+        level = np.ones(len(rgb))
+        level[:k], level[-k:] = np.linspace(0, 1, k), np.linspace(1, 0, k)
+        assert planned(np.rint(rgb * level[:, None, None, None]).astype(np.uint8), scenes=())[0]["steps"] == []
+
+
+def test_a_step_before_the_recording_or_by_choice_is_not_named():
+    rgb = cooler_window((150, 165, 185))
+    faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)]
+    rows = samples(rgb[::2], faces, 5, 0)
+    early = [[row[0] - 8, *row[1:]] for row in rows]  # the camera runs 8 s before the recording
+    assert plan_match(rows, "auto", 1, 0.9, 0, FPS)["steps"] and not plan_match(early, "auto", 1, 0.9, 8, FPS)["steps"]
+    assert not plan_match(rows, "auto", 0.5, 0.9, 0, FPS)["steps"] and not plan_match(rows, "auto", 1, 0, 0, FPS)["steps"]

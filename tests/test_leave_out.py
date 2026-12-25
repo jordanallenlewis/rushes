@@ -60,3 +60,9 @@ def test_the_command_says_what_it_did(tmp_path, capsys):
     data = json.loads(capsys.readouterr().out)
     assert "Left out 0:01-0:02 of the recording" in json.dumps(data)
     assert json.loads((tmp_path / "edits.json").read_text())["cut_spans"] == ["main:1000-2000"]
+
+
+def test_a_stretch_after_the_end_is_refused(tmp_path):
+    with pytest.raises(RushesError, match="ends at 0:15"):
+        leave_out(tmp_path, SAID, "9:00-9:10", "person", length=15.0)
+    assert not (tmp_path / "edits.json").exists()

@@ -134,6 +134,7 @@
                     "src1": {"type": "number"},
                     "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 6},
                     "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 6},
+                    "moving": {"type": "boolean", "description": "The light changes all the way through it (a fade)."},
                     "before": {"type": "object"},
                     "after": {"type": "object"}
                   }
