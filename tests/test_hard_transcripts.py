@@ -255,3 +255,41 @@ def test_the_transcribe_step_takes_an_echo_out(ctx_factory, monkeypatch):
     monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda _wav: [(3.5, 5.5)])
     T.transcribe(ctx)
     assert [w["w"] for w in json.loads(ctx.w("words.json").read_text())["words"]] == ["Um."]
+
+
+# "really" lasts longer than the "yes" somebody says into it; the last word runs past the end, and one lies behind it
+ODD = [("really", 1.0, 2.0), ("yes", 1.2, 1.4), ("good.", 2.5, 3.0), ("Bye", 11.8, 12.6), ("now.", 40.0, 41.0)]
+
+
+def _read_well(words: list[dict]) -> bool:
+    times = [(w["t0"], w["t1"]) for w in words]
+    return times == [(1.0, 2.0), (1.2, 2.0), (2.5, 3.0), (11.8, 12.0)]
+
+
+def test_the_words_of_a_recogniser_fit_the_recording_too(ctx_factory, monkeypatch):
+    ctx = ctx_factory(**{"transcribe.language": "en", "transcribe.align": "none"})
+    from .test_asr_context import heard_voice
+
+    heard_voice(ctx.w("voice.wav"))
+    monkeypatch.setattr(T, "asr_engine", lambda _ctx: "faster-whisper")
+    said = [row for row in ODD if row[0] != "yes"]  # a recogniser writes its words one after the other
+    monkeypatch.setattr(T, "faster_whisper", lambda *a, **k: json.loads(_json(*said))["words"])
+    monkeypatch.setattr(T, "run", lambda *a, **k: None)
+    monkeypatch.setattr(T, "_voice_seconds", lambda _ctx: SECONDS)
+    T.transcribe(ctx)
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    assert [(w["t0"], w["t1"]) for w in words] == [(1.0, 2.0), (2.5, 3.0), (11.8, 12.0)]
+
+
+def test_the_footage_log_and_the_storyboard_read_a_transcript_by_the_same_rules(tmp_path):
+    from rushes import footage_log
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.storyboard.read import hear_words
+
+    prof = load("talking-head", hardware="cpu")
+    (tmp_path / "clip.json").write_text(_json(*ODD))
+    (tmp_path / "clip.mp4").touch()
+    assert _read_well(footage_log.transcript(tmp_path / "clip.mp4", tmp_path, prof, True, SECONDS)[0])
+    row = {"path": str(tmp_path / "clip.mp4"), "duration": SECONDS}
+    assert _read_well(hear_words(row, Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof), 1)["words"])

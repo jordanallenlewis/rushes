@@ -170,4 +170,10 @@ def test_a_file_that_is_already_there_is_shown_whatever_its_name(tmp_path, studi
     shutil.copy(video, tmp_path / "root" / "take1" / name)
     files = studio.get("/api/takes/take1/files", headers=AUTH).json()["data"]["files"]
     assert [f["name"] for f in files] == [name]
-    assert studio.get(f"/media/take1/source/{quote(name, safe='')}", headers=AUTH).status_code == 200
+    source = f"/media/take1/source/{quote(name, safe='')}"
+    assert studio.get(source, headers=AUTH).status_code == 200
+    still = studio.get(f"{source}/poster.jpg", headers=AUTH)
+    assert still.status_code == 200 and still.content[:2] == b"\xff\xd8"
+    from rushes.serve.media import source_audio
+
+    assert source_audio(tmp_path / "root", "take1", "talking-head", {})[2] == name

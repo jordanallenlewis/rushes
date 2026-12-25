@@ -169,3 +169,31 @@ def test_a_cut_after_a_long_still_picture_costs_only_the_frames_around_it(tmp_pa
     frame, diff = A.refine_cut(f, 599.7, 600.1, 24.0, (320, 180), even=False)
     assert frame == 600 * 24 and diff > 0.05
     assert max(sizes) <= 40 * 160 * 90
+
+
+def test_slow_clips_of_different_shapes_are_joined_at_a_smooth_rate(tmp_path):
+    ctx = _ctx(tmp_path, "clip1.mp4", b"")
+    for name, size in (("clip1.mp4", "320x180"), ("clip2.mp4", "180x320")):
+        ff("-f", "lavfi", "-i", f"testsrc2=s={size}:r=2:d=4", "-f", "lavfi", "-i", "sine=300:d=4", "-c:v", "libx264",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", ctx.take / name)  # fmt: skip
+    ctx.profile.values["ingest.clips"] = "clip*"
+    from rushes.stages.ingest import ingest
+
+    ctx.stage = "ingest"
+    ingest(ctx)
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    assert ing["fps"] == 24 and media.fps_of(media.video_stream(media.probe(ing["main"]))) == 24
+
+
+def test_the_text_of_a_slow_recording_is_read_in_its_own_pictures(tmp_path, ctx_factory, monkeypatch):
+    """An edit shows each of them several times: half a frame of the edit before a time there is no new picture."""
+    from rushes.stages import scan
+
+    from .test_scan_one_pass import make_scan_inputs
+
+    ctx = ctx_factory(**{"scan.ocr": True, "scan.ocr_step": 0.25, "scan.ocr_scene": 0})
+    src = tmp_path / "slow.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=1:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", src)
+    make_scan_inputs(ctx, src=str(src), pieces=((0.0, 2.5), (3.2, 6.0)))
+    monkeypatch.setattr(scan, "_ocr_engine", lambda: lambda path: None)
+    assert scan.ocr_frames(ctx, read_artifact(ctx.w("edl.json"), "edl")) == ([], {"main": "sampled"})

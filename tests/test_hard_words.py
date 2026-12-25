@@ -215,6 +215,18 @@ def test_captions_are_read_in_the_direction_of_their_language(tmp_path, words, f
     assert abs(lit.min() - ink.min() if first_is == "left" else lit.max() - ink.max()) <= 4  # px: the soft edge of a letter
 
 
+@pytest.mark.parametrize(
+    ("words", "encoding"), [(["\u0645\u0631\u062d\u0628\u0627", "\u0628\u0643\u0645"], -1), (["Hello", "there"], 1)]
+)
+def test_the_large_captions_are_read_in_that_direction_too(words, encoding):
+    from rushes.stages.captions import build_emphasis_subs
+
+    from .test_emphasis_captions import _cfg
+
+    card = {"t0": 0.0, "t1": 1.0, "words": [[0.5 * k, 0.5 * k + 0.5, w] for k, w in enumerate(words)]}
+    assert build_emphasis_subs([card], _cfg(), 1920, 1080).styles["Emphasis"].encoding == encoding
+
+
 def test_a_caption_file_without_such_text_is_what_it_was(tmp_path):
     _caption_strip(tmp_path, ["Welcome", "to", "this."], 0, "line.ass")
     assert ",10,10,10,-1" not in (tmp_path / "line.ass").read_text() and "0,0,0,-1\n" not in (tmp_path / "line.ass").read_text()
