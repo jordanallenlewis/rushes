@@ -32,8 +32,8 @@
   let said = $state('');
   let at: string | null = null;
   $effect(() => {
-    const { view, take, section } = app.route;
-    const now = [view, take, section].join('/');
+    const { view, take, section, profile } = app.route;
+    const now = [view, take, section, take && profile].join('/');
     const moved = at !== null && at !== now;
     at = now;
     if (!moved) return;

@@ -13,7 +13,7 @@
 </script>
 
 <div class="smoke scrim" role="presentation" onclick={onclose}></div>
-<div class="sheet dialog" data-first tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" use:focusTrap={onclose} in:popIn out:popOut>
+<div class="sheet dialog" data-first data-closes={commands.get('help.shortcuts')?.keys ?? '?'} tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" use:focusTrap={onclose} in:popIn out:popOut>
   <div class="head">
     <h2>Keyboard shortcuts</h2>
     <button class="btn ghost icon" aria-label="Close" onclick={onclose}>&#x2715;</button>

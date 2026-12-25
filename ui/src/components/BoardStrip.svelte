@@ -147,7 +147,7 @@
         {@const box = laid.at.get(p.id)!}
         {@const url = b.poster(p.id)}
         <div class="cell enter" class:on={p.id === selected} class:lifted={drag?.id === p.id && drag.mode === 'move' && drag.on} style:width="{box.w}px" style:translate={drag?.id === p.id && drag.mode === 'move' && drag.on ? `${drag.dx}px 0` : undefined} style:animation-delay="{Math.min(p.n ?? 0, 12) * 30}ms">
-          <button class="part" data-part={p.id} aria-label={say(p)} aria-current={p.id === selected ? 'true' : undefined} onclick={(e) => click(e, p)} onpointerdown={(e) => down(e, p, 'move')} onpointermove={move} onpointerup={up} onpointercancel={() => (drag = null)}>
+          <button class="part" data-space="view" data-part={p.id} aria-label={say(p)} aria-current={p.id === selected ? 'true' : undefined} onclick={(e) => click(e, p)} onpointerdown={(e) => down(e, p, 'move')} onpointermove={move} onpointerup={up} onpointercancel={() => (drag = null)}>
             <span class="pic">
               {#if url}<img src={url} alt="" draggable="false" />{:else}<span class="skeleton"></span>{/if}
               {#if beat.seen?.kind === 'missing'}<span class="need" title="A shot is missing here"><Icon name="flag" size={12} /></span>{/if}

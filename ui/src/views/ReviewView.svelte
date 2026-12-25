@@ -673,7 +673,7 @@
   /** The arrow keys on the grip of the camera: up and right make it larger, down and left smaller. */
   function sizeKey(e: KeyboardEvent, b: Arr) {
     const d = { ArrowUp: 1, ArrowRight: 1, '+': 1, '=': 1, ArrowDown: -1, ArrowLeft: -1, '-': -1 }[e.key];
-    if (!d || !b.ar) return;
+    if (!d || !b.ar || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
     e.stopPropagation();
     const from = placed(b);

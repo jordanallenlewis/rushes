@@ -235,6 +235,164 @@ test.describe('by keyboard alone', () => {
   });
 });
 
+// What the keyboard and the mouse do one after the other, and what a closing dialog or a disabled button leaves behind.
+test.describe('keyboard and mouse together', () => {
+  test.use({ viewport: SCREENS.desk });
+  const REVIEW = '#/take/sample-take/talking-head/review';
+  const rows = (page: Page) => page.locator('li.dec');
+  const review = async (page: Page) => { await page.goto(REVIEW); await expect(rows(page).first()).toBeVisible(); };
+  const more = (page: Page) => page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' });
+  const current = (page: Page) => page.locator('li.dec.current').getAttribute('data-id');
+
+  test('the keys are the page’s as soon as the shortcut sheet closes, and its own key closes it', async ({ page }) => {
+    await review(page);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('?');
+    const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('n');
+    await page.keyboard.type('more air here');
+    await expect(page.getByLabel('Note at the playhead')).toHaveValue('more air here');
+    await expect(page.locator('li.dec:not([data-state="open"])')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.locator('main').focus();
+    await page.keyboard.press('?');
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('?');
+    await expect(sheet).toHaveCount(0);
+  });
+
+  test('after a click on a tab the arrows are the view’s', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    await page.getByRole('tab', { name: 'Review' }).click();
+    await expect(rows(page).first()).toBeVisible();
+    const before = await current(page);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => current(page)).not.toBe(before);
+    await expect(page).toHaveURL(/review$/);
+  });
+
+  test('an edge the keys carry is not lost to the mouse', async ({ page }) => {
+    await review(page);
+    await page.getByRole('button', { name: 'Edit cuts' }).click();
+    const head = page.getByRole('slider', { name: 'Playhead' });
+    await head.focus();
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+    await page.getByRole('button', { name: 'Drag the start of piece 5' }).focus();
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft');
+    const said = await page.getByTestId('cut-said').textContent();
+    expect(said).toMatch(/Enter puts it here/);
+    const lane = (await page.locator('.lane.wave').boundingBox())!;
+    await page.mouse.move(lane.x + 60, lane.y + 10);
+    await page.mouse.move(lane.x + 90, lane.y + 12);
+    await expect(page.locator('.handle.moved')).toHaveCount(1); // still where the keys carried it
+    await page.mouse.click(lane.x + 90, lane.y + 12); // going on puts it down
+    await expect(page.getByRole('button', { name: /^Apply 1 change/ })).toBeEnabled();
+  });
+
+  test('the menu of a fresh review takes the focus, keeps it after Undo, and Space presses in it', async ({ page }) => {
+    await review(page);
+    await more(page).focus();
+    await page.keyboard.press('Enter');
+    const item = page.getByRole('menuitem');
+    await expect(item.filter({ hasText: 'History of the edit' }).or(item.filter({ hasText: 'Run again' })).first()).toBeFocused(); // Undo and Redo cannot be used
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
+    await page.locator('main').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('r');
+    await more(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(item.filter({ hasText: 'Undo' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(item.filter({ hasText: 'Undo' })).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('menuitem');
+    await page.keyboard.press('Escape');
+    // opened with the mouse, Space still presses the entry the arrows are on
+    await more(page).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    await expect(item.filter({ hasText: 'Keyboard shortcuts' })).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+    expect(await page.locator('.stage video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  });
+
+  test('a click on the words in a menu does not close it', async ({ page }) => {
+    await review(page);
+    await more(page).click();
+    await page.locator('summary', { hasText: 'How often to ask' }).click();
+    await page.keyboard.press('Tab');
+    await page.getByText('Hands-off never stops.').click();
+    await expect(page.getByRole('menu')).toBeVisible();
+  });
+
+  test('another run of the project takes the focus and is said', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    const runs = page.getByRole('button', { name: /^Run: Talking head/ });
+    await runs.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/screen-tutorial\/run$/);
+    await expect.poll(() => lost(page)).toBe(false);
+    await expect(page.getByTestId('page-said')).not.toHaveText('');
+  });
+
+  test.describe('while a run goes', () => {
+    test.use({ serverFlags: ['--speed', '0.5', '--signoff', '--cam-corner'] });
+    test('Pause keeps the focus, and is Resume', async ({ page }) => {
+      await open(page, STATES.find((s) => s.name === 'run, going')!);
+      const strip = page.locator('.status-strip');
+      await strip.getByRole('button', { name: 'Pause' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(strip.getByRole('button', { name: 'Resume' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(strip.getByRole('button', { name: 'Pause' })).toBeFocused();
+    });
+  });
+
+  test('on the storyboard the focus goes along with the part, and Space plays', async ({ page }) => {
+    await open(page, STATES.find((s) => s.name === 'storyboard')!);
+    const part = page.locator('button.part');
+    await part.first().focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(part.nth(2)).toBeFocused();
+    await expect(part.nth(2)).toHaveAttribute('aria-current', 'true');
+    await page.keyboard.press('Space');
+    await expect(page.locator('[data-command="board.play"]')).toHaveAccessibleName('Pause');
+  });
+
+  for (const [width, times] of [[1000, 2], [390, 1]] as const) {
+    test(`the list of runs is inside the window at ${width} px and ${times * 100} % text, and gives the focus back`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await textSize(page, times);
+      await page.goto('#/take/sample-take/talking-head/run');
+      await more(page).click();
+      await page.getByRole('menuitem', { name: /^Change profile/ }).click();
+      const list = page.getByRole('listbox', { name: 'Runs of this project' });
+      const box = (await list.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      await page.keyboard.press('Escape');
+      await expect(list).toHaveCount(0);
+      await expect(more(page)).toBeFocused();
+    });
+  }
+
+  test('larger text leaves the picture its room: the inspector waits, and a high timeline is not higher', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 950 });
+    await textSize(page, 1.25);
+    await page.addInitScript(() => localStorage.setItem('rushes.timeline.height', '360'));
+    await review(page);
+    await expect(page.locator('.side.open')).toHaveCount(0); // it would lie over the picture
+    expect((await page.locator('.tl').boundingBox())!.height).toBeLessThanOrEqual(362);
+  });
+});
+
 // Every dialog over the page: Tab goes round inside it, Escape closes it, and the focus is somewhere afterwards.
 const DIALOGS = ['projects, rename', 'projects, delete', 'run, where steps run', 'run, a question first', 'outputs, a picture at full size', 'hardware, add a device', 'profiles, save as', 'styles, get one', 'styles, report one', 'the command palette', 'the keyboard shortcuts', 'the navigation of a phone'];
 for (const name of DIALOGS) {
@@ -315,7 +473,7 @@ const stillSmall = (page: Page): Promise<string[]> => page.evaluate(() => [...ne
 async function textSize(page: Page, times: number): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Page.enable');
-  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 * times, fixed: 13 * times } });
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 * times, fixed: Math.round(13 * times) } });
 }
 
 /** Tab from the first stop to the last: what is wrong with the focus on the way, and what moves although it should not. */

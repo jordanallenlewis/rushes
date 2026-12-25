@@ -122,6 +122,8 @@
   const stored = Number(readPref(STORE)) || TIMELINE.base;
   const clampH = (v: number) => Math.round(Math.min(TIMELINE.max, Math.max(TIMELINE.min, v)));
   let height = $state(clampH(stored));
+  /** As high as somebody made it; larger text makes it higher, but never so high that the picture has no room. */
+  const tall = $derived(Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0));
   let sizing = $state<{ y: number; h: number } | null>(null);
 
   const dur = $derived(Math.max(duration, 0.001));
@@ -262,6 +264,7 @@
   const tAt = (clientX: number) => clampT(toEdit(open, viewAt(clientX)));
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('[data-cut], .mark, .pin')) return;
+    putDown();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const t = tAt(e.clientX);
     dragging = { kind: 'head', x: e.clientX, t: toView(open, t, dur) };
@@ -269,7 +272,7 @@
     unskim();
   }
   function move(e: PointerEvent) {
-    if (!dragging) return skim(e);
+    if (!dragging || (dragging.kind === 'cut' && dragging.keys)) return skim(e); // what the keys carry the pointer leaves alone
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
     if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
     else if (dragging.kind === 'layer') {
@@ -288,9 +291,12 @@
     }
     dragging = null;
   }
+  /** An edge the keys carry is put down where it is before the pointer starts something else. */
+  function putDown() { if (dragging?.kind === 'cut' && dragging.keys) up(); }
   let dropped = 0; // the click that ends a drag picks nothing
   function layerDown(e: PointerEvent, m: Marker, mode: 'move' | 'end') {
     if (!m.timed || !onlayer || e.button) return;
+    putDown();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const from = { t0: m.t0, t1: m.t1 };
@@ -300,6 +306,7 @@
   /** How far a press on a cut handle must travel before the handle moves (#458): less is a click, which seeks. */
   const SLOP = { mouse: 4, other: 10 };
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
+    putDown();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const slop = e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other; // a finger or a pen wobbles more than a mouse
@@ -314,6 +321,7 @@
   let said = $state('');
   const carried = (i: number, edge: 'in' | 'out') => (dragging?.kind === 'cut' && dragging.keys && dragging.i === i && dragging.edge === edge ? dragging : null);
   function cutKey(e: KeyboardEvent, i: number, edge: 'in' | 'out', t: number) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const held = carried(i, edge);
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.5 : 0.1);
@@ -399,6 +407,7 @@
   }
   $effect(() => { if (!inSrc) untrack(closeNote); });
   function overDown(e: PointerEvent) {
+    putDown();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragging = { kind: 'over' };
     closeNote();
@@ -508,7 +517,7 @@
   </div>
 {/if}
 
-<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="{Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0) / 16}rem" style:--tracks={tracks.length || 1}>
+<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="min({tall / 16}rem, max({tall}px, 38dvh))" style:--tracks={tracks.length || 1}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">

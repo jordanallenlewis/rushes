@@ -26,6 +26,8 @@ export function roving(node: HTMLElement, press = false): { update: (press: bool
   };
   const key = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    // a row of tabs lies on its side: up and down are the page's; after a click on a tab so are the others (theme.svelte.ts)
+    if (node.getAttribute('role') === 'tablist' && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || document.documentElement.dataset.focus === 'pointer')) return;
     const all = items();
     const at = all.indexOf(document.activeElement as HTMLElement);
     const to = at < 0 ? null : step(e.key, at, all.length);

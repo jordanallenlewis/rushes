@@ -107,7 +107,11 @@
   const neighbour = (by: number) => {
     const i = kept.findIndex((p) => p.id === part?.id);
     const to = kept[i < 0 ? 0 : Math.min(kept.length - 1, Math.max(0, i + by))];
-    if (to) select(to.id);
+    if (!to) return;
+    // a focus that is on a part goes along, so that the next key means the part that is shown
+    const along = document.activeElement?.matches('[data-part]');
+    select(to.id);
+    if (along) void tick().then(() => document.querySelector<HTMLElement>(`button[data-part="${CSS.escape(to.id)}"]`)?.focus({ preventScroll: true }));
   };
 
   // ---- edits ----
@@ -352,7 +356,7 @@
               {#each kept as p (p.id)}
                 {@const beat = b.beats.get(p.id)!}
                 <li class:on={p.id === part?.id}>
-                  <button class="line" data-part={p.id} aria-expanded={p.id === unfolded} onclick={(e) => unfold(p.id, e.currentTarget)}>
+                  <button class="line" data-space="view" data-part={p.id} aria-expanded={p.id === unfolded} onclick={(e) => unfold(p.id, e.currentTarget)}>
                     {#if b.poster(p.id)}<img src={b.poster(p.id)} alt="" />{:else}<span class="skeleton"></span>{/if}
                     <span class="what"><b>{nameOf(beat)}</b><small class="muted num">{seconds(p.s)}{#if beat.seen?.kind === 'missing'}<span class="flag"><Icon name="flag" size={12} /> shot missing</span>{/if}</small></span>
                   </button>

@@ -138,6 +138,7 @@ export function pressing(e: Pick<KeyboardEvent, 'target' | 'key' | 'ctrlKey' | '
   if ((e.key !== ' ' && e.key !== 'Enter') || e.ctrlKey || e.metaKey || e.altKey) return false;
   const t = e.target as Element | null;
   if (typeof t?.closest !== 'function' || t.closest('[data-space="view"]')) return false;
+  if (t.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return true;
   if (document.documentElement.dataset.focus === 'pointer') return false;
   return !!t.closest('button, a[href], summary, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="option"], [role="menuitem"]');
 }

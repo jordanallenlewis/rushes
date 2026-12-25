@@ -19,9 +19,11 @@
     open = !open;
     if (open) void tick().then(() => (root?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]') ?? root?.querySelector<HTMLElement>('[role="option"]'))?.focus());
   }
+  /** A phone hides the button; there the menu opened the list. */
+  const back = () => (button?.checkVisibility?.() === false ? document.querySelector<HTMLElement>('.more-wrap > button') : button)?.focus();
   function pick(p: string) {
     open = false;
-    button?.focus();
+    back();
     if (p !== profile) app.go({ profile: p, view: app.route.view === 'outputs' || app.route.view === 'storyboard' ? app.route.view : 'run' });
   }
   function outside(e: PointerEvent) {
@@ -31,7 +33,7 @@
     if (open && e.key === 'Escape') {
       open = false;
       e.stopPropagation();
-      button?.focus();
+      back();
     }
   }
 </script>
@@ -93,7 +95,7 @@
   @media (max-width: 37.5em) {
     .cur { max-width: 170px; padding: 0 9px; }
     .cur .p { overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
-    .pop { min-width: min(20rem, calc(100vw - 20px)); left: auto; right: 0; }
+    .pop { position: fixed; top: auto; right: var(--s-4); left: var(--s-4); min-width: 0; max-width: none; max-height: 70dvh; overflow: auto; }
   }
   :global(html[data-text='large']) .cur { height: auto; min-height: var(--h-sm); white-space: normal; text-align: left; }
   :global(html[data-text='large']) .p { min-width: 5ch; }

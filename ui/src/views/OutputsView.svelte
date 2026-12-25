@@ -211,8 +211,9 @@
   // ---- Peek: the selected thumbnail (or picture) at full size
   let peek = $state(false);
   const pictures = $derived(current?.kind === 'thumbnails' || current?.kind === 'image' ? current.files : []);
+  function unpeek() { peek = false; void tick().then(() => document.querySelector<HTMLElement>('.th[tabindex="0"], .single')?.focus()); }
   function peekKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); peek = false; void tick().then(() => document.querySelector<HTMLElement>('.th[tabindex="0"], .single')?.focus()); }
+    if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); unpeek(); }
     else if (e.key === 'Tab') e.preventDefault(); // one picture and no control: the page under it is out of reach
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length; }
   }
@@ -438,7 +439,7 @@
 
 {#if peek && pictures[sub]}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {fileName(pictures[sub].path)}" tabindex="-1" onkeydown={peekKey} onclick={() => (peek = false)} {@attach (el) => (el as HTMLElement).focus()}>
+  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {fileName(pictures[sub].path)}" tabindex="-1" onkeydown={peekKey} onclick={unpeek} {@attach (el) => (el as HTMLElement).focus()}>
     <img src={thumbOf(pictures[sub].path)} alt="{current?.label ?? 'Picture'} at full size" />
     <p class="peekbar"><span class="mono">{fileName(pictures[sub].path)}</span>{#if pictures.length > 1}<span class="num">{sub + 1} of {pictures.length}</span>{/if}<span><span class="kbd">Esc</span> closes</span></p>
   </div>

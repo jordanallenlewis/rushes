@@ -36,7 +36,7 @@
   import RunView from './RunView.svelte';
   import StoryboardView from './StoryboardView.svelte';
   import { roving } from '../lib/roving';
-  import { closeOnLeave } from '../lib/focusTrap';
+  import { closeOnLeave, holdFocus } from '../lib/focusTrap';
 
   let { take, profile }: { take: string; profile: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -234,6 +234,7 @@
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
     if (!s.active) return;
+    const back = holdFocus(() => document.querySelector<HTMLElement>('.status-strip .btn:not(:disabled), main'));
     busy = true;
     try {
       const next = await app.client.control(s.active.run_id, action);
@@ -242,7 +243,7 @@
       void shell.refresh();
     }
     catch (error) { app.error(error, `Could not ${action} the run`); }
-    finally { busy = false; }
+    finally { busy = false; await tick(); back(); }
   }
   // a server that cannot hold a run (Windows, a run on a hosted GPU) says so: Cancel stands where Pause would
   const canPause = $derived(app.caps.pause !== false);
@@ -278,7 +279,9 @@
     else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
     else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
   }
-  function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
+  function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus()); }
+  /** Undo and Redo stay in the menu; the last one is disabled then, and the focus goes to what can still be used. */
+  async function inMenu(run: () => unknown) { const back = holdFocus(() => menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')); await run(); await tick(); requestAnimationFrame(back); }
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
@@ -327,8 +330,8 @@
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
           <div class="items" role="menu" tabindex="-1" aria-label="More for this project">
           {#if app.route.view === 'review'}
-            <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}>Undo<span class="kbd">{undoKeys}</span></button>
-            <button role="menuitem" data-command="review.redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}>Redo<span class="kbd">{redoKeys}</span></button>
+            <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void inMenu(() => s.undoAny())}>Undo<span class="kbd">{undoKeys}</span></button>
+            <button role="menuitem" data-command="review.redo" disabled={!s.canRedoAny} onclick={() => void inMenu(() => s.redoAny())}>Redo<span class="kbd">{redoKeys}</span></button>
           {/if}
           {#if hasHistory}<button role="menuitem" data-command="panel.history" onclick={() => { closeMore(false); toggleHistory(); }}>History of the edit</button>{/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->

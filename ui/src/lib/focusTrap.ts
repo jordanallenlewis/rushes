@@ -33,11 +33,14 @@ export function tabInside(node: HTMLElement, e: KeyboardEvent): void {
   next?.focus();
 }
 
+const typed = (e: KeyboardEvent) => (e.target as Element | null)?.matches?.('input, textarea, select') ?? false;
+
 /** A dialog's keys: Escape closes, Tab stays inside, and no key reaches the screen under it. Focus goes back when it closes. */
 export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: () => void } {
   const opener = document.activeElement as HTMLElement | null;
   const keys = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }
+    // `data-closes`: the key that opened it closes it as well
+    if (e.key === 'Escape' || (e.key === node.dataset.closes && !typed(e))) { e.preventDefault(); e.stopPropagation(); onclose(); return; }
     if (e.key === 'Tab') { tabInside(node, e); return; }
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   };
@@ -47,7 +50,19 @@ export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: ()
   node.addEventListener('keydown', keys);
   document.addEventListener('keydown', stray, true);
   (node.matches('[data-first]') ? node : node.querySelector<HTMLElement>('[data-first]') ?? node.querySelector<HTMLElement>('input, button'))?.focus();
-  return { destroy: () => { open.splice(open.indexOf(node), 1); node.removeEventListener('keydown', keys); document.removeEventListener('keydown', stray, true); requestAnimationFrame(() => giveBack(opener)); } };
+  // A dialog that fades out is over when it starts to: the next key is the page's again, not swallowed by what is left of it.
+  let over = false;
+  const end = () => {
+    if (over) return;
+    over = true;
+    open.splice(open.indexOf(node), 1);
+    node.removeEventListener('keydown', keys);
+    node.removeEventListener('outrostart', fade);
+    document.removeEventListener('keydown', stray, true);
+  };
+  const fade = () => { end(); if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); giveBack(opener); };
+  node.addEventListener('outrostart', fade);
+  return { destroy: () => { if (over) return; end(); requestAnimationFrame(() => giveBack(opener)); } };
 }
 /** Where the focus was before a dialog; when that is gone, or was nowhere, the page itself. */
 export function giveBack(opener: HTMLElement | null): void {
@@ -61,12 +76,14 @@ export function giveBack(opener: HTMLElement | null): void {
  */
 export function closeOnLeave(node: HTMLElement, close: () => void): { update: (close: () => void) => void; destroy: () => void } {
   let tab = false;
+  const press = () => { tab = false; };
   const key = (e: KeyboardEvent) => { tab = e.key === 'Tab'; };
   // past the last stop of the page the focus goes nowhere at first: that is leaving as well
   const away = (e: FocusEvent) => { if (tab && !node.contains(e.relatedTarget as Node | null)) close(); };
   document.addEventListener('keydown', key, true);
+  document.addEventListener('pointerdown', press, true);
   node.addEventListener('focusout', away);
-  return { update: (next) => { close = next; }, destroy: () => { document.removeEventListener('keydown', key, true); node.removeEventListener('focusout', away); } };
+  return { update: (next) => { close = next; }, destroy: () => { document.removeEventListener('keydown', key, true); document.removeEventListener('pointerdown', press, true); node.removeEventListener('focusout', away); } };
 }
 
 /** The page itself has the focus, or nothing has: nobody is anywhere on purpose. */
@@ -80,4 +97,16 @@ export function focusPage(): void {
   if (!page) return;
   if (!page.hasAttribute('tabindex')) page.tabIndex = -1;
   page.focus({ preventScroll: true });
+}
+
+/**
+ * A button that is disabled while its work goes on loses the focus. Call this before, and what it returns after: the focus
+ * is on the button again, or on `or` when it has gone. A focus that is somewhere else by then stays there.
+ */
+export function holdFocus(or?: () => HTMLElement | null | undefined): () => void {
+  const had = document.activeElement as HTMLElement | null;
+  return () => {
+    if (!had || had === document.body || (document.activeElement !== had && !focusIsNowhere())) return;
+    if (had.isConnected && !had.matches(':disabled')) had.focus(); else or?.()?.focus();
+  };
 }

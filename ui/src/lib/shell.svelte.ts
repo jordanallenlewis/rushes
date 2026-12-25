@@ -3,6 +3,7 @@
 import type { Snippet } from 'svelte';
 import { app, type View } from './app.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
+import { textScale } from './motion';
 import { scale } from './tokens';
 import type { Run, Take } from './types';
 import { whileVisible } from './whileVisible';
@@ -102,7 +103,7 @@ class Shell {
 
   /** Open or not for a view: what was chosen for that view, else open when the window has the room. */
   inspector(view: View = app.route.view): boolean {
-    return this.opened[view] ?? (typeof innerWidth !== 'number' || innerWidth >= INSPECTOR_FROM);
+    return this.opened[view] ?? (typeof innerWidth !== 'number' || innerWidth / textScale() >= INSPECTOR_FROM);
   }
   setInspector(open: boolean, view: View = app.route.view): void {
     this.opened = { ...this.opened, [view]: open };
