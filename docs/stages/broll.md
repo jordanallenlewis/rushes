@@ -29,7 +29,9 @@ They leave the rendered picture and review decisions unchanged.
 
 Footage of a public library that was put on a part of the storyboard ([find footage](../how-to/find-footage.md)) lies in
 `<take>/found`, with a source file beside it. `work/broll.json` `sources` says where each shown one is from, `null` when the
-source file is missing or belongs to another file. The description's credit, the credit on screen and qa's
+source file is missing or belongs to another file. An insert can show several of them: a reel (`rushes showcase`) or a
+wall (`rushes montage`) lists its pictures in the file beside it, and `within` says which of `sources` such an insert
+shows. The description's credit, the credit on screen and qa's
 `picture_sources` read it.
 
 Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).

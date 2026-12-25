@@ -569,6 +569,204 @@ def test_a_reel_used_as_an_opener_brings_its_credits(tmp_path):
     _names_all(owed.block(owed.of_file(reel)), ["walk.mkv"])
 
 
+def _reel_of(path: Path, *names: str, **docs) -> dict:
+    """What a reel or a wall writes beside itself about the pictures in it."""
+    shown = {n: {**_doc(n), "sha256": str(k) * 64} for k, n in enumerate(names)} | docs
+    jsave(path.with_suffix(".json"), {"schema": "rushes.showcase/1", "file": str(path), "sources_shown": shown})
+    return shown
+
+
+@needs_ffmpeg
+def test_a_reel_over_the_voice_keeps_its_credits(tmp_path, capsys):
+    """From the real stages: a reel is an insert like any other clip, and its makers are named wherever the video goes."""
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages import broll
+
+    from .test_broll_stage import _run, _take
+
+    take = _take(tmp_path)
+    reel = take / "screen-map.mp4"
+    _reel_of(reel, *OWED)
+    out = _run(tmp_path, take, "package.llm=false")
+    assert set(read_artifact(out / "out" / "master.json", "master")["shown"]) == set(OWED)
+    args = ["run", str(take), "--profile", str(tmp_path / "br.toml"), "--hardware", "cpu", "--out", str(out)]
+    assert main([*args, "--set", "package.llm=false", "--only", "package"]) == 0
+    _names_all(read_artifact(out / "out" / "meta.json", "meta")["snippet"]["description"])
+    get = {"broll.enabled": True}.get
+    assert owed.unnamed("My own words.", owed.of_video(out, get)) == list(OWED)
+    ctx = Ctx(take=take, outdir=out, profile=load(str(tmp_path / "br.toml")))
+    assert reel.with_suffix(".json") in broll._inputs(ctx)  # another list of makers is another key
+
+
+def _over_the_voice(ctx, name: str, files: dict[str, Path]) -> dict:  # noqa: ANN001
+    """work/broll.json with one span of ``name``, its sources written as the stage does."""
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    doc["spans"] = [{**doc["spans"][0], "insert": name}, *doc["spans"][1:]]
+    doc["inserts"][name] = {"file": str(files[name])}
+    del doc["sources"]
+    doc |= owed.noted({sp["insert"]: files.get(sp["insert"]) for sp in doc["spans"]})
+    write_artifact(ctx.w("broll.json"), "broll", doc)
+    return doc
+
+
+@needs_ffmpeg
+def test_a_short_and_the_picture_itself_name_the_makers_in_a_reel(tmp_path, monkeypatch):
+    from rushes import credit as CR
+    from rushes.stages import qa
+
+    ctx = _finished(tmp_path, **{"graphics.credit": {"found": True}})
+    reel = tmp_path / "launch.mp4"
+    reel.write_bytes(b"x")
+    _reel_of(reel, "walk.mkv", "boat.mkv")
+    doc = _over_the_voice(ctx, "launch", {"launch": reel})
+    line = "Jane Doe, CC BY 4.0; Max Muster / Example Archive, CC BY 3.0 DE"
+    assert CR.found(doc["spans"], doc["sources"], doc["within"]) == [(1.0, 2.8, "launch", line)]
+    ctx.w("overlays/graphics.json").unlink()
+    ctx.stage = "graphics"
+    load_stages()["graphics"].fn(ctx)
+
+    def gate():  # noqa: ANN202
+        r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+        qa.credit_gate(r)
+        qa.picture_sources_gate(r)
+        return r
+
+    assert gate().gates == {"credit_shown": True, "picture_sources": True}
+    assert [k["maker"] for k in gate().info["picture_sources"]["known"]] == ["Jane Doe", "Max Muster / Example Archive"]
+    ctx.stage = "shorts"
+    drawn, draw = [], CR.draw
+    monkeypatch.setattr(CR, "draw", lambda text, px, dst: drawn.append(" ".join(text.split())) or draw(text, px, dst))
+    (short,) = _run_shorts(ctx)
+    text = ctx.o("short_1.txt").read_text(encoding="utf-8")
+    _names_all(text, ["walk.mkv", "boat.mkv"])
+    assert drawn == [line] and [o["host"] for o in short["overlays"] if o["kind"] == CR.KIND] == ["broll-0000"]
+    ctx.w("overlays/graphics.json").unlink()
+    assert gate().gates["credit_shown"] is False
+
+
+@pytest.mark.parametrize("gone", ["the list", "one entry", "no list"])
+def test_a_reel_whose_list_is_damaged_is_a_picture_nobody_knows(gone, tmp_path):
+    reel = tmp_path / "reel.mp4"
+    reel.write_bytes(b"x")
+    shown = _reel_of(reel, "walk.mkv", "boat.mkv")
+    owed.beside(reel).write_text(owed.block(shown), encoding="utf-8")
+    if gone == "the list":
+        reel.with_suffix(".json").unlink()
+    elif gone == "no list":
+        jsave(reel.with_suffix(".json"), {"sources_shown": ["Jane Doe"]})
+    else:
+        shown["boat.mkv"] = {"title": "x", "licence": "CC BY"}
+        jsave(reel.with_suffix(".json"), {"sources_shown": shown})
+    got = owed.of_file(reel)
+    assert None in got.values()
+    with pytest.raises(RushesError, match="nobody knows where"):
+        owed.refuse_unknown(got)
+
+
+def test_equal_names_do_not_mix_up_makers(tmp_path):
+    """An intro made by Rushes and the video both have a picture called "launch"."""
+    ours, intro = (tmp_path / n / "_rushes" / "x" for n in ("ours", "intro"))
+    docs = {ours: {**_doc("walk.mkv"), "sha256": "a" * 64}, intro: {**_doc("boat.mkv"), "sha256": "b" * 64}}
+    for run, doc in docs.items():
+        (run / "out").mkdir(parents=True)
+        (run / "work").mkdir()
+        (run / "out" / "master.mp4").write_bytes(b"x")
+        plan = {"spans": [], "dropped": [], "inserts": {}, "sources": {"launch": doc}}
+        write_artifact(run / "work" / "broll.json", "broll", plan)
+    get = {"render.intro": str(intro / "out" / "master.mp4")}.get
+    shown = owed.of_run(ours, get)
+    text = owed.block(shown)
+    _names_all(text, ["walk.mkv", "boat.mkv"])
+    write_artifact(ours / "out" / "master.json", "master", {**MASTER, "shown": shown})
+    assert not owed.unnamed(text, owed.of_video(ours, get))
+    write_artifact(ours / "work" / "broll.json", "broll", {**plan, "sources": {"launch": None}})
+    lost = owed.of_run(ours, get)  # a known intro does not hide a lost picture of the same name
+    assert sorted(map(bool, lost.values())) == [False, True]
+    with pytest.raises(RushesError, match="nobody knows where"):
+        owed.refuse_unknown(lost)
+
+
+@needs_ffmpeg
+def test_the_final_check_sees_a_lost_picture_behind_an_opener_of_the_same_name(tmp_path):
+    from rushes.stages import qa
+
+    ctx = _finished(tmp_path)
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**doc, "sources": {**doc["sources"], "walk.mkv": None}})
+    ctx.profile.values["render.intro"] = str(sources.folder(ctx.take) / "walk.mkv")
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+    qa.picture_sources_gate(r)
+    assert r.gates == {"picture_sources": False} and "walk.mkv" in r.info["picture_sources"]["lost"]
+
+
+@needs_ffmpeg
+def test_publishing_asks_for_the_maker_in_the_video_not_in_a_newer_plan(tmp_path, capsys):
+    """The insert keeps its name and gets another clip; nothing is rendered yet."""
+    ctx = _finished(tmp_path)
+    _package(ctx)
+    _pass(ctx)
+    _made(ctx)
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    other = {**_doc("walk.mkv"), "maker": "Somebody Else", "sha256": "f" * 64}
+    write_artifact(ctx.w("broll.json"), "broll", {**doc, "sources": {**doc["sources"], "walk.mkv": other}})
+    _names_all(_published(ctx, capsys))
+    assert "Somebody Else" not in str(owed.of_video(ctx.outdir, ctx.p))
+    same = {**doc["sources"]["walk.mkv"], "maker": "Jane Doe Junior"}  # the same clip, its source put right meanwhile
+    write_artifact(ctx.w("broll.json"), "broll", {**doc, "sources": {**doc["sources"], "walk.mkv": same}})
+    assert owed.of_video(ctx.outdir, ctx.p)["walk.mkv"]["maker"] == "Jane Doe Junior"
+
+
+@needs_ffmpeg
+def test_a_wall_that_could_not_be_made_again_keeps_the_credits_of_the_old_one(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from rushes import montage
+
+    (tmp_path / "src").mkdir()
+    for n in range(4):
+        Image.new("RGB", (320, 180), (60 * n, 90, 60)).save(tmp_path / "src" / f"p{n}.jpg")
+    out = tmp_path / "wall.mp4"
+    beside = [out, owed.beside(out), out.with_suffix(".json")]
+
+    def wall() -> None:
+        shown = {"walk.mkv": _doc("walk.mkv")} if owes else {}
+        monkeypatch.setattr(montage, "sources_shown", lambda files: shown)
+        montage.render(
+            montage.plan(*montage.collect(str(tmp_path / "src"), None), width=320, height=180, fps=10, max_tiles=4), out
+        )
+
+    owes = True
+    wall()
+    old = [p.read_bytes() for p in beside]
+    owes, put = False, montage.put_in_place
+    for at in ("_encode", "put_in_place"):
+        with monkeypatch.context() as m:
+            m.setattr(montage, at, lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+            with pytest.raises(OSError):
+                wall()
+        assert [p.read_bytes() for p in beside] == old, at
+    assert montage.put_in_place is put
+    wall()
+    assert not owed.beside(out).exists() and not owed.of_file(out)  # the new one owes nobody anything
+
+
+@needs_ffmpeg
+def test_a_reel_that_could_not_be_made_again_keeps_the_credits_of_the_old_one(tmp_path, capsys, monkeypatch):
+    from rushes import showcase
+
+    ctx = _finished(tmp_path)
+    _package(ctx)
+    _pass(ctx)
+    old = _reel(ctx, capsys, monkeypatch)
+    write_artifact(ctx.w("broll.json"), "broll", {"spans": [], "dropped": [], "inserts": {}})
+    monkeypatch.setattr(showcase, "assemble", lambda *a: (_ for _ in ()).throw(RushesError("stage_failed", "no")))
+    reel = ctx.take.parent / "reel.mp4"
+    with pytest.raises(RushesError):
+        showcase.build_showcase(ctx.outdir, out=reel)
+    assert owed.beside(reel).read_text(encoding="utf-8") == old and len(owed.of_file(reel)) >= 3
+
+
 # ------------------------------------------------------------------------------------------- nobody adds a way unseen
 # run writes out/: the description, a Short's text; voiceover makes a new recording of an old one
 GOES = {"publish", "export", "showcase", "montage", "run", "voiceover"}

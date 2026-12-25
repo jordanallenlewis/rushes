@@ -198,6 +198,13 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )  # edits.json: redaction boxes are scan's (redact.json), keyed above
 
 
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    """A picture nobody knew counts as unknown in the finished video until it is rendered with its source known; every
+    other render keeps its key."""
+    lost = owed.lost(owed.of_run(ctx.outdir, ctx.p)) if ctx is not None else []
+    return {**values, "lost": lost} if lost else values
+
+
 def _delivery_choices(ctx: Ctx) -> list[EncoderChoice]:
     return fastpath.delivery_choices(ctx)
 
@@ -692,6 +699,7 @@ def in_source_order(pieces: list[dict]) -> bool:
     "render",
     edits=("redact?",),
     version=6,
+    key_values=_key_values,
     reads=[
         *(
             "render",

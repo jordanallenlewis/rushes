@@ -17,17 +17,22 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
 from ..cache import atomic_write, read_text_shared
+from ..contract import RushesError
 from . import terms as T
 from .terms import plain
 
 FOLDER = "found"
+AMOUNT_MOST = 10**13  # no length, size or weight of a file is as large
 SCHEMA = "rushes.footage_source/1"
 END = ".source.json"
 VIDEO_END, STILL_END = ".mkv", ".jpg"
+STILLS = (STILL_END, ".jpeg", ".png", ".webp")
+KEPT = ("title", "maker", "page", "licence", "sha256", "kind")  # what goes along with a video that shows the picture
 
 
 def folder(take: Path) -> Path:
@@ -54,6 +59,12 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def amount(value: Any) -> Any:
+    """``value`` when it is a length or a size there can be, else None."""
+    fits = isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < AMOUNT_MOST
+    return value if fits else None
+
+
 def _home(doc: dict[str, Any]) -> Any:
     """The library a source is from: the one it names, or the one its page is at. None: another place."""
     from .libraries import LIBRARIES  # noqa: PLC0415
@@ -62,17 +73,10 @@ def _home(doc: dict[str, Any]) -> Any:
     return next((x for x in LIBRARIES if doc.get("library") == x.id or page.startswith(x.pages)), None)
 
 
-def read(path: Path) -> dict[str, Any] | None:
-    """What is written beside a picture, when it is a whole source: an address, a maker and terms that are allowed."""
-    try:
-        note = beside(path)
-        if note.is_symlink() or note.stat().st_size > 1 << 20:
-            return None
-        doc = json.loads(read_text_shared(note))
-    except (OSError, ValueError, RecursionError):
-        return None
-    texts = ("title", "maker", "page", "sha256")
-    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not all(isinstance(doc.get(k), str) for k in texts):
+def sound(doc: Any) -> dict[str, Any] | None:
+    """A source, from its file or from the list of a video that shows it, when it is a whole one: a title, a maker, an
+    address and terms that are allowed. None: nobody can say from it whom to credit."""
+    if not isinstance(doc, dict) or not all(isinstance(doc.get(k), str) for k in ("title", "maker", "page")):
         return None
     home, terms = _home(doc), T.whole(doc.get("licence"))
     if terms is None or not plain(doc["maker"]) or not T.address(doc["page"]):
@@ -83,6 +87,32 @@ def read(path: Path) -> dict[str, Any] | None:
         if home.asks and terms["id"] in (T.PUBLIC, T.NAMED):
             terms = T.named(home.asks)
     return {**doc, "licence": terms}
+
+
+def read(path: Path) -> dict[str, Any] | None:
+    """What is written beside a picture, when it is a whole source. What kind of picture it is, its file says; a length or
+    size that is none is None."""
+    try:
+        note = beside(path)
+        if note.is_symlink() or note.stat().st_size > 1 << 20:
+            return None
+        doc = json.loads(read_text_shared(note))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if (whole := sound(doc)) is None or doc.get("schema") != SCHEMA or not isinstance(doc.get("sha256"), str):
+        return None
+    sizes = {k: amount(doc.get(k)) for k in ("seconds", "width", "height")}
+    return {**whole, **sizes, "kind": "photo" if path.suffix.lower() in STILLS else "video"}
+
+
+def seconds(path: Path, doc: dict[str, Any]) -> float:
+    """How long a found video is: as its source says, else measured; 0 where it does not open."""
+    from ..media import format_duration, probe  # noqa: PLC0415
+
+    try:
+        return float(doc["seconds"] or format_duration(probe(path), path))
+    except (RushesError, subprocess.CalledProcessError, OSError, ValueError):
+        return 0.0
 
 
 def known(path: Path) -> dict[str, Any] | None:
@@ -141,7 +171,7 @@ def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
     for name, path in files.items():
         doc = known(path)
         if doc is not None:
-            out[name] = {k: doc[k] for k in ("title", "maker", "page", "licence", "sha256", "kind") if k in doc}
+            out[name] = {k: doc[k] for k in KEPT}
         elif ours(path) or beside(path).exists():
             out[name] = None
     return out

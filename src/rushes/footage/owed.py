@@ -7,19 +7,22 @@ they fit; ``unnamed`` says which of them a text does not carry, and publishing r
 
 Invariants:
 - No way out of Rushes loses a credit. Test: tests/test_credit_everywhere.py::test_every_way_out_names_whom_it_owes
+- Two pictures of the same name keep both their makers. Test: tests/test_credit_everywhere.py::test_equal_names_do_not_mix_up_makers
 - A credit is never cut to make it fit. Test: tests/test_credit_everywhere.py::test_many_credits_fit_what_youtube_takes
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from ..artifacts import read_artifact
-from ..cache import read_text_shared
+from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
+from ..util import jsave
 from . import sources as S
 
 HEAD = "Footage"
@@ -58,13 +61,39 @@ def _broll(run: Path) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------ what is in it
-def of_file(path: Path, seen: frozenset[Path] = frozenset()) -> Shown:
-    """What one file shows: a picture with a source; a wall or a reel, whose manifest names them; or an output of a run,
-    also of a version that was kept. ``seen``: the runs on the way here; videos may open or end with each other."""
-    out = S.shown({path.name: path})
+def join(out: Shown, more: Shown) -> list[str]:
+    """Put ``more`` into ``out`` and lose none of them: a name that is taken by another picture gets a number, as in
+    "launch (2)". The names they have there."""
+    names = []
+    for name, doc in more.items():
+        free, n = name, 1
+        while free in out and out[free] != doc:
+            n += 1
+            free = f"{name} ({n})"
+        out[free] = doc
+        names.append(free)
+    return names
+
+
+def _listed(path: Path) -> Shown:
+    """What a wall or a reel says it shows, in the manifest beside it. Where only its credits are left, or the list is
+    damaged, somebody is owed a credit and nobody can say who."""
     doc = _json(path.with_suffix(".json"))
-    if isinstance(doc, dict) and isinstance(doc.get("sources_shown"), dict):
-        out |= doc["sources_shown"]
+    said = doc.get("sources_shown") if isinstance(doc, dict) else None
+    if isinstance(said, dict):
+        return {str(n): S.sound(d) for n, d in said.items()}
+    return {path.name: None} if said is not None or beside(path).is_file() else {}
+
+
+def of_file(path: Path, seen: frozenset[Path] = frozenset(), name: str = "") -> Shown:
+    """What one file shows: a picture with a source; a wall or a reel, whose manifest names them; or an output of a run,
+    also of a version that was kept; a link shows what the file shows. ``seen``: the runs on the way here; videos may
+    open or end with each other. ``name``: what the picture itself is called, else as its file."""
+    out = S.shown({name or path.name: path})
+    join(out, _listed(path))
+    if path.is_symlink():
+        join(out, of_file(path.resolve(), seen, name))
+        return out
     folder = next((f for f in path.parents if f.name == "out"), None)
     if folder is None or not ((folder / "master.json").is_file() or (folder.parent / "work").is_dir()):
         return out
@@ -76,7 +105,34 @@ def of_file(path: Path, seen: frozenset[Path] = frozenset()) -> Shown:
     items = read_artifact(shorts, "shorts") if shorts.is_file() else []
     item = next((s for s in items if Path(str(s.get("file"))).name == path.name), None)
     get = recorded(folder.parent)
-    return out | (of_short(folder.parent, item, get, seen) if item else of_video(folder.parent, get, seen))
+    join(out, of_short(folder.parent, item, get, seen) if item else of_video(folder.parent, get, seen))
+    return out
+
+
+def noted(files: dict[str, Path | None], seen: frozenset[Path] = frozenset()) -> dict[str, Any]:
+    """What work/broll.json says about the pictures over the voice (insert -> its file; None: made here): ``sources``, and
+    ``within``, the names there of an insert that shows other pictures than one of its own name: a reel, a wall, another
+    video."""
+    known: Shown = {}
+    names = {k: join(known, of_file(f, seen, k)) if (f := files[k]) is not None else [] for k in sorted(files)}
+    within = {k: v for k, v in names.items() if v != ([k] if k in known else [])}
+    return ({"sources": known} if known else {}) | ({"within": within} if within else {})
+
+
+def of_insert(broll: dict[str, Any], insert: str) -> Shown:
+    """The pictures of others in one insert, from work/broll.json."""
+    known = broll.get("sources") or {}
+    return {n: known[n] for n in (broll.get("within") or {}).get(insert, [insert]) if n in known}
+
+
+def notes_of(path: Path) -> list[Path]:
+    """The files that say what ``path`` shows, for a stage's inputs."""
+    at = [
+        p
+        for q in dict.fromkeys((path, path.resolve()))
+        for p in (S.beside(q), *([q.with_suffix(".json"), beside(q)] if _listed(q) else []))
+    ]
+    return [p for p in at if p.is_file()]
 
 
 def files_with_a_source(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> list[Path]:
@@ -96,7 +152,7 @@ def files_with_a_source(run: Path, get: Get, seen: frozenset[Path] = frozenset()
 def notes(run: Path, get: Get) -> list[Path]:
     """The files that say so, for a stage's inputs."""
     there = files_with_a_source(run, get)
-    return [f for p in there for f in (S.beside(p), p.with_suffix(".json")) if f.is_file()]
+    return [f for p in there for f in notes_of(p)]
 
 
 def others(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
@@ -104,23 +160,32 @@ def others(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     out: Shown = {}
     seen |= {Path(run).resolve()}
     for p in files_with_a_source(run, get, seen):
-        out |= of_file(p, seen)
+        join(out, of_file(p, seen))
     return out
 
 
 def of_run(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """Every picture of others that the plan of a run shows (``work/``): what a stage makes its output from."""
-    return {**(_broll(run).get("sources") or {}), **others(run, get, seen)}
+    out: Shown = dict(_broll(run).get("sources") or {})
+    join(out, others(run, get, seen))
+    return out
+
+
+def lost(shown: Shown) -> list[str]:
+    """The pictures nobody knows the source of."""
+    return [n for n, d in shown.items() if d is None]
 
 
 def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """Every picture of others in the finished video (``out/``). The render wrote down what it put in; the plan can be a
-    newer one (after going back to an older version) or gone. A video older than that note goes by the plan, and without
-    a plan nobody can tell: then a take with found footage has an unknown picture."""
+    newer one (after going back to an older version, or before the next render) or gone, so it says something about the
+    video only where it shows the very same clip: then its source may have been put right since. A video older than that
+    note goes by the plan, and without a plan nobody can tell: then a take with found footage has an unknown picture."""
     made = _json(Path(run) / "out" / "master.json")
     now = of_run(run, get, seen)
     if isinstance(made, dict) and isinstance(made.get("shown"), dict):
-        return {n: now.get(n) or d for n, d in made["shown"].items()}
+        clips = {d["sha256"]: d for d in now.values() if d and d.get("sha256")}
+        return {n: clips.get(d.get("sha256"), d) if d else None for n, d in made["shown"].items()}
     if not (Path(run) / "work" / "broll.json").is_file() and any(S.ours(f) for p in Path(run).parents[:4] for f in S.files(p)):
         return {**now, "a found picture (work/broll.json is gone)": None}
     return now
@@ -132,7 +197,6 @@ def of_short(run: Path, item: dict[str, Any], get: Get, seen: frozenset[Path] = 
     if isinstance(item.get("shown"), dict):
         return dict(item["shown"])  # what was put in when it was made
     doc = _broll(run)
-    known = doc.get("sources") or {}
     a, b = float(item.get("t0") or 0.0) - NEAR_S, float(item.get("t1") or 0.0) + NEAR_S
     out: Shown = {}
     if item.get("fit", "reframe") == "reframe":
@@ -140,9 +204,10 @@ def of_short(run: Path, item: dict[str, Any], get: Get, seen: frozenset[Path] = 
         for sp in doc.get("spans") or []:
             name = str(sp.get("insert"))
             here = str(sp.get("overlay")) in kept if kept is not None and sp.get("overlay") else sp["out0"] < b and sp["out1"] > a
-            if name in known and here:
-                out[name] = known[name]
-    return {**out, **others(run, get, seen)}
+            if here:
+                out |= of_insert(doc, name)
+    join(out, others(run, get, seen))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------ how it is said
@@ -209,9 +274,9 @@ def beside(video: Path) -> Path:
 
 
 def refuse_unknown(shown: Shown) -> None:
-    if lost := [n for n, d in shown.items() if d is None]:
+    if gone := lost(shown):
         raise RushesError(
-            "gate_failed", f"nobody knows where {', '.join(lost)} is from, so nobody can say what its terms ask for",
+            "gate_failed", f"nobody knows where {', '.join(gone)} is from, so nobody can say what its terms ask for",
             fix="find the picture again (rushes footage), or leave it out",
         )  # fmt: skip
 
@@ -221,7 +286,29 @@ def write_beside(video: Path, shown: Shown) -> str:
     refuse_unknown(shown)
     text, path = block(shown, 1 << 30), beside(video)
     if text:
-        path.write_text(text + "\n", encoding="utf-8")
+        with atomic_write(path) as tmp:
+            tmp.write_text(text + "\n", encoding="utf-8")
     else:
         path.unlink(missing_ok=True)
     return text
+
+
+@contextmanager
+def goes_along(video: Path, shown: Shown, manifest: dict[str, Any]) -> Iterator[str]:
+    """Around the moment such a video is put in its place: its credits (what this gives) and its manifest come with it.
+    Where that fails, the ones of the video that is still there stay."""
+    refuse_unknown(shown)
+    listed = video.with_suffix(".json")
+    old = {p: p.read_bytes() if p.is_file() else None for p in (beside(video), listed)}
+    try:
+        text = write_beside(video, shown)
+        jsave(listed, manifest)
+        yield text
+    except BaseException:
+        for p, was in old.items():
+            if was is None:
+                p.unlink(missing_ok=True)
+            elif not p.is_file() or p.read_bytes() != was:
+                with atomic_write(p) as tmp:
+                    tmp.write_bytes(was)
+        raise

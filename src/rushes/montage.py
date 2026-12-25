@@ -38,7 +38,6 @@ Invariants:
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import random
 import subprocess
@@ -662,7 +661,7 @@ def sources_shown(files: Iterable[str | Path]) -> owed.Shown:
     """The pictures of others in the files of the wall: a found file itself, or what an output of a run shows."""
     out: owed.Shown = {}
     for f in map(Path, files):
-        out |= owed.of_file(f)
+        owed.join(out, owed.of_file(f))
     return out
 
 
@@ -678,7 +677,7 @@ def render(plan: Plan, out: Path) -> dict:
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     shown = sources_shown(dict.fromkeys(t.source for s in plan.steps for t in s.tiles))
-    said = owed.write_beside(out, shown)
+    owed.refuse_unknown(shown)
     restore_replaced(out.parent, below=False)
     tmp = out.with_name(out.stem + ".part" + out.suffix)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
@@ -693,15 +692,14 @@ def render(plan: Plan, out: Path) -> dict:
             yield _yuv420(im) if k <= h else rebuilt
 
     _encode(plan, pictures(), n, tmp)
-    put_in_place(tmp, out)
-    result = gates(plan, hold_hashes(out, plan.hold_start))
-    manifest = out.with_suffix(".json")
+    result = gates(plan, hold_hashes(tmp, plan.hold_start))
     data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
     data |= {"sources_shown": shown} if shown else {}  # a video that opens with this clip reads them here
-    manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    with owed.goes_along(out, shown, data) as said:
+        put_in_place(tmp, out)
     return {
         "path": str(out),
-        "manifest": str(manifest),
+        "manifest": str(out.with_suffix(".json")),
         "frames": n,
         "seconds": round(n / fps, 6),
         "steps": [len(s.tiles) for s in plan.steps],

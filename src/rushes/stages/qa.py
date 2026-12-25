@@ -687,8 +687,8 @@ def credit_gate(r: QARun) -> None:
     broll = r.art("work/broll.json", "broll", {}) or {}
     fps = r.fps or 30.0
     need = CR.needed(broll.get("spans") or [], broll.get("inserts") or {}, float(r.edl["runtime"]), bool(cfg["main"]))
-    spans, noted = broll.get("spans") or [], (broll.get("sources") or {}) if cfg["found"] else {}
-    own = CR.found(spans, noted)
+    spans, noted, within = broll.get("spans") or [], (broll.get("sources") or {}) if cfg["found"] else {}, broll.get("within")
+    own = CR.found(spans, noted, within)
     # a found intro or outro, or a recording with a source: no line is drawn over those
     bare_files = [n for n, d in owed.others(r.ctx.outdir, r.ctx.p).items() if owed.S.wants_credit(d)] if cfg["found"] else []
     if not need and not own and not bare_files:
@@ -696,7 +696,7 @@ def credit_gate(r: QARun) -> None:
     tol = 1.0 / fps + 1e-6
     lines = [o for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
     shown = [(float(o["out0"]), float(o["out1"])) for o in lines if not o.get("credit")]
-    bare = CR.uncovered(need, shown, tol) + CR.unfound(spans, noted, lines, tol)
+    bare = CR.uncovered(need, shown, tol) + CR.unfound(spans, noted, lines, tol, within)
     bare += [{"t0": 0.0, "t1": 0.0, "sources": [n]} for n in bare_files]
     r.gates["credit_shown"] = not bare
     need += [(a, b, (n,)) for a, b, n, _ in own]
@@ -4425,22 +4425,26 @@ def picture_sources_gate(r: QARun) -> None:
     was written beside it. Every other picture over the voice whose source nobody wrote down is named too
     (``info.picture_sources``), without a failure: it can be the person's own."""
     broll = r.art("work/broll.json", "broll", {}) or {}
-    noted, inserts = broll.get("sources") or {}, broll.get("inserts") or {}
-    names = list(dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")))
-    noted = {**noted, **(more := owed.others(r.ctx.outdir, r.ctx.p))}
-    names += [n for n in more if n not in names]
-    if not names:
+    inserts = broll.get("inserts") or {}
+    shown: owed.Shown = {}  # what is seen of others: over the voice, then in the recordings, the intro and the outro
+    own = []
+    for n in dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")):
+        file = n if "." in n else Path(str((inserts.get(n) or {}).get("file") or n)).name
+        inside = owed.of_insert(broll, n)
+        owed.join(shown, {file if k == n else k: d for k, d in inside.items()})
+        own += [] if inside else [file]
+    owed.join(shown, owed.others(r.ctx.outdir, r.ctx.p))
+    if not shown and not own:
         return
-    lost = [n for n in names if n in noted and noted[n] is None]
-    called = {n: n if "." in n else Path(str((inserts.get(n) or {}).get("file") or n)).name for n in names}
+    lost = owed.lost(shown)
     r.info["picture_sources"] = {
-        "known": [{"file": called[n], **noted[n]} for n in names if noted.get(n)],
-        "unknown": [called[n] for n in names if not noted.get(n)],
-        "lost": [called[n] for n in lost],
+        "known": [{"file": n, **d} for n, d in shown.items() if d],
+        "unknown": [*lost, *own],
+        "lost": lost,
     }
-    if noted:
+    if shown:
         r.gates["picture_sources"] = not lost
-    if own := [called[n] for n in names if n not in noted]:
+    if own:
         r.notices.append(f"Nobody wrote down where these pictures are from: {', '.join(own)}. Check that you may use them.")
 
 

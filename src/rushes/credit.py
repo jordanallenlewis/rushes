@@ -80,15 +80,22 @@ def needed(spans: list[dict], inserts: dict, runtime: float, main: bool, gap: fl
     return merge(parts, gap)
 
 
-def found(spans: list[dict], sources: dict) -> list[tuple[float, float, str, str]]:
+def line_of(insert: str, sources: dict, within: dict | None = None) -> str:
+    """The line for one insert, from the ``sources`` and ``within`` of work/broll.json: the maker and the terms of every
+    picture in it that asks for credit (a reel shows several), "" where none does."""
+    from .footage import owed  # noqa: PLC0415
+
+    shown = owed.of_insert({"sources": sources, "within": within}, insert)
+    return "; ".join(dict.fromkeys(owed.S.short(d) for d in owed.S.owing(shown)))
+
+
+def found(spans: list[dict], sources: dict, within: dict | None = None) -> list[tuple[float, float, str, str]]:
     """``(out0, out1, insert, line)`` for each span of a picture from a public library whose terms ask for credit
     (``graphics.credit.found``): the line names its own maker and terms."""
-    from .footage import sources as S  # noqa: PLC0415
-
     return [
-        (float(sp["out0"]), float(sp["out1"]), str(sp["insert"]), S.short(doc))
+        (float(sp["out0"]), float(sp["out1"]), name, text)
         for sp in spans
-        if S.wants_credit(doc := sources.get(str(sp.get("insert"))))
+        if (text := line_of(name := str(sp.get("insert")), sources, within))
     ]
 
 
@@ -103,11 +110,11 @@ def uncovered(need: list[Interval], shown: Iterable[tuple[float, float]], tol: f
     return out
 
 
-def unfound(spans: list[dict], sources: dict, overlays: list[dict], tol: float) -> list[dict]:
+def unfound(spans: list[dict], sources: dict, overlays: list[dict], tol: float, within: dict | None = None) -> list[dict]:
     """The parts of each found picture's time that its own line does not cover: another line, or the profile's text, does
     not count for it."""
     out = []
-    for a, b, name, text in found(spans, sources):
+    for a, b, name, text in found(spans, sources, within):
         own = [
             (float(o["out0"]), float(o["out1"]))
             for o in overlays

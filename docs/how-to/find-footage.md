@@ -51,7 +51,7 @@ The file goes into `found` in the project folder, so it is never taken for a rec
 `<name>.source.json`: address, page, maker, terms, the day it came, and its checksum. Rushes keeps the picture without
 encoding it again. It drops the sound and hidden data. A film with non-square points, half pictures or a turned picture is
 encoded once, because the later steps would show it squeezed. So is an old film that cannot be copied as it is. A photo is saved again as a JPEG at high quality, at most
-7680 px long.
+7680 px long. Its colours are turned into the ones a video uses, and a see-through drawing gets a white ground.
 
 - **Description.** Where the terms ask for credit, Rushes adds it under "Footage": title, maker, licence, its address and
   the page. If many credits do not fit into YouTube's 5,000 characters, Rushes says shared things once and shortens titles,
@@ -60,13 +60,14 @@ encoded once, because the later steps would show it squeezed. So is an old film 
   yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`.
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
   (`rushes montage`) have a `.credits.txt` beside them. A take made with `rushes voiceover` keeps the source of its
-  recording. Rushes cannot know a video that you copied somewhere else without the files beside it. A found file, a reel or a wall that you use as intro or outro is credited
-  as well. None of them is made while a picture in it has lost its source.
+  recording. A found file, a reel or a wall that you use as intro, as outro or as a picture over the voice is credited as
+  well: everybody in it. None of them is made while a picture in it has lost its source. Where making one again fails, the
+  old one keeps its credits. Rushes cannot know a video that you copied somewhere else without the files beside it.
 - **On screen.** Set `graphics.credit = { found = true }` with `graphics.enabled = true`
-  ([credit footage](credit-footage.md)). A Short then shows the line too, or leaves the picture out where the line has no
+  ([credit footage](credit-footage.md)). The line over a reel names every maker in it. A Short then shows the line too, or leaves the picture out where the line has no
   room. Nothing draws a line over a found file used as intro or outro, so the final check then fails (`credit_shown`).
 - **Publishing.** `rushes publish` refuses a description that lost a credit, for example by an edit of yours. It goes by the
-  video that is there, also after you went back to an older version.
+  video that is there, also after you went back to an older version, or chose another clip and have not rendered it yet.
 - **Final check.** `picture_sources` fails when a found picture has lost its source or was replaced by another file. The
   check also names every other picture over the voice whose source nobody wrote down. That is no failure: it can be yours.
 

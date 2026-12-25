@@ -14,7 +14,7 @@ from .fonts import INTER_DIR
 from .footage import owed
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
-from .util import fhash, jload, jsave, put_in_place, restore_replaced
+from .util import fhash, jload, put_in_place, restore_replaced
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -641,14 +641,21 @@ def build_showcase(
             }
         )
     shown = owed.of_run(run, owed.recorded(run))
-    said = owed.write_beside(target, shown)  # first the credits: no reel without them
-    assemble(clips, [layer.label for layer in layers], target)
+    owed.refuse_unknown(shown)
+    said = bool(owed.lines(shown))
     manifest = {
         "schema": "rushes.showcase/1",
         "file": str(target),
         "requested_length": int(length),
         "layers": records,
-        **({"credits_file": str(owed.beside(target)), "sources_shown": shown} if said else {}),
+        **({"credits_file": str(owed.beside(target))} if said else {}),
+        **({"sources_shown": shown} if shown else {}),
     }
-    jsave(target.with_suffix(".json"), manifest)
+    new = target.with_name(f".{target.stem}.new{target.suffix}")
+    try:
+        assemble(clips, [layer.label for layer in layers], new)
+        with owed.goes_along(target, shown, manifest):
+            put_in_place(new, target)
+    finally:
+        new.unlink(missing_ok=True)
     return manifest
