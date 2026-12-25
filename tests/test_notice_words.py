@@ -185,6 +185,8 @@ def _words_it(key: str, x: ast.expr) -> list[str]:
     rel = key.split("::")[0]
     if isinstance(x, ast.IfExp):
         return _words_it(key, x.body) + _words_it(key, x.orelse)
+    if isinstance(x, ast.Subscript):  # a piece of what it says
+        return _words_it(key, x.value)
     if isinstance(x, ast.Name):
         held = [n for n in _own(_functions()[key]) if isinstance(n, ast.Assign | ast.NamedExpr)]
         return [

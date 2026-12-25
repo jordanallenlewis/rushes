@@ -79,18 +79,18 @@ def keep_what_is_asked(now: Callable[[], Any], then: Callable[[], Any], fix: str
         not_an_agent(fix)
 
 
-def keep_what_a_name_asks(name: str, extends: str, extra: list[str] | None = None) -> None:
-    """`keep_what_is_asked` for a new profile: a name that is in use, a built-in style's too, is what other profiles build
-    on, so the new one stands in its place."""
+def keep_what_a_name_asks(name: str, target: Path, then: Callable[[], Any], extra: list[str] | None = None) -> None:
+    """`keep_what_is_asked` for a profile that is written as ``name`` into the file ``target``. It stands in the place of the
+    file that is there, and of the one the name means now (a built-in style's too): what other profiles build on."""
     from .profiles import ProfileNotFound, find, load  # noqa: PLC0415
 
+    taken = {target.resolve()} if target.exists() else set()
     try:
-        find(name, extra)
+        taken.add(find(name, extra))
     except ProfileNotFound:
-        return
-    keep_what_is_asked(
-        lambda: load(name, extra, validate_it=False), lambda: load(extends, extra, validate_it=False), "choose another name"
-    )
+        pass
+    for file in sorted(taken):
+        keep_what_is_asked(lambda f=file: load(str(f), extra, validate_it=False), then, "do it yourself, or choose another name")
 
 
 def write(

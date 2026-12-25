@@ -687,10 +687,10 @@ def cmd_profile(args: argparse.Namespace) -> int:
             from .profile_builder import profile_slug, save_profile, user_profiles_dir  # noqa: PLC0415
 
             answers = _profile_builder_answers(args)
-            keep_what_a_name_asks(
-                profile_slug(answers.get("name")), str(answers.get("base_profile") or "talking-head"), args.profile_path
-            )
             dest = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
+            base, slug = str(answers.get("base_profile") or "talking-head"), profile_slug(answers.get("name"))
+            then = lambda: P.load(base, args.profile_path, validate_it=False)  # noqa: E731
+            keep_what_a_name_asks(slug, dest / f"{slug}.toml", then, args.profile_path)
             p = save_profile(answers, directory=dest)
             _out(args, {"path": str(p)}, str(p))
             return 0
@@ -701,7 +701,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
             from .profile_builder import user_profiles_dir  # noqa: PLC0415
 
             dest = user_profiles_dir()
-        keep_what_a_name_asks(args.name, args.extends or "talking-head", args.profile_path)
+        then = lambda: P.load(args.extends or "talking-head", args.profile_path, validate_it=False)  # noqa: E731
+        keep_what_a_name_asks(args.name, dest / f"{args.name}.toml", then, args.profile_path)
         p = P.new(args.name, args.extends or "talking-head", dest, args.description or "")
         _out(args, {"path": str(p)}, str(p))
         return 0
@@ -943,7 +944,7 @@ def _profile_import(args: argparse.Namespace) -> int:
     from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .profile_builder import user_profiles_dir  # noqa: PLC0415
-    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
+    from .profile_proposal import keep_what_a_name_asks  # noqa: PLC0415
 
     src = Path(args.name).expanduser()
     dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
@@ -996,12 +997,8 @@ def _profile_import(args: argparse.Namespace) -> int:
     said += [f"this check follows the style: {k} = {json.dumps(v)}" for k, v in checked["checks"].items() if v != usual.get(k)]
     dest = dest_dir / f"{name}.toml"
     rows: list = []
+    keep_what_a_name_asks(name, dest, lambda: incoming, args.profile_path)
     if dest.exists():
-        keep_what_is_asked(
-            lambda: P.load(str(dest.resolve()), args.profile_path, validate_it=False),
-            lambda: incoming,
-            "import it yourself, or under another name",
-        )
         rows = P.diff(P.load(str(dest.resolve()), args.profile_path, validate_it=False), incoming)
         if lost := share.yours(P._read(dest)):  # a style cannot hold them, so an update would switch them off unseen
             said += [f"your own settings in {dest.name} that go (the old file stays in its history):"]

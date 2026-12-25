@@ -382,6 +382,20 @@ def test_an_agent_cannot_put_a_style_that_asks_less_in_the_place_of_another(tmp_
     assert main(argv) == 2
     with pytest.raises(RushesError, match="cannot decide what you are asked"):
         style.import_kit(tmp_path, d, name="talking-head", extends="quiet")
+    # the same for an import into a folder that is searched first, and for a file the search does not find
+    (d / "asks.toml").write_text(asks := MINE + '\n[review]\nlevel = "hands-on"\n')
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert main(["profile", "export", "asks", "-o", str(tmp_path / "asks.rushes-profile.toml")]) == 0
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    first = tmp_path / "profiles"
+    argv = ["profile", "import", str(tmp_path / "asks.rushes-profile.toml"), "--dir", str(first), "--profile-path", str(first)]
+    assert main([*argv, "--yes"]) == 2 and not (first / "asks.toml").exists()
+    monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
+    (away := tmp_path / "away").mkdir()
+    (away / "far.toml").write_text(asks)
+    with pytest.raises(RushesError, match="cannot decide what you are asked"):
+        style.import_kit(tmp_path, away, name="far", extends="talking-head", force=True)
+    assert (away / "far.toml").read_text() == asks
     assert not (d / "talking-head.toml").exists() and not P.load("mine").get("review.level")
     assert main(["profile", "new", "another", "--extends", "quiet"]) == 0  # a name of its own changes nothing of theirs
 
