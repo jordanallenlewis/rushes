@@ -67,17 +67,31 @@ class Appearance {
     // A browser counts a clicked text field as :focus-visible. Remember that the last move was the pointer, so app.css
     // can leave the gold ring to the keyboard. Capture: a component may stop the event before it reaches the window.
     let tabbed = false;
-    const onPointer = () => { el.dataset.focus = 'pointer'; tabbed = false; };
+    const onPointer = () => { el.dataset.focus = 'pointer'; tabbed = false; panes?.disconnect(); };
     const onKey = (e: KeyboardEvent) => { tabbed = e.key === 'Tab'; if (tabbed) delete el.dataset.focus; };
     // A browser leaves a control where it is as soon as a part of it shows. What Tab reaches comes into view as a whole.
-    const onFocus = (e: FocusEvent) => { if (tabbed) (e.target as Element | null)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); };
+    // It stays in view when its pane gets smaller (a line that appears over a list), until somebody scrolls it away.
+    let here: Element | null = null;
+    const show = () => here?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const panes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (here === document.activeElement) show(); }) : null;
+    const onWheel = () => panes?.disconnect();
+    const onFocus = (e: FocusEvent) => {
+      panes?.disconnect();
+      if (!tabbed) return;
+      here = e.target as Element | null;
+      show();
+      for (let p = here?.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) panes?.observe(p);
+    };
     window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('focusin', onFocus);
+    window.addEventListener('wheel', onWheel, { capture: true, passive: true });
     off.push(() => {
       window.removeEventListener('pointerdown', onPointer, true);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('focusin', onFocus);
+      window.removeEventListener('wheel', onWheel, true);
+      panes?.disconnect();
       delete el.dataset.focus;
     });
     return () => off.forEach((f) => f());
