@@ -269,3 +269,18 @@ def test_sentences_end_in_every_script():
     said = ["\u4f60\u597d\u3002", "\u4e16\u754c\uff01", "\u0634\u0643\u0631\u0627\u061f", "\u0917\u092f\u093e\u0964", "Yes."]
     words = [{"w": w, "t0": k * 0.5, "t1": k * 0.5 + 0.4, "i": k} for k, w in enumerate(said)]
     assert [s["text"] for s in sentences_from_words(words)] == said
+
+
+@pytest.mark.parametrize("fps", [24.0, 30.0, 60.0])
+def test_a_cut_without_a_beat_still_leaves_the_quiet_the_check_asks_for(tmp_path, fps):
+    """``cut.lead_in = 0``: the film started 0.1 s before its first word, and the final check wants 0.15 s of quiet."""
+    import json
+
+    from rushes import edges
+
+    ctx = _cut_ctx(tmp_path, [("Hello", 0.5, 0.9), ("there.", 0.9, 1.4)], [(0.5, 1.4)], 4.0)
+    ing = json.loads(ctx.w("ingest.json").read_text())
+    ctx.w("ingest.json").write_text(json.dumps(ing | {"fps": fps}))
+    ctx.profile.values["cut.lead_in"] = 0.0
+    edl = build_edl(ctx)
+    assert edl["edges"]["onset"] - edl["pieces"][0]["src0"] >= edges.BUS_HEAD_S - 1e-6
