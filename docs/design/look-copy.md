@@ -87,7 +87,7 @@ same few files, for there is no other in this repository.
 | Sounds on changes | 30 | 100 % | 100 % | 100 % |
 | How far under | 15 | 100 % | 100 % | 100 % |
 
-Wrong and sure were 7 of about 1,140 values in the clips with words, in 6 clips, three of them set in a wide monospaced face: twice the
+Wrong and sure were 7 of about 1,140 values in the clips with words, in 6 clips, four of them set in a wide monospaced face: twice the
 colour of the words, and once each narrow letters, size, side, a missing second colour, and how the words come in. Nothing was wrong
 and sure in the scenes and sounds. The longest line came out right in 93 of 100 cases that had been called sure; since then it never is,
 and the setting for it stays as it was.
@@ -102,7 +102,8 @@ not there. Everything else exactly.
 
 A third program, a browser, drew 33 more clips for an independent check, among them boxes behind the spoken word, coloured edges and
 glows. With colours allowed to be 22 apart, because the browser shifts them, 8 readings were
-sure and wrong on the way; at the end there were none among 203. Those clips were used to make the reader and are not in this
+sure and wrong on the way; at the end there were none among 203. In 14 more, made after
+that repair, 5 had a sure and wrong value; two still have: the weight of letters with a hard shadow, and serifs on heavy capitals. Those clips were used to make the reader and are not in this
 repository, so they prove less than the table.
 
 What it does not show: these videos are made, not published ones; the footage is without people; all words are English. Lean of the
