@@ -70,7 +70,7 @@ def close_share(
     return round(float(sums.max()) / (wh * ww), 4)
 
 
-def _opened(mask: np.ndarray) -> np.ndarray:
+def opened(mask: np.ndarray) -> np.ndarray:
     """``mask`` without lines and specks thinner than three pixels."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
@@ -111,7 +111,7 @@ def drawn_part(frames: Sequence[np.ndarray]) -> np.ndarray | None:
             return None
         away = oklab(f) - oklab(_row_grounds(f, ground))
         far = np.linalg.norm(away, axis=2) > DRAWN
-        drawn = _opened(far) | (far & (np.linalg.norm(away[..., 1:], axis=2) > COLOURED))
+        drawn = opened(far) | (far & (np.linalg.norm(away[..., 1:], axis=2) > COLOURED))
         out = drawn if out is None else out | drawn
     return out
 

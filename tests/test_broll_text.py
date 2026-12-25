@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
+from rushes.broll_room import Clips, on_features, on_head
 from rushes.broll_text import (
+    HEADLINE_H,
     MAX_LIFT,
     TOP_THIRD,
     lift_for_text,
@@ -18,6 +20,7 @@ from rushes.broll_text import (
     text_in_frame,
     text_overlap,
 )
+from rushes.caption_scrim import CLIP_FPS
 from rushes.captions_place import cue_box
 from rushes.fonts import BOLD
 from rushes.screen import tesseract_available
@@ -60,6 +63,23 @@ def test_text_in_frame_keeps_type_and_drops_texture():
     ]
     got = text_in_frame(img, ocr_of(tokens))
     assert len(got) == 4 and all(abs(b[1] - y) < 2e-3 for b, y in zip(got, (0.89, 0.89, 0.89, 0.903)))
+
+
+def test_a_headline_is_type_for_the_captions_and_a_tall_shape_is_not():
+    """A headline over 6 % of the height counted as free space, and a caption was printed across it."""
+    img = Image.new("L", (W, H))
+    tokens = [
+        ("HEAT", (0.4, 0.8, 0.2, 0.1), 90),
+        ("42%", (0.1, 0.6, 0.1, 0.13), 90),
+        ("tf", (0.44, 0.45, 0.08, 0.12), 95),  # a pole alone on its row
+        ("RISES", (0.7, 0.62, 0.2, 0.1), 70),  # not read clearly
+        ("OCEAN", (0.7, 0.2, 0.2, 0.4), 95),  # taller than any headline
+    ]
+    got = text_in_frame(img, ocr_of(tokens), 0.0, HEADLINE_H)
+    assert [b[1] for b in got] == [0.8, 0.6]
+    assert text_in_frame(img, ocr_of(tokens), 0.0) == []  # the cards of other steps keep their measure
+    half = [("HEAT", (0.4, 0.55, 0.2, 0.1), 90), ("ABOVE", (0.4, 0.49, 0.2, 0.08), 90)]
+    assert [b[1] for b in text_in_frame(img, ocr_of(half), 0.6, HEADLINE_H)] == [0.55]  # also when the limit cuts it
 
 
 def test_span_text_reads_each_clip(tmp_path):
@@ -229,15 +249,19 @@ def test_every_cue_records_its_slot_and_the_reason():
     assert _slot(calm | {"slot": "top", "slot_why": "x"}, CFG, []) == {"slot": "top", "slot_why": "x"}
 
 
-def drawn_clip(path: Path, rows, ground=(18, 18, 22), size=44) -> dict:
-    """A clip with a line of text at every height in ``rows`` (share of the frame), on a dark ground."""
-    img = Image.new("RGB", (W, H), ground)
+def drawn_clip(path: Path, rows, ground=(18, 18, 22), size=44, title=None, on=None) -> dict:
+    """A clip with a line of text at every height in ``rows`` (share of the frame), on a dark ground or the picture
+    ``on``. ``title``: (text, size, height) of a headline."""
+    img = on.copy() if on is not None else Image.new("RGB", (W, H), ground)
+    if title:
+        big = ImageFont.truetype(str(BOLD), title[1])
+        ImageDraw.Draw(img).text((W / 2, title[2] * H), title[0], font=big, fill=(240, 240, 240), anchor="mm")
     font = ImageFont.truetype(str(BOLD), size)
     for y in rows:
         ImageDraw.Draw(img).text((W / 2, y * H), "Heat waves by region 1995", font=font, fill=(240, 240, 240), anchor="mm")
     img.save(path.with_suffix(".png"))
     cmd = ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(path.with_suffix(".png")), "-t", "3", "-r", "10"]
-    subprocess.run([*cmd, "-pix_fmt", "yuv420p", str(path)], check=True)
+    subprocess.run([*cmd, "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p", str(path)], check=True)
     return {"out0": 10.0, "out1": 13.0, "clip": str(path)}
 
 
@@ -272,6 +296,158 @@ def test_from_a_drawn_clip_to_the_first_clear_slot(tmp_path, rows, slot):
     assert [c["slot"] for c in cues] == [slot] * 2
     assert all((c["text_overlap"] == 0) != (len(rows) == 5) for c in cues)
     json.dumps(cues)  # what goes into captions.json
+
+
+@pytest.fixture(autouse=True)
+def every_picture_is_read_once(monkeypatch):
+    """The clips here stand still, and reading takes half a second a frame: one picture, one reading."""
+    import rushes.screen as screen
+
+    monkeypatch.setattr(screen, "ocr_boxes", lambda img, *a, real=screen.ocr_boxes: _read_once(img, real))
+
+
+_READ: dict = {}
+
+
+def _read_once(img, real):
+    key = (img.size, img.tobytes())
+    if key not in _READ:
+        _READ[key] = real(img)
+    return _READ[key]
+
+
+ROWS = (0.6, 0.66, 0.74, 0.82, 0.9)
+needs_ocr = pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
+
+
+def put_over(span, ctx=None):
+    from rushes.stages.captions import _lift_for_broll_text
+
+    c = placed(10.2, 12.4, ("Most heat went into oceans.",))
+    assert _lift_for_broll_text([c], [span], [], None, CFG, W, H, ctx=ctx) == "tesseract"
+    return c
+
+
+@needs_ocr
+@pytest.mark.parametrize("size", [60, 110, 140, 300])
+def test_no_caption_is_printed_across_a_headline_at_the_top(tmp_path, size):
+    c = put_over(drawn_clip(tmp_path / "clip.mp4", ROWS, title=("OCEAN HEAT RISES", size, 0.11)))
+    assert c["slot"] == "bottom" and "at the top" in c["warning"] and "at the top" in c["slot_why"]
+
+
+@needs_ocr
+@pytest.mark.parametrize(("at", "slot"), [(0.88, "lifted"), (0.78, "top")])
+def test_a_headline_low_in_the_clip_is_text_like_any_other(tmp_path, at, slot):
+    """The same fault lower down: under the usual place, and where a caption lands that makes room for small text."""
+    small = (0.9,) if slot == "top" else ()
+    c = put_over(drawn_clip(tmp_path / "clip.mp4", small, title=("OCEAN HEAT RISES", 140, at)))
+    assert c["slot"] == slot and c["text_overlap"] == 0 and "warning" not in c
+
+
+@needs_ocr
+def test_a_busy_picture_at_the_top_is_no_free_place(tmp_path):
+    """What the reader cannot read is still there: letters of another script, a drawing, a crowd."""
+    img = Image.new("RGB", (W, H), (18, 18, 22))
+    for k in range(40):
+        x = W * (0.2 + 0.015 * k)
+        ImageDraw.Draw(img).line([(x, 0.05 * H), (x + 40, 0.17 * H)], fill=(240, 240, 240), width=8)
+    c = put_over(drawn_clip(tmp_path / "clip.mp4", ROWS, on=img))
+    assert c["slot"] == "bottom" and "busy at the top" in c["slot_why"] and "busy at the top" in c["warning"]
+
+
+class _Finder:
+    """A run with a face finder that sees ``faces`` in every frame, or with none (None)."""
+
+    def __init__(self, tmp_path, faces):
+        self.dir, self.found, self.engines, self.asked = tmp_path, faces, self, 0
+
+    def select(self, family):
+        assert family == "face"
+        if self.found is None:
+            raise RuntimeError("no face finder")
+        return self
+
+    def run(self, req, ctx):
+        from types import SimpleNamespace
+
+        self.asked += 1
+        assert req.fps == CLIP_FPS
+        rows = [{"t": k / req.fps, "boxes": [[*f, 0.9] for f in self.found]} for k in range(12)]
+        (self.dir / "faces.jsonl").write_text("\n".join(map(json.dumps, rows)))
+        return SimpleNamespace(path=self.dir / "faces.jsonl")
+
+
+def wall() -> Image.Image:
+    """A calm picture that is not one flat colour: light falling off across a wall."""
+    return Image.linear_gradient("L").rotate(90, expand=True).resize((W, H)).point(lambda v: 40 + v // 2).convert("RGB")
+
+
+@needs_ocr
+@pytest.mark.parametrize(
+    ("faces", "slot", "why"),
+    [
+        ([(0.42, 0.08, 0.16, 0.3)], "bottom", "a face is at the top"),
+        ([(0.42, 0.2, 0.16, 0.3)], "bottom", "a face is at the top"),  # its hair and forehead
+        ([(0.05, 0.05, 0.02, 0.03), (0.42, 0.1, 0.04, 0.06)], "bottom", "a face is at the top"),  # any of several
+        ([(0.42, 0.45, 0.1, 0.2)], "top", ""),
+        ([(0.02, 0.08, 0.08, 0.15)], "top", ""),  # beside the caption
+        ([], "top", ""),
+        (None, "bottom", "without a face finder"),
+    ],
+)
+def test_no_caption_goes_over_a_face_at_the_top_of_a_clip(tmp_path, faces, slot, why):
+    ctx = _Finder(tmp_path, faces)
+    c = put_over(drawn_clip(tmp_path / "clip.mp4", ROWS, on=wall()), ctx)
+    assert c["slot"] == slot and why in c["slot_why"], c
+    assert ("warning" in c) == (slot == "bottom") and ctx.asked == (faces is not None)  # one look for the whole clip
+
+
+@needs_ocr
+def test_one_flat_colour_holds_no_face_so_no_finder_is_needed(tmp_path):
+    img = Image.new("RGB", (W, H), (18, 18, 22))
+    for y in (0.1, 0.15, 0.2):  # a grid
+        ImageDraw.Draw(img).line([(0, y * H), (W, y * H)], fill=(60, 60, 66), width=2)
+    span = drawn_clip(tmp_path / "clip.mp4", ROWS, on=img)
+    assert put_over(span, _Finder(tmp_path, None))["slot"] == put_over(span)["slot"] == "top"
+    ImageDraw.Draw(img).ellipse([0.46 * W, 0.08 * H, 0.54 * W, 0.3 * H], fill=(150, 110, 90))
+    assert put_over(drawn_clip(tmp_path / "head.mp4", ROWS, on=img))["slot"] == "bottom"
+
+
+@needs_ocr
+def test_a_caption_is_not_raised_onto_a_face_either(tmp_path):
+    """The same fault one place lower: just above the clip's own subtitles a close-up has its eyes."""
+    span = drawn_clip(tmp_path / "clip.mp4", (0.9,), on=wall())
+    assert put_over(span, _Finder(tmp_path, []))["slot"] == put_over(span, _Finder(tmp_path, None))["slot"] == "lifted"
+    c = put_over(span, _Finder(tmp_path, [(0.35, 0.35, 0.3, 0.6)]))
+    assert c["slot"] == "top" and not on_features(tuple(c["box"]), (0.35, 0.35, 0.3, 0.6))
+    c = put_over(span, _Finder(tmp_path, [(0.3, 0.05, 0.4, 0.95)]))
+    assert c["slot"] == "bottom" and "face" in c["warning"]
+
+
+@needs_ocr
+def test_over_clips_side_by_side_every_one_is_searched(tmp_path):
+    from rushes.stages.captions import _lift_for_broll_text
+
+    one = drawn_clip(tmp_path / "one.mp4", ROWS) | {"out1": 11.4}
+    two = drawn_clip(tmp_path / "two.mp4", ROWS, title=("OCEAN HEAT RISES", 140, 0.11)) | {"out0": 11.4, "out1": 14.4}
+    busy, calm = placed(10.4, 12.6), placed(10.4, 12.6)
+    _lift_for_broll_text([busy], [one, two], [], None, CFG, W, H)
+    _lift_for_broll_text([calm], [one, one | {"out0": 11.4, "out1": 14.4}], [], None, CFG, W, H)
+    assert (busy["slot"], calm["slot"]) == ("bottom", "top") and "text at the top" in busy["warning"]
+
+
+def test_what_counts_as_over_a_face():
+    face = (0.4, 0.2, 0.2, 0.4)  # its features end at 0.54
+    assert on_features((0.3, 0.3, 0.4, 0.08), face) and on_head((0.3, 0.3, 0.4, 0.08), face)
+    assert not on_features((0.3, 0.55, 0.4, 0.08), face) and on_head((0.3, 0.55, 0.4, 0.08), face)  # on the chin
+    assert on_head((0.3, 0.1, 0.4, 0.05), face) and not on_head((0.3, 0.02, 0.4, 0.05), face)  # the hair
+
+
+def test_a_clip_nobody_can_read_is_no_free_place(tmp_path):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"x")
+    got = Clips(None, [{"out0": 0.0, "out1": 2.0, "clip": str(broken)}]).closed(0, 0.0, 1.0, (0.3, 0.1, 0.4, 0.1))
+    assert got == "the clip could not be read"
 
 
 class _QA:
@@ -309,7 +485,7 @@ def test_captions_stage_lifts_and_remeasures(monkeypatch, tmp_path):
     monkeypatch.setattr(screen, "tesseract_available", lambda: False)
     assert _lift_for_broll_text(cues, spans, [], None, CFG, W, H) == "none"
     monkeypatch.setattr(screen, "tesseract_available", lambda: True)
-    monkeypatch.setattr(bt, "span_text", lambda s, read, ocr, region: {0: [b for _, b, _ in AXIS]})
+    monkeypatch.setattr(bt, "span_text", lambda s, read, ocr, *a: {0: [b for _, b, _ in AXIS]})
     activity = lambda t0, t1, box: {"luma": 200.0, "busy": 0.01}  # noqa: E731
     assert _lift_for_broll_text(cues, spans, [], activity, CFG, W, H) == "tesseract"
     assert cues[0]["lifted"] == "broll_text" and cues[0]["style"] == "halo" and cues[0]["busy"] == 0.01

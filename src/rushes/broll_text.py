@@ -9,8 +9,9 @@ So the captions stage reads the text in the lower part of each B-roll clip (OCR 
 for every B-roll span whose text meets the captions' columns, raises the baseline of every cue over that span just
 enough to clear it (``lift_for_text``). One baseline per span, so the captions do not jump while the clip plays; never
 higher than ``MAX_LIFT`` above the default and never into an overlay. When no such place is clear the cues go to the top
-of the frame, if that is clear (``TOP_BASELINE``, #433), and stay at the bottom when nothing is. Without an OCR engine
-nothing moves and ``captions.json`` says so (``placement.text_probe``).
+of the frame, if that is clear (``TOP_BASELINE``, #433) of the clip's text, large headlines included, of a busy picture
+and of faces (``rushes.broll_room``), and stay at the bottom when nothing is. Without an OCR engine nothing moves and
+``captions.json`` says so (``placement.text_probe``).
 
 Boxes are normalised ``(x, y, w, h)`` of the frame; times are output seconds.
 """
@@ -24,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .broll_room import Clips, on_features
 from .caption_colour import covered
 from .captions_place import EPS, LINE_H, Box, cue_box, intersection
 
@@ -44,7 +46,10 @@ MAX_SAMPLES = 6  # and at most this many frames per span
 _WORD = re.compile(r"\w\w|\d")  # a real token: two word characters or a digit (not OCR speckle such as "=" or "i")
 MIN_CONFIDENCE = 50.0  # OCR confidence (0..100) a token needs: map textures and curves read as words at 20-40
 SURE_CONFIDENCE = 75.0  # a token with no other token on its row needs this much
-TEXT_H = (0.008, 0.06)  # a token's height as a share of the frame: smaller is speckle, taller is a shape, not type
+TEXT_H = (0.008, 0.06)  # a token's height as a share of the frame: smaller is speckle, taller is a shape or a headline
+HEADLINE_H = 0.35  # type up to this tall is read for the captions (`text_in_frame`, ``tallest``)
+HEADROOM = 0.12  # headlines are looked for this much higher than ``region``: one that is cut in half cannot be read
+_HEADLINE = re.compile(r"\w{3}|\d\d")  # a tall token alone on its row must be more than two letters: a pole reads as "tf"
 
 
 def lowest_unread(cfg: dict) -> float:
@@ -67,24 +72,27 @@ def sample_offsets(duration: float) -> list[float]:
     return [round(edge + k * (duration - 2 * edge) / (n - 1), 3) for k in range(n)]
 
 
-def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION) -> list[Box]:  # noqa: ANN001
+def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION, tallest: float = TEXT_H[1]) -> list[Box]:  # noqa: ANN001
     """Normalised boxes of the text tokens in the lower part of ``img`` (a PIL image; below ``region`` of its height),
     read by ``ocr(img) -> (boxes, engine)`` (``rushes.screen.ocr_boxes``: pixel boxes ``[x, y, w, h]`` with their
-    ``text``)."""
+    ``text``). ``tallest``: the tallest type that counts (``HEADLINE_H``: headlines too, which must read clearly)."""
     W, H = img.size
-    top = int(H * max(0.0, min(1.0, region)))
+    top = int(H * max(0.0, min(1.0, region - (HEADROOM if tallest > TEXT_H[1] else 0.0))))
     boxes, _engine = ocr(img.crop((0, top, W, H)))
     cand = []
     for b in boxes:
         x, y, w, h = (float(v) for v in b["box"])
         conf = float(b.get("confidence", 100.0))
-        if not _WORD.search(str(b.get("text", ""))) or conf < MIN_CONFIDENCE or not TEXT_H[0] <= h / H <= TEXT_H[1]:
+        word, tall = str(b.get("text", "")), h / H > TEXT_H[1]
+        least = SURE_CONFIDENCE if tall else MIN_CONFIDENCE
+        if not _WORD.search(word) or conf < least or not TEXT_H[0] <= h / H <= tallest or y + top + h < region * H:
             continue
-        cand.append(((round(x / W, 4), round((y + top) / H, 4), round(w / W, 4), round(h / H, 4)), conf))
+        alone = conf >= SURE_CONFIDENCE and (not tall or bool(_HEADLINE.search(word)))
+        cand.append(((round(x / W, 4), round((y + top) / H, 4), round(w / W, 4), round(h / H, 4)), alone))
     # type comes in rows (axis values, a timeline, a legend); one token alone on its row must read clearly, since a
     # texture (a cloud, a coastline) sometimes reads as a short word at middling confidence
     row = lambda a, b: a[1] < b[1] + b[3] and b[1] < a[1] + a[3]  # noqa: E731
-    return [bx for bx, conf in cand if conf >= SURE_CONFIDENCE or any(o is not bx and row(bx, o) for o, _ in cand)]
+    return [bx for bx, alone in cand if alone or any(o is not bx and row(bx, o) for o, _ in cand)]
 
 
 def text_rows(boxes: Sequence[dict]) -> list[str]:
@@ -102,10 +110,15 @@ def text_rows(boxes: Sequence[dict]) -> list[str]:
 
 
 def span_text(
-    spans: Sequence[dict], read: Callable[[Path, list[float]], list], ocr: Callable, region: float = TEXT_REGION
+    spans: Sequence[dict],
+    read: Callable[[Path, list[float]], list],
+    ocr: Callable,
+    region: float = TEXT_REGION,
+    tallest: float = TEXT_H[1],
 ) -> dict[int, list[Box]]:
     """``{span index: text boxes}`` for every B-roll span with a rendered ``clip``: the union of the text found in its
-    sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``) below ``region`` of the frame."""
+    sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``) below ``region`` of the frame, up to
+    ``tallest`` high (`text_in_frame`)."""
     out: dict[int, list[Box]] = {}
     for k, s in enumerate(spans):
         clip = Path(str(s.get("clip") or ""))
@@ -113,7 +126,7 @@ def span_text(
             continue
         found: list[Box] = []
         for img in read(clip, sample_offsets(float(s["out1"]) - float(s["out0"]))):
-            found += text_in_frame(img, ocr, region)
+            found += text_in_frame(img, ocr, region, tallest)
         out[k] = found
     return out
 
@@ -134,16 +147,19 @@ def lift_for_text(
     whole: Callable[[int], list[Box]] | None = None,
     top_margin: float = TOP_MARGIN,
     drawn: Callable[[int], np.ndarray | None] | None = None,
+    clips: Clips | None = None,
 ) -> int:
     """Choose, in place, the first clear slot for the cues (``placed``: ``captions_place.place_cues`` records with
     ``t0``, ``t1``, ``baseline``, ``box``, ``cx`` and their ``lines``) over every B-roll span whose ``text`` meets them:
 
     1. ``bottom``: where they are, when no text of the clip is under them;
     2. ``lifted``: one baseline per span, the highest the span's cues need to keep ``TEXT_MARGIN`` above the text in
-       their columns, at most ``MAX_LIFT`` up, inside the frame and clear of every ``overlays(t0, t1)`` box. A cue over
-       two spans takes a place clear of the text of both;
+       their columns, at most ``MAX_LIFT`` up, inside the frame, clear of every ``overlays(t0, t1)`` box and off the
+       faces in the clip (``clips.faces``, where a face finder runs). A cue over two spans takes a place clear of the
+       text of both;
     3. ``top``: the span's cues together at the top of the frame, clear of the clip's text there (``whole(k)``: all of it,
-       read only now) and of the overlays. Only the cues that lie within the span: over the speaker a face may be there.
+       read only now), of the overlays, of a busy picture and of faces (``clips.closed``: also where nobody can tell).
+       Only the cues that lie within the span: over the speaker a face may be there.
 
     Over a data clip (``drawn(k)``: the mask of ``caption_colour.drawn_part``, None for any other clip) a slot must be
     clear of what the clip draws too (#998); when none is, the first one clear of its text is taken, as for any clip.
@@ -152,6 +168,7 @@ def lift_for_text(
     chosen and why, ``lifted`` what it made room for (``LIFTED``). Every cue over a span gets ``text_overlap`` (share of
     its box over the clip's text, where it ends up). Returns the number of cues moved."""
     default = float(cfg["position"])
+    times = lambda p: (float(p["t0"]), float(p["t1"]))  # noqa: E731
     over = lambda p, s: float(p["t0"]) < float(s["out1"]) and float(s["out0"]) < float(p["t1"])  # noqa: E731
 
     def clear(p: dict, box: Box) -> bool:
@@ -160,9 +177,14 @@ def lift_for_text(
     def at(p: dict, base: float) -> Box:
         return cue_box(p, base, cfg, W, H, float(p.get("cx", 0.5)))
 
+    def off_faces(p: dict, box: Box) -> bool:
+        return clips is None or not any(on_features(box, f) for k in text if over(p, spans[k]) for f in clips.faces(k) or [])
+
     def room(p: dict, base: float) -> bool:
         above = 0.5 - at(p, 0.5)[1]  # from the baseline to the top of the box: ``cue_box`` cuts a box at the frame's edge
-        return default - base <= MAX_LIFT + EPS and base - above >= EDGE_ROOM and clear(p, at(p, base))
+        if default - base > MAX_LIFT + EPS or base - above < EDGE_ROOM:
+            return False
+        return clear(p, at(p, base)) and off_faces(p, at(p, base))
 
     def within(p: dict, s: dict) -> bool:  # over the speaker a face may be up there
         return float(s["out0"]) - SPAN_SLACK <= float(p["t0"]) and float(p["t1"]) <= float(s["out1"]) + SPAN_SLACK
@@ -170,11 +192,19 @@ def lift_for_text(
     def fits(i: int, base: float, box: Box) -> bool:  # the top slot
         return base < default - EPS and box[1] + box[3] <= TOP_THIRD and clear(placed[i], box)
 
+    def closed(k: int, slots: dict[int, tuple[float, Box]]) -> str:  # why the cues cannot go to their places at the top
+        if any(covers_text(bx, whole_text[k]) for _, bx in slots.values()):
+            return "the clip has text at the top too"
+        if clips is None:
+            return ""
+        return next((why for i, (_, bx) in slots.items() if (why := clips.closed(k, *times(placed[i]), bx))), "")
+
     need: dict[int, float] = {}  # span -> the lifted baseline its text asks for
     free_of_drawing: dict[int, float] = {}  # span -> the lifted baseline clear of its drawing as well
     on_text: set[int] = set()  # spans with text under their cues
     tops: dict[int, dict[int, tuple[float, Box]]] = {}  # span -> its cues' places at the top, when all of them are clear
     whole_text: dict[int, list[Box]] = {}
+    not_top: dict[int, str] = {}  # span -> why its cues cannot go to the top
     for k, boxes in text.items():
         cues = [(i, p) for i, p in enumerate(placed) if over(p, spans[k])]
         if not cues:
@@ -204,7 +234,9 @@ def lift_for_text(
         if lifts and mask is not None and any(covered(mask, bx) > DRAWN_MAX for _, bx in top.values()):
             continue  # the drawing is there too: a place clear of the text was found already
         whole_text[k] = whole(k)
-        if not any(covers_text(bx, whole_text[k]) for _, bx in top.values()):
+        if why := closed(k, top):
+            not_top[k] = why
+        else:
             tops[k] = top
     moved = 0
     for i, p in enumerate(placed):
@@ -229,8 +261,14 @@ def lift_for_text(
             slot = _top_slot(p, cfg, W, H, top_margin)  # over clips side by side: clear in every one of them
             if fits(i, *slot):
                 for k in ks:
-                    whole_text.setdefault(k, whole(k))
-                top = None if any(covers_text(slot[1], whole_text[k]) for k in ks) else slot
+                    if k not in whole_text:
+                        whole_text[k] = whole(k)
+                    if why := closed(k, {i: slot}):
+                        not_top[k] = why
+                        break
+                else:
+                    top = slot
+        why_low = next((f": {not_top[k]}" for k in ks if k in not_top), "")
         if top is not None:
             p["baseline"], p["box"], p["lifted"] = *top, LIFTED[not for_text]
             p["slot"], p["slot_why"] = "top", f"{kind} is under the usual place, with no clear room just above it"
@@ -241,13 +279,13 @@ def lift_for_text(
             moved += 1
         elif text_overlap(p["box"], all_text) > 0:  # its own box, not that of another cue over the clip
             t0, t1 = float(p["t0"]), float(p["t1"])
-            p["slot_why"] = "the clip has text here and no other place is clear"
+            p["slot_why"] = "the clip has text here and no other place is clear" + why_low
             p["warning"] = (
                 f"text inside the B-roll under the caption at {t0:.2f}-{t1:.2f} s: no clear baseline within "
-                f"{MAX_LIFT:.0%} of the frame above it, nor at the top, the caption stays"
+                f"{MAX_LIFT:.0%} of the frame above it, nor at the top{why_low}, the caption stays"
             )
         elif not off(float(p["baseline"])):
-            p["slot_why"] = "the clip draws here and no other place is clear"
+            p["slot_why"] = "the clip draws here and no other place is clear" + why_low
         seen = lambda k: whole_text.get(k, []) if top is not None else text.get(k, [])  # noqa: E731,B023
         p["text_overlap"] = round(max(text_overlap(p["box"], seen(k)) for k in ks), 4)
     return moved

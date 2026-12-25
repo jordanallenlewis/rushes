@@ -2517,7 +2517,7 @@ def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None =
 def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[dict | None, list[str]]:
     """``(text boxes per span, names)`` read in the B-roll clips (``broll_text.span_text``) as high up as a caption of the
     ``[captions]`` keys ``C`` can be lifted, or ``(None, [])`` without a clip or an OCR engine. The names are those in the rows that read clearly."""
-    from ..broll_text import frame_reader, lowest_unread, span_text, text_rows  # noqa: PLC0415
+    from ..broll_text import HEADLINE_H, frame_reader, lowest_unread, span_text, text_rows  # noqa: PLC0415
     from ..screen import ocr_boxes, tesseract_available  # noqa: PLC0415
 
     if not any(b.get("clip") for b in bspans) or not tesseract_available():
@@ -2529,7 +2529,7 @@ def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[dict | 
         rows.extend(text_rows(boxes))
         return boxes, engine
 
-    text = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}))
+    text = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}), HEADLINE_H)
     return text, unique(n for row in rows for n in names_in(row))
 
 
@@ -2570,13 +2570,16 @@ def _lift_for_broll_text(
     H: int,
     text: dict | None = None,
     top_margin: float = 0.0,
+    ctx: Ctx | None = None,
 ) -> str:
     """Move the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them to the first
     clear slot (``rushes.broll_text``; ``text``: the boxes when already read), then re-measure the picture behind the
-    moved boxes. ``top_margin``: what a platform draws over the top of the frame (share of its height).
+    moved boxes. ``top_margin``: what a platform draws over the top of the frame (share of its height). ``ctx``: finds
+    the face finder that keeps the captions off faces in the clips (``rushes.broll_room``).
     Returns the text probe used: ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues:
     nothing moves)."""
-    from ..broll_text import TOP_MARGIN, frame_reader, lift_for_text, span_text  # noqa: PLC0415
+    from ..broll_room import Clips  # noqa: PLC0415
+    from ..broll_text import HEADLINE_H, TOP_MARGIN, frame_reader, lift_for_text, span_text  # noqa: PLC0415
     from ..captions_place import _overlay_boxes  # noqa: PLC0415
 
     if not placed:
@@ -2589,11 +2592,12 @@ def _lift_for_broll_text(
     def whole(k: int) -> list:  # all the text of a span's clip: read only when the captions find no room low in the frame
         from ..screen import ocr_boxes  # noqa: PLC0415
 
-        return span_text([bspans[k]], frame_reader(), ocr_boxes, 0.0).get(0, [])
+        return span_text([bspans[k]], frame_reader(), ocr_boxes, 0.0, HEADLINE_H).get(0, [])
 
     margin = max(TOP_MARGIN, top_margin)
     drawn = _drawn_in(bspans)
-    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H, whole, margin, drawn)
+    boxes = lambda t0, t1: _overlay_boxes(ovs, t0, t1)  # noqa: E731
+    n = lift_for_text(placed, bspans, text, boxes, C, W, H, whole, margin, drawn, Clips(ctx, bspans))
     for p in placed:
         if p.get("lifted") and activity is not None:
             info = activity(float(p["t0"]), float(p["t1"]), p["box"])
@@ -2857,7 +2861,7 @@ def _emphasis_captions(
     version=7,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
-        *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
+        *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms", "face"),
         *("transcribe.vocabulary", "lint.proper", "qa.caption_legible_contrast", *NAME_KEYS),
     ],
     inputs=_inputs,
@@ -2877,7 +2881,7 @@ def _emphasis_captions(
         "out/captions.srt",
         "out/captions.vtt",
     ],
-    mem_gb=0.5,
+    mem_gb=1.0,  # with the face finder on a B-roll clip
 )
 def captions(ctx: Ctx) -> None:
     """Output-time words, readable chunks, styled ASS for burn-in (one fixed baseline in the reserved caption band, or
@@ -3009,7 +3013,7 @@ def captions(ctx: Ctx) -> None:
     # what the platforms draw over the top of an upright video (stated at 1080x1920)
     buttons = max((float(p.get("safe_top_px") or 0) for p in ctx.profile.platforms.values()), default=0.0) / 1920
     text_probe = _lift_for_broll_text(
-        placed, bspans, ovs, activity, placing, W, H, broll_text, top_margin=buttons if H > W else 0.0
+        placed, bspans, ovs, activity, placing, W, H, broll_text, top_margin=buttons if H > W else 0.0, ctx=ctx
     )
     unread = [b for b in bspans if b.get("clip")] if text_probe == "none" else []
     mode_, limit_, _op = scrim_mod.scrim_cfg(C)
