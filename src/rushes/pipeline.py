@@ -1358,6 +1358,23 @@ def _signoff_gate(ctx: Ctx) -> bool:
     return False
 
 
+UNFINISHED_S = 3600.0
+
+
+def clear_unfinished(outdir: Path) -> None:
+    """Remove the half-written files (``.name.xyz.tmp``) of a run that was killed or lost its power in the middle of a
+    write; one of them can be as large as a film. Only those nobody has written to for an hour: the studio writes here
+    as well, without the run lock."""
+    before = time.time() - UNFINISHED_S
+    for folder, _dirs, names in os.walk(outdir):
+        for name in names:
+            if name.startswith(".") and name.endswith(".tmp"):
+                p = Path(folder) / name
+                with contextlib.suppress(OSError):
+                    if p.lstat().st_mtime < before:
+                        p.unlink()
+
+
 def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool = False, only: list[str] | None = None) -> bool:
     lock = RunLock(ctx.outdir)
     try:
@@ -1372,6 +1389,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
             restore_replaced(ctx.outdir)
+            clear_unfinished(ctx.outdir)
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)

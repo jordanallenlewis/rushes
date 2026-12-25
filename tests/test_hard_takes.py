@@ -302,6 +302,8 @@ def test_a_run_killed_at_every_step_ends_with_the_same_film(tmp_path, film):
     stopped = [step for step in steps if killed_at(step)]
     # a step that needs no more time than the kill is done before it comes
     assert len(stopped) >= len(steps) - 2, set(steps) - set(stopped)
+    for half in (tmp_path / "out").rglob(".*.tmp"):  # as if the computer had been off for a while
+        os.utime(half, (time.time() - 7200,) * 2)
     finish("out")
     frames = lambda out: (
         subprocess.run(  # noqa: E731

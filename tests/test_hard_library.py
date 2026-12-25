@@ -134,3 +134,25 @@ def test_a_broken_history_keeps_the_kept_versions_and_goes_on(tmp_path, data):
     turn = history.record(run, ctx.take)
     assert turn["n"] == 2 and (run / turn["version"] / "out" / "master.mp4").read_bytes() == b"two!"
     assert (run / "versions" / "1" / "out" / "master.mp4").read_bytes() == b"one"
+
+
+def test_half_written_files_of_a_killed_run_are_cleared(tmp_path, monkeypatch):
+    """A run that is killed while it writes leaves the file it was writing, and nobody ever removed it."""
+    import os
+    import time
+
+    from rushes import pipeline
+    from rushes.profiles import load
+
+    work = tmp_path / "run" / "work" / "mezz"
+    work.mkdir(parents=True)
+    old, new, own = work / ".base.mkv.4711.tmp", work / ".schedule.json.ab12.tmp", work / "notes.tmp"
+    for f in (old, new, own):
+        f.write_bytes(b"half")
+    for f in (old, own):
+        os.utime(f, (time.time() - 7200,) * 2)
+    monkeypatch.setattr(pipeline, "_run", lambda *a, **k: True)
+    (tmp_path / "take").mkdir()
+    ctx = pipeline.Ctx(take=tmp_path / "take", outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    assert pipeline.run(ctx, "ingest", "ingest")
+    assert not old.exists() and new.exists() and own.exists()  # the studio may be writing the new one just now
