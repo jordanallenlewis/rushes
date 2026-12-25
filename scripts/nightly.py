@@ -4,6 +4,7 @@
   nightly.py version [YYYYMMDD] [--sha S]   the nightly's PEP 440 version, from the version in pyproject.toml
   nightly.py patch VERSION            write VERSION into pyproject.toml and src/rushes/__init__.py (build jobs only; never committed)
   nightly.py ci-green < check-runs    exit 0 when every required CI job has a successful run (one check-run JSON object per line on stdin)
+  nightly.py legs                     the test jobs (JSON for the workflow's matrix): every system x Python x part of the suite
   nightly.py notes --version V --sha S --date D --repo O/R [--since-tag T]   the release notes (markdown) on stdout
   nightly.py prune [--days N] [--today YYYYMMDD]   container versions (one JSON object per line on stdin) to delete: their ids
 
@@ -24,6 +25,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_CI = ("lint", "test (3.11)", "test (3.13)", "ui", "secrets", "workflow-lint")
+# The whole suite in parts that run side by side (tests/sharding.py balances them). One job took 45 minutes on Linux and an
+# hour on macOS and Windows, longer than its limit, so it never told whether the suite passes there (#101).
+PARTS = {"ubuntu-latest": 3, "macos-latest": 3, "windows-latest": 8}
+PYTHONS = ("3.11", "3.13")
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?$")
 _DATED_TAG = re.compile(r"^nightly-(\d{8})$")
 
@@ -67,6 +72,16 @@ def patch_version(version: str, root: Path = ROOT) -> None:
         if n != 1:
             raise ValueError(f"{path.name}: expected one version line, found {n}")
         path.write_text(new, encoding="utf-8")
+
+
+def legs() -> list[dict[str, str]]:
+    """One test job per system, Python and part. All of them must pass before anything is published."""
+    return [
+        {"os": system, "python": python, "part": f"{part}/{parts}"}
+        for system, parts in PARTS.items()
+        for python in PYTHONS
+        for part in range(1, parts + 1)
+    ]
 
 
 def ci_green(check_runs: list[dict], required: tuple[str, ...] = REQUIRED_CI) -> tuple[bool, list[str]]:
@@ -158,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("patch")
     p.add_argument("version")
     sub.add_parser("ci-green")
+    sub.add_parser("legs")
     p = sub.add_parser("notes")
     for a in ("version", "sha", "date", "repo"):
         p.add_argument(f"--{a}", required=True)
@@ -171,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
             print(next_dev_version(current_version(sha=a.sha), a.date))
         elif a.cmd == "patch":
             patch_version(a.version)
+        elif a.cmd == "legs":
+            print(json.dumps(legs()))
         elif a.cmd == "ci-green":
             runs = [json.loads(line) for line in sys.stdin if line.strip()]
             ok, problems = ci_green(runs)

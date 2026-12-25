@@ -1,7 +1,7 @@
 # Try the latest main (nightly builds)
 
 Every day at 09:17 UTC, when `main` has changed and its required CI is green, a workflow tests it on Linux, macOS and
-Windows (Python 3.11 and 3.13; the Linux results gate publishing, macOS and Windows are reported only until the suite passes there) and publishes a **nightly**: a rolling GitHub pre-release called
+Windows (Python 3.11 and 3.13; every one must pass) and publishes a **nightly**: a rolling GitHub pre-release called
 [`nightly`](https://github.com/jordanallenlewis/rushes/releases/tag/nightly) and a container image. Nothing goes to PyPI.
 
 A nightly is **unstable**: it is whatever `main` was last night. Use a release for real work.
@@ -63,6 +63,9 @@ The build is the newest of the last 20 commits on `main` whose required CI is gr
 `main`'s (GitHub does not let the workflow's token tag or release a commit with older workflow files), so a `main` that
 keeps moving does not starve it. A night is skipped (not failed) when that commit is the one the `nightly` tag already
 points at, or when none of the 20 qualifies.
+
+To run only the tests, on any branch and without publishing: Actions, Nightly, Run workflow, choose the branch and tick
+*tests_only*.
 
 To build one on demand: Actions, Nightly, Run workflow. Tick *force* to rebuild when nothing is newer, or give a full
 commit id in *sha* to build that commit of `main` (its required CI must be green and its workflow files equal `main`'s).

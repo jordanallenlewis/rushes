@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("nightly", ROOT / "scripts" / "nightly.py")
@@ -103,3 +104,33 @@ def test_current_version_as_of_a_commit(tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.4.0"\n')
     assert nt.current_version(tmp_path) == "0.4.0"
     assert nt.current_version(tmp_path, tree) == "0.3.0"
+
+
+# ------------------------------------------------------------------------------ every system gates the nightly (#101)
+WF = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8"))
+
+
+def test_every_system_and_python_gates_the_nightly():
+    legs = nt.legs()
+    assert {(x["os"], x["python"]) for x in legs} == {
+        (system, python) for system in ("ubuntu-latest", "macos-latest", "windows-latest") for python in ("3.11", "3.13")
+    }
+    for system, python in {(x["os"], x["python"]) for x in legs}:  # every part of the suite, once
+        parts = [x["part"] for x in legs if (x["os"], x["python"]) == (system, python)]
+        assert parts == [f"{n}/{len(parts)}" for n in range(1, len(parts) + 1)]
+    job = WF["jobs"]["test"]
+    assert job["strategy"]["matrix"] == {"include": "${{ fromJSON(needs.check.outputs.legs) }}"}
+    assert job["env"]["RUSHES_TEST_SHARD"] == "${{ matrix.part }}"
+    for name in ("release", "image"):
+        assert "test" in WF["jobs"][name]["needs"], name
+    for name, j in WF["jobs"].items():  # a leg that fails is never passed over
+        assert "continue-on-error" not in j and not any("continue-on-error" in s for s in j["steps"]), name
+
+
+def test_a_run_of_the_tests_alone_publishes_nothing():
+    assert WF["jobs"]["report-failure"]["if"] == "failure() && !inputs.tests_only"
+    for name in ("build", "release", "image"):  # they need the build, which this run does not have
+        assert WF["jobs"][name].get("if") == "needs.check.outputs.build == 'true'" or "build" in WF["jobs"][name]["needs"]
+    gate = WF["jobs"]["check"]["steps"][-1]["run"]
+    alone = gate[gate.index('if [ "$TESTS_ONLY" = true ]') : gate.index('if [ "$REF"')]
+    assert "build=false" in alone and "exit 0" in alone

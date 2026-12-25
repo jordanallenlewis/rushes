@@ -5,8 +5,7 @@ name: Nightly
 #     that is not the commit the `nightly` tag already points at (a main that keeps moving cannot starve it; a manual
 #     run may name the commit with the `sha` input);
 #   - the full test suite on Linux, macOS and Windows x Python 3.11 and 3.13 first (GitHub-hosted runners, free for a
-#     public repository); publishing needs the Linux legs (job `test`) to pass; the macOS and Windows legs (job `test-other`) report but do not block
-#     until the suite passes there (issue #101);
+#     public repository), each in parts that run side by side (scripts/nightly.py legs); publishing needs every one to pass;
 #   - the sdist and wheel carry the NEXT version as a PEP 440 development release, rushes-0.3.0rc2.dev20261211: the
 #     version is patched in the build job's checkout only (scripts/nightly.py), never committed. Each file has build
 #     provenance (actions/attest-build-provenance), plus SHA256SUMS and a CycloneDX SBOM of the locked dependencies;
@@ -29,9 +28,13 @@ on:
         description: "Build this commit of main (full 40-character id; its required CI must be green). Default: the newest of main's last 20 commits with green CI"
         type: string
         default: ""
+      tests_only:
+        description: "Only run the tests, on whatever branch this run is started from. Nothing is built or published"
+        type: boolean
+        default: false
 permissions: {}
 concurrency:
-  group: nightly
+  group: nightly${{ inputs.tests_only && format('-tests-{0}', github.ref) || '' }}
   cancel-in-progress: false
 env:
   ISSUE_TITLE: Nightly build failing
@@ -43,6 +46,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       build: ${{ steps.gate.outputs.build }}
+      test: ${{ steps.gate.outputs.test }}
+      legs: ${{ steps.gate.outputs.legs }}
       sha: ${{ steps.gate.outputs.sha }}
       date: ${{ steps.gate.outputs.date }}
       version: ${{ steps.gate.outputs.version }}
@@ -55,8 +60,15 @@ jobs:
           FORCE: ${{ inputs.force }}
           INPUT_SHA: ${{ inputs.sha }}
           REF: ${{ github.ref }}
+          TESTS_ONLY: ${{ inputs.tests_only }}
         run: |
           set -euo pipefail
+          echo "legs=$(python3 scripts/nightly.py legs)" >> "$GITHUB_OUTPUT"
+          if [ "$TESTS_ONLY" = true ]; then
+            { echo "build=false"; echo "test=true"; echo "sha=$GITHUB_SHA"; } >> "$GITHUB_OUTPUT"
+            echo "Tests only, on ${GITHUB_SHA:0:12} ($REF): nothing is built or published." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$REF" != refs/heads/main ]; then echo "::error::the nightly builds main only (this run is on $REF)"; exit 1; fi
           date="$(date -u +%Y%m%d)"
           echo "date=$date" >> "$GITHUB_OUTPUT"
@@ -97,22 +109,24 @@ jobs:
             echo "The newest green commit on main is ${sha:0:12}, which the nightly tag already points at: nothing to build." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "build=true" >> "$GITHUB_OUTPUT"
+          { echo "build=true"; echo "test=true"; } >> "$GITHUB_OUTPUT"
           echo "Building $version from ${sha:0:12} (main is at ${GITHUB_SHA:0:12}; the nightly tag is at ${tagged:0:12})." | tee -a "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: test (${{ matrix.os }}, ${{ matrix.python }})
+    # Every leg gates publishing. No leg may fail and be passed over: no continue-on-error, and a limit that the parts
+    # stay well inside, so a red job is a failed or a hanging test and nothing else.
+    name: test (${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.part }})
     needs: check
-    if: needs.check.outputs.build == 'true'
+    if: needs.check.outputs.test == 'true'
     runs-on: ${{ matrix.os }}
     permissions: {contents: read}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults: {run: {shell: bash}}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        python: ["3.11", "3.13"]
+        include: ${{ fromJSON(needs.check.outputs.legs) }}
+    env: {RUSHES_TEST_SHARD: "${{ matrix.part }}"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0, ref: "${{ needs.check.outputs.sha }}"}
@@ -132,58 +146,9 @@ jobs:
         run: uv sync --group dev --extra serve
       - name: Licence check (the serve extra's Python dependencies)
         run: uv run python scripts/licence_check.py serve
-      - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
-        run: uv run pytest -q -n auto -m "not budget" -rfE --tb=line
-
-  # The macOS and Windows legs run the same suite and report, but publishing does not wait for them and they cannot fail
-  # the run: the suite does not pass there today (FFmpeg 9.1 hangs in the AAC encode, issue #11, plus platform-specific
-  # failures). Tracked in issue #101, whose acceptance is to move these legs into the matrix of the `test` job above
-  # (add the two OSes to `os`) so they gate publishing too. The Tests step has its own shorter timeout and step-level
-# continue-on-error, so a hung suite fails that step instead of cancelling the job (a cancelled job makes the run red).
-  test-other:
-    name: test-other (${{ matrix.os }}, ${{ matrix.python }})
-    needs: check
-    if: needs.check.outputs.build == 'true'
-    runs-on: ${{ matrix.os }}
-    permissions: {contents: read}
-    timeout-minutes: 45
-    continue-on-error: true
-    defaults: {run: {shell: bash}}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-        python: ["3.11", "3.13"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, fetch-depth: 0, ref: "${{ needs.check.outputs.sha }}"}
-      # No dependency caches: this workflow publishes, so nothing is restored from a cache another run could have written.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: {python-version: "${{ matrix.python }}", enable-cache: false}
-      - name: ffmpeg and fonts from the OS package manager
-        run: |
-          case "$RUNNER_OS" in
-            Linux) .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig ;;
-            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;  # plain ffmpeg has no libass
-            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
-          esac
-      - name: ffmpeg version
-        run: ffmpeg -hide_banner -version | head -1
-      - name: Install
-        run: uv sync --group dev --extra serve
-      - name: Licence check (the serve extra's Python dependencies)
-        run: uv run python scripts/licence_check.py serve
-      - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
-        id: tests
-        # A hang must end as a step failure that continue-on-error absorbs: a job-level timeout cancels the job, and a
-        # cancelled job turns the whole run red even with job-level continue-on-error.
-        timeout-minutes: 25
-        continue-on-error: true
-        run: uv run pytest -q -n auto -m "not budget" -rfE --tb=line
-      - name: Flag a failing non-blocking leg
-        if: ${{ failure() || steps.tests.outcome != 'success' }}
-        run: |
-          echo "::warning title=Non-blocking leg failed::${{ matrix.os }} / Python ${{ matrix.python }} failed (does not block publishing; tracked in issue #101; see the log)"
+      - name: Tests (units and the edits of the CC0 sample take, CPU)
+        timeout-minutes: 45
+        run: uv run pytest -q -n auto --dist worksteal -m "not budget" -rfE --tb=short --durations=0 --durations-min=0.5
 
   build:
     name: Build the sdist, wheel, checksums and SBOM
@@ -364,7 +329,7 @@ jobs:
   report-failure:
     name: Open or update the "Nightly build failing" issue
     needs: [check, test, build, image, release]
-    if: failure()
+    if: failure() && !inputs.tests_only
     runs-on: ubuntu-latest
     permissions: {issues: write, actions: read}
     timeout-minutes: 10
