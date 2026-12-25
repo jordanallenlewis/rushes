@@ -26,9 +26,10 @@ class Finished:
     def ctx(self, **values):
         return pipeline.Ctx(self.take, self.run, load(P, [], None, [f"{k}={v}" for k, v in values.items()]))
 
-    def finish(self, *only, but=(), **values):
+    def finish(self, *only, but=(), given=None, **values):
         """What a run does: a step whose key is still right is left alone, every other one is made again."""
         ctx, stages = self.ctx(**values), pipeline.load_stages()
+        ctx._shared["given"] = given or {"set": [], "hardware": None}
         deps, order = pipeline.stage_graph(ctx.profile, stages), []
 
         def add(n):
@@ -180,6 +181,22 @@ def test_the_clip_of_this_folder_is_sent(publish, sent, project, tmp_path):
     assert sent[0]["video"] == str(project.run / "out/short_1.mp4")
 
 
+def test_still_right_after_a_run_with_its_own_settings(publish, project, capsys):
+    """`rushes run --set ...`: publish, the page and the tools go by the settings of that run; the profile and a later
+    run without them count again."""
+    key = "captions.max_chars=21"
+    assert "shorts" in project.finish(given={"set": [key], "hardware": None}, **{"captions.max_chars": 21})
+    show = ["project", "show", str(project.take), "-p", P]
+    assert publish("--short", "1") is None
+    assert not any("outdated" in o for o in _data(capsys, *show)["data"]["outputs"])
+    assert "shorts_outdated" not in _data(capsys, "status", str(project.take), "-p", P)["data"]
+    project.edits(cut=[3])
+    assert key in refused(publish("--short", "1"))["fix"]  # and the command keeps them
+    assert any("outdated" in o for o in _data(capsys, *show)["data"]["outputs"])
+    project.finish(but=("shorts",))
+    assert key not in refused(publish("--short", "1"))["fix"]
+
+
 # ----------------------------------------------------------------------------------------------- a Short that is not
 
 
@@ -191,13 +208,41 @@ def test_older_edit(publish, project, run_it):
     elif run_it == "only-cut":
         project.finish("cut")
     said = refused(publish("--short", "1"))
-    assert "before the last change" in said["message"]
+    assert "not up to date" in said["message"]
 
 
 def test_older_edit_leaves_the_main_video_alone(publish, project):
     project.edits(cut=[3])
     project.finish(but=("package", "thumbnails", "shorts"))
     assert publish() is None
+
+
+def test_older_edit_made_while_a_run_works(publish, project):
+    """It waits in the edit log until that run lets go of edits.json."""
+    from rushes import edit_log
+    from rushes.cache import EditsLock
+
+    with EditsLock(project.take, shared=True):
+        edit = {"schema": "rushes.edit_log/1", "op": "cut3", "needs": [], "set": [{"entry": "cut/3", "to": 3}]}
+        edit_log.append(project.take, edit | {"by": "person", "at": "2026-12-25T00:00:00Z", "say": "Cut a sentence"})
+        assert not (project.take / "edits.json").exists()
+        refused(publish("--short", "1"))
+    refused(publish("--short", "1"))
+
+
+def test_older_storyboard(publish, project, monkeypatch):
+    """What the storyboard asks reaches the steps with the next run only."""
+    asks = {"cut": [["leave_out", 3]], "qa": ["x"]}
+    monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: (asks, False))
+    refused(publish("--short", "1"))
+    monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: ({"qa": ["x"]}, False))
+    assert publish("--short", "1") is None, "the check of the main video is no part of a Short"
+
+
+def test_the_recording_is_gone(publish, project):
+    (project.take / "take.mp4").unlink()
+    said = publish("--short", "1")
+    assert said["kind"] == "gate_failed" and "recording" in said["message"] and "put the recording back" in said["fix"]
 
 
 def test_older_captions(publish, project):
@@ -257,7 +302,7 @@ def test_the_command_is_the_one_that_makes_them_again(publish, project):
     fix = refused(publish("--short", "1", *argv))["fix"]
     if os.name == "nt":
         return
-    words = shlex.split(fix.split(" (")[0])
+    words = shlex.split(fix)
     from rushes.cli import build_parser
 
     args = build_parser().parse_args(words[1:])
@@ -311,15 +356,15 @@ def test_agent_tools_say_that_the_shorts_are_outdated(project, capsys):
     (project.run / "out/short_7.mp4").write_bytes(b"left over from a run that made more")
     project.edits(cut=[3])
     outputs = {o["path"]: o.get("outdated") for o in _data(capsys, *show)["data"]["outputs"]}
-    assert "before the last change" in outputs["out/short_1.mp4"] and outputs["out/master.mp4"] is None
+    assert "not up to date" in outputs["out/short_1.mp4"] and outputs["out/master.mp4"] is None
     assert outputs["out/short_7.mp4"]
     said = _data(capsys, *status)["data"]["shorts_outdated"]
-    assert "before the last change" in said["why"] and said["fix"].startswith("rushes run")
+    assert "not up to date" in said["why"] and said["fix"].startswith("rushes run")
     capsys.readouterr()
     main(status)
-    assert "before the last change" in capsys.readouterr().out
+    assert "not up to date" in capsys.readouterr().out
     main(show)
-    assert "before the last change" in capsys.readouterr().out
+    assert "not up to date" in capsys.readouterr().out
 
 
 def test_a_left_over_short_is_not_offered(project, capsys):
@@ -342,7 +387,7 @@ def test_the_outputs_page_gets_the_reason_with_each_short(project):
     assert "out/short_1.mp4" in files and not any(files.values())
     Finished(take).edits(cut=[3])
     files = listed(take.parent)
-    assert "before the last change" in files["out/short_1.mp4"] and files["out/master.mp4"] is None
+    assert "not up to date" in files["out/short_1.mp4"] and files["out/master.mp4"] is None
     (take / "edits.json").write_text("{")  # nothing can be told from it: the files are listed all the same
     assert set(listed(take.parent)) == set(files)
 
@@ -384,10 +429,10 @@ def test_a_real_run_to_the_check_leaves_the_shorts_behind(sample_run, capsys):
     assert answer(dry)[0] == 0, "only the main video was made again"
     (sample_run.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [3]}))
     rc, env = answer(["run", *args, "--to", "qa", "--json"])
-    assert rc == 0 and "before the last change" in env["data"]["shorts_outdated"]["why"]
+    assert rc == 0 and "not up to date" in env["data"]["shorts_outdated"]["why"]
     rc, env = answer(dry)
     assert rc == 1 and env["error"]["stage"] == "shorts"
     if os.name != "nt":
-        rc, ran = answer([*shlex.split(env["error"]["fix"].split(" (")[0])[1:], "--json"])
+        rc, ran = answer([*shlex.split(env["error"]["fix"])[1:], "--json"])
         assert rc == 0 and "shorts_outdated" not in ran["data"]
         assert answer(dry)[0] == 0

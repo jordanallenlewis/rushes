@@ -53,6 +53,27 @@ def clip_name(item: dict) -> str:
     return re.split(r"[\\/]", str(item.get("file") or ""))[-1]
 
 
+def given(outdir: Path) -> dict:
+    """The ``set`` and ``hardware`` of the command that made this run (``rushes run --set ... --hardware ...``)."""
+    try:
+        got = jload(Path(outdir) / "state.json").get("given") or {}
+    except (OSError, ValueError, AttributeError):
+        got = {}
+    return {"set": list(got.get("set") or []), "hardware": got.get("hardware")}
+
+
+def as_run(ctx: Ctx, paths: list[str]) -> Ctx:
+    """``ctx`` with the settings the run was given on its command line, which a page or a listing cannot know. A change
+    of the profile since is still seen."""
+    from ..pipeline import Ctx  # noqa: PLC0415
+    from ..profiles import load  # noqa: PLC0415
+
+    said = given(ctx.outdir)
+    if not said["set"] and not said["hardware"]:
+        return ctx
+    return Ctx(ctx.take, ctx.outdir, load(str(ctx.profile.path or ctx.profile.name), paths, said["hardware"], said["set"]))
+
+
 def shorts_outdated(ctx: Ctx, command: str = "") -> dict[str, str] | None:
     """Why the Shorts in out/ are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix`` (the
     command that makes them again). None when they are, and when the finished step made none.
@@ -81,16 +102,27 @@ def shorts_outdated(ctx: Ctx, command: str = "") -> dict[str, str] | None:
     if not done:
         return {"why": "the Shorts are not finished", "fix": command}
     if not _stands(ctx, "shorts"):
-        return {"why": "the Shorts were made before the last change to the edit, the captions or the settings", "fix": command}
+        from ..project_desk import sources  # noqa: PLC0415
+
+        if not sources(ctx.take):
+            why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
+            return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
+        why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
+        return {"why": why, "fix": command}
     if names is None or not all(_as_made(ctx, state, f"out/{name}") for name in ["shorts.json", *names]):
         return again  # the runner looks at the step's key only, so it is told to make them
     return None
 
 
 def _stands(ctx: Ctx, name: str) -> bool:
-    """Whether a run would leave the step ``name`` alone, and every step it is made from."""
+    """Whether a run would leave the step ``name`` alone, and every step it is made from: their keys are still right,
+    no edit waits (one made while a run reads edits.json), and the storyboard asks of them what it asked then."""
+    from .. import edit_log  # noqa: PLC0415
     from ..pipeline import load_stages, load_state, stage_graph  # noqa: PLC0415
+    from ..storyboard import approve  # noqa: PLC0415
 
+    if not edit_log.settle(ctx.take):
+        return False
     stages, records, skip = load_stages(), load_state(ctx)["stages"], ctx.p("stages.skip") or []
     deps, todo, seen = stage_graph(ctx.profile, stages), [name], set(skip)
     while todo:
@@ -100,7 +132,9 @@ def _stands(ctx: Ctx, name: str) -> bool:
             if not _finished(ctx, stages[n], records.get(n) or {}):
                 return False
             todo += deps[n]
-    return True
+    there = (ctx.take / edit_log.LOG).exists() or (ctx.take / "edits.json").exists()
+    was, asks = approve.asked(ctx), approve.wanted(ctx, edit_log.snapshot(ctx.take) if there else {})[0]
+    return all((was.get(n) or []) == (asks.get(n) or []) for n in seen)
 
 
 def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:
@@ -126,12 +160,40 @@ def _as_made(ctx: Ctx, state: dict, rel: str) -> bool:
     return now is not None and (not made or made.get("id") == now)
 
 
-def outdated_files(ctx: Ctx, names: list[str]) -> dict[str, str]:
+_TOLD: dict[str, tuple[str, dict[str, str]]] = {}  # run folder -> what it looked like, and the answer for it
+
+
+def _look(ctx: Ctx, names: list[str]) -> str | None:
+    """What the answer depends on, by the sizes and times of the files. For a page that asks again and again; publish
+    never goes by it."""
+    from ..pipeline import qa_inputs  # noqa: PLC0415
+
+    if (take := qa_inputs(ctx.take, ctx.profile)) is None:
+        return None
+    run = ctx.outdir
+    files = [run / "state.json", run / "storyboard.json", run.parent / "storyboard-modes.json", run / "out/shorts.json"]
+    files += sorted((run / "work/storyboard").glob("*.json")) + [run / "out" / n for n in names]
+    stats = [(str(f), s.st_size, s.st_mtime_ns) for f in files if f.is_file() and (s := f.stat())]
+    return repr((take, names, stats))
+
+
+def outdated_files(ctx: Ctx, names: list[str], paths: list[str] | None = None) -> dict[str, str]:
     """``file name -> why`` for the Shorts among ``names`` (files in out/) that are not of the edit as it is now, and
     for the ones left over from a run that made more. Never fails: a listing shows what is there."""
     clips = [n for n in names if re.fullmatch(r"short_\d+\.mp4", n)]
     if not clips:
         return {}
+    try:
+        ctx = as_run(ctx, paths or [])
+        look = _look(ctx, clips)
+        if look is None or _TOLD.get(str(ctx.outdir), ("", {}))[0] != look:
+            _TOLD[str(ctx.outdir)] = (look or "", _outdated(ctx, clips))
+        return dict(_TOLD[str(ctx.outdir)][1])
+    except (OSError, ValueError, RushesError):
+        return dict.fromkeys(clips, "Rushes cannot read what this Short was made from")
+
+
+def _outdated(ctx: Ctx, clips: list[str]) -> dict[str, str]:
     try:
         if said := shorts_outdated(ctx):
             return dict.fromkeys(clips, said["why"])
@@ -150,7 +212,7 @@ def check_short(ctx: Ctx, n: int, command: str) -> dict:
             f"publish refused: {said['why']}",
             stage="shorts",
             file="out/shorts.json",
-            fix=f"{said['fix']} (when that run had other --set values, give publish the same ones)",
+            fix=said["fix"],
         )
     p = ctx.outdir / "out" / "shorts.json"
     items = read_artifact(p, "shorts") if p.is_file() else []

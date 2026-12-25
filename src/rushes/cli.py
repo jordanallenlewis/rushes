@@ -143,12 +143,26 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
     return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
 
 
+def _shorts_asked(args: argparse.Namespace, outdir: Path) -> argparse.Namespace:
+    """``args`` with the --set and --hardware the run was given, unless this command has its own: the Shorts of such a
+    run are right, and the command that makes them again needs the same ones."""
+    from .publish.gate import given  # noqa: PLC0415
+
+    return args if args.set or args.hardware else argparse.Namespace(**{**vars(args), **given(outdir)})
+
+
 def _old_shorts(args: argparse.Namespace, ctx: Any, data: dict) -> str:
     """``data["shorts_outdated"]`` and a line of text, when the Shorts in out/ are not of the edit as it is now (a run
     that ended before them, a change since)."""
+    from .pipeline import Ctx  # noqa: PLC0415
     from .publish.gate import shorts_outdated  # noqa: PLC0415
 
-    old = shorts_outdated(ctx, _run_again(args)) if any((ctx.outdir / "out").glob("short_*.mp4")) else None
+    if not any((ctx.outdir / "out").glob("short_*.mp4")):
+        return ""
+    asked = _shorts_asked(args, ctx.outdir)
+    if asked is not args:
+        ctx = Ctx(take=ctx.take, outdir=ctx.outdir, profile=_load(asked))
+    old = shorts_outdated(ctx, _run_again(asked))
     if old is None:
         return ""
     data["shorts_outdated"] = old
@@ -198,6 +212,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
     ctx.retry_model = args.retry_model
+    ctx._shared["given"] = {"set": list(args.set), "hardware": args.hardware}
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
     # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
     from .profiles import load  # noqa: PLC0415
@@ -2076,7 +2091,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
         )
     meta = jload(meta_p)
     if short:
-        s = check_short(Ctx(take=take, outdir=outdir, profile=prof), args.short, _run_again(args))
+        asked = _shorts_asked(args, outdir)
+        s = check_short(Ctx(take=take, outdir=outdir, profile=_load(asked)), args.short, _run_again(asked))
         meta = dict(
             meta,
             video=s["file"],
@@ -2670,7 +2686,8 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     if missing:
         p["profile_missing"] = missing
     counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
-    _out(args, p, f"review pack: {p['path']} ({counts})", warnings=p["warnings"])
+    old = "" if missing else _old_shorts(args, ctx, p)  # the pack knows the last run only, not a change since
+    _out(args, p, f"review pack: {p['path']} ({counts}){old}", warnings=p["warnings"])
     return 0
 
 
