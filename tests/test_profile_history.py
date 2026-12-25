@@ -333,6 +333,46 @@ def test_an_agent_cannot_bring_a_level_back_through_another_base(tmp_path, monke
     assert (d / "mine.toml").read_text() == MINE
 
 
+@pytest.mark.parametrize("level", [True, False])
+def test_an_agent_cannot_replace_a_level_by_an_import(tmp_path, monkeypatch, level):
+    """A shared style never holds a level, so an import over the person's own profile would take theirs away."""
+    from rushes.cli import main
+
+    now = MINE + ('\n[review]\nlevel = "hands-on"\n' if level else "")
+    d = _mine(tmp_path, now)
+    out = tmp_path / "x" / "mine.rushes-profile.toml"
+    out.parent.mkdir()
+    assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(out)]) == 0
+    argv = ["profile", "import", str(out), "--dir", str(d), "--profile-path", str(d), "--yes"]
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(argv) == (2 if level else 0)
+    assert ((d / "mine.toml").read_text() == now) is level
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert main(argv) == 0
+
+
+def test_an_agent_cannot_replace_a_level_by_a_brand_kit(tmp_path, monkeypatch):
+    from rushes import style
+
+    d = _mine(tmp_path, now := MINE + '\n[review]\nlevel = "hands-on"\n')
+    (kit := tmp_path / "kit").mkdir()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    with pytest.raises(RushesError, match="cannot decide what you are asked"):
+        style.import_kit(kit, d, name="mine", extends="talking-head", force=True)
+    assert (d / "mine.toml").read_text() == now and not list(d.glob("*.bak-*"))
+
+
+def test_an_agent_is_told_who_can_repair_a_profile_that_does_not_load(tmp_path, capsys, monkeypatch):
+    from rushes.cli import main
+
+    d = _mine(tmp_path)
+    H.snapshot(d / "mine.toml", "older")
+    (d / "mine.toml").write_text("not [ toml")
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d), "--json"]) == 2
+    assert "yourself" in json.loads(capsys.readouterr().out)["error"]["fix"]
+
+
 def test_an_agent_restores_a_version_that_asks_the_same(tmp_path, monkeypatch):
     from rushes.cli import main
 

@@ -9,6 +9,7 @@ written. Nothing here decides a value: the callers propose, the schema checks (`
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,22 @@ def not_an_agent(fix: str = "answer it yourself") -> None:
 
     if origin.guarded():
         raise RushesError("usage", "an agent session cannot decide what you are asked", fix=fix)
+
+
+def keep_what_is_asked(now: Callable[[], Any], then: Callable[[], Any], fix: str) -> None:
+    """An agent session puts no profile (``then``) in the place of another (``now``) that asks the person something else:
+    their level, the storyboard or the sign-off (``[review]``, what it inherits included). A person may."""
+    from . import origin  # noqa: PLC0415
+    from .profiles import ProfileError  # noqa: PLC0415
+
+    if not origin.guarded():
+        return
+    try:
+        same = now().section("review") == then().section("review")
+    except ProfileError as e:  # it does not load, so nothing says what the person is asked
+        raise RushesError("usage", f"an agent session cannot tell what you are asked: {e}", fix=fix) from None
+    if not same:
+        not_an_agent(fix)
 
 
 def write(
