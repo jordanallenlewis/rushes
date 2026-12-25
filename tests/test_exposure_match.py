@@ -464,6 +464,38 @@ def test_a_match_stops_where_highlights_would_clip():
     assert held <= 0.2
 
 
+def dimmed(share, sky=None):
+    """A white studio whose first seconds are faded: every pixel at ``share`` of what the same view shows later."""
+    rgb = np.empty((160, 36, 64, 3), np.uint8)
+    rgb[:] = 250
+    rgb[:, 20:, :] = (200, 190, 180)
+    rgb[:, :10, :12] = 90
+    rgb[:, 8:30, 22:42] = (150, 118, 100)
+    rgb[:60] = np.rint(rgb[:60] * share)
+    if sky:
+        rgb[:, :8, 14:] = sky
+    return rgb, [dict(t=i / 5, box=[0.36, 0.25, 0.28, 0.5]) for i in range(80)]
+
+
+def test_an_evenly_dimmed_part_comes_all_the_way_back(tmp_path):
+    """A programme that fades its opening: the curve would stop at the white wall and leave the face dark."""
+    rgb, faces = dimmed(0.64)
+    pieces, p, rec, _ = plan(rgb, faces=faces)
+    first, last = rec["stretches"][0], rec["stretches"][-1]
+    assert first["start"][4] == pytest.approx(1 / 0.64, abs=0.04)
+    assert first["after"]["face"] == pytest.approx(last["after"]["face"], abs=3)
+    path = video(tmp_path, rgb)
+    out = pixels(path, f"[0:v]{filters(timeline(p, 'main', pieces, FPS), 0, len(rgb)).lstrip(',')}[v]").astype(int)
+    assert abs(out[20] - out[120]).max() <= 4  # light and colour
+
+
+def test_a_lamp_that_did_not_dim_is_not_blown_out():
+    """The same fade, but the sky in the window stayed as it was: that is other light, not a faded picture."""
+    rgb, faces = dimmed(0.64, sky=(225, 228, 232))
+    rec = plan(rgb, faces=faces)[2]
+    assert all(s["start"][4] == s["end"][4] == 1 for s in rec["stretches"])
+
+
 def test_a_handheld_walk_keeps_its_light():
     """The same view for eight seconds while the camera sways with the walk and passes from sun into shade."""
     rng = np.random.default_rng(3)
