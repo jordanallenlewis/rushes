@@ -115,6 +115,11 @@ with the measurements and sources.
 **Do I need an AI model or an API key?** No. If you want AI suggestions, use a local model, an API or a program you are
 already signed in to ([models](docs/models.md)).
 
+**Why not just ask Claude or ChatGPT to edit my video?** You can, and it will write you commands to run. Rushes is the
+rest of the job: it listens to and looks at the recording itself, shows a storyboard and a player, gives a reason for
+every cut, lets you undo any one of them without starting again, keeps your style for the next video, and checks the
+result. A chat can also [drive Rushes](docs/how-to/mcp.md).
+
 **Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
 
 **How is it different from other editors?** [An honest comparison](docs/explanation/comparison.md).
