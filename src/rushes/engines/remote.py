@@ -107,11 +107,11 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .. import filters
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
 from ..util import log, user_cache_dir
-from .. import filters
 from . import lanes
 from .ports import (
     ENGINE_BACKENDS,
@@ -2377,9 +2377,7 @@ def wrap(
             book.idle(c, m.id, left_out(engine, c), say=False)
         if left_out(engine, lead)["code"] != "busy":  # a busy one may still be waited for
             lead, nobody = _nobody(engine, clients)
-    rem = RemoteEngine(
-        engine, lead, policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book
-    )
+    rem = RemoteEngine(engine, lead, policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book)
     if probe:
         try:
             rem.client.health()

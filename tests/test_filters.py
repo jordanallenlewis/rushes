@@ -31,7 +31,9 @@ def wheel(files: dict[str, str]) -> bytes:
 def app(tmp_path, monkeypatch):
     """An engine of the desktop app, and a server with the two files of its list."""
     files = {
-        "/torch.whl": wheel({"torch/__init__.py": "raise ImportError('broken card')", "torch/include/x.h": "x", "torch/a.lib": "x"}),
+        "/torch.whl": wheel(
+            {"torch/__init__.py": "raise ImportError('broken card')", "torch/include/x.h": "x", "torch/a.lib": "x"}
+        ),
         "/small.whl": wheel({f"{FAKE}.py": "HERE = 1", "data.txt": "y" * 5000}),
     }
     asked: list[tuple[str, str | None]] = []

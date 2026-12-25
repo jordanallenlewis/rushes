@@ -27,13 +27,17 @@ from packaging.markers import Marker
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from rushes.filters import wanted  # noqa: E402
+
 OUT = ROOT / "src" / "rushes" / "data" / "graphics_filters.json"
 PYTHON = "3.13"  # the app's Python (scripts/desktop_stage.py)
 INDEX = "https://download.pytorch.org/whl"
 # torch.compile's code generator, which skin and blur never use: it would be the largest file after the libraries
 LEFT_OUT = frozenset({"triton"})
 SYSTEMS = {
-    "linux-x86_64": ({"sys_platform": "linux", "platform_machine": "x86_64", "platform_system": "Linux"}, r"manylinux[^/]*x86_64"),
+    "linux-x86_64": (
+        {"sys_platform": "linux", "platform_machine": "x86_64", "platform_system": "Linux"},
+        r"manylinux[^/]*x86_64",
+    ),
     "windows-amd64": ({"sys_platform": "win32", "platform_machine": "AMD64", "platform_system": "Windows"}, r"win_amd64"),
     "macos-arm64": ({"sys_platform": "darwin", "platform_machine": "arm64", "platform_system": "Darwin"}, r"macosx_[^/]*arm64"),
 }
@@ -72,7 +76,9 @@ def wheel(package: dict, tag: str) -> dict:
     fits = [
         w
         for w in package.get("wheels") or []
-        if re.search(rf"-(?:{abi}-{abi}-(?:[^/]*\.)?{tag}[^/]*|(?:py2\.)?py3-none-(?:any|(?:[^/]*\.)?{tag}[^/]*))\.whl$", w["url"])
+        if re.search(
+            rf"-(?:{abi}-{abi}-(?:[^/]*\.)?{tag}[^/]*|(?:py2\.)?py3-none-(?:any|(?:[^/]*\.)?{tag}[^/]*))\.whl$", w["url"]
+        )
     ]
     if len(fits) != 1 or not fits[0]["hash"].startswith("sha256:"):
         raise SystemExit(f"expected one wheel of {package['name']} for {tag}, found {len(fits)}")
