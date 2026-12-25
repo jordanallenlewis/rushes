@@ -106,6 +106,24 @@ def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch, tmp_path):
     assert ClockWatch(tmp_path / "another").right()
 
 
+def test_a_studio_that_opens_with_a_wrong_clock_empties_no_trash(tmp_path, monkeypatch, clock):
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    from .test_serve_api import make_client
+
+    root = tmp_path / "root"
+    take = _project(root)
+    projects.delete(take, ["talking-head"])
+    with make_client(root):  # the studio sees the right time
+        assert len(projects.trash_list(take)) == 1
+    clock.shift = 400 * DAY  # and is opened again with a clock that is a year ahead
+    with make_client(root):
+        assert len(projects.trash_list(take)) == 1
+    clock.shift = 0.0
+    with make_client(root):
+        assert len(projects.trash_list(take)) == 1
+
+
 def test_a_server_that_did_not_answer_is_asked_again_after_the_clock_went_back(monkeypatch, clock):
     from rushes.generate import wangp
 
