@@ -423,6 +423,36 @@ def test_a_broken_word_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path)
     assert "fi-" in said and captions == shown
 
 
+def _warned(tmp_path):
+    return [w for w in read_artifact(tmp_path / "run" / "work" / "edl.json", "edl")["warnings"] if "opposite" in w]
+
+
+def test_a_negation_before_a_new_sentence_is_heard_and_written(tmp_path):
+    lines = ["Hello there everyone.", "That is not- It is nothing new.", "And then it worked."]
+    _, said, captions = _heard_again(tmp_path, {5}, trims="remove", lines=lines)
+    assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+@pytest.mark.parametrize("negation", ["not-", "never-", "no-", "cannot-", "nicht-", "pas-", "kein-"])
+def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negation, trims):
+    """ "I do not- eat meat" never becomes "I do eat meat", whatever the storyboard shows."""
+    lines = ["Hello there everyone.", f"I do {negation} eat meat.", "And then it worked."]
+    _, said, captions = _heard_again(tmp_path, {5}, trims=trims, lines=lines)
+    assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+def test_a_negation_that_is_still_heard_is_in_the_captions(tmp_path):
+    """No clean cut is possible: the captions say what the sound says. A stutter in front of the "not" is still left out."""
+    for name, line, shown in (
+        ("filler", "I do not- uh, eat meat.", "I do not- uh, eat meat."),
+        ("stutter", "I do no- not eat meat.", "I do not eat meat."),
+    ):
+        (folder := tmp_path / name).mkdir()
+        _, said, captions = _heard_again(folder, {5}, voice=False, lines=["Hello there everyone.", line, "And then it worked."])
+        assert line in said and shown in captions and _warned(folder) == []
+
+
 def test_the_opening_line_plays_again_in_its_place(tmp_path):
     ctx, edl, said = cut_of(tmp_path, [{"line": 3, "again": True}, {"line": 0}, {"line": 1}, {"line": 3}])
     assert said == f"{SAID[3]} {SAID[0]} {SAID[1]} {SAID[3]}"

@@ -111,6 +111,13 @@ _DOUBLED = {
         "pre": "press pregnancy premiere", "post": "postmodern",
     }.items()
 }  # fmt: skip
+# Without one of these a sentence can say the opposite. They hold in every language, like the lists above.
+_NEGATIONS = frozenset(
+    """not no never none nobody nothing nowhere neither nor without cannot
+    nicht nichts nie niemals niemand kein keine keinen keinem keiner keines ohne weder
+    pas jamais rien sans aucun aucune nunca nada nadie sin tampoco ningún ninguno ninguna non mai niente nulla nessuno nessuna senza
+    não nem ninguém nenhum nenhuma sem niet niets nooit niemand geen zonder inte aldrig ingen inget inga utan""".split()
+)
 _BEFORE_A_LETTER = frozenset("a an the my his her got get gets getting and or with of".split())  # "got an A- at school"
 _UNITS = frozenset("h hr min sec s ms m km cm mm kg g mg l ml kb mb gb tb w kw kwh v hz khz mhz ghz mph kmh ft lb oz".split())
 # Without the ones that are articles as well ("un", "een").
@@ -513,12 +520,12 @@ def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int, unsure: bool
     """Word ``k`` is marked as broken off ("New-") and the speaker went on with something else: with the whole word ("cli-
     climate"), or after a filler. Broken off is the rule there; what stays is known to be a word (``_written_apart``,
     ``_first_half``). ``unsure``: a second witness did not hear the piece, so only numbers and the like stay, and a piece
-    that is no known word goes in front of any word ("the vehi- car")."""
+    that is no known word and no negation goes in front of any word ("the vehi- car")."""
     if nw[nxt].startswith(nw[k]) and len(nw[nxt]) > len(nw[k]):
         return unsure or not _written_apart(words, nw, k, nxt)
     if nxt > k + 1:
         return not (_counts(words, nw, k, nxt) if unsure else _first_half(words, nw, k, nxt))
-    known = nw[k] in _WHOLE_FRONTS | _FIRST_HALVES or not _piece(words[k]["w"])[1:].islower()
+    known = nw[k] in _WHOLE_FRONTS | _FIRST_HALVES | _NEGATIONS or not _piece(words[k]["w"])[1:].islower()
     return unsure and not known and _half_a_word(words, nw, k) and not _counts(words, nw, k, nxt)
 
 
@@ -758,7 +765,7 @@ def broken_words(
         if back is not None:
             return range(back, k + 1)
         plain = piece.islower() and len(piece) > 1 and nw[k] not in _WHOLE_FRONTS
-        if n >= _BROKEN_REACH or not (unsure or plain or _no_word(words[k]["w"], lang)):
+        if n >= _BROKEN_REACH or nw[k] in _NEGATIONS or not (unsure or plain or _no_word(words[k]["w"], lang)):
             return None
         if nw[k] == "st" and not unsure:  # "He lives on Main st- It is ..."
             return None
@@ -781,6 +788,17 @@ def broken_words(
             out.update(gone)
         elif _broken_off(words, nw, k, after[0], unsure):
             out.add(k)
+    return out
+
+
+def lost_negations(words: list[dict], gone: Set[int], lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> set[int]:
+    """The broken-off words in ``gone`` that are a negation ("not-"), unless the speaker went on with it ("no- not")."""
+    out = set()
+    for k in gone:
+        if norm(_piece(words[k]["w"])) in _NEGATIONS:
+            after = next((norm(w["w"]) for w in words[k + 1 :] if not is_filler(w["w"], lang, extra)), "")
+            if not (after in _NEGATIONS and after.startswith(norm(words[k]["w"]))):
+                out.add(k)
     return out
 
 

@@ -2320,6 +2320,12 @@ def build_edl(
             playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
             single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes, only=touched)
         warn_edges += [WORD_CUT + said for d in taken if (said := wordlib.note(d, words))]
+    lang, own = str(ctx.p("transcribe.language", "en")), list(ctx.p("cut.filler_words") or [])
+    warn_edges += [
+        f'{WORD_CUT}"{words[k]["w"].strip(",.…")}" at {words[k]["t0"]:.2f}s was taken for a broken-off word; without it the sentence '
+        "can say the opposite. Listen there; edits.json keep_trims keeps it (work/trims.json lists the anchor)"
+        for k in sorted(trimlib.lost_negations(words, removed - asked_out, lang, own))
+    ]
     if no_word:
         warn_edges.append(f"{WORD_CUT}no word is found at {', '.join(no_word)} (edits.json cut_words): take it out again")
     hand_spans = [(d["cut0"], d["cut1"]) for d in taken if "cut0" in d]
@@ -2595,15 +2601,15 @@ def build_edl(
     if left_out:
         edl["trimmed_words"] = sorted(left_out)  # captions leave these words out
     clean = ctx.p("captions.clean_repeats", False)
-    lang = str(ctx.p("transcribe.language", "en"))
     protected = {i for i, sid in sent_of.items() if sid in keep_ids}
     dropped = trimlib.caption_only(found, words, clean_repeats=clean, protected=protected, lang=lang)
     veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
+    veto |= trimlib.lost_negations(words, set(range(len(words))), lang, own)  # a "not-" that is heard is written
     if clean:
-        half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or []), guess=True) - protected - veto
+        half = trimlib.broken_words(words, lang, own, guess=True) - protected - veto
         dropped |= half - (board.sure if board is not None else set())  # what the storyboard shows is written
     if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
-        half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or []), unsure=True) - protected - veto
+        half = trimlib.broken_words(words, lang, own, unsure=True) - protected - veto
         dropped |= (half & board.kept_words) - board.sure
     dropped.difference_update(removed)
     if dropped:

@@ -1,0 +1,1 @@
+A "not-" or "never-" that only the full transcript heard is no longer cut as a broken-off word, so a sentence never turns into its opposite. Where a word of negation is cut as a broken-off word all the same, the edit has a warning with the word and its time.
