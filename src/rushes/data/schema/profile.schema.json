@@ -4121,16 +4121,8 @@
      "description": "selfDeclaredMadeForKids."
     },
     "synthetic_media": {
-     "type": [
-      "boolean",
-      "string"
-     ],
-     "description": "Whether the upload details say that the video contains generated media (containsSyntheticMedia). auto: yes when the video or its thumbnail shows a generated picture or clip, or its voice was generated; true or false: always so.",
-     "enum": [
-      "auto",
-      true,
-      false
-     ]
+     "type": "boolean",
+     "description": "containsSyntheticMedia (realistic altered or generated content)."
     },
     "paid_placement": {
      "type": "boolean",

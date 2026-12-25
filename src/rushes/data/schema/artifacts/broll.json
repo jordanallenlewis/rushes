@@ -200,7 +200,7 @@
           },
           "generated": {
             "type": "object",
-            "description": "only when the span shows generated media: provider and model, for an insert with a generate prompt (rushes#259) also prompt and asset; that insert keeps the speaker on screen (layout screen+cam)"
+            "description": "only when the span shows generated media (an insert with a generate prompt, rushes#259): provider, model, prompt, asset; such a span keeps the speaker on screen (layout screen+cam)"
           },
           "picture": {
             "type": "object",

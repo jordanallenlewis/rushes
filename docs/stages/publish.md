@@ -37,7 +37,7 @@ Alternatives:
 | `publish.target` | `"youtube"` | `youtube`, or `none` to only print the request (same as `--dry-run`). |
 | `publish.privacy` | `"private"` | `private`, `unlisted` or `public`. `--privacy` on the command line overrides it. |
 | `publish.made_for_kids` | `false` | `selfDeclaredMadeForKids`. |
-| `publish.synthetic_media` | `"auto"` | `containsSyntheticMedia`. `"auto"`: true when the video or its thumbnail shows a generated picture or clip, or its voice was generated. `true` or `false`: always so. |
+| `publish.synthetic_media` | `false` | `containsSyntheticMedia` (realistic altered or generated content). |
 | `publish.paid_placement` | `false` | Declares paid product placement. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id to add the upload to. |

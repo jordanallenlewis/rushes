@@ -2026,7 +2026,6 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
-    from . import made_media  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
@@ -2058,19 +2057,13 @@ def cmd_publish(args: argparse.Namespace) -> int:
             chapters=[],
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
-    meta = made_media.declared(
-        meta, take, outdir, prof, settled=True
-    )  # also for a video made before Rushes looked for this itself
-    made = meta.get("generated") or {}
     privacy = args.privacy or prof.get("publish.privacy", "private")
     screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if args.dry_run or prof.get("publish.target") == "none":
             dry = {"dry_run": True, "part": part, "body": body, **({"end_screen": screen} if screen else {})}
-            dry |= {"generated": made} if made else {}
-            says = [made["say"]] if made else []
-            _out(args, dry, "\n".join([json.dumps({"part": part, "body": body}, indent=1), *says, *checklist(screen)]))
+            _out(args, dry, "\n".join([json.dumps({"part": part, "body": body}, indent=1), *checklist(screen)]))
             return 0
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:

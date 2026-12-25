@@ -57,24 +57,11 @@ Alternatives:
 | `package.language` | `"en"` | Default language of the metadata. |
 | `package.title_max` | `100` | Maximum title length. |
 | `publish.privacy` | `"private"` | Written to the status block. |
-| `publish.made_for_kids`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
-| `publish.synthetic_media` | `"auto"` | Whether the metadata says that the video contains generated media; see below. |
+| `publish.made_for_kids`, `publish.synthetic_media`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id. |
 | `brand_values.links`, `brand_values.credits` | from the brand file | Fill `{links}` and `{credits}`. |
 | `lint.banned`, `lint.proper` | `[]`, `{}` | Banned text fails the stage; `proper` fixes spelling in title and description. |
-
-### Generated media
-
-With `publish.synthetic_media = "auto"` Rushes looks for it itself (`rushes.made_media`) and sets
-`status.containsSyntheticMedia` to true when the video shows a clip or picture a generator made, a drawn scene with made
-pictures, a voice from `rushes voiceover`, or when the thumbnail that goes with it holds a generated picture. A file of
-your own counts when it carries a record of being generated: the one Rushes writes, or the `trainedAlgorithmicMedia`
-mark other programs write. Cards and icons drawn by code, retouching, music and sound effects do not count.
-
-`generated` in `out/meta.json` names what was found, and **Outputs** says it in one sentence. The thumbnails are made
-after this step, so the end of the run completes the file, and `rushes publish` looks once more. `true` or `false` in the
-profile, or `--set publish.synthetic_media=false` for one run, always wins.
 
 ## Inputs and outputs
 

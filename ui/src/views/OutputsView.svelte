@@ -127,8 +127,8 @@
   const meta = $derived.by(() => {
     try {
       if (!texts['out/meta.json']) return null;
-      const raw = JSON.parse(texts['out/meta.json']) as { title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] }; generated?: { say?: string } };
-      return { title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [], generated: raw.generated?.say ?? null };
+      const raw = JSON.parse(texts['out/meta.json']) as { title?: string; description?: string; tags?: string[]; snippet?: { title?: string; description?: string; tags?: string[] } };
+      return { title: raw.title ?? raw.snippet?.title, description: raw.description ?? raw.snippet?.description, tags: raw.tags ?? raw.snippet?.tags ?? [] };
     } catch {
       return null;
     }
@@ -399,7 +399,6 @@
           {:else}
             <p class="dim">{out && !out.text ? 'This version of rushes serve cannot send text files yet.' : 'Written by the “Title and description” step.'}</p>
           {/if}
-          {#if meta?.generated}<div class="field" data-testid="generated-media"><span class="label">Generated media</span><p>{meta.generated}</p></div>{/if}
           {@render formats(current)}
         </div>
       {:else if current.kind === 'captions'}

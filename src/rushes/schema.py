@@ -2730,12 +2730,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["private", "unlisted", "public"]},
         ),
         "made_for_kids": (B, "selfDeclaredMadeForKids.", {}),
-        "synthetic_media": (
-            [B, S],
-            "Whether the upload details say that the video contains generated media (containsSyntheticMedia). auto: yes when "
-            "the video or its thumbnail shows a generated picture or clip, or its voice was generated; true or false: always so.",
-            {"enum": ["auto", True, False]},
-        ),
+        "synthetic_media": (B, "containsSyntheticMedia (realistic altered or generated content).", {}),
         "paid_placement": (B, "Declares paid product placement.", {}),
         "publish_at": (S, "ISO 8601 time for a scheduled publish (privacy stays private until then).", {}),
         "playlist": (S, "Playlist id to add the upload to (empty = none).", {}),

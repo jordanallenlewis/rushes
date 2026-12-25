@@ -339,7 +339,7 @@ def test_the_film_plays_the_end_of_the_clip(tmp_path):
 @needs_ffmpeg
 def test_from_the_words_to_the_finished_film(tmp_path, capsys, monkeypatch):
     """The whole way: a project whose words say "today", a map of the profile that runs from 1880 to 2023 (red, then lime for
-    its last years) with ``layout = "screen"``, a storyboard, its approval, the film and its upload details."""
+    its last years) with ``layout = "screen"``, a storyboard, its approval and the film."""
     from rushes.cli import main
 
     from .test_broll_stage import _ff, _frames, _run, _take
@@ -354,7 +354,6 @@ def test_from_the_words_to_the_finished_film(tmp_path, capsys, monkeypatch):
     (clips := tmp_path / "clips").mkdir()
     halves = "color=c=red:s=640x360:r=30:d=6[a];color=c=lime:s=640x360:r=30:d=4[b];[a][b]concat=n=2:v=1"
     _ff("-f", "lavfi", "-i", halves, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", clips / "map.mp4")
-    (clips / "map.mp4.json").write_text(json.dumps({"generated": True, "provider": "local:x"}))
     toml = tmp_path / "br.toml"
     head = toml.read_text().split("[broll.inserts.map]")[0]
     toml.write_text(
@@ -377,19 +376,6 @@ def test_from_the_words_to_the_finished_film(tmp_path, capsys, monkeypatch):
     shown = film[sp["f0"] + 1 : sp["f1"] - 1]
     lime = (shown[..., 1] > 180) & (shown[..., 0] < 80) & (shown[..., 2] < 80)
     assert lime.mean() > 0.99, "only the last years of the map, over the whole frame, without the speaker"
-    args = ["run", str(folder), *prof, "--hardware", "cpu", "--only", "package"]
-    main(
-        [
-            *args,
-            *(
-                x
-                for s in ("cut.lead_in=0", "cut.tail=0", "qa.min_lead_s=0", "qa.min_tail_s=0", "review.storyboard=ask")
-                for x in ("--set", s)
-            ),
-        ]
-    )
-    meta = read_artifact(out / "out/meta.json", "meta")
-    assert meta["status"]["containsSyntheticMedia"] is True and "the clip “map” at 0:02" in meta["generated"]["say"]
 
 
 @needs_ffmpeg
