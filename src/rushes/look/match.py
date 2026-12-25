@@ -22,7 +22,7 @@ from .read import apart, rgb_of
 
 SCHEMA = "rushes.look-match/1"
 ENOUGH = 0.5  # with less of the look compared than this share of its weight, a score would say nothing
-CHANCE = 0.3  # what two videos that have nothing to do with each other agree on (1560 pairs of made clips: 0.35 in the middle)
+CHANCE = 0.3  # what two videos that have nothing to do with each other agree on (`python -m tests.look_set strangers`)
 COMMON = 0.25  # the weight of agreeing on what nearly every video has
 TITLES = {
     "words": "How words are shown", "letters": "Letters", "case": "Capitals", "size": "Size of the letters", "place": "Where they stand",
@@ -84,7 +84,8 @@ def _part(name: str, a: Callable, b: Callable) -> tuple[float, bool] | None:  # 
             return 0.0, False
         if a("text.kind") == "large":
             return float(a("text.side") == b("text.side")), a("text.side") == "both"
-        return _fall(abs(a("text.y") - b("text.y")), 0.03, 0.16), a("text.y") > 0.84
+        beside = a("text.side", "middle") == b("text.side", "middle")
+        return _fall(abs(a("text.y") - b("text.y")), 0.03, 0.16) * (1.0 if beside else 0.5), a("text.y") > 0.84 and beside
     if name == "ink":
         light = all(v > 225 for v in rgb_of(a("colour.ink")))
         return _colour(a("colour.ink"), b("colour.ink")), light

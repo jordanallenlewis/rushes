@@ -111,7 +111,15 @@ in one of the two is shown and not counted, and so is a question nobody answered
 the profile, and what Rushes has no setting for, is named with the reason and not counted. With less than half of the look left to
 compare there is no score.
 
-<!-- match -->
+| | Score |
+|---|---|
+| A video against itself, 37 made ones | 100; one has no score, because too little of it could be read |
+| Five made references in unlike looks against each other | 0 to 5 |
+| Clips drawn by lot (`python -m tests.look_set strangers`), 930 pairs | 9 in the middle, 90 % under 40, the highest 97 |
+| An edit of the sample take against its own look, what was wanted left out | 80 or more, in `tests/test_look_e2e.py` |
+
+The clips drawn by lot share faces, colours and places from a short list, so some pairs come out as twins by chance: the pair with 97
+has the same face, size, colour, height and entrance. A high score means "looks alike", not "was made from it".
 
 No person has yet picked references from results alone.
 

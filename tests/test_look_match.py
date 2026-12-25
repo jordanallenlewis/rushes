@@ -143,6 +143,12 @@ def test_strangers_that_share_only_what_most_videos_have_score_nothing():
     assert 45 <= compare(a, c)["score"] <= 75
 
 
+def test_captions_flush_left_are_not_where_captions_in_the_middle_are():
+    b = copy.deepcopy(CAPTIONS)
+    b["values"]["text.side"] = _v("left")
+    assert next(p for p in compare(CAPTIONS, b)["parts"] if p["part"] == "place")["score"] == 50
+
+
 def test_an_answer_that_confirms_the_guess_counts(tmp_path):
     look = _unread("text.serif")
     save.save(look, "mine", answers={"letters": "serif"}, directory=tmp_path)
