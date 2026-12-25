@@ -87,9 +87,10 @@ def _all_ask(texts: dict[Path, Any], kinds: set[str], extra: list[str], read: di
     from . import profiles as P  # noqa: PLC0415
 
     with P.as_if(texts, kinds, read):
-        files = {q.resolve() for d in P.search_path(extra) for q in d.glob("*.toml")} | {f.resolve() for f in texts}
+        there = {q for d in P.search_path(extra) for q in d.glob("*.toml")} | texts.keys()
+        files = {f.resolve() for f in there}
         rows: dict[Path | str, tuple[dict, str]] = {f: _asks(f, extra) for f in files}
-        for name in {f.stem for f in files}:
+        for name in {f.stem for f in there}:  # as it stands in the folder: a link has the name, not the file it leads to
             try:
                 rows[name] = rows[P.find(name, extra)]
             except (P.ProfileError, KeyError, RuntimeError):  # a file outside the search path has no name

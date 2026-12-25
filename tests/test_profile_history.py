@@ -554,6 +554,28 @@ def test_an_agent_cannot_change_a_level_through_what_a_style_builds_on(tmp_path,
     assert (home / "base-one.toml").read_text() == now
 
 
+def test_an_agent_cannot_change_a_level_of_a_profile_that_is_a_link(tmp_path, home, agent, capsys):
+    """The person's file may have another name than the profile, as in a folder with all their settings."""
+    from rushes.cli import main
+
+    (tmp_path / "dotfiles").mkdir()
+    (kept := tmp_path / "dotfiles" / "mine-profile.toml").write_text(now := MINE + LEVEL)
+    try:
+        (home / "mine.toml").symlink_to(kept)
+    except OSError:
+        pytest.skip("this system makes no links here")
+    agent()
+    for argv in (
+        _style_import(tmp_path, "mine", "vlog", "--out", "profiles"),  # found before the person's, for runs from here
+        [*_answers(tmp_path, name="mine", base_profile="vlog"), "--dir", "profiles"],
+        _style_import(tmp_path, "mine", "vlog", "--out", str(home), "--force"),
+    ):
+        assert main(argv) == 2, argv
+        assert "cannot decide what you are asked" in capsys.readouterr().err
+    assert kept.read_text() == now and (home / "mine.toml").is_symlink() and not (tmp_path / "here" / "profiles").exists()
+    assert main(_style_import(tmp_path, "mine-profile", "vlog", "--out", "profiles")) == 0  # no profile has this name
+
+
 def test_an_agent_cannot_make_the_base_a_style_waits_for_ask_less(tmp_path, home, monkeypatch):
     from rushes.cli import main
 
