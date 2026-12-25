@@ -117,11 +117,14 @@ _WARMER = set(
 )
 # after "1900" and the like: words that end in "s" and are no things to count, in English and where French, Spanish and
 # German put a year in front of them
-_OF = {"of", "de", "del", "von", "en", "im", "um", "anno"}  # "the map of 1900 shows", but "they played 2000 shows"
+_OF = {"of", "de", "del", "von", "en", "im", "anno"}  # "the map of 1900 shows", but "they played 2000 shows"
 _NO_THINGS = set(
     "shows looks marks stands sees seems remains stays begins starts ends brings makes gives comes goes becomes feels means says tells "
-    "lies lets takes keeps turns proves appears always perhaps besides across towards nevertheless versus unless thus less does "
-    "dans sans sous vers mais puis plus après depuis alors pues antes después entonces menos eines dieses bereits damals als".split()
+    "lies lets takes keeps turns proves appears less does".split()
+)
+_LITTLE = set(  # these are never things to count
+    "always perhaps besides across towards nevertheless versus unless thus dans sans sous vers mais puis après depuis alors "
+    "pues antes después entonces menos eines dieses bereits damals".split()
 )
 # "today we are at 1.5 degrees", "today we have less ice": what we are and have is about the world where one of these is said
 _WORLD = _WARMER | set(
@@ -205,6 +208,8 @@ def _ends_a_stretch(toks: list[str], i: int) -> bool:
         j -= 1
     others = 2  # "from the cool 1950s to now"
     while j >= 0 and toks[j] not in ("between", "from"):
+        if toks[j] in _UP_TO and not (toks[j] == "and" and toks[j - 1] in ("hundred", "thousand")):
+            return False  # it has its end already: "between 1950 and 1980, and now we go on"
         known = _in_a_year(toks[j]) or toks[j] in _MONTHS or toks[j] in _BETWEEN - {"it", "is", "was", "were"} or toks[j] == "ago"
         others -= not known
         if others < 0:
@@ -420,7 +425,12 @@ def _counts(raw: list[str], toks: list[str], i: int, n: int, year: int) -> bool:
     if after in _COUNTED:
         return round_ or before not in _WHEN
     several = (
-        round_ and len(after) > 3 and after.endswith("s") and after != "this" and not (after in _NO_THINGS and before in _OF)
+        round_
+        and len(after) > 3
+        and after.endswith("s")
+        and after != "this"
+        and after not in _LITTLE
+        and not (after in _NO_THINGS and before in _OF)
     )
     return after == "of" or (several and before not in _WHEN and then not in ("a", "an", "the", "its"))
 
