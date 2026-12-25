@@ -241,7 +241,10 @@ def test_half_of_the_video_never_goes_however_often_the_plan_is_settled():
     bad = [k * size for k in range(2)], [k * size + size - 1 for k in range(5, 8)]  # no start in two lines, no end in three
     units, _, _ = _sketch(*bad, texts=texts)
     look, prof = spoken(texts), profile()
-    story, plan = Story(SimpleNamespace(profile=prof, take=None), look, units, lambda *a, **k: None), rules_plan(look, units, prof)
+    story, plan = (
+        Story(SimpleNamespace(profile=prof, take=None), look, units, lambda *a, **k: None),
+        rules_plan(look, units, prof),
+    )
     assert list(plan.drop.values()) == [board.NO_START] * 2  # three more would be over half
     seconds = {u["n"]: u["s"] for u in units}
     for _ in range(3):
