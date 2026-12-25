@@ -2,8 +2,8 @@
 
 A source can cut away while the presenter is still talking: a stylised glitch transition into a title card, or a card
 that starts a frame or two before the last word's voice has died away. The cut keeps the words, so the piece's source
-range crosses a hard picture cut (``analysis.json`` ``scenes``) into a shot that is not the presenter's. Every
-per-piece stage (matte, skin, bokeh) then works on that foreign picture, and the master shows it.
+range crosses a hard picture cut (``analysis.json`` ``scenes``) into a shot that is not the presenter's. Without
+a hold every per-piece stage (matte, skin, bokeh) would work on that foreign picture, and the master would show it.
 
 `foreign_spans` splits a piece's source range at the scene cuts inside it and marks a stretch **foreign** when
 
@@ -11,7 +11,7 @@ per-piece stage (matte, skin, bokeh) then works on that foreign picture, and the
   (``activity`` at or above `TRANSITION_ACTIVITY`, the analyze stage's ``SCENE_MIN``), or
 - the presenter is gone: fewer than half of its face-track samples hold a face,
 
-while another stretch of the same piece does show the presenter (a piece with no presenter anywhere, such as a screen
+while another stretch of the same piece shows the presenter for at least `OWN_S` (a piece with no presenter anywhere, such as a screen
 recording, never holds; two camera angles of the presenter are both "own" shots and never hold).
 
 The cut stage stores each foreign stretch as a hold (``edl.json`` piece ``hold``: ``[k0, k1]`` frame offsets inside the
@@ -40,9 +40,11 @@ T = TypeVar("T")
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
-OWN_S = 0.05  # a presenter seen for less than this (a frame) is a sliver of a neighbouring shot, not the piece's own shot
-EARLY_S = 0.1  # a face sample shows a frame up to half of the 5 a second later: this close before a cut, maybe the next shot
-SCENE_S = 1e-4  # analysis.json keeps a scene's start to this
+OWN_S = (
+    0.05  # a presenter seen for less than this (one to three frames) is a sliver of a neighbouring shot, not the piece's own shot
+)
+EARLY_S = 0.1  # a face sample shows a frame up to this much later: so close before a cut it may be the next shot's
+SCENE_S = 6e-4  # a scene's start in analysis.json is this exact, and so are the times in a recording that counts in ms
 EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
 
@@ -86,6 +88,8 @@ def foreign_spans(
                 inside = [min(after, key=lambda s: float(s["t"]))]
             else:
                 inside = [min(faces, key=lambda s: abs(float(s["t"]) - (a + b) / 2))]
+        if b < src1:  # a sample just before a cut may show the next shot already: the ones that surely lie here decide
+            inside = [s for s in inside if not a <= float(s["t"]) or float(s["t"]) <= b - EARLY_S] or inside
         if a == src0 and b < src1:  # the piece's start: the samples that surely lie in the shot it starts in
             since = max((float(s) for s in scenes if float(s) <= src0), default=0.0)
             sure = [s for s in faces if since <= float(s["t"]) <= b - EARLY_S]
@@ -113,7 +117,7 @@ def piece_holds(
     render reads them: from the rush frame nearest to the piece's start (``offset``: rush time minus Take time).
 
     The decoder's rate filter rounds a half up (`rushes.damage.near`; a 60 fps recording has one at every other frame of a
-    30 fps edit). A scene's stored time is rounded, so a half within that error counts as inside the stretch."""
+    30 fps edit). Stored times are rounded, so a half within that error counts as inside the stretch."""
 
     def at(t: float, slack: float) -> int:
         return math.floor((t + offset + slack) * fps + 0.5) - first

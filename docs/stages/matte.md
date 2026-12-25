@@ -87,17 +87,18 @@ put back. The log names the restored frames.
 **A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
 a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
 makes each such patch clearly subject or clearly room. A neighbouring frame that shows the same picture there and is sure
-decides, and an open gap stays open until the picture there changes. Else the picture decides: a place opens only where it
-shows the room that was seen there on nearby frames of the same shot. A gap opens as one, also where nobody saw the room,
-as long as it looks the same all over. If a good part of the patch looks like neither the room nor the subject beside it,
-a hand or a print lies there, and the whole patch stays subject. The same goes where the model rather sees subject (above
-0.75). Where nobody saw the room at all, the patch opens only if it looks like the room right beside it and the model
-leans that way clearly (0.4 or less). On doubt a patch stays subject: a filled gap is the smaller harm than a hole. So a
-gap can stay filled when the camera moves, when the light on the room changes, or when its background was never seen. And a
-print in exactly the colour of the wall can still open where that wall was seen before; the hole then shows the same colour.
+decides, and an open gap stays open as long as the picture there is like it was when it opened. Else the picture decides:
+a place opens where it shows the room that was seen there on nearby frames of the same shot. Next to such a place the gap
+also opens where nobody saw the room, if it looks the same or goes on falling off in light. If a good part of the patch
+looks like neither the room nor the subject beside it, a hand or a print lies there, and nothing new opens. The same goes
+where the model rather sees subject (above 0.75). Where nobody saw the room at all, the patch opens only if it looks like
+the room right beside it and the model leans that way clearly (0.4 or less). On doubt a patch stays subject: a filled gap
+is the smaller harm than a hole. So a gap can stay filled, in part too, when the camera moves, when a strong shadow falls
+on the room, or when its background was never seen. And a print in exactly the colour of the wall can still open where that
+wall was seen before; the hole then shows the same colour.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the
-model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch about 70 ms at 1080p
-and 80 ms at 4K (measured on one processor core). The log names the settled frames.
+model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch about a tenth of a
+second on one processor core, and more with many patches or a very large one. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside

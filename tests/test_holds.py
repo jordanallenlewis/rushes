@@ -158,6 +158,18 @@ def test_a_face_sample_just_before_the_cut_may_already_show_the_presenter():
     assert holds.mark_holds([two_angles], 30.0, [4.05], FACES_ON) == []
 
 
+@pytest.mark.parametrize("early", range(1, 16))
+def test_a_start_anywhere_in_a_card_is_held(early):
+    """The face sample just before the cut may show the presenter already. It does not outvote the one that shows the card."""
+    cut = 163 / 30  # samples at 5.2 (the card) and 5.4 (0.03 s before the cut: the presenter)
+    piece = {"src0": round(cut - early / 30, 4), "src1": 8.0, "f0": 0, "f1": 77 + early}
+    seen = faces((0.0, 5.3))
+    holds.mark_holds([piece], 30.0, [round(cut, 4)], seen)
+    assert piece.get("hold") == [[0, early]]
+    del piece["hold"]
+    assert holds.unheld_crossings([piece], 30.0, [round(cut, 4)], seen)[0]["frames"] == early
+
+
 def test_a_start_on_the_scene_or_less_than_half_a_frame_before_it_is_not_held():
     for early in (0.0, 0.3, -0.4):
         piece = {"src0": 4.0 - early / 60, "src1": 6.0, "f0": 0, "f1": 120}
@@ -200,6 +212,11 @@ def test_no_frame_of_a_card_is_read_at_another_output_rate(tmp_path, rate, fps):
                     leaks.append((card, at_start, step / 2))
                 held = sum(b - a for a, b in piece.get("hold") or [])
                 assert held <= max(0, early * fps) + 2, (card, at_start, step / 2)  # and no more is held than needed
+                if step == 2 and at_start == bool(card % 2) and piece.get("hold"):  # as the stages read it: with a seek
+                    want = holds.donors(frames, piece["hold"])
+                    a, b = want[0], want[-1] + 1
+                    read = [number[int(f[16, 16, 0])] for f in decode_range(clip, first + a, first + b, fps)]
+                    assert all((read[k - a] < card) != at_start for k in want), (card, at_start)
     assert not leaks, (len(leaks), leaks[:10])
 
 

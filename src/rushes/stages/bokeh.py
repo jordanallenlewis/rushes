@@ -133,7 +133,9 @@ HALO_EVERY = 5  # the halo score is measured on every 5th frame (full size)
 # FLICKER_EPS, rounding); no alpha-1 sample may differ from the base.
 HALO_MARGIN = 0.05
 HALO_P90_MARGIN = 0.10  # the 90th percentile of the per-pixel halo deviation, over the source's
-BAND_RULE = 3  # bump when `bokeh_band_range` is measured in another way: a kept piece that failed it is measured again
+BAND_RULE = (
+    3  # bump when `bokeh_band_range` is measured in another way: a kept piece that failed it is blurred and measured again
+)
 BAND_BAD_MAX = 1e-4  # share of soft-band pixel-frames allowed outside the local luma range (or clipped)
 FLICKER_EPS = 0.05 / 255
 
@@ -471,7 +473,9 @@ def _sample_plan(frames: int, ctx_info: dict) -> tuple[list[bool], set[int], set
     static = ctx_info["static"]
     # damaged source frames show no background: no plate, grain or flicker sample comes from one
     broken = {k for a, b in ctx_info.get("damaged") or () for k in range(a, b)}
-    good = [i for i in range(frames) if i not in broken] or list(range(frames))
+    # nor from the repeats of a held still: two equal pictures have no noise between them
+    order = holds.donors(frames, ctx_info.get("hold") or ())
+    good = [i for i in range(frames) if i not in broken and (i == 0 or order[i] != order[i - 1])] or list(range(frames))
     static = [bool(s) and i not in broken and i - 1 not in broken for i, s in enumerate(static)] if broken else static
     picks, gpicks = (
         {good[k] for k in np.linspace(0, len(good) - 1, min(len(good), count)).round().astype(int)}

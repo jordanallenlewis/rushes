@@ -1275,13 +1275,13 @@ def _dark_edge_frame(i: int) -> np.ndarray:
     return np.concatenate([np.clip(np.rint(y), 1, 254), uv]).astype(np.uint8)
 
 
-def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24):  # noqa: ANN001
+def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24, **values):  # noqa: ANN001
     src = tmp_path / "dark.mkv"
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}", "-r", "30", "-i", "-"]
     cmd += ["-c:v", "ffv1", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
     frames = b"".join(_dark_edge_frame(i).tobytes() for i in range(n))
     subprocess.run([*cmd, str(src)], input=frames, check=True, capture_output=True)
-    ctx, _ = _ctx(ctx_factory, src, n / FPS, [(0.0, n / FPS)])
+    ctx, _ = _ctx(ctx_factory, src, n / FPS, [(0.0, n / FPS)], **values)
     a = np.zeros((H, W), np.float32)
     a[:, 98:104] = np.linspace(0.1, 0.9, 6)
     a[:, 104:] = 1.0
@@ -1305,6 +1305,32 @@ def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp
     assert doc["pieces"]["0000"]["grain_sigma"] > 0.5
     assert doc["pieces"]["0000"]["frames_on"] == ("torch:cpu" if card else "cpu")
     assert bokeh_gates(doc)[0]["bokeh_band_range"], doc["pieces"]["0000"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("way", ["frames at once", "one by one", "card"])
+def test_every_way_to_blur_asks_whether_clamped_grain_shows(ctx_factory, tmp_path, monkeypatch, way):
+    """The grain that the clamp held back reaches the measure on each path: seen, it counts; unseen, it does not."""
+    from rushes.picture import bokeh as picture
+    from rushes.stages.bokeh import bokeh_gates
+
+    real, shows = picture.clamp_unseen, False
+
+    def unseen(out, belongs):  # noqa: ANN001, ANN202
+        return real(out, belongs) & (not shows)
+
+    monkeypatch.setattr(picture, "clamp_unseen", unseen)
+    if way == "card":
+        _on_the_card(monkeypatch)
+        from rushes.picture import plate_torch
+
+        monkeypatch.setattr(plate_torch, "clamp_unseen", unseen)
+    ctx = _dark_edge_ctx(ctx_factory, tmp_path, **({"bokeh.face_sharpen": 0.3} if way == "one by one" else {}))
+    for shows in (False, True):
+        monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / f"kept-{shows}"))
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)
+        doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+        assert bokeh_gates(doc)[0]["bokeh_band_range"] is not shows, doc["pieces"]["0000"]
 
 
 @ffmpeg_only
@@ -1343,6 +1369,7 @@ def test_a_rim_that_can_be_seen_still_fails_the_gate(ctx_factory, tmp_path, monk
         ctx = _dark_edge_ctx(ctx_factory, tmp_path)
     assert run_stage(ctx, load_stages()["bokeh"], force=True)
     assert not stage_module.bokeh_gates(read_artifact(ctx.w("bokeh.json"), "bokeh"))[0]["bokeh_band_range"]
+    assert stage_module.BAND_BAD_MAX == 1e-4  # the limit is not the way out
 
 
 @ffmpeg_only

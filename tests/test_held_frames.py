@@ -151,6 +151,17 @@ def test_the_blur_is_the_one_of_a_piece_that_starts_on_the_scene(ctx_factory, tm
     assert np.abs(last[0] - last[1]).mean() < 1.0
 
 
+@pytest.mark.parametrize("hold", [[[2, 26]], [[0, 20]]])
+def test_the_noise_is_not_measured_on_a_repeated_still(hold):
+    """Two equal pictures have no noise between them: the blur would get no grain beside a grainy person."""
+    from rushes.stages.bokeh import _sample_plan
+
+    order = holds.donors(28, hold)
+    static, picks, gpicks = _sample_plan(28, {"static": [True] * 28, "hold": hold})
+    assert picks and gpicks and all(i == 0 or order[i] != order[i - 1] for i in picks | gpicks)
+    assert static == [True] * 28  # the camera still stands
+
+
 def test_a_card_inside_or_after_the_speech_takes_the_still_before_it(ctx_factory, tmp_path, asked):
     ctx, _ = _take(ctx_factory, tmp_path, CARD + 2, hold=[[5, 9], [24, 28]])
     _run(ctx, "matte", "bokeh")

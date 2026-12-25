@@ -231,7 +231,7 @@ def _hand(speed, said, skin=SKIN, wall=WALL, shade=0.0, n=34):
 
 
 @pytest.mark.parametrize("said", [0.85, 0.6, 0.45])
-@pytest.mark.parametrize("speed", [4.5, 9.0])
+@pytest.mark.parametrize("speed", [2.25, 4.5, 9.0])
 @pytest.mark.parametrize(
     ("skin", "wall", "shade"),
     [(SKIN, WALL, 0), (SKIN, (195, 150, 120), 25), ((120, 80, 60), (120, 95, 75), 10), ((225, 180, 155), (210, 190, 170), 18)],
@@ -263,6 +263,67 @@ def test_a_hand_in_front_of_a_sleeve_is_no_hole_at_any_stride(tmp_path, stride):
     for i, (a, hand) in enumerate(zip(out, hands, strict=True)):
         assert a[ndi.binary_erosion(hand, iterations=4)].min() > 0.9, i
         assert interior_dips(a)["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+@pytest.mark.parametrize("said", [0.85, 0.6, 0.35])
+@pytest.mark.parametrize("speed", [1.0, 2.0, 4.0, 8.0])
+@pytest.mark.parametrize(("skin", "wall"), [(SKIN, WALL), ((200, 150, 125), (205, 180, 155)), ((230, 195, 175), (235, 220, 200))])
+def test_a_hand_that_slides_over_an_open_gap_is_no_hole(skin, wall, speed, said):
+    """The gap is open and the model sure of it. Then a hand slides over it, however slowly, and the model doubts it: the
+    answer of the frame before does not travel along with the hand."""
+    y, x = np.mgrid[:H, :W]
+    pictures, mattes, gaps = _shot([60] * 6 + [60] * min(40, int(70 / speed)), room=wall, sleeve=skin)
+    model, hands = [], []
+    for i, (p, m, gap) in enumerate(zip(pictures, mattes, gaps)):
+        hand = gap & (x > 330 - speed * max(0, i - 5)) & (abs(y - 145) < 30)
+        p[hand] = np.clip(np.array(skin) + np.random.default_rng(i).normal(0, 2, (np.count_nonzero(hand), 3)), 0, 255)
+        model.append(np.where(gap, said if i > 5 else 0.0, m).astype(np.float32))
+        hands.append(hand)
+    for i, (a, hand) in enumerate(zip(_settled(model, pictures), hands)):
+        core = ndi.binary_erosion(hand, iterations=5)
+        assert not core.any() or np.mean(a[core] > 0.95) > 0.97, (i, float(np.mean(a[core] > 0.95)))
+
+
+@pytest.mark.parametrize("speed", [1.0, 2.0, 4.0])
+@pytest.mark.parametrize(("skin", "wall"), [((110, 75, 58), (125, 95, 70)), ((200, 150, 125), (205, 180, 155))])
+def test_the_soft_edge_of_a_slow_hand_close_to_the_walls_colour_is_no_hole(skin, wall, speed):
+    """The model is sure of the open gap and doubts the hand alone; from one frame to the next its edge hardly changes."""
+    y, x = np.mgrid[:H, :W].astype(float)
+    pictures, mattes, gaps = _shot([60] * int(10 + 44 / speed), room=wall, sleeve=(30, 30, 36))
+    model, hands = [], []
+    for i, (p, m, gap) in enumerate(zip(pictures, mattes, gaps)):
+        tip = 330 - speed * max(0, i - 5)
+        hand = gap & (((x - tip - 30).clip(None, 0) / 30) ** 2 + ((y - 145) / 28) ** 2 < 1) & (i > 5)
+        soft = (ndi.gaussian_filter(hand.astype(float), max(0.7, speed / 4)) * gap)[..., None]
+        pictures[i] = np.rint(p * (1 - soft) + np.array(skin, float) * soft).astype(np.uint8)
+        model.append(np.where(hand, 0.6, m).astype(np.float32))
+        hands.append(hand)
+    for i, (a, hand) in enumerate(zip(_settled(model, pictures), hands)):
+        core = ndi.binary_erosion(hand, iterations=4)
+        assert np.count_nonzero(core) < 150 or np.mean(a[core] > 0.5) > 0.97, i
+
+
+def test_an_open_gap_stays_open_while_the_camera_adjusts_its_exposure():
+    pictures, mattes, gaps = _shot([40] * 24, room=WALL)
+    pictures = [np.clip(p * (1 + 0.08 * np.sin(i / 3)), 0, 255).astype(np.uint8) for i, p in enumerate(pictures)]
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if i > 5 else m for i, m in enumerate(mattes)]
+    core = ndi.binary_erosion(gaps[0], iterations=2)
+    assert all(np.mean(a[core] < 0.5) > 0.97 for a in _settled(model, pictures))
+
+
+@pytest.mark.parametrize("fall", [30, 45, 60])
+def test_a_gap_in_front_of_a_softly_lit_wall_opens_as_one(fall):
+    """The light falls off across it, and nobody saw the wall there before."""
+    x = np.mgrid[:H, :W][1]
+    widths = [0] * 6 + [8, 16, 24, 32, 40] + [44] * 9
+    pictures, mattes, gaps = _shot(widths, room=(150, 152, 155), sleeve=(30, 30, 36))
+    light = (np.clip((x - 270) / 44, 0, 1) * fall)[..., None]
+    pictures = [np.where(g[..., None], np.clip(p + light, 0, 255), p).astype(np.uint8) for p, g in zip(pictures, gaps)]
+    model = [np.where(gaps[-1], 0.35, m).astype(np.float32) if i > 5 else m for i, m in enumerate(mattes)]
+    for i, (a, gap) in enumerate(zip(_settled(model, pictures), gaps)):
+        core = ndi.binary_erosion(gap, iterations=3)
+        share = float(np.mean(a[core] < 0.5)) if core.any() else 0.0
+        assert share < 0.05 or share > 0.95, (i, share)
 
 
 @pytest.mark.parametrize(("colour", "said"), [(WALL, 0.85), ((200, 200, 200), 0.6), ((250, 220, 20), 0.45)])
