@@ -69,6 +69,25 @@ No step may produce a sample that is not a number. Every step's output is checke
 
 **`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller (`audio.compress`; the voice stays as bright as it was), an optional music bed with sidechain ducking, and two-pass loudness normalisation. The mix is centred in stereo first (-3 dB per channel, loudness kept), so its levels are per channel like qa's. The whole edit gets one gain, so the volume never follows the sound. Where that gain lifts a peak over `audio.true_peak`, a limiter takes at most 3 dB off. If that is not enough and `audio.compress` is off, the voice is levelled anyway and mixed once more, and `work/audio.json` says why (`levelling.why`, `limiter_max_db`). Its music bed is a simple sidechain duck: mono, no hold. With speech, the stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
 
+**Music of your own, or generated** (`audio.music`, `audio.music_generate`): its loudness is measured over its whole
+length before it is used, because the length of a file says nothing about what is in it.
+
+- A silent start or end is not played, and a silent stretch of 3 s or more is cut out from bar to bar. In a generated
+  track that is anything 24 dB under its loud parts; in your own file only real silence (40 dB), so a soft passage stays.
+- A generated track that falls silent in the middle is made again first, at most twice. The one with the least silence is
+  used. When less than 10 s of it can be heard, the video gets no generated music.
+- A generated or repaired track that is shorter than the video repeats from bar to bar. Your own file, when nothing is
+  wrong with it, plays and repeats exactly as it is.
+- `audio.music_end = "last_sentence"` finds the last loud hit of the track and starts the music late enough for that hit
+  to fall just before the last sentence, at most a beat early, since the music also starts on a beat. A track without a
+  clear last hit ends with the video instead. This needs a track that is longer than the video; else the music fades out
+  as usual and the report says why.
+- When the cuts lie on the beat of the music (`cut.on_beat`), the track is left as the cut counted it.
+
+`audio.json` `music_bed` says what was done and where the track starts and ends, and `generated_music` which attempt was
+used. `qa` gives a notice when the music disappears for more than 3 s and nobody asked for it. In Review, select the music
+to see the track and move its start.
+
 **Soundscape** (`[sound]`): the music bed by section (intro / body / outro), the room ambience under the whole
 voice, and the licence records are planned and mixed here through `chain.finish(beds=...)`, before the gain solve.
 SFX are mixed later by the `sfx` stage. See [soundscape](soundscape.md).
@@ -182,6 +201,8 @@ but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosin
 | `audio.duck_release` | `0.5` | voice chain: ducking release (s). |
 | `audio.duck_hold` | `1.2` | voice chain: pauses shorter than this (s) keep the music ducked. |
 | `audio.music` | `""` | Path to a music bed; empty is none. Record its licence yourself. |
+| `audio.music_start_s` | `-1` | Where in your own or a generated track the music starts (s). -1: at its beginning. |
+| `audio.music_end` | `fade` | `last_sentence` lets the track close the video with its own ending (see below). |
 | `audio.music_duck_db` | `18.0` | Music level under speech, in dB below the voice. |
 | `cut.fade_ms` | `30` | Fade at every cut with `audio.joins` `roomtone` or `fade`. |
 | `qa.loudness_tolerance` | `1.0` | Output must be within this many LU of the target. |

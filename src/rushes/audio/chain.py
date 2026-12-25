@@ -57,6 +57,7 @@ from ..audiolab import (
 )
 from ..media import NOTHING_DBFS
 from ..util import find_deep_filter, log
+from . import bedfit
 from .dsp import (
     STEP_S,
     ballistics,
@@ -95,6 +96,7 @@ FLOOR_MARGIN = 1.0  # dB: aim this far under the pause-floor gate
 CENTRE = float(np.sqrt(0.5))  # the mono voice centred in the stereo master: -3 dB per channel, loudness unchanged
 BED_HEADROOM = 1.0  # dB: with soundscape beds, the most master gain over what the voice alone needs
 NO_SPEECH_RAISE = 20.0  # dB: with music and no speech, the most the footage's own sound is raised (its noise is not a voice)
+MUSIC_GONE_DB = 32.0  # dB under its loud parts, beside the duck: music nobody hears
 CARRY_CLOSE = 0.15  # of the film: the longest closing fade while the music carries the level (at least 0.5 s)
 CARRY_PEAK = 3.0  # LU: the loudest moments of the music between lines end at most this far over the target
 CARRY_MIN = 0.1  # dB: less lift than this is none
@@ -1493,6 +1495,10 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
                 steps.append(f"{back:g} dB less gain, so the limiter stays a safety")
                 hi, (gm, y, gr, share) = gm - back, got
                 break
+    if music and (
+        gone := bedfit.silent_parts(np.sum([beds[i] for i in music], axis=0), sr, MUSIC_GONE_DB + max(0.0, float(C["duck_db"])))
+    ):
+        S["music_silent"] = gone  # heard in the finished mix, not read from the file's length (rushes#1080)
     capped = round(hi, 2) if hi is not None and gm >= hi - 1e-6 else None
     sf.write(work / "mix.wav", y, sr, subtype="FLOAT")
     S["master"] = {"gain_db": round(gm, 2), "limiter_share": round(share, 4), "limiter_max_db": round(float(gr.max()), 2)}
