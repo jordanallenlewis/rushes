@@ -442,7 +442,8 @@ def test_the_browser_for_the_cards_belongs_to_the_same_way(installed):
     installed("docker")
     assert "playwright" not in firstaid.fit(BOTH) and "not in the container" in firstaid.fit(BOTH)
     installed("uvx")
-    assert firstaid.fit(BOTH).endswith(f'uvx --from "rushes[cards]=={__version__}" playwright install chromium')
+    copy = f'uvx --from "rushes[cards]=={__version__}"'  # `rushes` alone ends with an error, and && would stop there
+    assert firstaid.fit(BOTH) in [f"{copy} rushes --version{then}{copy} playwright install chromium" for then in (" && ", "; ")]
 
 
 def test_uv_keeps_the_packages_beside_rushes(installed, tmp_path):
@@ -625,6 +626,25 @@ def test_the_studio_of_a_release_comes_from_the_release(how, head, direct, insta
     monkeypatch.setattr(newest, "_direct", lambda: direct)
     monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: None)
     assert firstaid.studio_step() == f'{head} {AGAIN} "rushes=={__version__}"'
+    installed("uvx")
+    monkeypatch.setattr(newest, "_direct", lambda: direct)
+    assert firstaid.studio_step() == f'uvx --no-cache --from "rushes[serve]=={__version__}" rushes serve --open'
+
+
+def test_uvx_without_a_kept_build_stays_so(installed, monkeypatch):
+    """This copy may have the studio only because it was built past the kept one."""
+    installed("uvx")
+    monkeypatch.setattr(newest, "_direct", lambda: GIT)
+    monkeypatch.setattr(firstaid.sys, "prefix", "/tmp/.tmpAb12Cd/archive-v0/xyz")
+    assert 'uvx --no-cache --from "rushes[asr] @ git+' in firstaid.fit(ASR)
+    assert firstaid.studio_step().count("--no-cache") == 1
+
+
+def test_pipx_with_a_suffix_is_named_by_its_folder(installed, monkeypatch):
+    installed("pipx")
+    monkeypatch.setattr(firstaid.sys, "prefix", "/u/pipx/venvs/rushes-git")
+    assert firstaid.fit(ASR).endswith('pipx runpip rushes-git install "rushes[asr]"')
+    assert "pipx upgrade rushes-git" in firstaid.fit("Run pip install -U 'rushes[serve]'")
 
 
 def test_uvx_builds_the_studio_past_the_kept_build(installed, monkeypatch):

@@ -269,7 +269,7 @@ def test_a_firewall_that_refuses_parts_of_a_file_costs_no_model(server, store, w
     assert ranges == [None, "bytes=5000-", None]
 
 
-@pytest.mark.parametrize("answer", [500, 501, "pieces"])
+@pytest.mark.parametrize("answer", [401, 405, 500, 501, 503, "closed", "pieces", "a web page"])
 def test_a_server_that_fails_in_the_middle_of_a_file_costs_no_model(answer, server, store, waits, monkeypatch):
     """What an earlier command left must not stand in the way of every later one."""
     (store / "toy").mkdir(parents=True)
@@ -278,17 +278,30 @@ def test_a_server_that_fails_in_the_middle_of_a_file_costs_no_model(answer, serv
 
     def open_(self, req, *a, **k):
         ranges.append(req.get_header("Range"))
-        if ranges[-1] and answer != "pieces":
+        if ranges[-1] and isinstance(answer, int):
             raise urllib.error.HTTPError(req.full_url, answer, "no", None, None)
+        if ranges[-1] and answer == "closed":
+            raise ConnectionResetError
         r = real(self, req, *a, **k)
-        if ranges[-1]:  # 100 bytes of what was asked for
+        if ranges[-1] and answer == "pieces":  # 100 bytes of what was asked for
             r.headers.replace_header("Content-Length", "100")
             r.headers.replace_header("Content-Range", f"bytes 5000-5099/{len(BLOB)}")
+        elif ranges[-1]:
+            r.headers.add_header("Content-Type", "text/html")
         return r
 
     monkeypatch.setattr(models.urllib.request.OpenerDirector, "open", open_)
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
-    assert ranges == ["bytes=5000-", None] and not waits
+    assert ranges == ["bytes=5000-"] * (len(waits) + 1) + [None]
+
+
+def test_what_arrived_stays_when_the_whole_file_does_not_come_either(server, store, waits):
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    fails.extend([503] * 5)
+    with pytest.raises(RushesError, match="HTTP 503"):
+        models.fetch("toy", registry=_reg(server))
+    assert not fails and (store / "toy" / "w.bin.part").read_bytes() == BLOB[:5000]
 
 
 def test_a_file_that_was_replaced_is_still_said_after_a_broken_try(server, store):

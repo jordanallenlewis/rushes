@@ -363,11 +363,24 @@ def _parts() -> list[str]:
     return sorted(out)
 
 
-def _uvx(names: list[str]) -> str:
-    """``uvx --from`` for this very copy with the parts ``names`` too: a bare name would start another version."""
-    here = _from()
+def _version_or(here: str) -> str:
+    """``here``, or nothing for a wheel: one without the studio's pages has none the next time either."""
+    return "" if here.endswith(".whl") else here
+
+
+def _uvx(names: list[str], *, new: bool = False) -> str:
+    """``uvx --from`` for this very copy with the parts ``names`` too: a bare name would start another version. A ``new``
+    build, or a copy that is one (its folder is in a cache for this start only), leaves out what uv has kept."""
+    here = _version_or(_from()) if new else _from()
     parts = ",".join(sorted({*_parts(), *names}))
-    return f'uvx --from "rushes[{parts}]{f" @ {here}" if here else f"=={__version__}"}"'
+    new = new or re.search(r"[\\/]\.tmp\w+[\\/]", sys.prefix) is not None
+    return f'uvx {"--no-cache " if new else ""}--from "rushes[{parts}]{f" @ {here}" if here else f"=={__version__}"}"'
+
+
+def _venv() -> str:
+    """What pipx calls this installation: rushes, or a longer name with ``pipx install --suffix``."""
+    name = Path(sys.prefix).name
+    return name if name.startswith("rushes") else "rushes"
 
 
 def _active() -> bool:
@@ -381,14 +394,14 @@ def _install(m: re.Match[str], how: str) -> str:
     names = [x.strip() for x in (extras or "").split(",") if x.strip()]
     if up and what:  # an update, not a new part
         if how in ("pipx", "uv"):
-            return {"pipx": "pipx upgrade rushes", "uv": "uv tool upgrade rushes"}[how]
+            return {"pipx": f"pipx upgrade {_venv()}", "uv": "uv tool upgrade rushes"}[how]
         if how == "docker":
             return "docker pull ghcr.io/jordanallenlewis/rushes"
     if how == "docker":
         if not what:
             return m[0]  # not a part of Rushes: left as it is
         return f"this part is not in the container; install Rushes on the computer itself for it ({INSTALL_PAGE})"
-    head = {"pipx": "pipx runpip rushes install "}.get(how)
+    head = {"pipx": f"pipx runpip {_venv()} install "}.get(how)
     if how == "uvx" and names:
         return f"{_uvx(names)} rushes"
     if how == "uv" and names and (again := _uv_again(names)):
@@ -415,6 +428,8 @@ def fit(text: str) -> str:
     text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
     if how != "docker":
         then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
+        if how == "uvx":
+            then = " --version" + then  # `rushes` alone, which is before it, ends with an error, and && would stop there
         own = f"{_uvx(['cards'])} playwright install" if how == "uvx" else f"{_python()} -m playwright install"
         text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: then + own), text)
     return text
@@ -440,9 +455,8 @@ def studio_step() -> str:
     # without the caches: they keep the wheel that was built without Node.js. uv never builds a commit again, not even with
     # --refresh-package or after `uv cache clean rushes`.
     if how == "uvx":
-        return f"{_uvx(['serve']).replace('uvx', 'uvx --no-cache', 1)} rushes serve --open"
+        return f"{_uvx(['serve'], new=True)} rushes serve --open"
     if how in ("pip", "pipx", "uv"):
-        if not here or here.endswith(".whl"):  # a wheel without the pages has none the next time either
-            here = f"rushes=={__version__}"
+        here = _version_or(here) or f"rushes=={__version__}"
         return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "{here}"')
     return "install Rushes again the way you did"

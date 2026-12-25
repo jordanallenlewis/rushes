@@ -232,7 +232,8 @@ def by_git_uvx(w: Walk, what: str) -> None:
     if step := studio_step(w, way, rushes):
         serve = [x for x in words(step) if x != "--open"]  # it opens a browser
         check(f"{way}: with Node.js: {step}", serve[-1] == "serve", step)
-        studio(w, way, serve, STUDIO)
+        for again in ("", ", a second time"):
+            studio(w, way + again, serve, STUDIO)
 
 
 def by_git(w: Walk, what: str) -> None:

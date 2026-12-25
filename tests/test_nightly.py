@@ -202,6 +202,14 @@ def test_the_walk_belongs_to_the_paths_of_the_installation():
     assert len(walks) == 2 and all(s["if"].startswith("needs.build.outputs.walk == 'true' && ") for s in walks)
 
 
+def test_the_walk_goes_every_way_from_git_too():
+    walk = (ROOT / "scripts/ci/install_walk.py").read_text(encoding="utf-8")
+    ways = re.search(r"^WAYS = \((.+)\)$", walk, re.M)
+    assert ways and {"git", "git-uv", "git-uvx"} <= set(re.findall(r'"([\w-]+)"', ways[1]))
+    walks = [s["run"] for j in FRESH["jobs"].values() for s in j["steps"] if "install_walk.py --python" in s.get("run", "")]
+    assert len(walks) == 2 and all('--git "$GIT_REF"' in run and "--only" not in run for run in walks)
+
+
 def test_a_fresh_install_run_has_two_jobs_on_macos_at_most():
     """Nightly the matrix goes two by two and `published` comes after it; else it has two cells for macOS and no `published`."""
     jobs = FRESH["jobs"]
