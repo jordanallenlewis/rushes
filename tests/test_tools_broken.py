@@ -340,17 +340,22 @@ def test_a_sign_reader_that_crashes_keeps_the_transcript_and_fails_the_check(ctx
 
 @pytest.mark.parametrize("kind", ["unavailable", "failed"])
 def test_the_people_finder_breaks(ctx_factory, monkeypatch, tmp_path, kind):
+    from rushes.engines.select import Engines
     from rushes.stages import spokentype
+
+    asked = []
 
     class Finder:
         def run(self, *_a):
+            asked.append(kind)
             raise EngineError(kind, "bad model")
 
     ctx = ctx_factory(**{"graphics.type": {"where": "key"}})
     ctx.work.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(ctx.engines, "select", lambda *_a, **_k: Finder())
-    assert spokentype.quick_cut(ctx, tmp_path / "c.mkv", 3, 30.0) is None
+    monkeypatch.setattr(Engines, "select", lambda *_a, **_k: Finder())  # ``ctx.engines`` is a new one each time
+    assert spokentype.quick_cut(ctx, tmp_path / "c.mkv", 3, 30.0) is None and asked == [kind]
     people = ctx._shared[spokentype.PEOPLE]
+    assert people["missed"] == "bad model"
     ctx.w("type.json").write_text(json.dumps({"people": people}))
     assert "people behind large words (MediaPipe people finder)" in _gate(ctx).info["first_choice"]["jobs"]
 

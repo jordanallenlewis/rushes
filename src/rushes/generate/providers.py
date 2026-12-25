@@ -69,6 +69,10 @@ class Generated:
     version: str | None = None
 
 
+class Refused(RuntimeError):
+    """Nothing was asked of the provider, because this edit may not use it for that: a rule said no, no tool failed."""
+
+
 class Provider(ABC):
     name: str
     kind: ProviderKind

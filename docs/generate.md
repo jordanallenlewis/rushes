@@ -79,7 +79,9 @@ provider, or with `generate.enabled = false`, the insert is left out with a warn
 ## Selection and fallback
 
 `provider = "auto"` tries the profile preference list, then available local providers by quality rank, then the
-deterministic `none` provider. A pin such as `local:diffusers`, a manifest-defined `cli:<name>`, or
+deterministic `none` provider. What a service made is never lost because the service went away: when it cannot be
+reached, or its address is not set today, Rushes uses the picture, clip, music or sound it made for the same prompt
+before, and says so. A pin such as `local:diffusers`, a manifest-defined `cli:<name>`, or
 `api:openai-compatible` tries that provider and then the deterministic fallback. Provider failures become notices and
 never fail a run. The fallback is a
 seedable gradient/noise plate using profile accent colours, so image capability always returns a usable local asset.

@@ -122,7 +122,11 @@
       "description": "Whether staged scenes made the candidates, and why or why not (else the frame-and-plate recipe).",
       "type": "object",
       "required": ["used", "reason"],
-      "properties": {"used": {"type": "boolean"}, "reason": {"type": "string"}},
+      "properties": {
+        "used": {"type": "boolean"},
+        "reason": {"type": "string"},
+        "refused": {"type": "boolean", "description": "a rule of this edit kept them from being made; no tool failed"}
+      },
       "additionalProperties": false
     },
     "subject_stills": {

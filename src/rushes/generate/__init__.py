@@ -5,6 +5,7 @@ a notice, never a failed run."""
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from .providers import (
     Limits,
     Provider,
     ProviderKind,
+    Refused,
     Request,
     all_providers,
     get,
@@ -56,6 +58,7 @@ class GenResult:
     prompt: str
     seed: int | None
     version: str | None = None
+    refused: str = ""  # why this edit may not have it made (a rule, never a tool that failed)
 
 
 def plate_prompt(
@@ -438,6 +441,48 @@ def installed(provider_id: str, settings: dict[str, Any]) -> bool:
     return provider is not None and bool(provider.installed(_provider_settings(settings, provider)))
 
 
+def makers(capability: Capability, settings: dict[str, Any] | None = None) -> list[str]:
+    """The services on this computer that the ``generate`` section allows for ``capability`` and that draw what they are
+    asked for. Nothing where generation is off, the provider is "none", or the one that is named is not here."""
+    settings = _nested_provider_settings(settings or {})
+    return [
+        p.id
+        for p in _provider_order(settings)
+        if p.kind != ProviderKind.NONE
+        and p.supports(capability)
+        and p.follows_prompt
+        and p.installed(_provider_settings(settings, p))
+    ]
+
+
+def _made_before(
+    folder: Path, suffix: str, asked: dict[str, Any], like: dict[str, Any], exact: bool = True
+) -> dict[str, Any] | None:
+    """The record of what was made in ``folder`` for ``asked`` and ``like`` (its size, length): the newest. Not ``exact``:
+    the one most like it. That is for the end, when no service can make the right one. A service that is gone cannot name its address or version any more, so its key is unknown; what it made was
+    finished and perhaps paid for, and is used again."""
+    rows = []
+    for side in folder.glob(f"*{suffix}.json"):
+        try:
+            data, file = json.loads(side.read_text(encoding="utf-8")), side.with_suffix("")
+            if data.get("generated") is True and all(data.get(k) == v for k, v in asked.items()) and file.stat().st_size:
+                same = sum(data.get(k) == v for k, v in like.items())
+                if exact and same < len(like):
+                    continue
+                rows.append((same, file.stat().st_mtime_ns, str(file), data | {"file": file}))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return max(rows, key=lambda row: row[:3])[3] if rows else None
+
+
+def _reused(provider: Provider) -> str:
+    return f"{provider.id} is not used this time; what it made for this before is used again"
+
+
+def _why(error: BaseException) -> str:
+    return importlib.import_module("rushes.crashed").why(error)  # words, not part of what a stage makes
+
+
 def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = False) -> tuple[str | None, list[str]]:
     """The first image provider (other than the deterministic plate) that can run now, or None and why each that
     was asked cannot. Cheap: nothing is generated. ``local_only`` and ``prompted`` as in ``image``."""
@@ -504,11 +549,10 @@ def image(
     if len(sent_refs) < len(requested_refs):
         notices.append("reference frames were not sent because generate.send_frames is false")
     providers = [get("none")] if blocked else _image_providers(settings, local_only)
-    maximum = max(0, int(settings.get("max_per_run", 0) or 0))
     shared = getattr(ctx, "_shared", None)
-    if maximum and isinstance(shared, dict) and int(shared.get("generate_count", 0)) >= maximum:
-        providers = [get("none")]  # type: ignore[list-item]
-        notices.append(f"generate.max_per_run = {maximum} reached; used the deterministic plate")
+    spent = _spent(ctx, settings)
+    refused, failed = notices[0] if blocked else "", False
+    similar: list[Any] = []  # asked last: what was made for another size
     root = _cache_root(ctx, cache_dir)
     root.mkdir(parents=True, exist_ok=True)
     for provider in providers:
@@ -522,17 +566,54 @@ def image(
             )
             continue
         attempt_settings = _provider_settings(settings, provider)
-        if not provider.available(attempt_settings):
-            if reason := provider.unavailable_reason(attempt_settings):
-                notices.append(f"{provider.id} unavailable: {reason}")
-            continue
         refs_for_provider = sent_refs[: provider.limits.max_refs] if provider.limits.max_refs else ()
-        if sent_refs and not refs_for_provider:
-            notices.append(f"{provider.id} does not support image references; references were omitted")
         digest = _key(provider, safe_prompt, negative, (width, height), seed, refs_for_provider, attempt_settings)
         output = root / provider.id.replace(":", "-") / f"{digest}.png"
         if hit := _cached(output, safe_prompt, seed, notices, ctx):
             return hit
+
+        def before(  # noqa: ANN202
+            exact: bool = True,
+            chosen: Provider = provider,
+            target: Path = output,
+            key: str = digest,
+            refs: Any = refs_for_provider,
+        ):
+            if chosen.kind == ProviderKind.NONE:
+                return None
+            asked = {"capability": "image", "prompt": safe_prompt, "negative": negative, "seed": seed}
+            asked["refs"] = [_hash_file(path) for path in refs]
+            made = _made_before(target.parent, ".png", asked, {"size": [width, height]}, exact)
+            if made is None:
+                return None
+            file = made.pop("file")
+            if made.get("size") != [width, height]:  # the video has another size now
+                try:
+                    _normalise_image(file, target, (width, height))
+                except RuntimeError:
+                    return None
+                asset = _relative_asset(target, root)
+                _write_metadata(target, made | {"size": [width, height], "resized": True, "cache_key": key, "asset": asset})
+                file = target
+            return _cached(file, safe_prompt, seed, [*notices, _reused(chosen)], ctx)
+
+        if provider.kind == ProviderKind.NONE:
+            for ask in similar:
+                if hit := ask(False):
+                    return hit
+        similar.append(before)
+        if (spent and provider.kind != ProviderKind.NONE) or not provider.available(attempt_settings):
+            if hit := before():
+                return hit
+            if spent:
+                if refused != spent:
+                    notices.append(f"{spent}; nothing more is made")
+                refused = spent
+            elif reason := provider.unavailable_reason(attempt_settings):
+                notices.append(f"{provider.id} unavailable: {reason}")
+            continue
+        if sent_refs and not refs_for_provider:
+            notices.append(f"{provider.id} does not support image references; references were omitted")
         request = Request(
             Capability.IMAGE, safe_prompt, (width, height), output, negative, seed, refs_for_provider, attempt_settings
         )
@@ -573,10 +654,18 @@ def image(
                 safe_prompt,
                 seed,
                 generated.version,
+                refused if provider.kind == ProviderKind.NONE and not failed else "",
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
-            notices.append(f"{provider.id} failed: {type(e).__name__}: {e}")
-    return GenResult(None, "none", None, False, notices + ["no image provider could produce a plate"], safe_prompt, seed)
+            notices.append(f"{provider.id} failed: {_why(e)}")
+            if hit := before():
+                return hit
+            if isinstance(e, Refused):
+                refused = str(e)
+            else:
+                failed = True
+    notices.append("no image provider could produce a plate")
+    return GenResult(None, "none", None, False, notices, safe_prompt, seed, refused="" if failed else refused)
 
 
 MEDIA_SUFFIX = {Capability.VIDEO_CLIP: ".mp4", Capability.MUSIC: ".wav", Capability.VOICE: ".wav"}
@@ -636,6 +725,15 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
+def _spent(ctx: Any, settings: dict[str, Any]) -> str:
+    """Why nothing more may be made in this run (``generate.max_per_run``), "" while something may."""
+    maximum = max(0, int(settings.get("max_per_run", 0) or 0))
+    shared = getattr(ctx, "_shared", None)
+    if maximum and isinstance(shared, dict) and int(shared.get("generate_count", 0)) >= maximum:
+        return f"generate.max_per_run = {maximum} reached"
+    return ""
+
+
 def _generate_media(
     capability: Capability,
     prompt: str,
@@ -657,22 +755,18 @@ def _generate_media(
     settings = _settings(ctx)
     notices: list[str] = [blocked_notice] if blocked_notice else []
     if blocked_notice:
-        return GenResult(None, "none", None, False, notices, prompt, seed)
+        return GenResult(None, "none", None, False, notices, prompt, seed, refused=blocked_notice)
     providers = _provider_order(settings)
-    maximum = max(0, int(settings.get("max_per_run", 0) or 0))
     shared = getattr(ctx, "_shared", None)
-    if maximum and isinstance(shared, dict) and int(shared.get("generate_count", 0)) >= maximum:
-        return GenResult(
-            None, "none", None, False, [f"generate.max_per_run = {maximum} reached; nothing generated"], prompt, seed
-        )
+    spent = _spent(ctx, settings)
+    refused, failed = "", False
+    similar: list[Any] = []  # asked last: what was made for another size or length
     root = _cache_root(ctx, cache_dir)
     suffix = MEDIA_SUFFIX[capability]
     for provider in providers:
         if provider is None or not provider.supports(capability):
             continue
         attempt_settings = _provider_settings(settings, provider)
-        if not provider.available(attempt_settings):
-            continue
         blob = {
             "capability": capability.value,
             "provider": provider.id,
@@ -688,6 +782,18 @@ def _generate_media(
         output = root / provider.id.replace(":", "-") / f"{digest}{suffix}"
         if hit := _cached_media(output, prompt, seed, notices, ctx):
             return hit
+
+        def before(exact: bool = True, chosen: Provider = provider, folder: Path = output.parent):  # noqa: ANN202
+            like = {"requested_duration_s": round(float(duration_s), 3), "size": list(size), "options": options, "seed": seed}
+            made = _made_before(folder, suffix, {"capability": capability.value, "prompt": prompt}, like, exact)
+            return made and _cached_media(made["file"], prompt, seed, [*notices, _reused(chosen)], ctx)
+
+        similar.append(before)
+        if spent or not provider.available(attempt_settings):
+            if hit := before():
+                return hit
+            refused = spent or refused
+            continue
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(prefix="rushes-generate-", dir=output.parent) as temp_dir:
@@ -746,8 +852,18 @@ def _generate_media(
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
             output.unlink(missing_ok=True)
-            notices.append(f"{provider.id} failed: {type(e).__name__}: {e}")
-    return GenResult(None, "none", None, False, notices + [f"no {capability.value} provider could produce it"], prompt, seed)
+            notices.append(f"{provider.id} failed: {_why(e)}")
+            if hit := before():
+                return hit
+            if isinstance(e, Refused):
+                refused = str(e)
+            else:
+                failed = True
+    for ask in similar:
+        if hit := ask(False):
+            return hit
+    notices.append(f"{spent}; nothing generated" if spent else f"no {capability.value} provider could produce it")
+    return GenResult(None, "none", None, False, notices, prompt, seed, refused="" if failed else refused)
 
 
 def video_clip(
@@ -955,13 +1071,24 @@ def sound(
     root = _cache_root(ctx, cache_dir) / "sfx"
     for chosen in sound_providers(provider, settings):
         attempt = _provider_settings(settings, chosen) | {"character": str(character or "neutral")}
-        if not chosen.available(attempt):
-            continue
-        version = chosen.version()
+        there = chosen.available(attempt)
+        version = chosen.version() if there else None
         digest = _sound_key(chosen, version, prompt, seed, n, sr, attempt)
         output = root / chosen.id.replace(":", "-") / f"{digest}.wav"
         if (hit := _cached_sound(output, n, ctx)) is not None:
             return SoundResult(output, chosen.id, hit.get("model"), True, notices, prompt, seed, n / sr, hit)
+
+        def before(maker: Provider = chosen, folder: Path = output.parent, manner: str = attempt["character"]):  # noqa: ANN202
+            asked = {"capability": "sfx", "prompt": prompt, "sample_rate": sr, "length_s": round(n / sr, 6)}
+            made = _made_before(folder, ".wav", asked | {"character": manner, "seed": seed}, {})
+            hit = made and _cached_sound(made["file"], n, ctx)
+            told = [*notices, _reused(maker)]
+            return hit and SoundResult(made["file"], maker.id, hit.get("model"), True, told, prompt, seed, n / sr, hit)
+
+        if not there:
+            if made := before():
+                return made
+            continue
         output.parent.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix=".take-", dir=output.parent))
         try:
@@ -1003,7 +1130,9 @@ def sound(
                 output, chosen.id, generated.model, False, notices + generated.notices, prompt, seed, n / sr, metadata
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
-            notices.append(f"{chosen.id} failed: {type(e).__name__}: {e}")
+            notices.append(f"{chosen.id} failed: {_why(e)}")
+            if made := before():
+                return made
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
     return SoundResult(None, "none", None, False, notices, prompt, seed, n / sr)
@@ -1045,6 +1174,7 @@ __all__ = [
     "all_providers",
     "image",
     "image_ready",
+    "makers",
     "music",
     "plate_prompt",
     "profile_settings",

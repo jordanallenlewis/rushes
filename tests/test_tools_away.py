@@ -1,0 +1,427 @@
+"""A tool or service that this edit may not use never fails it, and one that went away never costs what it had made."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from rushes import disclosure, generate, toolreport
+from rushes.generate import providers as GP
+from rushes.pipeline import cache_key, load_stages
+from rushes.stages import audio, ingest, qa, thumbnails
+from tests import test_generate_wangp as W
+from tests.conftest import has_ffmpeg
+from tests.scene_pictures import Service
+from tests.test_generate_wangp import media, server  # noqa: F401 - the fixtures
+from tests.test_scenes_stage import result, take  # noqa: F401 - the fixture
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+
+
+@pytest.fixture
+def service():
+    s = Service()
+    generate.register(s, replace=True)
+    yield s
+    generate.unregister(s.id)
+
+
+def _checked(ctx):
+    """The final check, with the tools this computer really has."""
+    ctx._shared["tool_ready"] = toolreport.machine(ctx.p, ctx.profile.section)
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    return r
+
+
+def _row(r, job):
+    return next(row for row in r.info["tools"] if row["job"] == job)
+
+
+# --------------------------------------------------------------------------------------- what the edit may not use
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"generate.enabled": False},
+        {"generate.enabled": True, "generate.provider": "none"},
+        {"generate.enabled": True, "generate.provider": "api:openai-compatible"},  # and that one is not set up
+    ],
+    ids=["off", "none", "another"],
+)
+def test_a_service_the_edit_may_not_use_never_fails_drawn_scenes(take, service, choice):  # noqa: F811
+    ctx = take(**{"scenes.enabled": True, "scenes.style": "paper", **choice})
+    load_stages()["scenes"].fn(ctx)
+    assert result(ctx)["scenes"][0]["style"] == "icons" and service.prompts == []
+    r = _checked(ctx)
+    assert r.gates["first_choice"], r.info
+    if choice.get("generate.provider") != "api:openai-compatible":
+        assert not [n for n in r.notices if "drawn scenes" in n]  # a choice stays quiet
+
+
+@needs_ffmpeg
+def test_a_refusal_for_privacy_never_fails_drawn_scenes(take, monkeypatch):  # noqa: F811
+    class Program(Service):
+        kind = GP.ProviderKind.CLI
+
+    s = generate.register(Program(), replace=True)
+    try:
+        monkeypatch.setattr(disclosure, "refusal", lambda *_a, **_k: "the project is restricted (medical)")
+        ctx = take(**{"scenes.enabled": True, "scenes.style": "paper", "generate.enabled": True, "generate.provider": s.id})
+        load_stages()["scenes"].fn(ctx)
+        r = _checked(ctx)
+    finally:
+        generate.unregister(s.id)
+    assert s.prompts == [] and r.gates["first_choice"], r.info
+    row = _row(r, "pictures in drawn scenes")
+    assert "restricted" in row["why"] and not row["ready"]
+
+
+class _Maker(GP.Provider):
+    """A service on this computer that makes everything, or refuses."""
+
+    name, kind, quality_rank = "maker", GP.ProviderKind.LOCAL, 10_000
+    capabilities = frozenset({GP.Capability.IMAGE, GP.Capability.MUSIC, GP.Capability.VIDEO_CLIP, GP.Capability.SFX})
+    limits = GP.Limits()
+    refuse = there = True
+    asked = 0
+
+    def available(self, settings=None):
+        return self.there
+
+    def generate(self, request):
+        self.asked += 1
+        if self.refuse:
+            raise GP.Refused("refused before any outbound call: the project is restricted (medical)")
+        if request.capability is GP.Capability.IMAGE:
+            from PIL import Image
+
+            request.output.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", request.size, (10, 90, 60)).save(request.output)
+        elif request.capability is GP.Capability.VIDEO_CLIP:
+            W._ff("-f", "lavfi", "-i", "color=c=red:s=320x176:r=30:d=2", "-pix_fmt", "yuv420p", request.output)
+        else:
+            W._ff("-f", "lavfi", "-i", "sine=f=440:d=2", "-ar", "48000", request.output)
+        return GP.Generated(request.output, model="m", version="7")
+
+
+@pytest.fixture
+def maker():
+    made = generate.register(_Maker(), replace=True)
+    yield made
+    generate.unregister(made.id)
+
+
+CLIP = {"generate": "waves", "generate_s": 2.0}
+STILL = CLIP | {"generate_as": "still"}
+
+
+def _music(ctx):
+    rep = {"steps": []}
+    bed = audio.generated_bed(ctx, {"music_generate": "calm piano"}, rep)
+    ctx.w("audio.json").write_text(json.dumps(rep))
+    return bed
+
+
+def _insert(ctx, ask):
+    file, made = ingest.generate_insert(ctx, "sea", ask, (320, 180))
+    doc = (
+        {"broll": {"sea": {"file": str(file), "generated": made}}}
+        if file
+        else {"broll_not_made": ctx._shared.get(ingest.NOT_MADE)}
+    )
+    ctx.w("ingest.json").write_text(json.dumps(doc))
+    return file
+
+
+ASKED = [
+    ("generated music", {"audio.music_generate": "calm piano"}, _music),
+    ("generated B-roll", {"broll.inserts": {"sea": CLIP}}, lambda ctx: _insert(ctx, CLIP)),
+    ("generated B-roll", {"broll.inserts": {"sea": STILL}}, lambda ctx: _insert(ctx, STILL)),
+]
+
+
+@pytest.mark.parametrize("job, asks, make", ASKED, ids=["music", "clip", "still"])
+@pytest.mark.parametrize("choice", [{"generate.enabled": False}, {"generate.enabled": True, "generate.provider": "none"}])
+def test_generation_that_is_off_never_fails_what_was_asked(ctx_factory, maker, job, asks, make, choice):
+    ctx = ctx_factory(**asks, **choice)
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    assert make(ctx) is None and maker.asked == 0
+    r = _checked(ctx)
+    assert r.gates["first_choice"], r.info
+    assert _row(r, job)["status"] == "off" and not [n for n in r.notices if job in n]
+
+
+@pytest.mark.parametrize("job, asks, make", ASKED, ids=["music", "clip", "still"])
+@pytest.mark.parametrize("why", ["refused", "limit"])
+def test_a_refusal_or_a_limit_is_told_and_never_fails(ctx_factory, maker, job, asks, make, why):
+    ctx = ctx_factory(**asks, **{"generate.enabled": True, "generate.provider": "auto", "generate.max_per_run": 1})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    if why == "limit":
+        maker.refuse = False
+        ctx._shared["generate_count"] = 1
+    assert make(ctx) is None
+    ctx._shared["tool_ready"] = dict.fromkeys(toolreport.machine(ctx.p), (True, "get it"))
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    row = _row(r, job)
+    assert r.gates["first_choice"], r.info
+    assert row["status"] == "fallback" and ("restricted" if why == "refused" else "max_per_run") in row["why"]
+
+
+def test_the_limit_of_a_run_never_fails_the_thumbnails(ctx_factory, maker):
+    ctx = ctx_factory(**{"generate.max_per_run": 1, "generate.enabled": True, "thumbnails.style": "face"})
+    ctx._shared.update(generate_count=1, tool_ready={"a local scene model": (True, ""), "BiRefNet portrait": (True, "")})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    made, problem = thumbnails._scene(ctx, "a kitchen", (320, 180), 1, ctx.work)
+    assert made.refused and "max_per_run" in problem
+    doc = {"items": [{"cutout": {"engine": "matte/birefnet"}}], "staged": {"used": False, "reason": problem, "refused": True}}
+    ctx.o("thumbnails.json").parent.mkdir(parents=True, exist_ok=True)
+    ctx.o("thumbnails.json").write_text(json.dumps(doc))
+    thumbnails._check_scene(ctx)  # told, and no failure
+
+
+# --------------------------------------------------------------------------------------------- a tool that went away
+AWAY = [
+    ("scan", "RapidOCR", {"scan.ocr": True}),
+    ("spokentype", "MediaPipe people finder", {"graphics.type": {"where": "key"}}),
+    ("scenes", "an image service", {"scenes.enabled": True, "scenes.style": "paper", "generate.enabled": True}),
+    ("audio", "a music generator", {"audio.music_generate": "calm piano", "generate.enabled": True}),
+    ("skin", "MediaPipe", {"skin.enabled": True}),
+    ("sfx", "earshot", {"sound.sfx": "subtle"}),
+    ("thumbnails", "BiRefNet portrait", {"thumbnails.count": 3}),
+    ("thumbnails", "a local scene model", {"thumbnails.count": 3}),
+    ("ingest", "a video generator", {"broll.inserts": {"sea": {"generate": "waves"}}, "generate.enabled": True}),
+]
+
+
+@pytest.mark.parametrize("stage, tool, values", AWAY, ids=[f"{s}-{t}" for s, t, _ in AWAY])
+def test_a_step_runs_again_when_a_tool_comes_and_never_when_it_goes(ctx_factory, monkeypatch, stage, tool, values):
+    """What a finished step made stands without the tool; a step that went without it is made again with it."""
+    from rushes import pipeline
+
+    st = load_stages()[stage]
+    monkeypatch.setattr(thumbnails, "image_ready", lambda *_a, **_k: ("local:x" if have else None, []))
+
+    def finished(record):
+        ctx._shared["tool_ready"] = {t: (have or t != tool, "") for t in toolreport.machine(ctx.p)}
+        return pipeline.standing_key(ctx, st, record) == record["key"]
+
+    for had in (True, False):
+        ctx = ctx_factory(**values)
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        have = had
+        ctx._shared["tool_ready"] = {t: (have or t != tool, "") for t in toolreport.machine(ctx.p)}
+        record = {"status": "done", "key": cache_key(ctx, st), "tools": pipeline.tools_used(ctx, st)}
+        assert finished(record)
+        have = not had
+        assert finished(record) is had, "gone" if had else "came"
+        ctx.profile.values["render.width"] = ctx.profile.values["qa.min_text_px"] = 77  # another reason
+        ctx.profile.values.update({k: "other" for k in ("scan.secrets", "skin.strength", "audio.target_lufs", "sound.sfx_on")})
+        ctx.profile.values["ingest.main"] = "x*"
+        if stage in ("ingest", "scan", "skin", "audio", "sfx"):
+            assert not finished(record)
+
+
+@needs_ffmpeg
+def test_running_a_finished_edit_again_without_the_service_keeps_everything(tmp_path, server, monkeypatch):  # noqa: F811
+    """The address of the server is set on one day and not on the next. The clips and the music stay, no step runs again."""
+    from rushes.artifacts import read_artifact
+
+    W._ff("-f", "lavfi", "-i", "color=c=red:s=320x176:r=24:d=2", "-pix_fmt", "yuv420p", server.media_dir / "clip.mp4")
+    folder = W._gen_take(tmp_path)
+    profile = W._profile(tmp_path, "")
+    text = profile.read_text().replace('url = ""', 'base_url_env = "MY_WANGP"')
+    profile.write_text(text)
+    monkeypatch.setenv("MY_WANGP", server.url)
+    out = W._run_to_render(tmp_path, folder, profile)
+    before = {n: r["key"] for n, r in json.loads((out / "state.json").read_text())["stages"].items()}
+    monkeypatch.delenv("MY_WANGP")
+    W._run_to_render(tmp_path, folder, profile)
+    after = json.loads((out / "state.json").read_text())["stages"]
+    assert {n: r["key"] for n, r in after.items()} == before
+    assert len(read_artifact(out / "work/broll.json", "broll")["spans"]) == 1
+    # and when the steps have a reason to run again, what was made is used again
+    profile.write_text(
+        text.replace("[render]", "[render]\nfps = 25").replace(
+            "music_generate_s = 5.0", "music_generate_s = 5.0\ntarget_lufs = -15.0"
+        )
+    )
+    W._run_to_render(tmp_path, folder, profile)
+    assert json.loads((out / "state.json").read_text())["stages"]["audio"]["key"] != before["audio"]
+    assert read_artifact(out / "work/ingest.json", "ingest")["broll"]["sky"]["generated"]["provider"] == "local:wangp"
+    assert len(read_artifact(out / "work/broll.json", "broll")["spans"]) == 1
+    assert read_artifact(out / "work/audio.json", "audio")["generated_music"]["provider"] == "local:wangp"
+    assert len(server.generated) == 2
+    # another profile of the same take finds the clip too
+    import shutil
+
+    shutil.rmtree(out)
+    profile.write_text(text)
+    W._run_to_render(tmp_path, folder, profile)
+    assert read_artifact(out / "work/ingest.json", "ingest")["broll"]["sky"]["generated"]["provider"] == "local:wangp"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("gone", ["away", "crash", "limit"])
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda d, **k: generate.video_clip("waves", (320, 180), 2.0, cache_dir=d, seed=1, **k),
+        lambda d, **k: generate.music("calm", 2.0, cache_dir=d, **k),
+        lambda d, **k: generate.image("a boat", (320, 180), cache_dir=d, prompted=True, seed=3, **k),
+        lambda d, **k: generate.sound("a whoosh", 0.5, cache_dir=d, seed=4, **k),
+    ],
+    ids=["clip", "music", "image", "sound"],
+)
+def test_what_was_made_is_used_again(ctx_factory, tmp_path, maker, monkeypatch, ask, gone):
+    maker.refuse = False
+    monkeypatch.setattr(maker, "version", lambda: "7", raising=False)
+    settings = {"generate.enabled": True, "generate.providers": {maker.id: {"url": "http://one:1"}}, "generate.max_per_run": 1}
+    first = ask(tmp_path, ctx=ctx_factory(**settings))
+    assert first.path and maker.asked == 1
+    now = ctx_factory(**settings)
+    if gone == "limit":
+        now._shared["generate_count"] = 1
+    else:
+        now.profile.values["generate.providers"] = {maker.id: {}}  # its address is not known any more
+        monkeypatch.setattr(maker, "version", lambda: None, raising=False)
+        maker.there = gone == "crash"
+        maker.refuse = True
+    again = ask(tmp_path, ctx=now)
+    assert again.path == first.path and again.cached and again.provider == maker.id
+
+
+def test_a_still_made_for_another_size_is_fitted(ctx_factory, tmp_path, maker):
+    from PIL import Image
+
+    maker.refuse = False
+    ctx = ctx_factory(**{"generate.enabled": True})
+    generate.image("a boat", (320, 180), cache_dir=tmp_path, ctx=ctx, prompted=True)
+    maker.there = False
+    for _ in range(2):
+        again = generate.image("a boat", (640, 360), cache_dir=tmp_path, ctx=ctx, prompted=True)
+        assert again.provider == maker.id and again.path and Image.open(again.path).size == (640, 360)
+    assert generate.image("a car", (320, 180), cache_dir=tmp_path, ctx=ctx, prompted=True).provider == "none"
+
+
+def test_a_transcript_stands_without_its_recogniser(ctx_factory, monkeypatch):
+    """Its words, names and exact times are what the whole edit is made of."""
+    from rushes import align, pipeline
+    from rushes.stages import transcribe as tr
+
+    st = load_stages()["transcribe"]
+    here = {"engine": "faster-whisper", "signs": "3.1", "aligner": None}
+    monkeypatch.setattr(tr, "asr_engine", lambda *_a, **_k: here["engine"])
+    monkeypatch.setattr(tr, "_sign_version", lambda _ctx: here["signs"])
+    monkeypatch.setattr(tr, "trims_wanted", lambda _ctx: True)
+    monkeypatch.setattr(align, "language_note", lambda _lang: None)
+    monkeypatch.setattr(align, "readiness", lambda: here["aligner"])
+    monkeypatch.setattr(tr, "_whisper_cpp_model", lambda _ctx: "ggml-small.bin")
+    for engine in ("faster-whisper", "whisper.cpp"):
+        here.update(engine=engine, signs="3.1", aligner=None)
+        ctx = ctx_factory(**{"transcribe.engine": "auto"})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        record = {"status": "done", "key": cache_key(ctx, st), "tools": pipeline.tools_used(ctx, st)}
+        record |= {"chosen": chosen} if (chosen := pipeline._engine_choice(ctx, st)) else {}
+        record = json.loads(json.dumps(record))
+        here["aligner"] = "no model"
+        assert pipeline.standing_key(ctx, st, record) == record["key"]
+        here["signs"] = ""
+        assert pipeline.standing_key(ctx, st, record) == record["key"]
+        here["engine"] = "none"
+        assert pipeline.standing_key(ctx, st, record) == record["key"], engine
+        here.update(engine=engine, signs="3.2", aligner=None)  # another version is a tool that came
+        assert pipeline.standing_key(ctx, st, record) != record["key"]
+
+
+def test_the_voice_stands_without_its_cleaner(ctx_factory, monkeypatch):
+    from rushes import pipeline
+
+    st = load_stages()["audio"]
+    version = {"deep-filter": "0.5.6"}
+    monkeypatch.setattr(audio, "find_deep_filter", lambda: version.get("deep-filter"))
+    monkeypatch.setattr(audio, "_program_version", lambda program: version[program])
+    ctx = ctx_factory(**{"audio.denoise": "auto"})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+
+    def finished(record):
+        ctx._shared["tool_ready"] = {"DeepFilterNet": (bool(version), "")}
+        return pipeline.standing_key(ctx, st, record) == record["key"]
+
+    ctx._shared["tool_ready"] = {"DeepFilterNet": (True, "")}
+    record = {"status": "done", "key": cache_key(ctx, st), "tools": pipeline.tools_used(ctx, st)}
+    version.clear()
+    assert finished(record)
+    without = {"status": "done", "key": cache_key(ctx, st), "tools": pipeline.tools_used(ctx, st)}
+    assert finished(without)
+    version["deep-filter"] = "0.5.6"
+    assert finished(record) and not finished(without)
+    version["deep-filter"] = "0.6.0"
+    assert not finished(record)
+
+
+@pytest.mark.parametrize("error", [OSError(13, "Permission denied", "/srv/films/secret-client/x.mkv"), None])
+def test_the_folders_of_the_project_never_get_into_the_report(ctx_factory, tmp_path, monkeypatch, error):
+    from rushes.engines.ports import EngineError
+    from rushes.engines.select import Engines
+    from rushes.stages import spokentype
+
+    raised = error or EngineError("failed", "matte/mediapipe: cannot read /srv/films/secret-client/x.mkv")
+
+    def broken(*_a, **_k):
+        raise raised
+
+    monkeypatch.setattr(Engines, "select", broken)
+    ctx = ctx_factory(**{"graphics.type": {"where": "key"}})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    assert spokentype.quick_cut(ctx, tmp_path / "c.mkv", 3, 30.0) is None
+    people = ctx._shared[spokentype.PEOPLE]
+    ctx.w("type.json").write_text(json.dumps({"people": people}))
+    r = _checked(ctx)
+    said = json.dumps([people, r.notices, r.info])
+    assert "x.mkv" in said and "secret-client" not in said and "films" not in said
+
+
+def test_no_row_of_the_report_names_a_folder(tmp_path):
+    """Whatever a step wrote down: also what an older Rushes left."""
+    leak = "cannot open /srv/films/secret-client/x.mkv"
+    docs = {
+        "work/type.json": {"people": {"missed": leak}},
+        "work/scenes.json": {"scenes": [{"id": "s", "style_why": leak}]},
+        "work/skin.json": {"pieces": {"0": {"skipped": f"skin unavailable: {leak}"}}},
+        "work/audio.json": {"generated_music": {"skipped": leak}},
+        "work/sfx.json": {"events": [{"id": "a", "generation_failure": leak}]},
+        "work/analysis.json": {"rushes": {"main": {"face_engine": None, "face_reason": leak}}},
+        "out/thumbnails.json": {"items": [{"face_reason": leak}], "staged": {"used": False, "reason": leak}},
+    }
+    for rel, doc in docs.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(json.dumps(doc))
+    asks = {
+        "graphics.type": {"where": "key"}, "scenes.enabled": True, "scenes.style": "paper", "skin.enabled": True,
+        "audio.music_generate": "calm", "sound.sfx": "subtle",
+    }  # fmt: skip
+    cfg = lambda key, default=None: asks.get(key, default)  # noqa: E731
+    rows = toolreport.collect(tmp_path, cfg, dict.fromkeys(toolreport.machine(cfg), (True, "")))
+    assert sum("x.mkv" in row["why"] for row in rows) >= 6 and "secret-client" not in json.dumps(rows)
+
+
+def test_a_service_that_is_there_makes_the_right_length_first(ctx_factory, tmp_path, maker):
+    """An older clip of another length is for when nothing else can be had."""
+
+    class Second(_Maker):
+        name, quality_rank, refuse = "second", 9_000, False
+
+    maker.refuse = False
+    ctx = ctx_factory(**{"generate.enabled": True})
+    generate.video_clip("waves", (320, 180), 2.0, cache_dir=tmp_path, ctx=ctx)
+    maker.there = False
+    assert generate.video_clip("waves", (320, 180), 4.0, cache_dir=tmp_path, ctx=ctx).provider == maker.id
+    other = generate.register(Second(), replace=True)
+    try:
+        assert generate.video_clip("waves", (320, 180), 4.0, cache_dir=tmp_path, ctx=ctx).provider == other.id
+        assert generate.video_clip("waves", (320, 180), 2.0, cache_dir=tmp_path, ctx=ctx).provider == maker.id
+    finally:
+        generate.unregister(other.id)

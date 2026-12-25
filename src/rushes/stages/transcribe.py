@@ -736,6 +736,12 @@ def _voice_seconds(ctx: Ctx) -> float | None:
         return None
 
 
+def _signs_asked(ctx: Ctx) -> bool:
+    """The names on signs are wanted for this take, whatever is installed."""
+    wanted = ctx.p("transcribe.sign_names", True) and ctx.p("transcribe.engine", "auto") != "none"
+    return bool(wanted) and _lang(ctx) in ("en", "auto") and asr_engine(ctx) != "sidecar"
+
+
 def _sign_version(ctx: Ctx) -> str:
     from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
 
@@ -783,7 +789,7 @@ def _sign_names(ctx: Ctx, words: list[dict]) -> dict:
 def _inputs(ctx: Ctx) -> list[Path]:
     side = _sidecar(ctx.take)
     paths = [ctx.w("voice.wav")] + ([side] if side else [])
-    if _sign_version(ctx):
+    if _signs_asked(ctx):  # with or without the reader: an input that goes with a tool would run the step again
         paths.append(ctx.w("ingest.json"))
     return paths
 

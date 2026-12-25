@@ -65,6 +65,10 @@ class OnlyDrawn(NoPictures):
     """What this scene shows is always drawn, whatever service is there: no picture was missed."""
 
 
+class NotAllowed(NoPictures):
+    """This edit may not have them made: a rule said no, and no service failed."""
+
+
 @dataclass(frozen=True)
 class Need:
     """One picture to make."""
@@ -255,13 +259,15 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
         from ...disclosure import refusal  # noqa: PLC0415
 
         if reason := refusal("image service", ctx, text="\n".join(prompts)):
-            raise NoPictures(f"nothing may be sent to {who}: {reason}")
+            raise NotAllowed(f"nothing may be sent to {who}: {reason}")
 
     def one(n: Need, prompt: str, style: Path | None) -> tuple[Path, Picture]:
         wrong = ""
         for again in ("", " The last try was no good: {}. Keep to every point above."):
             asked = prompt + again.format(wrong)
             got = generate.image(asked, SIZE, ctx=ctx, refs=[style] if style else [], cache_dir=root, prompted=True)
+            if got.refused:
+                raise NotAllowed(f"no picture of {n.words!r} may be made: {got.refused}")
             if got.path is None or got.provider == "none":
                 raise NoPictures(f"no picture of {n.words!r} could be made ({'; '.join(got.notices)[-200:]})")
             try:

@@ -21,6 +21,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 import shutil
 import time
 from collections import deque
@@ -160,10 +161,12 @@ def scenes(ctx: Ctx) -> None:
                     _draw(ctx, (film.film.frame, film.f1 - film.f0), clip, size, fps, (n, len(plans)), most=3)
                     f0, f1, facts, text_px = film.f0, film.f1, film.facts, film.text_px
                 except Exception as e:  # noqa: BLE001 - the whole scene with icons, never a mix
-                    icons_why = str(e)[:400] or type(e).__name__
-                    from ..scenes.tableau.pictures import OnlyDrawn  # noqa: PLC0415
+                    crashed = importlib.import_module("rushes.crashed")  # words, not part of what a stage makes
+                    icons_why = crashed.plain(str(e))[:400] or type(e).__name__
+                    from ..scenes.tableau.pictures import NotAllowed, OnlyDrawn  # noqa: PLC0415
 
                     more = {"style": ICONS, "style_why": icons_why, "only_drawn": isinstance(e, OnlyDrawn)}
+                    more |= {"refused": True} if isinstance(e, NotAllowed) else {}
                     log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {icons_why[:300]}")
             if more["style"] == ICONS:
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))

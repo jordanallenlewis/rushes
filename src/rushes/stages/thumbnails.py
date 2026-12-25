@@ -45,7 +45,7 @@ from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
 from ..models import degraded
 from ..phrases import NEUTRAL_TITLE, needs_context
-from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage, tools_here
+from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
 from ..storyboard import pins
 from ..thumbs import assemble as assemble_module
@@ -168,6 +168,9 @@ def _cutout_unused(ctx: Ctx) -> str | None:
     )
 
 
+NO_MATTE = "matte unavailable"
+
+
 def _matte_fp_file(ctx: Ctx) -> Path:
     path = ctx.w(MATTE_FP)
     why = _cutout_unused(ctx)
@@ -179,8 +182,10 @@ def _matte_fp_file(ctx: Ctx) -> Path:
             params = _thumbnail_matte_params(ctx, bound)
             body = json.dumps({"fingerprint": bound.fingerprint(), "params": params}, sort_keys=True) + "\n"
         except RushesError as error:
-            body = f"matte unavailable: {error.message}\n"
+            body = f"{NO_MATTE}: {error.message}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
+    if body.startswith(NO_MATTE) and path.exists() and read_text_shared(path).startswith("{"):
+        return path  # the model went away: the cut-outs it made are still good
     if not path.exists() or read_text_shared(path) != body:
         path.write_text(body, encoding="utf-8")
     return path
@@ -206,8 +211,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         return values
     if ctx.p("thumbnails.provider_plate", True):
         provider, _ = image_ready(ctx, local_only=True, prompted=True)
-        ready = tools_here(ctx).get("a local scene model")
-        return {**values, "scene_provider": provider, "scene_ready": ready}
+        return {**values, "scene_missing": True} if provider is None else values
     return values
 
 
@@ -1443,11 +1447,16 @@ def _staged_request(title: str, words: list[dict], graphics: dict, size: tuple[i
     return CreativeRequest(title, transcript, _onscreen_text(graphics), "", {"width": size[0], "height": size[1]})
 
 
+SCENE_REFUSED = "thumbnails_scene_refused"  # a rule of this edit kept a scene from being made
+
+
 def _scene(ctx: Ctx, prompt: str, size: tuple[int, int], seed: int, work: Path) -> tuple[Any, str | None]:
     """One generated scene and, when it cannot be used, why: no local model drew it, it shows a face (nobody is
     generated), or no face detector could look at it."""
     made = generate_image(prompt, size, ctx=ctx, seed=seed, cache_dir=work / "scenes", local_only=True, prompted=True)
     if made.path is None or made.provider == "none":
+        if made.refused:
+            ctx._shared[SCENE_REFUSED] = True
         return made, "; ".join(made.notices) or "no local image model drew the scene"
     faces = detect_faces(Image.open(made.path))
     if faces is None:
@@ -1475,8 +1484,9 @@ def _staged_thumbnails(
     if not bool(ctx.p("thumbnails.provider_plate", True)):
         return None, "thumbnails.provider_plate is false"
     ready, why = image_ready(ctx, local_only=True, prompted=True)
-    if ready is None:
-        return None, "no scene generator: " + "; ".join(why)
+    missing = "" if ready else "no scene generator: " + "; ".join(why)
+    if missing and not any((work / "scenes").glob("*/*.png.json")):  # what it made before is still good
+        return None, missing
     request = _staged_request(title, words, graphics, size)
     concepts = write_concepts(ctx.profile.tree(), request)
     attempts.extend(concepts.attempts)
@@ -1502,7 +1512,7 @@ def _staged_thumbnails(
                 if problem:
                     problems.append(problem)
                     if result.provider == "none" or problem == NO_FACE_CHECK:
-                        return cards or None, f"the scene generator failed: {problem}"
+                        return cards or None, missing or f"the scene generator failed: {problem}"
                     break
                 scenes[panel] = {
                     "file": str(result.path),
@@ -1523,7 +1533,8 @@ def _staged_thumbnails(
         why = "no usable scene: " + "; ".join(dict.fromkeys(problems)) if problems else "too few distinct concepts"
         return cards or None, why
     tiers = ", ".join(dict.fromkeys(card["creative"]["tier"] for card in cards))
-    return cards, f"staged scenes by {ready}, concepts from {tiers}"
+    made_by = ready or ", ".join(sorted({s["provider"] for card in cards for s in card["staged"]["scenes"].values()}))
+    return cards, f"staged scenes by {made_by}, concepts from {tiers}"
 
 
 def _no_person(concept: dict, repeat: bool, candidate: dict) -> str:
@@ -2185,6 +2196,7 @@ def thumbnails(ctx: Ctx) -> None:
     report(PICK_SHARE, "staging scenes")
     staged_started = time.monotonic()
     attempts: list[dict] = []
+    ctx._shared.pop(SCENE_REFUSED, None)
     staged_cards, staged_why = _staged_thumbnails(
         ctx,
         candidates=candidates[:count],
@@ -2198,6 +2210,8 @@ def thumbnails(ctx: Ctx) -> None:
         fixed_text=fixed_text,
     )
     staged_record = {"used": bool(staged_cards), "reason": staged_why}
+    if ctx._shared.pop(SCENE_REFUSED, False):
+        staged_record["refused"] = True
     log(f"INFO: thumbnails: {staged_why}")
     cards = list(staged_cards or [])
     prior_headlines = [card["text"] for card in cards if card["text"]]

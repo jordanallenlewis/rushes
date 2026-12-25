@@ -549,6 +549,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         rep["generated_music"] = made["generated_music"]
     elif made["steps"]:
         rep["generated_music"] = {"generated": False, "skipped": made["steps"][0]}
+    if "music_refused" in made:
+        rep["music_refused"] = made["music_refused"]
     if tail := rep["stages"].pop("tail", None):  # the mix runs on under the held tail: say whether music carries it
         last = max((d for d in rep["sound"]["decisions"] if d.get("kind") == "music"), key=lambda d: d["t1"], default={})
         music = bool(A.get("music")) or bool(last.get("chosen"))
@@ -669,7 +671,14 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
         log(f"audio: generated music bed: {note}")
     if res.path is None:
         rep["steps"].append("no generated music bed: no generation provider could make one")
-        ctx.events.notice("warning", "The music that was asked for could not be made. The video has none.", fix=MUSIC_FIX)
+        if res.refused:
+            rep["music_refused"] = res.refused
+        off = not generate.profile_settings(ctx).get("enabled")
+        ctx.events.notice(
+            "warning",
+            "The music that was asked for could not be made. The video has none.",
+            fix="set generate.enabled = true" if off else MUSIC_FIX,
+        )
         return None
     rep["generated_music"] = {
         "generated": True, "provider": res.provider, "version": res.version, "model": res.model, "prompt": res.prompt,

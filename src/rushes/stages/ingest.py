@@ -293,6 +293,7 @@ def generate_insert(
     for note in res.notices:
         log(f"ingest: broll {name}: {note}")
     if res.path is None:
+        _not_made(ctx, name, res.refused)
         return None, None
     clip, rate = fit_rate(res.path, video_fps)
     if rate:
@@ -303,6 +304,14 @@ def generate_insert(
     asset = clip.resolve().relative_to(ctx.work.resolve()).as_posix()
     made = {"provider": res.provider, "model": res.model, "version": res.version, "prompt": res.prompt, "asset": asset}
     return clip, made | ({"rate": rate} if rate else {})
+
+
+NOT_MADE = "ingest_not_made"  # insert -> why a rule of this edit kept its clip from being made
+
+
+def _not_made(ctx: Ctx, name: str, refused: str) -> None:
+    if refused:
+        ctx._shared.setdefault(NOT_MADE, {})[name] = refused
 
 
 def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], seconds: float) -> tuple[Path | None, dict | None]:
@@ -317,6 +326,7 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
     provider = generate.get(res.provider)
     if res.path is None or provider is None or provider.kind == generate.ProviderKind.NONE or not provider.follows_prompt:
         log(f"ingest: broll {name}: no image provider that draws the prompt could make the still")
+        _not_made(ctx, name, res.refused)
         return None, None
     clip = res.path.with_name(f"{res.path.stem}-{seconds:g}s.mp4")
     if not clip.is_file():
@@ -793,6 +803,7 @@ def ingest(ctx: Ctx) -> None:
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}
+        ctx._shared.pop(NOT_MADE, None)
         for name, f in brolls.items():
             made = None
             if f is None and not _storyboard_waits(ctx):
@@ -816,6 +827,8 @@ def ingest(ctx: Ctx) -> None:
                 f"ingest: broll {name}={f.name} {b['width']}x{b['height']}@{b['fps']:.2f} {b['duration']:.1f}s"
                 + (" (its audio is muted)" if b["has_audio"] else " (no audio)")
             )
+        if refused := ctx._shared.pop(NOT_MADE, None):
+            info["broll_not_made"] = refused
     # Variable frame rate (phone footage): recorded here; the conform to CFR at the average rate (info["fps"]) happens
     # at the first decode that needs frames (media.cfr_filter), and every piece's frame maths uses that rate.
     vfr, ev = detect_vfr(main, vs)

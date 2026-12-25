@@ -48,6 +48,17 @@ def entry(ctx: Ctx, name: str, key: str, home: Path | None = None) -> Path:
     return (Path(home) / ".stages" if home else root(ctx)) / name / key
 
 
+def records(ctx: Ctx, name: str) -> list[tuple[str, dict]]:
+    """Key and record of every result of a stage in the take store, the newest first."""
+    rows = []
+    for f in (root(ctx) / name).glob(f"*/{MANIFEST}"):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            man = json.loads(f.read_text(encoding="utf-8"))
+            if man["schema"] == SCHEMA and man["key"] == f.parent.name:
+                rows.append((f.stat().st_mtime, man["key"], {**man["record"], "status": "done", "key": man["key"]}))
+    return [(key, record) for _, key, record in sorted(rows, key=lambda row: row[0], reverse=True)]
+
+
 class _Hashing:
     """A writable file that hashes what goes through it (one read per file, checked as it is copied)."""
 

@@ -125,6 +125,10 @@
             "type": "string",
             "description": "why it is drawn with icons though pictures were wanted"
           },
+          "refused": {
+            "type": "boolean",
+            "description": "a rule of this edit kept its pictures from being made (privacy, the limit of a run); no service failed"
+          },
           "only_drawn": {
             "type": "boolean",
             "description": "what it shows is always drawn, with any image service (people, signs, a number with its source)"

@@ -815,6 +815,7 @@ def test_a_scene_that_is_always_drawn_misses_no_picture(tmp_path):
 def test_a_computer_mediapipe_has_no_build_for_is_told_no_useless_command(monkeypatch):
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
     monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_available", lambda: False)
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_problem", lambda: "")
     ok, how = toolreport.machine(_cfg())["MediaPipe"]
     assert not ok and "no build" in how and toolreport.install_step(how) != toolreport.INSTALL
 

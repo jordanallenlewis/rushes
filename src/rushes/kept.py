@@ -185,19 +185,21 @@ def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
     p = _pipeline()
     rec = p.load_state(ctx)["stages"].get(st.name) or {}
     made = [ctx.outdir / o for o in [*st.outputs, *(rec.get("made") or [])]]
-    key = p.finished_key(ctx, st, rec) or p.cache_key(ctx, st)
+    key = p.standing_key(ctx, st, rec)
     return rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made), key
 
 
 def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
-    """The manifest of the kept result that stands for the stage now. One an engine made stands with the device that
-    made it, whatever is here now (``pipeline.finished_key``)."""
+    """The manifest of the kept result that stands for the stage now. One an engine or a tool made stands with it,
+    whatever is here now (``pipeline.standing_key``)."""
     p = _pipeline()
     if not (rows := [man for _, man in _entries(ctx, st.name)]):
         return None
     for man in rows:
         record = {**(man.get("record") or {}), "status": "done", "key": man["key"]}
         if record.get("chosen") and p.finished_key(ctx, st, record) == man["key"]:
+            return man
+        if p.made_with(ctx, st, record) or p.made_with(ctx, st, {**record, "key": man.get("asked")}, asked=True):
             return man
     by_key = {m.get("asked"): m for m in rows} | {m["key"]: m for m in rows}
     return by_key.get(key) or by_key.get(p.cache_key(ctx, st, asked=True))

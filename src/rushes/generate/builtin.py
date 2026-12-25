@@ -27,7 +27,7 @@ from ..llm import is_loopback
 from ..procs import WINDOWS, program_for_text, run_group
 from .cli_voice import install_configured as install_cli_voices
 from .earshot_sfx import EarshotProvider
-from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
+from .providers import Capability, Generated, Limits, Provider, ProviderKind, Refused, Request, register
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "generate"
 IMAGE = frozenset({Capability.IMAGE})
@@ -273,7 +273,7 @@ class OpenAICompatibleProvider(Provider):
             from ..disclosure import refusal  # noqa: PLC0415
 
             if why := refusal("image API off loopback", text=json.dumps(body, ensure_ascii=False)):
-                raise RuntimeError(f"refused before any outbound call: {why}")
+                raise Refused(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
         try:
             opener = (

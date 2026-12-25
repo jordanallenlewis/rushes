@@ -673,8 +673,8 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
     code, inputs, settings. Asks no worker anything."""
     chosen = record.get("chosen")
-    if record.get("status") != "done" or not record.get("key") or not chosen or not engine_in_use(ctx, st):
-        return None
+    if record.get("status") != "done" or not record.get("key") or not chosen or not (st.engine and stage_enabled(ctx, st)):
+        return None  # not ``engine_in_use``: a recogniser that is gone is used by nothing, and what it wrote stands
     from .engines import builtin_ports  # noqa: PLC0415
     from .engines.ports import material_fingerprint, port  # noqa: PLC0415
 
@@ -688,7 +688,14 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
         fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
     view = ctx.for_stage(st.name)
     view.chosen_engine = chosen["engine"]
-    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+    return record["key"] if cache_key(view, st, fp, record=record) == record["key"] else None
+
+
+def standing_key(ctx: Ctx, st: Stage, record: dict) -> str:
+    """The key of a stage now: the recorded one while the finished result stands, whatever devices and tools are here."""
+    if key := finished_key(ctx, st, record):
+        return key
+    return record["key"] if record.get("status") == "done" and made_with(ctx, st, record) else cache_key(ctx, st)
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:
@@ -716,7 +723,7 @@ def _standing(
                 and all(p.exists() for p in outputs)
                 and not any(stale_reason(ctx.outdir / o) for o in st.outputs)
                 and all(stands(d) for d in deps.get(n, ()))
-                and (finished_key(ctx, st, rec) or cache_key(ctx, st)) == rec.get("key")
+                and standing_key(ctx, st, rec) == rec.get("key")
             )
         except (OSError, RushesError):  # an input that cannot be read: the stage itself reports it
             return False
@@ -913,7 +920,7 @@ def tools_here(ctx: Ctx) -> dict[str, tuple[bool, str]]:
 def _without(ctx: Ctx, stage: str) -> list[str]:
     """The jobs of a stage that go without their first choice, because this computer lacks it. Part of the stage's key, so
     that the step runs again once the tool is installed. Transcribe, graphics and the like have their own way."""
-    if stage not in ("ingest", "scan", "skin", "audio", "scenes", "spokentype", "thumbnails"):
+    if stage not in ("ingest", "scan", "skin", "audio", "scenes", "sfx", "spokentype", "thumbnails"):
         return []
     toolreport = importlib.import_module(".toolreport", __package__)  # not part of any stage's code
     asked = "broll" if stage == "ingest" else stage  # ingest has the clips made that broll asks for
@@ -924,14 +931,64 @@ def _without(ctx: Ctx, stage: str) -> list[str]:
     return sorted(job for job, tool in jobs if not ready.get(tool, (True,))[0])
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
-    """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
-    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
+# What ``key_values`` of a stage says of the tools on this computer: there with a version, or missing.
+TOOLS_THERE = ("deep-filter", "ffmpeg-normalize", "rapidocr", "whisper_cpp")
+TOOLS_MISSING = ("without", "transcribe.align_blocked", "scene_missing")
+
+
+def _values(ctx: Ctx, st: Stage) -> dict[str, Any]:
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
     if missing := _without(ctx, st.name):
-        values["without"] = missing
+        values = {**values, "without": missing}
+    return values
+
+
+def _tools(values: dict) -> dict[str, Any]:
+    return {k: values[k] for k in (*TOOLS_THERE, *TOOLS_MISSING) if values.get(k)}
+
+
+def tools_used(ctx: Ctx, st: Stage) -> dict[str, Any]:
+    """The tools in a stage's key, recorded as ``tools`` with the finished stage (`_with_tools_of`)."""
+    return _tools(_values(ctx, st))
+
+
+def _only_went(now: dict, had: dict) -> bool:
+    """Between a finished result (``had``) and now, tools went away and none came or changed."""
+    missing = {*(now.get("without") or [])}
+    return (
+        missing >= {*(had.get("without") or [])}
+        and all(had.get(k) == now[k] or [*had.get(k, ())] == [*now[k]] for k in TOOLS_THERE if k in now)
+        and all(k in now for k in TOOLS_MISSING if k in had)
+    )
+
+
+def _with_tools_of(values: dict, record: dict) -> dict:
+    """``values`` with the tools the recorded result was made with, when since then tools only went away. A step runs
+    again when a tool comes, to use it. It never does when one goes: that would throw away what the tool had made."""
+    now, had = _tools(values), record.get("tools") or {}
+    if now == had or not _only_went(now, had):
+        return values
+    return {**{k: v for k, v in values.items() if k not in now}, **had}
+
+
+def made_with(ctx: Ctx, st: Stage, record: dict, *, asked: bool = False) -> bool:
+    """A result made before, with tools that went away since, is what the stage is asked for now."""
+    now, had = tools_used(ctx, st), record.get("tools") or {}
+    return now != had and _only_went(now, had) and cache_key(ctx, st, asked=asked, record=record) == record.get("key")
+
+
+def cache_key(
+    ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False,
+    record: dict | None = None,
+) -> str:  # fmt: skip
+    """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
+    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it).
+    ``record``: a finished stage, whose tools count as here although they went away since."""
+    values = _values(ctx, st)
+    if record is not None:
+        values = _with_tools_of(values, record)
     if "llm.provider" in values:
         from .skill_guides import stage_keys  # noqa: PLC0415
 
@@ -944,11 +1001,13 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
+    if engine_fp is None and not values.get("whisper_cpp"):  # whisper.cpp is no engine: it is in ``values``
+        engine_fp = _engine_fp(ctx, st)
     return stage_key(
         st.name,
         st.version,
         st.module or "rushes.pipeline",
-        engine_fp if engine_fp is not None else _engine_fp(ctx, st),
+        engine_fp,
         tool_fingerprint(st.tool),
         values,
         _input_fps(ctx, st.input_paths(ctx), st.name, asked=asked),
@@ -1096,6 +1155,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "asked_key",
             "without_model",
             "ai_jobs",
+            "tools",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1169,7 +1229,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if not _storyboard_gate(ctx, st.name):
         return False
     prev = load_state(ctx)["stages"].get(st.name, {})
-    key = finished_key(ctx, st, prev) or cache_key(ctx, st)  # finished work stays finished, whatever devices are here now
+    key = standing_key(ctx, st, prev)  # finished work stays finished, whatever devices and tools are here now
     # a result made by a local fallback while the planned remote worker was busy is keyed by what ran; it stands for
     # the planned key as long as that worker is still busy (no CPU re-run per run), and is redone once it is free
     if prev.get("planned_key") == key and prev.get("key") != key and _planned_worker_busy(ctx, st):
@@ -1266,6 +1326,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
+        if tools := tools_used(ctx, st):
+            info = {**info, "tools": tools}
         info |= importlib.import_module(".job_report", __package__).of_stage(ctx, st.name)
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
@@ -1308,6 +1370,9 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     from . import stage_store  # noqa: PLC0415
 
     before = _snapshot(ctx)
+    good = [(k, old) for k, old in stage_store.records(ctx, st.name) if made_with(ctx, st, old)]
+    if good:  # the one that had to do without the fewest tools
+        key = min(good, key=lambda row: len((row[1].get("tools") or {}).get("without") or []))[0]
     rec = stage_store.restore(ctx, st.name, key)
     if rec is None:
         return False

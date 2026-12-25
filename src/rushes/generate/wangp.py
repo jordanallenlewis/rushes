@@ -39,7 +39,7 @@ from typing import Any
 
 from ..llm import is_loopback
 from ..media import play_rate
-from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
+from .providers import Capability, Generated, Limits, Provider, ProviderKind, Refused, Request, register
 
 TASKS = {
     Capability.IMAGE: "gen_image",
@@ -79,6 +79,10 @@ TICK_S = 0.05
 
 class WanGPError(RuntimeError):
     pass
+
+
+class WanGPRefused(WanGPError, Refused):
+    """A rule of this edit kept the request on this computer. The server is fine."""
 
 
 class WanGPTimeout(WanGPError):
@@ -230,7 +234,7 @@ class McpClient:
         from ..llm import is_loopback  # noqa: PLC0415
 
         if not is_loopback(self.base) and (why := refusal("generation server off loopback", text=payload)):
-            raise WanGPError(f"refused before any outbound call: {why}")
+            raise WanGPRefused(f"refused before any outbound call: {why}")
         req = urllib.request.Request(f"{self.base}/mcp", payload.encode(), headers, method="POST")
         wait = timeout or self.timeout
         try:
@@ -515,6 +519,8 @@ class WanGPProvider(Provider):
             info = probe(settings, deadline=deadline)
         except WanGPTimeout as e:
             raise WanGPError(f"WanGP at {base} did not answer within {timeout:.0f}s") from e
+        except WanGPRefused:
+            raise
         except (OSError, urllib.error.URLError, ValueError, WanGPError) as e:
             _mark_unreachable(base)
             raise WanGPError(f"WanGP at {base} is not reachable: {e}") from e

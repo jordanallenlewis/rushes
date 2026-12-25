@@ -48,7 +48,7 @@ from ..audio import sfxfamily, soundrun
 from ..audio import soundscape as ss
 from ..audio.chain import master_limit
 from ..decision_id import assign_ids, ms, rev_of
-from ..pipeline import Ctx, stage, tools_here
+from ..pipeline import Ctx, stage
 from ..timeline import from_dicts, output_fps, to_output
 from ..util import jload, log
 
@@ -79,9 +79,7 @@ def _family(ctx: Ctx) -> str:
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """Without a family the key is the one from before there were families."""
     if values.get("sound.sfx_family", "off") in ("off", None, ""):
-        values = {k: v for k, v in values.items() if k != "sound.sfx_family"}
-        if values.get("sound.sfx_source", "auto") in ("auto", "local:earshot", "earshot"):
-            return {**values, "earshot": tools_here(ctx).get("earshot")}
+        return {k: v for k, v in values.items() if k != "sound.sfx_family"}
     return values
 
 
@@ -409,7 +407,8 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
     (``sound.sfx_source``), sized to the pause around its event; updates ``placed`` and ``sounds`` in place and returns
     the generated assets' provenance records by asset key. No provider: nothing changes."""
     source = str(ctx.p("sound.sfx_source", "auto") or "auto")
-    if not any(p.available() for p in generate.sound_providers(source, generate.profile_settings(ctx))):
+    makers = generate.sound_providers(source, generate.profile_settings(ctx))
+    if not any(p.available() for p in makers) and not any((ctx.work / "generate" / "sfx").glob("*/*.wav.json")):
         return {}
     character = str(ctx.p("sound.sfx_character", "neutral") or "neutral")
     made: dict[str, dict] = {}

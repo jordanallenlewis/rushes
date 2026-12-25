@@ -16,12 +16,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, crashed
 from .cache import read_text_shared
 
 Cfg = Callable[[str, Any], Any]  # a profile lookup: cfg("graphics.enabled", False)
 Ready = dict[str, tuple[bool, str]]  # tool -> (can run here, how to get it)
 INSTALL = "rushes tools install best"  # the one step that installs every first choice this computer can run
+GENERATION_ON = "set generate.enabled = true"
 PORTRAIT = "birefnet-portrait"  # thumbnails cut one still out, so they ask the best model on every computer
 
 
@@ -42,13 +43,16 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
     def gen(*names: str, how: str) -> tuple[bool, str]:
         return any(n in i for i in there for n in names), how
 
-    def makes(what: str) -> bool:
-        return any(
-            i in there and p["kind"] != "none" and what in p["capabilities"] and getattr(generate.get(i), "follows_prompt", False)
-            for i, p in generators.items()
-        )
+    def makes(what: str, how: str) -> tuple[bool, str]:
+        """Only a service this edit may use counts, whatever else is on the computer (``generate.enabled``, ``provider``)."""
+        kind = generate.Capability(what)
+        if generate.makers(kind, {"enabled": True, **asked}):
+            return True, how
+        return False, GENERATION_ON if generate.makers(kind, {**asked, "enabled": True}) else how
 
     matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"))
+    own_model = matte not in (tools.birefnet_model(), PORTRAIT)  # named in the profile: the one step gets another
+    get_matte = f"rushes models fetch {matte}" + (" (requires a download of its own)" if own_model else "")
     have_ort, have_ocr = (importlib.util.find_spec(m) is not None for m in ("onnxruntime", "rapidocr"))
     fetched = {m["id"] for m in models.listing() if m["status"] == "fetched"}
     blocked = align.readiness()
@@ -78,13 +82,13 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
         "DeepFilterNet": (find_deep_filter() is not None, "rushes tools install deepfilternet"),
         "BiRefNet cut-out": (
             have_ort and matte in fetched,
-            f"rushes models fetch {matte}" if have_ort else INSTALL,
+            get_matte,
         ),
         "BiRefNet portrait": (have_ort and PORTRAIT in fetched, f"rushes models fetch {PORTRAIT}" if have_ort else INSTALL),
         "a local scene model": gen("flux2", how="rushes tools install best (requires a compatible GPU, docs/generate.md)"),
         "a video generator": gen("wangp", how="run WanGP and set generate.enabled = true (docs/how-to/wangp.md)"),
-        "a music generator": (makes("music"), "set up a service that makes music (docs/generate.md)"),
-        "an image service": (makes("image"), "set up an image service (docs/generate.md)"),
+        "a music generator": makes("music", "set up a service that makes music (docs/generate.md)"),
+        "an image service": makes("image", "set up an image service (docs/generate.md)"),
         "the chosen encoder": (True, "rushes doctor shows which encoders work"),
     }
 
@@ -108,7 +112,18 @@ def _engine_version(outdir: Path, stage: str, engine: str | None) -> str | None:
 
 
 def _row(job: str, best: str, used: str | None, status: str, why: str = "", fix: str = "") -> dict:
-    return {"job": job, "best": best, "used": used, "status": status, "why": why, "fix": fix}
+    # a reason can hold what a program said: the folders of this computer are nobody's business in a report
+    return {"job": job, "best": best, "used": used, "status": status, "why": crashed.plain(why), "fix": fix}
+
+
+NOT_ALLOWED = {"ready": False}  # a rule of this edit said no: told, and never a tool that failed
+
+
+def _generation_off(cfg: Cfg) -> str:
+    """The setting that keeps this edit from having anything made, "" while it may."""
+    if not cfg("generate.enabled", True):
+        return "generate.enabled = false"
+    return 'generate.provider = "none"' if cfg("generate.provider", "auto") == "none" else ""
 
 
 ENGINE_NAMES = {"graphics/cinetic": "Cinetic", "graphics/hyperframes": "HyperFrames"}
@@ -419,8 +434,17 @@ def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         return _row(job, best, ", ".join(sorted({made[n].get("provider") or best for n in asked})), "best") | {
             "version": ", ".join(versions) or None
         }
+    if off := _generation_off(cfg):
+        return _row(job, best, None, "off", off, GENERATION_ON)
+    not_made = _load(outdir, "work/ingest.json").get("broll_not_made") or {}
+    if missing <= not_made.keys():
+        return _row(job, best, None, "fallback", str(not_made[min(missing)]), "see docs/generate.md") | NOT_ALLOWED
     why = f"{len(missing)} requested generated insert(s) did not reach the master"
-    return _row(job, best, None, "fallback", why, ready[best][1])
+    row = _row(job, best, None, "fallback", why, ready[best][1])
+    if all((cfg("broll.inserts", {})[n] or {}).get("generate_as") == "still" for n in missing):
+        ok, how = ready["an image service"]  # a still picture is no job for a service that makes clips
+        row |= {"ready": ok, "fix": how}
+    return row
 
 
 FACES = {"face/yunet": "YuNet", "face/mediapipe": "MediaPipe"}
@@ -504,8 +528,13 @@ def _music(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best = "generated music", "a music generator"
     if cfg("audio.music", "") or not str(cfg("audio.music_generate", "") or "").strip():
         return _row(job, best, None, "idle", "no music was asked for")
-    made = _load(outdir, "work/audio.json").get("generated_music") or {}
+    audio = _load(outdir, "work/audio.json")
+    made = audio.get("generated_music") or {}
     if not made.get("provider"):
+        if off := _generation_off(cfg):
+            return _row(job, best, None, "off", off, GENERATION_ON)
+        if audio.get("music_refused"):
+            return _row(job, best, None, "fallback", str(audio["music_refused"]), "see docs/generate.md") | NOT_ALLOWED
         return _row(job, best, None, "fallback", str(made.get("skipped") or "no music was made"))
     if not _voice_delivered(outdir):
         return _row(
@@ -522,10 +551,12 @@ def _pictures(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     scenes = [s for s in _load(outdir, "work/scenes.json").get("scenes") or [] if shown is None or s.get("id") in shown]
     if not scenes:
         return _row(job, best, None, "idle", "no scene is in the video")
-    if missed := [
-        str(s.get("style_why") or "no picture was made") for s in scenes if not (s.get("pictures") or s.get("only_drawn"))
-    ]:
-        return _row(job, best, "drawn icons", "fallback", missed[0])
+    if missed := [s for s in scenes if not (s.get("pictures") or s.get("only_drawn"))]:
+        if off := _generation_off(cfg):
+            return _row(job, best, None, "off", off, GENERATION_ON)
+        failed = [s for s in missed if not s.get("refused")]
+        why = str((failed or missed)[0].get("style_why") or "no picture was made")
+        return _row(job, best, "drawn icons", "fallback", why) | ({} if failed else NOT_ALLOWED)
     if not any(s.get("pictures") for s in scenes):
         return _row(job, best, None, "idle", str(scenes[0].get("style_why")))
     who = {(str(p.get("provider") or best), str(p.get("version") or "")) for s in scenes for p in s.get("pictures") or []}
@@ -622,6 +653,8 @@ def thumbnail_row(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if SHORT_NOW in why:  # it is installed, and something else had the memory: told, and no reason to stop
         fix = "close other programs, then re-run thumbnails"
         return _row(job, best, "frames from the video", "fallback", why, fix) | {"ready": False}
+    if staged.get("refused"):
+        return _row(job, best, "frames from the video", "fallback", why, "see docs/generate.md") | NOT_ALLOWED
     return _row(job, best, "frames from the video", "fallback", why, "" if ok else how)
 
 
@@ -682,10 +715,10 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
         and cfg("matte.engine", "matte/birefnet") in ("auto", "matte/birefnet")
     ):
         jobs["bokeh"] = ("background blur", "BiRefNet cut-out")
-    generation = cfg("generate.provider", "auto") in ("auto", "local:wangp")
+    generation = not _generation_off(cfg)
     if (
         generation
-        and cfg("generate.enabled", True)
+        and cfg("generate.provider", "auto") in ("auto", "local:wangp")
         and cfg("broll.enabled", True)
         and any((i or {}).get("generate") for i in (cfg("broll.inserts", {}) or {}).values())
     ):
@@ -702,9 +735,9 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
          and cfg("matte.engine", "matte/birefnet") in ("auto", "matte/birefnet", "birefnet")),
         ("scan", "private text on screen", "RapidOCR", cfg("scan.enabled", True) and cfg("scan.ocr", False)),
         ("transcribe", "names on signs", "RapidOCR", cfg("transcribe.sign_names", True) and engine != "none"),
-        ("audio", "generated music", "a music generator", str(cfg("audio.music_generate", "") or "").strip()
-         and not cfg("audio.music", "")),
-        ("scenes", "pictures in drawn scenes", "an image service", cfg("scenes.enabled", False)
+        ("audio", "generated music", "a music generator", generation
+         and str(cfg("audio.music_generate", "") or "").strip() and not cfg("audio.music", "")),
+        ("scenes", "pictures in drawn scenes", "an image service", generation and cfg("scenes.enabled", False)
          and cfg("scenes.style", "icons") != "icons"),
         ("spokentype", "people behind large words", "MediaPipe people finder",
          (cfg("graphics.type", {}) or {}).get("where", "off") != "off"),

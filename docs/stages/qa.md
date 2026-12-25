@@ -20,7 +20,7 @@ the master is made. QA checks the measurements at each delivered strength and li
 
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
-**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check every job [listed below](#which-tool-did-each-job-tools). A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
+**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check every job [listed below](#which-tool-did-each-job-tools). A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet. A service this edit may not use never fails it: with `generate.enabled = false` or `generate.provider = "none"` the job counts as switched off, whatever is installed; a request refused for privacy or because `generate.max_per_run` is reached is named in a notice.
 
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
 
@@ -288,7 +288,9 @@ the missing system library. DeepFilterNet, ffmpeg-normalize and the word aligner
 nothing. A video encoder is the exception: the next one writes the same picture, so the edit goes on and says so.
 
 What is missing is said before the edit starts, in the log and in the `run_start` event (`missing_tools`), with one
-command for everything this computer can run: `rushes tools install best`. The studio shows the same list with an install
+command for everything this computer can run: `rushes tools install best`. A job that command does not cover, such as a
+music service or a cut-out model you chose yourself, keeps its own fix beside it. The reasons in the report name files,
+never the folders they are in. The studio shows the same list with an install
 button when an edit starts, and in **Outputs** with the tool and version of every job.
 
 ## GPU and hardware
