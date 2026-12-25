@@ -196,6 +196,10 @@ describe('the parts of the settings', () => {
     expect(sectionOf('ai', { ai_services: false, setup: true })).toBe('general');
     expect(sectionShown('models', { ai_services: true, setup: false })).toBe(false);
     expect(sectionShown('appearance', {})).toBe(true);
+    expect(sectionShown('updates', {})).toBe(true);
+    // a server that does not tell versions (a hosted studio) has no such part, also for its address
+    expect(sectionShown('updates', {}, false)).toBe(false);
+    expect(sectionOf('updates', {}, false)).toBe('general');
   });
 
   it('has an address per part, and one for the Hardware screen', () => {
@@ -217,15 +221,17 @@ describe('the parts of the settings', () => {
 
 it('asks the app to install from the Hardware button', async () => {
   const before = app.caps.setup;
-  app.caps.setup = true;
+  app.caps.setup = app.caps.readiness = true;
   vi.spyOn(app.client, 'hardware').mockResolvedValue(hw({ graphics_mb: 1500 }));
+  vi.spyOn(app.client, 'readiness').mockResolvedValue({ tasks: [], parts: [{ id: 'nvidia-cuda-libraries', name: 'NVIDIA support', licence: 'NVIDIA', size: 1500e6, download: false, finish: true, fix: 'In Hardware choose Install NVIDIA support.' }] });
   try {
     render(HardwareView);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Install NVIDIA support (1500 MB)' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Install NVIDIA support (1.5 GB)' }));
     expect(platform.requestGraphicsInstall).toHaveBeenCalledOnce();
   } finally {
     cleanup();
     app.caps.setup = before;
+    app.caps.readiness = false;
     vi.restoreAllMocks();
   }
 });

@@ -562,14 +562,14 @@ _shared(
     duck_release=(0.01, 5),
 )
 _local("audio", "made for one voice and microphone", "eq")
-_local("audio", "a music file of yours", "music")
+_local("audio", "a music file of yours, and a place in it", "music music_start_s music_end")
 _never("audio", "starts a paid or remote generator", "music_generate music_generate_s")
 _local("sound", "a place in one music track", "music_start")
 _shared(
     "sound",
     "how much music and how many effects",
-    "music_mood music_sections music_where beat_align ambience sfx sfx_density sfx_character",
-    sfx_on=_at_most(5),
+    "music_mood music_sections music_where beat_align ambience sfx sfx_family sfx_density sfx_character",
+    sfx_on=_at_most(7),
     music=_music,
     bookend_max_s=(8, 60),
     music_under_db=(12, 40),

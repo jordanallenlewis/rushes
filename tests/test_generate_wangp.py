@@ -463,6 +463,9 @@ def test_a_run_uses_a_generated_broll_clip_and_music_bed(tmp_path, server):
     ing = read_artifact(work / "ingest.json", "ingest")
     made = ing["broll"]["sky"]["generated"]
     assert made["provider"] == "local:wangp" and made["asset"].startswith("generate/")
+    if ing["fps"] != 24:  # made at 24, it plays at a rate that fits the video (#1082)
+        assert made["rate"]["made_fps"] == 24 and made["rate"]["plays_fps"] == pytest.approx(ing["fps"], abs=0.001)
+        assert ing["broll"]["sky"]["fps"] == pytest.approx(ing["fps"], abs=0.01)
     spans = read_artifact(work / "broll.json", "broll")["spans"]
     assert len(spans) == 1 and spans[0]["generated"]["provider"] == "local:wangp"
     assert spans[0]["generated"]["version"] == "1.30.0"
@@ -535,7 +538,7 @@ def test_generation_keys_stay_out_of_stage_keys_unless_asked_for():
     plain = {"audio.music": "", "audio.music_generate": "", "audio.music_generate_s": 60.0, **gen}
     assert audio_keys(plain) == {"audio.music": ""}
     asked = plain | {"audio.music_generate": "calm"}
-    assert audio_keys(asked) == asked
+    assert audio_keys(asked) == asked | {"music bed": "measured"}  # a bed made before #1080 is measured once
     ins = {"broll.enabled": True, "broll.inserts": {"m": {"file": "x*", "phrases": ["a"]}}, **gen}
     assert not any(k.startswith("generate.") for k in ingest_keys(None, ins))
     ins_gen = ins | {"broll.inserts": {"m": {"generate": "sky", "phrases": ["a"]}}}
