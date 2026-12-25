@@ -1,1 +1,1 @@
-A generated picture is kept when the AI model that checks it answers in an odd form or the check fails; it stands there as not checked. An AI model on another computer now checks generated pictures too when your style has `llm.frames = true`.
+A generated picture is kept when the AI model that checks it answers in an odd form or the check fails; it stands there as not checked. That also holds when Rushes is closed or killed during the check. An AI model on another computer now checks generated pictures too when your style has `llm.frames = true`.

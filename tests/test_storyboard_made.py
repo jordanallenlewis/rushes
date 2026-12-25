@@ -368,3 +368,121 @@ def test_the_name_of_a_job_never_reads_as_a_number_of_somebody():
     ids = [made.new_job() for _ in range(3000)]
     assert len(set(ids)) == 3000 and all(made.JOB.fullmatch(i) for i in ids)
     assert not [i for i in ids if scan_text(f"/tmp/{made.NEW}{i}-12345678/{i}")]
+
+
+def _off(take):  # noqa: F811
+    from rushes.storyboard import steer
+
+    steer.change(take, take / "_rushes/talking-head", load("talking-head"), [{"do": "no_picture", "part": 1}])
+    return next(row["op"] for row in reversed(edit_log.load(take)["operations"]) if "set" in row)
+
+
+def test_an_edit_at_the_moment_of_a_deletion_keeps_its_picture(take, monkeypatch):  # noqa: F811
+    """Another tab puts it into the video while it is deleted: one of the two waits, and neither loses the file."""
+    import threading
+
+    a = one(take)
+    real, others, failed = made._files_of, [], []
+
+    def put():
+        try:
+            show(take, a)
+        except RushesError as e:
+            failed.append(e)
+
+    def slow(entries):
+        got = real(entries)
+        if not others and threading.current_thread() is threading.main_thread():
+            others.append(threading.Thread(target=put))
+            others[0].start()
+            time.sleep(0.5)
+        return got
+
+    monkeypatch.setattr(made, "_files_of", slow)
+    monkeypatch.setattr(made, "in_use", lambda take, real=made.in_use: real(take))
+    made.delete(take, a)
+    others[0].join()
+    shown = made.in_use(take)[0]
+    assert (made.file_of(take, a) is None and failed and a not in shown) or (made.file_of(take, a) and a in shown)
+
+
+def test_a_deleted_number_is_never_free_for_a_moment(take, monkeypatch):  # noqa: F811
+    a, free = one(take), []
+    real = made.Path.unlink
+    monkeypatch.setattr(
+        made.Path, "unlink", lambda self, **k: (real(self, **k), free.append((made.folder(take) / "made-001.json").exists()))[0]
+    )
+    made.delete(take, a)
+    assert free and all(free)
+
+
+def test_a_deleted_version_takes_nothing_from_a_recording(take):  # noqa: F811
+    """A copy among the recordings has the same bytes, so the same light copy; and what was heard in it is not made again."""
+    look = take / "_rushes/.look"
+    keys = [f"{c * 20}-r1" for c in "123"]
+    rows = [one(take, key=k) for k in keys]
+    for k in keys:
+        (look / k).mkdir(parents=True)
+    (take / "copy.mp4").write_bytes(made.file_of(take, rows[0]).read_bytes())
+    (look / keys[1] / "words-base.json").write_text("[]")
+    for name in rows:
+        made.delete(take, name)
+    assert [(look / k).is_dir() for k in keys] == [True, True, False]
+
+
+@pytest.mark.parametrize("at", [None, "x", -3, True, 10**9])
+def test_a_damaged_mark_of_a_deletion_breaks_no_list(take, at):  # noqa: F811
+    a = one(take)
+    made.keep(take, 1, {**made.record_of(take, a), "deleted": True, "deleted_at": at})
+    assert made.records(take) == []
+    show_it = {"kind": "clip", "file": a, "from": 0.0, "hold": 2.0}
+    row = {
+        "schema": edit_log.SCHEMA,
+        "op": "x",
+        "by": "person",
+        "at": "2026-01-01T00:00:00Z",
+        "set": [{"entry": f"beats/{A}/seen", "to": {"seen": show_it}}],
+    }
+    edit_log.write(take, [row], lambda state, history: None)
+    assert [r["file"] for r in made.records(take)] == [a]  # it is in the video, whatever the mark says
+
+
+def test_a_history_that_was_begun_again_hides_nothing(take):  # noqa: F811
+    a = one(take)
+    show(take, a)
+    _off(take)
+    made.delete(take, a)
+    assert made.records(take) == []
+    (take / edit_log.LOG).unlink()
+    show(take, one(take))
+    assert a not in [r["file"] for r in made.records(take)]
+    row = {"schema": edit_log.SCHEMA, "op": "y", "by": "person", "at": "2026-01-01T00:00:00Z",
+           "set": [{"entry": f"beats/{A}/seen", "to": {"seen": {"kind": "clip", "file": a, "from": 0.0, "hold": 2.0}}}]}  # fmt: skip
+    edit_log.write(take, [row], lambda state, history: None)
+    assert a in [r["file"] for r in made.records(take)]
+
+
+def test_a_long_history_is_read_quickly(take, monkeypatch):  # noqa: F811
+    """Only the edits of the part that showed it can bring it back; the others are not replayed for it."""
+    a = one(take)
+    show(take, a)
+    off = _off(take)
+    made.delete(take, a)
+    rows = []
+    for n in range(400):
+        rows.append(
+            {
+                "schema": edit_log.SCHEMA,
+                "op": f"t{n}",
+                "by": "person",
+                "at": "2026-01-01T00:00:00Z",
+                "set": [{"entry": "title", "to": f"T {n}"}],
+            }
+        )
+        rows.append({"schema": edit_log.SCHEMA, "op": f"u{n}", "by": "person", "at": "2026-01-01T00:00:00Z", "undo": f"t{n}"})
+    edit_log.write(take, rows, lambda state, history: None)
+    real, asked = edit_log.add_up, []
+    monkeypatch.setattr(edit_log, "add_up", lambda *a, **k: asked.append(1) or real(*a, **k))
+    assert made.records(take) == [] and len(asked) <= 2
+    _undo(take, off)
+    assert [r["file"] for r in made.records(take)] == [a]

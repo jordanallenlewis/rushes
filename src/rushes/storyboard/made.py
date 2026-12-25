@@ -14,6 +14,8 @@ Invariants:
   Test: tests/test_storyboard_made.py::test_one_brought_back_by_undo_stays_after_it_is_taken_off
 - A copy among the recordings is known by what is in the file, also after the version was deleted.
   Test: tests/test_storyboard_made.py::test_a_made_picture_copied_among_the_recordings_keeps_its_mark
+- What is deleted is not in the video, also when somebody puts it there at that moment.
+  Test: tests/test_storyboard_made.py::test_an_edit_at_the_moment_of_a_deletion_keeps_its_picture
 - A damaged file breaks no list. Test: tests/test_storyboard_made.py::test_a_damaged_file_breaks_no_list
 - ``restore`` brings back any other whose file is still there. Test: tests/test_storyboard_made.py::test_a_deleted_picture_can_be_restored
 - One the video shows now is not deleted. Test: tests/test_storyboard_made.py::test_a_picture_in_the_video_is_not_deleted
@@ -101,6 +103,9 @@ def records(take: Path, *, deleted: bool = False) -> list[dict]:
     rows = [r for r in rows if r.get("file") and file_of(take, r["file"])]
     back = _came_back(take, [r for r in rows if r.get("deleted")])
     rows = [_whole(r) if r["file"] in back else r for r in rows]
+    if any(r.get("looking") for r in rows):  # one that is still looked at is not offered yet; one whose process died is
+        going = {j["id"] for j in jobs(take) if j["state"] in GOING}
+        rows = [r for r in rows if r.get("looking") not in going]
     return sorted((r for r in rows if deleted or not r.get("deleted")), key=lambda r: r["n"])
 
 
@@ -113,21 +118,47 @@ _SEEN: dict[tuple[str, str, int], tuple[int, bool]] = {}  # how far the history 
 
 def _came_back(take: Path, gone: list[dict]) -> set[str]:
     """The files among these deleted ones that the video showed again after they were deleted: an undo brought them back. The
-    history only grows, so each of its states is looked at once."""
+    history only grows, so each of its states is looked at once, and only those that an edit of such a place led to."""
     if not gone:
         return set()
     from .. import edit_log  # noqa: PLC0415
 
     start, rows = edit_log.peek(take)
-    known = {r["file"]: (str(take), r["file"], int(r.get("deleted_at", max(0, len(rows) - 1)))) for r in gone}
-    at = {f: _SEEN.get(k, (k[2], False)) for f, k in known.items()}
-    for n in range(min((n for n, back in at.values() if not back), default=len(rows)), len(rows)):
-        if not edit_log.undoes(rows[n]) and not any(json.dumps(f) in json.dumps(rows[n]) for f in at):
-            continue  # it cannot have brought one back
+    known, at = {}, {}
+    for r in gone:
+        when = r.get("deleted_at")
+        when = min(when, len(rows)) if type(when) is int and when >= 0 else len(rows)
+        known[r["file"]] = k = (str(take), r["file"], when)
+        seen = _SEEN.get(k)
+        # the state it was deleted in is looked at too: it did not show it, unless the history was begun again since
+        at[r["file"]] = seen if seen and seen[0] <= len(rows) else (max(0, when - 1), False)
+    first = min((n for n, back in at.values() if not back), default=len(rows))
+    touches = _touching(start, rows, set(known)) if first < len(rows) else set()
+    for n in range(first, len(rows)):
+        if n not in touches and n != len(rows) - 1:
+            continue
         shown = _files_of(edit_log.add_up(start, rows[: n + 1])["entries"])
         at = {f: (k, back or (f in shown and k <= n)) for f, (k, back) in at.items()}
     _SEEN.update({known[f]: (max(k, len(rows)), back) for f, (k, back) in at.items()})
     return {f for f, (_, back) in at.items() if back}
+
+
+def _touching(start: dict, rows: list[dict], files: set[str]) -> set[int]:
+    """The rows that can change whether one of these files shows: edits of a place that ever held one, and what undoes them."""
+    from ..edit_log import undoes  # noqa: PLC0415
+
+    sets = [(n, c["entry"], c.get("to")) for n, r in enumerate(rows) for c in r.get("set", [])]
+    sets += [(-1, entry, value) for entry, value in start.items()]
+    places = {entry for _, entry, value in sets if entry.endswith("/seen") and _files_of({entry: value or {}}) & files}
+    for r in rows:
+        if any(c["entry"] in places for c in r.get("set", [])):
+            places |= set(r.get("needs", []))  # without these the edit itself does not count
+    out, ops = set(), set()
+    for n, r in enumerate(rows):
+        if any(c["entry"] in places for c in r.get("set", [])) or ops.intersection(undoes(r)):
+            out.add(n)
+            ops.add(r.get("op"))
+    return out
 
 
 def new_place(take: Path, words: str, suffix: str) -> tuple[int, Path]:
@@ -161,9 +192,11 @@ def keep(take: Path, n: int, doc: dict) -> dict:
     return row
 
 
-def drop_place(take: Path, n: int) -> None:
+def drop_place(take: Path, n: int, *, record: bool = True) -> None:
+    """``record`` False: what is known of it stays, and with it its number."""
     for p in folder(take).glob(f"made-{n:03d}[-.]*"):
-        p.unlink(missing_ok=True)
+        if record or p.name != f"made-{n:03d}.json":
+            p.unlink(missing_ok=True)
 
 
 def same_as(take: Path, path: Path) -> dict:
@@ -208,37 +241,49 @@ def in_use(take: Path) -> tuple[set[str], str]:
 
 
 def _files_of(entries: dict) -> set[str]:
-    seen = [v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")]
+    seen = [v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen") and "seen" in v]
     return {s.get("file", "") for one in seen for s in (one, *one.get("more", []))}
 
 
 def delete(take: Path, name: str) -> dict:
     """Take one version off the list: ``{file, kept}``. ``kept``: its file stays, because an undo or an agent's mistake
     could need it."""
-    from .. import origin  # noqa: PLC0415
+    from .. import edit_log, origin  # noqa: PLC0415
 
-    record = record_of(take, name)
-    now, history = in_use(take)
-    if record.get("deleted") and _came_back(take, [record]):
-        record = _whole(record)
-    if record and name in now:
-        raise RushesError("usage", "This picture is in the video.", fix="Take it off its part first, then delete it.")
-    if not record or record.get("deleted"):
-        raise RushesError("usage", f"There is no made picture {name!r}.", fix="see `rushes storyboard pictures`")
-    kept = json.dumps(name) in history or origin.who() != origin.PERSON
-    if kept:
-        from .. import edit_log  # noqa: PLC0415
-
-        keep(take, record["n"], {**record, "deleted": True, "deleted_at": len(edit_log.peek(take)[1])})
-    else:
+    if (take / edit_log.LOG).exists():
+        edit_log.sync(take)  # a change somebody made in the file by hand counts too
+    with edit_log.held(take):  # nobody puts it into the video between the question and the deletion
+        record, (start, rows) = record_of(take, name), edit_log.peek(take)
+        if record.get("deleted") and _came_back(take, [record]):
+            record = _whole(record)
+        if record and name in _files_of(edit_log.add_up(start, rows)["entries"]):
+            raise RushesError("usage", "This picture is in the video.", fix="Take it off its part first, then delete it.")
+        if not record or record.get("deleted"):
+            raise RushesError("usage", f"There is no made picture {name!r}.", fix="see `rushes storyboard pictures`")
+        kept = json.dumps(name) in json.dumps([start, rows]) or origin.who() != origin.PERSON
         others = {r.get("key") for r in records(take, deleted=True) if r["file"] != name}  # the same bytes share a light copy
-        if KEY.fullmatch(str(record.get("key") or "")) and record["key"] not in others:
-            from .read import LOOK_DIR  # noqa: PLC0415
-
-            shutil.rmtree(Path(take) / "_rushes" / LOOK_DIR / record["key"], ignore_errors=True)
-        drop_place(take, record["n"])
-        keep(take, record["n"], {**record, "deleted": True})  # what it was, so that a copy of it keeps its mark
+        spare = not kept and record.get("key") not in others and _only_its_own(take, record)
+        # what it was stays known, so that a copy of it keeps its mark; first of all, so that its number is never free
+        keep(take, record["n"], {**record, "deleted": True, "deleted_at": len(rows)})
+        if not kept:
+            drop_place(take, record["n"], record=False)
+        if spare:
+            shutil.rmtree(_light(take, record), ignore_errors=True)
     return {"file": name, "kept": kept}
+
+
+def _light(take: Path, record: dict) -> Path:
+    from .read import LOOK_DIR  # noqa: PLC0415
+
+    return Path(take) / "_rushes" / LOOK_DIR / record["key"]
+
+
+def _only_its_own(take: Path, record: dict) -> bool:
+    """Whether the light copy serves nothing but this version: no copy of it among the recordings, and nothing heard in it."""
+    if not KEY.fullmatch(str(record.get("key") or "")) or next(_light(take, record).glob("words-*"), None):
+        return False
+    same = (p for p in Path(take).iterdir() if p.is_file() and p.stat().st_size == record.get("bytes"))
+    return not any(file_digest(p) == record.get("sha256") for p in same)
 
 
 def restore(take: Path, name: str) -> dict:

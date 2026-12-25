@@ -24,6 +24,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -42,6 +43,7 @@ from .util import now
 
 SCHEMA = schema_id("edit_log")
 LOG = "edit-log.ndjson"
+LOCK = ".edit-log.lock"
 
 
 def _error(message: str) -> RushesError:
@@ -441,7 +443,7 @@ def _update(
     write: bool = False,
 ) -> tuple[dict, dict]:
     path = take / LOG
-    lock = take / ".edit-log.lock"
+    lock = take / LOCK
     if lock.is_symlink():
         raise _error("The edit log lock cannot be a link.")
     with file_lock(lock):
@@ -533,6 +535,12 @@ def _append(path: Path, rows: list[dict], raw: bytes, end: int, separator: bytes
 def snapshot(take: Path) -> dict:
     """Read the current entries without importing or repairing the log during a run."""
     return _update(take, read_only=True)[0]["entries"]
+
+
+def held(take: Path) -> contextlib.AbstractContextManager:
+    """While this is held nobody else changes the edits: for a decision that must still be true when it is carried out. Only
+    ``peek`` reads them inside."""
+    return file_lock(Path(take) / LOCK)
 
 
 def peek(take: Path) -> tuple[dict, list[dict]]:

@@ -16,6 +16,8 @@ Invariants:
 - And while a version is looked at. Test: tests/test_make_picture.py::test_stop_during_the_check
 - A check that fails costs no picture: it is kept, and the page says that nobody looked.
   Test: tests/test_make_picture.py::test_no_part_of_the_check_costs_a_picture
+- Nor does a process that is killed while it looks: the record is there from the start.
+  Test: tests/test_make_picture.py::test_a_process_that_is_killed_during_the_check_loses_nothing
 - Work that cannot be taken back is said when it is stopped, with what it may cost.
   Test: tests/test_made_safety.py::test_a_stopped_request_that_cannot_be_taken_back_says_so
 """
@@ -174,7 +176,7 @@ def services(prof: Any, kind: str, seconds: float | None = None) -> list[dict]:
             {
                 "id": p.id, "name": _called(seen.get("name")) or p.title or p.name, "model": p.model(own, cap), "place": place,
                 "computer": computer, "local": place in OWN, "ready": bool(seen["ready"]), "why": seen["why"],
-                "each_s": _measured(p.id, address, kind, seconds), "most_s": float(own.get("timeout_s") or 300.0), "cost": cost,
+                "each_s": _measured(_slot(p.id, address, p.model(own, cap), kind), seconds), "most_s": float(own.get("timeout_s") or 300.0), "cost": cost,
                 "style": p.limits.max_refs > 0,
             }
         )  # fmt: skip
@@ -250,8 +252,8 @@ def _times() -> Path:
     return user_cache_dir() / "generate" / "times.json"
 
 
-def _slot(service: str, address: str, kind: str) -> str:
-    return f"{service} {address} {'clip' if kind == 'clip' else 'still'}".replace("  ", " ")
+def _slot(service: str, address: str, model: str, kind: str) -> str:
+    return " ".join(x for x in (service, address, model, "clip" if kind == "clip" else "still") if x)
 
 
 def _read_times() -> dict:
@@ -262,9 +264,9 @@ def _read_times() -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
-def _measured(service: str, address: str, kind: str, seconds: float | None) -> float | None:
+def _measured(slot: str, seconds: float | None) -> float | None:
     """The middle one of the last times. The work grows with the length of a clip, the look at it hardly does."""
-    rows = _read_times().get(_slot(service, address, kind))
+    rows = _read_times().get(slot)
     took = []
     for t in rows if isinstance(rows, list) else []:
         with contextlib.suppress(TypeError, KeyError, ValueError, ZeroDivisionError):  # from another version of Rushes
@@ -272,10 +274,10 @@ def _measured(service: str, address: str, kind: str, seconds: float | None) -> f
     return round(statistics.median(took), 1) if took else None
 
 
-def _remember(service: str, address: str, kind: str, made_s: float, look_s: float, seconds: float | None) -> None:
+def _remember(slot: str, made_s: float, look_s: float, seconds: float | None) -> None:
     path = _times()
     with contextlib.suppress(OSError), file_lock(path.with_suffix(".lock")):
-        doc, slot = _read_times(), _slot(service, address, kind)
+        doc = _read_times()
         before = doc[slot] if isinstance(doc.get(slot), list) else []
         doc[slot] = [*before, {"make": round(made_s, 1), "look": round(look_s, 1), "of": seconds}][-TIMES_KEPT:]
         with atomic_write(path) as tmp:
@@ -565,7 +567,7 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
             doc["problems"].append(why_not(got.notices, s))
             return
         took, cut_off = time.monotonic() - started, False
-        n = 0
+        n, kept = 0, {}
         try:
             with stop.held():  # it is finished: a stop does not throw it away
                 clip, rate = fit_rate(got.path, how["fps"]) if doc["kind"] == "clip" else (got.path, None)
@@ -576,31 +578,35 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
                 if side.is_file():
                     shutil.move(str(side), dst.with_name(dst.name + ".json"))
                 view = prepare(take, dst)
-            doubts, looked = look_over(prof, doc["kind"], doc["request"], view)
-            if doc["seconds"] and not 0.5 <= view["seconds"] / doc["seconds"] <= 1.5:
-                say = f"It is {view['seconds']:.0f} seconds long, you asked for {doc['seconds']:.0f}."
-                doubts = [*doubts, {"kind": "other", "say": say}]
-        except KeyboardInterrupt:
-            doubts, looked, cut_off = [], NOT_LOOKED, True
-        except BaseException:
-            if n:
-                made.drop_place(take, n)
-            raise
-        with stop.held():
-            made.keep(
-                take, n,
-                {
+                record = {
                     "file": dst.name, "kind": doc["kind"], "part": doc["part"], "profile": doc["profile"], "job": doc["id"],
                     "request": doc["request"], "look": doc["look"], "like": doc["like"], "prompt": got.prompt, "seed": got.seed,
                     "service": s["id"], "name": s["name"], "model": got.model, "version": got.version, "computer": s["computer"],
                     "place": s["place"], "licence": meta.get("licence"), "at": now(), "by": doc["by"], "took_s": round(took, 1),
                     "seconds": view["seconds"], "width": view["width"], "height": view["height"], "key": view["key"],
-                    "doubts": doubts, "looked": looked, **({"rate": rate} if rate else {}),
-                },
-            )  # fmt: skip
+                    "doubts": [], "looked": NOT_LOOKED, **({"rate": rate} if rate else {}),
+                }  # fmt: skip
+                # from now on it is there, also when this process is killed while an AI model takes its time
+                kept = made.keep(take, n, {**record, "looking": doc["id"]})
+            doubts, looked = look_over(prof, doc["kind"], doc["request"], view)
+            if doc["seconds"] and not 0.5 <= view["seconds"] / doc["seconds"] <= 1.5:
+                say = f"It is {view['seconds']:.0f} seconds long, you asked for {doc['seconds']:.0f}."
+                doubts = [*doubts, {"kind": "other", "say": say}]
+        except KeyboardInterrupt:
+            if not kept:
+                raise
+            doubts, looked, cut_off = [], NOT_LOOKED, True
+        except BaseException:
+            if n and not kept:
+                made.drop_place(take, n)
+            raise
+        with stop.held():
+            made.keep(take, n, {**{k: v for k, v in kept.items() if k != "looking"}, "doubts": doubts, "looked": looked})
             address = generate._endpoint_identity(generate._provider_settings(own, _provider(s["id"])), _provider(s["id"]))  # noqa: SLF001
             if not cut_off:
-                _remember(s["id"], address, doc["kind"], took, time.monotonic() - started - took, doc["seconds"])
+                _remember(
+                    _slot(s["id"], address, s["model"], doc["kind"]), took, time.monotonic() - started - took, doc["seconds"]
+                )
             put(made=[*doc["made"], dst.name])
         if cut_off:
             raise KeyboardInterrupt
@@ -792,7 +798,8 @@ def _by_model(prof: Any, kind: str, request: str, frames: list[Path]) -> tuple[l
         got = ask_tiers(cfg, system, user, schema, label="storyboard made picture")
     if got.data is None:
         held = [why for a in got.attempts if (why := str(a.get("error")).partition("refused before any outbound call: ")[2])]
-        return [], "", f"Nothing was sent to the AI model: {held[0]}." if held else "No AI model that sees pictures answered."
+        nothing = held and len(held) == len(got.attempts)  # one that was asked before did get the pictures
+        return [], "", f"Nothing was sent to the AI model: {held[0]}." if nothing else "No AI model that sees pictures answered."
     return (
         [{"kind": d["kind"], "say": sentence(d["say"], d["kind"])} for d in got.data["doubts"]],
         str(got.model or got.provider),

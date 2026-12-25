@@ -504,6 +504,8 @@ def test_tidying_survives_a_job_that_writes_at_that_moment(it):
 
 @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="no terminals to close here")
 def test_a_closed_terminal_stops_the_work(it, service):
+    before = signal.signal(signal.SIGHUP, signal.SIG_DFL)  # also where the tests themselves run under `nohup`
+
     def close():
         while not service.jobs:
             time.sleep(0.02)
@@ -512,6 +514,7 @@ def test_a_closed_terminal_stops_the_work(it, service):
 
     threading.Thread(target=close, daemon=True).start()
     assert it.make(request="slow water")["state"] == "stopped" and [j["cancelled"] for j in service.jobs.values()] == [True]
+    signal.signal(signal.SIGHUP, before)
 
 
 def test_a_service_that_drips_does_not_hold_up_the_page(it):
@@ -581,6 +584,43 @@ def test_stop_during_the_check(it, service, monkeypatch):
     assert row["looked"]["why"] == "It was stopped before anything looked at it." and row["doubts"] == []
     assert make_picture.looked_text(row) == "Not checked. It was stopped before anything looked at it."
     assert made.file_of(it.take, row["file"]) and not list(made.folder(it.take).glob(".new-*"))
+
+
+def test_a_process_that_is_killed_during_the_check_loses_nothing(it, service, monkeypatch):
+    """As Windows ends one whose AI model does not answer: the finished picture has its record already."""
+    during = []
+
+    def killed(*a):
+        during.append([r["file"] for r in made.records(it.take)])
+        raise SystemExit  # what follows is not reached; no file is taken away either
+
+    monkeypatch.setattr(make_picture, "look_over", killed)
+    with pytest.raises(SystemExit):
+        it.make(request="A hill")
+    assert during == [[]]  # it is not offered while somebody still looks at it
+    assert made.records(it.take) == []
+    path = made.job_path(it.take, made.jobs(it.take)[-1]["id"])
+    old = time.time() - made.LOST_S - 5
+    os.utime(path, (old, old))
+    (row,) = made.records(it.take)
+    assert make_picture.looked_text(row).startswith("Not checked.") and row["key"]
+    path.unlink()  # old requests are tidied away, what they made is not
+    assert len(made.records(it.take)) == 1
+
+
+def test_only_a_model_that_got_nothing_is_said_to_have_got_nothing(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    picture = tmp_path / "a.jpg"
+    picture.write_bytes(b"x")
+    held = {"error": "refused before any outbound call: the project is restricted"}
+    for attempts, says in (
+        ([held], "Nothing was sent to the AI model: the project is restricted."),
+        ([{"error": "odd"}, held], "No AI model"),
+    ):
+        got = SimpleNamespace(data=None, attempts=attempts)
+        monkeypatch.setattr("rushes.llm.ask_tiers", lambda *a, got=got, **k: got)
+        assert make_picture._by_model(BASE, "still", "A hill", [picture])[2].startswith(says)
 
 
 def test_stop_while_it_is_put_away(it, service, monkeypatch):
@@ -741,10 +781,12 @@ def test_the_time_counts_the_check_and_the_length(it, service, monkeypatch):
     it.make(seconds=2.0)
     each = lambda s: make_picture.plan(it.take, it.run, it.prof, A, s)["kinds"]["clip"]["services"][0]["each_s"]  # noqa: E731
     assert each(2.0) > 3.0
-    make_picture._remember("x", "", "clip", 40.0, 5.0, 2.0)
-    make_picture._remember("x", "", "still", 7.0, 1.0, None)
-    assert [make_picture._measured("x", "", "clip", s) for s in (2.0, 4.0)] == [45.0, 85.0]
-    assert make_picture._measured("x", "", "still", None) == 8.0
-    slot = make_picture._slot("x", "", "clip")
+    clip, still = (make_picture._slot("x", "", "small", kind) for kind in ("clip", "still"))
+    make_picture._remember(clip, 40.0, 5.0, 2.0)
+    make_picture._remember(still, 7.0, 1.0, None)
+    assert [make_picture._measured(clip, s) for s in (2.0, 4.0)] == [45.0, 85.0]
+    assert make_picture._measured(still, None) == 8.0
+    assert make_picture._measured(make_picture._slot("x", "", "large", "clip"), 2.0) is None  # another model takes another time
+    slot = clip
     make_picture._times().write_text(json.dumps({slot: [7, "x", {"make": "x"}, {"make": 1.0, "look": 1.0, "of": 0}]}))
-    assert make_picture._measured("x", "", "clip", 2.0) is None  # another program's or an older file
+    assert make_picture._measured(clip, 2.0) is None  # another program's or an older file

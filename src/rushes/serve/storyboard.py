@@ -376,6 +376,9 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
+                for name in made._files_of({change["entry"]: change.get("to") or {}}):  # noqa: SLF001
+                    if made.record_of(take, name) and not (take / name).is_file() and made.file_of(take, name) is None:
+                        raise RushesError("usage", "This picture was deleted a moment ago.", fix="Choose another one.")
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         edits.check_result(doc, said, entries)
