@@ -79,7 +79,7 @@ def place(
         return None, "the words it is shown on are not in the video any more"
     runs: list[list[int]] = [[inside[0]]]
     for a, b in zip(inside, inside[1:]):  # parts can be moved apart: the picture stays with most of its words
-        if b == a + 1 and took[b] > took[a]:
+        if b == a + 1 and took[b] >= took[a]:
             runs[-1].append(b)
         else:
             runs.append([b])

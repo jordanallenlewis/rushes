@@ -86,3 +86,12 @@ def test_two_at_once_and_a_drawn_scene_beside(tmp_path):
     r = row(words, data)
     got, left = M.plans(more, took, [r, {**r, "t": words[1].t0}], [], False, 3, 20, folder(tmp_path))
     assert len(got) == 1 and "same time" in left[0]["why"]
+
+
+def test_words_that_start_together_stay_together(tmp_path):
+    """A transcript can give two short words one start: the picture still covers all of its words."""
+    words, data = case("bars")
+    took = [w.t0 for w in words]
+    took[7] = took[6]
+    (s,), _ = plans(tmp_path, words, took, row(words, data))
+    assert (s.i0, s.i1) == (0, len(words) - 1)
