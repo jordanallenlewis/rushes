@@ -1,0 +1,1 @@
+When one step of a run fails while the final video waits for your sign-off, the project list, the run and the notices now all name the step that failed, whichever came first. Before, the run could say "Waiting for your sign-off" in red and hide the error. In the details of a run, a step that waits for you is no longer marked as failed.

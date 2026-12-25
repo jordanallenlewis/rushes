@@ -1055,8 +1055,11 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "before",
             "asked_key",
             "without_model",
+            "since",
         ):
             s.pop(attr, None)
+        if status == "held":  # when this build began: what failed in it counts for more than the wait (project_desk)
+            info["since"] = ctx._shared.get("began") or now()
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
@@ -1986,6 +1989,19 @@ def write_features(ctx: Ctx) -> None:
             log(f"tools: {toolreport.line(row)}")
 
 
+def _ended_at(ctx: Ctx, first: str | None, states: dict[str, str]) -> str | None:
+    """The step a build ended at: ``first`` to stop, unless that one waits for a person and another one failed. The rule
+    is the project list's (``rushes.project_desk``), so the list, the run and the notices say one thing."""
+    from . import project_desk  # noqa: PLC0415
+
+    recorded = load_state(ctx)["stages"]
+    mine = {n: recorded[n] for n, state in states.items() if state == "failed" and n in recorded}
+    if first not in mine or mine[first].get("status") != "held":
+        return first
+    got = project_desk.stopped(mine)
+    return got["stage"] if got and got["state"] == "failed" else first
+
+
 def _run(
     ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None, *, force_audio: bool = False
 ) -> bool:
@@ -2004,7 +2020,7 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
-    ctx.failed = None
+    ctx.failed, ctx._shared["began"] = None, now()
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
     ctx._shared.pop("cancel_hooks", None)
@@ -2161,7 +2177,7 @@ def _run(
         plan.watch(back.extend)
     try:
         out = ex.run()
-        ctx.failed = out.failed
+        ctx.failed = _ended_at(ctx, out.failed, out.states)
         ok = out.ok
         from . import job_report  # noqa: PLC0415
 
@@ -2216,6 +2232,7 @@ def _run(
             for n in [r for r in running if r not in done_now]:  # never leave "running" behind
                 mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
                      kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
+            ctx.failed = _ended_at(ctx, ctx.failed, {**ex.state, **dict.fromkeys(running, "failed")})
         ctx.events.abort(e)
         raise
     finally:

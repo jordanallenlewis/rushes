@@ -5,9 +5,10 @@
   import Icon from './Icon.svelte';
   import WhereStepsRun from './WhereStepsRun.svelte';
 
-  let { names, run, lastSecs, detailsOpen = $bindable(false), selected = $bindable(null), readOnly, onrerun }: {
+  let { names, run, lastSecs, detailsOpen = $bindable(false), selected = $bindable(null), readOnly, finished = false, onrerun }: {
     names?: ComputerNames; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; selected?: string | null;
-    readOnly: boolean; onrerun: () => void;
+    /** The video is there: the last run may have stopped early, but no phase is the one it is at. */
+    finished?: boolean; readOnly: boolean; onrerun: () => void;
   } = $props();
   const groups = $derived(phases(run, lastSecs));
   const lead = $derived(leadStage(run, lastSecs));
@@ -23,7 +24,7 @@
 {#if groups.length}
   <div class="phases" role="group" aria-label="Edit phases">
     {#each groups as p (p.id)}
-      {@const here = p === current && p.state !== 'done'}
+      {@const here = !finished && p === current && p.state !== 'done'}
       <button aria-label={p.name + (p.state === 'done' ? ', finished' : '')} aria-current={here ? 'step' : undefined}
         aria-expanded={active === p} onclick={() => { detailsOpen = active !== p; opened = p.id; }}>
         {#if p.state === 'done'}<Icon name="check" size={13} />{:else if here}<i></i>{/if}

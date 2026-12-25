@@ -145,7 +145,7 @@
       />
     {/if}
     {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}
-    {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
+    {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} finished={summary.kind === 'done'} onrerun={rerun} />{/if}
     {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}
       <details><summary>Outputs and versions</summary>
         {#if lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}

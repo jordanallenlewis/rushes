@@ -1,0 +1,1 @@
+A finished video whose storyboard was changed and changed back is "Done" again, instead of asking you to make it once more. `rushes project show` says "Make the storyboard" when there is none yet, instead of asking you to look at it.

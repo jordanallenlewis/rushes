@@ -239,6 +239,51 @@ describe('run summaries', () => {
     expect(summarize({ ...baseInput(held), signoff: null })).toMatchObject({ kind: 'needs-you', headline: 'Waiting for your sign-off', failure: null });
   });
 
+  // the run names the step it ended at: one that failed wins over one that waits (tests/test_failed_or_waits.py)
+  describe('a step that failed beside a render that is held for a sign-off', () => {
+    const hold = () => event('error', 'render', { kind: 'gate_failed', title: 'Waiting for your sign-off', message: 'review.signoff is on and the final render needs cut, look and package signed for the current stage keys: cut (not signed)', fix: '' });
+    const broke = (kind = 'internal') => event('error', 'thumbnails', { kind, title: 'Rushes could not create the thumbnails', message: 'KeyError: x', fix: '' });
+    const both = (events: () => unknown[], ...last: unknown[]) => { seq = 0; return fold([start(['cut', 'render', 'thumbnails']), begin('cut'), done('cut'), begin('render', 1), begin('thumbnails', 2), ...events(), ...last]); };
+    const unsigned = signoff(['unsigned', 'unsigned', 'unsigned']);
+    it.each([['first', () => [broke(), hold()]], ['last', () => [hold(), broke()]]])('is what the page tells, also when it came %s', (_, events) => {
+      const got = summarize({ ...baseInput(both(events, end(false, 'thumbnails'))), signoff: unsigned, renderHeld: true });
+      expect(got).toMatchObject({ kind: 'failed', pill: { label: 'Failed' }, headline: 'Rushes could not create the thumbnails', needsYou: null });
+      expect(got.failure?.technical.stage).toBe('thumbnails');
+      expect(got.failure?.remedy?.primary).toMatchObject({ label: 'Try again', from: 'thumbnails' });
+      expect(JSON.stringify(got)).not.toMatch(/sign-off|review\.signoff/);
+      const parts = phases(both(events, end(false, 'thumbnails'))).flatMap((p) => p.segments);
+      expect(parts.map((x) => [x.stage, x.status])).toEqual([['cut', 'done'], ['render', 'waiting'], ['thumbnails', 'failed']]);
+      expect(computeRows(both(events, end(false, 'thumbnails')), {}).map((x) => [x.stage, x.timing])).toEqual([['render', 'not started'], ['thumbnails', 'failed']]);
+    });
+    it('waits for the person when nothing failed, and is no failure while the rest still runs', () => {
+      expect(summarize({ ...baseInput(both(() => [hold()], done('thumbnails'), end(false, 'render'))), signoff: unsigned })).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the cut' });
+      expect(summarize({ ...baseInput(both(() => [hold()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'running', failure: null, pill: { label: 'Running' } });
+      expect(summarize({ ...baseInput(both(() => [hold(), broke()])), active: true, signoff: unsigned })).toMatchObject({ kind: 'failed', finishing: true, headline: 'Rushes could not create the thumbnails' });
+    });
+    it('is a stop when the run was stopped meanwhile', () => {
+      const r = both(() => [hold(), broke('interrupted')], end(false, 'thumbnails'));
+      expect(summarize({ ...baseInput(r), signoff: unsigned, renderHeld: true, stopped: { stage: 'thumbnails', done: 1 } })).toMatchObject({ kind: 'stopped', needsYou: null });
+    });
+    it('goes back to the wait once the step was made again on its own', () => {
+      seq = 0;
+      const again = fold([start(['thumbnails']), begin('thumbnails'), done('thumbnails'), end(true, null, { secs: 9 })]);
+      expect(summarize({ ...baseInput(again), signoff: unsigned, waitsFor: 'signoff' })).toMatchObject({ kind: 'needs-you', headline: 'Waiting for you to sign off the cut' });
+      expect(summarize({ ...baseInput(again), signoff: unsigned, ready: 'signoff' })).toMatchObject({ kind: 'needs-you', headline: 'All signed' });
+      expect(summarize({ ...baseInput(again), signoff: unsigned }).kind).toBe('done');
+      // the list can be a moment behind: a run that made the video itself is done
+      seq = 0;
+      const whole = fold([start(['render']), begin('render'), done('render'), end(true, null, { secs: 9 })]);
+      expect(summarize({ ...baseInput(whole), signoff: unsigned, waitsFor: 'signoff' }).kind).toBe('done');
+    });
+  });
+
+  it('a change of the storyboard that was taken back leaves the finished video done', () => {
+    seq = 0;
+    const r = fold([start(['plan']), begin('plan'), event('error', 'plan', { kind: 'needs_answer', message: 'The storyboard changed after you approved it: part 1.', fix: '' }), end(false, 'plan', { secs: 0.3 })]);
+    expect(summarize({ ...baseInput(r), hasBoard: true }).kind).toBe('needs-you');
+    expect(summarize({ ...baseInput(r), hasBoard: true, holdOver: true })).toMatchObject({ kind: 'done', headline: 'The video is made', pill: { label: 'Done' }, needsYou: null, failure: null });
+  });
+
   it('distinguishes a one-run hold from an unrelated render failure with unsigned groups', () => {
     const status = { ...signoff(['unsigned', 'unsigned', 'unsigned']), enforced: false };
     const render = (message: string) => fold([start(['render']), begin('render'), event('error', 'render', { kind: 'gate_failed', message }), end(false, 'render')]);

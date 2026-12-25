@@ -47,11 +47,14 @@ export interface PhaseView {
   secs?: number | null;
 }
 
-// A stage cut short by a cancel or a restart is stopped, not failed, and one held for the storyboard or a sign-off waits:
-// all show as unfinished.
-function stageStatus(stage: StageView | undefined): StageStatus {
+/** The step was held for a person: the storyboard, or a sign-off before the render. That is no failure. */
+const waits = (stage: StageView | undefined): boolean => waitsForBoard(stage?.error) || (stage?.name === 'render' && waitsForSignoff(stage.error));
+
+// A stage cut short by a cancel or a restart is stopped, not failed, and one held for a person waits: all show as
+// unfinished.
+export function stageStatus(stage: StageView | undefined): StageStatus {
   if (!stage) return 'waiting';
-  return stage.status === 'failed' && (stage.error?.kind === 'interrupted' || waitsForBoard(stage.error) || (stage.name === 'render' && waitsForSignoff(stage.error))) ? 'waiting' : stage.status;
+  return stage.status === 'failed' && (stage.error?.kind === 'interrupted' || waits(stage)) ? 'waiting' : stage.status;
 }
 
 export function phases(r: RunView, lastSecs: Record<string, number> = {}): PhaseView[] {
@@ -273,10 +276,11 @@ const INTERNAL = 'Something in Rushes went wrong here. Try this step again. If i
 function makeFailure(r: RunView, lastSecs: Record<string, number>, master: boolean | undefined): Failure | null {
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
-  const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
+  const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error && !waits(stage));
   // A cancelled or killed run ends with an `interrupted` error: that is a stop, not a failure.
   const interruptedEnd = r.endError?.kind === 'interrupted' || errored?.error?.kind === 'interrupted';
   if (!bad.length && interruptedEnd) return null;
+  if (!bad.length && !errored && r.failed && waits(r.stages[r.failed])) return null;
   if (!bad.length && !errored && !(r.ended && r.ok === false && (r.failed || r.endError))) return null;
 
   const stageName = bad.length ? bad[0].stage : (errored?.name ?? r.failed);
@@ -318,8 +322,12 @@ function capitalize(text: string): string {
 }
 
 // The one-run signoff flag does not change the saved profile returned by signoff status.
-// Only a held render or an explicit sign-off error proves the gate actually stopped this run.
-function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean, signed: boolean): NeedsYou | null {
+// Only a held render or an explicit sign-off error proves the gate actually stopped this run. Which step a run ended at
+// is the run's own word (`failed` of its end): it names one that failed before one that waits, by the rule that the
+// project list uses (src/rushes/project_desk.py).
+function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean, signed: boolean, waiting: boolean): NeedsYou | null {
+  // a step was made again on its own: the video still waits, as the project list says
+  if (r.ended && r.ok && (waiting || signed) && !r.stages.render) return signoffNeed(signoff, signed);
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
   const gate = [r.endError, r.stages.render?.error].some(waitsForSignoff);
   return gate || (held && r.failed === 'render') ? signoffNeed(signoff, signed) : null;
@@ -339,8 +347,8 @@ export const BOARD_WAITS = 'Waiting for your storyboard';
 const NO_BOARD = /no storyboard yet/i;
 function boardHold(r: RunView, hasBoard?: boolean, approved = false): NeedsYou | null {
   if (!r.ended || r.ok !== false) return null;
-  const error = r.order.map((name) => r.stages[name]?.error).find(waitsForBoard) ?? (waitsForBoard(r.endError) ? r.endError : null);
-  if (!error) return null;
+  const error = (r.failed ? r.stages[r.failed]?.error : null) ?? r.endError; // the step the run ended at, by its own word
+  if (!error || !waitsForBoard(error)) return null;
   if (approved) return build('The storyboard is approved');
   const board = (hasBoard ?? !NO_BOARD.test(error.message)) ? 'open' : 'make';
   // what the run said is from when it stopped: a storyboard can have been made since
@@ -389,6 +397,10 @@ export function summarize(i: {
   hasBoard?: boolean;
   /** What the run stopped for and was approved or signed since. */
   ready?: 'storyboard' | 'signoff';
+  /** What the project list says it waits for. */
+  waitsFor?: 'storyboard' | 'signoff';
+  /** What the run waited for is over and nothing is to be made: the finished video is the approved one. */
+  holdOver?: boolean;
   /** The id in the events of the run that is going; null while it has written none. */
   activeRun?: string | null;
   /** How the project list says it stands, for a run whose events do not come. */
@@ -404,10 +416,12 @@ export function summarize(i: {
   const r = i.active && i.r.ended && i.activeRun !== undefined && !own ? emptyRun() : i.r;
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = makeFailure(r, i.lastSecs, i.master);
-  const hold = boardHold(r, i.hasBoard, i.ready === 'storyboard') ?? signoffHold(r, i.signoff, !!i.renderHeld, i.ready === 'signoff');
+  const hold = boardHold(r, i.hasBoard, i.ready === 'storyboard') ?? signoffHold(r, i.signoff, !!i.renderHeld, i.ready === 'signoff', i.waitsFor === 'signoff');
+  const over = !!hold && !!i.holdOver;
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
-  if (hold) {
+  if (over) kind = 'done';
+  else if (hold) {
     kind = 'needs-you';
     needsYou = hold;
   } else if (failure) {
@@ -430,7 +444,7 @@ export function summarize(i: {
   else if (kind === 'failed') text = failure?.title ?? 'The run stopped';
   else if (kind === 'stopped' && i.stopped) text = `Stopped · ${headline(i.stopped.stage, r.cutMode)}`;
   else if (kind === 'done') {
-    const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
+    const parts = [over ? 'The video is made' : `Finished in ${fmtSecs(r.secs) || '0.0s'}`];
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
     if (verdict?.text) parts.push(verdict.text);
     text = parts.join(' · ');
@@ -504,7 +518,8 @@ export function computeRows(r: RunView, lastSecs: Record<string, number>, names?
     if (!HEAVY.has(name)) return [];
     const stage = r.stages[name];
     const secs = stage?.secs ?? lastSecs[name];
-    const state = stage?.status === 'done' ? 'done' : stage?.status === 'running' ? 'running' : stage?.status === 'failed' ? 'failed' : 'not started';
+    const status = stageStatus(stage);
+    const state = status === 'waiting' ? 'not started' : status;
     return [{
       stage: name,
       name: stepName(name),

@@ -252,6 +252,7 @@ def test_a_run_that_waits_did_not_fail(sample_run, capsys, started, monkeypatch)
 
 def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_again(sample_run, capsys, started, tmp_path):
     from rushes.project_desk import ready, show, waits_for
+    from rushes.serve.app import _standing
 
     run = sample_run.take / "_rushes" / PROF
     run.parent.mkdir(exist_ok=True)
@@ -277,6 +278,20 @@ def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_a
     assert waits_for(stages, run) is None and ready(stages, run) == "storyboard"
     got = show(here.take, ctx_of(here).profile, run)
     assert got["storyboard"]["state"] == "approved" and got["stopped"] is None and "Run it" in got["next"]
+    assert _standing(run)["ready"] == "storyboard", "the video there is older than the approval"
+    # once the approved video is made, the same change made and taken back leaves it finished
+    assert go(here, capsys)[0] == 0
+    assert _standing(run) == {"status": "done"}
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "three")
+    assert go(here, capsys)[0] == 6
+    assert _standing(run) == {"status": "waiting", "waits_for": "storyboard"}
+    edit(here, f"beats/{a['id']}/end", None, "four")
+    assert _standing(run) == {"status": "done"}
+    assert "The video is there" in show(here.take, ctx_of(here).profile, run)["next"]
+    # a video that is gone can be made again
+    (run / "out/master.mp4").rename(run / "out/kept.mp4")
+    assert _standing(run)["ready"] == "storyboard"
+    (run / "out/kept.mp4").rename(run / "out/master.mp4")
     # the same project in a folder of its own choice (--out)
     out = shutil.copytree(run, tmp_path / "elsewhere")
     assert show(here.take, ctx_of(here).profile, out)["stopped"] is None

@@ -132,6 +132,34 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       });
     }
 
+    for (const end of ['failed-then-held', 'held-then-failed'] as const) {
+      test(`a step that failed is what both pages tell, not the sign-off that waits: ${end}`, async ({ page }) => {
+        await lay(page, { end });
+        await page.goto('#/');
+        const card = page.locator('article[data-take="sample-take"]');
+        await expect(card.getByTestId('project-status')).toHaveText('Failed');
+        await expect(card.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+        await page.goto(RUN);
+        await expect(page.locator('.status-strip h1')).toHaveText('Rushes could not create the thumbnails');
+        if (phone) await expect(page.locator('.status-pill')).toHaveText('Failed');
+        await expect(page.locator('.status-strip').getByRole('button', { name: 'Try again', exact: true })).toBeInViewport();
+        expect(await page.locator('body').innerText()).not.toMatch(/waiting for your sign-off|waits for your sign-off|review\.signoff|stage keys/i);
+      });
+    }
+
+    test('a change of the storyboard that was taken back leaves the finished video done', async ({ page }) => {
+      await lay(page, { end: 'undone', board: true });
+      await page.goto('#/');
+      const card = page.locator('article[data-take="sample-take"]');
+      await expect(card.getByTestId('project-status')).toHaveText('Done');
+      await expect(card.getByRole('button', { name: 'Open', exact: true })).toBeVisible();
+      await page.goto(RUN);
+      await expect(page.locator('.status-strip h1')).toHaveText(/^The video is made/);
+      await expect(page.locator('.phases [aria-current="step"]')).toHaveCount(0);
+      await expect(page.locator('.status-strip').getByRole('button', { name: 'Review', exact: true })).toBeVisible();
+      expect(await page.locator('body').innerText()).not.toMatch(/waiting for your storyboard|\bfailed\b|stopped/i);
+    });
+
     test('a project whose parts are all signed can make its video: it is not broken and not done', async ({ page }) => {
       await lay(page, { end: 'signed' });
       await page.goto('#/');

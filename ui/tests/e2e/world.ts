@@ -23,7 +23,7 @@ export const CHECKS = [
   check('broll_no_bars', 'Black bars appear around an extra clip at 2:10.', { time: 130 }),
 ];
 
-export type End = 'done' | 'checks' | 'checks-no-video' | 'internal' | 'stage' | 'cancelled' | 'board' | 'board-none' | 'signoff' | 'signed' | 'running' | 'model-notice';
+export type End = 'done' | 'checks' | 'checks-no-video' | 'internal' | 'stage' | 'cancelled' | 'board' | 'board-none' | 'signoff' | 'signed' | 'failed-then-held' | 'held-then-failed' | 'undone' | 'running' | 'model-notice';
 type Ev = Record<string, unknown> & { type: string };
 
 /** The events of one run of the sample take that ended (or goes on) like this. */
@@ -34,13 +34,19 @@ export function events(end: End): Ev[] {
   const failed: Ev[] = [...upTo('qa'), { type: 'start', stage: 'qa', index: 9, of: 11 }, gate('no_black', true), gate('av_sync', true), ...CHECKS.map((c) => gate(c.id, false)),
     { type: 'error', stage: 'qa', kind: 'gate_failed', title: 'The final check failed', detail: 'The result did not pass a quality check.', message: 'gates failed', fix: '', failed_checks: CHECKS }, { type: 'run_end', stage: null, ok: false, failed: 'qa', secs: 60 }];
   const held = stop('render', { kind: 'gate_failed', title: 'Waiting for your sign-off', message: 'review.signoff is on and the final render needs cut, look and package signed', fix: '' });
+  // the render is held while the thumbnails, which are made beside it, fail: the run names the one that failed
+  const hold = held.find((e) => e.type === 'error')!;
+  const broke: Ev = { type: 'error', stage: 'thumbnails', secs: 1, kind: 'internal', title: 'Rushes could not create the thumbnails', detail: 'An unexpected error interrupted the edit.', reportable: true, message: TRACE, fix: '' };
+  const both = (...order: Ev[]): Ev[] => [...upTo('render'), { type: 'start', stage: 'render', index: 8, of: 11 }, { type: 'start', stage: 'thumbnails', index: 10, of: 11 }, ...order, { type: 'run_end', stage: null, ok: false, failed: 'thumbnails', secs: 40 }];
+  const board = stop('plan', { kind: 'needs_answer', title: 'Waiting for your storyboard', detail: 'x', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it in the studio' });
   const body: Record<End, Ev[]> = {
     done: [...upTo('qa'), { type: 'start', stage: 'qa', index: 9, of: 11 }, gate('no_black', true), gate('av_sync', true), { type: 'done', stage: 'qa', secs: 2 }, { type: 'start', stage: 'thumbnails', index: 10, of: 11 }, { type: 'done', stage: 'thumbnails', secs: 2 }, { type: 'run_end', stage: null, ok: true, failed: null, secs: 954 }],
     checks: failed, 'checks-no-video': failed,
     internal: stop('thumbnails', { kind: 'internal', title: 'Rushes could not create the thumbnails', detail: 'An unexpected error interrupted the edit.', reportable: true, message: TRACE, fix: 'read the traceback in state.json, then report a bug' }),
     stage: stop('cut', { kind: 'stage_failed', title: 'Rushes could not finish the cut', detail: "A cut at 3:01 would land inside the word 'effectively.'", message: 'EDL rejected by the validator', fix: 'raise cut.pre_roll' }),
     cancelled: stop('picture', { kind: 'interrupted', message: 'interrupted (Ctrl-C)', fix: 're-run; finished stages stay cached' }),
-    board: stop('plan', { kind: 'needs_answer', title: 'Waiting for your storyboard', detail: 'x', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it in the studio' }),
+    board, undone: board, // undone: held for a change that was taken back since, beside the video that was approved
+    'failed-then-held': both(broke, hold), 'held-then-failed': both(hold, broke),
     'board-none': stop('plan', { kind: 'needs_answer', title: 'Waiting for your storyboard', detail: 'x', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: 'make it in the studio' }),
     signoff: held, signed: held, // held, and signed since: beside the video of an earlier run
     running: [...upTo('picture'), { type: 'start', stage: 'picture', index: 5, of: 11 }, { type: 'progress', stage: 'picture', fraction: 0.4, message: 'grading' }],
@@ -67,8 +73,8 @@ export interface World {
 }
 
 const rowOf = (end: End | undefined) => (!end ? {} : {
-  status: ({ done: 'done', signed: 'done', running: 'partial', board: 'waiting', 'board-none': 'waiting', signoff: 'waiting' } as Record<string, string>)[end] ?? 'failed',
-  master: ['done', 'checks', 'internal', 'signed'].includes(end), draft: false, storyboard: end !== 'board-none', interrupted: end === 'cancelled',
+  status: ({ done: 'done', signed: 'done', undone: 'done', running: 'partial', board: 'waiting', 'board-none': 'waiting', signoff: 'waiting' } as Record<string, string>)[end] ?? 'failed',
+  master: ['done', 'checks', 'internal', 'signed', 'undone'].includes(end), draft: false, storyboard: end !== 'board-none', interrupted: end === 'cancelled',
   ready: end === 'signed' ? 'signoff' : undefined, waits_for: end.startsWith('board') ? 'storyboard' : end === 'signoff' ? 'signoff' : undefined, checks_failed: end.startsWith('checks') ? CHECKS.length : undefined,
 });
 const ENDS: End[] = ['done', 'checks', 'internal', 'cancelled', 'board', 'board-none', 'signoff', 'stage'];
@@ -132,7 +138,7 @@ export async function lay(page: Page, w: World): Promise<void> {
       got.data.stages = Object.fromEntries(STAGES.map((n) => {
         const own = last.filter((e) => e.stage === n).map((e) => e.type);
         const err = last.find((e) => e.stage === n && e.type === 'error');
-        return [n, { status: err ? (end.startsWith('board') || end.startsWith('sign') ? 'held' : 'failed') : own.includes('done') ? 'done' : 'waiting', secs: 3, ...(err ? { kind: err.kind, error: err.message } : {}) }];
+        return [n, { status: err ? (end.startsWith('board') || end.startsWith('sign') || end === 'undone' || (end.includes('held') && n === 'render') ? 'held' : 'failed') : own.includes('done') ? 'done' : 'waiting', secs: 3, ...(err ? { kind: err.kind, error: err.message } : {}) }];
       }));
     }
     await r.fulfill({ json: got });

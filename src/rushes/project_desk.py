@@ -125,13 +125,18 @@ def failed_steps(stages: dict[str, Any]) -> list[str]:
 
 
 def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
-    """``(when, step)`` of the hold the last build ended at, or None: a step that failed since then, or a heavy one that
-    finished since, says that the build went on. On a tie the failure counts."""
+    """``(when, step)`` of the hold the last build ended at, or None. A step that failed in the same build, before or
+    after the hold, always counts for more than one that waits; so does one that failed since. A heavy step that
+    finished since says that the build went on. On a tie the failure counts."""
     from .storyboard.approve import LIGHT  # noqa: PLC0415
 
     at = {n: str(s.get("at") or "") for n, s in stages.items()}
     held = max(((at[n], n) for n, s in stages.items() if _asks(s)), default=None)
-    if held is None or any(at[n] >= held[0] for n in failed_steps(stages)):
+    if held is None:
+        return None
+    # when the build that was held began; runs of Rushes up to 0.4 did not say it
+    since = began if isinstance(began := stages[held[1]].get("since"), str) else held[0]
+    if any(at[n] >= since for n in failed_steps(stages)):
         return None
     went_on = held[1] != "render" and any(
         at[n] > held[0] for n, s in stages.items() if s.get("status") == "done" and n not in LIGHT
@@ -156,6 +161,27 @@ def _approved(run: Path, take: Path) -> bool:
     return False
 
 
+def _follows(stages: dict[str, Any], run: Path) -> bool:
+    """Whether the finished video already follows the storyboard as it is approved: every step up to it, and its check,
+    is finished, a held one before it was held; nothing was made again since; and it is newer than the approval."""
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
+    if not (run / "out/master.mp4").is_file():
+        return False
+    at: dict[str, str] = {}
+    for n, s in stages.items():
+        if s.get("status") == "held":
+            s = s["before"] if isinstance(s.get("before"), dict) else {}  # noqa: PLW2901
+        if s.get("status") == "done":
+            at[n] = str(s.get("at") or "")
+        elif s.get("status") != "skipped":
+            return False
+    steps = STAGE_NAMES[: STAGE_NAMES.index("render")]
+    if not at.get("render") or any(at[n] > at["render"] or not at[n] for n in steps if n in at):
+        return False
+    return str(projects._read_json(run / "storyboard.json").get("at") or "~") < max(at["render"], at.get("qa", ""))  # noqa: SLF001
+
+
 def _signed(stages: dict[str, Any], run: Path) -> bool:
     from . import signoff  # noqa: PLC0415
 
@@ -173,7 +199,10 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
     name = held[1]
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):
         return "signoff", run is not None and _signed(stages, run)
-    return "storyboard", run is not None and _approved(run, take or run.parent.parent)
+    if run is None or not _approved(run, take or run.parent.parent):
+        return "storyboard", False
+    # a change that was made and taken back: nothing waits, and there is nothing to make either
+    return (None, False) if _follows(stages, run) else ("storyboard", True)
 
 
 def waits_for(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> str | None:
@@ -268,6 +297,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             out["storyboard"] = {k: state[k] for k in ("state", "at", "by")}
             board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
             out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
+    # what was approved stands, also when the proposal was cleaned away since
+    out["storyboard"]["made"] = "at" in out["storyboard"] or (run / approve.FILE).is_file()
     if (run / "out").is_dir():
         out["outputs"] = [
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
@@ -285,9 +316,9 @@ def _next(d: dict) -> str:
         return "A run is working on this project. Wait for it."
     if not d["sources"]:
         return "Add footage."
-    if board in ("none", "unreadable") and not d["steps"]:
+    if not d["storyboard"]["made"] and (d["asks_first"] or not d["steps"]):
         return "Make the storyboard."
-    if board in ("none", "changed") and d["asks_first"]:
+    if not d["ready"] and (board == "changed" and d["asks_first"] or board == "none" and (d["asks_first"] or not d["steps"])):
         return "Look at the storyboard, change it, then approve it."
     if board == "changed":
         return "The storyboard changed after it was approved. Approve it again."

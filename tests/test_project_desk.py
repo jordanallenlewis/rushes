@@ -179,7 +179,14 @@ def test_a_check_of_an_older_video_is_not_why_it_stopped(tmp_path):
     assert stopped({"render": render, "qa": qa})["stage"] == "qa"
     assert stopped({"render": {**render, "at": qa["at"]}, "qa": qa})["stage"] == "qa", "in the same second"
     assert stopped({"render": {**render, "at": "2026-01-01T11:00:00Z"}, "qa": qa}) is None, "a newer video, not checked yet"
-    row = {"running": False, "sources": [1], "storyboard": {"state": "none"}, "asks_first": False, "ready": None, "signoff": []}
+    row = {
+        "running": False,
+        "sources": [1],
+        "storyboard": {"state": "none", "made": False},
+        "asks_first": False,
+        "ready": None,
+        "signoff": [],
+    }
     row |= {"steps": {"render": "done", "qa": "failed"}, "stopped": None, "outputs": [{"path": "out/master.mp4"}]}
     assert "has not been checked" in project_desk._next(row)
 
@@ -233,3 +240,62 @@ def test_a_state_file_nested_without_end_is_no_state(tmp_path):
 
     (tmp_path / "state.json").write_text("[" * 200_000)
     assert _state(tmp_path) == {}
+
+
+def test_a_change_that_was_taken_back_leaves_a_finished_video_done(tmp_path):
+    from rushes.project_desk import hold
+
+    at = lambda minute, **more: {"status": "done", "key": "k", "at": f"2026-01-01T10:{minute:02}:00Z", **more}  # noqa: E731
+    held = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "The storyboard changed after you approved it: part 1."}
+    made = {"ingest": at(1), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9), "qa": at(10)}
+    approved = lambda when: (tmp_path / "storyboard.json").write_text(json.dumps(json.loads(APPROVED) | {"at": when}))  # noqa: E731
+    approved("2026-01-01T10:01:30Z")
+    assert hold(made, tmp_path) == ("storyboard", True), "there is no video"
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out/master.mp4").write_bytes(b"x")
+    assert hold(made, tmp_path) == (None, False)
+    for other in (
+        {"plan": held},  # it was never finished
+        {"cut": at(30)},  # made again since: the video is the one from before
+        {"cut": {"status": "failed", "at": "2026-01-01T10:20:00Z"}},
+        {"render": {**held, "before": None}},
+        {"thumbnails": held},
+        {"qa": {"status": "failed", "at": "2026-01-01T10:10:00Z"}},
+        {"plan": {**held, "before": 3}},
+        {"plan": {**held, "before": {"status": "done", "at": None}}},
+    ):
+        assert hold(made | other, tmp_path) == ("storyboard", True), other
+    assert hold(made | {"broll": {"status": "skipped", "at": "2026-01-01T10:30:00Z"}}, tmp_path) == (None, False)
+    approved("2026-01-01T10:09:30Z")  # approved as it was: the check looked at the video that was there
+    assert hold(made, tmp_path) == (None, False)
+    for when in ("2026-01-01T10:20:00Z", None):
+        approved(when)
+        assert hold(made, tmp_path) == ("storyboard", True), "the video does not follow this approval yet"
+
+
+def test_the_next_step_is_to_make_a_storyboard_that_is_not_there():
+    row = {"running": False, "sources": [1], "asks_first": True, "ready": None, "signoff": [], "stopped": None, "outputs": []}
+    held = {"stopped": {"state": "held", "stage": "plan"}, "steps": {"plan": "held"}}
+    none, there = {"state": "none", "made": False}, {"state": "none", "made": True}
+    assert project_desk._next(row | held | {"storyboard": none}) == "Make the storyboard."
+    assert project_desk._next(row | held | {"storyboard": {"state": "unreadable", "made": False}}) == "Make the storyboard."
+    look = "Look at the storyboard, change it, then approve it."
+    assert project_desk._next(row | held | {"storyboard": there}) == look
+    assert project_desk._next(row | {"steps": {}, "asks_first": False, "storyboard": there}) == look, "it is made already"
+    # approved, and the proposal was cleaned away since: what was approved stands
+    assert "Run it" in project_desk._next(row | held | {"storyboard": there, "ready": "storyboard"})
+
+
+def test_show_knows_whether_there_is_a_storyboard(tmp_path, capsys):
+    from rushes.pipeline import STATE_SCHEMA
+
+    run = tmp_path / "take" / "_rushes" / "talking-head"
+    run.mkdir(parents=True)
+    (tmp_path / "take/a.mp4").write_bytes(b"x")
+    (run.parent / "storyboard-modes.json").write_text('{"talking-head": "ask"}')
+    held = {"status": "held", "kind": "needs_answer", "at": "2026-01-01T10:00:00Z", "error": "There is no storyboard yet."}
+    (run / "state.json").write_text(json.dumps({"schema": STATE_SCHEMA, "stages": {"plan": held}}))
+    show = lambda: _run(capsys, "project", "show", str(tmp_path / "take"), "-p", "talking-head")["data"]  # noqa: E731
+    assert show()["next"] == "Make the storyboard."
+    (run / "storyboard.json").write_text(APPROVED)
+    assert show()["next"] == "The storyboard is approved. Run it."
