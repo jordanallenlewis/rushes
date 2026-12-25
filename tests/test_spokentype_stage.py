@@ -276,6 +276,49 @@ def test_upright_the_border_of_the_picture_never_shows(run):
     assert a[: int(-y * k * 640) + 2].min() >= 253
 
 
+def test_a_hand_that_leaves_the_picture_goes_into_the_dark(run, monkeypatch):
+    """The recording ends beside the words: an arm reaching out of it is not cut off upright."""
+
+    def person(_self, f0, f1):  # noqa: ANN001, ANN202
+        m = np.zeros((360, 640), np.float32)
+        m[:, 300:460], m[300:340, :] = 1, 1  # the speaker, and an arm across the whole picture
+        yield from (m for _ in range(f0, f1))
+
+    monkeypatch.setattr(st.Under, "alphas", person)
+    ctx, doc = run(faces=[[0.42, 0.15, 0.14, 0.3]])
+    shot = doc["scenes"][0]["shots"][0]
+    x, y, k = shot["view"]
+    past = -x if x < 0 else x + 1 / k - 1
+    assert past > 0.01  # the speaker was moved aside, so the frame reaches past the picture
+    clip = ctx.w(overlays.load(ctx)[0]["clip"])
+    cmd = ["ffmpeg", "-v", "error", "-i", str(clip), "-vf", "alphaextract,format=gray,select=eq(n\\,45)", "-frames:v", "1"]
+    got = subprocess.run([*cmd, "-f", "rawvideo", "-"], check=True, capture_output=True)
+    a = np.frombuffer(got.stdout, np.uint8).reshape(360, 640).astype(int)
+    arm = a[round((320 / 360 - y) * k * 360)]
+    arm = arm if x < 0 else arm[::-1]
+    edge = round(past * k * 640)
+    assert arm[: edge + 2].min() >= 250
+    assert np.abs(np.diff(arm[: edge + 120])).max() <= 14  # and it fades: no step
+
+
+def test_without_a_cut_out_words_keep_off_an_arm_that_is_held_still(run, monkeypatch):
+    _, before = run()
+    x, y, w, h = before["groups"][0]["box"]
+    view = before["scenes"][0]["shots"][0]["view"]
+
+    def seen(_ctx, _under, sc):  # noqa: ANN001, ANN202
+        m = np.zeros((180, 320), np.float32)
+        at = [(x / view[2] + view[0]) * 320, ((x + w) / view[2] + view[0]) * 320]
+        rows = [(y / view[2] + view[1]) * 180, ((y + 0.6 * h) / view[2] + view[1]) * 180]
+        m[int(rows[0]) : int(rows[1]), max(0, int(at[0])) : int(at[1])] = 1
+        return [m] * (sc.f1 - sc.f0)
+
+    monkeypatch.setattr(st, "quick_people", seen)
+    _, doc = run()
+    arm = (x, y, w, 0.6 * h)
+    assert doc["groups"] and not any(crosses(g["box"], arm) for g in doc["groups"])
+
+
 @pytest.mark.e2e
 def test_the_finished_video_shows_the_words_and_keeps_the_caption_file(sample_run):
     """The sample take has no people in it: the words stand over the footage, measured on the finished file."""

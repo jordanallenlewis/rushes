@@ -12,12 +12,13 @@ other side falls into shade, and every word sharpens into its final place as it 
 - **Which word is large.** Rules (`rushes.bigtype.words`): a figure, an absolute or a comparison, a negation, the end of the
   thought, a word the speaker stretches. At most one large word in a block. Lines never break inside a name or between a
   number and its unit. False starts and a closing "right?" are left out.
-- **Where.** The place is searched over every frame the block shows: clear of the cut-out (without one: a head and
-  shoulders round every face, and whatever moves in a still shot), clear of text the footage
-  itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
+- **Where.** The place is searched over every frame the block shows: clear of the cut-out (without one a quick,
+  coarse cut-out made only for this, and where its engine is not installed a head and shoulders round every face and
+  whatever moves in a still shot), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
   the captions and `work/type.json` says why.
 - **The shade** follows the soft cut-out when `matte.enabled` is on: it starts behind the head and falls partly on the
-  dark side of the person. Without one it is a long gradient that stays clear of the face. Over footage, or with several
+  dark side of the person. Where the recording ends beside the words, everything goes into the dark, an outstretched arm
+  too. Without a cut-out it is a long gradient that stays clear of the face. Over footage, or with several
   people in the shot, it comes in from the side the words stand at and is only as deep as the words need.
 - **Pauses.** With no block for more than 1.2 s the light slowly comes back, all of it in a pause of 3 s, and goes again
   before the next word. In shorter pauses it stays, so it never pumps. In a wide frame the speaker keeps their place for

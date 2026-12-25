@@ -37,7 +37,8 @@ from ..bigtype import words as W
 from ..broll import opaque_frames
 from ..caption_scrim import contrast
 from ..engines.face import FaceReq
-from ..engines.matte import decode_range, read_alpha
+from ..engines.matte import MatteReq, decode_range, read_alpha
+from ..engines.ports import EngineError
 from ..ffpipe import Pipe
 from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, StageFailed, stage
@@ -61,6 +62,9 @@ KEY_SHARE = 0.34  # and at most this share of the sentences does
 NO_ROOM = "no place is clear of the people in the picture"
 SHORTEST_S = 0.35  # a block that shows for less cannot be read
 ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
+CUTTER = "matte/mediapipe"  # finds people where the profile makes no cut-out
+CUT_W = 640
+ROUND = np.ones((3, 3), np.uint8)  # it is a coarse one
 READ_S = 0.7  # and neither half may show for less than this
 BUSIER = 0.25  # and so much deeper at most over a restless picture
 LIGHTEST = 0.45  # the shade over footage starts here and deepens until the words read
@@ -426,13 +430,21 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
             m = cv2.resize(a, small, interpolation=cv2.INTER_AREA)
             people[f - sc.f0] = np.clip(under.warp(m, f, shot_at(f).view, size, soft=False) * 255, 0, 255)
             cut[f - sc.f0] = True
+    known = list(cut)
+    if any(s.face and not all(cut[max(s.f0, sc.f0) - sc.f0 : min(s.f1, sc.f1) - sc.f0]) for s in sc.shots):
+        for k, m in enumerate(quick_people(ctx, under, sc) or []):  # hands held still do not show as movement
+            if not cut[k]:
+                f = sc.f0 + k
+                seen = np.clip(under.warp(m, f, shot_at(f).view, size, soft=False) * 255, 0, 255).astype(np.uint8)
+                people[k], known[k] = cv2.dilate(seen, ROUND), True
     for s in sc.shots:
         a, b = max(s.f0, sc.f0) - sc.f0, min(s.f1, sc.f1) - sc.f0
         if b <= a or all(cut[a:b]) or not s.face:
             continue
         guess = outline(s.view.box(s.face), w, h)
-        moving = movement(grey[a:b])
-        people[a:b] = np.maximum(people[a:b], np.maximum(guess, moving)[None])
+        if not all(known[a:b]):
+            guess = np.maximum(guess, movement(grey[a:b]))
+        people[a:b] = np.maximum(people[a:b], guess[None])
     for f, img in under.footage(sc.f0, sc.f1, size).items():
         if under.covered(f) >= 0.5:
             grey[f - sc.f0], people[f - sc.f0], cut[f - sc.f0] = img, 0, False
@@ -457,6 +469,38 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
             box = o.get("content") or o["box"]
             _mark(people[max(0, a - sc.f0) : max(0, b - sc.f0)], (box["x"], box["y"], box["w"], box["h"]))
     return Maps(people, grey, cut)
+
+
+def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
+    """A coarse cut-out of the people in a small clip: good enough to keep words off them, never for the light. None
+    where the engine is not installed."""
+    try:
+        return Path(ctx.engines.select("matte", remote="off", choice=CUTTER).run(MatteReq(clip, 0, frames, fps), ctx).alpha)
+    except (EngineError, OSError) as e:
+        log(f"spokentype: people are found by their faces and by what moves ({str(e)[:160]})")
+        return None
+
+
+def quick_people(ctx: Ctx, under: Under, sc: Scene) -> list[np.ndarray] | None:
+    """`quick_cut` of a scene's frames of the recording."""
+    n, size = sc.f1 - sc.f0, (CUT_W, max(2, round(CUT_W * under.src[1] / under.src[0] / 2) * 2))
+    clip = ctx.w(DIR) / "people.mkv"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    r = fps_rational(under.fps)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
+    cmd += ["-framerate", f"{r.numerator}/{r.denominator}", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)]
+    proc = Pipe(cmd, stdin=True)
+    try:
+        for _, rgb in under.colours(sc.f0, sc.f1, size):
+            proc.stdin.write(rgb.tobytes())  # type: ignore[union-attr]
+        if proc.finish()[0] != 0:
+            return None
+        alpha = quick_cut(ctx, clip, n, under.fps)
+        small = (P.MAP_W * 2, max(2, round(P.MAP_W * 2 * under.src[1] / under.src[0])))
+        got = [cv2.resize(a, small, interpolation=cv2.INTER_AREA) for a in read_alpha(alpha)] if alpha else []
+        return got[:n] if len(got) >= n else None
+    finally:
+        clip.unlink(missing_ok=True)
 
 
 def burned_text(
@@ -1296,6 +1340,14 @@ def darkness(
     return out + share * now_deep * now
 
 
+def past_edge(sc: Scene, f: int, under: Under, memo: dict) -> np.ndarray | float:
+    """The dark that hides the recording's own border, also over the person: a hand that reaches out of the picture
+    goes into the dark instead of being cut off upright. Read after `darkness` made the shapes."""
+    s = _shot(sc, f)
+    there = memo.get(("side", s.f0, True))
+    return (1 - under.covered(f)) * there[1] if there else 0.0
+
+
 def _behind(size: tuple[int, int], box: list[float]) -> np.ndarray:
     """1 behind a block, falling off softly round it."""
     w, h = size
@@ -1389,7 +1441,7 @@ def draw_scene(
             hold = D.smooth((m - 0.22) / 0.74) * (1 - under.covered(f))  # a hair inside the edge: no bright rim
         a = darkness(sc, f, rows, size, under, hold is not None, memo, amount) * u
         if hold is not None:
-            a = a * (1 - hold * (1 - SKIN))
+            a = np.maximum(a * (1 - hold * (1 - SKIN)), past_edge(sc, f, under, memo) * u)
         rgba = np.empty((H, Wd, 4), np.uint8)
         rgba[..., :3] = SHADE
         rgba[..., 3] = np.floor(a * 255 + still)
