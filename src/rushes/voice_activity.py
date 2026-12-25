@@ -75,11 +75,9 @@ def hinted(words: list[dict], sents: list[dict], lang: str) -> set[int]:
     return {sents[k]["id"] for k in written_back([words[s["w0"] : s["w1"] + 1] for s in sents], lang)}
 
 
-def over_noise(path: Path, words: list[dict], sents: list[dict], ids: set[int]) -> set[int]:
-    """Those of ``ids`` that lie over sound as loud as the loud part of the file, when that is no quiet room: where nobody is
+def over_noise(path: Path, words: list[dict], sents: list[dict]) -> set[int]:
+    """The ids of the sentences that lie over sound as loud as the loud part of the file, when that is no quiet room: where nobody is
     heard at all there is no voice to measure a loud moment against."""
-    if not ids:
-        return ids
     env = envelope_file(path, edges.HOP)
     top = float(np.percentile(env, 90)) if len(env) else -120.0
     if top <= QUIET_DB:
@@ -87,7 +85,7 @@ def over_noise(path: Path, words: list[dict], sents: list[dict], ids: set[int]) 
     out = set()
     for s in sents:
         ws = words[s["w0"] : s["w1"] + 1]
-        if s["id"] in ids and ws:
+        if ws:
             under = env[int(ws[0]["t0"] / edges.HOP) : int(ws[-1]["t1"] / edges.HOP) + 1]
             if len(under) and float(np.median(under)) >= top - AS_LOUD_DB:
                 out.add(s["id"])

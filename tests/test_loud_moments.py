@@ -640,3 +640,15 @@ def test_a_no_can_be_saved(tmp_path, monkeypatch):
     doc = {"schema": "rushes.feedback/1", "decisions": [{"id": row["id"], "rev": row["rev"], "action": "reject"}], "notes": []}
     write_artifact(tmp_path / "feedback.json", "feedback", doc)
     assert fb.load(tmp_path)["decisions"][0]["id"] == row["id"]
+
+
+@pytest.mark.parametrize("heard", [SHORT_COUNT, []], ids=["a little voice", "nobody"])
+def test_real_words_after_a_short_countdown_are_listed_too(tmp_path, monkeypatch, heard):
+    _, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"], count=SHORT_COUNT, heard=heard)
+    assert edl["cut_sentences"] == [] and [u["sid"] for u in edl["unsure"]] == [3, 4, 5]
+
+
+def test_half_a_second_of_voice_in_the_whole_take_counts(tmp_path, monkeypatch):
+    """The only voice there is lies under the sentence: it stays."""
+    _, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP["no length"], heard=[("", 21.0, 21.5)])
+    assert edl["cut_sentences"] == [] and 3 in [u["sid"] for u in edl["unsure"]]

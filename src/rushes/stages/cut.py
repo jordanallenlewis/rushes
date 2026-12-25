@@ -1143,7 +1143,7 @@ class Quotes:
     def near(self, text: str, t: float) -> str:
         """The word ``text`` that ends at about ``t`` seconds."""
         i = min((w for w in self.words if w["w"] == text), key=lambda w: abs(w["t1"] - t), default={"i": None})["i"]
-        return "(private)" if self.private(self.of_word.get(i)) else f"'{text}'"
+        return "(private)" if i is None or self.private(self.of_word.get(i)) else f"'{text}'"
 
     def at(self, i: int, text: str) -> str:
         """``text`` that was said at word ``i``."""
@@ -2008,9 +2008,11 @@ def build_edl(
     nobody: set[int] = set()  # the sentences of a take in which every word is made up
     if hear_loud:
         heard_words = voiced(words, speech_spans(ctx.w("voice.wav")), least=0.0)
-        if not heard_words:  # the detector hears nobody: what is not surely made up is the voice, as far as it can be told
-            hint = set() if own_transcript(ctx) else over_noise(ctx.w("voice.wav"), words, sents, hinted(words, sents, lang))
-            heard_words = [w for s in sents if s["id"] not in hint for w in words[s["w0"] : s["w1"] + 1]]
+        if not heard_words and words:  # the detector hears nobody: the voice is what is not over something loud, if anything is
+            over = set() if own_transcript(ctx) else over_noise(ctx.w("voice.wav"), words, sents)
+            hint = over & hinted(words, sents, lang)
+            apart = over if any(s["id"] not in over for s in sents) else hint
+            heard_words = [w for s in sents if s["id"] not in apart for w in words[s["w0"] : s["w1"] + 1]]
             if not heard_words and not pins.asks(ctx, "cut"):
                 log(
                     "cut: every word is the hint the speech recogniser was given, and no voice is heard; using the silence engine"

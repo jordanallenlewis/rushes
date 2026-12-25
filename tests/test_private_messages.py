@@ -175,3 +175,60 @@ def test_a_doubtful_private_sentence_is_listed_without_its_words(tmp_path, monke
     ctx, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"], **{**ALL, "scan.words": ["music"]})
     rows = review_pack.build(ctx.outdir, take=Path(tmp_path))["unsure"]
     assert len(rows) == 3 == len(edl["unsure"]) and all("music" not in r["text"] for r in rows)
+
+
+def _patched(monkeypatch, name, change):
+    """The cut's function ``name`` with what it gives changed by ``change(result, args, kwargs)``."""
+    from rushes.stages import cut
+
+    real = getattr(cut, name)
+    monkeypatch.setattr(cut, name, lambda *a, **k: change(real(*a, **k), a, k))
+
+
+def _breaths(got, a, _k):
+    word = a[1][2]
+    note = {"word": word["w"], "t": word["t1"]}
+    a[10].append(note | {"breath_s": 0.01, "wanted_s": 0.15})
+    a[10].append(note | {"kind": "untrim", "untrimmed": [3], "kept": a[1][3]["w"]})
+    a[10].extend(note | {"kind": "end", "release_s": s, "wanted_s": 0.2} for s in (0.1, -0.1))
+    return got
+
+
+def _scene(got, _a, _k):
+    return [w | {"t1": w["t1"] - 0.05} if w["i"] == 2 else w for w in got]
+
+
+@pytest.mark.parametrize("private", [True, False], ids=["private", "nothing private"])
+@pytest.mark.parametrize(
+    ("name", "change", "what"),
+    [
+        ("protect_joins", _breaths, ("short breath", "kept trim", "overlapping speech", "short release")),
+        ("voiced_words", _scene, ("at the scene cut",)),
+        ("validate", lambda got, a, k: (got[0], [*got[1], f"validator says {k['say'](a[1][2])}"]), ("validator says",)),
+        ("_word_conflicts", lambda got, a, _k: [*got, (0, f"conflict at {a[6](a[1][2])}")], ("conflict at",)),
+    ],
+    ids=["joins", "scene cut", "validator", "conflicts"],
+)
+def test_the_notes_about_single_words_do_not_quote_them(tmp_path, capsys, monkeypatch, name, change, what, private):
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
+    ctx.profile.values.update(ALL if private else {"scan.enabled": True, "scan.words": []})
+    told = Told(ctx, capsys, monkeypatch)
+    _patched(monkeypatch, name, change)
+    text = told.text(build_edl(ctx))
+    assert all(w in text for w in what)
+    assert bool(_quoted(ctx, text)) is not private, text
+
+
+@pytest.mark.parametrize("private", [True, False], ids=["private", "nothing private"])
+def test_a_left_over_word_and_a_trimmed_one_are_not_quoted(tmp_path, capsys, monkeypatch, private):
+    from rushes import single_words
+
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
+    ctx.profile.values.update(ALL if private else {"scan.enabled": True, "scan.words": []})
+    told = Told(ctx, capsys, monkeypatch)
+    monkeypatch.setattr(single_words, "reasons", lambda *a, **k: {0: "it is left over"})
+    row = {"action": "cut", "explanation": "too short to stand alone", "w0": 6, "w1": 6, "words": ["second"], "id": "trim:x"}
+    _patched(monkeypatch, "write_trims", lambda got, a, _k: a[1].append(row) or got)
+    text = told.text(build_edl(ctx))
+    assert "it is left over" in text and "too short to stand alone" in text
+    assert ("Hello there everyone." in text) is not private and ("['second']" in text) is not private, text

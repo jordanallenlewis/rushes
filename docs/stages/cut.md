@@ -198,9 +198,9 @@ A recogniser may write words over an engine that nobody said. Losing one real se
 
 It is listed as removed with "no voice can be heard here", and `edits.json` `keep` brings it back. No voice, words of no length and a line that comes again are no proof, alone or together: the detector misses real voices about 10 dB under an engine, the aligner gives real words in noise no length, and people chant.
 
-Every other sentence at a loud moment with no voice under it stays in the edit and is listed (`edl.json` `unsure`, a review warning, and "Did somebody say this?" in Review, where one "no" takes that sentence out). So made-up words that are not the hint still play until you say no. Over a crowd the detector hears voices everywhere: made-up words there play and are listed only when they are the hint.
+Every other sentence at a loud moment with no voice under it stays in the edit and is listed (`edl.json` `unsure`, a review warning, and "Did somebody say this?" in Review, where one "no" takes that sentence out). So made-up words that are not the hint still play until you say no. The hint itself, when it is not left out, is listed wherever it stands, also when somebody really says it. Over a crowd the detector hears voices everywhere: made-up words there play and are listed only when they are the hint.
 
-When no voice is heard in the whole recording and every sentence is the hint, over sound as loud as the loud part of it, it is cut like a recording without words (`silence` engine). Without the speech detector that comes with faster-whisper nothing is left out this way. A transcript you brought yourself is never doubted, and `cut.loud_moments = false` switches all of this off.
+When no voice is heard in the whole recording and every sentence is the hint, and these words lie where the recording is loud, it is cut like a recording without words (`silence` engine). When no voice is heard and all sentences lie where it is loud, but not all are the hint, nobody can tell the voice from the noise: all of them play, and only the hint is listed. Without the speech detector that comes with faster-whisper nothing is left out this way. A transcript you brought yourself is never doubted, and `cut.loud_moments = false` switches all of this off.
 
 ### Pauses the edit keeps on purpose
 
