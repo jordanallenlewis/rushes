@@ -146,6 +146,9 @@ def _rate(r: str | None) -> float:
         return 0.0
 
 
+REORDER_MAX = 16  # frames a codec may hold back to show them later
+
+
 def detect_vfr(path: str | Path, stream: dict | None = None, packets: int = 300, spread: float = 0.1) -> tuple[bool, dict]:
     """Variable frame rate? True when the container rate (r_frame_rate) and the average rate disagree by more than 1 %,
     or when frame durations over the first ``packets`` frames spread by more than ``spread`` of their median
@@ -156,11 +159,15 @@ def detect_vfr(path: str | Path, stream: dict | None = None, packets: int = 300,
     r, avg = _rate(vs.get("r_frame_rate")), _rate(vs.get("avg_frame_rate"))
     raw = out(
         [
-            *("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time"),
+            *("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time"),
             *("-of", "csv=p=0", "-read_intervals", f"%+#{packets}", path),
         ]
     )
-    pts = sorted(float(x) for x in (s.strip(",") for s in raw.split()) if re.fullmatch(r"-?[\d.]+", x))
+    rows = [[float(x) if re.fullmatch(r"-?[\d.]+", x) else None for x in s.strip(",").split(",")] for s in raw.split()]
+    pts = sorted(r[0] for r in rows if r and r[0] is not None)
+    if len(rows) >= packets:  # cut off among frames stored out of their order: later ones are shown between the last of these
+        stored = [r[1] for r in rows if len(r) > 1 and r[1] is not None]
+        pts = [t for t in pts if t <= max(stored)] if stored else pts[: -REORDER_MAX or None]
     d = sorted(b - a for a, b in zip(pts, pts[1:]) if b > a)
     med = d[len(d) // 2] if d else 0.0
     tick = _rate(vs.get("time_base"))  # one timebase tick of rounding is not variation (1 ms in Matroska)

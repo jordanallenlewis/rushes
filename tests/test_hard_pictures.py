@@ -125,3 +125,32 @@ def test_a_very_slow_recording_is_cut_and_shown_at_a_smooth_rate(tmp_path):
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     assert ing["fps"] == 24
     assert any("only 2 pictures a second" in w for w in ing["warnings"])
+
+
+@pytest.mark.parametrize(("ext", "bframes"), [("mp4", 3), ("mkv", 3), ("mov", 8), ("mp4", 0)])
+def test_a_constant_rate_is_not_called_variable(tmp_path, ext, bframes):
+    """Only the first frames are looked at, in the order they are stored; the last of them can be shown out of order."""
+    f = tmp_path / f"long.{ext}"
+    ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=160x90:r=30:d=14",
+        "-c:v",
+        "libx264",
+        "-bf",
+        bframes,
+        "-b_strategy",
+        0,
+        "-pix_fmt",
+        "yuv420p",
+        f,
+    )
+    vfr, seen = media.detect_vfr(f)
+    assert not vfr, seen
+
+
+def test_a_rate_that_changes_early_is_called_variable(tmp_path):
+    f = tmp_path / "dark.mp4"
+    f.write_bytes(_shots(tmp_path, "if(lt(t,4),1,not(mod(n,3)))", "30"))
+    assert media.detect_vfr(f)[0]
