@@ -8,9 +8,11 @@ import { ownServer as test } from './util';
 
 test.describe.configure({ mode: 'parallel' });
 
-/** Notes every scroll that is asked to glide. Runs in the page before anything else. */
+/** Notes every scroll that is asked to glide and every video that starts. Runs in the page before anything else. */
 function watchGlides() {
   const smooth = ((window as unknown as { __smooth: string[] }).__smooth = []);
+  const played = ((window as unknown as { __played: string[] }).__played = []) as string[];
+  document.addEventListener('play', (e) => played.push((e.target as Element).getAttribute('aria-label') ?? (e.target as Element).className), true);
   for (const [proto, name] of [[Element.prototype, 'scrollTo'], [Element.prototype, 'scrollBy'], [Element.prototype, 'scrollIntoView'], [window, 'scrollTo']] as const) {
     const was = (proto as unknown as Record<string, (...a: unknown[]) => void>)[name];
     (proto as unknown as Record<string, unknown>)[name] = function (this: unknown, ...a: unknown[]) { if ((a[0] as { behavior?: string } | undefined)?.behavior === 'smooth') (smooth as string[]).push(name); return was.apply(this, a); };
@@ -126,6 +128,7 @@ test.describe('by keyboard alone', () => {
     await tabTo(page, page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'New project' }));
     await page.keyboard.press('Enter');
     await tabTo(page, page.getByLabel('Project name'));
+    await expect(page.getByRole('navigation', { name: 'Main' }).locator('[aria-current="page"]')).toHaveText(/New project/);
     await page.keyboard.type('by-keyboard');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: 'Add footage' })).toBeFocused();
@@ -213,6 +216,7 @@ test.describe('by keyboard alone', () => {
     await tabTo(page, edge);
     await page.keyboard.press('ArrowLeft');
     await expect(page.getByTestId('cut-said')).toHaveText(/^Piece 1 ends 0\.10 s earlier/);
+    await expect(page.getByTestId('cut-said')).toHaveAttribute('aria-live', 'polite');
     await page.keyboard.press('Shift+ArrowLeft');
     await expect(page.getByTestId('cut-said')).toHaveText(/^Piece 1 ends 0\.60 s earlier/);
     await expect(edge).toBeFocused();
@@ -262,6 +266,7 @@ test.describe('by keyboard alone', () => {
     for (let i = 0; i < 20 && !(await layer.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Shift+Tab');
     await expect(layer).toBeFocused();
     await page.keyboard.press('Enter');
+    await expect(page.getByTestId('mark-said')).toHaveAttribute('aria-live', 'polite');
     await expect(page.getByTestId('mark-said')).toHaveText('circle, 40 % from the left, 40 % from the top, 20 % wide, 20 % high');
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Shift+ArrowDown');
@@ -574,6 +579,7 @@ test.describe('keyboard and mouse together', () => {
     await page.keyboard.press('?');
     await expect(sheet).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.activeElement?.closest('[role="dialog"]')); // it starts to fade
     await page.keyboard.press('?');
     await expect(sheet).toBeVisible();
     await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
@@ -653,6 +659,11 @@ for (const [name, opener, what] of POPUPS) {
       await page.keyboard.press('Enter');
       await expect(pop).toBeVisible();
       await expect.poll(() => pop.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      if (what.includes('menu')) { // the arrows go through a menu
+        const at = await page.evaluateHandle(() => document.activeElement);
+        await page.keyboard.press('ArrowDown');
+        await expect.poll(() => at.evaluate((el) => el !== document.activeElement && !!document.activeElement?.closest('[role="menu"]'))).toBe(true);
+      }
       for (let i = 0; i < 25 && (await pop.evaluateAll((all) => all.some((el) => el.contains(document.activeElement)))); i++) await page.keyboard.press('Tab');
       await expect(pop).toHaveCount(0);
     });
@@ -830,6 +841,11 @@ async function walk(page: Page, state: State): Promise<string[]> {
     if (i % 20 === 19) missed = await left();
   }
   wrong.push(...missed);
+  // tabs and choices are one stop
+  wrong.push(...await page.evaluate(() => {
+    const met = (window as unknown as { __stops: Map<Element, number> }).__stops;
+    return [...document.querySelectorAll('[role="tablist"], [role="radiogroup"], [role="listbox"]')].filter((g) => [...g.querySelectorAll('[role="tab"], [role="radio"], [role="option"]')].filter((el) => met.has(el) && el.checkVisibility()).length > 1).map((g) => `more than one stop: ${g.getAttribute('aria-label')}`);
+  }));
   // a group that is one stop: an arrow key goes on to another member of it
   const MEMBER = '[role="tab"], [role="radio"], [role="option"], [data-rove], .orow, .th, .pick';
   const groups = await page.evaluate((MEMBER) => {
@@ -854,14 +870,14 @@ async function walk(page: Page, state: State): Promise<string[]> {
     let moved = false;
     for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) {
       await page.keyboard.press(key);
-      moved = await expect.poll(() => from.evaluate((el, i) => { const now = document.activeElement, g = document.querySelector(`[data-walk="${i}"]`); return now !== el && now !== document.body && (!g || g.contains(now)); }, i), { timeout: 250, intervals: [20, 50, 80] }).toBe(true).then(() => true, () => false);
+      moved = await expect.poll(() => from.evaluate((el, i) => { const now = document.activeElement, g = document.querySelector(`[data-walk="${i}"]`); return now !== el && now !== document.body && !!g?.contains(now); }, i), { timeout: 250, intervals: [20, 50, 80] }).toBe(true).then(() => true, () => false);
       if (moved) break;
     }
     if (!moved) wrong.push(`the arrow keys lead nowhere in: ${group}`);
   }
   // the pane beside the page stands beside it or under it, as it comes in the order
   if (await page.evaluate(() => { const [m, a] = ['main', '.side.open, .side:not(:empty)'].map((q) => document.querySelector(q)?.getBoundingClientRect()); return !!m && !!a && a.width > 0 && a.right <= m.left + 4; })) wrong.push('the pane that comes after the page stands before it');
-  const playing = await page.evaluate(() => [...document.querySelectorAll('video')].filter((v) => !v.paused).map((v) => `it plays by itself: ${v.getAttribute('aria-label') ?? v.className}`));
+  const playing = await page.evaluate(() => (window as unknown as { __played: string[] }).__played.map((v) => `it plays by itself: ${v}`)); // the samples of a style, which are not drawn here: styles.spec.ts
   const moving = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && Number(a.effect?.getComputedTiming().activeDuration ?? 0) > 20).map((a) => `it moves: ${(a.effect as KeyframeEffect).target?.className}`));
   const smooth = await page.evaluate(() => (window as unknown as { __smooth: string[] }).__smooth.map((n) => `it glides: ${n}`));
   return [...new Set([...wrong, ...playing, ...moving, ...smooth])];
