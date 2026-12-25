@@ -207,3 +207,33 @@ def test_the_page_is_told_what_is_wrong(board, client, body, status):  # noqa: F
     r = client.post(URL, json=body)
     assert r.status_code == status and r.json()["error"]["message"]
     assert rows(board.take) == {}
+
+
+def test_a_video_of_two_recordings(tmp_path):
+    """Each recording has its own clock: the picture stands on the words of the one it names, wherever that part plays."""
+    from rushes.storyboard import drawn
+    from tests.number_scenes import case, row
+    from tests.scene_words import timed
+    from tests.test_scenes_storyboard import FIRST, Style
+
+    words, data = case("bars")
+    beats, said = [], {}
+    for k, (file, heard) in enumerate(
+        [("a.mp4", timed("Nothing is counted here, this is only the beginning of it.")), ("b.mp4", words)]
+    ):
+        end = heard[-1].t1 + 0.5
+        beats.append({"id": f"p{k}", "at": {"file": file, "t0": 0.0, "t1": end}, "keep": True, "rank": k, "heard": {"trims": []}, "next": {"join": "cut"}, "seen": None, "cards": []})  # fmt: skip
+        said[f"p{k}"] = {"words": [[w.text, w.t0, w.t1] for w in heard], "before": None, "after": None}
+    doc, take = {"title": "Two", "beats": beats, "left_out": []}, folder(tmp_path)  # noqa: F811
+
+    def play(entries, **more):
+        why: dict = {}
+        return drawn.scenes_of(doc, said, {**entries, **more}, Style(), FIRST, True, take=take, why=why), why
+
+    mine = {'scenes/{"file":"b.mp4","t":0.2}': row(words, data, file="b.mp4")}
+    (scene,), why = play(mine)
+    assert (scene["part"], scene["at"], why) == ("p1", pytest.approx(words[0].t0, abs=0.09), {})
+    (moved,), _ = play(mine, **{"order/p1": {"rank": -1}})  # its part plays first now
+    assert moved["part"] == "p1" and moved["score"]["frames"] == scene["score"]["frames"]
+    got, _ = play({"scenes/0.2": {k: v for k, v in mine.popitem()[1].items() if k != "file"}})
+    assert got == []  # on the clock of a take nobody has cut yet, it could be either recording
