@@ -18,5 +18,5 @@
 {:else if app.capsLoaded}
   {#if at.startsWith('share:')}{#key at}<ShareStyle profile={at.slice(6)} />{/key}
   {:else if at.includes('/')}{#key at}<StylePage id={at} />{/key}
-  {:else}{#key at}<BrowseStyles person={at.startsWith('@') ? at.slice(1) : ''} saved={at === 'saved'} />{/key}{/if}
+  {:else}{#key at}<BrowseStyles person={at.startsWith('@') ? at.slice(1) : ''} saved={at === 'saved' && !hub.elsewhere} />{/key}{/if}
 {/if}

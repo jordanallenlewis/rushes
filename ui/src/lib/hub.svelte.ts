@@ -137,16 +137,23 @@ class Hub {
 
   isSaved(id: string): boolean { return !!this.saved?.some((s) => s.id === id); }
   async readSaved(): Promise<void> {
-    try { this.saved = (await app.client.savedStyles()).styles; } catch { this.saved ??= []; }
+    const clicks = this.clicks;
+    let list: StyleCard[] = this.saved ?? [];
+    try { list = (await app.client.savedStyles()).styles; } catch { /* what is known stays */ }
+    if (clicks === this.clicks) this.saved = list; // asked for before a click, it knows nothing of that
   }
-  /** Keep a style for later, or take it out. The list on screen changes at once and goes back when it could not be written. */
+  private clicks = 0;
+  /** Keep a style for later, or take it out. The list on screen changes at once; what the server has counts when the last click is through. */
   save(style: StyleCard, on: boolean): Promise<void> {
+    const mine = ++this.clicks;
     const others = (this.saved ?? []).filter((s) => s.id !== style.id);
     this.saved = on ? [style, ...others] : others;
-    const mine = this.saved;
     // one after the other, in the order somebody clicked
     this.saving = this.saving.then(async () => {
-      try { const now = (await app.client.saveStyle(style.id, on)).styles; if (this.saved === mine) this.saved = now; } catch (e) { const t = trouble(e); app.toast('error', on ? 'It could not be saved' : 'It is still saved', t.text); await this.readSaved(); }
+      let now: StyleCard[] | null = null;
+      try { now = (await app.client.saveStyle(style.id, on)).styles; } catch (e) { app.toast('error', on ? 'It could not be saved' : 'It is still saved', trouble(e).text); }
+      if (mine !== this.clicks) return;
+      if (now) this.saved = now; else await this.readSaved();
     });
     return this.saving;
   }

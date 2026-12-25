@@ -845,3 +845,21 @@ test('on another device nothing is saved: the list is for the person at that com
   await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /^Saved/ })).toHaveCount(0);
 });
+
+test('a click on Save counts before the saved list is there, and after another one failed', async ({ page }) => {
+  await page.route('**/api/hub/saved*', async (r) => { const answer = await r.fetch(); await new Promise((x) => setTimeout(x, 900)); await r.fulfill({ response: answer }).catch(() => undefined); });
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForTimeout(2400);
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
+  await page.unroute('**/api/hub/saved*');
+  await page.goto('#/styles');
+  const mark = (id: string, name: string) => tile(page, id).getByRole('button', { name: `Save ${name}` });
+  await page.route('**/api/hub/saved*', async (r) => { if ((r.request().postData() ?? '').includes('tall-and-bold')) { await new Promise((x) => setTimeout(x, 500)); await r.fulfill({ status: 503, body: '{}' }); } else await r.continue(); });
+  await mark('kitchen-table/tall-and-bold', 'Tall and bold').click({ force: true });
+  await mark('slow-river/calm-talk', 'Calm talk').click({ force: true });
+  await expect(page.getByText('It could not be saved').first()).toBeVisible();
+  await expect(mark('slow-river/calm-talk', 'Calm talk')).toHaveAttribute('aria-pressed', 'true');
+  await expect(mark(Q, 'Quick cuts')).toHaveAttribute('aria-pressed', 'true');
+  await expect(mark('kitchen-table/tall-and-bold', 'Tall and bold')).toHaveAttribute('aria-pressed', 'false');
+});
