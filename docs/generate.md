@@ -182,18 +182,20 @@ timeout_s = 600
 - `api:openai-compatible`: posts to `/v1/images/generations`; its base URL and optional key come from environment
   variable names in its provider table. `fields` is an allow-list for request fields, defaulting to `model`, `prompt`,
   `n`, and `size`, so GPT Image requests do not receive DALL-E-only `response_format` or unsupported `seed` and
-  `negative_prompt` fields. Unsupported negative-prompt guidance is folded into the prompt as `Avoid: ...`; the seed is
-  still recorded in provenance. `sizes` defaults to `1024x1024`, `1536x1024`, and `1024x1536`; Rushes chooses the closest
+  `negative_prompt` fields. Unsupported negative-prompt guidance is folded into the prompt as `Avoid: ...`. A record
+  names a seed only when `fields` holds `seed`, so that the service got one. `sizes` defaults to `1024x1024`, `1536x1024`, and `1024x1536`; Rushes chooses the closest
   aspect ratio, preferring the smallest candidate that covers the requested dimensions. Both `b64_json` and URL replies
   are accepted. Downloads require HTTPS except for loopback HTTP, keep the redirect scheme unchanged, use the provider
-  timeout, and are capped at 25 MB. DALL-E-style services can opt into fields such as `response_format` and configure
+  timeout, are capped at 25 MB, and never lead from a service on the internet into your own network. The key never follows
+  a redirect to another address. DALL-E-style services can opt into fields such as `response_format` and configure
   their own sizes (for example `1792x1024`).
 - `local:wangp`: a [WanGP](https://github.com/deepbeepmeep/WanGP) MCP server the user runs (never bundled: its licence
   forbids embedding in paid products). Image, video-clip, music and voice through WanGP's task templates; `url` (or
   `base_url_env`), optional `templates`, `fps`, `voice`, `api_key_env`, `timeout_s`. Clips are used by
   `broll.inserts.<name>.generate`, beds by `audio.music_generate`. See [how-to/wangp.md](how-to/wangp.md).
 - CLI providers: loaded from package manifests in `rushes/data/generate`; the core manifest invokes an installed,
-  signed-in headless image-capable CLI and verifies the resulting image.
+  signed-in headless image-capable CLI and verifies the resulting image. Its request leaves this computer, so it passes the
+  same check for private information as one to an API. Such a program takes no seed.
 - `cli:<name>` voice programs: a provider table with `capability = "voice"` and a `command` (below).
 
 ## A text-to-speech program

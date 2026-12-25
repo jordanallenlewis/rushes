@@ -11,6 +11,7 @@ pytest.importorskip("starlette")
 
 from rushes import decisions, edit_log, origin
 from rushes.contract import RushesError
+from rushes.pipeline import Ctx
 from rushes.profiles import load
 from rushes.serve.storyboard import Boards, edit
 from rushes.stages import broll, package
@@ -75,6 +76,42 @@ def test_a_deleted_picture_an_undo_needs_is_kept(take):  # noqa: F811
         assert made.delete(take, c)["kept"]  # an agent deletes nothing for good
 
 
+def _undo(take, op):  # noqa: F811
+    row = {"schema": edit_log.SCHEMA, "op": f"un-{op}", "by": "person", "at": "2026-01-01T00:00:00Z", "undo": op}
+    edit_log.write(take, [row], lambda state, history: None)
+
+
+def test_an_undo_brings_a_deleted_picture_back_whole(take):  # noqa: F811
+    """Taken off, deleted, and back in the video by undo: it is a picture like any other again."""
+    from rushes.storyboard import steer
+
+    run = take / "_rushes/talking-head"
+    a = one(take)
+    show(take, a)
+    steer.change(take, run, load("talking-head"), [{"do": "no_picture", "part": 1}])
+    off = next(row["op"] for row in reversed(edit_log.load(take)["operations"]) if "set" in row)
+    assert made.delete(take, a)["kept"] and made.records(take) == []
+    _undo(take, off)
+    assert [r["file"] for r in made.records(take)] == [a] and "deleted" not in made.records(take)[0]
+    assert Boards._there(take, run, None)[a][1] == "made here"  # so it can be made longer, moved and shown elsewhere
+    with pytest.raises(RushesError, match="in the video"):
+        made.delete(take, a)
+    steer.change(take, run, load("talking-head"), [{"do": "no_picture", "part": 1}])
+    assert made.records(take) == [] and made.restore(take, a) == {"file": a, "kept": True}
+    assert made.delete(take, a)["kept"]  # and it can be deleted again
+
+
+def test_a_deleted_picture_can_be_restored(take):  # noqa: F811
+    a, b = one(take), one(take)
+    with origin.acting(origin.AGENT):
+        made.delete(take, a)
+    made.delete(take, b)  # a person's, and nothing needs it: its file is gone
+    assert made.restore(take, a)["file"] == a and [r["file"] for r in made.records(take)] == [a]
+    for gone in (b, "harbour.mov", "../../harbour.mov"):
+        with pytest.raises(RushesError, match="cannot be brought back"):
+            made.restore(take, gone)
+
+
 def test_work_that_lost_its_process_is_over(take):  # noqa: F811
     doc = {"id": "0123456789ab", "part": A, "state": "running", "started": 1.0, "made": []}
     made.save_job(take, doc)
@@ -118,6 +155,52 @@ def test_the_package_page_and_the_upload_details_name_them(take, monkeypatch):  
     assert package.generated_note(rows) == "This video shows 1 generated clip and 1 generated picture."
     assert ctx.w("broll.json") in package._inputs(ctx)
     assert ctx.w("broll.json") not in package._inputs(_video(take, "harbour.mov"))  # nothing generated: the text stays as it is
+
+
+def test_the_broll_step_marks_what_was_made(take, monkeypatch):  # noqa: F811
+    """The mark begins where the approved storyboard's files are looked up: without it nothing later can know."""
+    a, b = one(take), one(take, suffix=".png", kind="still")
+    monkeypatch.setattr(broll.pins, "asks", lambda ctx, stage: [{"shows": [
+        {"file": a, "still": False}, {"file": b, "still": True}, {"file": "harbour.mov", "still": False}]}])  # fmt: skip
+    monkeypatch.setattr(broll, "probe", lambda p: {"format": {"duration": "2.0"}, "streams": [{"codec_type": "video"}]})
+    monkeypatch.setattr(broll.ff, "ffmpeg", lambda cmd, **kw: SimpleNamespace(returncode=0, stderr=""))
+    ctx = Ctx(take=take, outdir=take / "_rushes/talking-head", profile=load("talking-head"))
+    found = broll._board_found(ctx, 30.0)
+    assert {n: f.get("generated", {}).get("file") for n, f in found.items()} == {a: a, b: b, "harbour.mov": None}
+    assert found[a]["generated"]["request"] == "A pine forest" and found[a]["generated"]["seed"] == 7
+    (take / a).write_bytes(b"a recording of the person with the same name")
+    assert "generated" not in broll._board_found(ctx, 30.0)[a]
+
+
+@pytest.mark.parametrize(
+    ("made_here", "by_hand", "says"), [(True, None, True), (False, None, False), (True, False, False), (False, True, True)]
+)
+def test_the_upload_says_by_itself_that_pictures_are_generated(ctx_factory, monkeypatch, made_here, by_hand, says):
+    """The whole package step: the flag the upload sends follows what the video shows, and a person's own setting wins."""
+    from rushes.artifacts import write_artifact
+
+    prof = load("talking-head", None, None, [] if by_hand is None else [f"publish.synthetic_media={str(by_hand).lower()}"])
+    ctx = ctx_factory()
+    ctx.profile = prof
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    piece = {"rush": "main", "src0": 0.0, "src1": 4.0, "out0": 0.0, "out1": 4.0, "f0": 0, "f1": 120, "sids": []}
+    edl = {
+        "schema": "rushes.edl/1",
+        "engine": "silence",
+        "fps": 30.0,
+        "out_fps": 30.0,
+        "source": "harbour.mov",
+        "pieces": [piece],
+    }
+    lists = dict.fromkeys(("cut_sentences", "kept_sentences", "chapters", "reject", "warnings"), [])
+    write_artifact(ctx.w("edl.json"), "edl", {**edl, **lists, "runtime": 4.0, "source_duration": 21.0})
+    row = {"file": "made-001-a.mp4", "kind": "clip", "name": "Pictures", "service": "local:pictures", "model": "m", "request": "A forest",
+           "seed": None, "at": [1.0]}  # fmt: skip
+    monkeypatch.setattr(package, "shown_generated", lambda ctx: [row] if made_here else [])
+    package.package(ctx)
+    meta = json.loads(ctx.o("meta.json").read_text())
+    assert meta["status"]["containsSyntheticMedia"] is says
+    assert meta.get("generated") == ([row] if made_here else None)
 
 
 def test_a_setting_by_hand_comes_first(tmp_path):

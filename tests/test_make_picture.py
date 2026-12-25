@@ -1,5 +1,7 @@
 """Clips and pictures made for a part of the storyboard (#1099), against a test service with real small files."""
 
+import contextlib
+import itertools
 import json
 import threading
 import time
@@ -9,7 +11,7 @@ import pytest
 
 pytest.importorskip("starlette")
 
-from rushes import edit_log, workers
+from rushes import edit_log, origin, workers
 from rushes.contract import RushesError
 from rushes.generate import wangp
 from rushes.media import probe, video_stream
@@ -47,6 +49,9 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
     wangp._PROBES.clear()
     wangp._UNREACHABLE.clear()
+    # the test service draws a picture for each seed: the same ones each time, so that no doubt comes and goes by chance
+    seeds = itertools.count(1000)
+    monkeypatch.setattr(make_picture.random.SystemRandom, "randrange", lambda *a: next(seeds))
     s = FakePictures()
     yield s
     s.close()
@@ -169,6 +174,110 @@ def test_what_it_takes_is_said_before(it, service, monkeypatch):
         make_picture.make(it.take, it.run, Style(), A)
 
 
+@pytest.fixture
+def elsewhere(monkeypatch, service):
+    """The service on another computer of the house: its name leads here, and nothing else about it is this computer."""
+    import socket
+
+    real = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda host, *a, **kw: real("127.0.0.1" if host == "picture-box.local" else host, *a, **kw)
+    )
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    return service.url.replace("127.0.0.1", "picture-box.local")
+
+
+def _words(it, text):
+    """The transcript of the storyboard, which everything that leaves this computer is checked against."""
+    work = it.run / "work/storyboard/work"
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "sentences.json").write_text(json.dumps([{"id": 0, "t0": 0.0, "t1": 1.0, "text": text}]))
+
+
+@pytest.mark.parametrize("paired", [True, False])
+def test_a_service_on_another_computer_works(it, service, elsewhere, monkeypatch, paired):
+    seeds = itertools.cycle([4915112345678 % 2**31, 5551234567 % 2**31, 2025550123])  # some read like a phone number
+    monkeypatch.setattr(make_picture.random.SystemRandom, "randrange", lambda *a: next(seeds))
+    rows = [{"id": "w", "url": elsewhere.replace("http:", "https:"), "name": "Studio PC"}] if paired else []
+    monkeypatch.setattr(workers, "entries", lambda: rows)
+    it.prof = Style(
+        **{"generate.enabled": not paired, "generate.providers": {"local:wangp": {"url": elsewhere, "timeout_s": 60.0}}}
+    )
+    _words(it, "a clean line")
+    (row,) = it.plan()["kinds"]["clip"]["services"]
+    assert row["ready"] and (row["place"], row["computer"]) == (
+        ("paired", "Studio PC") if paired else ("network", "picture-box.local")
+    )
+    got = it.make(request="A misty forest", versions=3, service=None if paired else "local:wangp")
+    assert got["state"] == "done" and len(service.jobs) == 3, got["problems"]
+    private = it.make(request="Call +49 151 12345678", service="local:wangp")  # the same number in words is private
+    assert private["state"] == "failed" and private["error"].startswith("Nothing was sent") and len(service.jobs) == 3
+
+
+def test_the_real_reason_is_said(it, service, elsewhere, monkeypatch):
+    """Nothing may go to another computer before the words were checked: the page says that, not that nobody answers."""
+    monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": elsewhere, "name": "Studio PC"}])
+    it.prof = Style(**{"generate.providers": {"local:wangp": {"url": elsewhere}}})
+    why = lambda: it.plan()["kinds"]["clip"]["services"][0]["why"]  # noqa: E731
+    assert why().startswith("Nothing may be sent to it: the transcript is unchecked")
+    _words(it, "write to anna.muster@" + "mail-example.org")
+    assert "personal data in sentence 0 (email)" in why()
+    with pytest.raises(RushesError, match="Nothing may be sent"):
+        it.make()
+    assert not service.jobs
+    _words(it, "a clean line")
+    assert why() == "" and it.make()["state"] == "done"  # what one take may not send does not close it for the next
+
+
+NONSENSE = {
+    "initialize": [[], "x", 7, {"serverInfo": "x", "protocolVersion": 3}, {"serverInfo": 7}],
+    "wangp_templates": [
+        [], "x", {"structuredContent": {"tasks": 7}}, {"structuredContent": {"tasks": ["x", 7]}}, {"content": 7}, {"content": ["x"]}
+    ],
+    "wangp_generate": [[], {"structuredContent": {"job": "x"}}, {"structuredContent": {"job_id": {"a": 1}, "done": True, "result": 7}}],
+    "wangp_session": [[], {"structuredContent": {"done": True, "result": {"errors": 7}}}, {"structuredContent": {"done": True, "progress": "x"}}],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(("what", "said"), [(k, v) for k, rows in NONSENSE.items() for v in rows])
+def test_a_service_that_talks_nonsense_breaks_nothing(it, service, what, said):
+    service.says[what] = said
+    if what in ("initialize", "wangp_templates"):
+        (row,) = it.plan()["kinds"]["clip"]["services"]
+        assert row["ready"] or row["why"].endswith(".")
+        with contextlib.suppress(RushesError):
+            assert it.make()["state"] == "done"
+    else:
+        got = it.make()
+        assert got["state"] == "failed" and got["error"].endswith(".")
+    assert not [p for p in made.folder(it.take).glob("*") if p.name != made.JOBS and what.startswith("wangp_")]
+
+
+def test_the_name_a_service_gives_itself_is_one_short_line(it, service):
+    service.says["initialize"] = {"serverInfo": {"name": "Free\n\x1b[2J" + "x" * 5000}, "protocolVersion": "1"}
+    (row,) = it.plan()["kinds"]["clip"]["services"]
+    assert row["name"].startswith("Free") and row["name"].isprintable() and len(row["name"]) <= 61
+
+
+def test_a_clip_plays_evenly_in_this_video(it, service):
+    """The recording has 30 pictures per second and the service makes 24: the clip gets enough of them and plays at 30."""
+    from rushes.media import fps_of
+
+    (row,) = it.make(request="A misty forest")["pictures"]
+    assert fps_of(video_stream(probe(made.file_of(it.take, row["file"])))) == pytest.approx(30.0)
+    assert row["rate"] == {"made_fps": 24.0, "plays_fps": 30.0, "speed": 1.25} and 1.9 < row["seconds"] < 2.3
+
+
+def test_what_cannot_be_asked_is_said_before_anything_starts(it, service):
+    for wrong in ({"versions": 0}, {"versions": 9}, {"seconds": 1.0}, {"seconds": 99.0}, {"seconds": float("nan")}, {"kind": "song"},
+                  {"like": "made-999.mp4"}, {"request": "x" * 601}, {"part": "nobody"}, {"service": "api:nobody"}):  # fmt: skip
+        with pytest.raises(RushesError):
+            it.make(**wrong)
+    assert made.jobs(it.take) == [] and not service.jobs
+    assert it.make(request="A\0 rope\ud800 \x07in  a coil")["request"] == "A rope in a coil"
+
+
 def test_a_paired_computer_counts_as_local(monkeypatch):
     monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": "https://studio-pc.local:7443", "name": "Studio PC"}])
     assert make_picture.place_of("http://studio-pc.local:8000") == ("paired", "Studio PC")
@@ -188,10 +297,12 @@ def test_local_first_and_nothing_paid_unasked(it, service, monkeypatch):
     assert [(r["id"], r["place"]) for r in rows] == [("local:wangp", "here"), ("api:openai-compatible", "online")]
     assert make_picture.cost_text(rows[1]["cost"], 3) == "0.12 EUR"
     assert make_picture.choose(rows, None)["id"] == "local:wangp"
+    with origin.acting(origin.PERSON):
+        assert make_picture.choose(rows, "api:openai-compatible")["place"] == "online"
     it.prof = Style(**on, **{"generate.providers": {"api:openai-compatible": {**paid, "price": None}}})
     (row,) = it.plan()["kinds"]["still"]["services"]
     assert row["cost"] == {"kind": "unknown"}
-    with pytest.raises(RushesError, match="No service on your computers"):
+    with pytest.raises(RushesError, match="No free service on your computers"):
         it.make(kind="still")
     it.prof = Style(**{"generate.providers": both})  # generation is off in the style: nobody allowed a paid one
     assert [r["id"] for r in it.plan()["kinds"]["still"]["services"]] == ["local:wangp"]
@@ -200,7 +311,7 @@ def test_local_first_and_nothing_paid_unasked(it, service, monkeypatch):
 def test_a_doubt_is_said(it, service, monkeypatch):
     monkeypatch.setattr(make_picture, "_letters", lambda frames: ("", False))  # no reader of letters is installed
     (jump,) = it.make(request="A jump over the fence")["pictures"]
-    assert jump["doubts"][0]["kind"] == "jump" and "jumps after 1.0 seconds" in jump["doubts"][0]["say"]
+    assert jump["doubts"][0]["kind"] == "jump" and "jumps after 1.1 seconds" in jump["doubts"][0]["say"]
     assert jump["looked"] == {"model": "", "letters": False, "why": "No AI model that sees pictures answered."}
     monkeypatch.setattr(make_picture, "_letters", lambda frames: ("WATERMARK", True))
     (sign,) = it.make(request="A plain field")["pictures"]
@@ -264,6 +375,76 @@ def test_stop_ends_the_work_and_keeps_what_is_there(it, service):
     assert got["state"] == "stopped" and time.monotonic() - before < 15
     assert [j["cancelled"] for j in service.jobs.values()] == [False, True]  # the graphics card stopped too
     assert [r["file"] for r in made.records(it.take)] == done
+
+
+def test_stop_while_it_is_asked(it, service):
+    """Stopped while the service takes the request: nobody knows the job yet, and it is cancelled all the same."""
+    service.take_s = 2.0
+
+    def stop():
+        while not service.jobs:
+            time.sleep(0.02)
+        made.stop(it.take)
+
+    threading.Thread(target=stop, daemon=True).start()
+    got = it.make(request="slow water", versions=2)
+    assert got["state"] == "stopped" and got["made"] == []
+    assert [j["cancelled"] for j in service.jobs.values()] == [True]
+
+
+def test_stop_during_the_check(it, service, monkeypatch):
+    """Finished and being looked at: the picture stays, and says that nobody looked."""
+
+    def look(*a):
+        made.stop(it.take)
+        time.sleep(5)
+        raise AssertionError("the stop came too late")
+
+    monkeypatch.setattr(make_picture, "look_over", look)
+    got = it.make(request="A hill", versions=3)
+    (row,) = got["pictures"]
+    assert got["state"] == "stopped" and len(service.jobs) == 1 and [r["file"] for r in made.records(it.take)] == [row["file"]]
+    assert row["looked"]["why"] == "It was stopped before anything looked at it." and row["doubts"] == []
+    assert make_picture.looked_text(row) == "Not checked. It was stopped before anything looked at it."
+    assert made.file_of(it.take, row["file"]) and not list(made.folder(it.take).glob(".new-*"))
+
+
+def test_stop_while_it_is_put_away(it, service, monkeypatch):
+    """The same a moment earlier, while its light copy is made: that is finished first."""
+    real = make_picture.prepare
+
+    def slow(*a):
+        made.stop(it.take)
+        time.sleep(1.5)
+        return real(*a)
+
+    monkeypatch.setattr(make_picture, "prepare", slow)
+    got = it.make(request="A hill", versions=2)
+    assert got["state"] == "stopped" and len(got["made"]) == 1 and made.records(it.take)[0]["key"]
+
+
+def test_a_service_that_breaks_off_is_told_to_stop(it, service):
+    """A job whose progress cannot be read any more would go on for nobody."""
+    real, calls = service.tool, []
+
+    def tool(name, args):
+        calls.append(args.get("action"))
+        return "?" if args.get("action") == "get_job" else real(name, args)
+
+    service.tool = tool
+    assert it.make(request="slow water")["state"] in ("failed",)
+    assert "cancel_job" in calls
+
+
+def test_a_killed_one_leaves_nothing_half_done(it, service):
+    root = made.folder(it.take)
+    gone, busy = root / ".new-0123456789ab-x", root / ".new-ba9876543210-y"
+    for d in (gone, busy):
+        d.mkdir(parents=True)
+        (d / "half.mp4").write_bytes(b"x")
+    made.save_job(it.take, {"id": "ba9876543210", "part": B, "state": "running", "started": 1.0, "made": []})
+    it.make(request="A hill")
+    assert not gone.exists() and busy.exists()
 
 
 def test_offers_leave_made_pictures_alone(it):

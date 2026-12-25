@@ -3,12 +3,14 @@
 import { addPicture, fileName, laidOver, seconds, swapPicture, type Beat, type Part, type PictureFile, type Said, type Seen } from './storyboard';
 
 export type MadeKind = 'clip' | 'still' | 'drawing';
+/** `jumps` is false where it was stopped before anything looked. */
+export interface Looked { model: string; letters: boolean; jumps?: boolean; why: string }
 export interface Doubt { kind: string; say: string }
 export interface MadePicture {
-  file: string; kind: MadeKind; part: string; job: string; request: string; look: string; like: string | null; seed: number;
+  file: string; kind: MadeKind; part: string; job: string; request: string; look: string; like: string | null; /** null: the service takes none. */ seed: number | null;
   name: string; model: string | null; computer: string; place: Place; at: string; by: string; seconds: number;
   width: number; height: number; /** Its light copy. */ key: string;
-  doubts: Doubt[]; /** The model that looked at it, or why none did. */ looked: { model: string; letters: boolean; why: string };
+  doubts: Doubt[]; /** The model that looked at it, or why none did. */ looked: Looked;
 }
 export type Place = 'here' | 'paired' | 'network' | 'online';
 export interface Cost { kind: 'free' | 'priced' | 'unknown' | 'plan'; each?: number; currency?: string }
@@ -41,7 +43,7 @@ export function about(s: number): string {
 export const placeOf = (s: { place: Place; computer: string }): string => (s.place === 'online' ? 'on the internet' : `on ${s.computer || 'this computer'}`);
 export function costText(cost: Cost, versions: number): string {
   if (cost.kind === 'priced') return `Costs ${((cost.each ?? 0) * versions).toFixed(2)} ${cost.currency ?? ''}`.trim();
-  return { free: 'Free', plan: 'Counts towards your plan there', unknown: 'Costs money there. Your style does not say how much' }[cost.kind];
+  return { free: 'Free', plan: 'Counts towards your plan there', unknown: 'May cost money. Your style does not say how much' }[cost.kind];
 }
 export function timeText(s: Service, versions: number): string {
   if (s.each_s !== null) return `${about(s.each_s * versions).replace('about', 'About')} for ${versions}`;
@@ -89,5 +91,7 @@ export function useVersion(b: Beat, p: Part, said: Said | undefined, v: MadePict
   if (k < 0) return null;
   return { rows: named(swapPicture(b, p, k, f)), instead: laid[k].seen.shows ?? fileName(laid[k].seen.file ?? '') };
 }
+/** What was looked for in a version no model saw. */
+export const checkedText = (l: Looked): string => (l.jumps === false ? 'Not checked. ' : `Checked for ${l.letters ? 'writing and jumps' : 'jumps'} only. `) + l.why;
 /** What stands under a version: how long a clip is. */
 export const sizeText = (v: MadePicture): string => (v.kind === 'clip' ? seconds(v.seconds) : v.kind === 'still' ? 'Photo' : 'Drawing');

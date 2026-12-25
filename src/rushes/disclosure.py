@@ -170,6 +170,23 @@ def ocr_complete(ctx: Ctx) -> bool:
     return bool(cov) and all(v == "complete" for v in cov.values())
 
 
+def words_of(doc: object, skip: frozenset[str] = frozenset()) -> str:
+    """The words of a request, for ``refusal``. A number that Rushes set itself, such as a random seed, says nothing about
+    anybody and reads like a phone number often enough to stop honest work. ``skip``: fields whose value is not ours."""
+    found: list[str] = []
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            found += [str(k) for k in node]
+            stack += [v for k, v in node.items() if k not in skip]
+        elif isinstance(node, (list, tuple)):
+            stack += node
+        elif isinstance(node, str):
+            found.append(node)
+    return "\n".join(found)
+
+
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,

@@ -25,6 +25,7 @@ not wait on them once per asset.
 
 from __future__ import annotations
 
+import contextvars
 import itertools
 import json
 import math
@@ -74,6 +75,7 @@ OK_STATES = {"done", "completed", "complete", "succeeded", "success", "finished"
 # timeout_s bounds an attempt end to end (probe, submit, polling, download). Cancelling a job that ran out of time is
 # the one call made after it, and it gets at most this long.
 CANCEL_GRACE_S = 5.0
+NAME_GRACE_S = 6.0  # stopped while the server took the request: how long its answer, which names the job, is waited for
 WATCHED_S = 2  # how long one poll waits while somebody watches the progress and may stop it
 LOOK_S = 4.0  # a question whether the server is there, asked while a person waits for the page
 _READ_BYTES = 1 << 20
@@ -87,6 +89,10 @@ TICK_S = 0.05
 
 class WanGPError(RuntimeError):
     pass
+
+
+class Refused(WanGPError):
+    """Rushes itself did not send the request, because of what is in it or in the take."""
 
 
 class WanGPTimeout(WanGPError):
@@ -192,11 +198,13 @@ class McpClient:
         if self.version:  # without it a server assumes 2025-03-26
             headers["MCP-Protocol-Version"] = self.version
         payload = json.dumps(body, ensure_ascii=False)
-        from ..disclosure import refusal  # noqa: PLC0415
+        from ..disclosure import refusal, words_of  # noqa: PLC0415
         from ..llm import is_loopback  # noqa: PLC0415
 
-        if not is_loopback(self.base) and (why := refusal("generation server off loopback", text=payload)):
-            raise WanGPError(f"refused before any outbound call: {why}")
+        # the ids of its own jobs and files go back to the server that gave them
+        words = words_of(body, frozenset({"job_id", "media_id"}))
+        if not is_loopback(self.base) and (why := refusal("generation service on another computer", text=words)):
+            raise Refused(f"refused before any outbound call: {why}")
         req = urllib.request.Request(f"{self.base}/mcp", payload.encode(), headers, method="POST")
         wait = timeout or self.timeout
         try:
@@ -212,6 +220,13 @@ class McpClient:
             raise
         if not raw.strip():
             return None
+        reply = self._message(raw, ctype, body)
+        if reply is not None and not isinstance(reply, dict):
+            raise WanGPError("the answer is no MCP message")
+        return reply
+
+    @staticmethod
+    def _message(raw: str, ctype: str, body: dict[str, Any]) -> Any:
         if "text/event-stream" in ctype:
             messages = []
             for block in raw.replace("\r\n", "\n").split("\n\n"):
@@ -235,9 +250,10 @@ class McpClient:
                 },
             }
         )
-        if not reply or "result" not in reply:
+        if not reply or not isinstance(reply.get("result"), dict):
             raise WanGPError(f"WanGP did not accept the MCP handshake: {json.dumps(reply)[:200]}")
-        self.server = dict(reply["result"].get("serverInfo") or {})
+        server = reply["result"].get("serverInfo")
+        self.server = server if isinstance(server, dict) else {}
         self.version = str(reply["result"].get("protocolVersion") or "2025-06-18")
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return reply["result"]
@@ -250,11 +266,14 @@ class McpClient:
         if not reply:
             raise WanGPError(f"{tool}: empty reply")
         if "error" in reply:
-            raise WanGPError(f"{tool}: {str(reply['error'].get('message') or reply['error'])[:300]}")
-        result = reply.get("result") or {}
+            error = reply["error"]
+            raise WanGPError(f"{tool}: {str((error.get('message') if isinstance(error, dict) else '') or error)[:300]}")
+        result = reply.get("result")
+        result = result if isinstance(result, dict) else {}
         content = result.get("structuredContent")
         if content is None:
-            texts = [c.get("text", "") for c in result.get("content") or [] if c.get("type") == "text"]
+            parts = result.get("content")
+            texts = [str(c.get("text", "")) for c in _dicts(parts) if c.get("type") == "text"]
             try:
                 content = json.loads(texts[0]) if texts else {}
             except ValueError:
@@ -262,6 +281,11 @@ class McpClient:
         if result.get("isError"):  # a refused call; a job's own "error" status is read by the caller
             raise WanGPError(f"{tool}: {_error_text(content)}")
         return content if isinstance(content, dict) else {"value": content}
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    """The dicts of a list a server sent, or nothing when it sent something else."""
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
 
 
 def _error_text(content: Any) -> str:
@@ -436,7 +460,9 @@ def probe(settings: dict[str, Any], *, fresh: bool = False, deadline: float | No
     client = McpClient(base, token=_token(settings), timeout=_connect_timeout(settings), deadline=deadline)
     client.initialize()
     listed = client.call("wangp_templates", {})
-    tasks = {str(t.get("task")): t.get("default_template") for t in listed.get("tasks") or [] if isinstance(t, dict)}
+    if not isinstance(listed.get("tasks"), list):
+        raise WanGPError("it does not say what it can make")
+    tasks = {str(t.get("task")): t.get("default_template") for t in _dicts(listed["tasks"])}
     info = {
         "url": base,
         "server": client.server,
@@ -458,8 +484,22 @@ def _connect_timeout(settings: dict[str, Any]) -> float:
     return min(float(settings.get("timeout_s") or 300.0), 360.0)
 
 
+def _why(e: Exception) -> str:
+    """Why a server cannot be used, for a person."""
+    if isinstance(e, Refused):
+        return f"Nothing may be sent to it: {str(e).partition('call: ')[2]}."
+    if isinstance(e, urllib.error.HTTPError):
+        return "It wants a key, or another one." if e.code in (401, 403) else f"It answers with an error (HTTP {e.code})."
+    if isinstance(e.__cause__, net.OtherOrigin):
+        return "It points to another address. Rushes never follows that."
+    if isinstance(e, WanGPTimeout) or _connection_failure(e):
+        return "It does not answer. Start it, then look again."
+    return "It answers in a way Rushes does not understand."
+
+
 class WanGPProvider(Provider):
     name = "wangp"
+    title = "WanGP"
     kind = ProviderKind.LOCAL
     capabilities = frozenset(TASKS)
     limits = Limits()
@@ -483,8 +523,8 @@ class WanGPProvider(Provider):
             return {"ready": False, "why": "It has no address yet."}
         try:
             info = probe({**settings, "timeout_s": LOOK_S}, deadline=time.monotonic() + LOOK_S)
-        except (OSError, ValueError, WanGPError):
-            return {"ready": False, "why": "It does not answer. Start it, then look again."}
+        except (OSError, ValueError, WanGPError) as e:
+            return {"ready": False, "why": _why(e)}
         with _LOCK:
             _UNREACHABLE.pop(info["url"], None)  # it is back
         return {"ready": True, "why": "", "name": info["server"].get("name"), "capabilities": info["capabilities"]}
@@ -500,6 +540,8 @@ class WanGPProvider(Provider):
             info = probe(settings, deadline=deadline)
         except WanGPTimeout as e:
             raise WanGPError(f"WanGP at {base} did not answer within {timeout:.0f}s") from e
+        except Refused:
+            raise  # it is there: another take may use it
         except (OSError, urllib.error.URLError, ValueError, WanGPError) as e:
             _mark_unreachable(base)
             raise WanGPError(f"WanGP at {base} is not reachable: {e}") from e
@@ -522,12 +564,14 @@ class WanGPProvider(Provider):
         client = McpClient(base, token=token, timeout=_connect_timeout(settings), deadline=deadline)
         client.initialize()
         wanted = build_settings(request)
-        reply = client.call("wangp_generate", {"settings": wanted, "wait": False})
-        job = str(reply.get("job_id") or (reply.get("job") or {}).get("job_id") or "")
+        known: list[str] = []
         try:
+            reply = self._submit(client, {"settings": wanted, "wait": False}, known)
+            job = known[0] if known else ""
             result = self._wait(client, job, reply, timeout, deadline, request.progress)
-        except (KeyboardInterrupt, SystemExit):
-            self._cancel(client, job)  # stopped by a person: the graphics card stops too
+        except BaseException:  # stopped by a person, out of time or broken off: the graphics card stops too
+            for job in known:
+                self._cancel(client, job)
             raise
         if problem := _failure(result):
             raise WanGPError(f"WanGP job {job or '?'} {problem}")
@@ -550,7 +594,39 @@ class WanGPProvider(Provider):
         target = request.output.with_suffix(suffix)
         _download(_download_url(base, descriptor), target, deadline, token, base)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])
-        return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]), version=client.server.get("version"))
+        return Generated(
+            target,
+            model=f"wangp:{model[:120]}",
+            id=job or str(item["media_id"]),
+            version=str(client.server.get("version") or "")[:80] or None,
+        )
+
+    @staticmethod
+    def _submit(client: McpClient, wanted: dict[str, Any], known: list[str]) -> dict[str, Any]:
+        """Ask for the job. ``known`` gets its id. The request runs beside the caller: a stop that comes while the server
+        takes it still waits a moment for the answer, because only the answer says what to cancel."""
+        got: dict[str, Any] = {}
+
+        def ask() -> None:
+            try:
+                got["reply"] = reply = client.call("wangp_generate", wanted)
+                inner = reply.get("job")
+                if job := str(reply.get("job_id") or (inner.get("job_id") if isinstance(inner, dict) else "") or ""):
+                    known.append(job)
+            except BaseException as e:  # noqa: BLE001 - it belongs to the caller
+                got["error"] = e
+
+        thread = threading.Thread(target=contextvars.copy_context().run, args=(ask,), daemon=True)
+        thread.start()
+        try:
+            while thread.is_alive():
+                thread.join(0.1)  # short waits: on Windows nothing interrupts a long one
+        except BaseException:
+            thread.join(NAME_GRACE_S)
+            raise
+        if "error" in got:
+            raise got["error"]
+        return got["reply"]
 
     @staticmethod
     def _cancel(client: McpClient, job: str) -> None:
@@ -567,7 +643,6 @@ class WanGPProvider(Provider):
         while job and not _finished(result):
             left = deadline - time.monotonic()
             if left <= 0:
-                self._cancel(client, job)
                 raise WanGPError(f"WanGP job {job} did not finish within {timeout:.0f}s; cancelled")
             wait_s = max(1, min(WATCHED_S if tell else 20, int(left)))
             try:  # the HTTP wait is capped by the deadline too (the client clips it to what is left)
@@ -577,7 +652,7 @@ class WanGPProvider(Provider):
                     timeout=wait_s + 60,
                 )
             except WanGPTimeout:
-                result = {}  # out of time mid-poll: the loop cancels the job
+                result = {}  # out of time mid-poll: the loop ends
             if tell:
                 tell({"share": _share(result)})
         return result

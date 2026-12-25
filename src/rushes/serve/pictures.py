@@ -6,11 +6,14 @@ Choosing a version is no request of this kind: it is an ordinary edit of the sto
 
 Invariants:
 - The page sees work a terminal or an agent started, and can stop it. Test: tests/test_serve_pictures.py::test_work_of_another_process_shows
+- What cannot work is refused before a process starts, with the reason, and what a process says reaches the page.
+  Test: tests/test_serve_pictures.py::test_what_cannot_work_is_said_at_once, ::test_what_a_process_says_reaches_the_page
 - Pressed twice, a part is not made twice at the same time. Test: tests/test_serve_pictures.py::test_pressed_twice_is_one_job
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -57,11 +60,15 @@ class Painters:
                 "share": None, "made": [], "problems": [], "error": "", "started": round(time.time(), 2), "name": "", "each_s": None,
                 "place": "here", "computer": "", "service": given.get("service", ""), "by": "person",
             })  # fmt: skip
-            proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from checked fields)
-                [*argv, "--json"], cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE, start_new_session=os.name == "posix", creationflags=procs.start_flags(),
-                env={**os.environ, make_picture.JOB_ENV: job},
-            )  # fmt: skip
+            try:
+                proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from checked fields)
+                    [*argv, "--json"], cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, start_new_session=os.name == "posix", creationflags=procs.start_flags(),
+                    env={**os.environ, make_picture.JOB_ENV: job},
+                )  # fmt: skip
+            except (OSError, ValueError) as e:
+                made.forget_job(take, job)  # nothing works on it, so nothing may keep the part busy
+                raise RushesError("internal", f"The work could not be started ({e}).", fix="Try again.") from e
             procs.put_in_job(proc)
             self._all[job] = (take, proc)
         threading.Thread(target=self._follow, args=(take, job, proc), daemon=True).start()
@@ -69,14 +76,12 @@ class Painters:
 
     @staticmethod
     def _follow(take: Path, job: str, proc: subprocess.Popen) -> None:
-        """A process that ends without a word must not leave its job waiting."""
-        if proc.stderr is not None:
-            proc.stderr.read()
-        proc.wait()
+        """A process that ends before it wrote to its job must not leave it waiting: what it said is why."""
+        said, _ = proc.communicate()
         procs.close_job(proc)
         doc = next((d for d in made.jobs(take) if d["id"] == job), None)
         if doc is not None and doc["state"] in made.GOING:
-            made.save_job(take, doc | {"state": "failed", "error": "Rushes stopped before this was finished."})
+            made.save_job(take, doc | {"state": "failed", "error": _reason(said) or "Rushes stopped before this was finished."})
 
     def stop(self, take: Path, job: str | None) -> list[str]:
         going = made.stop(take, job)
@@ -100,6 +105,15 @@ class Painters:
                 proc.wait(max(0.1, until - time.monotonic()))
             except subprocess.TimeoutExpired:
                 self._end(proc)
+
+
+def _reason(said: bytes) -> str:
+    """The error of a command in its own words, where they are meant for a person."""
+    try:
+        error = json.loads(said)["error"]
+        return str(error["message"]) if error["kind"] in ("usage", "profile_invalid", "locked", "stage_failed") else ""
+    except (ValueError, KeyError, TypeError):
+        return ""
 
 
 def _on_page(record: dict) -> dict:
@@ -128,30 +142,26 @@ def _style(prof: str, dirs: list[str]) -> Any:
 def act(
     painters: Painters, take: Path, run: Path, prof: str, dirs: list[str], flags: list[str], body: dict
 ) -> dict:  # fmt: skip
-    """``do``: make, stop, delete or suggest."""
+    """``do``: make, stop, delete, restore or suggest."""
     do, part = body.get("do"), body.get("part")
     if do == "stop":
         job = body.get("job")
         if job is not None and not made.JOB.fullmatch(str(job)):
             raise RushesError("usage", "This is not one of the requests.", fix="Reload the page.")
         painters.stop(take, job)
-    elif do == "delete":
+    elif do in ("delete", "restore"):
         with origin.acting(origin.at_page()):
-            made.delete(take, str(body.get("file")))
+            (made.delete if do == "delete" else made.restore)(take, str(body.get("file")))
     elif do == "suggest":
         return make_picture.suggest(take, run, _style(prof, dirs), str(part))
     elif do == "make":
         given = {k: body[k] for k in FIELDS if body.get(k) is not None}
-        if not part or any(not isinstance(v, FIELDS[k]) or isinstance(v, bool) for k, v in given.items()):
+        if not isinstance(part, str) or any(not isinstance(v, FIELDS[k]) or isinstance(v, bool) for k, v in given.items()):
             raise RushesError("usage", "This request is not complete.", fix="Reload the page and try again.")
-        if len(given.get("request", "")) > make_picture.REQUEST_MOST:
-            raise RushesError("usage", "This is too long.", fix=f"Use at most {make_picture.REQUEST_MOST} characters.")
         # what cannot work is said now, and not by a process that ends at once
-        kind = given.get("kind", "clip")
-        if kind not in made.KINDS:
-            raise RushesError("usage", "There is no such kind of picture.", fix="Reload the page.")
-        make_picture.choose(make_picture.services(_style(prof, dirs), kind), given.get("service"))
-        painters.start(take, prof, str(part), flags, given)
+        with origin.acting(origin.at_page()):
+            a = make_picture.ask(take, run, _style(prof, dirs), part, **given)
+        painters.start(take, prof, a["part"], flags, given | {"request": a["request"], "service": a["s"]["id"]})
     else:
-        raise RushesError("usage", "Rushes does not know this request.", fix="do: make, stop, delete or suggest")
+        raise RushesError("usage", "Rushes does not know this request.", fix="do: make, stop, delete, restore or suggest")
     return {"pictures": [_on_page(r) for r in made.records(take)], "jobs": made.jobs(take)}

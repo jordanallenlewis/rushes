@@ -208,25 +208,32 @@ def _closest_size(requested: tuple[int, int], configured: Any) -> str:
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, api: str):
+        self.api = api
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
-        _validate_image_url(newurl)
+        _validate_image_url(newurl, self.api)
         if urlparse(req.full_url).scheme != urlparse(newurl).scheme:
             raise RuntimeError("image reply redirect changed URL scheme")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _validate_image_url(url: str) -> None:
+def _validate_image_url(url: str, api: str) -> None:
+    """``api``: the service that named this address. One on the internet never points Rushes to a computer in the house: to
+    ask it there is already something it could not do itself."""
+    from .places import place_of  # noqa: PLC0415
+
     parsed = urlparse(url)
-    if parsed.scheme == "https":
-        return
-    if parsed.scheme == "http" and parsed.hostname and is_loopback(f"http://{parsed.hostname}"):
-        return
-    raise RuntimeError("image reply URL must use HTTPS (HTTP is allowed only for loopback hosts)")
+    local = parsed.scheme == "http" and bool(parsed.hostname) and is_loopback(f"http://{parsed.hostname}")
+    if parsed.scheme != "https" and not local:
+        raise RuntimeError("image reply URL must use HTTPS (HTTP is allowed only for loopback hosts)")
+    if place_of(url)[0] != "online" and place_of(api)[0] == "online":
+        raise RuntimeError("image reply URL points into your own network, and the service is outside it")
 
 
-def _download_image(url: str, timeout: float) -> bytes:
-    _validate_image_url(url)
-    handlers: list[Any] = [_SafeRedirect()]
+def _download_image(url: str, timeout: float, api: str) -> bytes:
+    _validate_image_url(url, api)
+    handlers: list[Any] = [_SafeRedirect(api)]
     if is_loopback(url):
         handlers.append(urllib.request.ProxyHandler({}))
     with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as response:
@@ -241,6 +248,7 @@ def _download_image(url: str, timeout: float) -> bytes:
 
 class OpenAICompatibleProvider(Provider):
     name = "openai-compatible"
+    title = "Image API"
     kind = ProviderKind.HTTP_API
     capabilities = IMAGE
     limits = Limits()
@@ -288,9 +296,9 @@ class OpenAICompatibleProvider(Provider):
         if key := self._env(request.settings, "api_key_env"):
             headers["authorization"] = f"Bearer {key}"
         if not is_loopback(base):
-            from ..disclosure import refusal  # noqa: PLC0415
+            from ..disclosure import refusal, words_of  # noqa: PLC0415
 
-            if why := refusal("image API off loopback", text=json.dumps(body, ensure_ascii=False)):
+            if why := refusal("image API off loopback", text=words_of(body)):
                 raise RuntimeError(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
         try:
@@ -300,7 +308,7 @@ class OpenAICompatibleProvider(Provider):
             if item.get("b64_json"):
                 raw = base64.b64decode(item["b64_json"], validate=True)
             elif item.get("url"):
-                raw = _download_image(str(item["url"]), float(request.settings.get("timeout_s", 300)))
+                raw = _download_image(str(item["url"]), float(request.settings.get("timeout_s", 300)), base)
             else:
                 raise RuntimeError("image API reply has neither b64_json nor url")
             with Image.open(io.BytesIO(raw), formats=PICTURES) as im:
@@ -315,6 +323,7 @@ class OpenAICompatibleProvider(Provider):
 
 class DiffusersProvider(Provider):
     name = "diffusers"
+    title = "Diffusers"
     kind = ProviderKind.LOCAL
     capabilities = IMAGE
     limits = Limits()

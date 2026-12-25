@@ -35,7 +35,8 @@ def draw(prompt: str, seed: int, size: str, frames: int, dst: Path) -> None:
         _ff("-f", "lavfi", "-i", src, "-vf", look, "-frames:v", 1, dst)
         return
     if "jump" in prompt:
-        look += f",negate=enable='gte(n,{frames // 2})'"
+        now = f"t=fill:enable='gte(n,{frames // 2})'"  # another picture, whatever the colours of the first are
+        look += f",drawbox=w=iw/2:color=white:{now},drawbox=x=iw/2:w=iw/2:color=black:{now}"
     _ff(
         "-f",
         "lavfi",
@@ -61,7 +62,8 @@ class FakePictures:
         self.folder = Path(tempfile.mkdtemp(prefix="fake-pictures-"))
         self.jobs: dict[str, dict] = {}
         self.sends: tuple[str, bytes] | None = None  # a hostile service: this name and these bytes, whatever was asked
-        self.host = host
+        self.take_s = 0.0  # how long it needs to say which job a request became
+        self.says: dict[str, object] = {}  # nonsense instead of an answer, by method or tool
         self.tokens: dict[str, Path] = {}
         self.lock = threading.Lock()
         me = self
@@ -99,6 +101,9 @@ class FakePictures:
         self.server.server_close()
 
     def answer(self, body: dict) -> dict:
+        what = body["params"].get("name", body["method"])
+        if what in self.says:
+            return self.says[what]  # type: ignore[return-value]
         if body["method"] == "initialize":
             info = {"name": "Test pictures", "version": "1.0"}
             return {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": info}
@@ -112,6 +117,7 @@ class FakePictures:
             with self.lock:
                 job = f"job-{len(self.jobs) + 1}"
                 self.jobs[job] = {"settings": args["settings"], "began": time.monotonic(), "cancelled": False}
+            time.sleep(self.take_s)
             return {"job_id": job, "done": False, "progress": None, "result": None}
         given = args["arguments"]
         if args["action"] == "create_gallery_download":

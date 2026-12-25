@@ -10,6 +10,8 @@ page, a terminal, an agent) reads the same file, so all of them see work that so
 Invariants:
 - A picture the history of the edits names keeps its file when it is deleted, so an undo still finds it.
   Test: tests/test_storyboard_made.py::test_a_deleted_picture_an_undo_needs_is_kept
+- One that an undo brought back into the video is no deleted one any more, and ``restore`` brings back any other whose
+  file is still there. Test: tests/test_storyboard_made.py::test_an_undo_brings_a_deleted_picture_back_whole, ::test_a_deleted_picture_can_be_restored
 - One the video shows now is not deleted. Test: tests/test_storyboard_made.py::test_a_picture_in_the_video_is_not_deleted
 - Work whose process is gone is not under way for ever. Test: tests/test_storyboard_made.py::test_work_that_lost_its_process_is_over
 """
@@ -27,6 +29,7 @@ from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
 
 FOLDER, JOBS = ".made", "jobs"
+NEW = ".new-"  # the folder of a version on its way, with the id of its job
 NAME = re.compile(r"made-(\d{3,6})(?:-[a-z0-9-]{1,40})?\.(?:mp4|png)")
 JOB = re.compile(r"[0-9a-f]{12}")
 KINDS = ("clip", "still", "drawing")
@@ -70,8 +73,13 @@ def file_of(take: Path, name: str) -> Path | None:
 def records(take: Path, *, deleted: bool = False) -> list[dict]:
     """Every made picture whose file is there, oldest first. ``deleted``: also those that are only kept for an undo."""
     rows = [_load(p) for p in sorted(folder(take).glob("made-*.json")) if not p.name.endswith((".png.json", ".mp4.json"))]
-    rows = [r for r in rows if r.get("file") and file_of(take, r["file"]) and (deleted or not r.get("deleted"))]
-    return sorted(rows, key=lambda r: r["n"])
+    rows = [r for r in rows if r.get("file") and file_of(take, r["file"])]
+    if any(r.get("deleted") for r in rows):
+        from .. import edit_log  # noqa: PLC0415
+
+        shown = _files_of(edit_log.peek(Path(take)))  # an undo brought it back: it is in the video, so it is there
+        rows = [{k: v for k, v in r.items() if k != "deleted"} if r["file"] in shown else r for r in rows]
+    return sorted((r for r in rows if deleted or not r.get("deleted")), key=lambda r: r["n"])
 
 
 def new_place(take: Path, words: str, suffix: str) -> tuple[int, Path]:
@@ -117,9 +125,12 @@ def in_use(take: Path) -> tuple[set[str], str]:
     if not (take / edit_log.LOG).exists():
         return set(), ""
     history = edit_log.load(take)
-    entries = edit_log.add_up(**history)["entries"]
+    return _files_of(edit_log.add_up(**history)["entries"]), json.dumps(history)
+
+
+def _files_of(entries: dict) -> set[str]:
     seen = [v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")]
-    return {s.get("file", "") for one in seen for s in (one, *one.get("more", []))}, json.dumps(history)
+    return {s.get("file", "") for one in seen for s in (one, *one.get("more", []))}
 
 
 def delete(take: Path, name: str) -> dict:
@@ -128,11 +139,11 @@ def delete(take: Path, name: str) -> dict:
     from .. import origin  # noqa: PLC0415
 
     record = record_of(take, name)
+    now, history = in_use(take)
+    if record and name in now:
+        raise RushesError("usage", "This picture is in the video.", fix="Take it off its part first, then delete it.")
     if not record or record.get("deleted"):
         raise RushesError("usage", f"There is no made picture {name!r}.", fix="see `rushes storyboard pictures`")
-    now, history = in_use(take)
-    if name in now:
-        raise RushesError("usage", "This picture is in the video.", fix="Take it off its part first, then delete it.")
     kept = json.dumps(name) in history or origin.who() != origin.PERSON
     if kept:
         keep(take, record["n"], {**record, "deleted": True})
@@ -145,6 +156,16 @@ def delete(take: Path, name: str) -> dict:
     return {"file": name, "kept": kept}
 
 
+def restore(take: Path, name: str) -> dict:
+    """Bring a deleted version back: ``{file, kept}``. It works as long as its file was kept."""
+    record = record_of(take, name)
+    if not record or file_of(take, name) is None:
+        raise RushesError("usage", f"{name!r} cannot be brought back.", fix="its file is gone; make it again")
+    if record.get("deleted"):
+        keep(take, record["n"], {k: v for k, v in record.items() if k != "deleted"})
+    return {"file": name, "kept": True}
+
+
 KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
 
 
@@ -155,6 +176,10 @@ def job_path(take: Path, job: str) -> Path:
 
 def save_job(take: Path, doc: dict) -> None:
     _store(job_path(take, doc["id"]), doc)
+
+
+def forget_job(take: Path, job: str) -> None:
+    job_path(take, job).unlink(missing_ok=True)
 
 
 def jobs(take: Path) -> list[dict]:
@@ -175,7 +200,11 @@ def jobs(take: Path) -> list[dict]:
 
 
 def tidy(take: Path) -> None:
-    """Old requests go; what they made stays."""
+    """Old requests go; what they made stays. So does what a killed one left half done."""
+    going = {d["id"] for d in jobs(take) if d["state"] in GOING}
+    for p in folder(take).glob(f"{NEW}*"):
+        if p.is_dir() and not p.is_symlink() and p.name.removeprefix(NEW).partition("-")[0] not in going:
+            shutil.rmtree(p, ignore_errors=True)
     files = sorted((folder(take) / JOBS).glob("*"), key=lambda p: p.stat().st_mtime)
     for p in files[: -2 * KEEP_JOBS]:
         p.unlink(missing_ok=True)

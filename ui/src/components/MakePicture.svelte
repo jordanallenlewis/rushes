@@ -3,7 +3,7 @@
   // Which service, where, how long and what it costs stand beside the button. Using one is an ordinary edit.
   import { tick, untrack } from 'svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { costText, going, groupsOf, jobShare, jobText, KINDS, makeText, placeOf, sizeText, timeText, useVersion, type Group, type MadeKind, type MadePicture, type MadePlan } from '../lib/madePictures';
+  import { checkedText, costText, going, groupsOf, jobShare, jobText, KINDS, makeText, placeOf, sizeText, timeText, useVersion, type Group, type MadeKind, type MadePicture, type MadePlan } from '../lib/madePictures';
   import { messageOf } from '../lib/madeSession.svelte';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
@@ -36,7 +36,7 @@
   let box = $state<HTMLTextAreaElement>();
 
   const services = $derived(plan?.kinds[kind].services ?? []);
-  const chosen = $derived(services.find((s) => s.id === service) ?? services.find((s) => s.ready && s.local) ?? services[0]);
+  const chosen = $derived(services.find((s) => s.id === service) ?? services.find((s) => s.ready && s.local && s.cost.kind === 'free') ?? services[0]);
   const styles = $derived(m.pictures.filter((r) => (r.kind === 'drawing') === (kind === 'drawing')).slice(-6).reverse());
   /** The chosen look, where it fits what is made: a photo does not take the look of a drawing. */
   const same = $derived(styles.some((r) => r.file === like) ? like : null);
@@ -180,7 +180,7 @@
               </li>
             {/each}
           </ul>
-          {#if why}<p class="muted small">Checked for {why.letters ? 'writing and jumps' : 'jumps'} only. {why.why}</p>{/if}
+          {#if why}<p class="muted small">{checkedText(why)}</p>{/if}
           {#if !busy}<div class="do"><button class="btn sm ghost" onclick={() => again(g, false)}>Make others</button><button class="btn sm ghost" onclick={() => again(g, true)}>Change the request</button></div>{/if}
         </div>
       {/each}

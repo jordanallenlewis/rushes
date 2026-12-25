@@ -83,6 +83,7 @@ class Provider(ABC):
     capabilities: frozenset[Capability]
     limits: Limits
     quality_rank: int = 0
+    title: str = ""  # its name for a person, where that is not `name`
     follows_prompt: bool = True  # draws what the prompt describes (False: abstract art or a fixed pattern)
     output_licence: str | None = None  # the terms of what it makes, for provenance records (None: see the provider)
 

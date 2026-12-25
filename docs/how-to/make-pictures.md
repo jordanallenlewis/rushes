@@ -12,7 +12,8 @@ or a drawing. You choose one, and it is in the edit. Nothing changes before you 
    the look of a picture you made before. A service that takes pictures gets that picture too; any other gets the look in
    words, and the page says so.
 4. Next to the button stands who makes it, on which computer, about how long it takes and what it costs.
-5. Press **Make 3 clips**. Go on working: the progress stays at the top of the storyboard, and **Stop** ends it.
+5. Press **Make 3 clips**. Go on working: the progress stays at the top of the storyboard, and **Stop** ends it, at the
+   service too. A version that is already finished stays.
 6. Watch the versions side by side. A click makes one larger. **Use it** puts one on the part. **Make others** and **Change
    the request** ask again. Earlier versions stay until you delete them.
 
@@ -21,9 +22,12 @@ be longer than its file.
 
 ## Which service
 
-Rushes uses the services of your style's `[generate]` settings. One on this computer comes first, then one on a
-[paired computer](two-computers.md), which counts as local. A service anywhere else is offered only with
-`generate.enabled = true` and its name in `generate.preference`.
+Rushes uses the services of your style's `[generate]` settings. A free one on this computer comes first, then a free one on
+a [paired computer](two-computers.md), which counts as local. Anything else is only used when you choose it. A service
+anywhere else is offered only with `generate.enabled = true`, and a paid one also needs its name in `generate.preference`.
+
+Before a request goes to another computer, also a paired one, Rushes checks it and the words of your recording for private
+information. If it finds some, or could not check yet, the page says so, and nothing is sent.
 
 The shortest way to clips and pictures on your own graphics card is in [wangp.md](wangp.md):
 
@@ -33,8 +37,9 @@ url = "http://127.0.0.1:8000"          # or the address of your paired computer
 timeout_s = 1800.0
 ```
 
-Other image services are in [generate.md](../generate.md#provider-reference). They make photos and drawings, no clips. For
-a paid one, write down what a picture costs you, so that the page can say it before you start:
+Other image services are in [generate.md](../generate.md#provider-reference). They make photos and drawings, no clips.
+Rushes cannot know what such a service costs, not even when its address is on this computer: a program there may pass the
+request on. So write down what a picture costs you, and the page says it before you start:
 
 ```toml
 [generate]
@@ -45,9 +50,11 @@ preference = ["api:openai-compatible"]
 model = "gpt-image-model"
 base_url_env = "MY_IMAGE_API_URL"
 api_key_env = "MY_IMAGE_API_KEY"
-price = 0.04                           # for one picture
+price = 0.04                           # for one picture; 0 for one that is really free
 currency = "USD"
 ```
+
+Without a price the page says that it may cost money. The same goes for a WanGP on the internet.
 
 The time is measured on your computers: the first time Rushes only knows the longest it will wait (`timeout_s`).
 
@@ -62,15 +69,20 @@ Rushes looks at each version before it offers it. A doubt stands under the pictu
 | Logos, wrong hands or faces, things that cannot happen such as water that runs uphill, not what you asked for | An AI model that sees pictures |
 
 A model on this computer may always look, because these are no pictures of your footage. An AI service elsewhere looks only
-with `llm.frames = true`. When no model looked, the page says so.
+with `llm.frames = true`. When no model looked, the page and the terminal say so.
 
-Rushes makes no pictures of real people. Your footage is never sent. The request is, and for a service on another computer it
-goes through the same check for private information as everything else that leaves this one.
+Every request asks the service for no real person, no recognisable face, no writing and no logos. That is a request, not a
+guarantee: Rushes does not know every name, so do not ask for a real person. Your footage is never sent. The request is, and
+for a service on another computer, or a program such as Codex that is signed in to one, it goes through the same check for
+private information as everything else that leaves this one.
+
+What comes back is not trusted either. Only a picture, or a clip that holds its own picture and sound, is opened, and Rushes
+writes it again before it keeps it.
 
 ## Marked as generated
 
 A made picture in the finished video is named with its service, request and seed in `work/decisions.json`, in
-`out/meta.json` and under **Title, description, tags** in Outputs. The upload details then say that the video holds
+`out/meta.json` and under **Title, description, tags** in Outputs. A service that takes no seed has none there. The upload details then say that the video holds
 generated pictures. `publish.synthetic_media` set by hand comes first. Tell the people who watch, where it could be taken
 for real.
 
@@ -83,13 +95,25 @@ rushes storyboard pictures harbour                         # what was made, what
 rushes storyboard edit harbour --do '[{"do": "picture", "part": 3, "file": "made-001-fog-over-the-harbour-wall.mp4", "word": "wall"}]'
 rushes storyboard pictures harbour --stop
 rushes storyboard pictures harbour --delete made-002-fog-over-the-harbour-wall.mp4
+rushes storyboard pictures harbour --restore made-002-fog-over-the-harbour-wall.mp4
 ```
 
 `--like FILE` takes over the look of a made picture, `--seconds` sets the length of a clip, and `--service` names who makes
-it. A service that is not on your own computers has to be named. An agent uses `rushes_storyboard_picture` for the same.
+it. A service that may cost money, or is not on your own computers, has to be named, by you in a terminal: a script or another
+program cannot start it. `--restore` works while the file was kept: always for one an agent deleted, and for one of yours that
+was in the video before.
 
-One limit for agents: an agent session does not take a style of your own that sets `[generate]`, because such a setting can
-send your request to another computer ([what an agent may pass](../explanation/agent-sessions.md#what-an-agent-may-pass)). So
-an agent over MCP can make pictures only with a service that runs inside Rushes. It can always show the ones you made.
+An agent uses `rushes_storyboard_picture` for the same, with the services you allow for agents:
+
+1. Set up the service in a style of your own, as above. It has to be free and on this computer or a paired one.
+2. In the studio, open **Settings**, then **AI services**, and switch it on under **Pictures made by your agent**. Or in a
+   terminal: `rushes mcp --services` lists them, `rushes mcp --allow "local:wangp http://127.0.0.1:8000"` allows one, and
+   `--forbid` takes it back.
+3. Tell the agent to use that style.
+
+This is for exactly that service, address and key. If the style names another address later, you are asked again. Everything
+else in the style's `[generate]` stays closed to the agent. A paid service, or one outside your own computers, always needs
+your click in the studio. No agent can change these choices with a Rushes tool.
+See [what an agent may pass](../explanation/agent-sessions.md#what-an-agent-may-pass).
 
 The files are in `_rushes/.made` beside your recordings.

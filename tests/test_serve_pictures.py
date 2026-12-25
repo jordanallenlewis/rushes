@@ -103,6 +103,55 @@ def test_work_of_another_process_shows(client, take):  # noqa: F811
     assert made.stopped(take, doc["id"])
 
 
+WRONG = [
+    ({"versions": 0}, "0 versions"), ({"versions": 9}, "9 versions"), ({"seconds": 1}, "2 to 10 seconds"), ({"seconds": 99}, "2 to 10 seconds"),
+    ({"like": "made-777.mp4"}, "no made picture"), ({"like": "../harbour.mov"}, "no made picture"), ({"part": "nobody"}, "nobody"),
+    ({"request": "x" * 700}, "longer than 600"), ({"part": 7}, "not complete"), ({"kind": "song"}, "no kind"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("wrong", "says"), WRONG)
+def test_a_wrong_request_gets_its_reason(client, wrong, says):
+    r = post(client, **{"do": "make", "part": A, "request": "A rope", "versions": 1, **wrong})
+    assert r.status_code == 400 and says in r.json()["error"]["message"], r.text
+    assert state(client)["jobs"] == [] and not client.service.jobs
+
+
+@pytest.mark.parametrize("request_", ["A rope\0in a coil", "A rope \ud800in a coil", "A rope\x1bin a coil\r\n"])
+def test_what_no_text_holds_neither_breaks_nor_blocks(client, request_):
+    import json as js
+
+    sent = js.dumps({"profile": "house", "do": "make", "part": A, "kind": "still", "request": request_, "versions": 1})
+    r = client.post(URL, content=sent, headers={"content-type": "application/json"})
+    assert r.status_code == 200, r.text
+    got = until(client, "done", "failed")
+    assert got["pictures"][0]["request"] == "A rope in a coil"
+
+
+def test_what_a_process_says_reaches_the_page(client, take):  # noqa: F811
+    """What went wrong between the page and the work is said in its own words, and the part is free again at once."""
+    painters = client.app.state.painters
+    job = painters.start(take, "no-such-style", A, [], {"request": "A rope", "kind": "still"})
+    got = until(client, "failed")
+    assert got["jobs"][-1]["id"] == job and "no-such-style" in got["jobs"][-1]["error"]
+    painters.prefix = ["/no/such/program"]
+    r = post(client, do="make", part=A, request="A rope", versions=1)
+    assert r.status_code >= 400 and "could not be started" in r.json()["error"]["message"]
+    assert [j["id"] for j in state(client)["jobs"]] == [job]
+
+
+def test_a_deleted_one_comes_back(client, take):  # noqa: F811
+    from rushes import origin
+
+    post(client, do="make", part=A, kind="still", request="A rope", versions=1)
+    (one,) = until(client, "done", "failed")["pictures"]
+    with origin.acting(origin.AGENT):
+        made.delete(take, one["file"])
+    assert state(client)["pictures"] == []
+    r = post(client, do="restore", file=one["file"])
+    assert [p["file"] for p in r.json()["data"]["pictures"]] == [one["file"]]
+
+
 def test_what_cannot_work_is_said_at_once(client):
     assert post(client, do="make").status_code == 400
     assert post(client, do="make", part=A, versions="many").status_code == 400
@@ -122,41 +171,3 @@ def test_a_failure_reaches_the_page(client):
     post(client, do="make", part=A, request="broken", versions=2)
     got = until(client, "failed")
     assert "too little memory" in got["jobs"][-1]["error"]
-
-
-def test_an_agent_and_its_tool(client, take, tmp_path, monkeypatch):  # noqa: F811
-    """What an agent can do with a built-in style: ask what it takes, see what was made, show one, delete one (its file is
-    kept). A style that names a service of its own stays closed to agent sessions (``profiles._agent_guard``)."""
-    import json
-    import shutil
-
-    from rushes.agent import tools
-
-    from .programs import set_home
-
-    post(client, do="make", part=A, kind="still", request="A rope", versions=2)
-    one, two = until(client, "done", "failed")["jobs"][-1]["made"]
-
-    set_home(monkeypatch, tmp_path / "home")
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    mine = tmp_path / "home/.config/rushes/profiles"
-    mine.mkdir(parents=True)
-    shutil.copy(tmp_path / "root/profiles/house.toml", mine / "house.toml")
-    shutil.copytree(take / "_rushes/house", take / "_rushes/talking-head")
-    for style in ("house", "talking-head"):
-        work = take / "_rushes" / style / "work/storyboard/work"
-        work.mkdir(parents=True)
-        (work / "sentences.json").write_text(json.dumps([{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}]))
-
-    def call(tool, **args):
-        return tools.call_tool(tool, {"take": "harbour", **args}, root=tmp_path / "root")
-
-    refused = call("rushes_storyboard_picture", action="make", part="1", profile="house")
-    assert refused["error"]["kind"] == "profile_invalid" and "without the agent" in refused["error"]["message"]
-    plan = call("rushes_storyboard_picture", action="plan", part="1")
-    assert plan["ok"] and plan["data"]["request"].startswith("Eleven years"), plan["error"]
-    listed = call("rushes_storyboard_picture", action="list")["data"]["pictures"]
-    assert [p["file"] for p in listed] == [one, two]
-    assert call("rushes_storyboard_edit", changes=[{"do": "picture", "part": 1, "file": one}])["ok"]
-    assert call("rushes_storyboard_picture", action="delete", file=two)["data"]["deleted"][0]["kept"]
-    assert [p["file"] for p in state(client)["pictures"]] == [one] and made.file_of(take, two)

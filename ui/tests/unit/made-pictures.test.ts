@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { about, costText, groupsOf, jobShare, jobText, placeOf, timeText, useVersion, type MadeJob, type MadePicture, type Service } from '../../src/lib/madePictures';
+import { about, checkedText, costText, groupsOf, jobShare, jobText, placeOf, timeText, useVersion, type MadeJob, type MadePicture, type Service } from '../../src/lib/madePictures';
 import { pictured, resolve, type BoardDoc, type Words } from '../../src/lib/storyboard';
 
 const data = JSON.parse(readFileSync('../tests/data/storyboard-edits.json', 'utf8')) as { board: BoardDoc; words: Words };
@@ -20,6 +20,9 @@ describe('what it takes, in words', () => {
     expect(placeOf({ place: 'paired', computer: 'Studio PC' })).toBe('on Studio PC');
     expect(costText({ kind: 'priced', each: 0.04, currency: 'EUR' }, 3)).toBe('Costs 0.12 EUR');
     expect(costText({ kind: 'free' }, 3)).toBe('Free');
+    expect(costText({ kind: 'unknown' }, 3)).toBe('May cost money. Your style does not say how much');
+    expect(checkedText({ model: '', letters: true, why: 'No AI model that sees pictures answered.' })).toBe('Checked for writing and jumps only. No AI model that sees pictures answered.');
+    expect(checkedText({ model: '', letters: false, jumps: false, why: 'It was stopped before anything looked at it.' })).toBe('Not checked. It was stopped before anything looked at it.');
   });
   it('says how far it is', () => {
     const j = { state: 'running', now: 2, versions: 3, share: 0.5, each_s: 60 } as MadeJob;
