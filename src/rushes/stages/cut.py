@@ -2140,8 +2140,6 @@ def build_edl(
         cut |= set(extra_cut or ()) | selected
         for side, sid in frag.items():
             if sid is None or sid in (cut | prohibit) - keep_ids:  # it is out for another reason already
-                if side == "end" and sid is not None:
-                    cut.add(sid)  # and it is no ending: the recording breaks off in it
                 continue
             if side == "start":  # indeterminate: never dropped; edges_clean fails until keep says the first word is whole
                 warn_edges.append(
