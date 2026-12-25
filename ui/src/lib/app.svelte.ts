@@ -13,7 +13,7 @@ export interface Route {
   take: string | null;
   profile: string;
   /** new: `footage` adds files to a project whose storyboard asked for a shot, and goes back to it. The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
-  /** styles: nothing for the list, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
+  /** styles: nothing for the list, `saved` for the ones somebody keeps, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
   section?: string;
 }
 

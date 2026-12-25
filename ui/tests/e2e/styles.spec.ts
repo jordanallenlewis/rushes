@@ -42,7 +42,7 @@ test('with less motion a sample plays only when asked', async ({ page }) => {
 
 test('search, kind and pace; nothing found; going back finds the list as it was', async ({ page }) => {
   await page.goto('#/styles');
-  await page.getByRole('radio', { name: 'Upright for phones' }).check();
+  await page.getByRole('radio', { name: 'Shorts' }).check();
   await expect(list(page).getByRole('link')).toHaveText(['Tall and bold', 'Small window']);
   await page.getByRole('radio', { name: 'Any video' }).check();
   await page.getByLabel('Pace').selectOption('Slow');
@@ -79,7 +79,7 @@ test('with nothing shared the page asks for the first style, and has nothing to 
   await expect(first).toContainText('Nobody has shared one here yet');
   await expect(page.getByRole('searchbox')).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Kind of video' })).toHaveCount(0);
-  await first.getByRole('link', { name: 'Open your profiles' }).click();
+  await first.getByRole('link', { name: 'Open your styles' }).click();
   await expect(page).toHaveURL(/#\/profiles$/);
 });
 
@@ -98,17 +98,17 @@ test('a person without styles: yours says how, another says so', async ({ page }
   await set(page, { handle: 'morning-light' });
   await page.goto('#/styles/@morning-light');
   await expect(page.getByRole('heading', { name: 'You share no style yet' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open your profiles' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open your styles' })).toBeVisible();
   await page.goto('#/styles/@nobody-here');
   await expect(page.getByRole('heading', { name: 'nobody-here shares no style right now' })).toBeVisible();
 });
 
 test('a style that cannot be checked is not taken, and the dialog keeps the keyboard', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
-  await page.getByRole('button', { name: 'Get this style' }).click();
+  await page.getByRole('button', { name: 'Use this style' }).click();
   await set(page, { deny: ['bad_signature', 0] });
   const box = page.getByRole('dialog');
-  await box.getByRole('button', { name: 'Get this style' }).click();
+  await box.getByRole('button', { name: 'Add to your styles' }).click();
   await expect(box).toContainText('Rushes only takes styles whose list it can verify');
   // The button was disabled while it asked, so the focus is on nothing: Tab and Escape are still the dialog's.
   await page.keyboard.press('Tab');
@@ -116,11 +116,11 @@ test('a style that cannot be checked is not taken, and the dialog keeps the keyb
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await page.keyboard.press('Escape');
   await expect(box).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Get this style' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use this style' })).toBeVisible();
 });
 
 test('signed out, rating, commenting, reporting and sharing ask to sign in, and go on afterwards', async ({ page }) => {
-  await set(page, { own: 'my-show' });
+  await set(page, { own: 'my-show', used: { [Q]: 1 } });
   await page.goto(`#/styles/${Q}`);
   const box = page.getByRole('region', { name: 'Sign in' });
   for (const name of ['Rate it', 'Write a comment']) {
@@ -129,7 +129,7 @@ test('signed out, rating, commenting, reporting and sharing ask to sign in, and 
     await page.getByRole('button', { name: 'Not now' }).click();
     await expect(box).toHaveCount(0);
   }
-  await page.getByRole('button', { name: 'Report', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Report this style' }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Sign in' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.goto('#/profiles/my-show/share');
@@ -145,8 +145,8 @@ test('without the site: the copy with its date, and yours still works', async ({
   await page.goto('#/styles');
   await expect(page.getByTestId('copy-of')).toContainText('19 December 2026');
   await tile(page, 'slow-river/calm-talk').getByRole('link').click();
-  await expect(page.getByTestId('copy-of')).toContainText('You can get this style when the site answers again');
-  await expect(page.getByRole('button', { name: 'Get this style' })).toHaveCount(0);
+  await expect(page.getByTestId('copy-of')).toContainText('You can try and use this style when the site answers again');
+  await expect(page.getByRole('button', { name: 'Use this style' })).toHaveCount(0);
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByTestId('copy-of')).toContainText('Yours keeps working');
 });
@@ -200,53 +200,300 @@ test('a style for a new project: found, got and picked there', async ({ page }) 
   await page.goto('#/new/sample-take');
   await page.getByRole('radio', { name: /^Vlog/ }).check();
   await page.getByRole('link', { name: 'Find more styles' }).click();
-  await expect(page.getByText('For your project sample-take.')).toBeVisible();
+  await expect(page.getByText('For your project Welcome to the sample take.')).toBeVisible();
   await tile(page, Q).getByRole('link').click();
-  await expect(page.getByText('For your project sample-take')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Try it on sample-take' })).toBeVisible();
+  await expect(page.getByText('For your project Welcome to the sample take')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeVisible();
   await expect(page.getByLabel('compared with').locator('option:checked')).toHaveText('Vlog, chosen now');
-  await page.getByRole('button', { name: 'Get this style' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Get Quick cuts' });
-  await expect(dialog.getByLabel('Name in your profiles')).toBeFocused();
-  await dialog.getByLabel('Name in your profiles').fill('talking-head');
-  await expect(dialog.getByRole('button', { name: 'Get this style' })).toBeDisabled();
-  await dialog.getByLabel('Name in your profiles').fill('My fast one');
-  await dialog.getByRole('button', { name: 'Get this style' }).click();
-  await page.getByRole('button', { name: 'Use it for sample-take' }).click();
+  await page.getByRole('button', { name: 'Use this style' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Use Quick cuts' });
+  const name = dialog.getByLabel('Its name among your styles');
+  await expect(name).toBeFocused();
+  await expect(dialog).toContainText('Your project: ');
+  await name.fill('talking-head');
+  await expect(dialog.getByRole('button', { name: 'Use it for this project' })).toBeDisabled();
+  await name.fill('My fast one');
+  await name.press('Enter'); // the main button
+  await expect(page).toHaveURL(/#\/new\/sample-take$/);
   await expect(page.getByRole('radio', { name: /My Fast One/ })).toBeChecked();
 });
 
-test('try it on a video of yours, then keep it or not', async ({ page }) => {
+test('only adding a style leaves you on its page, and it can be used later', async ({ page }) => {
+  await page.goto('#/new/sample-take');
+  await page.getByRole('link', { name: 'Find more styles' }).click();
+  await tile(page, Q).getByRole('link').click();
+  await page.getByRole('button', { name: 'Use this style' }).click();
+  await page.getByRole('button', { name: 'Only add it' }).click();
+  await expect(page.getByTestId('style-yours')).toContainText('You have it as quick-cuts, version 3.');
+  await page.getByRole('button', { name: 'Use it for this project' }).click();
+  await expect(page.getByRole('radio', { name: /Quick Cuts/ })).toBeChecked();
+});
+
+const wrote = (page: Page) => { const seen: string[] = []; page.on('request', (r) => { if (r.method() !== 'GET') seen.push(new URL(r.url()).pathname); }); return seen; };
+
+test('try it on the start of the open project: at once, without touching it, then use it or not', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/run'); // the project that is open
+  await expect(page.locator('.crumb')).toContainText('Welcome');
   await page.goto(`#/styles/${Q}`);
-  for (const keep of [false, true]) {
+  await expect(page.getByTestId('for-project')).toContainText('Your project: Welcome to the sample take');
+  const seen = wrote(page);
+  for (const use of [false, true]) {
     await page.getByRole('button', { name: 'Try it on my video' }).click();
-    await page.getByLabel('Which project?').selectOption('sample-take');
-    await page.getByRole('button', { name: 'Make a draft' }).click();
-    await expect(page.getByTestId('try')).toContainText('Making a draft of sample-take');
+    await expect(page.getByTestId('try')).toContainText('The first 30 seconds of Welcome to the sample take in this style');
+    await expect(page.getByTestId('try')).toBeFocused();
     await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
-    if (keep) {
-      await page.getByRole('button', { name: 'Keep this style' }).click();
-      await page.getByRole('dialog', { name: 'Keep Quick cuts' }).getByRole('button', { name: 'Keep this style' }).click();
-      await expect(page.getByTestId('style-yours')).toContainText('You have it as quick-cuts, version 3.');
-      await expect(page.getByRole('button', { name: 'Use it for sample-take' })).toBeVisible();
+    await page.getByRole('button', { name: 'The sample' }).click();
+    await expect(page.getByTestId('try-video')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Your video' }).click();
+    await expect(page.getByTestId('try-video')).toBeVisible();
+    if (use) {
+      await page.getByRole('button', { name: 'Use this style' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Use it for this project' }).click();
+      await expect(page).toHaveURL(/#\/new\/sample-take$/);
+      await expect(page.getByRole('radio', { name: /Quick Cuts/ })).toBeChecked();
     } else {
       await page.getByRole('button', { name: 'Not for me' }).click();
       await expect(page.getByTestId('try-video')).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeFocused();
-      await expect(page.getByText('The draft is in the trash.').first()).toBeVisible();
     }
   }
+  expect(seen.filter((p) => p.startsWith('/api/takes'))).toEqual([]);
 });
 
-test('a try that is stopped leaves no draft behind', async ({ page }) => {
+test('without an open project somebody chooses one; a look can be stopped, and one that fails says why', async ({ page }) => {
   await page.goto(`#/styles/${Q}`);
   await page.getByRole('button', { name: 'Try it on my video' }).click();
-  await page.getByLabel('Which project?').selectOption('sample-take');
-  await page.getByRole('button', { name: 'Make a draft' }).click();
-  const gone = page.waitForRequest((r) => r.method() !== 'GET' && /projects|delete|trash/.test(r.url()) && (r.postData() ?? '').includes('paper-boat--quick-cuts'));
+  const which = page.getByLabel('On which project?');
+  await expect(which).toBeFocused();
+  await which.selectOption({ label: 'Welcome to the sample take' });
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(page.getByTestId('try')).toHaveAttribute('data-state', 'running');
+  const gone = page.waitForRequest((r) => /\/api\/hub\/looks\/[^/]+\/stop$/.test(r.url()));
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await gone;
   await expect(page.getByTestId('try')).toHaveCount(0);
+  await set(page, { fail: true });
+  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('No words were found in the start of the recording.', { timeout: 20_000 });
+  await set(page, { fail: false });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
+});
+
+test('a look goes on when somebody leaves the page or loads it again', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(page.getByTestId('try')).toBeVisible();
+  await page.goto('#/styles');
+  await tile(page, 'slow-river/calm-talk').getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'What it does' })).toBeVisible();
+  await expect(page.getByTestId('try')).toHaveCount(0); // it is not of this style
+  await page.goto(`#/styles/${Q}`);
+  await page.reload();
+  await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
+});
+
+test('the page says what was measured, which versions there are, and what the style does in plain words', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByTestId('measured')).toHaveText('Measured on the sample: 20 cuts a minute, 2.9 words in a caption');
+  const does = page.getByRole('region', { name: 'What it does' });
+  await expect(does).toContainText('Caption look');
+  await expect(does).toContainText('the spoken word stands out');
+  await page.getByText('Older versions').click();
+  await expect(page.getByText(/^Version 2, /)).toBeVisible();
+  await expect(page.getByText(/^Version 1, /)).toBeVisible();
+});
+
+test('all its settings, in words first and the finer ones by name', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await page.getByText('All 10 settings of this style').click();
+  const all = page.getByTestId('all-settings');
+  for (const said of ['Pace', 'Captions', 'Colour and light', 'a little more contrast, a little stronger colours', 'Main colour', '#FFD75E', 'Finer points', 'Pauses in the speech shorter than this keep the music ducked']) await expect(all).toContainText(said);
+  await expect(all).not.toContainText(/contrast=|picture\.eq|captions\./);
+});
+
+test('videos made with it open on a click, and nothing of them loads before', async ({ page, context }) => {
+  const asked: string[] = []; page.on('request', (r) => asked.push(r.url()));
+  await context.route('https://video.example.org/**', (r) => r.fulfill({ body: 'a video' }));
+  await page.goto(`#/styles/${Q}`);
+  const link = page.getByRole('link', { name: /Five kitchen tools/ });
+  await expect(link).toContainText('opens video.example.org');
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await page.waitForTimeout(400);
+  expect(asked.filter((u) => u.includes('example.org'))).toEqual([]);
+  const [other] = await Promise.all([context.waitForEvent('page'), link.click()]);
+  await expect(other).toHaveURL('https://video.example.org/watch/five-tools');
+});
+
+test('where people watch it: a filter of its own, and it joins the others', async ({ page }) => {
+  await page.goto('#/styles');
+  await page.getByLabel('Watched on').selectOption('Phone, upright');
+  await expect(list(page).getByRole('link')).toHaveText(['Tall and bold', 'Small window']);
+  await page.getByLabel('Watched on').selectOption('Computer and TV');
+  await page.getByLabel('Pace').selectOption('Slow');
+  await expect(list(page).getByRole('link')).toHaveText(['Calm talk', 'Wide and quiet']);
+  await page.getByLabel('Watched on').selectOption('Square');
+  await expect(page.getByRole('heading', { name: 'No style fits' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all styles' }).click();
+  await expect(page.getByLabel('Watched on')).toHaveValue('');
+});
+
+test('save a style from the list and from its page; the list is there without the site', async ({ page }) => {
+  await page.goto('#/styles');
+  await tile(page, Q).getByRole('button', { name: 'Save Quick cuts' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(tile(page, Q).getByRole('button', { name: 'Save Quick cuts' })).toHaveAttribute('aria-pressed', 'true');
+  await tile(page, 'slow-river/calm-talk').getByRole('link').click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
+  await set(page, { state: 'nothing' });
+  await page.goto('#/styles');
+  await page.getByRole('link', { name: /^Saved/ }).click();
+  await expect(page).toHaveURL(/#\/styles\/saved$/);
+  await expect(list(page).getByRole('link')).toHaveText(['Calm talk', 'Quick cuts']);
+  await page.reload();
+  await expect(list(page).getByRole('link')).toHaveText(['Calm talk', 'Quick cuts']);
+  await tile(page, Q).getByRole('button', { name: 'Save Quick cuts' }).click({ force: true });
+  await expect(list(page).getByRole('link')).toHaveText(['Calm talk']);
+  await tile(page, 'slow-river/calm-talk').getByRole('button', { name: 'Save Calm talk' }).click({ force: true });
+  await expect(page.getByRole('heading', { name: 'Nothing saved yet' })).toBeVisible();
+});
+
+test('a saved style that is gone can be taken out', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
+  await set(page, { withdraw: Q });
+  await page.reload();
+  await page.getByRole('button', { name: 'Take it out' }).click();
+  await expect(page.getByText('It is among your saved styles.')).toHaveCount(0);
+});
+
+test('a link of a style opens its page and nothing else', async ({ page }) => {
+  await page.goto('#/styles');
+  await expect(tile(page, Q)).toBeVisible();
+  const seen = wrote(page);
+  for (const link of [`rushes://style/${Q}`, `https://styles.example/styles/${Q}?ref=1`]) {
+    await page.goto('#/styles');
+    await page.getByRole('searchbox').fill(link);
+    await expect(page.getByRole('heading', { level: 1, name: 'Quick cuts' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'What it changes' })).toBeVisible();
+  }
+  await page.waitForTimeout(600);
+  expect(seen.filter((p) => /^\/api\/(hub|profiles|takes|runs)/.test(p) && !p.endsWith('/compare'))).toEqual([]); // comparing reads; it stores nothing (test_serve_hub.py)
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goto('#/styles');
+  await page.getByRole('searchbox').fill(`https://elsewhere.example/styles/${Q}`);
+  await expect(page.getByRole('heading', { name: 'No style fits' })).toBeVisible();
+});
+
+test('rate it after using it: before that the page says so, and the kind of video goes with it', async ({ page }) => {
+  await set(page, { handle: 'morning-light' });
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByTestId('rate-when')).toHaveText('You can rate it once you have tried or used it.');
+  await expect(page.getByRole('button', { name: 'Rate it' })).toHaveCount(0);
+  await set(page, { used: { [Q]: 3 } });
+  await page.reload();
+  await expect(page.getByTestId('rate-when')).toHaveText('You finished 3 videos with it. Others would like to know how it went.');
+  for (const [stars, kind, said] of [['5 of 5', 'Screen recording', 'used for a screen recording'], ['2 of 5', 'Shorts', 'used for a short']]) {
+    await page.getByRole('button', { name: /^(Rate it|Change your rating)$/ }).click();
+    await page.getByRole('radio', { name: stars }).check();
+    await page.getByRole('radio', { name: kind }).check();
+    await page.getByRole('button', { name: 'Publish my rating' }).click();
+    await expect(page.getByRole('region', { name: 'Ratings' })).toContainText(said);
+  }
+  // one rating a person: the second took the place of the first
+  await expect(page.getByRole('region', { name: 'Ratings' }).getByText('morning-light', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Ratings' })).not.toContainText('screen recording');
+});
+
+test('a quick look is use enough to rate it', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByRole('button', { name: 'Rate it' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Rate it' })).toBeVisible();
+  // and the project it was tried on is the one it is used for
+  await page.getByRole('button', { name: 'Use this style' }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Use it for this project' })).toBeVisible();
+});
+
+test('a site that keeps no kind of video is not asked to', async ({ page }) => {
+  await set(page, { handle: 'morning-light', used: { [Q]: 1 }, takes: { rating_kind: false } });
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Rate it' }).click();
+  await expect(page.getByRole('radio', { name: '4 of 5' })).toBeVisible();
+  await expect(page.getByText('What did you use it for?')).toHaveCount(0);
+});
+
+test('while the site is open for reading only, nothing offers to write, and reporting works', async ({ page }) => {
+  await set(page, { handle: 'morning-light', used: { [Q]: 1 }, takes: { writing: false } });
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByTestId('reading-only')).toBeVisible();
+  await expect(page.locator('#st-comments')).toBeVisible();
+  await expect(page.getByText('Does it also work when two people talk at once?')).toBeVisible();
+  for (const name of ['Rate it', 'Write a comment', /^Reply to/]) await expect(page.getByRole('button', { name })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Report the comment of/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use this style' })).toBeEnabled();
+});
+
+test('a report button on every style, rating and comment of somebody else', async ({ page }) => {
+  await set(page, { handle: 'lantern' });
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByRole('button', { name: 'Report this style' })).toBeVisible();
+  for (const who of ['slow-river', 'kitchen-table']) await expect(page.getByRole('button', { name: `Report the rating of ${who}` })).toBeVisible();
+  for (const who of ['kitchen-table', 'paper-boat', 'north-room']) await expect(page.getByRole('button', { name: `Report the comment of ${who}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Report the .* of lantern/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Report this style' }).click();
+  await page.getByLabel('What is wrong?').selectOption('impersonation');
+  await page.getByRole('dialog').getByRole('button', { name: 'Report' }).click();
+  await expect(page.getByText('Reported. A person will look at it.').first()).toBeVisible();
+});
+
+test('an author changes what people read, and links videos', async ({ page }) => {
+  await set(page, { handle: 'slow-river' });
+  await page.goto('#/styles/slow-river/calm-talk');
+  await page.getByRole('button', { name: 'Change the text' }).click();
+  const box = page.getByRole('dialog', { name: 'What people read' });
+  await expect(box.getByLabel('Good for')).toBeFocused();
+  await box.getByLabel('Good for').fill('Long evenings.');
+  await box.getByRole('button', { name: 'Add a video' }).click();
+  await expect(box.getByLabel('Address of video 1')).toBeFocused();
+  await box.getByLabel('Address of video 1').fill('file:///etc/passwd');
+  await box.getByLabel('Title of video 1').fill('A walk by the river');
+  await box.getByRole('button', { name: 'Publish the text' }).click();
+  await expect(box.getByRole('alert')).toContainText('not the public address of a video');
+  await box.getByLabel('Address of video 1').fill('https://video.example.org/watch/river');
+  await box.getByRole('button', { name: 'Publish the text' }).click();
+  await expect(box).toHaveCount(0);
+  await expect(page.getByText('Long evenings.')).toBeVisible();
+  await expect(page.getByRole('link', { name: /A walk by the river/ })).toHaveAttribute('href', 'https://video.example.org/watch/river');
+});
+
+test('by keyboard alone: find, look at, save, try and use a style', async ({ page }) => {
+  await page.goto('#/styles');
+  await page.getByRole('searchbox').focus();
+  await page.keyboard.type('quick');
+  await expect(list(page).locator('.tile')).toHaveCount(1);
+  const at = () => page.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').trim());
+  const to = async (name: string) => { for (let n = 0; n < 60 && (await at()) !== name; n++) await page.keyboard.press('Tab'); expect(await at()).toBe(name); };
+  await to('Quick cuts'); await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Quick cuts' })).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await to('Save'); await page.keyboard.press('Space'); await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeFocused();
+  await to('Try it on my video'); await page.keyboard.press('Enter');
+  await expect(page.getByLabel('On which project?')).toBeFocused();
+  await to('Try it'); await page.keyboard.press('Enter');
+  await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await to('Use this style'); await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Its name among your styles')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Use this style' })).toBeFocused();
 });
 
 test('an update shows what it changes, keeps your changes, and one click goes back', async ({ page }) => {
@@ -269,6 +516,7 @@ test('an update shows what it changes, keeps your changes, and one click goes ba
 });
 
 test('sign in with a code, rate, comment, answer and report; other people\'s words stay words', async ({ page, context }) => {
+  await set(page, { used: { [Q]: 1 } });
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByText('<b>Works well</b> for me')).toBeVisible();
   await page.getByRole('button', { name: 'Rate it' }).click();
@@ -284,7 +532,7 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
   await page.getByText('Rate single parts').click();
   await page.getByRole('radio', { name: '5 of 5' }).check();
   await page.getByRole('group', { name: 'Captions' }).getByRole('button', { name: 'Good' }).click();
-  await page.getByLabel('What do you like? (optional)').fill('Easy to follow');
+  await page.getByLabel('What does it do well? (optional)').fill('Easy to follow');
   await page.getByRole('button', { name: 'Publish my rating' }).click();
   await expect(page.getByText('Easy to follow')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Change your rating' })).toBeVisible();
@@ -369,11 +617,12 @@ test('on a phone: targets of 44 px, nothing wider than the screen, in both theme
     const page = await c.newPage();
     await set(page, { reset: true }); await set(page, { have: ['fast', Q, 2], own: 'my-show', handle: 'morning-light' });
     await page.goto('');
-    for (const [to, ready] of [['#/styles', '[data-testid=style-list]'], [`#/styles/${Q}`, '#st-comments'], ['#/styles/the-long-winded-person-of-it/a-name-that-somebody-really-did-type-out-in-full-for-a-style', '.rows'], ['#/profiles/my-show/share', '[data-testid=publish-confirm]']]) {
+    for (const [to, ready] of [['#/styles', '[data-testid=style-list]'], [`#/styles/${Q}`, '#st-comments'], ['#/styles/the-long-winded-person-of-it/a-name-that-somebody-really-did-type-out-in-full-for-a-style', '.rows'], ['#/styles/saved', '.empty'], ['#/profiles/my-show/share', '[data-testid=publish-confirm]']]) {
       await page.goto(to); await page.waitForSelector(ready);
       const wrong = await page.evaluate(() => {
         const main = document.querySelector('main')!; const out = main.scrollWidth > main.clientWidth ? [`${main.scrollWidth - main.clientWidth}px too wide`] : [];
         for (const el of main.querySelectorAll('button, select, input:not([type=radio]), a.btn, summary, fieldset label')) { const r = el.getBoundingClientRect(); if (r.width && (r.height < 43.5 || r.width < 43.5)) out.push(`${Math.round(r.width)}x${Math.round(r.height)} ${el.textContent?.trim().slice(0, 30)}`); }
+        for (const el of main.querySelectorAll('.btn')) if (el.scrollWidth > el.clientWidth + 1) out.push(`text out of its button: ${el.textContent?.trim()}`);
         return out;
       });
       expect(wrong, to).toEqual([]);
@@ -413,7 +662,7 @@ test('who may not write is sent to the reason, not told to change what they wrot
 });
 
 test('when the site takes in no more today, what was written stays, and reading goes on', async ({ page }) => {
-  await set(page, { handle: 'morning-light', own: 'my-show', refuse: ['busy', 30000] });
+  await set(page, { handle: 'morning-light', own: 'my-show', refuse: ['busy', 30000], used: { [Q]: 1 } });
   const said = 'The site takes in no more today. Nothing was stored there. Finding and getting styles still works. Try again tomorrow.';
   await page.goto(`#/styles/${Q}`);
   await page.getByRole('button', { name: 'Write a comment' }).click();
@@ -423,10 +672,10 @@ test('when the site takes in no more today, what was written stays, and reading 
   await expect(page.getByLabel('Your comment')).toHaveValue('Thank you for this');
   await page.getByRole('button', { name: 'Rate it' }).click();
   await page.getByRole('radio', { name: '4 of 5' }).check();
-  await page.getByLabel('What do you like? (optional)').fill('Easy to follow');
+  await page.getByLabel('What does it do well? (optional)').fill('Easy to follow');
   await page.getByRole('button', { name: 'Publish my rating' }).click();
   await expect(page.getByRole('form', { name: 'Your rating' })).toContainText(said);
-  await expect(page.getByLabel('What do you like? (optional)')).toHaveValue('Easy to follow');
+  await expect(page.getByLabel('What does it do well? (optional)')).toHaveValue('Easy to follow');
   await page.goto('#/profiles/my-show/share');
   await page.getByLabel('Good for (optional)').fill('Cooking at home');
   await page.getByTestId('publish-confirm').fill('morning-light/my-show');

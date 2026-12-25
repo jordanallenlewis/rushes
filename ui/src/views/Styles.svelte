@@ -13,10 +13,10 @@
 </script>
 
 {#if app.capsLoaded && !app.caps.hub}
-  <Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: 'Shared styles' }]} />
-  <EmptyState icon="profile" title="Shared styles are not open yet"><p>Until then you can send a style as a file: export it from one Rushes and import it in another.</p><a class="btn" href="#/profiles">Go to your profiles</a></EmptyState>
+  <Toolbar crumbs={[{ label: 'Your styles', href: '#/profiles' }, { label: 'Shared styles' }]} />
+  <EmptyState icon="profile" title="Shared styles are not open yet"><p>Until then you can send a style as a file: export it from one Rushes and import it in another.</p><a class="btn" href="#/profiles">Go to your styles</a></EmptyState>
 {:else if app.capsLoaded}
   {#if at.startsWith('share:')}{#key at}<ShareStyle profile={at.slice(6)} />{/key}
   {:else if at.includes('/')}{#key at}<StylePage id={at} />{/key}
-  {:else}{#key at}<BrowseStyles person={at.startsWith('@') ? at.slice(1) : ''} />{/key}{/if}
+  {:else}{#key at}<BrowseStyles person={at.startsWith('@') ? at.slice(1) : ''} saved={at === 'saved'} />{/key}{/if}
 {/if}

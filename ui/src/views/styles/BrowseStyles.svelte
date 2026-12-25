@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app } from '../../lib/app.svelte';
+  import { app, styleHref } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
-  import { KINDS, PACES, SORTS, sayCopy, sayOldList, trouble, type Trouble } from '../../lib/styleWords';
+  import { takeName } from '../../lib/projects';
+  import { shell } from '../../lib/shell.svelte';
+  import { KINDS, PACES, SCREENS, SORTS, sayCopy, sayOldList, styleOfLink, trouble, type Trouble } from '../../lib/styleWords';
   import type { StyleCard } from '../../lib/types';
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -13,31 +15,42 @@
   import SignedOutHere from '../../components/styles/SignedOutHere.svelte';
   import SignIn from '../../components/styles/SignIn.svelte';
   import StyleTile from '../../components/styles/StyleTile.svelte';
-  let { person = '' }: { person?: string } = $props();
+  let { person = '', saved = false }: { person?: string; saved?: boolean } = $props();
 
   let pane = $state<HTMLElement>(); let asking = $state(false); let typing: ReturnType<typeof setTimeout> | undefined;
   let theirs = $state.raw<StyleCard[] | null>(null); let theirPage = $state(1); let theirMore = $state(false); let theirCopy = $state<string | null>(null); let theirWhy = $state(''); let theirOld = $state<string | null>(null); let theirTrouble = $state.raw<Trouble | null>(null);
-  const list = $derived(person ? theirs : hub.styles); const wrong = $derived(person ? theirTrouble : hub.trouble);
-  const more = $derived(person ? theirMore : hub.more); const copy = $derived(person ? theirCopy : hub.copyOf);
-  const old = $derived(person ? theirOld : hub.listOld);
+  const list = $derived(saved ? hub.saved : person ? theirs : hub.styles); const wrong = $derived(saved ? null : person ? theirTrouble : hub.trouble);
+  const more = $derived(!saved && (person ? theirMore : hub.more)); const copy = $derived(saved ? null : person ? theirCopy : hub.copyOf);
+  const old = $derived(saved ? null : person ? theirOld : hub.listOld);
+  /** The list of everybody's styles: the one that is searched and sorted. */
+  const all = $derived(!person && !saved);
+  const forName = $derived.by(() => { const t = shell.takes.find((x) => x.take === hub.forTake); return t ? takeName(t) : hub.forTake; });
   /** Nothing is shared at all: there is nothing to search, so the page is an invitation. */
-  const nobody = $derived(!person && !!list && !list.length && !hub.filtered && !copy && !hub.loading);
+  const nobody = $derived(all && !!list && !list.length && !hub.filtered && !copy && !hub.loading);
   const mine = $derived(!!person && person === hub.handle);
   /** While there are only a few, the last place in the list asks for one more. */
-  const invite = $derived(!!list && list.length > 0 && list.length < 9 && !more && !copy && (person ? mine : !hub.filtered));
-  const title = $derived(person ? `Styles of ${person}` : 'Find a style');
+  const invite = $derived(!!list && list.length > 0 && list.length < 9 && !more && !copy && !saved && (person ? mine : !hub.filtered));
+  const title = $derived(saved ? 'Saved styles' : person ? `Styles of ${person}` : 'Find a style');
   $effect(() => { document.title = `${title} · Rushes`; });
 
   async function load(next = false) {
+    if (saved) return hub.readSaved();
     if (!person) return hub.search(next);
     try { const d = await app.client.stylesBy(person, next ? theirPage + 1 : 1); theirs = next ? [...(theirs ?? []), ...d.styles] : d.styles; theirPage = d.page; theirMore = d.more; theirCopy = d.copy_of; theirWhy = d.copy_because ?? ''; theirOld = d.list_old ?? null; theirTrouble = null; } catch (e) { theirTrouble = trouble(e); }
   }
   onMount(() => {
+    if (saved || !hub.saved) void hub.readSaved();
+    if (saved) return;
     if (person) { void load(); return; }
     if (!hub.styles || hub.copyOf) void hub.search(); else requestAnimationFrame(() => pane?.scrollTo({ top: hub.scroll }));
     return () => clearTimeout(typing);
   });
-  function type(v: string) { hub.q = v; clearTimeout(typing); typing = setTimeout(() => void hub.search(), 250); }
+  /** Somebody may put the link of a style in here. It opens that style's page, like a link would, and nothing more. */
+  function type(v: string) {
+    const linked = styleOfLink(v, hub.state?.address ?? '');
+    if (linked) { clearTimeout(typing); if (hub.q) { hub.q = ''; void hub.search(); } app.go({ view: 'styles', section: linked }); return; }
+    hub.q = v; clearTimeout(typing); typing = setTimeout(() => void hub.search(), 250);
+  }
   function find(e: SubmitEvent) { e.preventDefault(); clearTimeout(typing); void hub.search(); }
   $effect(() => { if (hub.handle) asking = false; });
   const menu = $derived([
@@ -48,28 +61,30 @@
   const reachable = $derived(!wrong || wrong.kind === 'other' || wrong.kind === 'busy');
 </script>
 
-<Toolbar crumbs={person ? [{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: person }] : [{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style' }]}>
+<Toolbar crumbs={person || saved ? [{ label: 'Your styles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: person || 'Saved' }] : [{ label: 'Your styles', href: '#/profiles' }, { label: 'Find a style' }]}>
   {#snippet trailing()}{#if reachable && menu.length}<ProjectMenu label="More: sign in, switch off" items={menu} down />{/if}{/snippet}
 </Toolbar>
 
-<main class="find" bind:this={pane} onscroll={() => { if (!person && pane) hub.scroll = pane.scrollTop; }}>
+<main class="find" bind:this={pane} onscroll={() => { if (all && pane) hub.scroll = pane.scrollTop; }}>
   <div class="wrap">
     <header>
-      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {hub.forTake}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if !person && !wrong}<p>{nobody ? 'Styles that people share, for you to use and change.' : 'Made by other people, shown on a short sample.'}</p>{/if}</div>
-      {#if !person && !wrong && !nobody}
-        <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search styles" placeholder="Search" maxlength="40" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
+      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if saved}<p>Only you see this list. It is kept on this computer.</p>{:else if all && !wrong}<p>{nobody ? 'Styles that people share, for you to use and change.' : 'Made by other people, shown on a short sample.'}</p>{/if}</div>
+      {#if all && !wrong && !nobody}
+        <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search styles" placeholder="Search, or paste a link" maxlength="200" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
       {/if}
     </header>
     {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
     <SignedOutHere />
+    {#if !person}<nav class="seg which" aria-label="Which styles"><a href={styleHref()} aria-current={saved ? undefined : 'page'}>All styles</a><a href={styleHref('saved')} aria-current={saved ? 'page' : undefined}>Saved{#if hub.saved?.length}<span class="n num">{hub.saved.length}</span>{/if}</a></nav>{/if}
     {#if person && wrong?.kind === 'gone'}
-      <EmptyState level={2} icon="profile" title={mine ? 'You share no style yet' : `${person} shares no style right now`}><p>{mine ? 'Open a profile of yours and choose “Share this style”. You see everything that becomes public before it does.' : 'Styles you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your profiles</a>{:else}<a class="btn" href="#/styles">Find another style</a>{/if}</div></EmptyState>
+      <EmptyState level={2} icon="profile" title={mine ? 'You share no style yet' : `${person} shares no style right now`}><p>{mine ? 'Open a style of yours and choose “Share this style”. You see everything that becomes public before it does.' : 'Styles you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your styles</a>{:else}<a class="btn" href="#/styles">Find another style</a>{/if}</div></EmptyState>
     {:else if wrong}<HubTrouble trouble={wrong} onagain={() => void load()} />
     {:else}
-      {#if !person && !nobody}
+      {#if all && !nobody}
         <div class="filters">
           <fieldset><legend class="sr-only">Kind of video</legend>{#each KINDS as k (k.id)}<label class:on={hub.kind === k.id}><input type="radio" name="kind" value={k.id} checked={hub.kind === k.id} onchange={() => { hub.kind = k.id; void hub.search(); }} />{k.label}</label>{/each}</fieldset>
-          <span class="picks"><select class="input" aria-label="Pace" value={hub.pace} onchange={(e) => { hub.pace = e.currentTarget.value; void hub.search(); }}>{#each PACES as p (p.id)}<option value={p.id}>{p.label}</option>{/each}</select>
+          <span class="picks"><select class="input" aria-label="Watched on" value={hub.screen} onchange={(e) => { hub.screen = e.currentTarget.value as typeof hub.screen; void hub.search(); }}>{#each SCREENS as p (p.id)}<option value={p.id}>{p.label}</option>{/each}</select>
+            <select class="input" aria-label="Pace" value={hub.pace} onchange={(e) => { hub.pace = e.currentTarget.value; void hub.search(); }}>{#each PACES as p (p.id)}<option value={p.id}>{p.label}</option>{/each}</select>
             <select class="input" aria-label="Order" value={hub.sort} onchange={(e) => { hub.sort = e.currentTarget.value as typeof hub.sort; void hub.search(); }}>{#each SORTS as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select></span>
         </div>
       {/if}
@@ -77,11 +92,13 @@
       {#if old}<p class="copy" data-testid="list-old" role="status"><Icon name="warn" size={14} /><span>{sayOldList(old)}</span></p>{/if}
       {#if !list}<ul class="grid" aria-busy="true" aria-label="Loading styles">{#each [1, 2, 3, 4, 5, 6] as n (n)}<li class="ghost"><div class="skeleton pic"></div><div class="skeleton l1"></div><div class="skeleton l2"></div></li>{/each}</ul>
       {:else if list.length}
-        <ul class="grid" aria-label="Styles" aria-busy={!person && hub.loading} data-testid="style-list">{#each list as s (s.id)}<StyleTile style={s} />{/each}
-          {#if invite}<li class="invite"><a href="#/profiles"><span class="pic"><Icon name="plus" size={20} /></span><b>Share one of yours</b><span>Any profile you made can become a style.</span></a></li>{/if}</ul>
+        <ul class="grid" aria-label="Styles" aria-busy={all && hub.loading} data-testid="style-list">{#each list as s (s.id)}<StyleTile style={s} />{/each}
+          {#if invite}<li class="invite"><a href="#/profiles"><span class="pic"><Icon name="plus" size={20} /></span><b>Share one of yours</b><span>Any style you made can be shared.</span></a></li>{/if}</ul>
         {#if more}<div class="next"><button class="btn lg" disabled={hub.loading} onclick={() => void load(true)}>{hub.loading ? 'Loading…' : 'Show more'}</button></div>{/if}
-      {:else if hub.filtered && !person}
-        <EmptyState level={2} icon="search" title="No style fits"><p>Try another word, or look at all of them.</p><div class="acts"><button class="btn" onclick={() => hub.clear()}>Show all styles</button></div></EmptyState>
+      {:else if saved}
+        <EmptyState level={2} icon="bookmark" title="Nothing saved yet"><p>Save a style on its page or its picture, and you find it here again, also without the internet.</p><div class="acts"><a class="btn" href={styleHref()}>Look at all styles</a></div></EmptyState>
+      {:else if hub.filtered && all}
+        <EmptyState level={2} icon="search" title={more ? 'None so far' : 'No style fits'}><p>{more ? 'The first styles do not fit. There are more to look through.' : 'Try another word, or look at all of them.'}</p><div class="acts">{#if more}<button class="btn" disabled={hub.loading} onclick={() => void load(true)}>{hub.loading ? 'Looking…' : 'Look further'}</button>{/if}<button class="btn" onclick={() => hub.clear()}>Show all styles</button></div></EmptyState>
       {:else}
         {#if nobody}<FirstStyle />{:else}<EmptyState level={2} icon="profile" title="No styles here"><p>There is nothing to show right now.</p><div class="acts"><button class="btn" onclick={() => void load()}>Try again</button></div></EmptyState>{/if}
       {/if}
@@ -122,7 +139,8 @@
   .ghost { display: grid; gap: var(--s-4); }
   .pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); }
   .l1 { width: 45%; height: 16px; } .l2 { width: 75%; height: 12px; }
-  .next, .acts { display: flex; justify-content: center; }
+  .which { justify-self: start; } .which .n { margin-left: var(--s-3); color: var(--c-muted); }
+  .next, .acts { display: flex; justify-content: center; gap: var(--s-4); }
   .acts { margin-top: var(--s-6); }
   @media (max-width: 600px) {
     .find { padding: var(--s-7) var(--s-6) var(--s-10); }

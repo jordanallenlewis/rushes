@@ -1017,6 +1017,7 @@ export interface ProfileHistory { profile: string; versions: ProfileVersion[] }
 export type StyleKind = 'camera' | 'screen' | 'narrated' | 'vertical';
 export type StylePace = 'tight' | 'natural' | 'loose';
 export type StyleSort = 'best' | 'new' | 'name';
+export type StyleScreen = 'wide' | 'upright' | 'square';
 export type StyleFacts = Record<string, string | number | boolean>;
 /** `confirm`: the site says that the account is `handle`'s, and nothing is saved before the person says that this is them. */
 export interface HubSignin { state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
@@ -1025,7 +1026,9 @@ export interface HubAccount { handle: string; may_write: boolean; /** What keeps
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
  * `here`: false on another device and through a proxy, where nothing is told about the account; `account`: false where the
  * server was started without it. `ending`: signed out here, and the site has not heard of it yet. */
-export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
+export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null; look?: StyleLook | null }
+/** A quick look at a style: the start of a project, drafted in it. `step`: the one it is at; `part`: 0 to 1. `seconds`: how much of the recording. */
+export interface StyleLook { id: string; style: string; take: string; state: 'running' | 'done' | 'failed' | 'stopped'; step: string; part: number; seconds: number; started: number; error: { message: string; fix: string } | null }
 export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
@@ -1035,13 +1038,19 @@ export interface StyleCard {
  * `list_old`: the date of the signed list when no newer one came for days. */
 export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
 export interface StyleVersion { version: number; changes: string; changed_settings: string[]; published_at: string }
-export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; rated_at: string }
+export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; /** What kind of video it was used for, '' when the person did not say. */ kind?: StyleKind | ''; rated_at: string }
 export interface SharedStyle extends StyleCard {
   good_for: string; not_for: string; licence: string; versions: StyleVersion[]; videos?: { title: string; url: string; site: string }[];
-  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>; copy_of: string | null; copy_because?: string; list_old?: string | null;
+  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>;
+  /** What was measured on the sample, by its name. */ measured?: Record<string, number>;
+  /** Your own use of it, known on this computer only: finished videos, and whether you tried it. */ used?: { videos: number; tried: boolean };
+  /** What the site takes now. */ takes?: { writing: boolean; publishing: boolean; rating_kind: boolean; videos: boolean };
+  copy_of: string | null; copy_because?: string; list_old?: string | null;
 }
 export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }
-export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; works_best_with: string[]; not_carried: string[] }
+export interface StyleSetting { key: string; label: string; about?: string; value: unknown; usual: unknown }
+/** `settings`: all it sets differently from the built-in style it starts from. */
+export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; settings?: StyleSetting[]; works_best_with: string[]; not_carried: string[] }
 export interface StyleComment { id: string; handle: string | null; author: boolean; text: string | null; at: string | null }
 export interface StyleThread extends StyleComment { replies: StyleComment[] }
 export interface StyleUpdate { profile: string; style: string; from: number; to: number | null; current: boolean; changes?: StyleChange[]; yours?: Record<string, unknown>; done: boolean; blocked: string | null }

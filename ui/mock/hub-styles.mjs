@@ -14,7 +14,8 @@ const style = (id, about, facts, more = {}) => ({
 
 export const STYLES = [
   style('paper-boat/quick-cuts', 'No waiting. Every pause is gone and the picture moves with the voice.', { 'cut.max_pause': 0.25, 'captions.style': 'highlight', 'captions.max_chars': 16, 'captions.size': 0.115, 'captions.position': 0.8, 'moves.style': 'energetic', 'sound.music': 'none' }, {
-    version: 3, rating: { count: 41, average: 4.6 }, good_for: 'Tips, reactions and anything under three minutes.', not_for: 'Long talks. It gets tiring after five minutes.', age: 40, changes: 'Captions sit a little higher, so nothing covers them.',
+    version: 3, more: [['brand_values.accent_color', 'Brand values: accent color', '#FFD75E', '', ''], ['picture.eq', 'Picture: eq', 'contrast=1.05:saturation=1.08', '', ''], ['audio.duck_hold', 'Audio: duck hold', 0.4, 1, 'Pauses in the speech shorter than this keep the music ducked']].map(([key, label, value, usual, about]) => ({ key, label, about, value, usual })),
+    rating: { count: 41, average: 4.6 }, good_for: 'Tips, reactions and anything under three minutes.', not_for: 'Long talks. It gets tiring after five minutes.', age: 40, changes: 'Captions sit a little higher, so nothing covers them.',
     videos: [{ title: 'Five kitchen tools I use every day', url: 'https://video.example.org/watch/five-tools', site: 'video.example.org' }, { title: 'How I plan a week', url: 'https://video.example.org/watch/plan-a-week', site: 'video.example.org' }],
   }),
   style('slow-river/calm-talk', 'Leaves the breaths in. Small captions, almost no movement.', { 'cut.max_pause': 1.4, 'cut.fillers': 'keep', 'captions.size': 0.055, 'captions.max_chars': 40, 'moves.style': 'off', 'sound.music': 'none' }, {

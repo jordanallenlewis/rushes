@@ -10,7 +10,7 @@
     const h = Math.min(66, 132 / ratio); const w = h * ratio;
     return { x: 80 - w / 2, y: 10 + (66 - h) / 2, w, h };
   });
-  const words = $derived(facts['captions.burn'] === false ? null : {
+  const words = $derived(facts['captions.burn'] === false || facts['captions.mode'] === 'off' ? null : {
     h: Math.min(12, Math.max(2.6, n('captions.size', 0.078) * box.h * 0.8)), w: Math.min(box.w * 0.82, n('captions.max_chars', 32) * n('captions.size', 0.078) * box.h * 0.42),
     y: box.y + Math.min(0.92, n('captions.position', 0.879)) * box.h,
   });
