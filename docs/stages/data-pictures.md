@@ -40,8 +40,9 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
   week in a column that is called week, and `2021-W05` everywhere. Lines need rows in their order: months by the alphabet are asked about, and so are dates like `03/04/2021`,
-  unless they stand in even steps. Weeks, months, days or hours without their year that do not stand in their order (51, 52, 1, 2, or by the clock 2200, 2300, 0, 100) are asked about in
-  every kind. So are the numbers of any other column that rise, fall once and end below where they began (30, 40, 10, 20). Years like 2001 are sure, and other numbers without an order are sorted.
+  unless they stand in even steps. Weeks, months, days or hours that are written as numbers without their year and go up and down (51, 52, 1, 2, or by the clock 2200, 2300, 0, 100) are asked about in
+  every kind. So are the numbers of any other column that look like one run cut in two (30, 40, 10, 20, or from high to low 20, 10, 40, 30). Rows that only fall count as from new to old and are
+  turned round, and other numbers are sorted, also the years of a column that is called year. Names and times like `22:00` stay as they stand in the file.
 - **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. Small letters (`25.1n` beside `78.6w`) are read when both columns have them;
   in a column that stands alone they are asked about. A short name like `long` is a place only beside its partner (`lat`) and with values on the globe: "Long" beside "Short" is none.
   Rows that have no place, no reach or no value for the size of their dot are refused with their lines, and so are ones whose dot would be too small to be seen beside the largest, also
@@ -115,7 +116,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `kind`, `file` | the picture, and the table in the project's `data` folder |
 | `title` | the one idea, in a few words |
 | `source` | who measured it: always shown |
-| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers. A column of latitudes or longitudes is never taken for either, and Rushes asks when a name like "Long" leaves that open, or when the title names another column. What was taken is written into the document |
+| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers. A column of latitudes or longitudes is never taken for either. When a short name like "Long" or "lat" leaves open whether it is one, Rushes asks, unless it is the only column of numbers; it also asks when the title names another column. What was taken is written into the document |
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file; several lines: a list, one for each, such as `[" °C", " mm"]`), fewer decimals than the file has. An average has one more than the file |
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
