@@ -44,7 +44,9 @@ def check_publishable(outdir: Path) -> None:
         why = f"the master failed its QA gates {qa.get('failed') or []}"
     elif r.get("status") != "done" or q.get("status") != "done":
         why = f"render is {r.get('status', 'not run')} and qa is {q.get('status', 'not run')} (both must be done)"
-    elif changed := [n for n, key in (r.get("made_with") or {}).items() if result_key(stages.get(n)) != key]:
+    elif not isinstance(made := r.get("made_with", {}), dict):
+        why = "the record of what the master was made from is damaged"
+    elif changed := [n for n, key in made.items() if result_key(stages.get(n)) != key]:
         why = f"{', '.join(changed)} changed or failed after the master was rendered"
     elif str(q.get("at", "")) < str(r.get("at", "")):
         why = "qa ran before the latest render: the master on disk was never gated"

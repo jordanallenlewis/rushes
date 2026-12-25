@@ -238,6 +238,60 @@ def test_a_video_of_a_version_that_noted_nothing(desk):
     refused(desk)
 
 
+def rewrite(desk, change) -> None:
+    state = desk.take / "_rushes/t/state.json"
+    doc = json.loads(state.read_text())
+    change(doc["stages"])
+    state.write_text(json.dumps(doc))
+
+
+def test_a_skipped_or_unknown_step_hides_no_outdated_video(desk):
+    """A version that noted nothing stamps a skipped step in every run, and may not know a step at all."""
+    finished(desk)
+
+    def older(stages):
+        del stages["render"]["made_with"], stages["captions"]
+        stages["matte"] = {"status": "skipped", "at": "9999-01-01T00:00:00"}
+
+    rewrite(desk, older)
+    check_publishable(desk.take / "_rushes/t")
+    desk.values["cut.fade_ms"] = 9
+    assert run(desk.ctx(), stop="cut")
+    assert "cut changed" in refused(desk)
+
+
+def test_a_step_made_elsewhere_for_now_stands(desk, monkeypatch):
+    """The worker was busy, so matte was made here: a cached run counts it as finished, and so does publishing."""
+    finished(desk)
+
+    def fallback(stages):
+        stages["matte"] |= {"planned_key": stages["matte"]["key"], "key": "made here"}
+        stages["render"]["made_with"] |= {"matte": "made here", "cut": "the key before"}
+
+    rewrite(desk, fallback)
+    monkeypatch.setattr(pipeline, "_planned_worker_busy", lambda ctx, st: True)
+    refused(desk)
+    pipeline._note_made_with(desk.ctx(), ran=True)
+    check_publishable(desk.take / "_rushes/t")
+
+
+def test_a_later_step_that_fails_does_not_make_the_video_old(desk):
+    finished(desk)
+    desk.stages["thumbnails"] = desk.step("thumbnails", ["thumbnails"], ["work/qa.json"])
+    desk.mp.setattr(pipeline, "STAGE_NAMES", [*NAMES, "qa", "thumbnails"])
+    desk.fail = {"thumbnails"}
+    rewrite(desk, lambda stages: stages["render"]["made_with"].update(cut="the key before"))
+    assert not run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+
+
+@pytest.mark.parametrize("bad", [5, [1], "x"])
+def test_a_damaged_note_of_what_made_the_video_is_no_yes(desk, bad):
+    finished(desk)
+    rewrite(desk, lambda stages: stages["render"].update(made_with=bad))
+    assert "damaged" in refused(desk)
+
+
 def test_a_step_after_the_video_waits_for_nobody_once_it_is_made(desk):
     """The covers failed once, the cut was asked for and signed, and the new video is made without them."""
     finished(desk)

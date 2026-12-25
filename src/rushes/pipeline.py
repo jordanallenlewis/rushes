@@ -1464,25 +1464,41 @@ def result_key(record: dict | None) -> str | None:
 
 def _note_made_with(ctx: Ctx, *, ran: bool) -> None:
     """The video on disk is that of these steps. Before a run (``ran`` False) it is noted for a video of a version that did
-    not: nothing it is made from is newer. After one that ended well: a step was made again without changing the video, so
-    it stands with the new result; that is looked at, not assumed."""
+    not: nothing it is made from is newer. After one: a step was made again without changing the video, so
+    it stands with the new result; that is looked at, not assumed. A step that failed leaves it as it was."""
     records = load_state(ctx)["stages"]
     render = records.get("render") or {}
     if render.get("status") != "done" or (not ran and "made_with" in render):
         return
     now_ = _before_render(ctx)
+    if not ran:  # a step without a record was not there when that version made the video
+        now_ = {n: k for n, k in now_.items() if n in records}
     if None in now_.values() or now_ == render.get("made_with"):
         return
+    made = [n for n, k in now_.items() if k != "skipped"]
     if ran:
-        kept, stages = importlib.import_module(".kept", __package__), load_stages()
-        if not all(kept.finished(ctx, stages[n]) for n in ["render", *(n for n, k in now_.items() if k != "skipped")]):
+        stages, skip = load_stages(), ctx.p("stages.skip") or []
+        if not all(n in made or n in skip for n in now_):
             return
-    elif any(str(records[n].get("at", "")) > str(render.get("at", "")) for n in now_):
+        if not all(_stands(ctx, stages[n], records[n]) for n in ["render", *made]):
+            return
+    elif any(str(records[n].get("at", "")) > str(render.get("at", "")) for n in made):
         return
     with STATE_LOCK:
         st = load_state(ctx)
         st["stages"]["render"]["made_with"] = now_
         write_artifact(state_path(ctx), "state", st)
+
+
+def _stands(ctx: Ctx, st: Stage, record: dict) -> bool:
+    """Whether a run would take the result in place as it is, also one made here while its worker is busy (``_run_stage``)."""
+    if importlib.import_module(".kept", __package__).finished(ctx, st):
+        return True
+    planned = record.get("planned_key")
+    try:
+        return bool(planned) and planned == cache_key(ctx, st) and _planned_worker_busy(ctx, st)
+    except (OSError, RushesError):
+        return False
 
 
 def _answered(ctx: Ctx) -> None:
@@ -1563,7 +1579,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
                     _open_edit().end(ctx)
             if ok:
                 _answered(ctx)
-                _note_made_with(ctx, ran=True)
+            _note_made_with(ctx, ran=True)  # also when a step after the video failed
             return ok
     finally:
         _release_when_done(lock, [ctx])

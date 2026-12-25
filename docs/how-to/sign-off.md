@@ -15,7 +15,8 @@ Sign-off is off in every built-in profile: `rushes run` goes straight through, a
 signoff = true
 ```
 
-or for one run with `--set review.signoff=true`. Switching it does not re-render anything (no stage reads the key).
+or for one run with `--set review.signoff=true`. Switching it makes the cut again, and what follows from it: a run
+without sign-off pads the start of the video by itself.
 
 ## The loop
 
