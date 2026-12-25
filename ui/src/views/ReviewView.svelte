@@ -166,7 +166,7 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
-  const canEdit = $derived(!saving && (app.caps.live_edit || (!activeId && (!runId || ended))));
+  const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
   const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
@@ -504,12 +504,14 @@
     saving = true;
     try {
       await asking; // it reads the same files
+      s.sent = s.changes;
+      const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
-        if (r.waiting) sent = JSON.stringify([s.changes, s.fb.votes]);
+        if (r.waiting) sent = as;
         else await s.written(r);
         const why = notApplied(r);
         if (why) app.toast('info', `Not applied: ${why}`);

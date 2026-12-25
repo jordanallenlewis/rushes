@@ -18,7 +18,7 @@ describe('Agent conversation', () => {
     const say = (text: string, more: Partial<Pending> = {}): Pending => ({ text, point: { at: 1 }, mode: 'change', ...more }) as Pending;
     expect(nextTurn([say('Louder')], true, false)).toBeUndefined();
     expect(nextTurn([say('Louder')], true, false, true)?.text).toBe('Louder');
-    const queue = [say('a', { held: true }), say('b', { why: 'That is gone.' }), say('c', { point: { at: 1, part: 'music' } as never }), say('d')];
+    const queue = [say('a', { held: 'x' }), say('b', { why: 'That is gone.' }), say('c', { point: { at: 1, part: 'music' } as never }), say('d')];
     expect(nextTurn(queue, true, false, true)?.text).toBe('d');
     expect(nextTurn(queue, false, false, true)?.text).toBe('c'); // a part of the storyboard waits for the end of the run
   });

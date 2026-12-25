@@ -15,6 +15,7 @@ Invariants:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -42,7 +43,8 @@ from ..storyboard import read
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
 from ..util import log
 
-EARLY = "early"  # work/early: the captions step run before the slow picture steps, for the player only
+EARLY = "early"  # work/early/<cut>: the captions step run before the slow picture steps, for the player only
+DONE = "done"
 CLIP = "clip.json"  # marks a light copy folder of an overlay or a finished piece, which nobody else uses
 CLIP_KEEP_S = 7 * 86400
 CLIP_SIDE = 1280
@@ -310,17 +312,19 @@ class EarlyCtx(Ctx):
         return self.outdir
 
 
-def early(ctx: Ctx, stamp: str) -> Path | None:
-    """The folder whose ``work/captions.ass`` shows the captions of this cut before the captions step had its turn, and
-    whose overlays hold a plain card for every graphic. None when they cannot be made yet."""
+def early_folder(run: Path, stamp: str) -> Path:
+    return run / "work" / EARLY / hashlib.sha256(stamp.encode()).hexdigest()[:16]
+
+
+def early(ctx: Ctx, folder: Path) -> None:
+    """Fill ``folder``: its ``work/captions.ass`` shows the captions of this cut before the captions step had its turn,
+    and its overlays hold a plain card for every graphic. ``DONE`` is there when it is ready, or cannot be made."""
     from ..draft import place_placeholders  # noqa: PLC0415
     from ..stages import captions as step  # noqa: PLC0415
 
-    folder = ctx.outdir / "work" / EARLY
-    done = folder / "stamp"
-    if done.is_file() and done.read_text(encoding="utf-8") == stamp:
-        return folder if (folder / "work/captions.ass").is_file() else None
-    shutil.rmtree(folder, ignore_errors=True)
+    older = sorted((p for p in folder.parent.glob("*") if p != folder), key=lambda p: p.stat().st_mtime_ns)
+    for p in [folder, *older[:-1]]:  # the last one may be on its way to a page
+        shutil.rmtree(p, ignore_errors=True)
     (folder / "work").mkdir(parents=True)
     for name in (*(p.name for p in (ctx.outdir / "work").glob("*.json")), "voice.wav"):
         src = ctx.outdir / "work" / name
@@ -341,8 +345,7 @@ def early(ctx: Ctx, stamp: str) -> Path | None:
     except Exception as e:  # noqa: BLE001 - the captions then come with their own step
         log(f"live edit: no early captions ({type(e).__name__}: {e})")
         (folder / "work/captions.ass").unlink(missing_ok=True)
-    done.write_text(stamp, encoding="utf-8")
-    return folder if (folder / "work/captions.ass").is_file() else None
+    (folder / DONE).touch()
 
 
 # ------------------------------------------------------------------------------------------------------------ the plan
@@ -382,11 +385,13 @@ class Plans:
         """Start on the light copies as soon as the recording is known, so the picture is there when the plan is."""
         try:
             ing = read_artifact(run / "work/ingest.json", "ingest")
-            row = _row(Path(ing["main"]), take)
+            row, voice = _row(Path(ing["main"]), take), _voice(ing, take)
         except (OSError, KeyError, ValueError, RushesError):
             return
-        if row["kind"] == "video":
-            self.copies.want(f"{run}|early", _jobs(row, read.pieces_of(row)))
+        jobs = _jobs(row, read.pieces_of(row)) if row["kind"] == "video" else []
+        if voice["file"] is not None and not voice["file"].is_file():
+            jobs.insert(0, (voice["file"], lambda: read.voice_files(voice["row"])))
+        self.copies.want(f"{run}|early", jobs)
 
     def build(self, ctx: Ctx) -> dict:
         """The answer of ``GET /live``. ``{"state": "none"}`` while there is no cut."""
@@ -493,10 +498,14 @@ class Plans:
                 "work/broll.json",
                 "work/layout.json",
             )
-            folder = early(ctx, _stamp(run, (*names, "work/voice.wav", "../../edits.json")))
-            if folder is not None:
+            folder = early_folder(run, _stamp(run, (*names, "work/voice.wav", "../../edits.json")))
+            if (folder / DONE).is_file():
                 cards = folder / "work"
-                ass = ass or folder / "work/captions.ass"
+                ass = ass or cards / "captions.ass"
+            else:  # it takes a second or more: the picture and the voice play meanwhile
+                jobs.insert(0, (folder / DONE, functools.partial(early, ctx, folder)))
+                if burn and ass is None:
+                    stand_ins.append({"id": "captions", "say": "The captions come in a moment.", "ready": False})
         letters = None
         if burn and ass is not None and ass.is_file():
             brand = str(ctx.p("brand_values.font_dir") or "")
@@ -555,7 +564,8 @@ class Plans:
         if looks["sound"] and fresh("work/sfx.json") and (work / "mix_sfx.wav").is_file():
             sound = "mix_sfx"
         voice = _voice(ing, take)
-        if voice["file"] is not None and not voice["file"].is_file():
+        spoken = voice["file"] is None or voice["file"].is_file()
+        if not spoken:
             jobs.insert(0, (voice["file"], lambda: read.voice_files(voice["row"])))
         if not looks["sound"]:
             stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
@@ -594,7 +604,7 @@ class Plans:
             "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": [[a, b, c or {}] for a, b, c in shades],
             "moves": moves, "dissolves": dissolves, "layers": layers, "captions": letters,
             "sound": {
-                "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"], "offset": voice["offset"],
+                "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"] if spoken else None, "offset": voice["offset"],
                 "stamp": _stamp(run, (f"work/{sound}.wav",)),
             },
             "fade_in": float(edl.get("fade_in_s") or 0), "fade_out": float(edl.get("fade_out_s") or 0),

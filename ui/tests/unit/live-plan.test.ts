@@ -114,8 +114,8 @@ describe('what the player gets', () => {
     const board = liveBoard(plan, urls);
     expect(board.shots.map((s) => [s.at, s.dur])).toEqual([[0, 2], [2, 2], [4, 2]]);
     expect(board.shots[1].picture).toMatchObject({ kind: 'video', source: 'main', from: 10 });
-    expect(board.inserts.map((i) => Math.round(i.at * 30))).toEqual([117, 120, 135]);
-    expect(board.inserts[0].draw!.opacity!(117 / 30)).toBeCloseTo(1 / 7, 5);
+    expect(board.inserts!.map((i) => Math.round(i.at * 30))).toEqual([117, 120, 135]);
+    expect(board.inserts![0].draw!.opacity!(117 / 30)).toBeCloseTo(1 / 7, 5);
     expect(board.shots[1].draw!.transform!(119 / 30)).toMatch(/scale\(1\.2/);
   });
   it('fades a layer inside its own time', () => {

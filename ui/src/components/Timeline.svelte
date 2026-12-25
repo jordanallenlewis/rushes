@@ -271,7 +271,7 @@
     if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
     else if (dragging.kind === 'layer') {
       const dx = e.clientX - dragging.x;
-      if (dragging.moved || Math.abs(dx) > dragging.slop) dragging = { ...dragging, moved: true, to: dragged(dragging.from, dragging.mode, dx * dragging.perPx, holdOn, 8 * dragging.perPx, dur) };
+      if (dragging.moved || Math.abs(dx) > dragging.slop) dragging = { ...dragging, moved: true, to: dragged(dragging.from, dragging.mode, dx * dragging.perPx, holdOn, e.altKey ? 0 : 8 * dragging.perPx, dur) };
     } else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: clampT(clampT(dragging.t0 + dragging.off + (e.clientX - dragging.x) * dragging.perPx) - dragging.off) };
   }
   function up(e?: PointerEvent) {

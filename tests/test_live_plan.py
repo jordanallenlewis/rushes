@@ -74,7 +74,9 @@ def test_pieces_are_the_frames_the_render_reads(sample_run, monkeypatch):
     # everything it names is there to be played
     main = doc["sources"]["main"]
     assert all(main["files"]) and doc["ready"]["captions"] and doc["ready"]["film"] and not doc["stand_ins"]
-    assert doc["captions"]["events"] and doc["captions"]["w"] / doc["captions"]["h"] == pytest.approx(doc["width"] / doc["height"], 0.01)
+    assert doc["captions"]["events"] and doc["captions"]["w"] / doc["captions"]["h"] == pytest.approx(
+        doc["width"] / doc["height"], 0.01
+    )
 
 
 def test_a_held_stretch_is_one_frame(sample_run, monkeypatch):
@@ -99,7 +101,10 @@ def test_an_old_layer_is_not_shown_on_a_new_cut(sample_run):
     gone = doc["pieces"].pop()
     doc["runtime"] = gone["t0"] if "t0" in gone else gone["f0"] / (before["fps"][0] / before["fps"][1])
     edl.write_text(json.dumps(doc))
-    now = Plans().build(ctx)
+    plans = Plans()
+    first = plans.build(ctx)  # it plays at once; the captions of the new cut follow
+    assert first["captions"] is None and first["making"] and "captions" in [s["id"] for s in first["stand_ins"]]
+    now = built(ctx, plans)
     assert before["moves"] is not None and before["sound"]["mix"]
     assert now["moves"] == [] and now["dissolves"] == [] and now["sound"]["mix"] is None and not now["ready"]["film"]
     assert not now["ready"]["captions"] and now["captions"]["events"]  # its own captions, made early
@@ -120,12 +125,13 @@ def test_the_early_captions_leave_the_run_alone(sample_run):
 
     was = seen()
     final = live_plan.captions(out / "work/captions.ass", lambda *_: "", lambda _: [1, 0.8, 0.2])
-    doc = Plans().build(ctx)
+    doc = built(ctx)
     assert seen() == was
     assert doc["captions"]["events"] == final["events"]  # the same step on the same words: the same captions
-    stamp = (early / "stamp").stat().st_mtime_ns
-    Plans().build(ctx)
-    assert (early / "stamp").stat().st_mtime_ns == stamp  # made once for a cut
+    made = [(p, p.stat().st_mtime_ns) for p in early.glob(f"*/{live_plan.DONE}")]
+    assert len(made) == 1
+    assert Plans().build(ctx)["making"] == 0
+    assert [(p, p.stat().st_mtime_ns) for p in early.glob(f"*/{live_plan.DONE}")] == made  # once for a cut
 
 
 def test_nothing_to_play_before_there_is_a_cut(sample_run):
@@ -154,7 +160,18 @@ def test_the_colour_of_the_plan_is_read_as_curves():
 
 def test_an_overlay_clip_keeps_its_transparency(tmp_path):
     src = tmp_path / "card.mov"
-    make = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red@0.5:s=64x36:r=30:d=0.3,format=rgba", "-c:v", "ffv1", str(src)]
+    make = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red@0.5:s=64x36:r=30:d=0.3,format=rgba",
+        "-c:v",
+        "ffv1",
+        str(src),
+    ]
     subprocess.run(make, check=True)
     what = live_plan.clip_copy(src, tmp_path / "copy", 320)
     assert what["alpha"] and what["file"].suffix == ".webm"
