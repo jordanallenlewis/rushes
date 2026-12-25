@@ -266,7 +266,7 @@ _PIP = re.compile(
     r"(?:(?P<what>[\"']?rushes\[(?P<extras>[\w, -]+)\][\"']?)|(?=\"nvidia-|--force-reinstall --no-deps |\"earshot @ ))"
 )
 _IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.)?")
-_PLAYWRIGHT = re.compile(r"(?<=&& )playwright install\b")
+_PLAYWRIGHT = re.compile(r" && playwright install\b")
 _ELSEWHERE = re.compile(
     r"(?:\bOn [^\n]{1,80}, run|\bOn the other computer|\bremote worker): [^\n]*$"
 )  # what follows is for another computer
@@ -358,9 +358,8 @@ def fit(text: str) -> str:
 
     text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
     if how != "docker":
-        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: f"{_python()} -m playwright install"), text)
-    if sys.platform == "win32":  # the PowerShell that Windows brings knows no &&
-        text = text.replace(" && ", "; ")
+        then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
+        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: f"{then}{_python()} -m playwright install"), text)
     return text
 
 

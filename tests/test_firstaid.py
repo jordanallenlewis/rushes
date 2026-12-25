@@ -392,16 +392,21 @@ def test_a_command_for_another_computer_stays(how, installed):
         "The step runs here. On Jane's PC (2), run: python -m pip install 'rushes[gpu]'",
         'asr: remote worker: faster-whisper is not installed: pip install "rushes[asr]"',
         "On the other computer: install the matte extra (pip install 'rushes[matte]')",
+        "Then cd app && pip install -r requirements.txt && make",
+        f"On mac-mini, run: {BOTH}",
         "So you type pip install numpy, and then playwright install, and it works.",
         'He says "pip install rushes" and then pip install -U rushes, and python -m pip install torch.',
     ],
 )
-def test_words_of_people_and_steps_for_another_computer_stay(how, text, installed):
+@pytest.mark.parametrize("system", ["linux", "win32"])
+def test_words_of_people_and_steps_for_another_computer_stay(how, text, system, installed, monkeypatch):
     installed(how)
+    monkeypatch.setattr(firstaid.sys, "platform", system)
     assert firstaid.fit(text) == text
 
 
 def test_only_the_step_after_the_other_computers_line_is_changed(installed):
+    """Also in one text of several lines."""
     installed("pipx")
     text = f"On mac-mini, run: {BOTH}\n{ASR}"
     assert (
