@@ -47,6 +47,7 @@ test('a run is started there and followed here', async ({ page }) => {
   const run = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/mesh/${DEVICE}/api/takes/sample-take/run`);
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Command' }).fill('run again');
+  await expect(page.getByRole('option', { name: /^Run (again|from the start)/ }).first()).toHaveAttribute('aria-selected', 'true'); // the page is there
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: /^(Run|Start)/ }).last().click();
   expect((await run).ok()).toBe(true);
