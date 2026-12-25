@@ -2837,6 +2837,8 @@ def cmd_edits(args: argparse.Namespace) -> int:
     if wrong := next((k for k, actions in goes.items() if getattr(args, k) and args.action not in actions), None):
         flag = "--" + wrong.replace("_", "-")
         raise RushesError("usage", f"{flag} does nothing with {args.action}", fix=f"it goes with {', '.join(goes[wrong])}")
+    if args.what and args.action == "list":
+        raise RushesError("usage", f"list takes the take folder only, not {' '.join(args.what)}", fix="rushes edits list <take>")
     if args.action == "table":
         text = edit_effects.markdown()
         _out(args, {"rows": edit_effects.table(_load(args))}, text.rstrip("\n"))

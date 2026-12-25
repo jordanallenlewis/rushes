@@ -98,6 +98,7 @@ def test_an_option_that_does_nothing_here_is_refused(take, edits):
     for action, *what in (["list"], ["compare", "start"]):
         for option in ("--dry-run", "--markdown"):
             assert option in edits(action, *what, option, code=2)["message"]
+    assert "junk" in edits("list", "junk", code=2)["message"]
     assert "--only" in edits("undo", "--only", "--together", code=2)["message"]
     assert now(take) == before and edits("list")["versions"] == []
 
