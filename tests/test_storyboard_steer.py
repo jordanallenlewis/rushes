@@ -219,3 +219,12 @@ def test_places_agree_with_the_page(it):
         entries = {f"order/{k}": {"rank": r} for k, r in ranks.items()}
         kept = [r["id"] for r in edits.resolve(t.doc, t.said, entries)["parts"] if r["keep"]]
         assert kept.index(A) == to
+
+
+def test_pictures_chosen_by_hand_leave_no_flash_in_the_view(it):
+    """The agent's view shows them as the build lays them (#994)."""
+    it.do({"do": "no_picture", "part": 2}, {"do": "no_picture", "part": 3})
+    it.do({"do": "picture", "part": 1, "file": "low-water.mp4", "word": "harbour", "seconds": 0.8})
+    it.do({"do": "picture", "part": 2, "file": "map.png"})
+    a, b = (part(it.view(), k)["pictures"][0] for k in (A, B))
+    assert abs(a["at"] + a["seconds"] - b["at"]) < 0.01 and "runs up to the picture next to it" in a["note"]

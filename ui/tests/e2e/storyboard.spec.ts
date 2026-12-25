@@ -598,3 +598,14 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) t
   }
   await context.close();
 });
+
+test('says that a clip runs on into the next part, and why (#994)', async ({ page }) => {
+  const own = data.board.beats[2];
+  const on = { kind: 'clip', file: 'low-water.mp4', from: 3.5, hold: 0.8, runs_on: true, otherwise: { kind: 'speaker' }, more: [{ kind: 'clip', file: 'harbour.mov', from: 0, hold: 1.5, start: { word: 'water', t: 12.8 } }] };
+  const why = 'low-water.mp4 runs on until harbour.mov comes, so that the speaker is not seen for only 0.8 s between them.';
+  await open(page, { board: { ...data.board, beats: data.board.beats.map((b: { id: string }) => (b === own ? { ...own, seen: on, why } : b)) } });
+  await page.locator('.cell').nth(2).click();
+  await expect(page.getByText('runs on until harbour.mov comes').first()).toBeVisible();
+  await expect(page.getByText('“low water” runs on').first()).toBeVisible();
+  await expect(page.getByText('Then your clip “harbour”').first()).toBeVisible();
+});

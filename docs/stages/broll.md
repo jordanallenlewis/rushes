@@ -113,6 +113,10 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    It also checks every interior frame of each span on the final master, including both sides of piece and
    overlay borders. A large change from both neighbours that immediately reverses fails the gate.
    `info.broll_flash_frames` lists zero-based master indices including the intro.
+   A storyboard never proposes such a gap (`src/rushes/storyboard/run_on.py`): the first clip runs on until the second
+   one comes, also over the start of the next part. Where its file is too short for that the second clip is left out. The part
+   says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
+   same way, on the page and in the video.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
