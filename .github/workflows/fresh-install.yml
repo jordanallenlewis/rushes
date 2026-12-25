@@ -5,7 +5,10 @@ name: Fresh install
 #   hits it. Runs the suite plus a real faster-whisper (tiny) transcription.
 # - wheel: builds the wheel once, then on Linux, macOS (arm64) and Windows, for every supported Python, installs it
 #   the three documented ways (a clean venv with pip, pipx, uvx) and runs `rushes --version`, `rushes doctor` and the
-#   README's first run on the CC0 sample take, CPU only.
+#   README's first run on the CC0 sample take, CPU only. One Python per system also takes the whole walk of a stranger
+#   (scripts/ci/install_walk.py): pip, pipx, uv tool, uvx and git without Node.js, each installed twice, given a missing part
+#   with the command Rushes prints, and removed; then no ffmpeg, no network, a download that breaks, a full disk, an old Python.
+# - published: nightly and on demand, what is on PyPI and ghcr.io right now, on the same three systems.
 # Where: GitHub-hosted runners only (see ci.yml). macOS and Windows are the separate job wheel-macos-windows, behind ONE
 # switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS ("off" skips them). Not a required check.
 # Kept cheap: nightly, on tags, on pull requests / main pushes that touch packaging, and once per merge-queue group
@@ -27,6 +30,8 @@ on:
       - .dockerignore
       - .github/workflows/fresh-install.yml
       - .github/workflows/release.yml
+      - scripts/ci/install_walk.py
+      - src/rushes/firstaid.py
       # as under pull_request: an audio-chain change that reaches main also runs the fresh-asr sample take (#211)
       - src/rushes/audio/**
       - src/rushes/audiolab.py
@@ -46,6 +51,8 @@ on:
       - .dockerignore
       - .github/workflows/fresh-install.yml
       - .github/workflows/release.yml
+      - scripts/ci/install_walk.py
+      - src/rushes/firstaid.py
       # the wheel (3.13) cell renders the sample take from a fresh asr transcript: run it on changes to the audio chain and
       # its QA too, not only on packaging (#211 went red on main for a day because no PR ran this path)
       - src/rushes/audio/**
@@ -135,7 +142,7 @@ jobs:
     env: {PYTHONUTF8: "1", PIP_DISABLE_PIP_VERSION_CHECK: "1"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts"}
+        with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts\nscripts/ci"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: wheel, path: dist/}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -214,6 +221,13 @@ jobs:
           done
           echo "$failures of $RUNS Quickstarts failed" >> "$GITHUB_STEP_SUMMARY"
           test "$failures" -eq 0
+      - name: The walk of a stranger (every way to install, twice, removed again; the usual faults)
+        if: matrix.python == '3.13'
+        timeout-minutes: 30
+        env:
+          PY: ${{ steps.py.outputs.python-path }}
+          GIT_REF: git+https://github.com/${{ github.repository }}@${{ github.sha }}
+        run: python scripts/ci/install_walk.py --python "$PY" --wheel "$WHEEL" --git "$GIT_REF" --work "$RUNNER_TEMP/walk"
       - name: Upload the run's reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,7 +244,7 @@ jobs:
     if: vars.FRESH_INSTALL_MACOS_WINDOWS != 'off'
     needs: build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60  # with the walk
     permissions: {contents: read}
     strategy:
       fail-fast: false
@@ -244,7 +258,7 @@ jobs:
     env: {PIP_DISABLE_PIP_VERSION_CHECK: "1"}  # no PYTHONUTF8: it hides faults that people on Windows would meet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts"}
+        with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts\nscripts/ci"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: wheel, path: dist/}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -307,6 +321,13 @@ jobs:
           cp -R examples/sample-take "$RUNNER_TEMP/my-take" && rm "$RUNNER_TEMP/my-take/transcript.json"
           "$VENV_BIN/rushes" run "$RUNNER_TEMP/my-take" --profile talking-head
           test -s "$RUNNER_TEMP/my-take/_rushes/talking-head/out/master.mp4"
+      - name: The walk of a stranger (every way to install, twice, removed again; the usual faults)
+        if: matrix.python == '3.11'
+        timeout-minutes: 30
+        env:
+          PY: ${{ steps.py.outputs.python-path }}
+          GIT_REF: git+https://github.com/${{ github.repository }}@${{ github.sha }}
+        run: python scripts/ci/install_walk.py --python "$PY" --wheel "$WHEEL" --git "$GIT_REF" --work "$RUNNER_TEMP/walk"
       - name: Upload the run's reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -314,3 +335,69 @@ jobs:
           name: fresh-${{ matrix.os }}-${{ matrix.python }}
           path: ${{ runner.temp }}/sample-take/_rushes/talking-head/out/*.json
           if-no-files-found: ignore
+
+  published:
+    # What someone gets who follows docs/how-to/install.md today: the newest release on PyPI, not this commit.
+    name: published (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions: {contents: read}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults: {run: {shell: bash}}
+    env: {PIP_DISABLE_PIP_VERSION_CHECK: "1"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: "examples/sample-take\n.github/scripts"}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py
+        with: {python-version: "3.13"}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {enable-cache: false}
+      - name: ffmpeg from the OS package manager
+        run: |
+          case "$RUNNER_OS" in
+            Linux) .github/scripts/apt-install.sh ffmpeg ;;
+            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;  # plain ffmpeg has no libass
+            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - name: pipx install rushes, doctor and the sample take
+        env:
+          PIPX_HOME: ${{ runner.temp }}/pipx
+          PIPX_BIN_DIR: ${{ runner.temp }}/pipx-bin
+          PY: ${{ steps.py.outputs.python-path }}
+        run: |
+          python -m pip install --user -q pipx
+          python -m pipx install --python "$PY" rushes
+          rushes="$PIPX_BIN_DIR/rushes"
+          "$rushes" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          "$rushes" doctor
+          cp -R examples/sample-take "$RUNNER_TEMP/sample-take"
+          "$rushes" run "$RUNNER_TEMP/sample-take" --profile talking-head --hardware cpu
+          test -s "$RUNNER_TEMP/sample-take/_rushes/talking-head/out/master.mp4"
+      - name: uv tool install rushes, doctor and the sample take
+        env:
+          UV_TOOL_DIR: ${{ runner.temp }}/uv-tools
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/uv-bin
+          PY: ${{ steps.py.outputs.python-path }}
+        run: |
+          uv tool install --python "$PY" rushes
+          rushes="$UV_TOOL_BIN_DIR/rushes"
+          "$rushes" --version
+          "$rushes" doctor
+          cp -R examples/sample-take "$RUNNER_TEMP/sample-take-uv"
+          "$rushes" run "$RUNNER_TEMP/sample-take-uv" --profile talking-head --hardware cpu
+          test -s "$RUNNER_TEMP/sample-take-uv/_rushes/talking-head/out/master.mp4"
+      - name: The container image, as the guide starts it
+        if: runner.os == 'Linux'
+        env: {IMAGE: "ghcr.io/${{ github.repository }}"}
+        run: |
+          cp -R examples/sample-take "$RUNNER_TEMP/my-take" && cd "$RUNNER_TEMP"
+          docker run --rm "$IMAGE" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          docker run --rm "$IMAGE" doctor
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache "$IMAGE" \
+            run my-take --profile talking-head
+          test -s my-take/_rushes/talking-head/out/master.mp4
