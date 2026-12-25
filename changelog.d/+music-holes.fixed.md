@@ -1,0 +1,1 @@
+Generated music that falls silent is no longer used as it is. Rushes measures the track, makes another one when there is a hole in it, cuts silence out from bar to bar and repeats it in time. QA says when the music disappears.

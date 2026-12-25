@@ -24,9 +24,11 @@ has only an id.
 | `end_at` | `part`, `word` | The part ends with this word or phrase. |
 | `whole` | `part` | Undoes `start_at` and `end_at`. |
 | `camera` | `part`, `to`: `push-in`, `still`, `auto` | Moves in, holds still, or leaves it to the storyboard. |
-| `picture` | `part`, `file`; optional `word`, `from`, `seconds` | Shows a file over the voice, in place of what was there. `file` is a name from `pictures` in the view, `word` is where it starts, `from` the second of the clip. |
-| `no_picture` | `part` | Shows what was filmed. |
+| `picture` | `part`, `file`; optional `word`, `from`, `seconds`, `which`, `also` | Shows a file over the voice, in place of every picture that was there. `file` is a name from `pictures` in the view, `word` is where it starts, `from` the second of the clip. With `also: true` the others stay. With `which` it changes one picture of the part (1 is the first): another `file`, another `word`, more or fewer `seconds`; what you leave out stays as it is. |
+| `no_picture` | `part`; optional `which` | Shows what was filmed. With `which` only that picture goes. |
 | `proposed_picture` | `part` | Goes back to the picture Rushes proposed. |
+| `take_offer` | `offer`; `part` for an offer without one | Shows a picture from `offers` in the view on its part. |
+| `leave_offer` | `offer` | Leaves it out. It is not offered again. |
 | `title` | `text` | Sets the title. |
 | `brief` | `text` | Says what the video is for. Make the storyboard again to use it. |
 | `music` | `to`: `none`, `calm`, `warm`, `upbeat`, `focus`, `auto` | Chooses the music. |
@@ -39,3 +41,14 @@ A word that is said more than once in a part has to be given with the words next
 
 `rushes storyboard view` also says where each picture lands, how long it shows and how much of the clip does not fit. Its
 `notices` say when the style changed after the storyboard was made.
+
+`offers` lists pictures the storyboard could show and does not: those of the style that were added or changed after it was
+made (`of: style`), and new files in the footage folder (`of: folder`). `part` is where the words of the picture are said; a
+new file whose name nobody says has none. An approved storyboard stays as it is until you take an offer and approve it again.
+
+```sh
+rushes storyboard edit harbour --do '[
+  {"do": "picture", "part": 3, "which": 2, "file": "map.png"},
+  {"do": "take_offer", "offer": "1f0c9a2b"}
+]'
+```
