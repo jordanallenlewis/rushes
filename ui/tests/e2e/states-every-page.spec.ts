@@ -45,6 +45,16 @@ const faults = (page: Page) => page.evaluate(() => {
   return bad;
 });
 
+/** Everything asked for has come, and each picture has loaded or has tried its last fallback, however busy the machine is.
+ * One that stays broken is not waited for longer: `faults` names it. */
+async function settled(page: Page): Promise<void> {
+  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined); // a film can keep loading
+  await page.waitForFunction(() => [...document.images].every((img) => {
+    const r = img.getBoundingClientRect(); const near = r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; // a lazy one further off waits
+    return !img.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || (img.complete ? img.naturalWidth > 0 : !near);
+  }), undefined, { timeout: 15_000 }).catch(() => undefined);
+}
+
 async function look(page: Page, name: string, hash: string, w: World, late = false): Promise<void> {
   if (late) await page.goto(hash);
   if (late) await page.waitForLoadState('networkidle').catch(() => undefined);
@@ -54,7 +64,7 @@ async function look(page: Page, name: string, hash: string, w: World, late = fal
   else if (w.answer === 'offline') await expect(page.getByRole('heading', { name: 'Rushes is not reachable' })).toBeVisible();
   else if (w.answer === 'error') await expect(page.getByRole('heading', { name: 'Rushes had a problem' })).toBeVisible();
   else if (w.answer === 'never') { await expect(page.getByText('Rushes is starting')).toBeVisible(); expect.soft(await faults(page), name).toEqual([]); await expect(page.locator('.app')).toBeVisible({ timeout: 6000 }); }
-  else await page.waitForTimeout(500);
+  if (!w.answer) await settled(page);
   if (process.env.RUSHES_SHOTS) await page.screenshot({ path: `${process.env.RUSHES_SHOTS}/${page.viewportSize()!.width}-${name}.png` });
   expect.soft(await faults(page), name).toEqual([]);
   if (w.answer && !late) expect.soft(await page.locator('body').innerText(), name).not.toMatch(CLAIMS);
@@ -79,7 +89,7 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
     test('the server goes away while a page is open', async ({ page }) => {
       await fresh(page, Object.entries(PAGES).filter(([n]) => n !== 'setup' && n !== 'storyboard').map(([n, h]) => [`lost-${n}`, h, { answer: 'offline' }, true]));
     });
-    for (const end of ['done', 'checks', 'checks-no-video', 'internal', 'stage', 'cancelled', 'board', 'board-none', 'signoff', 'running'] as const) {
+    for (const end of ['done', 'checks', 'checks-no-video', 'internal', 'stage', 'cancelled', 'board', 'board-none', 'signoff', 'signed', 'running'] as const) {
       test(`a run that ended like this: ${end}`, async ({ page }) => {
         await fresh(page, Object.entries({ home: '#/', ...PROJECT }).map(([n, h]) => [`${end}-${n}`, h, { end, board: true }]));
       });
