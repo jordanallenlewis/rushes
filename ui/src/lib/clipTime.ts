@@ -14,8 +14,10 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /** The times that count for a picture shown from t0 to t1: those said while it shows, else those of its sentence. */
 export function heard(marks: Mark[], t0: number, t1: number): [number, number][] {
-  const during = marks.filter((m) => t0 - BEFORE_S <= m[0] && m[0] < t1);
-  const near = marks.filter((m) => m[1] - BEFORE_S <= t0 && t0 <= m[2] + BEFORE_S && Math.abs(m[0] - t0) <= SENTENCE_S);
+  const all = marks.filter((m) => t0 - BEFORE_S <= m[0] && m[0] < t1);
+  // "In 1950 it was cool. Today it is hot.": the year was there first, and a word about now in a later sentence leaves it
+  const during = all.filter((m) => m[4] < NOW - 1000 || !all.some((x) => x[4] < NOW - 1000 && x[1] < m[1]));
+  const near = marks.filter((m) => m[1] - BEFORE_S <= t0 && t0 <= m[2] + 0.05 && Math.abs(m[0] - t0) <= SENTENCE_S);
   return (during.length ? during : near).map((m) => [m[3], m[4]]);
 }
 function meant(run: Run, named: [number, number][]): [number, number] | null {
@@ -50,7 +52,7 @@ export function yearAt(run: Run, share: number): number {
 }
 /** What one of several inserts of a file says about it: which words it belongs to, in small letters. */
 export interface InsertFit { insert: string; phrases: string[][]; fit: ClipFit }
-const plain = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_']+/gu, '').replace(/^'+|'+$/g, '');
+const plain = (word: string) => word.toLowerCase().replaceAll('ß', 'ss').replace(/[^\p{L}\p{M}\p{N}_']+/gu, '').replace(/^'+|'+$/g, '');
 /** The insert whose phrase is said in `words`, from their beginning (`insert_said` in src/rushes/broll.py). */
 export function insertSaid(rows: InsertFit[], words: string): InsertFit | undefined {
   const said = words.split(/\s+/).filter(Boolean).map(plain);

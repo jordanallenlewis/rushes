@@ -119,14 +119,18 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest
      time spoken in the span, or else in the same sentence, sets where the window ends (`clip_f1`): a year ("2023",
      "nineteen fifty"), a decade ("the 1950s"), a century ("the 20th century"), a time counted back ("forty years ago"),
-     or the clip's end for words about now ("today", "this decade", "in recent years"). "Since 1950", "from 1950 on" and
-     "after 1950" run to the clip's end too, and so does a year later than the clip's last ("by 2100"). With two years
+     or the clip's end for words about now ("today", "this decade", "in recent years"). "Since 1950" and "from 1950 on"
+     run to the clip's end too, and so does a year later than the clip's last ("by 2100"). "After 1950" shows the thirty
+     years that came next. With two years
      spoken ("from 1880 to 1950"), the earlier one is where it starts at the latest. An early year bounds the window: the
      clip plays up to it and then holds (or slows), never past it.
    - Words that are not clear choose nothing, and the clip plays as if no time were named: a number of things ("2000
      people", but "in 2012 people noticed" is a year), an age ("in her early thirties"), and "now", "today" or "so far"
      about the video ("now you see how", "I uploaded this today"). A year something is compared with does not count
      either: "warmer today than in 1950" is about now. The words are read in English (`rushes.clip_time`).
+   - A year that is named comes before words about now: "in 1950 there was more ice than today" shows 1950. So does "in
+     1950 it was cool. Today it is hot." for a clip that shows during both sentences. Both count where they are joined
+     ("from 1950 to today") or set against each other ("in 1950 it was cool, but now it is hot").
    - `window = "end"`, or `"auto"` with `cumulative = true` (an animation that builds up, such as a map of warming
      over time): the window ends at the clip's end, where the data is latest.
    - Otherwise the clip plays from its `playback` position.
