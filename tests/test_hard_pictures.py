@@ -1,0 +1,80 @@
+"""Pictures as cameras, phones and bad cards really leave them: damaged inside, very slow, very fast."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from rushes.artifacts import read_artifact
+from rushes.pipeline import Ctx, StageFailed
+from rushes.profiles import load
+
+pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+
+
+def ff(*args: object) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+
+@pytest.fixture(scope="module")
+def whole(tmp_path_factory) -> bytes:
+    """Eight seconds of picture and sound, with the index in front as a finished recording has it."""
+    f = tmp_path_factory.mktemp("whole") / "whole.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8", "-f", "lavfi", "-i", "sine=300:d=8", "-c:v", "libx264", "-g", "25",
+       "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", f)  # fmt: skip
+    return f.read_bytes()
+
+
+def _damaged(data: bytes, at: float, size: int) -> bytes:
+    i = int(len(data) * at)
+    noise = np.random.default_rng(1).integers(0, 256, size, np.uint8).tobytes()
+    return data[:i] + noise[: len(data) - i] + data[i + size :]
+
+
+def _ctx(folder, name: str, data: bytes) -> Ctx:
+    take = folder / "take"
+    take.mkdir(parents=True)
+    (take / name).write_bytes(data)
+    return Ctx(take=take, outdir=folder / "run", profile=load("talking-head", hardware="cpu"))
+
+
+def _analysed(ctx: Ctx) -> dict:
+    from rushes.stages.analyze import analyze
+    from rushes.stages.ingest import ingest
+
+    ctx.stage = "ingest"
+    ingest(ctx)
+    ctx.stage = "analyze"
+    analyze(ctx)
+    return read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]
+
+
+def test_a_recording_with_a_damaged_place_inside_is_used(tmp_path, whole):
+    ctx = _ctx(tmp_path, "card.mp4", _damaged(whole, 0.4, 3000))
+    said = []
+    ctx.events.notice = lambda level, msg, **_k: said.append(msg)
+    assert _analysed(ctx)["samples"] == 40
+    assert any("card.mp4 is damaged inside" in m for m in said)
+
+
+def test_a_whole_recording_is_not_called_damaged(tmp_path, whole):
+    ctx = _ctx(tmp_path, "card.mp4", whole)
+    said = []
+    ctx.events.notice = lambda level, msg, **_k: said.append(msg)
+    assert _analysed(ctx)["samples"] == 40
+    assert not any("damaged" in m for m in said)
+
+
+@settings(deadline=None, max_examples=8)
+@given(at=st.floats(0.1, 0.8), size=st.integers(1, 20_000))
+def test_damage_anywhere_is_used_or_refused_in_plain_words(tmp_path_factory, whole, at, size):
+    ctx = _ctx(tmp_path_factory.mktemp("hit"), "card.mp4", _damaged(whole, at, size))
+    try:
+        assert _analysed(ctx)["samples"] == 40
+    except StageFailed as e:
+        assert e.fix and e.detail

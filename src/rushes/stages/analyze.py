@@ -24,6 +24,7 @@ Invariants:
 - Damaged source frames are no scenes, no activity and no light samples. Test: tests/test_damage.py::test_analyze_records_black_and_banded_frames
 - The expected sample count follows ffmpeg's clock in rational arithmetic, at every frame rate. Test: tests/test_analyze.py::test_every_length_and_start_passes_the_sample_count_check
 - Reject a proxy that contains too few samples even if encoding succeeded. Test: tests/test_analyze.py::test_proxy_validation_rejects_successful_truncated_output
+- A damaged place inside a recording costs its own pictures, never the edit. Test: tests/test_hard_pictures.py::test_a_recording_with_a_damaged_place_inside_is_used
 """
 
 from __future__ import annotations
@@ -253,7 +254,6 @@ def _ffmpeg(
                 "ffmpeg",
                 "-v",
                 "error",
-                "-xerror",
                 "-nostdin",
                 "-threads",
                 str(dec),
@@ -302,11 +302,8 @@ def refine_cut(
     w, h = proxy_size(size, 160)
     ss = max(0.0, (f0 - 0.25) / src_fps)
     vf = f"scale={w}:{h}:flags=area,format=gray"
-    raw = _ffmpeg(
-        ["-ss", f"{ss:.6f}", "-i", rush, "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", f1 - f0 + 1, "-f", "rawvideo", "-"],
-        slots=slots,
-        threads=threads,
-    )
+    cmd = ["-ss", f"{ss:.6f}", "-i", rush, "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", f1 - f0 + 1, "-f", "rawvideo", "-"]
+    raw = _ffmpeg(cmd, slots=slots, threads=threads)
     n = len(raw) // (w * h)
     if n < 2:
         return int(round(t1 * src_fps)), 0.0
@@ -352,8 +349,10 @@ def proxy_args(
     dec: str,
     threads: int | tuple[int, int, int] = FFMPEG_THREADS,
     src_fps: float | None = None,
+    past_errors: bool = False,
 ) -> list[str]:
-    """The deterministic software proxy command with explicit full-range normalization and area scaling.
+    """The deterministic software proxy command with explicit full-range normalization and area scaling. ``past_errors``:
+    go on behind a place in the file that does not decode, as every player does.
 
     With ``src_fps`` the same decode also writes every source frame, tiny and grey, to `grey_file` (`rushes.damage`)."""
     if dec != "cpu":
@@ -367,7 +366,7 @@ def proxy_args(
         "ffmpeg",
         "-v",
         "error",
-        "-xerror",
+        *([] if past_errors else ["-xerror"]),
         "-nostdin",
         "-y",
         "-threads",
@@ -458,29 +457,44 @@ def _proxy(
 ) -> Path:
     """One decode of the rush: ``fps`` samples at ``size``, MJPEG 4:2:0 at high quality (about 50-100 kB a sample at
     960 px, so a one-hour rush needs 1-2 GB in the run folder while the stage runs; removed after). The decoder used
-    is appended to ``tried``."""
+    is appended to ``tried``. An error in the file ends the first decode, so a short read is never taken for the whole
+    recording; the second one goes on behind it, and its pictures must still cover the recording."""
     out = ctx.w("analyze") / f"{role}.mkv"
     out.parent.mkdir(parents=True, exist_ok=True)
-    errors = []
-    for dec in decoders("cpu"):
+    failure: StageFailed | None = None
+    for dec, past in ((d, p) for p in (False, True) for d in decoders("cpu")):
         with slots:
             r = ffprogress.run(
-                proxy_args(rush, out, fps, size, dec, threads, src_fps), text=True, scratch=ctx.w("scratch"), cancel=cancel
+                proxy_args(rush, out, fps, size, dec, threads, src_fps, past),
+                text=True,
+                scratch=ctx.w("scratch"),
+                cancel=cancel,
             )
-            if r.returncode == 0 and out.is_file() and out.stat().st_size > 0:
-                validate_proxy(out, expected_samples=sample_range(rush, fps), fps=fps)
-                tried.append(dec)
-                return out
-            if cancel is not None and cancel.is_set():
-                out.unlink(missing_ok=True)
-                grey_file(out).unlink(missing_ok=True)
-                raise _RestartDecode
-        errors.append(f"{dec}: {(r.stderr or '').strip()[-300:]}")
-    raise StageFailed(
-        f"ffmpeg failed in analyze: {'; '.join(errors)[-600:]}",
-        fix="check that the rush plays; re-run ingest",
-        detail="Check that the main recording plays and shows a picture.",
-    )
+        wrote = r.returncode == 0 and out.is_file() and out.stat().st_size > 0
+        if not wrote and cancel is not None and cancel.is_set():
+            out.unlink(missing_ok=True)
+            grey_file(out).unlink(missing_ok=True)
+            raise _RestartDecode
+        said = (r.stderr or "").strip()
+        try:
+            if not wrote:
+                raise StageFailed(
+                    f"ffmpeg failed in analyze: {dec}: {said[-300:]}",
+                    fix="check that the rush plays; re-run ingest",
+                    detail="Check that the main recording plays and shows a picture.",
+                )
+            validate_proxy(out, expected_samples=sample_range(rush, fps), fps=fps)
+        except StageFailed as e:
+            failure = failure or e  # what the strict read said
+            continue
+        if past:
+            msg = f"{rush.name} is damaged inside: some of its pictures could not be read. The rest is used."
+            log(f"analyze: WARNING: {msg}")
+            ctx.events.notice("warning", msg, fix="copy the recording again from the camera if the original is whole")
+        tried.append(dec)
+        return out
+    assert failure is not None
+    raise failure
 
 
 class _Progress:
