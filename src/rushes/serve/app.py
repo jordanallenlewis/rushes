@@ -3373,6 +3373,7 @@ pre{margin:.5em 0 0;padding:.7em .9em;border-radius:.5em;background:var(--box);w
 font:.9em/1.5 ui-monospace,Menlo,Consolas,monospace}
 .quiet{color:var(--quiet);font-size:.9em}
 a{color:var(--link)}
+code{white-space:nowrap}
 </style>
 </head><body><main>
 <h1>The studio is not in this copy of Rushes</h1>
@@ -3391,7 +3392,7 @@ def _placeholder() -> str:
     """The page of an installation without the studio's pages (made from git without Node.js, or a fresh checkout)."""
     why = "" if firstaid.method() == "source" else "Releases have the studio inside, but can be older than this copy."
     if firstaid.method() == "uvx":  # it starts the studio itself, and uv keeps the old build beside it
-        why = "Use this command every time: the one without --no-cache starts the copy that uv kept, without the studio. " + why
+        why = "Use this command every time: the one without <code>--no-cache</code> starts the copy that uv kept, without the studio. " + why
     page = _PLACEHOLDER.replace("%STEP%", html.escape(firstaid.studio_step())).replace("%WHY%", why)
     then = "" if firstaid.method() == "uvx" else "<li>Start <code>rushes serve --open</code> again.</li>\n"
     page = page.replace("%NODE%", firstaid.NODE).replace("%THEN%", then)
