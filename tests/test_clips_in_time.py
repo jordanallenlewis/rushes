@@ -896,7 +896,7 @@ REFIT = json.loads((Path(__file__).parent / "data/clip-refit.json").read_text(en
 def test_the_page_and_the_build_fit_a_changed_part_the_same(case):
     data = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text(encoding="utf-8"))
     doc, said, clips = data["board"], data["words"], {r["file"]: r for r in REFIT["pictures"]}
-    said[REFIT["part"]]["times"] = REFIT["times"]
+    said[REFIT["part"]]["times"] = case.get("times") or REFIT["times"]
     if case["seen"]:
         doc["beats"][0]["seen"] = {**case["seen"], "otherwise": {"kind": "speaker"}}
     assert in_time.follow(doc, case["was"], case["now"], said, lambda: clips) == case["changes"]
@@ -939,6 +939,9 @@ def test_a_second_that_is_named_with_another_change_stands(dated):
     proposed(dated)
     dated.do({"do": "picture", "part": 1, "which": 1, "from": 7.5, "seconds": 0.6})
     assert dated.first()["from"] == 7.5
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": "The boat", "seconds": 0.5, "also": True})
+    dated.do({"do": "picture", "part": 1, "which": 2, "from": 7.5, "seconds": 0.5})
+    assert dated.view()["parts"][0]["pictures"][1]["from"] == 7.5, "of a later picture too"
 
 
 def test_one_call_that_shortens_and_changes_fits_too(dated):

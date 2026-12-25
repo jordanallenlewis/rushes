@@ -19,14 +19,27 @@ describe('the part of a clip that fits what is said', () => {
 });
 
 describe('a part or a picture beside it that changed', () => {
-  it.each(refit.cases as unknown as { name: string; seen: sb.Seen | null; was: Entries; now: Entries; changes: Change[] }[])('fits again as the build does: $name', (c) => {
+  it.each(refit.cases as unknown as { name: string; seen: sb.Seen | null; was: Entries; now: Entries; changes: Change[]; times?: ct.Mark[] }[])('fits again as the build does: $name', (c) => {
     const doc = structuredClone(edited.board) as unknown as sb.BoardDoc, words = structuredClone(edited.words) as unknown as sb.Words;
-    words[refit.part].times = refit.times as ct.Mark[];
+    words[refit.part].times = c.times ?? (refit.times as ct.Mark[]);
     if (c.seen) doc.beats[0].seen = { ...c.seen, otherwise: { kind: 'speaker' } };
     expect(sb.follow(doc, words, refit.pictures as sb.PictureFile[], c.was, c.now)).toEqual(c.changes);
     // the page gets a storyboard to which the server already added what it knows
     expect(sb.follow(sb.pictured(doc, c.was), words, refit.pictures as sb.PictureFile[], c.was, c.now)).toEqual(c.changes);
   });
+});
+
+it('a clip that nothing chose follows the words it is moved to', () => {
+  const words = structuredClone(edited.words) as unknown as sb.Words, files = refit.pictures as sb.PictureFile[], id = refit.part;
+  words[id].times = [[4.4, 4.3, 5.5, 9999, 9999]];
+  const at = (k: number) => ({ word: words[id].words[k][0], t: words[id].words[k][1] });
+  const map: sb.Seen = { kind: 'clip', file: 'map.mp4', from: 0, hold: 0.8, start: at(0) };
+  const go = (from: number) => {
+    const doc = sb.pictured(edited.board as unknown as sb.BoardDoc, sb.lay(id, [{ ...map, from }])), p = sb.resolve(doc, words, {}).parts.find((x) => x.id === id)!;
+    return sb.inTime(doc.beats[0], p, words[id], files, [{ ...map, from, start: at(5) }], 0, 0)[0].from;
+  };
+  expect(go(0)).toBeCloseTo(8.2, 1);
+  expect(go(3)).toBe(3);
 });
 
 interface Pick { name: string; inserts: Record<string, { file: string; phrases: string[] }>; file: string; word: string; insert: string; is: string | null }

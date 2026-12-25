@@ -154,12 +154,13 @@ A clip with `min_s` that would be too short after its own word comes in on an ea
 that one's own `min_s`, or else `broll.min_on_screen_s`, and `min_s` never asks for more than the clip's own length. Where
 there is no room it shows for as long as there is.
 
-The storyboard reads the words the same way. Its part of a clip always ends at the last year that is meant and is as long as the
+The storyboard reads the words the same way. Without `at_s` or `window = "start"`, its part of a clip ends at the last year that is meant and is as long as the
 clip shows, so it can start before the first of two years, and a year right at the start of the clip is followed by later
 ones. It knows the years a clip runs through from the
 insert (`years`), from a year counter in the picture (this needs the `ocr` extra or Tesseract) or from the file name
 ("warming_1880-2023.mp4"). It does so again when you shorten or lengthen a part, or add, move or remove a picture beside the
-clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen.
+clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
+clip's start where they choose none.
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either

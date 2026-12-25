@@ -115,9 +115,9 @@ _WARMER = set(
     "more less fewer warmer hotter cooler colder higher lower larger bigger smaller thinner thicker drier wetter faster slower "
     "stronger weaker worse better deeper older younger longer shorter gone almost nearly hot cold warm cool dry wet melting".split()
 )
+_OF = {"of", "de", "del", "von", "en", "im", "anno"}  # "the map of 1900 shows", but "they played 2000 shows"
 # after "1900" and the like: words that end in "s" and are no things to count, in English and where French, Spanish and
 # German put a year in front of them
-_OF = {"of", "de", "del", "von", "en", "im", "anno"}  # "the map of 1900 shows", but "they played 2000 shows"
 _NO_THINGS = set(
     "shows looks marks stands sees seems remains stays begins starts ends brings makes gives comes goes becomes feels means says tells "
     "lies lets takes keeps turns proves appears less does".split()

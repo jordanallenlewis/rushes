@@ -270,6 +270,18 @@ def test_an_offer_with_a_least_time_leaves_the_picture_before_it_its_own(it):
     assert wall["file"] == "wall.mp4" and boat["start"]["t"] - wall["start"]["t"] >= 2.5
 
 
+def test_an_offer_with_a_least_time_looks_at_the_picture_after_it_and_at_the_clip(it, monkeypatch):
+    it.do({"do": "picture", "part": 1, "file": "wall.mp4", "word": "eleven"})
+    it.style(boat={"file": "boat.mp4", "phrases": ["harbour"], "max_s": 1.0, "min_s": 1.5})
+    (o,) = it.page()["offers"]
+    assert o["seconds"] >= 1.5, "the next picture would cut it short"
+    monkeypatch.setattr(Boards, "_seconds", lambda self, p: 1.2)
+    it.style(boat={"file": "boat.mp4", "phrases": ["harbour"], "max_s": 1.0, "min_s": 5.0})
+    (o,) = it.page()["offers"]
+    start = o["set"][0]["to"]["seen"]["start"]["t"]
+    assert start + 1.2 > 4.0 and o["hold"] <= 1.2, "no longer than the clip, and still there at its word"
+
+
 def test_a_picture_that_was_replaced_moved_or_made_longer_is_offered(it):
     path = it.run / "work/storyboard/proposal.json"
     doc = json.loads(path.read_text())
