@@ -193,3 +193,35 @@ def test_a_scene_drawn_by_hand_places_the_words_anew():
     said = edits.words_of(DOC, {"cam.mp4": WORDS})
     by_hand = {"scenes/0.5": {"t": 0.5, "hide": True}}
     assert large_type.state_of(DOC, said, {}, {})[0] != large_type.state_of(DOC, said, by_hand, {})[0]
+
+
+def test_a_copy_that_was_stopped_is_no_damaged_recording(run, monkeypatch, tmp_path):  # noqa: F811
+    """ffmpeg closes a short but valid file when it is told to end; one kept from before that says so is made again."""
+    from subprocess import CompletedProcess
+
+    ctx, _ = run(faces=ONE)
+    rushes = ctx.take / "_rushes"
+    row = read.look_at_file(ctx.take / "cam.mp4", ctx.take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+    piece = read.pieces_of(row)[0]
+    real = read.in_the_background
+
+    def short(code):
+        def go(cmd, hurry=False):
+            at = cmd.index("-t")
+            real([*cmd[:at], "-t", "1.0", *cmd[at + 2 :]], hurry)
+            return CompletedProcess(cmd, code, b"", b"")
+
+        return go
+
+    note = read.Path(row["dir"]) / "light" / "000.json"
+    monkeypatch.setattr(read, "in_the_background", short(255))
+    with pytest.raises(KeyboardInterrupt):
+        read.light_copy(row, piece, 2)
+    assert not note.exists()
+    monkeypatch.setattr(read, "in_the_background", short(0))
+    assert read.light_copy(row, piece, 2)["bad"]  # this one ends early by itself: damaged
+    old = json.loads(note.read_text())
+    del old["ended"]  # as an older Rushes kept it
+    note.write_text(json.dumps(old))
+    monkeypatch.setattr(read, "in_the_background", real)
+    assert read.light_copy(row, piece, 2)["bad"] == []

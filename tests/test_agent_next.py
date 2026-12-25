@@ -222,6 +222,95 @@ def test_no_step_leads_back_to_itself(ways, monkeypatch):
     assert first["tool"] == "rushes_run" and first["fill"] == ["set"]  # never the same run once more
 
 
+def test_a_refused_argument_is_never_said_again(ways, tmp_path):
+    out = {"take": "harbour", "out": "../elsewhere"}
+    (tmp_path.parent / "elsewhere").mkdir(exist_ok=True)
+    (tmp_path.parent / "elsewhere" / "state.json").write_text(
+        json.dumps({"schema": 3, "stages": {"loudness": {"status": "failed"}}})
+    )
+    for tool in ("rushes_run", "rushes_status", "rushes_look"):
+        args = out if tool != "rushes_look" else {"take": "harbour"}
+        got = json.dumps(
+            ways().after(
+                tool, args, envelope(tool, False, {}, RushesError("usage", "out '../elsewhere' is outside the session folder x"))
+            )
+        )
+        assert "elsewhere" not in got and "loudness" not in got
+    for bad in ({"hands_on": "yes"}, {"set": "cut.max_pause=1"}, {"hardware": "nope"}, {"set": ["llm.provider=x"]}):
+        it, args = ways(), {"take": "harbour", **bad}
+        it.after("rushes_run", args, envelope("run", False, {}, RushesError("usage", "no")))
+        assert it._run({"take": "harbour"}, "x")["args"] == {"take": "harbour", "hands_on": True, "background": True}
+
+
+def test_names_on_the_disk_are_checked_before_they_are_said(ways, tmp_path):
+    no = envelope("project add", False, {}, RushesError("usage", "add needs --file"))
+    add = {"take": "harbour", "action": "add"}
+    (tmp_path / "my clip (final).mp4").write_bytes(b"x")  # Rushes takes no such name
+    assert ways().after("rushes_project", add, no)[0]["fill"] == ["file"]
+    (tmp_path / "wide.mp4").write_bytes(b"x")
+    assert ways().after("rushes_project", add, no)[0]["args"]["file"] == ["wide.mp4"]
+    (tmp_path / "call Anna 415-555-0132.mp4").write_bytes(b"x")
+    assert "Anna" not in json.dumps(ways().after("rushes_project", add, no))
+    (tmp_path / "Anna 415-555-0132").mkdir()
+    got = ways().after("rushes_status", {"take": "Ana 415-555-0132"}, no)
+    assert "Anna" not in json.dumps(got)
+    (tmp_path / "link").symlink_to(tmp_path.parent)
+    assert "Did you mean" not in json.dumps(ways().after("rushes_status", {"take": "link"}, no))
+
+
+def test_the_same_failing_call_is_never_the_way_on(ways):
+    for tool, args in (
+        ("rushes_project", {"take": "harbour", "action": "show"}),
+        ("rushes_projects", {}),
+        ("rushes_qa_result", {"take": "harbour"}),
+    ):
+        for kind in ("internal", "usage"):
+            (first, *_) = ways().after(tool, args, envelope(tool, False, {}, RushesError(kind, "broken")))
+            assert (first.get("tool"), first.get("args")) != (tool, args)
+    it = ways()
+    wrong = [it.after("rushes_status", {"take": "-x"}, envelope("s", False, {}, RushesError("usage", "no")))[0] for _ in range(3)]
+    assert "ask_person" in wrong[2]
+
+
+def test_a_run_of_somebody_else_is_not_waited_for_without_end(ways, monkeypatch):
+    from rushes import project_desk
+
+    monkeypatch.setattr(project_desk, "show", lambda *a: _state(step="wait"))
+    it, show = ways(), ("rushes_project", {"take": "harbour", "action": "show"}, envelope("x", True, {}))
+    seen = [it.after(*show)[0] for _ in range(next_step.PATIENCE + 1)]
+    assert "tool" in seen[0] and "ask_person" in seen[-1]
+
+
+def test_a_path_with_spaces_and_a_traceback(tmp_path):
+    take = "/data/My Videos/my trip"
+    fix = f"rushes run {take} --profile talking-head --to scan, review it, then sign"
+    assert (
+        tool_words.plain(fix, {"take": "my trip"}, take)
+        == 'rushes_run {"take": "my trip", "profile": "talking-head", "to": "scan"}, review it, then sign'
+    )
+    trace = "KeyError: 'x'\nTraceback (most recent call last):\n  File secret.py"
+    env = envelope(
+        "run",
+        False,
+        {"stopped": {"why": trace}, "error": trace},
+        RushesError("internal", trace, fix="read the traceback in state.json, then report a bug"),
+    )
+    got = tool_words.outgoing(env, {"take": "x"})
+    assert "Traceback" not in json.dumps(got) and "traceback" not in json.dumps(got) and "KeyError" in got["error"]["message"]
+
+
+@pytest.mark.parametrize("tool", ["rushes_run_stage", "rushes_export"])
+def test_a_step_before_its_inputs_says_to_run(tmp_path, monkeypatch, ways, tool):
+    args = {"take": "harbour", **({"stage": "render"} if tool == "rushes_run_stage" else {})}
+    gone = RushesError(
+        "internal", f"FileNotFoundError: [Errno 2] No such file or directory: '{tmp_path}/x/work/edl.json'", stage="render"
+    )
+    monkeypatch.setattr(tools, "_run_child", lambda *a: envelope("run", False, {}, gone))
+    env = tools.call_tool(tool, args, root=tmp_path)
+    assert env["error"]["kind"] == "usage" and "have not run" in env["error"]["message"]
+    assert ways().after(tool, args, env)[0]["tool"] in ("rushes_storyboard_make", "rushes_run")
+
+
 def test_the_open_questions_are_offered_once(ways):
     question = {"id": "look", "ask": "Should the camera move?", "options": [{"id": "as-is", "recommended": True}]}
     board = envelope("view", True, {"approval": {"state": "none", "seen": "0123abcd"}, "questions": [question]})

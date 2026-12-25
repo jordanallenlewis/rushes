@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -337,12 +338,19 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: 
     k, a, b = piece
     dst = Path(row["dir"]) / "light" / f"{k:03d}.mp4"
     note = dst.with_suffix(".json")
-    if dst.is_file() and (old := _load(note)) is not None:
+    # "ended": how ffmpeg ended. A copy cut short that does not say it is from before, and may only have been stopped.
+    if dst.is_file() and (old := _load(note)) is not None and (not old["bad"] or "ended" in old):
         return {**old, "file": str(dst)}
+    for stale in dst.parent.glob(f"{dst.stem}-*.json"):  # what was seen in the older copy
+        stale.unlink(missing_ok=True)
     dst.parent.mkdir(parents=True, exist_ok=True)
     got = 0.0
     with atomic_write(dst) as tmp:
         r = in_the_background(copy_args(row, a, b, tmp, threads), hurry)
+        if r.returncode in (255, -signal.SIGTERM, -signal.SIGINT, 128 + signal.SIGTERM, 128 + signal.SIGINT):
+            raise KeyboardInterrupt  # stopped: ffmpeg closes a short file then, and the recording is not damaged
+        if r.returncode < 0:
+            raise OSError(f"the copy from {a:.0f} s on ended by signal {-r.returncode}")
         if tmp.is_file() and tmp.stat().st_size:
             try:
                 got = format_duration(probe(tmp), tmp)
@@ -352,6 +360,8 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: 
             raise OSError(f"no picture from {a:.0f} s on: {r.stderr.decode(errors='replace')[-200:]}")
     bad = [[round(a + got, 2), round(b, 2)]] if b - a - got > 0.5 else []
     doc = {"from": a, "to": round(a + got, 3) if bad else b, "bad": bad}
+    if bad:
+        doc["ended"] = r.returncode
     _store(note, doc)
     return {**doc, "file": str(dst)}
 

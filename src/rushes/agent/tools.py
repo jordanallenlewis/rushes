@@ -311,8 +311,11 @@ def _refuse(msg: str, fix: str) -> RushesError:
 
 
 def _inside(value: str, root: Path, what: str) -> str:
-    p = Path(value)
-    p = (p if p.is_absolute() else root / p).resolve()
+    try:
+        p = Path(value)
+        p = (p if p.is_absolute() else root / p).resolve()
+    except (ValueError, OSError):
+        raise _refuse(f"{what} {value[:80]!r} is not a path", fix="use the name of a file or folder") from None
     if not p.is_relative_to(root):
         raise _refuse(
             f"{what} {value!r} is outside the session folder {root}",
@@ -446,6 +449,10 @@ def call_tool(
     env = gate.hide_words(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a)))
     if isinstance(env.get("data"), dict):
         env["data"].pop("utilization", None)  # how busy the processor was: long, and of no use to an agent
+    err = env.get("error") or {}
+    if tool in ("rushes_run_stage", "rushes_export") and err.get("kind") == "internal" and "No such file" in err["message"]:
+        said = f"{err.get('stage') or 'this step'} needs the results of steps that have not run"
+        env["error"] = {**err, "kind": "usage", "message": said, "fix": "run the video with rushes_run: it makes them in order"}
     why = gate.refusal(tool, a, env)
     return env if why is None else gate.withheld(env, why)
 

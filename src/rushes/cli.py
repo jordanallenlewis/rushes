@@ -3715,6 +3715,8 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if isinstance(e, PermissionError):
+        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 

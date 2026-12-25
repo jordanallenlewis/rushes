@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 from .. import hub
 from ..contract import RushesError
+from ..profiles import BUILTIN
 from ..storyboard import steer
 
 SHORT, LONG = 200, 4000
@@ -77,6 +78,10 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
             bare(a[k], k)
     if tool in ("rushes_style_new", "rushes_style_change"):
         bare(a["name"], "name")
+    if tool == "rushes_style_new" and (BUILTIN / f"{a['name']}.toml").is_file():
+        raise RushesError(
+            "usage", f"{a['name']} is the name of a built-in style", fix="give yours another name, and name this one in `extends`"
+        )
     if tool == "rushes_style_get":
         if "name" in a:
             bare(a["name"], "name")

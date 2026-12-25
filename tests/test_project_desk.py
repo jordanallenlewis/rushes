@@ -123,3 +123,50 @@ def test_next_never_asks_for_what_is_done(tmp_path, monkeypatch):
     done = {n: {"status": "done"} for n in names}
     assert _stand(monkeypatch, run, done, **ok, **video)[0] == "done"
     assert _stand(monkeypatch, run, done, **ok, **video, changes_waiting={"say": "x", "approve": False})[0] == "run"
+
+
+def test_a_change_after_the_last_run_comes_before_the_sign_off(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from rushes import signoff
+
+    take = tmp_path / "take"
+    run = take / "_rushes" / "talking-head"
+    take.mkdir()
+    (take / "a.mp4").write_bytes(b"x")
+    (take / "edits.json").write_text("{}")
+    names = [n for g in signoff.GROUPS.values() for n in g]
+    held = {n: {"status": "done", "key": n, "at": "2026-01-01T00:00:00Z"} for n in names}
+    held["render"] = {"status": "held", "at": "2026-01-01T00:00:05Z"}
+    ready = {"storyboard": {"state": "approved"}, "draft": {"at": "2027", "current": True}}
+    assert _stand(monkeypatch, run, held, **ready)[0] == "run"
+    os.utime(take / "edits.json", (time.time(), 1_700_000_000))
+    assert _stand(monkeypatch, run, held, **ready)[0] == "sign"
+
+
+def test_one_damaged_project_hides_no_other(tmp_path, capsys):
+    for name, state in (("bad", '{"stages": {"cut": "done"}}'), ("good", "{}")):
+        run = tmp_path / name / "_rushes" / "talking-head"
+        run.mkdir(parents=True)
+        (tmp_path / name / "a.mp4").write_bytes(b"x")
+        (run / "state.json").write_text(state)
+    assert [t["take"] for t in _run(capsys, "project", "overview", str(tmp_path))["data"]["takes"]] == ["bad", "good"]
+
+
+def test_a_version_put_back_waits_for_nothing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import edit_effects, history
+
+    run = tmp_path / "run"
+    (run / "versions" / "1").mkdir(parents=True)
+    for p in (tmp_path / "edits.json", run / "versions" / "1" / "edits.json"):
+        p.write_text('{"cut": [3]}')
+    turns = [{"n": 1, "version": "versions/1"}, {"n": 2, "version": "versions/2"}, {"n": 3, "reverted_to": 1}]
+    monkeypatch.setattr(history, "load", lambda run: {"turns": turns})
+    monkeypatch.setattr(edit_effects, "waiting", lambda *a: {"say": "Makes 14 steps again.", "approve": False})
+    ctx = SimpleNamespace(take=tmp_path, outdir=run)
+    assert project_desk._waiting(ctx) is None
+    (tmp_path / "edits.json").write_text('{"cut": [4]}')
+    assert project_desk._waiting(ctx)["say"]

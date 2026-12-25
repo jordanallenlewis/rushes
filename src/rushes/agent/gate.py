@@ -236,13 +236,18 @@ def _board(ctx: Any) -> Any:
 
 
 def _sent_ids(args: dict) -> list[str]:
-    """The ids of decisions named in this call or saved in the take's feedback.json: an answer that repeats one ("there is
+    """The ids of decisions named in this call or saved in the take's feedback.json or thread.json: an answer that repeats one ("there is
     no cut:0123456789") tells nothing new, and one with only digits would read as a phone number."""
     try:
         saved = json.loads((Path(args["take"]) / "feedback.json").read_text(encoding="utf-8")).get("decisions")
     except (OSError, ValueError, AttributeError):
         saved = None
+    try:
+        said = json.loads((Path(args["take"]) / "thread.json").read_text(encoding="utf-8")).get("messages")
+    except (OSError, ValueError, AttributeError):
+        said = None
     rows = [args, *(d for d in [*(args.get("decisions") or []), *(saved or [])] if isinstance(d, dict))]
+    rows += [{"id": m.get("decision")} for m in said or [] if isinstance(m, dict)]
     return [r["id"] for r in rows if isinstance(r.get("id"), str) and _DECISION_ID.fullmatch(r["id"])]
 
 

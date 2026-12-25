@@ -83,7 +83,13 @@ def add(take: Path, files: list[str]) -> dict:
     for p in found:
         if not p.is_file():
             raise RushesError("usage", f"{p} is not a file", fix="name one recording per --file")
-        if _kind(p) is None or not home.new_name_ok(p.name):
+        if _kind(p) and not home.new_name_ok(p.name):
+            raise RushesError(
+                "usage",
+                f"{p.name!r} has a character that no file of a project may have",
+                fix="rename it: letters, digits, spaces, . - and _",
+            )
+        if _kind(p) is None:
             raise RushesError(
                 "usage", f"{p.name} is not a video, a sound or a picture Rushes reads", fix="mp4, mov, wav, mp3, jpg ..."
             )
@@ -102,7 +108,7 @@ def add(take: Path, files: list[str]) -> dict:
 # ------------------------------------------------------------------------------------------------------ where it stands
 def _state(run: Path) -> dict[str, Any]:
     got = projects._read_json(run / "state.json").get("stages")  # noqa: SLF001
-    return got if isinstance(got, dict) else {}
+    return {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
 
 
 def _cut_short(s: dict) -> bool:
@@ -137,9 +143,13 @@ def overview(root: Path) -> dict:
         rows = []
         for r in projects.list_projects(d, sizes=False):
             run = Path(r["outdir"])
+            try:
+                live = projects._live(run)  # noqa: SLF001
+            except OSError:  # a folder nobody may write to: no run can be there
+                live = False
             rows.append({
                 "profile": r["profile"], "storyboard": _board(run), "video": (run / "out/master.mp4").is_file(),
-                "running": (live := projects._live(run)), "stopped": not live and stopped(_state(run)) is not None,  # noqa: SLF001
+                "running": live, "stopped": not live and stopped(_state(run)) is not None,
             })  # fmt: skip
         n = len(sources(d))
         if n or rows:
@@ -168,6 +178,31 @@ def _draft(run: Path, stages: dict[str, Any]) -> dict | None:
     return {"at": at, "current": at >= last}
 
 
+def _put_back(ctx: Any) -> bool:
+    """The finished video is an earlier version somebody went back to, with that version's edits."""
+    from . import history  # noqa: PLC0415
+
+    turns = history.load(ctx.outdir)["turns"]
+    back = turns[-1].get("reverted_to") if turns else None
+    src = next((t.get("version") for t in turns if back is not None and t["n"] == back), None)
+    if not src:
+        return False
+    now, then = (projects._read_json(p) for p in (ctx.take / "edits.json", ctx.outdir / src / "edits.json"))  # noqa: SLF001
+    return now == then
+
+
+def _newer(take: Path, stages: dict[str, Any]) -> bool:
+    """Whether the edits were changed after the last run ended: what waits for a sign-off is then an older edit."""
+    import datetime  # noqa: PLC0415
+
+    try:
+        changed = datetime.datetime.fromtimestamp((take / "edits.json").stat().st_mtime, datetime.UTC)
+    except OSError:
+        return False
+    last = max((str(s.get("at") or "") for s in stages.values()), default="")
+    return bool(last) and changed.strftime("%Y-%m-%dT%H:%M:%SZ") > last
+
+
 def _waiting(ctx: Any) -> dict | None:
     """The changes the finished video does not show yet: ``{say, approve}``. None: there are none, or it is not known."""
     from . import edit_effects, edit_log  # noqa: PLC0415
@@ -175,6 +210,8 @@ def _waiting(ctx: Any) -> dict | None:
     if not (ctx.take / edit_log.LOG).exists() and not (ctx.take / "edits.json").exists():
         return None
     try:
+        if _put_back(ctx):
+            return None
         got = edit_effects.waiting(ctx, edit_log.snapshot(ctx.take))
     except (RushesError, OSError, ValueError, KeyError):
         return None  # a file of another version of Rushes: the step that reads it says so
@@ -221,6 +258,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
     out["draft"] = _draft(run, stages)
     out["changes_waiting"] = _waiting(ctx) if any(o["path"] == "out/master.mp4" for o in out["outputs"]) else None
+    out["edits_newer"] = _newer(take, stages)
     out["step"], out["next"] = _next(out)
     return out
 
@@ -248,6 +286,8 @@ def _next(d: dict) -> tuple[str, str]:
     if stop and stop["stage"] == "render" and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):
         if not r["can_sign"]:
             return "run", "Some steps the sign-off covers have not finished. Run it."
+        if d.get("edits_newer"):
+            return "run", "The edit was changed after the last run. Run it again, then sign off."
         if not (d["draft"] and d["draft"]["current"]):
             return "draft", f"The final video waits: make a draft, look at the {r['group']} and sign it off."
         return "sign", f"The final video waits: look at the {r['group']} in the draft and sign it off."

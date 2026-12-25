@@ -59,11 +59,15 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("profile", "get"): ("rushes_style_get", {}),
     ("worker", "list"): ("rushes_devices", {}),
 }
+_FAULT = "this is a fault in Rushes or in a file of the project: tell the person what error.message says"
 # What a page says to somebody who looks at it.
 _PAGE = (
     (re.compile(r"Reload the page and look at it again\."), "Read it again with rushes_storyboard."),
     (re.compile(r"Reload the page to see the newest storyboard\."), "Read it again with rushes_storyboard."),
     (re.compile(r"Reload the (?:page|conversation)[^.]*\."), "Read it again: it changed, or the id is not one of these."),
+    (re.compile(r"re-run without --json to see the traceback, or report a bug"), _FAULT),
+    (re.compile(r"read the traceback in state\.json, then report a bug"), _FAULT),
+    (re.compile(r" ?\(docs/[^)]+\)|,? (?:see|as in) docs/\S+"), ""),
     (re.compile(r"Open the latest review\."), "Read rushes_review_pack again."),
     (re.compile(r" \(GET review-pack, or (rushes review-pack[^)]*)\)"), r": \1"),
     (re.compile(r",? or pass --no-signoff"), ""),  # nothing an agent does goes round a sign-off
@@ -193,10 +197,14 @@ def _said(command: str, own: dict) -> str:
     return call_text(*got) if got[0] else "the tool list of this server"
 
 
-def plain(text: str, own: dict | None = None) -> str:
+def plain(text: str, own: dict | None = None, take: str = "") -> str:
     """``text`` with every command as a tool call, every option as an argument and nothing about a page. ``own``: the
-    arguments of the call it answers, so the calls it names are about the same project."""
+    arguments of the call it answers, so the calls it names are about the same project. ``take``: the path of that project."""
     own = own or {}
+    text = text.partition("\nTraceback (most recent call last)")[0]
+    if take:  # its path may hold spaces, which would end the word it is
+        text = re.sub(rf"(rushes [a-z-]+(?: [a-z-]+)?) {re.escape(take)}(?![\w/])", r"\1 <take>", text)
+        text = re.sub(rf"--out {re.escape(take)}\S*", "--out <out>", text)
     for was, to in _PAGE:
         text = was.sub(to, text)
     asked = "ask the person" in text.lower()
@@ -217,20 +225,29 @@ def _options(text: str) -> str:
     return re.sub(r"(?<![\w-])--([a-z][a-z-]*)", lambda m: f"`{_NAMES.get(m.group(1), m.group(1).replace('-', '_'))}`", text)
 
 
-def outgoing(env: dict, own: dict) -> dict:
+def _no_trace(value: Any) -> Any:
+    """Without where in the code of Rushes something went wrong: that is in state.json, for the person."""
+    if isinstance(value, dict):
+        return {k: _no_trace(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_no_trace(v) for v in value]
+    return value.partition("\nTraceback (most recent call last)")[0] if isinstance(value, str) else value
+
+
+def outgoing(env: dict, own: dict, take: str = "") -> dict:
     """The envelope an agent gets, with its messages in tools. Only what Rushes itself says is touched: the error, the
     warnings, and the command that comes next."""
-    env = dict(env)
+    env = {**env, "data": _no_trace(env.get("data"))}
     if isinstance(err := env.get("error"), dict):
-        env["error"] = {**err, **{k: plain(err[k], own) for k in ("message", "fix") if err.get(k)}}
+        env["error"] = {**err, **{k: plain(err[k], own, take) for k in ("message", "fix") if err.get(k)}}
     if env.get("warnings"):
-        env["warnings"] = [plain(w, own) if isinstance(w, str) else w for w in env["warnings"]]
+        env["warnings"] = [plain(w, own, take) if isinstance(w, str) else w for w in env["warnings"]]
     data = env.get("data")
     if isinstance(data, dict):
-        new = {k: plain(data[k], own) for k in ("next", "error") if isinstance(data.get(k), str) and "rushes " in data[k]}
+        new = {k: plain(data[k], own, take) for k in ("next", "error") if isinstance(data.get(k), str) and "rushes " in data[k]}
         stop = data.get("stopped")
         if isinstance(stop, dict):
-            new["stopped"] = {**stop, **{k: plain(stop[k], own) for k in ("why", "fix") if stop.get(k)}}
+            new["stopped"] = {**stop, **{k: plain(stop[k], own, take) for k in ("why", "fix") if stop.get(k)}}
         if new:
             env["data"] = {**data, **new}
     return env

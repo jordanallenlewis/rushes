@@ -151,6 +151,13 @@ def build_server(root: Path | None = None) -> Any:
         t.start()
         stopping.add(t)
 
+    def path_of(args: dict) -> str:
+        """The project of a call as the messages write it."""
+        try:
+            return str((root / args["take"]).resolve())
+        except (KeyError, TypeError, ValueError, OSError):
+            return ""
+
     def settled() -> None:
         """Wait for cancelled calls to be over: until then their project is held."""
         for t in list(stopping):
@@ -163,7 +170,8 @@ def build_server(root: Path | None = None) -> Any:
             env = envelope(name, True, data)
             env["next"] = ways.progress(args, data, jobs.started)
             if isinstance(data.get("result"), dict):  # the answer of the run itself, said in tools like every other
-                data["result"] = tool_words.outgoing(data["result"], jobs.started(data["job"])[1])
+                own = jobs.started(data["job"])[1]
+                data["result"] = tool_words.outgoing(data["result"], own, path_of(own))
             return env, text
         settled()
         if name in BACKGROUND and args.get("background") is True:
@@ -216,9 +224,12 @@ def build_server(root: Path | None = None) -> Any:
                 for p in started:
                     stop(p)
             raise
+        except Exception as exc:  # noqa: BLE001 - whatever happens, the agent gets an answer; the reason may quote a take
+            err = RushesError("internal", f"the call could not be answered ({type(exc).__name__})", fix="tell the person")
+            env = envelope(params.name, False, {}, err)
         if "next" not in env:
             env["next"] = await anyio.to_thread.run_sync(ways.after, params.name, args, env)
-        env = tool_words.outgoing(env, args)
+        env = tool_words.outgoing(env, args, path_of(args))
         return types.CallToolResult(
             content=[*(types.TextContent(type="text", text=t) for t in (json.dumps(env, default=str), again) if t), *shown],
             structured_content=env,

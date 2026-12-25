@@ -30,9 +30,10 @@ from typing import Any
 
 from ..setkeys import SAFE_SET_KEYS
 from . import gate
-from .tools import BACKGROUND, required_guide, tool_table
+from .tools import BACKGROUND, GUIDE_TASKS, required_guide, tool_table
 
 WAIT_S = 50  # the longest rushes_progress may hold an answer
+PATIENCE = 10  # so often a run of somebody else is waited for before the person is asked
 TIRED = 3  # so often the same call may fail the same way before the person is asked
 RUN_ARGS = ("take", "profile", "hardware", "set", "out", "hands_on")
 CHANGE_WAYS = "To change something, ask in plain words, or read every decision with its id and judge it."
@@ -65,6 +66,7 @@ class Memory:
     looked: dict[str, str] = field(default_factory=dict)  # project -> the draft that was looked at
     blind: set[str] = field(default_factory=set)  # projects whose draft came without its pictures
     answered: set[tuple[str, str]] = field(default_factory=set)  # (project, question): offered once is enough
+    waits: Counter = field(default_factory=Counter)  # project -> how often it was busy with somebody else's run
     failures: Counter = field(default_factory=Counter)
 
 
@@ -88,7 +90,10 @@ class Guide:
             got = self._after(tool, args, env)
         except Exception:  # noqa: BLE001 - the answer itself is there; the way on is then the general one
             got = []
-        return self._with_guide(got or self._somewhere(args))[:5]
+        got = got or self._somewhere(args)
+        if not env.get("ok") and (got[0].get("tool"), got[0].get("args")) == (tool, args) and "fill" not in got[0]:
+            got = [ask("This cannot be read or done as it is: tell the person what error.message says."), *got[1:]]
+        return self._with_guide(got)[:5] if "tool" in got[0] else got[:5]
 
     def _after(self, tool: str, args: dict, env: dict) -> list[dict]:
         if tool in BACKGROUND and "job" in (env.get("data") or {}):
@@ -102,7 +107,8 @@ class Guide:
         return done(args, env.get("data") or {}) if done else self._stand(args)
 
     def _note(self, tool: str, args: dict, env: dict) -> None:
-        if tool == "rushes_run" and isinstance(args.get("take"), str):
+        refused = (env.get("error") or {}).get("kind") in ("usage", "profile_invalid", "bad_input")
+        if tool == "rushes_run" and isinstance(args.get("take"), str) and not refused and self._valid(tool, args):
             self.memory.run_args[self._key(args)] = {k: args[k] for k in RUN_ARGS if k in args}
         if tool == "rushes_storyboard_make" and env.get("ok"):  # a new storyboard asks anew
             self.memory.answered = {(p, q) for p, q in self.memory.answered if p != self._key(args)}
@@ -158,6 +164,8 @@ class Guide:
         with gate._agent_env():  # noqa: SLF001 - the style as the tools read it, and the rights of an agent
             prof = profiles.load(args.get("profile", "talking-head"))
             run = (self.root / args["out"]).resolve() if "out" in args else folder / "_rushes" / prof.name
+            if not run.is_relative_to(self.root):
+                return None  # the call was refused for it, and its state is not read either
             self._shown[key] = project_desk.show(folder, prof, run)
         return self._shown[key]
 
@@ -182,7 +190,16 @@ class Guide:
             return self._somewhere(args)
         own, now = self._own(args), d["step"]
         may = d["agent_may_sign"] is not False
+        if now != "wait":
+            self.memory.waits.pop(self._key(args), None)
         if now == "wait":
+            self.memory.waits[self._key(args)] += 1
+            if self.memory.waits[self._key(args)] > PATIENCE:
+                return [
+                    ask(
+                        "A run that this connection did not start still holds the project. It may be paused: ask the person to look in the studio."
+                    )
+                ]
             return [
                 step(
                     "rushes_project",
@@ -256,7 +273,7 @@ class Guide:
     def _repair(self, args: dict, d: dict, *, shown: bool = False) -> list[dict]:
         """After a step that failed. ``shown``: the agent has just read why."""
         own, stop = self._own(args), d["stopped"]
-        if stop["stage"] == "qa":
+        if stop["stage"] == "qa" and self._tool != "rushes_qa_result":
             return [
                 step("rushes_qa_result", own, "The check of the finished video found something. Read what, and how to repair it.")
             ]
@@ -273,9 +290,11 @@ class Guide:
 
     def _footage(self, own: dict) -> list[dict]:
         from ..project_desk import sources  # noqa: PLC0415
+        from ..serve.home import new_name_ok  # noqa: PLC0415
 
-        loose = [r["name"] for r in sources(self.root)][:50]
-        if loose:
+        loose = [r["name"] for r in sources(self.root) if new_name_ok(r["name"]) and not (self.root / r["name"]).is_symlink()]
+        loose = [n for n in loose if not (self.root / own["take"] / n).exists()][:50]
+        if loose and self._sayable(loose):
             return [
                 step(
                     "rushes_project",
@@ -290,10 +309,21 @@ class Guide:
                 "Copy recordings from the session folder into the project.",
                 ("file",),
             ),
-            ask("There are no recordings directly in the session folder. Ask which files to use."),
+            ask("Rushes names no recording in the session folder that can be added. Ask the person which files to use."),
         ]
 
+    @staticmethod
+    def _sayable(names: list[str]) -> bool:
+        """Whether names read from the disk may go to the agent: the check the list of projects passes."""
+        return gate._names_refusal({"data": {"names": names}}) is None  # noqa: SLF001
+
     def _somewhere(self, args: dict | None = None) -> list[dict]:
+        if self._tool == "rushes_projects":
+            return [
+                ask(
+                    "The list of projects cannot be read: tell the person what error.message says, or ask which project to work on."
+                )
+            ]
         return [step("rushes_projects", {}, "See which projects there are.")]
 
     # -------------------------------------------------------------------------------------------- after what went well
@@ -303,7 +333,10 @@ class Guide:
         there = []
         for t in d["takes"][:3]:
             styles = [r["profile"] for r in t["projects"]]
-            own = {"take": t["take"], "profile": styles[0] if styles and "talking-head" not in styles else None}
+            own = {
+                "take": f"./{t['take']}" if t["take"].startswith("-") else t["take"],
+                "profile": styles[0] if styles and "talking-head" not in styles else None,
+            }
             there.append(step("rushes_project", {**own, "action": "show"}, f"Where {t['take']} stands and what comes next."))
         name = next(n for n in ["my-video", *(f"my-video-{k}" for k in range(2, 1000))] if not (self.root / n).exists())
         new = step("rushes_project", {"take": name, "action": "new"}, "Start a project. The name is yours to choose.")
@@ -559,6 +592,16 @@ class Guide:
         ]
 
     def done_style_change(self, args: dict, d: dict) -> list[dict]:
+        if "text" in args and not d.get("rows", True):
+            return [
+                step(
+                    "rushes_style_change",
+                    {"name": args["name"]},
+                    "No setting fits these words, so nothing was written. Say it in other words, or give exact settings.",
+                    ("text",),
+                ),
+                step("rushes_styles", {"action": "explain", "name": args["name"]}, "The settings there are."),
+            ]
         if "text" in args and args.get("save") is not True:
             return [
                 step(
@@ -652,12 +695,21 @@ class Guide:
 
     # ----------------------------------------------------------------------------------------------- after what failed
     def _failed(self, tool: str, args: dict, env: dict) -> list[dict]:
-        if not self._valid(tool, args):
-            return self.wrong_call(tool, args)
         err, data = env.get("error") or {}, env.get("data") or {}
         kind, said = err.get("kind"), str(err.get("message") or "")
         same = json.dumps([tool, args, kind, err.get("stage")], sort_keys=True, default=str)
         self.memory.failures[same] += 1
+        if not self._valid(tool, args):
+            tired = [ask("The same call was refused again and again. Tell the person what you wanted to do.")]
+            return [*(tired if self.memory.failures[same] >= TIRED else []), *self.wrong_call(tool, args)]
+        if "is outside the session folder" in said and "out" in args:
+            return [
+                step(
+                    tool,
+                    {k: v for k, v in args.items() if k != "out"},
+                    "The same without `out`: it has to lie in the session folder.",
+                )
+            ]
         if data.get("withheld"):
             return self._withheld(args, said)
         if held := self._held(args, data):
@@ -697,6 +749,28 @@ class Guide:
             return [
                 ask("Something is missing on this computer: error.fix says what. Only the person can install or allow it."),
                 step("rushes_doctor", {}, "What this computer can do."),
+            ]
+        if kind == "bad_input" and not err.get("stage"):
+            return [
+                ask("Something on this computer is in the way: error.message says what. Tell the person."),
+                *self._stand(args),
+            ]
+        if kind == "profile_invalid" and args.get("hardware") and str(args["hardware"]) in said:
+            return [
+                step(
+                    tool,
+                    {k: v for k, v in args.items() if k != "hardware"},
+                    "The same without `hardware`: Rushes chooses by itself.",
+                )
+            ]
+        if kind == "profile_invalid" and args.get("set") and str(args.get("profile", "talking-head")) not in said:
+            return [
+                step(
+                    tool,
+                    {k: v for k, v in args.items() if k != "set"},
+                    "One of the values in `set` does not fit: error.message says which.",
+                    ("set",),
+                )
             ]
         if kind == "profile_invalid":
             return [
@@ -740,6 +814,13 @@ class Guide:
             )
             run = self._run(args, "This reads the recording and makes the video.")
             return [run, make] if gate.HALF_READ in said and gate.OF_BOARD not in said else [make, run]
+        if "check could not run" in said:
+            return [
+                ask(
+                    "Rushes could not check this answer, so it stays here: a file or a name of this project cannot be read. Tell the person."
+                ),
+                *self._somewhere(),
+            ]
         return [
             ask(
                 "Rushes keeps this answer on this computer: error.message says why. Tell the person. They can read it in the studio, or take what was found out of the footage."
@@ -748,8 +829,9 @@ class Guide:
         ]
 
     def _no_take(self, tool: str, args: dict) -> list[dict]:
-        there = sorted(p.name for p in self.root.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+        there = sorted(p.name for p in self.root.iterdir() if p.is_dir() and not p.is_symlink() and p.name[0] not in "._-")
         near = difflib.get_close_matches(str(args["take"]).strip("./").rpartition("/")[2], there, n=1, cutoff=0.6)
+        near = near if near and self._sayable(near) else []
         same = [step(tool, {**args, "take": near[0]}, f"There is no {args['take']}. Did you mean {near[0]}?")] if near else []
         return [*same, *self._somewhere()]
 
@@ -763,6 +845,20 @@ class Guide:
         )
         pack = step("rushes_review_pack", own, "The decisions as they are now, each with its id and its rev.")
         show = step("rushes_project", {**own, "action": "show"}, "Where the project stands, its recordings and its outputs.")
+        if tool == "rushes_style_change" and ("settings" in args or "restore" in args):
+            history = "restore" in args
+            why = "Its earlier versions, each with its number." if history else "Its settings, with what each one takes."
+            return [step("rushes_styles", {"action": "history" if history else "explain", "name": args["name"]}, why)]
+        if tool == "rushes_guide":
+            known = args.get("task") in GUIDE_TASKS
+            return [
+                step(
+                    "rushes_guide",
+                    {"task": args["task"]} if known else {},
+                    "Its first part names the others.",
+                    () if known else ("task",),
+                )
+            ]
         found = {
             "rushes_storyboard_edit": [board],
             "rushes_storyboard_approve": [board],
@@ -813,6 +909,8 @@ class Guide:
                 ]
             if do == "add":
                 return self._footage(own)
+            if do == "rename" and "name" not in args:
+                return [step("rushes_project", {**own, "action": "rename"}, "Say the new name.", ("name",))]
             if do in ("new", "example") and self._folder(args):
                 return [
                     step("rushes_project", {"take": args["take"], "action": "show"}, "It is there already: see where it stands."),
@@ -826,9 +924,12 @@ class Guide:
         known = schemas()
         if tool not in known:
             near = difflib.get_close_matches(tool if tool.startswith("rushes_") else f"rushes_{tool}", known, n=2, cutoff=0.5)
-            return [*(step(n, {}, "Did you mean this tool?", tuple(known[n]["required"])) for n in near), *self._somewhere()]
+            return [
+                *(step(n, {}, "Did you mean this tool?", tuple(known[n].get("required", []))) for n in near),
+                *self._somewhere(),
+            ]
         good, bad = fits(args, known[tool])
-        need = [k for k in known[tool]["required"] if k not in good]
+        need = [k for k in known[tool].get("required", []) if k not in good]
         fill = tuple(dict.fromkeys([*need, *(k for k in bad if k in known[tool]["properties"])]))
         why = "The same call without what was wrong" + (f"; fill in {', '.join(fill)}." if fill else ".")
         if set(fill) == {"take"} or "take" in fill:
