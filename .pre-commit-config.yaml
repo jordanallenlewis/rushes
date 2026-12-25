@@ -24,8 +24,14 @@ repos:
         entry: scripts/scrub_check.sh
         pass_filenames: false
         always_run: true
+      - id: style-word
+        name: texts say style, never profile
+        language: system
+        entry: python3 scripts/style_word.py
+        pass_filenames: false
+        always_run: true
       - id: profile-schema-sync
-        name: profile schema and reference in sync
+        name: style schema and reference in sync
         language: system
         entry: uv run pytest -q tests/test_profiles.py
         pass_filenames: false

@@ -45,8 +45,8 @@ CONTRACTS = {
         "tests/test_fixwave.py": "declared encoder reads",
     },
     ("src/rushes/schema.py", "src/rushes/profiles.py", "src/rushes/data/profiles/"): {
-        "tests/test_profiles.py": "profile schema and reference sync",
-        "tests/test_ui_mock_keys.py": "UI keys and profile questions",
+        "tests/test_profiles.py": "style schema and reference sync",
+        "tests/test_ui_mock_keys.py": "UI keys and style questions",
     },
     ("src/rushes/data/schema/artifacts/",): {"tests/test_artifacts.py": "artifact schemas"},
     ("src/rushes/cli.py", "src/rushes/contract.py"): {"tests/test_contract.py": "CLI contract"},

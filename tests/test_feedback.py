@@ -431,7 +431,7 @@ def test_propose_profile_ignored_without_a_take_profile_or_provider(tmp_path):
     reply = json.dumps({"decisions": [], "profile": {"cut.max_pause": 0.2}})
     llm = _Replies(reply)
     assert fb.propose(llm, p, {"notes": [], "text": "tighter"}) == ([], {}, [])
-    assert "Style keys" not in llm.prompts[0][1]
+    assert "Profile keys" not in llm.prompts[0][1]  # style_word: the old name, in what a model is asked
     props, values, warns = fb.propose(type("N", (), {"enabled": False})(), p, {"notes": [], "text": "x"}, _take_profile(tmp_path))
     assert values == {} and "no LLM provider" in warns[0]
 

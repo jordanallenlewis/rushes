@@ -11,6 +11,7 @@ step "ruff check" uv run --only-group dev ruff check src tests
 step "ruff format --check (fix: scripts/check-fast.sh --fix)" uv run --only-group dev ruff format --check src tests
 step "uv lock --check" uv lock --check
 step "scrub check" scripts/scrub_check.sh
+step "one word, style (fix: python3 scripts/style_word.py --fix)" uv run --only-group dev python scripts/style_word.py
 step "showcase hub" uv run --only-group dev python scripts/showcase_check.py
 step "changelog fragments build" uvx --from 'towncrier==26.9.0' towncrier build --draft --version next
 step "CI policy tests (title rules, pr-review rules)" uv run pytest -q -p no:cacheprovider tests/test_ci_scripts.py tests/test_pr_review.py

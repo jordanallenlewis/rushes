@@ -1,6 +1,6 @@
 """Does a set of editing skills make better storyboards? A blind comparison on the local model (#870).
 
-Every take gets two storyboards from the same recording, profile and model: one with all skills and one without the
+Every take gets two storyboards from the same recording, style and model: one with all skills and one without the
 skills under test (default: those of agent-video-editor). The house rules are in both. The same model then reads the two
 as A and B, without skills and without being told which is which, and once more with the places swapped. A storyboard
 wins only when it is preferred in both places; anything else is a tie. The skills are worth keeping when they win more
@@ -11,7 +11,7 @@ all of them would take longer than ``--minutes``. Run it again with the same ``-
 add takes: what is finished is not asked again. The storyboards hold the recording's words: keep ``--out`` outside the
 repository.
 
-    python scripts/bench_skills.py TAKE:PROFILE [TAKE:PROFILE ...] --out DIR [--profile-path DIR] [--minutes 60] [--frames]
+    python scripts/bench_skills.py TAKE:STYLE [TAKE:STYLE ...] --out DIR [--style-path DIR] [--minutes 60] [--frames]
 """
 
 from __future__ import annotations
@@ -148,9 +148,10 @@ def run(takes: list[tuple[Path, Profile]], names: tuple[str, ...], out: Path, mi
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("takes", nargs="+", help="TAKE:PROFILE")
+    ap.add_argument("takes", nargs="+", help="TAKE:STYLE")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--profile-path", type=Path, action="append", default=[])
+    ap.add_argument("--style-path", dest="profile_path", metavar="DIR", type=Path, action="append", default=[])
+    ap.add_argument("--profile-path", type=Path, action="append", default=argparse.SUPPRESS, help=argparse.SUPPRESS)  # the name it had before
     ap.add_argument("--skills", nargs="+", default=list(skill_guides.UPSTREAM_VIDEO_EDITOR))
     ap.add_argument("--minutes", type=float, default=60.0)
     ap.add_argument("--frames", action="store_true", help="show the model stills too (llm.frames), for footage without speech")

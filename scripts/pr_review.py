@@ -244,8 +244,8 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
         r.suggest.append("**Docs:** a CLI option or command was added; update docs/reference/cli.md (and the README if it is "
                          "a common one).")
     if schema and "docs/profile-reference.md" not in names:
-        r.suggest.append("**Docs:** the profile schema changed; regenerate the reference with "
-                         "`uv run rushes profile schema --markdown > docs/profile-reference.md` (CONTRIBUTING).")
+        r.suggest.append("**Docs:** the style schema changed; regenerate the reference with "
+                         "`uv run rushes style schema --markdown > docs/profile-reference.md` (CONTRIBUTING).")
 
     # dependencies
     ok_deps, reviewed = [], []

@@ -24,8 +24,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("events"); ap.add_argument("run"); ap.add_argument("out")
     ap.add_argument("--clip", default="sample take"); ap.add_argument("--machine", default="CPU")
-    ap.add_argument("--profile", default="talking-head")
-    ap.add_argument("--off", default="matte,skin,bokeh,broll,cards,camoverlay", help="stages the profile leaves off (they finish instantly)")
+    ap.add_argument("--style", dest="profile", metavar="STYLE", default="talking-head")
+    ap.add_argument("--profile", default=argparse.SUPPRESS, help=argparse.SUPPRESS)  # the name it had before
+    ap.add_argument("--off", default="matte,skin,bokeh,broll,cards,camoverlay", help="stages the style leaves off (they finish instantly)")
     a = ap.parse_args()
     ev = [json.loads(l) for l in open(a.events, encoding="utf-8") if l.strip()]
     t0 = ev[0]["t"]

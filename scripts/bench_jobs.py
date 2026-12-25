@@ -137,7 +137,8 @@ def compare(records: list[dict], result: dict, live: bool) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, nargs="*", help="qa.json or draft.json from measured runs")
-    parser.add_argument("--profile", help="Run the questions on the services allowed by this profile. May incur charges.")
+    parser.add_argument("--profile", dest="profile", help=argparse.SUPPRESS)  # the name it had before
+    parser.add_argument("--style", dest="profile", metavar="STYLE", help="Run the questions on the services allowed by this style. May incur charges.")
     parser.add_argument("--output", type=Path, default=job_report.BENCHMARK)
     args = parser.parse_args()
     if args.reports:

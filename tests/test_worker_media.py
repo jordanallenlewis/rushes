@@ -78,7 +78,7 @@ def playlist(kind: str, outside: Path, dst: Path) -> Path:
         video = clip(outside / "private.mp4", "-c:v", "libx264", "-movflags", "+frag_keyframe+empty_moov+default_base_moof+dash")
         text = (
             '<!-- a comment -->\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1S" '
-            'profiles="urn:mpeg:dash:style:isoff-on-demand:2011"><Period><AdaptationSet contentType="video">'
+            'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet contentType="video">'
             '<Representation id="0" mimeType="video/mp4" codecs="avc1" width="64" height="36" bandwidth="1000">'
             f"<BaseURL>{video}</BaseURL></Representation></AdaptationSet></Period></MPD>"
         )

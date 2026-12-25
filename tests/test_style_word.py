@@ -1,0 +1,444 @@
+"""An editing style has one name for people, "style" (issue 1121): the check that keeps it so (``scripts/style_word.py``),
+and the names from before, which keep working: ``rushes profile``, ``--profile``, ``--profile-path``, shared files."""
+
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from rushes import cli, profiles
+from rushes.cli import build_parser, main
+from rushes.contract import RushesError, contract, contract_markdown
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("style_word", ROOT / "scripts" / "style_word.py")
+W = importlib.util.module_from_spec(_spec)
+sys.modules["style_word"] = W
+_spec.loader.exec_module(W)
+
+
+# ------------------------------------------------------------------------------------------------ the check
+def found(name: str, text: str) -> list[str]:
+    return [h.old for h in W.hits(name, text)]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.py", 'raise Error("the profile is missing")'),
+        ("a.py", 'print(f"{n} profiles in {folder}")'),
+        ("a.py", 'help="output folder (default <take>/_rushes/<profile>)"'),
+        ("a.py", 'x = 1  # a comment\nfix="rushes profile list"'),
+        ("a.py", 'p.add_argument("--x", help="a take\'s profile")'),
+        ("a.py", '"""rushes: shows a profile."""\nprint(__doc__)'),
+        ("a.svelte", "<p>Your profile</p>"),
+        ("a.svelte", "{#if a}<b>x</b>{/if}<p>Your profile</p>"),
+        ("a.svelte", "{#each list as x (x.id)}<i>{x.a / 2}</i>{/each} the profile"),
+        ("a.svelte", '<button aria-label="Save the profile">x</button>'),
+        ("a.svelte", "<button title={ok ? 'Save' : 'No profile yet'}>x</button>"),
+        ("a.svelte", '<a href="#/profiles/{x}" title="A {name} profile">x</a>'),
+        ("a.svelte", "<p>{n} {n === 1 ? 'profile' : 'profiles'}</p>"),
+        ("a.svelte", "<p>{n > 1 ? 'profiles' : 'profile'}</p>"),
+        ("a.svelte", '<Row name="Profile" /><i title="profile"></i>'),
+        ("a.py", 'say(n, "profile" if n == 1 else "profiles")'),
+        ("a.yml", "- title: profile\n  description: x"),
+        ("a.toml", 'description = "profile"'),
+        ("a.json", '{"title": "profile"}'),
+        ("a.md", '<img src="x.png" title="profile">'),
+        ("a.py", 'p.add_argument("x", metavar="profile")'),
+        ("a.md", "Name your profile(s)."),
+        ("a.py", """f"Open {'your profile' if a else 'the one'} first\""""),
+        ("a.py", """f"{'my-profile' if a else 'x'}\""""),
+        ("a.py", '"no such profile\\n"'),
+        ("a.py", '"\\nprofile not found"'),
+        ("a.ts", "if (/no profile called/.test(m)) x()"),
+        ("a.json", '{"x": "The profile\\u0027s name"}'),
+        ("a.svelte", "<script>const t = 'Profiles';</script>"),
+        ("a.ts", "const t = `The profile ${n ? `of ${n}` : 'is a profile'}`;"),
+        ("a.ts", "const a = b / 2; const t = 'my profile'; // it's"),
+        ("a.html", '<img alt="a profile page">'),
+        ("a.svg", "<svg><text>One profile</text></svg>"),
+        ("a.rs", "fn f<'a>(x: &'a str) { warn(\"no profile here\") }"),
+        ("a.md", "Start your own profile."),
+        ("a.md", "```sh\nrushes run take --profile talking-head\n```"),
+        ("a.md", "A file `x.rushes-profile.toml`, and a per-profile limit"),
+        ("a.md", "- **Profile**: one file"),
+        ("a.toml", "# the profile of this show\nx = 1"),
+        ("a.toml", 'description = "a profile for talks"'),
+        ("a.yml", "    label: Profile\n    id: profile"),
+        ("a.yaml", 'summary: "rushes profile list"'),
+        ("a.json", '{"description": "what the profile says", "profile": "x"}'),
+    ],
+)
+def test_every_kind_of_text_people_read_is_found(name, text):
+    assert found(name, text), text
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.py", 'argv = ["run", take, "--profile", prof["profile"]]\nfrom .profiles import load  # the profile'),
+        ("a.py", 'def f():\n    """What a profile is."""\n    return {"profile": 1, "profile_missing": 2}'),
+        ("a.py", 'envelope("profile list", True)'),
+        ("a.py", 'x = f"/api/profiles/{profile}/explain"'),
+        ("a.py", 'old = "your profile"  # style_word: the old name'),
+        ("a.svelte", '<a href="#/profiles" class="profile" data-profile={p}>{a[\'profile\']}</a><!-- the profile -->'),
+        ("a.ts", "// the profile\nimport { x } from './profiles.svelte'; x.profile = 'profile';"),
+        ("a.md", "[styles](docs/profiles.md), the field `profile`, `{take, profile, name}`, `data/profiles/base.toml`"),
+        ("a.toml", "profile = 1\n[profile]\n"),
+        ("a.yaml", "profile: {type: string}\nenum: [take, profile]\n- {name: profile, in: query}"),
+        ("a.json", '{"profile": "x", "by": "profile"}'),
+        ("a.py", 'x = "urn:mpeg:dash:profile:isoff-on-demand:2011 and more"'),
+        ("a.md", "```toml\\n[profile]\\n```"),
+        ("a.md", "The colour profile of a camera, a browser profile, a hardware profile."),
+    ],
+)
+def test_names_in_code_and_other_meanings_are_left(name, text):
+    assert not found(name, text), text
+
+
+def test_every_text_of_this_repository_says_style():
+    """What CI runs. ``--fix`` changes what this lists."""
+    r = subprocess.run([sys.executable, str(ROOT / "scripts/style_word.py")], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A small repository of its own, with the script's rules for which files are read."""
+    if not shutil.which("git"):
+        pytest.skip("needs git")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setattr(W, "ROOT", tmp_path)
+
+    def run(files: dict[str, str], *args: str) -> tuple[int, dict[str, str]]:
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_bytes(text.encode())
+        monkeypatch.setattr(sys, "argv", ["style_word.py", *args])
+        code = W.main()
+        return code, {n: (tmp_path / n).read_bytes().decode() for n in files}
+
+    return run
+
+
+def test_the_check_fails_on_a_new_text_and_fix_settles_it_once(repo, capsys):
+    text = {"src/rushes/new.py": 'say("your profiles: rushes profile list, --profile-path")\n'}
+    assert repo(text)[0] == 1
+    assert "src/rushes/new.py:1" in capsys.readouterr().out
+    code, after = repo(text, "--fix")
+    assert code == 0 and after["src/rushes/new.py"] == 'say("your styles: rushes style list, --style-path")\n'
+    assert repo(after, "--fix") == (0, after)  # again, as after a merge: nothing more changes
+
+
+def test_a_sentence_that_says_style_already_waits_for_a_person(repo, capsys):
+    text = {"docs/a.md": "A profile. A shared style is a profile.\r\n"}
+    code, after = repo(text, "--fix")
+    assert code == 1 and after["docs/a.md"] == "A style. A shared style is a profile.\r\n"  # line ends stay too
+    assert "[says style already]" in capsys.readouterr().out
+    assert repo(after, "--fix", "--all") == (0, {"docs/a.md": "A style. A shared style is a style.\r\n"})
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        ("src/a.py", 'print("profile" if n == 1 else "profiles")', 'print("style" if n == 1 else "styles")'),
+        ("src/a.py", """x = f"{{'message': 'your profile'}}\"""", """x = f"{{'message': 'your style'}}\""""),
+        ("src/a.py", 'raise E("no such profile")  # noqa: X', 'raise E("no such style")  # noqa: X'),
+        ("src/a.py", """x = f"é {'your profile' if a else b} profile\"""", """x = f"é {'your style' if a else b} style\""""),
+        ("ui/src/a.svelte", "{n === 1 ? 'profile' : 'profiles'}", "{n === 1 ? 'style' : 'styles'}"),
+        ("src/a.py", 'd = {"profile": "profiles"}', 'd = {"profile": "profiles"}'),
+        ("docs/a.md", "```sh\nrushes profile list    # all\n```", "```sh\nrushes style list      # all\n```"),
+    ],
+)
+def test_fix_changes_the_word_and_nothing_beside_it(repo, name, old, new):
+    assert repo({name: old}, "--fix") == (0, {name: new})
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("src/a.py", 'if x in ("your style", "your profile"): pass'),
+        ("src/a.py", 're.compile(r"""no profile named""")'),
+        ("src/a.py", 'x.partition("the profile")'),
+        ("src/a.py", 'x.replace("your profile", "")'),
+        ("src/a.py", 'PAT = r"your profile (\\w+)"'),
+        ("ui/src/a.svelte", "{/your profile/.test(m) ? 1 : 2}"),
+        ("ui/src/a.ts", "const path = own ? 'profile' : 'profiles';"),
+    ],
+)
+def test_fix_leaves_what_a_program_looks_for(repo, name, text):
+    assert repo({name: text}, "--fix") == (1, {name: text})
+
+
+def test_a_comparison_waits_for_a_person(repo, capsys):
+    text = {"src/a.py": 'if "your profile" in why:\n    say("your profile")\n'}
+    code, after = repo(text, "--fix")
+    assert code == 1 and after["src/a.py"] == 'if "your profile" in why:\n    say("your style")\n'
+    assert "comparison" in capsys.readouterr().out
+
+
+def test_names_and_folders_the_check_is_asked_for(repo):
+    assert repo({"docs/z\u00e9.md": "Your profile."})[0] == 1
+    with pytest.raises(SystemExit, match="not found: nosuch"):
+        repo({}, "nosuch")
+    with pytest.raises(SystemExit, match="not in this repository"):
+        repo({}, str(ROOT))
+
+
+def test_history_is_left_and_a_heading_keeps_its_old_link(repo):
+    old = "## Add a profile\n\nThe profile.\n"
+    keep = {n: old for n in ("CHANGELOG.md", "docs/design/adr/0001.md", "docs/design/plans/a.md", "tests/a.md")}
+    code, after = repo(keep | {"docs/a.md": old}, "--fix")
+    assert code == 0 and {n: after[n] for n in keep} == keep
+    assert after["docs/a.md"] == '<a id="add-a-profile"></a>\n\n## Add a style\n\nThe style.\n'
+
+
+def test_the_short_lists_are_reviewed():
+    assert all(why for *_x, why in W.OTHER_MEANINGS) and len(W.OTHER_MEANINGS) <= 15
+    assert "after a merge" in (W.__doc__ or "")[:700].lower()
+
+
+def test_old_links_to_headings_still_lead_there():
+    """No heading that changed its words lost the address others may have saved."""
+    for name, anchor in (
+        ("docs/profiles.md", "built-in-profiles"),
+        ("docs/profiles.md", "where-profiles-live"),
+        ("docs/how-to/first-run-profile.md", "share-a-profile"),
+        ("docs/stages/cut.md", "profile-keys-it-reads"),
+        ("docs/profiles.md", "profiles"),
+        ("docs/explanation/house-style.md", "house-style-a-profile-that-edits-like-you"),
+        ("docs/how-to/first-run-profile.md", "set-up-rushes-and-make-your-first-profile"),
+        ("CONTRIBUTING.md", "add-a-graphics-template-a-card-style"),
+        ("CONTRIBUTING.md", "add-a-profile-an-editing-style"),
+    ):
+        assert f'<a id="{anchor}"></a>' in (ROOT / name).read_text(encoding="utf-8"), (name, anchor)
+
+
+# ------------------------------------------------------------------------------------------------ the commands
+def options(parser) -> dict[str, dict]:
+    """``{command: {option: its action}}``, nested commands under their own names."""
+    out = {}
+
+    def walk(p, name):
+        out[name] = {s: a for a in p._actions for s in a.option_strings}
+        for a in p._actions:
+            if hasattr(a, "_name_parser_map"):
+                for n, child in dict.items(a._name_parser_map):
+                    walk(child, f"{name} {n}".strip())
+
+    walk(parser, "")
+    return out
+
+
+def test_every_command_takes_the_old_option_beside_the_new_one():
+    seen = 0
+    for name, opts in options(build_parser()).items():
+        for new, old in (("--style", "--profile"), ("--style-path", "--profile-path")):
+            assert (old in opts) == (new in opts and opts[new].dest == old[2:].replace("-", "_")), (name, old)
+            if old in opts:
+                seen += 1
+                assert opts[old].dest == opts[new].dest and type(opts[old]) is type(opts[new])
+    assert seen > 40
+
+
+@pytest.mark.parametrize("flag", ["--style", "--profile", "-p"])
+def test_run_reads_the_style_from_each_name(flag):
+    a = build_parser().parse_args(["run", "take", flag, "vlog"])
+    assert a.profile == "vlog"
+    a = build_parser().parse_args(["run", "take"])
+    assert a.profile == "talking-head"
+
+
+def test_the_scripts_take_what_their_pages_say():
+    for name, new, old in (
+        ("bench_jobs.py", "--style", "--profile"),
+        ("bench_skills.py", "--style-path", "--profile-path"),
+        ("make_site_replay.py", "--style", "--profile"),
+    ):
+        text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        assert f'add_argument("{new}", dest="{old[2:].replace("-", "_")}"' in text and f'add_argument("{old}"' in text, name
+
+
+def test_repeated_options_add_up_across_both_names():
+    p = build_parser()
+    a = p.parse_args(["run", "t", "--style-path", "a", "--profile-path", "b"])
+    assert a.profile_path == ["a", "b"]
+    a = p.parse_args(["project", "delete", "t", "--profile", "x", "--style", "y", "-p", "z"])
+    assert a.profile == ["x", "y", "z"]
+    assert p.parse_args(["run", "t"]).profile_path == []
+
+
+def test_help_and_docs_show_only_the_new_names(capsys):
+    parser = build_parser()
+
+    def helps(p):
+        yield p.prog, p.format_help()
+        for a in p._actions:
+            if hasattr(a, "_name_parser_map"):
+                for child in dict.values(a._name_parser_map):
+                    yield from helps(child)
+
+    for prog, text in helps(parser):
+        said = re.sub(r"~/\.config/rushes/\s*profiles|\./profiles|rushes profile\b", "", text)
+        if prog != "rushes profile":
+            assert not re.search(r"\bprofiles?\b", said, re.I), (prog, said)
+    page = contract_markdown(parser)
+    assert "| `profile` |" not in page and "`--profile`" not in page and "| `style` | stable |" in page
+    with pytest.raises(SystemExit):
+        main(["nonsense"])
+    assert "profile" not in capsys.readouterr().err
+
+
+def test_the_json_contract_keeps_the_old_names():
+    c = contract(build_parser())["commands"]
+    assert {"--profile", "--profile-path", "--style"} <= set(c["run"]["flags"])
+    assert {"profile", "profile_path"} <= set(c["run"]["inputSchema"]["properties"])  # the fields programs send
+    assert c["profile"]["now"] == "style" and "inputSchema" in c["profile"]
+
+
+def call(capsys, *argv) -> tuple[int, dict]:
+    capsys.readouterr()
+    code = main([*argv, "--json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_both_commands_give_the_same_answer(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for i, args in enumerate(
+        (
+            ["list"],
+            ["show", "vlog"],
+            ["explain", "vlog", "--keys", "cut"],
+            ["diff", "vlog", "talking-head"],
+            ["validate", "vlog"],
+            ["history", "vlog"],
+            ["notes", "vlog", "--text", "tight cuts"],
+            ["new", "mine", "--extends", "vlog", "--dir", "{dir}"],
+        )
+    ):
+        got = {}
+        for word in ("style", "profile"):
+            code, env = call(capsys, word, *(a.replace("{dir}", str(tmp_path / f"{word}{i}")) for a in args))
+            assert code == 0 and env["command"] == f"{word} {args[0]}", env
+            got[word] = json.dumps(env["data"]).replace(f"{word}{i}", "")
+        assert got["style"] == got["profile"], args
+
+
+def test_every_action_is_there_under_both_names():
+    parser = build_parser()
+    sub = next(a for a in parser._actions if hasattr(a, "_name_parser_map"))._name_parser_map
+    nested = next(a for a in sub["style"]._actions if hasattr(a, "_name_parser_map"))._name_parser_map
+    flat = next(a for a in sub["profile"]._actions if a.dest == "action").choices
+    assert set(nested) - {"audio", "sting"} == {*cli.STYLE_ACTIONS, *cli.STYLE_HUB}
+    assert all(name in flat for name in {*cli.STYLE_ACTIONS, *cli.STYLE_HUB})
+    assert not set(flat) - set(nested), "a new action of the command belongs in STYLE_ACTIONS (src/rushes/cli.py)"
+    # every option of the old command is on the action it is for, with the same default
+    every = {a.dest: a.default for a in sub["profile"]._actions if a.dest not in ("help", "action")}
+    for name, p in nested.items():
+        if name not in ("audio", "sting"):
+            missing = set(every) - {a.dest for a in p._actions} - set(p._defaults)
+            assert not missing, (name, missing)
+    asked = {
+        "hub": [],
+        "search": ["x"],
+        "try": ["a", "b"],
+        "fork": ["a", "b"],
+        "diff": ["a", "b"],
+        "sign-in": [],
+        "sign-out": [],
+        "list": [],
+        "schema": [],
+    }
+    for name in set(nested) - {"audio", "sting"}:
+        words = asked.get(name, ["x"])
+        new, old = (vars(parser.parse_args([w, name, *words])) for w in ("style", "profile"))
+        rest = {k: v for k, v in new.items() if k in old and k not in ("cmd", "fn")}
+        assert rest == {k: v for k, v in old.items() if k not in ("cmd", "fn")}, name
+    of_some = {a.dest for name, p in nested.items() for a in p._actions}
+    assert set(every) <= of_some
+
+
+@pytest.mark.parametrize(
+    "args", [["hub"], ["sign-out"], ["remove", "nothing"], ["get", "a/b"], ["look", "a/b"], ["update"], ["publish", "x"]]
+)
+def test_actions_for_shared_styles_answer_the_same(args, mine, capsys, monkeypatch):
+    monkeypatch.setenv("RUSHES_HUB_URL", "none")
+    (code, new), (old_code, old) = (call(capsys, word, *args) for word in ("style", "profile"))
+    assert code == old_code and new["error"] == old["error"] and new["data"] == old["data"], new
+    assert (new["error"] or {}).get("kind") != "internal"
+
+
+def test_a_shortened_option_means_what_it_meant():
+    p = build_parser()
+    assert p.parse_args(["status", "t", "--s", "cut.max_pause=1"]).set == ["cut.max_pause=1"]
+    assert p.parse_args(["profile", "suggest", "a.mp4", "--sty"]).style is True
+    with pytest.raises((SystemExit, RushesError)):  # not taken for --style-path
+        p.parse_args(["style", "list", "--style", "x"])
+
+
+def test_a_style_action_shows_only_its_own_options(capsys):
+    with pytest.raises(SystemExit):
+        main(["style", "notes", "--help"])
+    text = capsys.readouterr().out
+    assert "--text" in text and "--rows" in text and "--ask-again" not in text and "--lock" not in text
+
+
+# ------------------------------------------------------------------------------------------------ files
+@pytest.fixture
+def mine(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.5\n', encoding="utf-8")
+    return tmp_path
+
+
+def test_a_style_is_exported_under_the_new_ending_by_both_commands(mine, capsys):
+    for word in ("style", "profile"):
+        code, env = call(capsys, word, "export", "my-show", "--yes")
+        assert code == 0 and Path(env["data"]["path"]).name == "my-show.rushes-style.toml", env
+    assert not list(mine.glob("*.rushes-profile.toml"))
+
+
+@pytest.mark.parametrize("word", ["style", "profile"])
+@pytest.mark.parametrize("ending", [".rushes-style.toml", ".rushes-profile.toml"])
+def test_files_with_either_ending_open_with_their_lock(mine, capsys, word, ending):
+    assert call(capsys, "style", "export", "my-show")[0] == 0
+    file = (mine / "my-show.rushes-style.toml").rename(mine / f"my-show{ending}")
+    code, env = call(capsys, word, "import", str(file), "--dir", str(mine / "got"))
+    assert code == 0 and env["data"]["profile"] == "my-show" and env["data"]["lock"], env
+    assert (mine / "got/my-show.toml").is_file()
+    assert profiles.load(str(file)).get("cut.max_pause") == 0.5  # used where it lies
+
+
+@pytest.mark.parametrize("ending", [".rushes-style.toml", ".rushes-profile.toml", ".Rushes-Style.toml"])
+def test_the_rules_for_files_of_others_hold_for_both_endings(mine, ending):
+    bad = mine / f"bad{ending}"
+    bad.write_text('extends = "builtin:talking-head"\n[plugins]\nallow = ["matte/x"]\n', encoding="utf-8")
+    with pytest.raises(profiles.ProfileError, match="not a valid shared style"):
+        profiles.load(str(bad))
+
+
+def test_style_import_takes_a_brand_folder_or_a_style_file(mine, capsys):
+    kit = mine / "kit"
+    kit.mkdir()
+    (kit / "colors.json").write_text('{"accent": "#ff8800"}', encoding="utf-8")
+    code, env = call(capsys, "style", "import", str(kit), "--out", str(mine / "o"), "--name", "demo")
+    assert code == 0 and (mine / "o/demo.toml").is_file(), env
+    assert call(capsys, "style", "export", "my-show")[0] == 0
+    file = str(mine / "my-show.rushes-style.toml")
+    code, env = call(capsys, "style", "import", file, "--force")
+    assert code == 2 and "--force" in env["error"]["message"]
+    code, env = call(capsys, "style", "import", str(kit), "--lock", "x")
+    assert code == 2 and "--lock" in env["error"]["message"]
+    code, env = call(capsys, "style", "import", str(mine / "nothing"))
+    assert code == 2 and "not found" in env["error"]["message"]
+    code, env = call(capsys, "style", "import", str(mine / "nothing.toml"))
+    assert code == 2 and "style file not found" in env["error"]["message"]

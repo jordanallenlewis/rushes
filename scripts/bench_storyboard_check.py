@@ -3,7 +3,7 @@
 
     uv run python scripts/bench_storyboard_check.py RUN_FOLDER ... --out numbers.json
 
-A run folder is `<take>/_rushes/<profile>`; it is only read. Its list of cuts says which part of the recording really
+A run folder is `<take>/_rushes/<style>`; it is only read. Its list of cuts says which part of the recording really
 plays at every time of the finished video: that is a right pair. Wrong pairs are the recording 0.5, 2 and 10 s beside it, the
 same words said another time, another part of the edit, and the other runs' recordings. The result holds numbers only: runs
 are numbered, and no name, word or picture is written.

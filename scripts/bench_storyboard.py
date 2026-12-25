@@ -2,7 +2,7 @@
 
 A take result is a folder with ``state.json`` and ``work/`` (ingest, words, sentences, transcribe, voice.wav). For each
 one this reads light words from the recording (faster-whisper, int8, greedy, no alignment), runs the repository's own
-retake and cut stages on the light words and on the full words with the same profile and no model, and reports how far
+retake and cut stages on the light words and on the full words with the same style and no model, and reports how far
 the two edits are apart. It also writes a plain text storyboard from the light words.
 
 The reports and storyboards hold the recording's words: keep ``--out`` outside the repository.
@@ -457,7 +457,7 @@ def main() -> None:
         out = args.out / (name or folder.name)
         out.mkdir(parents=True, exist_ok=True)
         r = bench(folder, out, args.models, args.threads, args.model_dir)
-        print(f"\n== {out.name}: {r['duration_s']:.0f} s, profile {r['profile']}, full {r['full_model']} "
+        print(f"\n== {out.name}: {r['duration_s']:.0f} s, style {r['profile']}, full {r['full_model']} "
               f"({r['full_timing']}), sound extracted in {r['extract_s']} s")  # fmt: skip
         if r["full_refused"]:
             print(f"the cut refused the full words first: {r['full_refused']}")
