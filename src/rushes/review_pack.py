@@ -1240,11 +1240,11 @@ def without_private(p: dict, edl: dict, sentences: list[dict]) -> dict:
         chapters.append(c)
 
     def made_of_it(e: dict) -> bool:
-        src, shown = e.get("src"), [str(v) for v in (e.get("params") or {}).values()]
+        src, said = e.get("src"), [str(e.get("reason", "")), *map(str, (e.get("params") or {}).values())]
         return (
-            any(e["out0"] < y and e["out1"] > x for x, y in plays)
+            (e["out0"] is not None and any(e["out0"] < y and (e["out1"] or e["out0"]) >= x for x, y in plays))
             or (src is not None and any(x <= src < y for x, y in spans))
-            or any(t in v for t in titles for v in shown)
+            or any(t in v for t in titles for v in said)
         )
 
     hide = lambda e: {"params": {"text": PRIVATE}} if e.get("params") else {}  # noqa: E731
@@ -1252,6 +1252,7 @@ def without_private(p: dict, edl: dict, sentences: list[dict]) -> dict:
         kind: [e | {k: PRIVATE for k in keys if k in e} | hide(e) if made_of_it(e) else e for e in p[kind]]
         for kind, keys in {
             "broll": ("reason", "phrase"), "cards": ("reason", "phrase", "url"), "shorts": ("text",), "graphics": ("reason",),
+            "sound": ("reason",), "layout": ("reason",), "moves": ("reason",), "overlays": ("reason",),
         }.items()
         if p.get(kind)
     }  # fmt: skip

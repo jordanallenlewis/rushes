@@ -2282,7 +2282,13 @@ def build_edl(
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
         if turned_down:  # as in an edit by words, nothing loud beside a private sentence plays
             shy = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in prohibit]
-            pieces = [p for p in pieces if not any(near_private((p["src0"], p["src1"]), d) for d in shy)]
+            held = [(p["src0"], p["src1"]) for p in pieces if any(near_private((p["src0"], p["src1"]), d) for d in shy)]
+            pieces = [p for p in pieces if (p["src0"], p["src1"]) not in held]
+            warn_edges += [
+                f"left out something loud at {mmss(a)}: it is next to a sentence with something private in it" for a, _ in held
+            ]
+            if held and not pieces:  # the quiet around it is all that may play
+                pieces = privacy.without_spans([{"src0": 0.0, "src1": ing["duration"], "sids": []}], held)
             left = privacy.without_spans(pieces, drops)
             if not prohibit and sum(p["src1"] - p["src0"] for p in left) < loud_moments.LEAST_S:
                 pieces = []  # what they took out was all the sound there is

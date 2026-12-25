@@ -954,6 +954,22 @@ def test_no_to_every_question_beside_a_line_the_scan_dropped(tmp_path, monkeypat
         assert _played(edl, 0.0, 6.0) == 0 and _played(edl, 16.0, 17.0) == 0 and _played(edl, 18.0, 33.0) > 14
 
 
+def test_nothing_loud_beside_a_line_the_scan_dropped_comes_back_with_the_last_no(tmp_path, monkeypatch):
+    """The only loud part holds both lines: none of it plays, and the quiet around it is all there is."""
+    words = [*_said("Thanks for watching.", 16.0, 0.4, 0.35), *_said("Call Bob again.", 17.2, 0.4, 0.35)]
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, words, count=[], heard=[])
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [0]}), encoding="utf-8")
+    edl = build_edl(ctx, prohibit={1})
+    assert _played(edl, 14.0, 33.0) == 0 and edl["runtime"] > 5
+    assert not any("silence_db" in w for w in edl["warnings"])
+
+
+def test_a_line_that_is_out_goes_with_the_soft_ends_of_its_words(tmp_path, monkeypatch):
+    _, _, after = _before_and_after(tmp_path, monkeypatch, LINE, [3])
+    assert _played(after, 16.0 - loud_moments.CLEAR_S, 18.28 + loud_moments.CLEAR_S) == 0
+    assert _played(after, 14.0, 21.0) == pytest.approx(7.0 - 2.28 - 2 * loud_moments.CLEAR_S, abs=0.1)
+
+
 def test_no_to_a_line_that_is_all_the_sound_there_is(tmp_path, monkeypatch):
     """What is left is quiet: it plays rather than nothing."""
     line = _line("Thanks for watching this one.", 12.0, 0.9, 0.85)

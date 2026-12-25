@@ -329,3 +329,39 @@ def test_the_notes_of_the_storyboard_do_not_quote_a_private_line(tmp_path, how):
     build_edl(ctx, prohibit={1} if how == "scan" else None)
     text = (ctx.work / "followed" / "cut.json").read_text(encoding="utf-8")
     assert "is left out" in text and "second" not in text and "Here is the" not in text
+
+
+def test_every_note_about_a_private_moment_is_hidden(tmp_path):
+    """By its time in the edit, by its place in the recording, or by the title of a private chapter in it."""
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0)
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": "warn"})
+    edl, pack, _ = _chapters(ctx, [(0, "Hello there"), (1, TITLE), (2, "The end of it")])
+    at = next(c for c in pack["cuts"] if 1 in c["sids"])["out0"]
+    base = {"n": 1, "id": "x:1", "stale": False}
+    seen, early = {"out0": at + 1.0, "out1": at + 1.5}, {"out0": 0.0, "out1": 0.2}
+    rows = {
+        "sound": [base | seen | {"kind": "sfx", "choice": "drum", "reason": "punchline: SECRET"},
+                  base | {"out0": None, "out1": None, "kind": "music", "choice": "none", "reason": "music is off"}],
+        "layout": [base | seen | {"reason": "face for direct address: 'SECRET'"}, base | early | {"reason": f"section '{TITLE}'"}],
+        "moves": [base | seen | {"kind": "push-in", "scale0": 1.0, "scale1": 1.1, "reason": "SECRET"}],
+        "overlays": [base | seen | {"owner": "x", "corner": "br", "reason": "SECRET"}],
+        "cards": [base | early | {"src": 5.5, "phrase": "SECRET", "url": "https://example.org/SECRET", "reason": "SECRET"}],
+        "graphics": [base | early | {"src": None, "template": "t", "params": {"title": f"Next: {TITLE}"}, "reason": "chapter 2"}],
+        "trims": [base | {"src0": 5.5, "src1": 5.7, "reason": "filler", "action": "cut", "text": "SECRET"}],
+    }  # fmt: skip
+    sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
+    assert "SECRET" in review_pack.markdown(pack | rows) and TITLE in review_pack.markdown(pack | rows)
+    text = review_pack.markdown(review_pack.without_private(pack | rows, edl, sents))
+    assert "SECRET" not in text and TITLE not in text and "music is off" in text
+
+
+def test_a_title_without_a_sentence_or_over_a_private_moment_is_hidden(tmp_path):
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0)
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": "warn"})
+    edl, pack, _ = _chapters(ctx, [(0, "Hello there")])
+    sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
+    (row,) = pack["chapters"]
+    unknown = [row | {"plan_sid": None, "sid": None, "t": pack["runtime"]}]
+    moved = [row | {"plan_sid": 2, "sid": 2, "t": 0.0}]  # a storyboard plays the private sentence in the last one's chapter
+    for rows in (unknown, moved):
+        assert review_pack.without_private(pack | {"chapters": rows}, edl, sents)["chapters"][0]["title"] == review_pack.PRIVATE
