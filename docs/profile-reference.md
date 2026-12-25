@@ -264,6 +264,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `compress` | boolean |  | Gentle speech leveller (2:1) before loudness normalisation. |
 | `deess` | boolean |  | ffmpeg deesser on the voice. |
 | `music` | string |  | Path to a music bed (licence recorded in the take's manifest); empty = none. |
+| `music_start_s` | number | -1..36000 | Where in your own music (audio.music) or a generated bed the music starts (s). -1 = at its beginning, or where sound.music_start says. |
+| `music_end` | string | `fade`, `last_sentence` | How your own music or a generated bed ends: fade = it plays on and fades out with the video; last_sentence = it starts on the beat that puts its last hit just before the last sentence, so the video closes with the music's own ending (without a clear hit, its last sound falls on the end of the video). Needs music longer than the video. |
 | `music_duck_db` | number | 0..40 | Music level under speech, in dB below the voice. |
 | `music_generate` | string |  | When music is empty: the style of an instrumental bed for the generation provider to make (genre, instruments, mood, tempo; needs generate.enabled and a provider with music, e.g. local:wangp). Labelled generated in audio.json; no bed when no provider can make it. Empty = none. |
 | `music_generate_s` | number | 5..600 | Length of the generated bed in seconds (it loops under longer videos). |

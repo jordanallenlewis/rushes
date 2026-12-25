@@ -15,6 +15,7 @@
   import EmptyState from './EmptyState.svelte';
   import JoinChoice from './JoinChoice.svelte';
   import Icon from './Icon.svelte';
+  import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
   let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
@@ -24,6 +25,7 @@
   // a transition itself, or the cut a piece starts with
   const join = $derived(!d ? null : d.kind === 'transition' ? pack?.transitions?.find((t) => t.id === d.id) ?? null
     : d.kind === 'cut' ? pack?.transitions?.find((t) => (t.join === 'cut' || t.join === 'chapter') && Math.abs(t.out - d.t0) < 0.5 / (fps || 30)) ?? null : null);
+  const track = $derived(d?.kind === 'sound' ? pack?.sound?.find((x) => x.id === d.id)?.track ?? null : null);
   const voted = $derived(d ? rowState(s.fb, d) : 'open');
   const conf = $derived(confidenceWord(a?.confidence ?? null));
   let asking = $state(false);
@@ -61,6 +63,7 @@
     {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
     {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
     {#if join}<JoinChoice {s} {join} title={d.kind === 'cut' ? 'How this piece starts' : 'How it looks'} />{/if}
+    {#if track}<MusicTrack {s} {track} span={d.t1 - d.t0} />{/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
 

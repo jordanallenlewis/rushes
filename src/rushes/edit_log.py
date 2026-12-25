@@ -52,10 +52,22 @@ def _number(value: object) -> bool:
     return (type(value) is int and abs(value) <= 2**53 - 1) or (isinstance(value, float) and math.isfinite(value))
 
 
-def _picture(seen: object) -> bool:
-    """A picture laid over a part, by the bare name of its file; ``{"kind": "filmed"}`` for none."""
+PICTURES_MOST = 20  # on one part
+
+
+def _seen(seen: object) -> bool:
+    """What is laid over a part: a picture and the ones after it (``more``), or ``{"kind": "filmed"}`` for none."""
     if seen == {"kind": "filmed"}:
         return True
+    if not isinstance(seen, dict):
+        return False
+    more = seen.get("more", [])
+    first = {k: v for k, v in seen.items() if k != "more"}
+    return isinstance(more, list) and len(more) < PICTURES_MOST and all(_picture(s) for s in (first, *more))
+
+
+def _picture(seen: object) -> bool:
+    """One picture, by the bare name of its file."""
     if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
         return False
     if seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why"} or not {"file", "from", "hold"} <= seen.keys():
@@ -75,7 +87,7 @@ def _check_value(entry: str, value: object) -> None:
     elif section == "beats":
         valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type"}) and isinstance(row.get("keep", True), bool)
         valid &= row.get("camera", "still") in ("still", "push-in")
-        valid &= "seen" not in row or _picture(row["seen"])
+        valid &= "seen" not in row or _seen(row["seen"])
         valid &= "type" not in row or isinstance(row["type"], dict) and bool(row["type"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":
@@ -87,6 +99,8 @@ def _check_value(entry: str, value: object) -> None:
         valid = isinstance(value, str) and bool(value.strip())
     elif section == "storyboard":
         valid = isinstance(row.get("rev"), str) and bool(row["rev"])
+    elif section == "offers":
+        valid = row == {"left": True}
     elif section == "strategy":
         valid = isinstance(row.get("choice"), str) and bool(row["choice"]) and row.get("by") in ("person", "agent", "rushes")
         valid &= all(isinstance(e, str) for e in row.get("entries") or [])
@@ -244,6 +258,7 @@ _PLAIN = {
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening", "transitions": "a transition",
     "scenes": "a drawn scene", "type": "words shown large", "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
+    "offers": "a picture you were offered",
 }  # fmt: skip
 
 

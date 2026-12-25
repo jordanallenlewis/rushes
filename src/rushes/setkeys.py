@@ -68,6 +68,8 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "audio.compress",
         "audio.deess",
         "audio.music_duck_db",
+        "audio.music_start_s",
+        "audio.music_end",
         "audio.chain",
         "audio.eq",
         "audio.deplosive",
