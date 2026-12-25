@@ -24,8 +24,8 @@ from ..source_tags import DROP
 from ..util import log
 from .read import LOOK_DIR
 
-RECIPE = 1
-SIZE = (1280, 720)
+RECIPE = 2
+SIZE = (1280, 720)  # the other way round for an upright video
 FPS_MOST = 30.5
 
 
@@ -120,7 +120,8 @@ class _Shelf:
             round(last, 3),
             round(fps, 3),
             floor,
-            [p.sha256 for p in got],
+            [p.sha256 or p.provider for p in got],
+            size[1] > size[0],
         ]
         key = hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + f"-r{RECIPE}"
         folder = self.take / "_rushes" / LOOK_DIR / key / "light"
@@ -130,22 +131,23 @@ class _Shelf:
                 return {"key": key, "at": float(note["from"]), "dur": float(note["to"]) - float(note["from"])}
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        self.films.begin(key, folder, doc, list(part), t1, last, fps, self.look, root, needs, got, floor)
+        self.films.begin(key, folder, doc, list(part), t1, last, fps, self.look, root, needs, got, floor, size[1] > size[0])
         return None
 
 
 def paint(
     folder: Path, doc: dict, part: list[Y.Word], t1: float, last: float, fps: float, look: Any, root: Path, needs: list, got: list,
-    floor: float | None,
+    floor: float | None, tall: bool = False,
 ) -> None:  # fmt: skip
     """The film as a light copy (``light/000.mp4`` with its note beside it), small and quick to jump about in."""
     from ..scenes import tableau  # noqa: PLC0415
 
-    made = tableau.make(doc, part, t1, last, fps, look, SIZE, root, needs, got, floor)
+    size = SIZE[::-1] if tall else SIZE
+    made = tableau.make(doc, part, t1, last, fps, look, size, root, needs, got, floor)
     rate = fps_rational(fps)
     folder.mkdir(parents=True, exist_ok=True)
     with atomic_write(folder / "000.mp4") as tmp:
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{SIZE[0]}x{SIZE[1]}"]
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
         cmd += [
             "-framerate",
             f"{rate.numerator}/{rate.denominator}",

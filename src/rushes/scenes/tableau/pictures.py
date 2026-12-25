@@ -11,11 +11,14 @@ Invariants:
 - A picture that breaks a rule is made again once, and then there are none.
   Test: tests/test_scenes_pictures.py::test_a_bad_picture_is_made_again_once
 - What was made is used again without asking anybody. Test: tests/test_scenes_pictures.py::test_pictures_are_kept
+- Nothing travels backwards: a made vehicle is taken only when a second look says which way it points; otherwise it is
+  drawn (`vehicles`). Test: tests/test_scenes_pictures.py::test_nothing_travels_backwards
 - No name that was said goes into a prompt, and no person is drawn. Test: tests/test_scenes_pictures.py::test_no_names_and_no_people
 """
 
 from __future__ import annotations
 
+import base64
 import contextvars
 import hashlib
 import importlib.util
@@ -32,11 +35,12 @@ import cv2
 import numpy as np
 
 from ...cache import atomic_write
+from ...util import log
 from .. import say as Y
-from . import cut
+from . import cut, vehicles
 from .check import reach
 from .cut import BadPicture, Cutout
-from .direct import DOES, HOLDS, Art
+from .direct import DOES, EACH, HOLDS, Art
 from .look import Look, rgb
 
 RECIPE = 1  # a change to the prompts or the rules makes new pictures
@@ -81,6 +85,12 @@ class Picture:
     model: str | None
     prompt: str
     sha256: str
+    faces: str = ""  # which way the front points, "" when nobody asked
+
+    @property
+    def drawn(self) -> bool:
+        """Drawn by Rushes itself, no service made it."""
+        return not self.file
 
 
 def folder(take: Path) -> Path:
@@ -90,24 +100,27 @@ def folder(take: Path) -> Path:
 # ------------------------------------------------------------------------------------------------- what is needed
 def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, int]) -> list[Need]:
     """The pictures of a scene, or `NoPictures` when this stage cannot play it. ``resolved``: ``doc`` with its words read."""
-    if abs(size[0] / size[1] - 16 / 9) > 0.02:
-        raise NoPictures("made scenes are for wide pictures (16:9)")
+    if min(abs(size[0] / size[1] - r) for r in (16 / 9, 9 / 16)) > 0.02:
+        raise NoPictures("made scenes are for wide (16:9) and upright (9:16) pictures")
     if other := sorted({s["do"] for s in resolved["steps"]} - DOES):
         raise NoPictures(f"a made scene has no {' and no '.join(other)} yet")
     if resolved["sources"]:
         raise NoPictures("a number with a source of its own is written into the drawn scene")
     doing = [s["do"] for s in resolved["steps"]]
+    heaps = {s["of"] for s in resolved["steps"] if s["do"] == "count" and s["n"] > EACH}
     if "map" in doing and set(doing[doing.index("map") + 1 :]) - {"place", "number", "label"}:
         raise NoPictures("a made scene does not go on after its map yet")
-    if "label" in doing and "map" not in doing:
-        raise NoPictures("a made scene has no label yet")
+    if "bar" in doing and set(doing[doing.index("bar") + 1 :]) - {"bar"}:
+        raise NoPictures("a made scene does not go on after its chart yet")
+    if any(s["do"] == "share" and s["of"] in heaps for s in resolved["steps"]):
+        raise NoPictures(f"a share of more than {EACH} cannot be shown one by one")
     if len(resolved["objects"]) > MOST:
         raise NoPictures(f"it needs more than {MOST} pictures")
     out = []
     for id_, o in resolved["objects"].items():
         icon = o.get("icon", "")
-        if o["kind"] == "map":
-            continue  # land and water are drawn from what is known of them
+        if o["kind"] in ("map", "chart"):
+            continue  # land, water and columns are drawn from what is known
         if PEOPLE.match(icon):
             raise NoPictures("it shows people, and Rushes makes no pictures of people")
         if o["kind"] != "icon" or SIGNS.match(icon):
@@ -176,7 +189,7 @@ def prompt_of(n: Need, look: Look, said: str) -> str:
         *before, noun = head.split(" (")[0].split()
         one = " ".join([*before, Y.single(noun)]) + (f" of {rest}" if rest else "")
         seen = "seen from a little above, so that its open top and what is in it are visible" if n.takes else "seen from the side"
-        if n.goes:
+        if n.goes and vehicles.has_front(n.icon):
             seen = "seen exactly from the side, level with it, its front pointing to the right, as if it moves to the right"
         what = f"One single {one}, whole, {seen}, and nothing else."
     return (
@@ -235,14 +248,62 @@ def key_of(wanted: Sequence[Need], look: Look) -> str:
 
 
 def kept(root: Path, wanted: Sequence[Need], look: Look) -> list[Picture] | None:
-    """The pictures that were made for this before."""
+    """The pictures that were made for this before; none are needed for a map or a chart alone."""
+    if not wanted:
+        return []
     try:
         rows = json.loads((root / f"{key_of(wanted, look)}.json").read_text(encoding="utf-8"))["pictures"]
         got = [Picture(**r) for r in rows]
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    there = [p.id for p in got] == [n.id for n in wanted] and all((root / p.file).is_file() for p in got)
+    there = [p.id for p in got] == [n.id for n in wanted] and all(p.drawn or (root / p.file).is_file() for p in got)
     return got if there else None
+
+
+def _keep(root: Path, wanted: Sequence[Need], look: Look, got: list[Picture]) -> list[Picture]:
+    root.mkdir(parents=True, exist_ok=True)
+    with atomic_write(root / f"{key_of(wanted, look)}.json") as tmp:
+        tmp.write_text(json.dumps({"look": look.name, "pictures": [asdict(p) for p in got]}, indent=1), encoding="utf-8")
+    return got
+
+
+def _drawn(n: Need) -> Picture:
+    return Picture(n.id, "", "rushes", None, "", "")
+
+
+ASK = (
+    "You look at two pictures of the same {what}. One is the other in a mirror. In which of them does its front (the bow, the nose, "
+    "the end that goes first when it moves forward) point to the RIGHT edge of the picture? Look for what tells the front from the "
+    'back. When you are not certain, say so. Reply: {{"picture": "first" | "second" | "unsure", "because": "..."}}'
+)
+
+
+def points(ctx: Any, img: np.ndarray, n: Need) -> str | None:
+    """Which way the front points, "right" or "left", asked once of a model that sees pictures (``[llm]``): the picture
+    and its mirror, so that a model that always gives the same answer is not believed more often than half the time. None
+    when there is no such model or it is not sure."""
+    from ... import llm  # noqa: PLC0415
+    from ...disclosure import bound  # noqa: PLC0415
+
+    small = cv2.resize(img, (640, 640 * img.shape[0] // img.shape[1]), interpolation=cv2.INTER_AREA)[..., ::-1]
+    swap = int(hashlib.sha256(small.tobytes()).hexdigest(), 16) % 2 == 1
+    pair = [small[:, ::-1], small] if swap else [small, small[:, ::-1]]
+    shown = [base64.b64encode(cv2.imencode(".jpg", p, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()).decode() for p in pair]
+    schema = {
+        "type": "object", "additionalProperties": False, "required": ["picture", "because"],
+        "properties": {"picture": {"enum": ["first", "second", "unsure"]}, "because": {"type": "string", "maxLength": 200}},
+    }  # fmt: skip
+    try:
+        cfg = {**ctx.profile.section("llm"), "job": "ideas", "max_tokens": 300, "images": shown}
+        with bound(ctx):
+            got = llm.ask_tiers(cfg, "You look at pictures carefully.", ASK.format(what=n.words), schema, label="scenes facing")
+    except Exception as e:  # noqa: BLE001 - without an answer nothing is known
+        log(f"scenes: nobody could be asked which way {n.words!r} points: {e}")
+        return None
+    if got.data is None or got.data["picture"] == "unsure":
+        log(f"scenes: it is not known which way {n.words!r} points ({got.why if got.data is None else got.data['because']})")
+        return None
+    return "right" if (got.data["picture"] == "first") != swap else "left"
 
 
 def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -> list[Picture]:
@@ -250,10 +311,12 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
     from ... import generate  # noqa: PLC0415
 
     if (old := kept(root, wanted, look)) is not None:
-        for p in old:
+        for p in (p for p in old if not p.drawn):
             generate.record_use(root / p.file, ctx)
         return old
     who, why = generate.image_ready(ctx, prompted=True)
+    if who is None and all(n.goes and vehicles.can_draw(n.icon) for n in wanted):
+        return _keep(root, wanted, look, [_drawn(n) for n in wanted])
     if who is None:
         raise NoPictures(f"no service that makes pictures is ready ({'; '.join(why)[:200]})")
     local = generate.get(who).kind == generate.ProviderKind.LOCAL
@@ -276,23 +339,23 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
             except BadPicture as e:
                 wrong = str(e)
                 continue
+            faces = ""
+            if n.goes and vehicles.has_front(n.icon) and not (faces := points(ctx, _read(got.path), n) or ""):
+                if vehicles.can_draw(n.icon):
+                    return got.path, _drawn(n)
+                raise NoPictures(f"nobody could tell which way the made {n.words} points")
             sha = hashlib.sha256(got.path.read_bytes()).hexdigest()
             file = got.path.resolve().relative_to(root.resolve()).as_posix()
-            return got.path, Picture(n.id, file, got.provider, got.model, got.prompt, sha)
+            return got.path, Picture(n.id, file, got.provider, got.model, got.prompt, sha, faces)
         raise NoPictures(f"the picture of {n.words!r} was no good twice: {wrong}")
 
-    root.mkdir(parents=True, exist_ok=True)
-    if not wanted:  # a map alone
-        return []
     style, first = one(wanted[0], prompts[0], None)
     with ThreadPoolExecutor(1 if local else 3) as pool:
         jobs = [
             pool.submit(contextvars.copy_context().run, one, n, p, style) for n, p in zip(wanted[1:], prompts[1:], strict=True)
         ]
         out = [first, *(j.result()[1] for j in jobs)]
-    with atomic_write(root / f"{key_of(wanted, look)}.json") as tmp:
-        tmp.write_text(json.dumps({"look": look.name, "pictures": [asdict(p) for p in out]}, indent=1), encoding="utf-8")
-    return out
+    return _keep(root, wanted, look, out)
 
 
 # ------------------------------------------------------------------------------------------------- for the stage
@@ -303,7 +366,9 @@ def load(root: Path, wanted: Sequence[Need], pictures: Sequence[Picture], look: 
     inside = tuple(float(v) for v in rgb(look.inside))
     for n, p in zip(wanted, pictures, strict=True):
         try:
-            got = cut.cut_out(_read(root / p.file), VERSIONS if n.many else 1)
+            got = [vehicles.draw(n.icon, look)] if p.drawn else cut.cut_out(_read(root / p.file), VERSIONS if n.many else 1)
+            if p.faces == "left":
+                got = [Cutout(c.rgba[:, ::-1].copy()) for c in got]
         except (BadPicture, OSError) as e:
             raise NoPictures(f"the picture of {n.words!r} cannot be used: {e}") from e
         cuts[n.id] = got[0]

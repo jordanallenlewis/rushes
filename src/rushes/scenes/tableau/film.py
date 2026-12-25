@@ -30,14 +30,17 @@ Matrix = np.ndarray
 class Film:
     def __init__(self, scene: Set, art: dict[str, Cutout], look: Look, size: tuple[int, int]):
         self.set, self.look, (self.w, self.h) = scene, look, size
-        self.k = size[0] / 1920.0
+        self.win = scene.window
+        self.k = size[0] / self.win.w
         self.art = art
         self.levels = {n: _levels(c.rgba) for n, c in art.items()}
         self.soft = {n: _soft(c.rgba[..., 3]) for n, c in art.items()}
         self.feet = {n: _foot(c.rgba[..., 3], self.soft[n].shape) for n, c in art.items() if "#" not in n}
-        self.sky = land.sky(look, *size)
+        self.sky = land.sky(look, *size, self.win)
         self.strips = land.strips(look, scene, self.k)
-        self.ground = land.ground(look, self.k)
+        self.wet = scene.ground == "water"
+        self.ground = land.ground(look, self.k, self.wet, self.win.y + self.win.h)
+        self.waves = land.waves(look, scene, self.k) if self.wet else []
         self.words = [letters.parts(w.text, w.size, w.role, look, self.k) for w in scene.words]
         self._finish()
 
@@ -91,26 +94,33 @@ class Film:
         for s in self.strips:
             x, y, zoom = seen(s.x + s.drift * f, s.y, cx, z, s.par)
             r = zoom / land.WIDE
-            m = np.array([[r, 0, x * self.k], [0, r, y * self.k]], np.float64)
+            m = np.array([[r, 0, (x - self.win.x) * self.k], [0, r, (y - self.win.y) * self.k]], np.float64)
             box = self._inside(self._bounds(m, s.rgba.shape[1], s.rgba.shape[0]))
             if box is not None:
                 got = _along(_warp(s.rgba, m, box), far * s.par)
                 _over(img[box[1] : box[3], box[0] : box[2]], got)
         self._ground(img, cx, z, far)
+        for s in self.waves[:-1]:
+            self._wave(img, s, f, cx, z)
         return img
+
+    def _wave(self, img: np.ndarray, s: land.Strip, f: float, cx: float, z: float) -> None:
+        x, y, zoom = seen(s.x + s.drift * f, s.y + 2.5 * math.sin(2 * math.pi * f / self.set.fps / 2.6 + s.y), cx, z, s.par)
+        r = zoom / land.WIDE
+        self._put(img, s.rgba, np.array([[r, 0, (x - self.win.x) * self.k], [0, r, (y - self.win.y) * self.k]], np.float64))
 
     def _ground(self, img: np.ndarray, cx: float, z: float, far: float) -> None:
         """The ground lies flat: the nearer a row, the faster it goes by."""
-        top = math.floor(HORIZON * self.k)
+        top = math.floor((HORIZON - self.win.y) * self.k)
         h, k = self.h - top, self.k
         slope = (1 - FAR) / (FOOT - HORIZON)
 
         def spot(x: float, row: float) -> tuple[float, float]:
             """Where a point of the picture is on the ground's sheet."""
-            y = (row + top) / k
+            y = (row + top) / k + self.win.y
             near = FAR + slope * (y - HORIZON)
             zoom = 1 + (z - 1) * near
-            return ((cx * near + (x / k - 960) / zoom) * k, max(0.0, (y - HORIZON) / zoom) * k)
+            return ((cx * near + (x / k + self.win.x - 960) / zoom) * k, max(0.0, (y - HORIZON) / zoom) * k)
 
         w = self.w
         n = self.ground.shape[1]
@@ -137,7 +147,7 @@ class Film:
         src = self.soft[art]
         h, w = src.shape
         x, y, zoom = seen(p.x, p.ground, cx, z)
-        x, y, k = x * self.k, y * self.k, zoom * self.k
+        x, y, k = (x - self.win.x) * self.k, (y - self.win.y) * self.k, zoom * self.k
         s = p.h * k / SOFT
         if kind == "item":
             far = min(1.0, p.lift / 420.0)
@@ -161,7 +171,7 @@ class Film:
     def _place(self, th: Thing, p: Pose, cx: float, z: float, t: float) -> tuple[int, Matrix, float | None]:
         """Which size of the cut-out is used, the way it is laid down, and the line under which it is hidden."""
         x, y, zoom = seen(p.x, p.y, cx, z)
-        x, y, k = x * self.k, y * self.k, zoom * self.k
+        x, y, k = (x - self.win.x) * self.k, (y - self.win.y) * self.k, zoom * self.k
         row = self.levels[th.art]
         n = 0
         while n + 1 < len(row) and row[n + 1].shape[0] >= p.h * k * 0.98:
@@ -175,19 +185,26 @@ class Film:
             m[0, 1] -= th.sway * s * 0.012 * (math.sin(2 * math.pi * t / 3.4) + 0.4 * math.sin(2 * math.pi * t / 1.9 + 1))
         item = th.kind == "item"
         m[:, 2] = np.array([x, y - (0.40 * p.h * k if item else 0)]) - m[:, :2] @ (w / 2, h / 2 if item else h)
-        return n, m, None if p.under is None else (seen(p.x, p.under, cx, z)[1] * self.k + 0.05 * p.h * k)
+        return (
+            n,
+            m,
+            None
+            if p.under is None
+            else ((seen(p.x, p.under, cx, z)[1] - self.win.y) * self.k + (0.0 if p.flat else 0.05 * p.h * k)),
+        )
 
     def _moving(self, img: np.ndarray, th: Thing, f: float, open_: float, n: int) -> None:
         """The mean of ``n`` moments of one thing, over ``img``."""
-        rows = []
+        rows, pale = [], 1.0
         for i in range(n):
             t = f + open_ * (i + 0.5) / n
             if (p := th.pose(t)) is not None and p.h >= 1:
+                pale = p.alpha
                 rows.append(self._place(th, p, *self.set.camera(t), t / self.set.fps))
         if not rows:
             return
         if len(rows) == n == 1:
-            self._put(img, self.levels[th.art][rows[0][0]], rows[0][1], under=rows[0][2])
+            self._put(img, self.levels[th.art][rows[0][0]], rows[0][1], pale, under=rows[0][2])
             return
         level = min(r[0] for r in rows)
         src = self.levels[th.art][level]
@@ -208,7 +225,7 @@ class Film:
             if under is not None:
                 got[max(0, int(under) - box[1]) :] = 0
             cv2.add(total, got, total, dtype=cv2.CV_16U)
-        _over(img[box[1] : box[3], box[0] : box[2]], cv2.convertScaleAbs(total, alpha=1 / n))
+        _over(img[box[1] : box[3], box[0] : box[2]], cv2.convertScaleAbs(total, alpha=pale / n))
 
     # -------------------------------------------------------------------------------------------- words and steam
     def _write(self, img: np.ndarray, i: int, t: float, cx: float, z: float) -> bool:
@@ -222,8 +239,8 @@ class Film:
             u = (t - word.f + 0.5 - n * (0.8 if big else 1.6)) / (0.20 * fps)
             if u <= 0:
                 continue
-            x, y, zoom = seen(word.x + part.x, word.y + part.y, cx, z, SKY)
-            x, y, k = x * self.k, y * self.k, zoom * self.k
+            x, y, zoom = seen(word.x + part.x, word.y + part.y, cx, z, word.par)
+            x, y, k = (x - self.win.x) * self.k, (y - self.win.y) * self.k, zoom * self.k
             h, w = part.rgba.shape[:2]
             s = k / part.up * (0.55 + 0.45 * settle(u, 1.5))
             a = math.radians((1 - out(u)) * (-14 if n % 2 else 11)) if big else 0.0
@@ -271,7 +288,7 @@ class Film:
             else:
                 p = np.concatenate([np.stack([mid - thick * k, yy], 1), np.stack([mid + thick * k, yy], 1)[::-1]])
                 cv2.fillPoly(a, [np.int32(p * 16)], 235, cv2.LINE_AA, 4)
-        m = np.array([[1, 0, x * self.k - half], [0, 1, y * self.k - high + 6 * k]], np.float64)
+        m = np.array([[1, 0, (x - self.win.x) * self.k - half], [0, 1, (y - self.win.y) * self.k - high + 6 * k]], np.float64)
         if not self.look.pen:
             d = m.copy()
             d[:, 2] += (4 * k, 5 * k)
@@ -298,7 +315,7 @@ class Film:
         fast = far >= 1.0
         floor = np.full((self.h, self.w, 3), 255, np.uint8) if fast else img  # what the shadows leave of the light
         for th, p, _ in there:
-            if th.kind == "stand" or p.lift > 0:
+            if th.kind != "float" and (th.kind == "stand" or p.lift > 0):
                 self._shadow([floor], th.art, th.kind, p, cx, z)
         layer: np.ndarray | None = None
         flat = [th for th in there if th[1].lift <= 0]
@@ -306,7 +323,7 @@ class Film:
             for th, p, _ in flat:
                 if th.kind == "item":
                     self._shadow([floor], th.art, th.kind, p, cx, z)
-            top = round((HORIZON - 260) * self.k)
+            top = round((HORIZON - self.win.y - 260) * self.k)
             cv2.multiply(img[top:], _along(floor[top:], far), img[top:], 1 / 255)
         for th, p, n in flat:
             if n > 1 and not (fast and isinstance(th.pose, Item)):
@@ -321,9 +338,11 @@ class Film:
             if th.kind == "item":
                 self._shadow([to], th.art, th.kind, p, cx, z)
             level, m, under = self._place(th, p, cx, z, second)
-            self._put(to, self.levels[th.art][level], m, under=under)
+            self._put(to, self.levels[th.art][level], m, p.alpha, under=under)
         if layer is not None:
             _over(img, _along(layer, far))
+        if self.waves:  # the nearest one is before what floats
+            self._wave(img, self.waves[-1], mid, cx, z)
         for s in self.set.steam:
             self._steam(img, s, mid, cx, z)
         for th, p, n in there:
@@ -340,7 +359,8 @@ class Film:
             return
         layer = np.zeros((self.h, self.w, 4), np.uint8)
         if any([self._write(layer, i, t, cx, z) for i in range(len(self.words))]):
-            end = round(HORIZON * self.k)  # words hang in the sky
+            hang = all(w.par == SKY for w in self.set.words)  # only in the sky
+            end = round((HORIZON - self.win.y) * self.k) if hang else self.h
             _over(img[:end], _along(layer[:end], far))
 
     def _speed(self, th: Thing, f: float, open_: float, a: tuple[float, float], b: tuple[float, float]) -> int:

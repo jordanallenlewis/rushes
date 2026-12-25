@@ -1,5 +1,7 @@
 """Made scenes on three unlike subjects: the rules on every frame, and the picture itself."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -15,7 +17,7 @@ LONG = {
     "tree": TEXTS["tree"],
     "cake": "One hen lays three hundred eggs a year. A baker needs twelve eggs to make one cake.",
 }
-SMALL = (640, 360)
+SMALL, UPRIGHT = (640, 360), (360, 640)
 
 
 @pytest.fixture(scope="module")
@@ -29,7 +31,10 @@ def root(tmp_path_factory):
 def scene(root, name, look="paper", size=SMALL, **kw):
     words = timed(LONG[name])
     s = plan.choose(words, most=1)[0]
-    part = words[s.i0 : s.i1 + 1]
+    return build(root, s, words[s.i0 : s.i1 + 1], look, size, **kw)
+
+
+def build(root, s, part, look="paper", size=SMALL, **kw):
     needs = wanted(s.doc, part, size)
     kinds = ["many" if n.many else "takes" if n.takes else "one" for n in needs]
     got = [P.Picture(n.id, f"{k}.png", "test", None, "", "") for n, k in zip(needs, kinds, strict=True)]
@@ -52,6 +57,70 @@ def test_words_stay_clear_on_every_frame(root, name, look):
     art = next(iter(made.film.art))
     made.film.set.things.append(direct.Thing(art, 1.0, lambda t: at if abs(t - w.f - 20) < 1 else None))
     assert any("passes" in p for p in check.problems(made.film.set, made.film.art, on, 30.0, 0.85 * 1080))
+
+
+@pytest.mark.parametrize("name", sorted(LONG))
+def test_upright_the_words_stay_clear_too(root, name):
+    made, *_ = scene(root, name, size=UPRIGHT)
+    stage = made.film.set
+    assert made.film.frame(40).shape == (640, 360, 3) and stage.window.tall
+    assert min(w.size for w in stage.words) >= 34
+    low = stage.window.y + 0.85 * stage.window.h
+    assert check.problems(stage, made.film.art, {x["word"]: x["f"] for x in made.facts}, 30.0, low) == []
+
+
+@pytest.mark.parametrize("size", [SMALL, UPRIGHT])
+def test_columns_are_as_high_as_what_was_said(root, size):
+    words = timed(TEXTS["solar"])
+    s = plan.choose(words, most=1)[0]
+    made, *_ = build(root, s, words[s.i0 : s.i1 + 1], size=size)
+    said = [x["value"] for x in D.resolve(s.doc, words[s.i0 : s.i1 + 1])["steps"]]
+    end = made.f1 - made.f0 - 1
+    bars = [th.pose(end) for th in made.film.set.things if th.art.startswith("column:")]
+    assert len(bars) == len(said) >= 3
+    for p, v in zip(bars, said, strict=True):
+        assert p.h / bars[0].h == pytest.approx(v / said[0], rel=0.01) and p.y == p.ground
+
+
+def test_a_share_comes_forward_and_the_others_step_back(root):
+    words = timed("We tested ten batteries last week, and three of the ten batteries were already empty.")
+    doc = {
+        "objects": {"b": {"icon": "battery-full"}},
+        "steps": [
+            {"word": 3, "do": "show", "of": "b"},
+            {"word": 3, "do": "count", "of": "b", "number": [2, 2], "label": [3, 3]},
+            {"word": 7, "do": "share", "of": "b", "number": [7, 10], "label": [11, 11]},
+        ],
+    }
+    assert D.problems(doc, words) == []
+    for size in (SMALL, UPRIGHT):
+        made, *_ = build(root, SimpleNamespace(doc=doc, t1=words[-1].t1), words, size=size)
+        end = made.f1 - made.f0 - 1
+        crowd = [th.pose(end) for th in made.film.set.things if isinstance(th.pose, direct.Item)]
+        front = [p for p in crowd if p.alpha == 1]
+        assert len(crowd) == 10 and len(front) == 3
+        assert min(p.h for p in front) > 1.1 * max(p.h for p in crowd if p.alpha < 1)
+
+
+def test_a_number_said_twice_is_not_twice_as_many(root):
+    words = timed("We picked twelve coffee beans, and four of the twelve beans were already broken.")
+    s = plan.choose(words, most=1, enough=0)[0]
+    assert [x["do"] for x in s.doc["steps"]].count("count") == 2
+    made, *_ = build(root, s, words[s.i0 : s.i1 + 1])
+    assert len([th for th in made.film.set.things if isinstance(th.pose, direct.Item)]) == 12
+
+
+def test_side_by_side_nothing_is_larger_than_the_words_say(root):
+    words = timed("A bicycle costs three hundred dollars but a car costs thirty thousand dollars.")
+    s = plan.choose(words, most=1, enough=0)[0]
+    for size in (SMALL, UPRIGHT):
+        made, *_ = build(root, s, words[s.i0 : s.i1 + 1], size=size)
+        end = made.f1 - made.f0 - 1
+        a, b = (th.pose(end) for th in made.film.set.things if not th.art.startswith("column:"))
+        assert a.h == pytest.approx(b.h) and (a.x < b.x if size == SMALL else a.y < b.y)
+        costs = [w for w in made.film.set.words if w.role == "number"]
+        assert len({w.size for w in costs}) == 1
+        assert {"$300", "$30,000"} <= {w.text for w in made.film.set.words}
 
 
 def test_the_whole_crowd_goes_in(root):

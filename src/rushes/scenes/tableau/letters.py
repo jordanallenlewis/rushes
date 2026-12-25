@@ -39,17 +39,32 @@ def face_for(text: str, look_face: str) -> str:
     return EVERY if any(not c.isspace() and bytes(f.getmask(c)) == missing for c in text) else look_face
 
 
+def _pieces(text: str, look: Look, size: float) -> list[tuple[str, ImageFont.FreeTypeFont, float]]:
+    """A number's signs, each with its face and from where it stands. The "about" sign is always the plain face's: in a
+    display face it can look like a minus."""
+    out, x, plain = [], 0.0, face_for(text, look.face)
+    for c in text:
+        f = _font(EVERY if c in "~≈−-+" else plain, size)
+        out.append((c, f, x))
+        x += f.getlength(c) + 0.012 * size
+    return out
+
+
 @functools.lru_cache(maxsize=256)
 def _font(path: str, size: float) -> ImageFont.FreeTypeFont:
     cap = -_face(path)[0].getbbox("H", anchor="ls")[1]
     return ImageFont.truetype(path, max(4, round(size * 1000 / cap)))
 
 
-def measure(text: str, size: float, look: Look) -> tuple[float, float, float, float]:
+def measure(text: str, size: float, look: Look, role: str = "label") -> tuple[float, float, float, float]:
     """The box round the words from where they start; ``size`` is the height of a capital."""
-    font = _font(face_for(text, look.face), size * 4)
-    l, t, r, b = font.getbbox(text, anchor="ls")
-    more = 0.045 * size + (0.012 * size * len(text) if text[:1] and " " not in text else 0.0)
+    if role == "number":
+        boxes = [(x, f.getbbox(c, anchor="ls")) for c, f, x in _pieces(text, look, size * 4)]
+        l, r = boxes[0][0] + boxes[0][1][0], max(x + b[2] for x, b in boxes)
+        t, b = min(b[1] for _, b in boxes), max(b[3] for _, b in boxes)
+    else:
+        l, t, r, b = _font(face_for(text, look.face), size * 4).getbbox(text, anchor="ls")
+    more = 0.045 * size
     return l / 4 - more, t / 4 - more, r / 4 + more, b / 4 + more
 
 
@@ -57,16 +72,17 @@ def parts(text: str, size: float, role: str, look: Look, k: float) -> list[Part]
     """Each letter of a number, each word of a label. ``k``: pixels for one unit."""
     up = 1.12 * k
     big = role == "number"
-    font = _font(face_for(text, look.face), size * up)
     made, x, pad = [], 0.0, round(PAD * up)
-    pieces = list(text) if big else text.split()
-    for i, piece in enumerate(pieces):
+    plain = _font(face_for(text, look.face), size * up)
+    pieces = _pieces(text, look, size * up) if big else [(w, plain, -1.0) for w in text.split()]
+    for i, (piece, font, at) in enumerate(pieces):
+        x = at / up if big else x
         l, a, r, b = font.getbbox(piece, anchor="ls")
         mask = Image.new("L", (max(1, r - l) + 2 * pad, max(1, b - a) + 2 * pad), 0)
         ImageDraw.Draw(mask).text((pad - l, pad - a), piece, font=font, fill=255, anchor="ls")
         rgba, shade = _cut(np.asarray(mask, np.float32) / 255, look, big, 40 + i, up, size)
         made.append(Part(rgba, shade, x + (l - pad) / up, (a - pad) / up, up))
-        x += font.getlength(piece if big else piece + " ") / up + (0.012 * size if big else 0)
+        x += font.getlength(piece + " ") / up
     return made
 
 
@@ -108,7 +124,9 @@ def _cut(m: np.ndarray, look: Look, big: bool, seed: int, up: float, size: float
     return (rgba * 255 + 0.5).astype(np.uint8), (far * 255 + 0.5).astype(np.uint8)
 
 
-def strip(text: str, size: float, look: Look, k: float, half: tuple[float, float], seed: int) -> tuple[np.ndarray, np.ndarray, float]:
+def strip(
+    text: str, size: float, look: Look, k: float, half: tuple[float, float], seed: int
+) -> tuple[np.ndarray, np.ndarray, float]:
     """A name on a cut strip of paper, its shadow, and its pixels for one unit. ``half``: of the strip's width and height."""
     up, pad = 1.12 * k, 16
     w, h = round((2 * half[0] + 2 * pad) * up), round((2 * half[1] + 2 * pad) * up)

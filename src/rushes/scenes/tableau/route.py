@@ -28,13 +28,14 @@ import numpy as np
 from .. import sea
 from .. import shapes as S
 from ..build import evenly, travel
-from . import film, letters, relief
+from . import film, letters, relief, vehicles
 from .cut import Cutout
-from .direct import FOOT, GONE_S, HORIZON, UNIT, Pose, glide, number, out, settle
+from .direct import ALOFT, FOOT, GONE_S, HORIZON, UNIT, Pose, Window, glide, number, out, rock, settle
 from .look import Look, rgb
 
 LONG = 2100.0  # from the eye to what it looks at
 PITCH = math.radians(54)  # how steeply it looks down on the map
+PUSH = 0.16  # how much closer it comes after the last place
 LEAST = 11.0  # degrees across the picture at the end: the land is not known finely enough for less
 CLOSE = 0.40  # of the width at the end is seen at the start
 CRANE_S, LEAD_S = 1.15, 0.50  # the camera rises so long, and so long before the first name
@@ -138,6 +139,9 @@ class Trip:
     rider: str | None = None
     ship: bool = False
     aspect: float = 1.0  # its width by its height
+    aloft: bool = False
+    turns: bool = True  # it has a front
+    flash: float = 1e9  # when a light runs along the whole way
     start: tuple[float, float, float] = (960.0, FOOT, 0.0)  # what travels, on the stage: middle, foot and height
     tall: tuple[float, float] = (0.0, 0.0)  # its height at the start and at the end of the way
     facts: list[dict] = field(default_factory=list)
@@ -164,7 +168,9 @@ class Trip:
 
     def view(self, f: float) -> View:
         u = self._share(f)
-        slow = 1.0 + 0.055 * f / self.frames  # it never stands quite still
+        slow = 1.0 + 0.03 * f / self.frames  # it never stands quite still
+        if self._goes is not None and f > self.comes:  # and in the end it goes on towards where the way ends
+            slow *= 1.0 + PUSH * _on((f - self.comes) / max(1.0, self.frames - self.comes))
         per1 = self.last[2]
         per0 = per1 / CLOSE if self._goes is not None else per1
         cx, cy, pitch = self.wide / 2, self.high / 2, PITCH
@@ -172,12 +178,15 @@ class Trip:
         here = np.array(self.last[:2])
         if self._goes is not None:  # what travels is in the middle first, and in the end where the last view has it
             end = View(*here, per1, PITCH, cx, cy)(self.way[-1:])[0, :2]
+            if f > self.comes:
+                more = 0.7 * PUSH * _on((f - self.comes) / max(1.0, self.frames - self.comes))
+                end = end + (np.array([cx, 0.56 * self.high]) - end) * more
             spot = np.array([cx, 0.62 * self.high]) * (1 - u) + end * u
             here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, PITCH, cx, cy).back(*spot)
         a, b = self.rises
         if b > a and f < b:  # up from the ground
             v = glide((f - a) / (b - a))
-            low = math.atan((FOOT - HORIZON) / LONG)
+            low = math.atan((FOOT - HORIZON) / LONG)  # the horizon of the stage
             pitch = low + (PITCH - low) * v
             per *= 2.4 ** (1 - v)
             spot = np.array(self.start[:2]) * (1 - v) + np.array([cx, 0.62 * self.high]) * v
@@ -187,7 +196,9 @@ class Trip:
 
     def facing(self, f: float) -> float:
         """1: to the right, -1: to the left, between them while it turns round."""
-        now = float(self._turns[0][1]) if self._turns else 1.0
+        now = float(self._turns[0][1]) if self._turns and self.turns else 1.0
+        if not self.turns:
+            return now
         for f0, side in self._turns[1:]:
             u = glide((f - f0) / (0.30 * self.fps))
             now = now * math.cos(math.pi * u) if side * now < 0 else now
@@ -212,11 +223,22 @@ class Trip:
             p = v(self.at(np.clip([s - 0.012, s + 0.012], 0, 1)))
             slope = math.degrees(math.atan2(p[1, 1] - p[0, 1], abs(p[1, 0] - p[0, 0]) + 1e-6))
             turn = max(-8.0, min(8.0, 0.28 * slope)) * min(1.0, d * self.fps * 8) * (1 if side > 0 else -1)
-        if self.ship:
-            turn += 1.1 * math.sin(2 * math.pi * f / self.fps / 2.7) * min(1.0, max(0.0, (f - a) / self.fps + 0.0))
+        up = 0.0
+        if self.ship or self.aloft:
+            lean, up = rock(f, self.fps)
+            turn += lean * (1.0 if self.ship else 0.6)
+            up = up * h / 330.0 if f >= b else up
+        if not self.turns:
+            turn = 0.0
         flip = math.copysign(max(0.07, abs(side)), side)
         low = 6.0 * (1 if b <= a else glide((f - a) / (b - a)))  # it covers the end of its thread
-        return Pose(float(x), float(y) + low, h, turn, sx=flip, ground=float(y) + low)
+        lift = 0.0
+        if self.aloft:
+            v = 1.0 if b <= a else glide((f - a) / (b - a))
+            lift = ALOFT * (1 - v) + (0.42 * h + 12) * v
+        elif self.ship and f < b:
+            low += 10.0 * (1 - low / 6.0)
+        return Pose(float(x), float(y) + low - lift - up, h, turn, sx=flip, ground=float(y) + low, lift=lift)
 
 
 class Planner:
@@ -227,17 +249,23 @@ class Planner:
         """``rider``: what travels, its pictogram, its width by its height. ``start``: where it stands on the stage."""
         self.w, self.h, self.look, self.fps, self.frames, self.floor = *size, look, fps, frames, floor
         self.wider = wider
+        self._small: np.ndarray | None = None
         places = [s for s in steps if s.get("place")]
         at = [(float(s["place"]["lon"]), float(s["place"]["lat"])) for s in places]
         icon = rider[1] if rider else ""
         ways, goes = travel(icon, at)
         lons = np.array([q[0] for q in [*at, *(q for way in ways or () for q in way)]])
-        middle = float(min(range(-180, 180, 5), key=lambda m: (float(np.ptp((lons - m + 540) % 360)), abs(float(((lons - m + 540) % 360 - 180).mean())))))
+        middle = float(
+            min(
+                range(-180, 180, 5),
+                key=lambda m: (float(np.ptp((lons - m + 540) % 360)), abs(float(((lons - m + 540) % 360 - 180).mean()))),
+            )
+        )
         spots = [np.array(S.flat_map(*q, middle)) for q in at]
         legs = []
         for k, (a, b) in enumerate(zip(spots, spots[1:])):
             if ways:
-                legs.append(np.array([a, *(S.flat_map(*q, middle) for q in ways[k]), b]))
+                legs.append(relief.by_water(evenly(np.array([a, *(S.flat_map(*q, middle) for q in ways[k]), b]), 400), middle))
             else:
                 bow = np.array([-(b - a)[1], (b - a)[0]]) * (0.0 if icon in sea.ROAD else 0.16)
                 bow = -bow if bow[1] > 0 else bow  # it bends to the north
@@ -255,7 +283,10 @@ class Planner:
         self.trip = t = Trip(frames, fps, self.w, self.h, middle, evenly(way, POINTS) if legs else way, [], [], ports, [], rises)
         if rider is not None and goes:
             t.rider, t.ship, t.aspect = rider[0], icon in sea.SHIPS, rider[2]
-            t.tall = tuple(min(0.27 * self.h, 0.21 * self.w / rider[2]) * v for v in (1.0, 0.56))  # type: ignore[assignment]
+            t.aloft, t.turns = vehicles.flies(icon), vehicles.has_front(icon)
+            t.tall = tuple(
+                min(0.27 * self.h, 0.21 * self.w / rider[2]) * v for v in ((0.85, 0.52) if self.h > self.w else (0.70, 0.40))
+            )  # type: ignore[assignment]
         if start is not None:
             t.start = start
         for s, p, f in zip(places, spots, words):
@@ -268,6 +299,7 @@ class Planner:
             self._go(words)
         self._last()
         self._names()
+        t.flash = min((float(on[s["word"]]) for s in steps if s["do"] == "number"), default=1e9)
         for s in steps:
             if s["do"] in ("number", "label"):
                 self._say(s, float(on[s["word"]]))
@@ -312,7 +344,7 @@ class Planner:
         """The last view: all of the way, with room for names."""
         t = self.trip
         pts = t.way[:: max(1, len(t.way) // 160)]
-        side, top = 0.17 * self.w, 0.24 * self.h
+        side, top = (0.12 if self.h > self.w else 0.17) * self.w, 0.24 * self.h
         room = (side, top, self.w - side, min(self.floor - 0.09 * self.h, 0.80 * self.h))
         (x, y), per = (pts.min(0) + pts.max(0)) / 2, 8.0
         cx, cy = self.w / 2, self.h / 2
@@ -321,7 +353,9 @@ class Planner:
             lo, hi = q[:, :2].min(0), q[:, :2].max(0)
             much = min((room[2] - room[0]) / max(hi[0] - lo[0], 1e-3), (room[3] - room[1]) / max(hi[1] - lo[1], 1e-3))
             per = min(per * min(1.25, much), self.w / LEAST)
-            mid = View(float(x), float(y), per, PITCH, cx, cy).back((lo[0] + hi[0]) / 2 + cx - (room[0] + room[2]) / 2, (lo[1] + hi[1]) / 2 + cy - (room[1] + room[3]) / 2)
+            mid = View(float(x), float(y), per, PITCH, cx, cy).back(
+                (lo[0] + hi[0]) / 2 + cx - (room[0] + room[2]) / 2, (lo[1] + hi[1]) / 2 + cy - (room[1] + room[3]) / 2
+            )
             x, y = np.array([x, y]) * 0.4 + mid * 0.6
         t.last = (float(x), float(y), float(per / self.wider))
 
@@ -343,6 +377,9 @@ class Planner:
         fs = np.unique(np.concatenate([np.arange(max(0.0, t.names[0].f), t.frames, 2.0), [t.frames - 1.0]]))
         views, box, ways = self._walls(fs)
         pins = [np.array([v(n.at)[0, :2] for v in views]) for n in t.names]
+        late = fs > t.comes
+        if any(((p < 34) | (p > (self.w - 34, self.floor)))[late].any() for p in pins):
+            raise NoWay("a place would leave the picture")
         order, wrong = list(range(len(t.names))), ""
         for _ in range(4):
             done: dict[int, np.ndarray] = {}  # the boxes of the names that have a place
@@ -406,7 +443,13 @@ class Planner:
             row.append(int(c[row[-1]]))
         at = off[row[::-1]]
         for wide in (6, 4, 2, 1, 0):  # round its corners as far as it stays clear
-            soft = np.stack([np.convolve(np.pad(at[:, c], wide, mode="edge"), np.ones(2 * wide + 1) / (2 * wide + 1), "valid") for c in (0, 1)], 1)
+            soft = np.stack(
+                [
+                    np.convolve(np.pad(at[:, c], wide, mode="edge"), np.ones(2 * wide + 1) / (2 * wide + 1), "valid")
+                    for c in (0, 1)
+                ],
+                1,
+            )
             if not any(bad(pin[j : j + 1] + soft[i : i + 1], j, 0.35)[0] for i, j in enumerate(time)):
                 return np.concatenate([fs[time][:, None], soft], 1)
         return None
@@ -434,11 +477,19 @@ class Planner:
             for x in np.linspace(70, self.w - 70 - wide, 24):
                 for y in np.linspace(60 + up, self.floor - 30 - down, 18):
                     r = np.array([x, y - up, x + wide, y + down])
-                    if any(_meet(r[None], np.array(q)[None], 26.0)[0] for q in tags) or _meet(np.tile(r, (len(box), 1)), box, 30.0).any():
+                    if (
+                        any(_meet(r[None], np.array(q)[None], 26.0)[0] for q in tags)
+                        or _meet(np.tile(r, (len(box), 1)), box, 30.0).any()
+                    ):
                         continue
                     if (gap := _near(r, whole)) < 22:
                         continue
-                    cost = 0.35 * abs((r[0] + r[2]) / 2 - self.w / 2) + 0.25 * abs((r[1] + r[3]) / 2 - self.h / 2) - min(gap, 90.0)
+                    q = np.stack(np.meshgrid(np.linspace(r[0], r[2], 9), np.linspace(r[1], y, 7)), -1).reshape(-1, 2)
+                    lit = self._light(views[-1].back(q[:, 0], q[:, 1]))
+                    cost = 900 * float(lit.std()) + 4000 * max(0.0, 0.78 - float(lit.mean()))
+                    cost += (
+                        0.35 * abs((r[0] + r[2]) / 2 - self.w / 2) + 0.25 * abs((r[1] + r[3]) / 2 - self.h / 2) - min(gap, 90.0)
+                    )
                     if best is None or cost < best[0]:
                         best = (cost, x, y)
             if best is None:
@@ -447,12 +498,28 @@ class Planner:
             if big:
                 t.said.append(Said(big, size, x, y, f, "number", 1e9, b))
             if words:
-                t.said.append(Said(words, small, x + hw - (c[0] + c[2]) / 2, y + below, f + (UNIT if big else 0), "label", 1e9, c))
+                t.said.append(
+                    Said(words, small, x + hw - (c[0] + c[2]) / 2, y + below, f + (UNIT if big else 0), "label", 1e9, c)
+                )
             return
         raise NoWay(f"the map has no room for {big or words!r}")
 
+    def _light(self, p: np.ndarray) -> np.ndarray:
+        """How light the map is at its points ``p``, 0 to 1."""
+        if self._small is None:
+            box = (-400.0, -168.0, 400.0, 130.0)
+            self._small = cv2.cvtColor(relief.sheet(self.look, box, self.trip.middle, 2.0, 0.5), cv2.COLOR_RGB2GRAY)
+        i = np.clip(((p - (-400.0, -168.0)) * 2).astype(int), 0, (self._small.shape[1] - 1, self._small.shape[0] - 1))
+        far = np.clip(np.maximum((relief.NORTH - p[:, 1]) / 28.0, (p[:, 1] - relief.SOUTH) / 22.0), 0, 1)
+        return self._small[i[:, 1], i[:, 0]] / 255 * (1 - far) + 0.9 * far
+
     def _measure(self, text: str, size: float, role: str) -> tuple[float, float, float, float]:
-        return letters.measure(text, size, self.look)
+        return letters.measure(text, size, self.look, role)
+
+
+def _on(u: float) -> float:
+    """A move that starts gently and does not come to rest: 0 to 1 at 1, and further."""
+    return u * u * (3 - u) / 2 if u < 1 else 1 + 1.5 * (u - 1) if u > 1 else 1.0
 
 
 def _half(box: tuple[float, float, float, float], size: float) -> tuple[float, float]:
@@ -489,7 +556,7 @@ class Film(film.Film):
 
     def __init__(self, trip: Trip, stage: film.Film | None, art: dict[str, Cutout], look: Look, size: tuple[int, int]):
         self.trip, self.stage, self.look, (self.w, self.h) = trip, stage, look, size
-        self.k = size[1] / trip.high
+        self.k, self.win = size[1] / trip.high, Window(0.0, 0.0, trip.wide, trip.high)
         if trip.rider is not None:
             c = art[trip.rider]
             self.art = {trip.rider: c}
@@ -527,7 +594,9 @@ class Film(film.Film):
             for v in mine:  # a finer sheet is only laid where the ground is near
                 top = max(0.0, v.horizon + 130)
                 if n < steps - 1:
-                    top = max(top, float(View(0.0, 0.0, 1.0, v.pitch, v.cx, v.cy)(np.array([[0.0, -LONG / math.cos(v.pitch)]]))[0, 1]))
+                    top = max(
+                        top, float(View(0.0, 0.0, 1.0, v.pitch, v.cx, v.cy)(np.array([[0.0, -LONG / math.cos(v.pitch)]]))[0, 1])
+                    )
                 pts.append(v.back([0, t.wide, 0, t.wide], [top] * 2 + [t.high] * 2))
             pts = np.vstack(pts)
             (x0, y0), (x1, y1) = pts.min(0) - 0.5, pts.max(0) + 0.5
@@ -536,7 +605,7 @@ class Film(film.Film):
             per *= self.k * (1.0 if n < steps - 1 else 1.12)
             per *= min(1.0, math.sqrt(MOST / ((x1 - x0) * (y1 - y0) * per * per)))
             box = (float(x0), float(y0), float(x1), float(y1))
-            out.append((relief.sheet(self.look, box, t.middle, per, thick), box, per))
+            out.append((relief.sheet(self.look, box, t.middle, per, thick, bool(t.lands)), box, per))
         return out
 
     # -------------------------------------------------------------------------------------------- the land
@@ -544,19 +613,29 @@ class Film(film.Film):
         rows = self.sheets
         want = v.per * self.k
         sea_ = tuple(float(c) * 255 for c in rgb(self.look.sea[0]))
-        size, img = (self.w, self.h), None
+        size, img, last = (self.w, self.h), None, 1.0
         for sheet, box, per in reversed(rows):  # each finer one over the last, as soon as it says more
             part = 1.0 if img is None else min(1.0, max(0.0, want / last - 0.80) / 0.18)
             if part <= 0:
                 break
             m = v.matrix(box, per, self.k)
             if img is None:
-                img = cv2.warpPerspective(sheet, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=sea_)
+                img = cv2.warpPerspective(
+                    sheet, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=sea_
+                )
             else:
-                got = cv2.warpPerspective(sheet, m, size, dst=img.copy(), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_TRANSPARENT)
+                got = cv2.warpPerspective(
+                    sheet, m, size, dst=img.copy(), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_TRANSPARENT
+                )
                 img = got if part >= 1 else cv2.addWeighted(img, 1 - part, got, part, 0)
             last = per
         assert img is not None
+        y = v.back(np.full(self.h, v.cx), np.maximum(np.arange(self.h) / self.k, v.horizon + 1))[:, 1]
+        fade = np.clip(np.maximum((relief.NORTH - y) / 28.0, (y - relief.SOUTH) / 22.0), 0, 1)
+        if fade.any():
+            rows = np.flatnonzero(fade)
+            part = (fade[rows] ** 2 * (3 - 2 * fade[rows]))[:, None, None].astype(np.float32)
+            img[rows] = (img[rows] * (1 - part) + rgb(self.look.sky[1]) * 255 * part + 0.5).astype(np.uint8)
         if v.pitch < PITCH - 1e-6:  # far away it fades into the sky
             y = np.arange(self.h) / self.k - v.cy
             z = 1 - y * math.cos(v.pitch) / np.maximum(LONG * math.sin(v.pitch) + y * math.cos(v.pitch), 1.0)
@@ -603,7 +682,26 @@ class Film(film.Film):
             for p, z in row:
                 cv2.polylines(box, [p + np.int32([0, round(up * k * 16)])], False, 255, wide(z, more), cv2.LINE_AA, 4)
             m = box if more == 0 else cv2.convertScaleAbs(box, alpha=0.16)
+            if more and s >= 1:  # a light goes slowly along it as long as it lies there
+                box[:] = 0
+                for i, (p, z) in enumerate(row):
+                    glow = max(0.0, math.sin(2 * math.pi * (2.0 * i / n - t / trip.fps / 2.2))) ** 3
+                    cv2.polylines(
+                        box, [p + np.int32([0, round(up * k * 16)])], False, round(40 + 90 * glow), wide(z, more), cv2.LINE_AA, 4
+                    )
+                m = box
             film._over(img, cv2.merge([*(cv2.convertScaleAbs(m, alpha=float(c)) for c in rgb(colour)), m]))
+
+        u = (t - trip.flash) / (0.72 * trip.fps)
+        if 0 < u < 1.25:  # with the number the whole way is run once more, from its start to its end
+            tip = glide(min(1.0, u)) if u < 1 else 1.0
+            back = max(0.0, tip - 0.30 * min(1.0, 4 * u) * (1 if u < 1 else 1 - (u - 1) / 0.25))
+            at = v(trip.at(np.linspace(back, tip, 60)))
+            box[:] = 0
+            for i in range(59):
+                p = np.int32(at[i : i + 2, :2] * k * 16)
+                cv2.polylines(box, [p], False, round(255 * ((i + 1) / 59) ** 1.3), wide(1.0, 3.0 * i / 59), cv2.LINE_AA, 4)
+            film._over(img, cv2.merge([*(cv2.convertScaleAbs(box, alpha=float(c)) for c in rgb(self.look.cloud)), box]))
 
     # -------------------------------------------------------------------------------------------- what stands on it
     def _flat(self, img: np.ndarray, src: np.ndarray, shade: np.ndarray, x: float, y: float, s: float, turn: float, fade: float,
@@ -630,12 +728,16 @@ class Film(film.Film):
             u = (t - n.f + 0.5) / (0.22 * fps)
             if u > 0:
                 x, y, z = v(n.at)[0]
-                self._flat(img, self.pin[0], self.pin[1], x, y, settle(u, 1.5) * min(1.1, 0.5 + 0.5 * z), 0.0, min(1.0, u * 3), 3.0, 0.86)
+                self._flat(
+                    img, self.pin[0], self.pin[1], x, y, settle(u, 1.5) * min(1.1, 0.5 + 0.5 * z), 0.0, min(1.0, u * 3), 3.0, 0.86
+                )
         if (p := trip.pose(t)) is not None and trip.rider is not None:
             self._lies(img, p, t)
             thing = film.Thing(trip.rider, 0.0, lambda _: None)
             level, m, _ = self._place(thing, p, 960.0, 1.0, t / fps)
             self._put(img, self.levels[trip.rider][level], m)
+            if self.stage is not None and self.stage.waves and (left := 1 - self._new(t)) > 0:
+                self._before(img, v, t, left)
         for i, n in enumerate(trip.names):
             u = (t - n.f + 0.5) / (0.24 * fps)
             if u > 0:
@@ -654,7 +756,7 @@ class Film(film.Film):
         assert self.trip.rider is not None
         a, b = self.trip.rises
         up = 1.0 if t >= b else glide((t - a) / (0.5 * (b - a)))
-        if up < 1:
+        if up < 1 and not self.trip.ship and not self.trip.aloft:
             self._shadow([img], self.trip.rider, "stand", p, 960.0, 1.0, 1 - up)
         src = self.soft[self.trip.rider]
         h, w = src.shape
@@ -663,7 +765,9 @@ class Film(film.Film):
         for flat, dark, dx, dy in ((0.42, 0.50, 0.12, 0.06), (0.15, 0.75, 0.02, 0.015)):
             c, q = math.cos(a) * s, math.sin(a) * s
             m = np.array([[c * p.sx, -q * flat - 0.25 * flat * s, 0], [q * p.sx, c * flat, 0]], np.float64)
-            m[:, 2] = np.array([p.x + dx * p.h, p.y + dy * p.h - 0.45 * flat * p.h]) * self.k - m[:, :2] @ (w / 2, h / 2)
+            m[:, 2] = np.array([p.x + (dx + 0.5 * p.lift / p.h) * p.h, p.ground + dy * p.h - 0.45 * flat * p.h]) * self.k - m[
+                :, :2
+            ] @ (w / 2, h / 2)
             self._darken([img], src, m, self.look.depth * dark * up)
 
     def _speak(self, img: np.ndarray, t: float) -> None:
@@ -680,27 +784,46 @@ class Film(film.Film):
                 x, y = w.x + part.x + wide / part.up / 2, w.y + part.y + h / part.up / 2 + (1 - out(u)) * 46
                 s = self.k / part.up * (0.55 + 0.45 * settle(u, 1.5))
                 turn = (1 - out(u)) * (-14 if n % 2 else 11) if big else 0.0
-                self._flat(img, part.rgba, part.shade, x, y, s, turn, min(1.0, u * 2.5, gone), 5.0 + 3.0 * big + 22 * (1 - out(u)))
+                self._flat(
+                    img, part.rgba, part.shade, x, y, s, turn, min(1.0, u * 2.5, gone), 5.0 + 3.0 * big + 22 * (1 - out(u))
+                )
+
+    def _new(self, t: float) -> float:
+        """How far the stage's ground has become the map."""
+        a, b = self.trip.rises
+        return glide((t - a) / (0.42 * (b - a))) if b > a else 1.0
+
+    def _before(self, img: np.ndarray, v: View, t: float, much: float) -> None:
+        """The water before the ship sinks into the sea of the map."""
+        assert self.stage is not None
+        cx, z = self.stage.set.camera(t)
+        s = self.stage.waves[-1]
+        x, y, zoom = film.seen(s.x + s.drift * t, s.y, cx, z, s.par)
+        r, win = zoom / film.land.WIDE, self.stage.win
+        y += 90.0 * (1 - much)
+        self._put(img, s.rgba, np.array([[r, 0, (x - win.x) * self.k], [0, r, (y - win.y) * self.k]], np.float64), much)
 
     def _rise(self, v: View, t: float) -> np.ndarray:
         """The camera leaves the stage: the hills sink behind the edge of the land, and the ground becomes the map."""
         stage, k, trip = self.stage, self.k, self.trip
         assert stage is not None
         cx, z = stage.set.camera(t)
-        shift = v.horizon - HORIZON
+        shift, win = v.horizon - HORIZON, stage.win
         img = stage.sky.copy()
         if v.horizon > -60:
             for s in stage.strips:
                 x, y, zoom = film.seen(s.x + s.drift * t, s.y, cx, z, s.par)
                 r = zoom / film.land.WIDE
-                self._put(img, s.rgba, np.array([[r, 0, x * k], [0, r, (y + shift) * k]], np.float64))
+                self._put(img, s.rgba, np.array([[r, 0, (x - win.x) * k], [0, r, (y + shift) * k]], np.float64))
         top = math.floor(max(0.0, v.horizon) * k)
         ground = self._land(v)
-        new = min(1.0, max(0.0, (t - trip.rises[0]) / (0.30 * (trip.rises[1] - trip.rises[0]))))
+        new = self._new(t)
         if new < 1:
             old = img.copy()
             stage._ground(old, cx, z, 0.0)
-            at = math.floor(HORIZON * k)
+            for s in stage.waves[:-1]:
+                stage._wave(old, s, t, cx, z)
+            at = math.floor((HORIZON - win.y) * k)
             old = cv2.resize(old[at:], (self.w, self.h - top), interpolation=cv2.INTER_LINEAR)
             ground[top:] = cv2.addWeighted(old, 1 - new, ground[top:], new, 0)
         img[top:] = ground[top:]

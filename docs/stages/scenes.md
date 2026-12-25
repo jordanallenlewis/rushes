@@ -40,14 +40,26 @@ describes. Rushes asks for one plain thing per picture, in the words of the spea
 sends the first picture along as the style of the others where the service takes one. A crowd is made from a sheet with
 four different ones: up to 100 are that many separate pictures, more than that is a heap beside the number.
 
+**Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it
+and follows its way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn
+very faintly, and only when a country was named. A made vehicle always moves forward: Rushes shows its picture and the
+mirrored one to the AI service of `[llm]` and asks once which points to the right. Without a clear answer, and without an
+image service, Rushes draws the vehicle itself.
+
+**Charts, shares and pairs.** The columns of a chart start at zero, share one scale and have the values that were said. Of
+"three of the ten" three come forward and the others turn pale. Things that stand side by side are about equally large; only
+their numbers compare them.
+
+**Upright videos (9:16)** get the same scenes with the words above the picture.
+
 Names that were said are left out of the prompts, and a scene that shows people is drawn with icons.
 
 Each picture is checked: one thing (or four), on an even ground, nothing touching the edge, large enough, and no writing on
 it (needs the `ocr` extra). One that fails is made again once.
 
 **The whole scene is drawn with icons, never a mix,** when there is no image service, when a picture fails twice, when the
-video is not 16:9, or when the scene has a map, a chart, a share or two things side by side. Rushes says so once, and
-`work/scenes.json` has the reason in `style_why`.
+video is neither 16:9 nor 9:16, or when its words find no clear place. Rushes says so once, and `work/scenes.json` has the
+reason in `style_why`.
 
 Made pictures are kept beside the recording in `_rushes/.scene-pictures`, under what they show and their style. Another cut
 or another render uses the same ones. Delete the folder to get new ones. `work/scenes.json` names every picture under
@@ -133,9 +145,10 @@ fonts = "clean"     # or poster
 
 - The rules read English.
 - The pictures are 642 icons and a world map. A thing without a fitting icon gets no picture.
-- Made pictures are for 16:9 videos, and not yet for maps, charts, shares and two things side by side.
+- Made pictures are for 16:9 and 9:16 videos. A made scene does not go on after a chart, and a crowd does not travel.
 - Scenes are not carried into Shorts.
 
 The icons come from [Phosphor](https://phosphoricons.com) (MIT), the map from [Natural Earth](https://www.naturalearthdata.com)
-(public domain). `scripts/scene_data.py` builds both files. The words of made scenes are set in Londrina Solid (paper) and
+(public domain), the heights of made maps from [ETOPO1](https://doi.org/10.7289/V5C8276M) (NOAA). `scripts/scene_data.py`
+builds these files. The words of made scenes are set in Chau Philomene One (paper) and
 Abril Fatface (ink), both OFL-1.1.

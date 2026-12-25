@@ -31,10 +31,11 @@ def reach(c: Cutout) -> float:
 
 
 def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float = 30.0, floor: float = 918.0) -> list[str]:
-    """What is wrong with a scene; ``floor``: the captions' strip begins there, ``text_px``: the smallest capital allowed."""
+    """What is wrong with a scene; ``floor``, on the stage: the captions' strip begins there, ``text_px``: the smallest capital allowed."""
     found: list[str] = []
     t = np.arange(0, 2 * scene.frames) / 2
     cam = np.array([scene.camera(f) for f in t]).T
+    win = scene.window
     still = np.abs(np.gradient(cam[0])) < 0.6
     shown = []
     for w in scene.words:
@@ -45,7 +46,7 @@ def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float =
             found.append(f"{w.text!r} is smaller than {text_px:.0f} px")
         l, u, r, d = box
         rest = there & still & (t > w.f + 6)
-        if (rest & ((l < EDGE) | (r > 1920 - EDGE) | (u < EDGE * 0.6))).any():
+        if (rest & ((l < win.x + EDGE) | (r > win.x + win.w - EDGE) | (u < win.y + EDGE * 0.6))).any():
             found.append(f"{w.text!r} runs out of the frame")
         if (rest & (d > floor)).any():
             found.append(f"{w.text!r} runs into the captions")
@@ -82,7 +83,7 @@ def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float =
         )
         if x["do"] != "count" and not any(f - 16 <= v <= f + LATE for v in starts):
             found.append(f"nothing changes within {LATE} frames of word {x['word'] + 1} ({x['do']})")
-    pairs = [(w, v) for w, v in zip(scene.words, scene.words[1:]) if w.role == "number" and v.role == "label"]
+    pairs = [(w, v) for w, v in zip(scene.words, scene.words[1:]) if w.role == "number" and v.unit]
     found += [f"{v.text!r} comes {v.f - w.f:.0f} frames after its number" for w, v in pairs if v.f - w.f > UNIT + 2]
     return list(dict.fromkeys(found))[:8]
 

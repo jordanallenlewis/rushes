@@ -24,6 +24,8 @@ from .look import Look, rgb
 
 ROWS = 480  # rows of a sheet that are made at once
 STEPS = (350.0, 1000.0, 2100.0, 5000.0)  # metres: where the next sheet of land begins
+ICE = ("Greenland", "Antarctica")  # its height is that of the ice
+NORTH, SOUTH = -128.0, 92.0  # on the flat map: from here on the land fades out, before it is drawn far too large
 Box = tuple[float, float, float, float]
 
 
@@ -75,19 +77,26 @@ def _round() -> np.ndarray:
     return np.concatenate([z[:, -4:], z, z[:, :5]], 1)  # it goes on over the date line
 
 
-def sheet(look: Look, box: Box, middle: float, per: float, thick: float) -> np.ndarray:
-    """``box`` of the flat map as a picture, ``per`` pixels for a degree. ``thick``: a sheet of paper, in degrees."""
+def sheet(look: Look, box: Box, middle: float, per: float, thick: float, borders: bool = False) -> np.ndarray:
+    """``box`` of the flat map as a picture, ``per`` pixels for a degree. ``thick``: a sheet of paper, in degrees.
+    ``borders``: faint lines between countries, where the data has them."""
     w, h = round((box[2] - box[0]) * per), round((box[3] - box[1]) * per)
     t = float(thick * per)
     over = round(14 * t) + 8
     out = np.empty((h, w, 3), np.uint8)
-    rings = [((q - box[:2]) * per, q[:, 1].min(), q[:, 1].max()) for q in rings_in(box, middle) if np.ptp(q, axis=0).max() * per > 1.3 * t]
+    rings = [
+        ((q - box[:2]) * per, q[:, 1].min(), q[:, 1].max())
+        for q in rings_in(box, middle)
+        if np.ptp(q, axis=0).max() * per > 1.3 * t
+    ]
+
+    ice = [((q - box[:2]) * per, q[:, 1].min(), q[:, 1].max()) for name in ICE for q in rings_in(box, middle, name)]
 
     def make(y0: int) -> None:
         a, b = y0 - over, min(h, y0 + ROWS) + over
         part = (box[0], box[1] + a / per, box[2], box[1] + b / per)
-        near = [q - (0, a) for q, lo, hi in rings if hi >= part[1] and lo <= part[3]]
-        got = (_pen if look.pen else _paper)(look, near, _height(part, middle, w, b - a), t, 71 + y0)
+        near, cold = ([q - (0, a) for q, lo, hi in row if hi >= part[1] and lo <= part[3]] for row in (rings, ice))
+        got = (_pen if look.pen else _paper)(look, near, cold, _height(part, middle, w, b - a), t, 71 + y0, borders)
         out[y0 : y0 + ROWS] = got[over : over + min(ROWS, h - y0)]
 
     _round()  # once, not in every thread
@@ -115,11 +124,13 @@ def _shore(land: np.ndarray) -> np.ndarray:
     return cv2.distanceTransform((land < 0.5).astype(np.uint8), cv2.DIST_L2, 5)
 
 
-def _paper(look: Look, rings: list[np.ndarray], high: np.ndarray, t: float, seed: int) -> np.ndarray:
+def _paper(
+    look: Look, rings: list[np.ndarray], ice: list[np.ndarray], high: np.ndarray, t: float, seed: int, borders: bool
+) -> np.ndarray:
     h, w = high.shape
     rng = np.random.default_rng(seed)
     grain = fibres(h, w, rng, max(0.6, 0.32 * t))
-    grain += 0.6 * cv2.resize(fibres(h // 4 + 1, w // 4 + 1, rng, max(0.6, 0.3 * t)), (w, h))
+    grain += 0.6 * cv2.resize(fibres(h // 4 + 1, w // 4 + 1, rng, max(0.6, 0.3 * t)), (w, h), interpolation=cv2.INTER_LINEAR)
     land = _filled(rings, w, h)
     far = _shore(land)
     far = cv2.GaussianBlur(far, (0, 0), 1.6 * t)
@@ -128,8 +139,12 @@ def _paper(look: Look, rings: list[np.ndarray], high: np.ndarray, t: float, seed
     for n, colour in ((22.0, look.sea[1]), (9.0, look.sea[2])):
         img = _lay(img, np.clip((n * t - far) + 0.5, 0, 1), colour, grain, t, lift, look)
     img = _lay(img, land, look.land[0], grain, t, 1.25, look)
-    line = _borders(rings, w, h, 0.42 * t) * cv2.erode(land, np.ones((3, 3), np.uint8), iterations=max(1, round(0.5 * t)))
-    img *= 1 - 0.20 * line[..., None]
+    if ice:
+        cold = np.minimum(_filled(ice, w, h), land)
+        img, high = _lay(img, cold, look.land[-1], grain, t, 0.9, look), high * (cold < 0.5)
+    if borders:
+        line = _borders(rings, w, h, 0.3 * t) * cv2.erode(land, np.ones((3, 3), np.uint8), iterations=max(1, round(0.5 * t)))
+        img *= 1 - 0.14 * line[..., None]
     for step, colour in zip(STEPS, look.land[1:]):
         steep = cv2.GaussianBlur(high, (0, 0), 1.1 * t)
         gx, gy = cv2.Sobel(steep, cv2.CV_32F, 1, 0) / 8, cv2.Sobel(steep, cv2.CV_32F, 0, 1) / 8
@@ -143,7 +158,9 @@ def _lay(img: np.ndarray, m: np.ndarray, colour: str, grain: np.ndarray, t: floa
     if m.max() <= 0:
         return img
     s = max(1, round(0.9 * lift * t))
-    drop = 0.55 * cv2.GaussianBlur(moved(m, s), (0, 0), 0.8 * lift * t) + 0.45 * cv2.GaussianBlur(moved(m, 2 * s), (0, 0), 2.2 * lift * t)
+    drop = 0.55 * cv2.GaussianBlur(moved(m, s), (0, 0), 0.8 * lift * t) + 0.45 * cv2.GaussianBlur(
+        moved(m, 2 * s), (0, 0), 2.2 * lift * t
+    )
     drop = cv2.multiply(drop, 1 - m, scale=0.42)
     dark = np.empty_like(img)
     dark[:] = rgb(look.shadow)
@@ -154,7 +171,9 @@ def _lay(img: np.ndarray, m: np.ndarray, colour: str, grain: np.ndarray, t: floa
     return cv2.blendLinear(img, paper, 1 - m, m)
 
 
-def _pen(look: Look, rings: list[np.ndarray], high: np.ndarray, t: float, seed: int) -> np.ndarray:
+def _pen(
+    look: Look, rings: list[np.ndarray], ice: list[np.ndarray], high: np.ndarray, t: float, seed: int, borders: bool
+) -> np.ndarray:
     h, w = high.shape
     grain = fibres(h, w, np.random.default_rng(seed), max(0.6, 0.32 * t))
     land = _filled(rings, w, h)
@@ -170,6 +189,9 @@ def _pen(look: Look, rings: list[np.ndarray], high: np.ndarray, t: float, seed: 
     steep = cv2.GaussianBlur(high, (0, 0), 0.9 * t)
     level = np.clip(np.sqrt(np.maximum(steep, 0) / 5200), 0, 1)[..., None]
     ground = rgb(look.land[0]) * (1 - level) + rgb(look.land[3]) * level
+    if ice:
+        cold = _filled(ice, w, h)[..., None]
+        ground = ground * (1 - cold) + rgb(look.land[-1]) * cold
     img = (img * (1 - land[..., None]) + ground * (1 + 0.03 * grain[..., None]) * land[..., None]).astype(np.float32)
     gx, gy = cv2.Sobel(steep, cv2.CV_32F, 1, 0) / 8 * t, cv2.Sobel(steep, cv2.CV_32F, 0, 1) / 8 * t
     shade = np.clip((0.35 * gx + 0.9 * gy) / -260, -0.4, 1)  # falling away from the light: hatched along the slope
@@ -181,8 +203,37 @@ def _pen(look: Look, rings: list[np.ndarray], high: np.ndarray, t: float, seed: 
     ink = np.maximum(ink, dots * land * 0.45)
     soft = cv2.GaussianBlur(land, (0, 0), max(0.6, 0.14 * t))
     coast = np.clip(1 - np.abs(soft - 0.5) * 2.4, 0, 1)
-    seam = _borders(rings, w, h, 0.2 * t) * land * 0.30
+    seam = _borders(rings, w, h, 0.2 * t) * land * (0.22 if borders else 0.0)
     ink = np.clip(np.maximum(np.maximum(ink, seam), coast * 0.95), 0, 1)[..., None]
     img = img * (1 + 0.10 * np.clip(-shade, 0, 1) * land)[..., None]
     img = img * (1 - ink) + rgb(look.line) * ink
     return (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+def by_water(way: np.ndarray, middle: float) -> np.ndarray:
+    """A sea way moved off the land it cuts a corner of: `sea` knows the coast on half degrees, the map more finely. What
+    it cannot get off is a canal."""
+    lo, hi = way.min(0) - 2.0, way.max(0) + 2.0
+    per = min(24.0, 5000.0 / max(hi - lo))
+    w, h = np.ceil((hi - lo) * per).astype(int)
+    land = _filled([(q - lo) * per for q in rings_in((*lo, *hi), middle)], int(w), int(h)) > 0.4
+    far, near = cv2.distanceTransformWithLabels(land.astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(~land)
+    spot = np.zeros((int(near.max()) + 1, 2))
+    spot[near[ys, xs]] = np.stack([xs, ys], 1)
+    room = cv2.distanceTransform((~land).astype(np.uint8), cv2.DIST_L2, 5)
+    gy, gx = np.gradient(cv2.GaussianBlur(np.minimum(room, 0.5 * per) - np.minimum(far, 0.5 * per), (0, 0), 1.5))
+    p = (way - lo) * per
+    for _ in range(60):
+        i = np.clip(np.round(p).astype(int), 0, (w - 1, h - 1))
+        on, deep = land[i[:, 1], i[:, 0]], far[i[:, 1], i[:, 0]]
+        close = (room[i[:, 1], i[:, 0]] < 0.22 * per) & ~on
+        q = p.copy()
+        out = on & (deep < 0.55 * per)
+        q[out] = p[out] + 0.5 * (spot[near[i[out, 1], i[out, 0]]] - p[out])
+        push = np.stack([gx[i[:, 1], i[:, 0]], gy[i[:, 1], i[:, 0]]], 1)
+        q[close] += push[close] * 0.6
+        q[1:-1] = 0.5 * q[1:-1] + 0.25 * (q[:-2] + q[2:])
+        q[0], q[-1] = p[0], p[-1]
+        p = q
+    return p / per + lo
