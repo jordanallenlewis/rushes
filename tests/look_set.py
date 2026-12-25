@@ -506,8 +506,11 @@ def _one(c):
     from rushes.look import read as R
 
     from . import look_scenes as Q
+    from . import look_sounds as W
 
     cv2.setNumThreads(1)
+    if isinstance(c, W.Sound):
+        return c, W.judge(c)
     if isinstance(c, Q.Scene):
         return c, Q.judge(c, R.read(Q.make(c))["values"])
     return c, judge(c, R.read(make(c, folder()))["values"])
@@ -542,8 +545,17 @@ def text(t: dict[str, tuple[int, int, int, int]]) -> str:
 
 def main(argv: list[str]) -> None:
     from . import look_scenes as Q
+    from . import look_sounds as W
 
-    halves = {"tune": TUNE, "held": HELD, "fresh": FRESH, "scenes": Q.TUNE, "held-scenes": Q.JUDGE}
+    halves = {
+        "tune": TUNE,
+        "held": HELD,
+        "fresh": FRESH,
+        "scenes": Q.TUNE,
+        "held-scenes": Q.JUDGE,
+        "sounds": W.TUNE,
+        "fresh-sounds": W.FRESH,
+    }
     some = [a for a in argv if a not in halves and not a.startswith("-")]  # only clips whose names hold one of these
     for name in [a for a in argv if a in halves] or list(halves):
         got = measure([c for c in halves[name] if not some or any(a in c.name for a in some)])
@@ -553,7 +565,7 @@ def main(argv: list[str]) -> None:
                 bad = [f"{k}={x[2]!r} ({x[3]!r}, {round(100 * x[1])} %)" for k, x in r.items() if not x[0] and x[1] >= SURE]
                 if bad:
                     of = f" {c.font.file.stem} {c.ground} soft={c.soft}" if isinstance(c, Clip) else ""
-                    print(f"  {c.name}{of} {c.size[0]}x{c.size[1]}: {'; '.join(bad)}")
+                    print(f"  {c.name}{of}: {'; '.join(bad)}")
 
 
 if __name__ == "__main__":

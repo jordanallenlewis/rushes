@@ -12,10 +12,10 @@ import numpy as np
 from .frames import Video
 
 HOP = 0.05
+UNEVEN = 2.5  # dB: a room is steadier than this
 RATE = 16000
-SILENT = -62.0  # dB: a pause at or under this holds nothing
-TONAL = 0.09  # spectral flatness of a pause under this is music, over ``NOISE`` a room
-NOISE = 0.25
+TONAL = 0.46  # flatness of the pauses under this is music, over ``NOISE`` a room: noise of any colour lies at 0.5 to 0.6
+NOISE = 0.55
 
 
 def levels(a: np.ndarray, rate: int = RATE) -> np.ndarray:
@@ -25,38 +25,54 @@ def levels(a: np.ndarray, rate: int = RATE) -> np.ndarray:
 
 
 def flatness(a: np.ndarray) -> float:
-    """0: a few clear tones; near 1: noise."""
+    """0: a few clear tones; near 1: noise. The middle one of many moments, so that a drum or a knock among them does not count."""
     n = 2048
     if len(a) < n:
         return 1.0
     parts = np.lib.stride_tricks.sliding_window_view(a, n)[:: n // 2] * np.hanning(n)
-    power = np.mean(np.abs(np.fft.rfft(parts, axis=1)) ** 2, axis=0)
+    power = np.abs(np.fft.rfft(parts, axis=1)) ** 2
     f = np.fft.rfftfreq(n, 1 / RATE)
-    p = power[(f >= 100) & (f <= 4000)] + 1e-12
-    return float(np.exp(np.mean(np.log(p))) / np.mean(p))
+    p = power[:, (f >= 170) & (f <= 4000)]
+    p = p[p.sum(axis=1) > 0.02 * np.median(p.sum(axis=1))] + 1e-12  # over the hum of the mains
+    if not len(p):
+        return 1.0
+    # against what lies round each tone: a street rumbles, but has no tones
+    k = 25
+    c = np.cumsum(np.pad(p, ((0, 0), (k // 2 + 1, k // 2)), mode="reflect"), axis=1)
+    p = p / ((c[:, k:] - c[:, :-k]) / k + 1e-15)
+    return float(np.median(np.exp(np.mean(np.log(p + 1e-6), axis=1)) / np.mean(p, axis=1)))
 
 
-def _pause(a: np.ndarray, db: np.ndarray, under: float) -> np.ndarray:
-    n = round(RATE * HOP)
-    quiet = db <= under
-    runs = [k for k in range(len(quiet)) if quiet[k]]
-    return np.concatenate([a[k * n : (k + 1) * n] for k in runs]) if runs else a[:0]
+def pauses(db: np.ndarray, voice: float) -> list[tuple[int, int]]:
+    """Stretches without voice, in steps of ``HOP``: well under it for a while, without the ends of the words round them."""
+    soft = np.convolve(np.pad(db, 1, mode="edge"), np.ones(3) / 3, "valid") < voice - 9
+    edge = np.diff(np.pad(soft.astype(np.int8), 1))
+    runs = zip(np.nonzero(edge == 1)[0].tolist(), np.nonzero(edge == -1)[0].tolist())
+    return [(a + 2, b - 2) for a, b in runs if b - a >= 7]
 
 
-def hits(a: np.ndarray, changes: list[float], t0: float) -> list[bool]:
-    """For each change of the picture: does something strike with it?"""
+def strikes(a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How suddenly the sound swells, every 20 ms: in the treble, where a strike shows over a voice, and in all of it."""
     n = round(RATE * 0.02)
-    b = np.diff(a, prepend=0.0)  # the treble, where a strike shows over a voice
-    e = np.sqrt(np.mean(np.square(b[: len(b) // n * n].reshape(-1, n), dtype=np.float64), axis=1)) + 1e-7
-    rise = np.maximum(0.0, np.diff(np.log(e), prepend=np.log(e[0])))
-    strength = rise * e
     out = []
-    usual = np.percentile(strength, 97)
-    for t in changes:
-        k = round((t - t0) / 0.02)
-        if 4 <= k < len(e) - 6:
-            out.append(bool(strength[k - 4 : k + 5].max() > 1.3 * usual and e[k - 4 : k + 6].max() > 1.6 * np.percentile(e, 85)))
-    return out
+    for b in (np.diff(a, prepend=0.0), a):
+        e = np.sqrt(np.mean(np.square(b[: len(b) // n * n].reshape(-1, n), dtype=np.float64), axis=1)) + 1e-6
+        out.append(np.maximum(0.0, np.diff(np.log(e), prepend=np.log(e[0]))) * e)
+    return out[0], out[1]
+
+
+def hits(a: np.ndarray, changes: list[float], t0: float) -> list[tuple[float, float]]:
+    """For each change of the picture: which share of the other moments strikes less than it, in the treble and in all."""
+    some = []
+    at = [k for t in changes if 5 <= (k := round((t - t0) / 0.02)) < len(a) // round(RATE * 0.02) - 6]
+    for s in strikes(a):
+        wide = np.lib.stride_tricks.sliding_window_view(np.pad(s, 4), 9).max(axis=1)
+        other = np.ones(len(wide), bool)
+        for k in at:
+            other[max(0, k - 12) : k + 13] = False
+        rest = np.sort(wide[other][::3])
+        some.append([float(np.searchsorted(rest, wide[k])) / max(1, len(rest)) for k in at])
+    return list(zip(*some))
 
 
 def read(v: Video, seen: dict[str, dict]) -> dict[str, tuple[Any, float, str]]:
@@ -71,35 +87,46 @@ def read(v: Video, seen: dict[str, dict]) -> dict[str, tuple[Any, float, str]]:
             struck += hits(a, [t for t in changes if t0 <= t < t1], t0)
     if not parts:
         return {"sound.music": (False, 0.3, "the sound cannot be read"), "sound.hits": (False, 0.3, "the sound cannot be read")}
+    return {**_music(parts), "sound.hits": _hits(struck)}
+
+
+def _hits(struck: list[tuple[float, float]]) -> tuple[bool, float, str]:
+    if len(struck) < 3:
+        return False, 0.4, "too few changes of the picture to tell"
+    share = max(float(np.mean([s[q] for s in struck])) for q in (0, 1))  # half of the moments, for changes that are silent
+    many = sum(max(s) >= 0.9 for s in struck)
+    on = share >= 0.82
+    clear = (share - 0.82) / 0.1 if on else (0.82 - share) / 0.14
+    return on, (0.45 + 0.5 * min(1.0, clear)) * min(1.0, (len(struck) + 3) / 8), f"on {many} of {len(struck)} changes"
+
+
+def _music(parts: list[tuple[np.ndarray, np.ndarray]]) -> dict[str, tuple[Any, float, str]]:
     db = np.concatenate([d for _, d in parts])
     said = np.convolve(10 ** (db / 10), np.ones(8) / 8, "valid")  # over 0.4 s, as loudness is measured
     voice = float(10 * np.log10(np.mean(said[said >= np.percentile(said, 90) / 4])))
-    low = float(np.percentile(db, 10))
-    out: dict[str, tuple[Any, float, str]] = {}
-    pause = np.concatenate([_pause(a, d, low + 2.0) for a, d in parts])
-    flat = flatness(pause)
-    under = voice - low
     if voice < -60:
-        out["sound.music"] = (False, 0.9, "the video is silent")
-    elif low <= SILENT or under >= 45:
-        out["sound.music"] = (False, 0.95, "the pauses are quiet")
-    elif flat <= TONAL:
-        out["sound.music"] = (True, 0.95 if under < 38 else 0.6, f"{round(under)} dB under the voice")
-        out["sound.under_db"] = (round(under, 1), 0.85 if 6 <= under < 38 else 0.4, "in the pauses of the voice")
-    else:
-        sure = min(1.0, (flat - TONAL) / (NOISE - TONAL))
-        out["sound.music"] = (
-            False,
-            0.4 + 0.5 * sure,
-            "there is sound in the pauses" + (", more like a room than music" if sure > 0.5 else ""),
-        )
-    if len(struck) >= 2:
-        share = sum(struck) / len(struck)
-        out["sound.hits"] = (
-            share >= 0.5,
-            max(share, 1 - share) * min(1.0, (len(struck) + 1) / 4),
-            f"on {sum(struck)} of {len(struck)} changes",
-        )
-    else:
-        out["sound.hits"] = (False, 0.4, "too few changes of the picture to tell")
-    return out
+        return {"sound.music": (False, 0.9, "the video is silent")}
+    n = round(RATE * HOP)
+    quiet = [(a[x * n : y * n], d[x:y]) for a, d in parts for x, y in pauses(d, voice)]
+    long = sum(len(d) for _, d in quiet) * HOP
+    if long < 1.0:
+        # music as loud as the voice, or a voice that never rests
+        return {"sound.music": (False, 0.4, "the voice hardly rests, so what lies under it cannot be heard")}
+    bed = np.concatenate([d for _, d in quiet])
+    under = voice - float(10 * np.log10(np.mean(10 ** (np.minimum(bed, np.percentile(bed, 95)) / 10))))
+    flat = float(np.median([flatness(a) for a, _ in quiet if len(a) >= 2048] or [1.0]))
+    told = min(1.0, long / 3)
+    if under >= 45:
+        return {"sound.music": (False, 0.95 * told, "the pauses are quiet")}
+    near = f"{round(under)} dB under the voice"
+    if flat <= TONAL:
+        clear = min(1.0, (TONAL - flat) / 0.08)
+        return {
+            "sound.music": (True, (0.55 + 0.4 * clear) * told * (1.0 if under < 38 else 0.6), near),
+            "sound.under_db": (round(under, 1), 0.85 * told if 6 <= under < 38 else 0.4, "in the pauses of the voice"),
+        }
+    clear = min(1.0, (flat - TONAL) / (NOISE - TONAL))
+    if float(np.median([np.std(d) for _, d in quiet])) > UNEVEN:
+        return {"sound.music": (False, 0.5 * told, "something comes and goes in the pauses: drums, perhaps")}
+    said_as = "there is sound in the pauses" + (", more like a room than music" if clear > 0.5 else "")
+    return {"sound.music": (False, (0.4 + 0.5 * clear) * told, said_as)}
