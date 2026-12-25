@@ -56,8 +56,7 @@ FADE = (0.95, 0.99)  # of the range: colour goes from whole to none between thes
 # yellow can be that bright by itself. A strong blue cannot: there it is a sky whose blue outran the range.
 PALE = (14, 28)
 COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
-PLAIN = ("yuv420p", "yuvj420p", "nv12")  # what a recording must be for that: nothing is lost before the table
-ONE_TABLE = 4  # corrections in one graph that get a table of their own; more of them (a ramp) share the fade
+BLOCKS = 6  # stretches of one graph that are corrected by themselves; more of them share one, with what lies between
 FULL = 0.25  # stops: a smaller correction takes less colour, in quarters, so a ramp ends without a jump
 TOP = 238  # brightest channel (8 bit) of the brightest twentieth beside the white areas: above it the clothes are lost too,
 # whatever the skin
@@ -897,12 +896,6 @@ def _lut(params: tuple) -> str:
     return f"lutyuv=y='{y}':u='{u}':v='{v}'"
 
 
-def _in_table(curve: str, of: str, white: int) -> str:
-    """A curve of ``_curves`` for an 8-bit value ``of`` of a lut2 table, cut to a whole code as lutyuv does."""
-    words = {"val": of, "minval": "16", "maxval": str(white)}
-    return f"trunc({re.sub(r'(minval|maxval|val)', lambda m: words[m[1]], curve)})"
-
-
 TABLE_FORMATS = "|".join(f"yuv{sub}p{deep}" for deep in ("", "10le") for sub in ("420", "422", "444", "440"))
 
 
@@ -913,52 +906,52 @@ def _amount(params: tuple) -> float:
     return min(4, max(1, round(4 * size / FULL))) / 4
 
 
-def _fade(pix: str | None, name: str, amounts: list[tuple[float, str, tuple | None]]) -> str:
+def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
     """Take the colour out of what stands near white: a window turns white and never cyan, because blue and green cannot
     reach the end of the range before red does. A strong warm colour up there (a yellow wall) is one and stays.
-    A table over (colour, the brightness beside it) does it, exact below ``FADE``. It needs the brightness in the size of
-    the colour planes: where the format is known (``pix``) that is a small copy; else a slower filter that fits every
-    format makes it. ``amounts``: how much of it, the ``enable`` option of its frames and, for an 8-bit picture that has
-    not been through ``_lut``, the correction itself: one table then does both, with the same result."""
-    a, b, c, d, e = (f"[{name}{x}]" for x in "abcde")
-    known = re.fullmatch(r"yuv(420|422|444)p(10le)?", pix or "")
-    if known:
-        sub = known[1]
-        size = f"{'iw' if sub == '444' else 'ceil(iw/2)'}:{'ceil(ih/2)' if sub == '420' else 'ih'}"
-        # One range in and out, or ffmpeg stretches the lone grey plane of a tagged frame; and square pixels, or the
-        # narrow copy of 4:2:2 is refused beside the whole one.
-        # Eight bits of brightness are enough, and keep the table of a 10-bit picture small (it is made for every graph).
-        same = "flags=neighbor:in_range=pc:out_range=pc"
-        gray = f"scale={same},format=gray," if known[2] else ""
-        copy = f"extractplanes=y,{gray}setsar=1,split{c}{d};{d}scale={size}:{same},setsar=1{e};"
-        copy += f"{c}{e}mergeplanes=0x001010:yuv{sub}p"
-    else:
-        copy = "pseudocolor=c0=val:c1=val:c2=val:i=0"
-    unit = "pow(2,bdx-8)"
+
+    Two pictures are laid over each other: the colour as it is and the colour as it is where all is white, by a mask from
+    the brightness (nothing below ``FADE``). Colour planes are small, so all of it runs at their size, plane by plane;
+    a format that is not known here takes a slower way with the same rule. ``amounts``: how much of the fade, each with
+    the ``enable`` option of its frames."""
+    label = lambda x: f"[{name}{x}]"  # noqa: E731
     lo, hi = (16 + 219 * f for f in FADE)
-    masks = [f"[{name}m{k}]" for k in range(len(amounts))]
-    spread = f",split={len(masks)}{''.join(masks)}" if len(masks) > 1 else masks[0]
-    out = f",format={pix if known else TABLE_FORMATS},split{a}{b};{b}{copy}{spread}"
-    last, depth = a, "d=10:" if known and known[2] else ""
-    for k, (mask, (amount, enable, params)) in enumerate(zip(masks, amounts, strict=True)):
-        luma, *chroma = ("x", "x", "x")
-        beside = "y/pow(2,bdy-8)"
-        if params:
-            curves = _curves(params)
-            luma, beside = _in_table(curves[0], "x", 235), _in_table(curves[0], "y", 235)
-            chroma = [_in_table(curve, "x", 240) for curve in curves[1:]]
-        keep = []
-        for cool, colour in zip(COOL, chroma, strict=True):
-            q = f"st(0,clip((ld(3)-{lo:.3f})/{hi - lo:.3f},0,1))"
-            weak = f"clip(({PALE[1]}-abs(ld(2)-ld(1))/{unit})/{PALE[1] - PALE[0]},0,1)"
-            lost = f"{amount}*{q}*ld(0)*(3-2*ld(0))*if(gt({cool}*(ld(2)-ld(1)),0),1,{weak})"
-            grey = f"st(1,128*{unit})"
-            keep.append(f"st(2,{colour});st(3,{beside});{grey};ld(1)+floor((ld(2)-ld(1))*(1-{lost})+0.5)")
-        out += f";{last}{mask}lut2={depth}c0='{luma}':c1='{keep[0]}':c2='{keep[1]}'{enable}"
-        if k + 1 < len(masks):
-            last = f"[{name}s{k}]"
-            out += last
-    return out
+
+    def masked(unit: str) -> str:  # of a brightness ``val`` whose 8-bit code 1 is ``unit``; {} is the amount
+        q = f"st(0,clip((val/({unit})-{lo:.3f})/{hi - lo:.3f},0,1))"
+        return f"{q};(256*({unit})-1)*{{}}*ld(0)*ld(0)*(3-2*ld(0))"
+
+    def pale(cool: int, unit: str) -> str:
+        weak = f"clip(({PALE[1]}-abs(ld(1))/({unit}))/{PALE[1] - PALE[0]},0,1)"
+        return f"st(1,val-128*({unit}));128*({unit})+ld(1)*if(gt({cool}*ld(1),0),0,1-{weak})"
+
+    known = re.fullmatch(r"yuv(420|422|444)p(?:(10|12)le)?", pix or "")
+    if not known:
+        colour = ":".join(f"{plane}='{pale(cool, 'minval/16')}'" for plane, cool in zip("uv", COOL, strict=True))
+        out = f",format={TABLE_FORMATS}"
+        for k, (amount, enable) in enumerate(amounts.items()):
+            a, b, c, d, e = (label(f"{x}{k}") for x in "abcde")
+            mask = masked("ymin/16").format(amount)
+            out += f",split=3{a}{b}{c};{b}pseudocolor=c0=0:c1='{mask}':c2='{mask}':i=0{d};"
+            out += f"{c}lutyuv=y=val:{colour}{e};{a}{e}{d}maskedmerge=planes=6{enable}"
+        return out
+    where = [enable.removeprefix(":enable='").removesuffix("'") for enable in amounts.values()]
+    shown = f"=enable='{any_of(where)}'" if all(where) else ""
+    sub, deep = known[1], known[2]
+    unit, gray = (str(2 ** (int(deep) - 8)), f"gray{deep}le") if deep else ("1", "gray")
+    # One range in and out, or ffmpeg stretches the lone grey plane of a tagged frame. Every plane says its format, or
+    # ffmpeg takes the merged one for it and converts each plane there and back.
+    size = f"{'iw' if sub == '444' else 'ceil(iw/2)'}:{'ceil(ih/2)' if sub == '420' else 'ih'}"
+    small = f"scale={size}:flags=neighbor:in_range=pc:out_range=pc,format={gray}"
+    masks = "".join(f",lut=c0='{masked(unit).format(amount)}'{enable}" for amount, enable in amounts.items())
+    y, u, v, m = (label(x) for x in "yuvm")
+    out = f",format={pix},setsar=1,extractplanes=y+u+v{y}{u}{v};{y}split{label('y1')}{label('y2')};{label('y2')}{small}{masks}"
+    out += f",split{label('mu')}{label('mv')}"
+    for plane, cool in zip("uv", COOL, strict=True):
+        a, b, c, d = (label(f"{plane}{k}") for k in range(4))
+        out += f";{label(plane)}split{a}{b};{b}lut=c0='{pale(cool, unit)}'{c}"
+        out += f";{a}{c}{label('m' + plane)}maskedmerge{shown},format={gray}{d}"
+    return out + f";{label('y1')}{label('u3')}{label('v3')}mergeplanes=0x001020:{pix}"
 
 
 def _lookup(record: dict) -> Callable[[float], tuple]:
@@ -1059,34 +1052,63 @@ def _append(spans: list, frame: int, params: tuple) -> None:
         spans.append((frame, frame + 1, params))
 
 
+def _blocks(spans: list[tuple[int, int]], frames: int) -> list[tuple[int, int]]:
+    """``spans`` as at most ``BLOCKS`` stretches: the smallest gaps between them are filled."""
+    out: list[tuple[int, int]] = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    while len(out) > BLOCKS:
+        k = min(range(1, len(out)), key=lambda i: out[i][0] - out[i - 1][1])
+        out[k - 1 : k + 1] = [(out[k - 1][0], out[k][1])]
+    return out
+
+
 def filters(
-    spans: list[tuple], at: int, frames: int, pix: str | None = None, name: str = "light", eight_bit: bool = False
+    spans: list[tuple], at: int, frames: int, pix: str | None = None, name: str = "light", fps: float | None = None
 ) -> str:
     """Filter suffix for a local frame counter, including the leading comma. ``pix`` is the format the graph works in;
-    ``name`` keeps the labels of two corrections in one graph apart. ``eight_bit``: the recording is one of
-    ``PLAIN``, so a few corrections take one table each instead of two."""
+    ``name`` keeps the labels of two corrections in one graph apart. ``fps``: the rate of a graph whose frame N has the
+    time N / fps; then only the frames that are corrected go through the filters, and the rest costs nothing."""
+    local = [(max(0, a - at), min(frames, b - at), params) for a, b, params in spans if a - at < frames and b > at]
+    if not local:
+        return ""
+    if fps:
+        blocks = _blocks([(a, b) for a, b, _ in local], frames)
+        if blocks != [(0, frames)]:
+            return _only(local, blocks, frames, pix, name, fps)
     enabled: dict[tuple, list[str]] = {}
-    for a, b, params in spans:
-        lo, hi = max(0, a - at), min(frames, b - at)
-        if hi <= lo:
-            continue
+    for lo, hi, params in local:
         if lo == 0 and hi == frames:
             enabled = {params: []}
             break
         enabled.setdefault(params, []).append(f"between(n,{lo},{hi - 1})")
-    if not enabled:
-        return ""
 
     def when(ranges: list[str]) -> str:
         return f":enable='{any_of(ranges)}'" if ranges else ""
 
-    if eight_bit and pix == "yuv420p" and len(enabled) <= ONE_TABLE:
-        return _fade(pix, name, [(_amount(params), when(ranges), params) for params, ranges in enabled.items()])
     faded: dict[float, list[str]] = {}
     for params, ranges in enabled.items():
         faded.setdefault(_amount(params), []).extend(ranges)
     tables = "".join(f",{_lut(params)}{when(ranges)}" for params, ranges in enabled.items())
-    return tables + _fade(pix, name, [(amount, when(ranges), None) for amount, ranges in faded.items()])
+    return tables + _fade(pix, name, {amount: when(ranges) for amount, ranges in faded.items()})
+
+
+def _only(local: list[tuple], blocks: list[tuple[int, int]], frames: int, pix: str | None, name: str, fps: float) -> str:
+    """``filters`` for ``blocks`` of the frames, the others pass beside them."""
+    edges = sorted({0, frames, *(x for block in blocks for x in block)})
+    parts = list(zip(edges, edges[1:]))
+    n = len(parts)
+    out = f",split={n}" + "".join(f"[{name}s{k}]" for k in range(n))
+    for k, (a, b) in enumerate(parts):
+        trim = f"trim=start_frame={a}" + (f":end_frame={b}" if b < frames else "")  # a frame too many is not lost here
+        chain = filters(local, a, b - a, pix, f"{name}{k}") if (a, b) in blocks else ""
+        out += f";[{name}s{k}]{trim},setpts=PTS-STARTPTS{chain}{f',format={pix}' if pix else ''},setsar=1[{name}p{k}]"
+    r = fps_rational(fps)
+    out += ";" + "".join(f"[{name}p{k}]" for k in range(n))
+    return out + f"concat=n={n}:v=1:a=0,settb=1/{r.numerator},setpts=N*{r.denominator}"
 
 
 def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float = 1, pix: str | None = None) -> str:

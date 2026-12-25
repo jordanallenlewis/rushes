@@ -275,7 +275,7 @@ def test_every_encoder_gets_the_same_corrected_picture():
 
     plan = dict(pre=[], width=W, height=H, fit="pad", exposure=dict(roles={"main": rec}))
     graph = video_graph(frame_pieces([(0, 18)], FPS), FPS, plan, None, None, False)
-    assert "lut2" in graph
+    assert "maskedmerge" in graph
     for accel, codecs in ENCODERS.items():
         tail = EncoderChoice.delivery(accel, codecs["h264"]).vf_tail if codecs.get("h264") else ()
         assert all(f.startswith(("format=", "hwupload")) for f in tail), accel  # nothing of ours changes with the card
@@ -438,32 +438,57 @@ def test_a_part_that_stays_very_dark_is_named_and_is_no_fade():
     assert any(s["src0"] == 0 and s["src1"] == 6.0 for s in planned(rgb)[0]["steps"])
 
 
-@pytest.mark.parametrize(
-    "params",
-    [(0.0, 0.96, 1, -2, 1.33, 1.05), (0.0, 1.03, 0, 3, 0.8, 0.87), (0.6, 0.95, 2, 0, 1.0, 1.05), (-0.5, 1.0, 0, 0, 1.0, 1.05), (0, 0.9, 0, 0, 1.4, 0.9)],
-)  # fmt: skip
-def test_one_table_gives_the_pixels_of_two(params):
-    """A render window may take either way, so a film of windows shows no seam."""
-    frame = np.random.default_rng(4).integers(0, 256, 256 * 256 * 3 // 2, np.uint8).tobytes()
-    got = []
-    for spans, eight_bit in (([(0, 1, params)], False), ([(0, 1, params)], True)):
-        vf = filters(spans, 0, 1, "yuv420p", eight_bit=eight_bit)[1:]
-        assert ("lutyuv" in vf) is not eight_bit
-        cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "256x256", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
-        got.append(subprocess.run(cmd, input=frame, capture_output=True, check=True).stdout)
-    assert got[0] == got[1]
+def raw(vf, frame, n=1, pix="yuv420p", size=64):
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", pix, "-s", f"{size}x{size}", "-r", str(FPS), "-i", "-", "-vf", vf]
+    return subprocess.run([*cmd, "-f", "rawvideo", "-"], input=frame * n, capture_output=True, check=True).stdout
 
 
-def test_a_few_corrections_and_a_ramp_of_many_agree_frame_by_frame():
-    looks = [(k, k + 1, (0.0, 1.0, 0, 0, round(1.1 + 0.05 * k, 3), 1.05)) for k in range(6)]
-    frame = np.random.default_rng(5).integers(0, 256, 64 * 64 * 3 // 2, np.uint8).tobytes()
+RAMP = [(k, k + 1, (0.0, 1.0, 0, 0, round(1.1 + 0.05 * k, 3), 1.05)) for k in range(6)]
+
+
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p", "yuv420p10le", "yuv444p12le", None])
+def test_a_ramp_is_the_same_whole_and_in_parts(pix):
+    """A render window may start anywhere, so a film of windows shows no seam."""
+    of = pix or "yuv440p"
+    deep = of[7:9] if of.endswith("le") else ""
+    values = np.random.default_rng(5).integers(0, 1024 if deep == "10" else 4096 if deep else 256, 64 * 64 * 3)
+    size = {"yuv420p": 1.5, "yuv422p": 2, "yuv440p": 2}.get(of.replace("10le", ""), 3)
+    frame = values.astype("<u2" if deep else "u1")[: int(64 * 64 * size)].tobytes()
 
     def run(at, n):
-        vf = filters(looks, at, n, "yuv420p", eight_bit=True)[1:]
-        cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "64x64", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
-        return subprocess.run(cmd, input=frame * n, capture_output=True, check=True).stdout
+        return raw(filters(RAMP, at, n, pix)[1:], frame, n, of)
 
     assert run(0, 6) == run(0, 3) + run(3, 1) + run(4, 2)
+
+
+@pytest.mark.parametrize("many", [False, True])
+def test_frames_without_a_correction_pass_beside_the_filters(many):
+    """The good part of a recording costs nothing, and both ways give the same film."""
+    spans = [(3, 5, RAMP[2][2]), (8, 9, RAMP[4][2]), (9, 11, RAMP[1][2])]
+    spans += [(k, k + 1, RAMP[k % 6][2]) for k in range(20, 60, 3)] if many else []
+    frame = np.random.default_rng(6).integers(0, 256, 64 * 64 * 3 // 2, np.uint8).tobytes()
+    only = filters(spans, 0, 70, "yuv420p", fps=FPS)
+    assert "concat=n=" in only and only.count("trim=") <= 13
+    got = raw(only[1:], frame, 70)
+    assert got == raw(filters(spans, 0, 70, "yuv420p")[1:], frame, 70) and len(got) == 70 * len(frame)
+    assert got[: len(frame)] == frame != got[3 * len(frame) : 4 * len(frame)]
+    assert "concat" not in filters([(0, 70, RAMP[2][2])], 0, 70, "yuv420p", fps=FPS)
+
+
+def test_the_shoulder_goes_softly_into_white():
+    """Brightness alone, just under the limit: without the shoulder all of it from 1 / 1.33 on is one flat white."""
+    vf = filters([(0, 1, (0, 1.0, 0, 0, 1.33, 1.05))], 0, 1, "yuv420p")[1:]
+    y = np.repeat(np.arange(16, 236), 16)
+    frame = np.r_[np.tile(y, 16), np.full(220 * 16 * 8, 128)].astype(np.uint8)
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "3520x16", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
+    got = subprocess.run(cmd, input=frame.tobytes(), capture_output=True, check=True).stdout
+    luma = np.frombuffer(got, np.uint8)[:3520][8::16].astype(int)
+    light = 1.33 * np.arange(220) / 219
+    near = (light > 0.985) & (light < 1.0)
+    straight = 16 + 219 * light
+    assert (luma[near] <= straight[near] - 1).all(), "it bends before the limit"
+    just_over = (light > 1.0) & (light < 1.03)
+    assert (luma[just_over] < 235).all() and luma[light > 1.05].min() == 235, "and light just over it still has detail"
 
 
 @pytest.mark.parametrize("skin", [(0.42, 0.25, 0.18), (0.22, 0.12, 0.075), (0.08, 0.04, 0.025)])

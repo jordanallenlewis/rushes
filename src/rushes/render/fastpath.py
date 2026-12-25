@@ -87,14 +87,12 @@ def video_graph(
     main_tail_clone: int = TAIL_CLONE,
     cam_tail_clone: int = TAIL_CLONE,
     mark: str | None = None,
-    eight_bit: bool = False,
 ) -> str:
     """The whole fast-path filter graph, ``[0:v]`` (and ``[1:v]`` for the camera) to ``[v]``. ``moves`` apply to the
     main picture only, never to the camera picture-in-picture or the captions. ``fades``: ``compose.edge_fades``
     filters, the last step before the pixel format (captions fade with the picture). ``start_pad_frames`` prepends
     clones of the uncaptioned first frame; captions stay on the edit branch and are shifted once by the concat.
-    ``mark``: a `rushes.render.watermark.chain` laid over the captioned picture, before the fades.
-    ``eight_bit``: the main recording has no more than that (a faster way to match its light)."""
+    ``mark``: a `rushes.render.watermark.chain` laid over the captioned picture, before the fades."""
     W, H = plan["width"], plan["height"]
     total = sum(p.frames for p in pieces)
     mv = move_filter(moves or [], 0, total)  # on output frames, after the picture plan, before the fit (window path)
@@ -102,7 +100,7 @@ def video_graph(
         cut_chain("0:v", piece_starts(pieces, fps, main_offset), fps, "cut", "m", colour, dissolves, main_tail_clone),
         "[cut]null"
         + "".join("," + x for x in plan["pre"])
-        + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total, "yuv420p", eight_bit=eight_bit)
+        + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total, "yuv420p", fps=fps)
         + ("," + mv if mv else "")
         + "[in]",
         fit_chain(plan["fit"], W, H),
@@ -120,7 +118,7 @@ def video_graph(
             )
         )
         cam_pre = "".join("," + x for x in plan.get("cam_pre") or [])
-        cam_pre += exposure_match.filters(exposure_match.timeline(plan, "cam", pieces, fps), 0, total, "yuv420p", "camlight")
+        cam_pre += exposure_match.filters(exposure_match.timeline(plan, "cam", pieces, fps), 0, total, "yuv420p", "camlight", fps)
         g.append(f"[camcut]null{cam_pre},scale={cw}:-2:flags=lanczos[cam]")
         g.append(f"[out][cam]overlay={x}:{y}:eof_action=pass[pip]")
         last = "pip"

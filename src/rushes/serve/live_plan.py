@@ -438,7 +438,7 @@ class Plans:
         colour = grade(pre)
         shades = []
         for a, b, params in exposure_match.timeline(plan, "main", cut, fps) if plan else []:
-            chain = exposure_match.filters([(0, 1, params)], 0, 1).lstrip(",")
+            chain = exposure_match.filters([(0, 1, params)], 0, 1, "yuv420p").lstrip(",")
             shades.append((a, b, grade(",".join(x for x in (pre, re.sub(r":enable='[^']*'", "", chain)) if x))))
         if colour is None:
             stand_ins.append({"id": "colour", "say": "The colours are the recording's own here.", "ready": False})
