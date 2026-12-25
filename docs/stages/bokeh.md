@@ -155,16 +155,20 @@ encodes and measures how strong the grain is. The delivered file is decoded once
 measured, so the check of the subject does not decode the take and the matte a third time. `hardware.accel` picks the
 device: `auto` takes CUDA (ROCm builds of torch included), Apple MPS or Intel XPU, in that order; `cpu` keeps the numpy
 path, which stays the reference. The record says what composited each piece (`frames_on`: `cpu` or, for example,
-`cuda:NVIDIA L4`). The equations are the numpy path's. Stored codes are within two of it (one, on
-the benchmark), hard subject samples stay
-bit-exact (`bokeh_subject`), and the grain is the same strength, drawn by torch's generator on the device. A cached
+`cuda:NVIDIA L4`). The equations are the numpy path's. Stored codes are within two of it (one, on the clips below),
+hard subject samples stay bit-exact (`bokeh_subject`), and the grain is the same strength, drawn by torch's generator
+on the device. A cached
 piece is keyed by the device type, because the grain samples differ. A piece without one shared clean plate (its light
 steps, or the camera moves: `plate = "fill"`) fills each frame's background from itself on the GPU, here or on a
 remote worker. Depth maps and face sharpen keep their CPU paths.
 
-Measured before the background moved to the GPU too (#1086), on the public NASA benchmark (the first 30 s of the
-take, 3840x2160, 900 frames, BiRefNet alpha): the CPU path before #318 ran at 2.31 frames/s on a 28-thread machine. The GPU path on an NVIDIA L4 with 24 threads runs at
-6.0 frames/s, with the same halo, flicker, band and subject numbers. Its composite pass runs at about 14 frames/s,
-GPU busy at a 75 % median; the CPU-only plate scan and the delivered-file subject check (decoding three 4K streams) take
-the rest. FFV1 (the lossless mezzanine) has no GPU encoder. NVDEC decoded the 4K H.264 more slowly than eight CPU
+Measured on an RTX 5080 with 12 CPU threads (120 frames of the public NASA test clip with a real cut-out, one piece,
+the mean of three runs): 12.2 frames/s at 1920x1080 and 4.9 at 3840x2160, against 6.1 and 3.1 when only the composite
+ran on the GPU, and 4.4 and 1.0 on the CPU. Without grain no stored code is more than one off the CPU path's (at most
+0.0022 % of a frame's codes differ), and the subject is the same. At 4K the rest of the time is mostly decoding, encoding
+and copying on the CPU.
+
+Older numbers, from before the background moved to the GPU (#1086), on the first 30 s of that clip (3840x2160, 900
+frames): 2.31 frames/s on the CPU path before #318 on a 28-thread machine, and 6.0 on an NVIDIA L4 with 24 threads.
+FFV1 (the lossless mezzanine) has no GPU encoder. NVDEC decoded the 4K H.264 more slowly than eight CPU
 threads, so decoding stays on the CPU.

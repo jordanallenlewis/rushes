@@ -53,10 +53,10 @@ _DEVICES = {
 GPU_FRAMES = 3  # frames on the device at once (each holds about 25 float32 full-size planes)
 
 
-# ``auto`` leaves an integrated CUDA/ROCm GPU (one that shares host RAM) to the numpy path: bokeh's per-frame work is
-# mostly decode, plate recovery and colour conversion on the CPU, and only the composite runs on the device. On an AMD
-# 890M the torch path took 723 s for a 67 s 4K interview against 665 s on the CPU, as the copies to and from the device
-# compete with the CPU work for the same memory. ``hardware.accel = "cuda"`` or ``"rocm"`` still uses it.
+# ``auto`` leaves an integrated CUDA/ROCm GPU (one that shares host RAM) to the numpy path. Measured when only the
+# composite ran on the device: on an AMD 890M the torch path took 723 s for a 67 s 4K interview against 665 s on the CPU,
+# as the copies to and from the device compete with the CPU work for the same memory. Not measured again since the whole
+# frame moved to the device (#1086). ``hardware.accel = "cuda"`` or ``"rocm"`` still uses it.
 INTEGRATED_SKIP = True
 
 
