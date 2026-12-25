@@ -48,6 +48,39 @@ def test_speech_nobody_understood_comes_back_in_its_place():
     assert before["rank"] < out["rank"] < after["rank"]
 
 
+@pytest.mark.parametrize(
+    ("loud", "left"),
+    [
+        ([10.0, 12.3], [(6.0, 10.0), (12.3, 34.5)]),  # a bang in the middle
+        ([5.0, 7.0], [(7.0, 34.5)]),  # over its start
+        ([6.2, 34.4], []),  # a breath on each side is no part
+        ([5.0, 36.0], []),  # all of it is the loud moment
+        ([40.0, 42.0], [(6.0, 34.5)]),  # beside it
+    ],
+)
+def test_a_loud_moment_hides_only_itself_in_speech_nobody_understood(loud, left):
+    look = spoken(["We measured it in the morning", "and the numbers were right."])
+    for w in (words := look["files"][0]["words"])[6:]:
+        w["t0"], w["t1"] = w["t0"] + 45, w["t1"] + 45
+    assert words[5]["t1"] < 6.0
+    look["files"][0] |= {"unclear": [[6.0, 34.5]], "duration": 60.0, "loud": [{"kept": loud, "rest": []}]}
+    units, doc = _laid(look, **{"transcribe.sentence_gap": 60.0})
+    assert [(u["t0"], u["t1"]) for u in units if u["flag"] == "unclear"] == left
+    shown = [b for b in doc["left_out"] if b.get("title") == board.UNCLEAR_TITLE]
+    assert [(b["at"]["t0"], b["at"]["t1"]) for b in shown] == left and all(b["why"] for b in shown)
+
+
+def test_the_rest_of_a_long_loud_moment_is_no_second_part():
+    look = spoken(["We measured it in the morning", "and the numbers were right."])
+    for w in look["files"][0]["words"][6:]:
+        w["t0"], w["t1"] = w["t0"] + 45, w["t1"] + 45
+    long = {"kept": [8.0, 16.0], "rest": [[16.0, 20.0, "the rest of the loud moment"]]}
+    look["files"][0] |= {"unclear": [[6.0, 34.5]], "duration": 60.0, "loud": [long]}
+    units, _ = _laid(look, **{"transcribe.sentence_gap": 60.0})
+    silent_ = sorted((u["t0"], u["t1"]) for u in units if not u["text"])
+    assert silent_ == [(6.0, 8.0), (8.0, 16.0), (16.0, 20.0), (20.0, 34.5)]
+
+
 @settings(max_examples=40, deadline=None)
 @given(st.lists(st.sampled_from(TEXT), min_size=1, max_size=14), st.floats(0.15, 0.7))
 def test_no_beat_over_twelve_seconds_without_a_reason(texts, step):

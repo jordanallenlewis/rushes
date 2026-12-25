@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import broll, loud_moments, trims
+from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..phrases import is_function
 
@@ -29,6 +30,7 @@ BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
 BEAT_LONG_S = 6.5  # from here on two beats are better than one, where the words allow a break
 UNIT_S = 5.0  # a sentence longer than this is offered in clauses
 UNIT_MIN_S = 1.4
+UNCLEAR_MIN_S = 0.5  # what a loud moment leaves of speech nobody understood is a part from this length on
 LOOK_MIN_S, LOOK_MAX_S = 2.0, 6.0  # beats without speech
 JOINS = ("cut", "dissolve")  # what the render can put between two shots of the recording
 CLIP_JOINS = ("cut", "dissolve", "dip", "whip", "zoom", "slide")  # and into or out of an insert
@@ -207,15 +209,15 @@ def _apart(words: list[dict], idx: list[int], unclear: list[list[float]]) -> lis
 
 def _unclear(r: dict) -> list[dict]:
     """Where somebody speaks and no words were understood: a part of its own, left out with the reason, so that it can be
-    listened to and brought back. Nothing where the same sound is a loud moment already."""
-    loud = [m["kept"] for m in r.get("loud") or []]
+    listened to and brought back. What is a loud moment in it is a part already; what is left around it is a part each."""
+    loud = [(float(a), float(b)) for m in r.get("loud") or [] for a, b in (m["kept"], *(x[:2] for x in m["rest"]))]
+    left = [s for a, b in r.get("unclear") or [] for s in minus([(a, b)], loud) if s[1] - s[0] >= UNCLEAR_MIN_S]
     return [
         {
             "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": round(b - a, 2), "idx": [], "trims": [], "text": "",
             "sentence": None, "first": True, "last": True, "pause": 0.0, "flag": "unclear", "rank": round(r["start"] + a, 3),
         }
-        for a, b in r.get("unclear") or []
-        if not any(x < b and a < y for x, y in loud)
+        for a, b in left
     ]  # fmt: skip
 
 
