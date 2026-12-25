@@ -11,6 +11,7 @@ then the camera picture-in-picture, then the overlays bottom to top, each PTS-sh
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -27,20 +28,22 @@ from ..media import (
     conformed_frame_count,
     count_frames,
     fps_rational,
+    grid_start_s,
     output_colour,
     probe,
+    seek_args,
     video_stream,
 )
 from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
-from ..util import filter_script_flag, put_in_place
+from ..util import filter_script_flag, log, put_in_place
 from . import ff, sound_peaks
 from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
 from .windows import Window
 
-SEEK_MARGIN_S = 2.0  # seek this far before the first needed frame: decode only, the frame index decides the cut
+SEEK_MARGIN_S = 0.5  # seek this far before the first needed frame (and on to the keyframe before): the index decides the cut
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,7 @@ class WindowSources:
     framing: list[Framing] = field(default_factory=list)  # the speaker moved aside for large type (output frames)
     moves: list[Seg] = field(default_factory=list)  # camera moves on the base picture only (output frames)
     dissolves: Mapping[int, int] | frozenset[int] = field(default_factory=dict)  # cut frame -> mixed frames on each side
+    hwdec: dict[str, tuple[list[str], str]] = field(default_factory=dict)  # recordings the GPU decodes (`render.hwdec`)
 
     @property
     def col(self) -> Colour:
@@ -198,6 +202,7 @@ def run_chain(
     *,
     tail_clone: int = TAIL_CLONE,
     hold: bool = False,
+    to_the_end: bool = False,
 ) -> str:
     """``[inp]`` -> exactly ``frames`` frames from index ``start`` of the CFR stream -> ``[out]`` (PTS from 0).
 
@@ -206,9 +211,12 @@ def run_chain(
     ``tpad`` clones the last frame through the caller's delay-aware tail allowance so a run that ends on or just past
     the file's last frame is never short;
     ``colour`` tags the frames with the master's colour (and converts full range to limited).
-    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still)."""
+    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still). ``to_the_end``: the last frame is held for as
+    long as the run asks, wherever the picture ends."""
     tag = f",{colour.tag()}" if colour else ""
-    start_s = float(max(0, start - tail_clone - 1) / fps_rational(fps))
+    if to_the_end:
+        tail_clone = max(tail_clone, start + frames)
+    start_s = grid_start_s(start - tail_clone - 1, fps)
     end, still = (start + 1, f",tpad=stop_mode=clone:stop={frames - 1}") if hold else (start + frames, "")
     return (
         f"[{inp}]{cfr_filter(fps)}:start_time={start_s:.9f},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
@@ -296,21 +304,69 @@ def _is_still(path: str) -> bool:
     return Path(path).suffix.lower() in STILL_SUFFIXES
 
 
-def _input(path: str, start: int, fps: float) -> list[str]:
-    t = start / fps - SEEK_MARGIN_S
-    return (["-ss", f"{t:.6f}"] if t > 1.0 else []) + ["-i", path]
+def _input(path: str, start: int, fps: float, seek: bool = True) -> list[str]:
+    t = start / fps - SEEK_MARGIN_S if seek else 0.0
+    return (seek_args(t) if t > 1.0 else []) + ["-i", path]
 
 
-def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path) -> None:
-    """Write window ``w`` as exactly ``w.frames`` frames: base, picture-in-picture, overlays, then captions last."""
-    S, n = sources, w.frames
+def compose_window(
+    w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path, *, threads: int | None = None
+) -> None:
+    """Write window ``w`` as exactly ``w.frames`` frames: base, picture-in-picture, overlays, then captions last.
+
+    A recording whose picture ends earlier than its file says (uneven frame times, a project read by an older version)
+    leaves the window short. It is then made once more, read from the start and with the last picture held to the planned
+    length, and the log says so. A read that reports errors is damage, not an early end: it fails. ``threads``: at most
+    this many for each decoder, the filters and the encoder (windows side by side, `rushes.render.several`)."""
+    n = w.frames
+    r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
+    if (r.returncode != 0 or got != n) and sources.hwdec:
+        log(f"render: window {w.f0}-{w.f1} did not come out with the GPU's decoder; the rest is decoded in software")
+        sources.hwdec = {}
+        r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
+    if r.returncode == 0 and got < n:
+        again, whole = _write_window(w, sources, ass, enc, dst, threads=threads, to_the_end=True)
+        if again.returncode == 0 and whole == n and not again.stderr.strip():
+            names = sorted({Path(s.path).name for which in ("base", "cam") for s in sources.runs(which, w.f0, w.f1)})
+            log(
+                f"WARNING: render: the picture of {' or '.join(names)} ends before its file does; its last picture is "
+                f"held for {(n - got) / sources.fps:.2f} s (frames {w.f0 + got}-{w.f1})"
+            )
+            return
+        dst.unlink(missing_ok=True)
+        raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
+    if r.returncode != 0:
+        failed = StageFailed(f"window {w.f0}-{w.f1} failed:\n{r.stderr[-1500:]}")
+        failed.returncode = r.returncode  # a program the system stopped is told from one that failed
+        raise failed
+    if got != n:
+        raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
+
+
+def _part(dst: Path) -> Path:
+    return dst.with_name(dst.stem + ".part" + dst.suffix)
+
+
+def _write_window(
+    w: Window,
+    sources: WindowSources,
+    ass: Path | None,
+    enc: EncoderChoice,
+    dst: Path,
+    *,
+    threads: int | None = None,
+    to_the_end: bool = False,
+) -> tuple[subprocess.CompletedProcess, int]:
+    """One attempt at `compose_window`: ffmpeg's result and the frames it wrote. ``dst`` stands only when both are right.
+    ``to_the_end``: the recordings are read from their start and their last picture is held as long as it takes."""
+    S, n, hwdec = sources, w.frames, sources.hwdec
     W, H, fps = S.width, S.height, S.fps
     inputs: list[list[str]] = []
     g: list[str] = []
 
-    def add(path: str, start: int = 0, still: bool = False) -> int:
+    def add(path: str, start: int = 0, still: bool = False, seek: bool = True) -> int:
         # a still image is looped at the output rate (no seek: every frame is the same picture)
-        inputs.append(["-loop", "1", "-framerate", S.rate, "-i", path] if still else _input(path, start, fps))
+        inputs.append(["-loop", "1", "-framerate", S.rate, "-i", path] if still else _input(path, start, fps, seek))
         return len(inputs) - 1
 
     def picture(which: str, per_run: str | Callable[[int, int], str]) -> str:
@@ -334,8 +390,14 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         labels, counts = [], []
         at = lo
         for k, r in enumerate(runs):  # per run: exact frames, then the plan (fit, LUT...) to a common W x H for concat
-            i, pfx = add(r.path, r.start), f"{which}{k}_"
-            g.append(run_chain(f"{i}:v", r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone, hold=r.hold))
+            i, pfx = add(r.path, r.start, seek=not to_the_end), f"{which}{k}_"
+            inp = f"{i}:v"
+            if r.path in hwdec:  # back from the card in its own layout: the file's format again, bit for bit
+                inputs[i] = [*hwdec[r.path][0], *inputs[i]]
+                g.append(f"[{i}:v]format={hwdec[r.path][1]}[{pfx}sw]")
+                inp = f"{pfx}sw"
+            keep = {"tail_clone": r.tail_clone, "hold": r.hold, "to_the_end": to_the_end}
+            g.append(run_chain(inp, r.start, r.frames, fps, f"{pfx}in", S.col, **keep))
             g.append(_labels(per_run(at, r.frames) if callable(per_run) else per_run, pfx))
             labels.append(f"[{pfx}out]")
             counts.append(r.frames)
@@ -445,21 +507,25 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     dst.parent.mkdir(parents=True, exist_ok=True)
     gf = dst.with_suffix(".filter")
     gf.write_text(";\n".join(g), encoding="utf-8")
-    tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
+    tmp = _part(dst)
     cmd = ["ffmpeg", "-v", "error", "-y", "-copyts", "-start_at_zero"]
+    each = [] if threads is None else ["-threads", str(threads)]
+    if threads is not None:
+        cmd += ["-filter_complex_threads", str(threads)]
     for i in inputs:
-        cmd += i
-    cmd += [filter_script_flag(), str(gf), "-map", "[v]", "-an", *enc.cargs, *S.col.args()]
+        cmd += [*each, *i]
+    cmd += [filter_script_flag(), str(gf), "-map", "[v]", "-an", *enc.cargs, *each, *S.col.args()]
     cmd += ["-pix_fmt", enc.pix_fmt or S.pix_fmt, "-fps_mode", "passthrough", "-frames:v", str(n), str(tmp)]
     r = ff.ffmpeg(cmd)
-    if r.returncode != 0:
+    try:
+        got = count_frames(tmp) if r.returncode == 0 else 0
+    except (OSError, subprocess.CalledProcessError):  # not one frame: ffmpeg left no video stream to count
+        got = 0
+    if r.returncode == 0 and got == n:
+        put_in_place(tmp, dst)
+    else:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"window {w.f0}-{w.f1} failed:\n{r.stderr[-1500:]}")
-    got = count_frames(tmp)
-    if got != n:
-        tmp.unlink(missing_ok=True)
-        raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
-    put_in_place(tmp, dst)
+    return r, got
 
 
 def concat_windows(parts: list[tuple[Path, int]], fps: float, dst: Path) -> None:

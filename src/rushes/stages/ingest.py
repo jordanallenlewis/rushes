@@ -848,18 +848,18 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
-    hold_short_pictures(info, {"main": pr} | ({"cam": probe(cam)} if cam else {}))
+    hold_short_pictures(info, {"main": (pr, main)} | ({"cam": (probe(cam), cam)} if cam else {}))
     write_artifact(ctx.w("ingest.json"), "ingest", info)
 
 
-def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
+def hold_short_pictures(info: dict, probes: dict[str, tuple[dict, Path]]) -> None:
     """Record where each picture rush's video ends (``picture_end``, rush seconds). A picture that stops before the
     take's sound does (a final line spoken after the last video frame) has its last frame held to the take's end by
     every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise."""
     from ..media import picture_end  # noqa: PLC0415
     from ..timeline import video_offset_s  # noqa: PLC0415
 
-    ends = {role: end for role, pr in probes.items() if (end := picture_end(pr)) is not None}
+    ends = {role: end for role, (pr, path) in probes.items() if (end := picture_end(pr, path)) is not None}
     if not ends:
         return
     info["picture_end"] = ends

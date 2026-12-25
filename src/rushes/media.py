@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -55,16 +57,55 @@ def video_stream(pr: dict) -> dict | None:
     )
 
 
-def picture_end(pr: dict) -> float | None:
+def picture_end(pr: dict, path: str | Path | None = None) -> float | None:
     """Seconds from the file's start (what a decode counts from) to the end of its picture: the video stream's start
-    plus its duration. None when the container does not say (the picture is then taken to run as long as the file)."""
+    plus its duration. None when the container does not say (the picture is then taken to run as long as the file).
+
+    With ``path`` the last picture itself is asked (`last_picture`), because the container may say too much: Matroska
+    keeps no length per stream (ffprobe answers with the file's, which the sound runs on to), and a screen recorder
+    writes a last picture and then nothing for as long as nothing changes. A picture that starts more than a frame and a
+    half before the said end ends there."""
     vs = video_stream(pr)
-    try:
-        dur = float((vs or {})["duration"])
-    except (KeyError, TypeError, ValueError):
+    if vs is None:
         return None
-    start = float(vs.get("start_time") or 0.0) - float((pr.get("format") or {}).get("start_time") or 0.0)
-    return round(max(0.0, start) + dur, 6)
+    file_start = _seconds((pr.get("format") or {}).get("start_time")) or 0.0
+    said = _seconds(vs.get("duration"))
+    if said is not None:
+        said = round(max(0.0, (_seconds(vs.get("start_time")) or 0.0) - file_start) + said, 6)
+    last = last_picture(path, pr) if path is not None else None
+    if last is None:
+        return said
+    frame = 1.0 / max(_rate(vs.get("r_frame_rate")), fps_of(vs))
+    end = round(max(0.0, last - file_start) + frame, 6)
+    return said if said is not None and said - end <= 0.5 * frame else end
+
+
+TAIL_READ_S = 10.0  # the last pictures are looked for in this much of the file's end (and back to the keyframe before)
+
+
+def last_picture(path: str | Path, pr: dict) -> float | None:
+    """The time stamp (seconds, as the container counts) of the last picture in the file, from its packets without a
+    decode; None when it cannot be told."""
+    fmt = pr.get("format") or {}
+    length = _seconds(fmt.get("duration"))
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"]
+    at = (_seconds(fmt.get("start_time")) or 0.0) + (length or 0.0) - TAIL_READ_S
+    for part in ([["-read_intervals", f"{at:.3f}%"]] if length and at > 0 else []) + [[]]:
+        try:
+            raw = out([*cmd, *part, path])
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        times = [t for line in raw.splitlines() if (t := _seconds(line.strip().strip(","))) is not None]
+        if times:
+            return max(times)
+    return None
+
+
+def _seconds(v: object) -> float | None:
+    try:
+        return float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def audio_streams(pr: dict) -> list[dict]:
@@ -147,6 +188,30 @@ def cfr_filter(fps: float) -> str:
     """
     r = fps_rational(fps)
     return f"fps={r.numerator}/{r.denominator}"
+
+
+def seek_args(at: float) -> list[str]:
+    """Input options that start reading ``at`` seconds into a file for `cfr_filter`: from the keyframe before, with
+    every picture from there on handed over. FFmpeg's default drops those before ``at``; in a recording with uneven
+    frame times the picture that stands at ``at`` may be many seconds older, and the next one would be shown for it."""
+    return ["-noaccurate_seek", "-ss", f"{at:.6f}"] if at > 0 else []
+
+
+def grid_start_s(frame: int, fps: float) -> float:
+    """The last moment up to ``frame`` that is a whole second and a whole frame: where the conform's clock may start
+    (``fps=...:start_time=``). From anywhere else it rounds a picture that lies halfway between two frames the other way
+    than a decode from the file's start does."""
+    r = fps_rational(fps)
+    return float(max(0, frame) // r.numerator * r.denominator)
+
+
+def conformed_read(f0: int, fps: float, preroll_s: float, tail_clone: int) -> tuple[list[str], str]:
+    """``(input options, start of the filter chain)`` to read a file from frame ``f0`` of its constant-rate stream: a
+    seek ``preroll_s`` before it, and the conform on the file's own clock, so frame ``k`` comes out with time stamp ``k``
+    whatever was skipped. ``tail_clone``: how far past the picture's end the caller holds the last one."""
+    ss = float(math.floor(max(0.0, f0 / fps - preroll_s)))  # a whole second: exact in every time base
+    back = f"setpts=PTS+{ss:.0f}/TB," if ss > 0 else ""
+    return seek_args(ss), f"{back}{cfr_filter(fps)}:start_time={grid_start_s(f0 - tail_clone - 1, fps):.0f}"
 
 
 def conformed_frame_count(path: str | Path, fps: float) -> int:

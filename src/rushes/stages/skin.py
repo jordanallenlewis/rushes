@@ -56,7 +56,7 @@ from ..engines.ports import device_label
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
-from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
+from ..media import conformed_read, fps_rational, output_colour, probe, video_stream
 from ..mediapipe_runtime import mediapipe_available, model_option
 from ..picture import skin as picture_skin
 from ..picture.skin import (
@@ -415,13 +415,8 @@ def _plane_shapes(ypix: str, size: tuple[int, int]) -> list[tuple[int, int]]:
 def _vf(rush_fps: float, f0: int, f1: int, convert: str, *, tail_clone: int = TAIL_CLONE) -> tuple[list[str], str]:
     """Seek arguments and the conform filter for frames ``[f0, f1)`` (render's grid, as `engines.matte.decode_range`),
     ending in ``convert``."""
-    ss = max(0.0, f0 / rush_fps - PREROLL_S)
-    seek = ["-ss", f"{ss:.6f}"] if ss > 0 else []
-    vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
-    vf += (
-        f"{cfr_filter(rush_fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
-        f"trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS,"
-    )
+    seek, vf = conformed_read(f0, rush_fps, PREROLL_S, tail_clone)
+    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS,"
     return seek, vf + convert
 
 

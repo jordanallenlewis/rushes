@@ -177,7 +177,7 @@ def render_face(
     """One appearance: the camera ``sources`` (``{path, f0, frames}`` at the output rate, in order) cropped and
     scaled to fill ``size``, lossless FFV1, exactly ``sum(frames)`` frames."""
     from ..engines.matte import PREROLL_S  # noqa: PLC0415
-    from ..media import cfr_filter  # noqa: PLC0415
+    from ..media import conformed_read  # noqa: PLC0415
 
     W, H = size
     cx, cy, cw, ch = (int(v) for v in crop)
@@ -189,11 +189,10 @@ def render_face(
     chains = []
     for k, s in enumerate(sources):
         f0 = int(s["f0"])
-        ss = max(0.0, f0 / fps - PREROLL_S)
-        cmd += (["-ss", f"{ss:.6f}"] if ss > 0 else []) + ["-i", str(s["path"])]
-        vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
         tail_clone = max(0, int(s.get("tail_clone", TAIL_CLONE)))
-        vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
+        seek, vf = conformed_read(f0, fps, PREROLL_S, tail_clone)
+        cmd += [*seek, "-i", str(s["path"])]
+        vf += f",tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
         vf += "setpts=PTS-STARTPTS," + redact.camera_filters(s, f"face{k}")
         vf += f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
         correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps)
