@@ -380,7 +380,8 @@ _ALL = [
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
             },
             "save": _flag("text: write the settings it means."),
-            "restore": {"type": "integer", "minimum": 1, "description": "A version number from rushes_styles history."},
+            "restore": {"type": "integer", "minimum": 1, "description": "A version number from rushes_styles history. "
+                        "Refused when it would change how much the person is asked."},
         },
         _change_style,
         ("name",),

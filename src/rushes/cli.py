@@ -846,8 +846,10 @@ def _load_ref(ref: str, extra: list[str]):  # noqa: ANN202 - rushes.profiles.Pro
 
 def _profile_history(args: argparse.Namespace, a: str) -> int:
     """``rushes profile history | restore``."""
+    from . import origin  # noqa: PLC0415
     from . import profile_history as H  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
+    from .profile_proposal import not_an_agent  # noqa: PLC0415
 
     if a == "history":
         path = P.find(args.name, args.profile_path)
@@ -863,6 +865,10 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+    if origin.guarded():  # what a person is asked (their level, the storyboard, the sign-off) stays as it is now
+        now = P.load(name, args.profile_path, validate_it=False)
+        if now.section("review") != _load_ref(f"{name}@{n}", args.profile_path).section("review"):
+            not_an_agent(f"restore it yourself: rushes profile restore {name}@{n}")
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")

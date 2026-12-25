@@ -291,3 +291,54 @@ def test_a_shared_profile_never_chooses_the_server_or_the_key(tmp_path, capsys, 
     (tmp_path / "own").mkdir()
     d = _mine(tmp_path / "own", MINE + "\n" + H.dumps({key: value}, []))
     assert key not in share.export(P.load("mine", [str(d)])).shared.values
+
+
+@pytest.mark.parametrize(
+    "then, now",
+    [
+        ('[review]\nlevel = "hands-off"\n', '[review]\nlevel = "hands-on"\n'),
+        ('[review]\nlevel = "hands-on"\n', '[review]\nlevel = "hands-off"\n'),
+        ("", '[review]\nlevel = "hands-on"\n'),  # an older version without a level takes the person's away
+        ('[review]\nlevel = "hands-off"\n', ""),
+        ('[review]\nstoryboard = "off"\n', '[review]\nstoryboard = "ask"\n'),
+        ("[review]\nsignoff = false\n", "[review]\nsignoff = true\n"),
+    ],
+)
+def test_an_agent_cannot_bring_back_how_much_a_person_is_asked(tmp_path, capsys, monkeypatch, then, now):
+    from rushes.cli import main
+
+    d = _mine(tmp_path, MINE + then)
+    H.snapshot(d / "mine.toml", "older")
+    (d / "mine.toml").write_text(MINE + now)
+    argv = ["profile", "restore", "mine@1", "--profile-path", str(d), "--json"]
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(argv) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert "cannot decide what you are asked" in error["message"] and "rushes profile restore mine@1" in error["fix"]
+    assert (d / "mine.toml").read_text() == MINE + now and len(H.versions(d / "mine.toml")) == 1  # nothing was touched
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert main(argv) == 0  # a person may
+    assert (d / "mine.toml").read_text() == MINE + then
+
+
+def test_an_agent_cannot_bring_a_level_back_through_another_base(tmp_path, monkeypatch):
+    from rushes.cli import main
+
+    d = _mine(tmp_path, MINE.replace('"talking-head"', '"quiet"'))
+    (d / "quiet.toml").write_text('extends = "talking-head"\n[review]\nlevel = "hands-off"\n')
+    H.snapshot(d / "mine.toml", "older")
+    (d / "mine.toml").write_text(MINE)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) == 2
+    assert (d / "mine.toml").read_text() == MINE
+
+
+def test_an_agent_restores_a_version_that_asks_the_same(tmp_path, monkeypatch):
+    from rushes.cli import main
+
+    level = '\n[review]\nlevel = "hands-on"\n'
+    d = _mine(tmp_path, MINE + level)
+    profile_edit.set_keys(d / "mine.toml", [("captions.size", 0.06, "p")], reason="edit")
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) == 0
+    assert (d / "mine.toml").read_text() == MINE + level

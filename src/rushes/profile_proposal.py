@@ -54,12 +54,12 @@ def target(prof: Any) -> Path:
     return path
 
 
-def not_an_agent() -> None:
+def not_an_agent(fix: str = "answer it yourself") -> None:
     """Only a person says what is not asked any more."""
     from . import origin  # noqa: PLC0415
 
     if origin.guarded():
-        raise RushesError("usage", "an agent session cannot decide what you are asked", fix="answer it yourself")
+        raise RushesError("usage", "an agent session cannot decide what you are asked", fix=fix)
 
 
 def write(
