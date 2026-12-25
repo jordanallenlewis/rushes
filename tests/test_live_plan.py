@@ -1,0 +1,219 @@
+"""The edit as the studio plays it before it is rendered (rushes.serve.live_plan, #1050): it follows the render's own plan."""
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from rushes.profiles import load
+from rushes.serve import live_plan
+from rushes.serve.live_plan import Plans
+
+from .conftest import has_ffmpeg
+
+pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg missing")
+MOVES = json.loads((Path(__file__).parent / "fixtures/live_moves.json").read_text(encoding="utf-8"))
+
+
+def ctx_of(run, **values):
+    from rushes.pipeline import Ctx
+
+    prof = load("talking-head", hardware="cpu")
+    prof.values.update(values)
+    return Ctx(take=run.take, outdir=run.out, profile=prof)
+
+
+def built(ctx, plans=None):
+    """The plan once every light copy is made."""
+    plans = plans or Plans()
+    end = time.time() + 60
+    while (doc := plans.build(ctx))["making"]:
+        assert time.time() < end, doc
+        time.sleep(0.1)
+    return doc
+
+
+class Stop(Exception):
+    pass
+
+
+def render_sources(ctx, monkeypatch):
+    """What the render is about to read: ``WindowSources`` as the render step fills it."""
+    from rushes.artifacts import read_artifact
+    from rushes.media import output_colour
+    from rushes.stages import render
+
+    got = {}
+
+    def stop(**kw):
+        got.update(kw)
+        raise Stop
+
+    monkeypatch.setattr(render, "WindowSources", stop)
+    work = ctx.outdir / "work"
+    ing, edl, plan = (read_artifact(work / f"{n}.json", n) for n in ("ingest", "edl", "picture"))
+    with pytest.raises(Stop):
+        render.window_path(ctx, ing, edl, plan, work / "captions.ass", None, output_colour(None, int(plan["height"])))
+    return got
+
+
+def test_pieces_are_the_frames_the_render_reads(sample_run, monkeypatch):
+    ctx = ctx_of(sample_run)
+    doc = built(ctx)
+    src = render_sources(ctx, monkeypatch)
+    mine = [(p["at"] + k, a, n, held) for p in doc["pieces"] for k, a, n, held in p["runs"]]
+    assert mine == [(at, s.start, s.frames, s.hold) for at, s in src["base"]] and mine
+    assert [doc["width"], doc["height"]] == [src["width"], src["height"]]
+    assert f"{doc['fps'][0]}/{doc['fps'][1]}" == src["rate"]
+    assert [(m["f0"], m["f1"], m["s0"], m["s1"]) for m in doc["moves"]] == [(s.f0, s.f1, s.s0, s.s1) for s in src["moves"]]
+    assert {a: n for a, n in doc["dissolves"]} == dict(src["dissolves"])
+    assert doc["frames"] == sum(p["frames"] for p in doc["pieces"])
+    # everything it names is there to be played
+    main = doc["sources"]["main"]
+    assert all(main["files"]) and doc["ready"]["captions"] and doc["ready"]["film"] and not doc["stand_ins"]
+    assert doc["captions"]["events"] and doc["captions"]["w"] / doc["captions"]["h"] == pytest.approx(doc["width"] / doc["height"], 0.01)
+
+
+def test_a_held_stretch_is_one_frame(sample_run, monkeypatch):
+    edl = sample_run.out / "work/edl.json"
+    doc = json.loads(edl.read_text())
+    doc["pieces"][1]["hold"] = [[3, 9]]
+    edl.write_text(json.dumps(doc))
+    ctx = ctx_of(sample_run)
+    got = Plans().build(ctx)
+    src = render_sources(ctx, monkeypatch)
+    assert [(p["at"] + k, a, n, h) for p in got["pieces"] for k, a, n, h in p["runs"]] == [
+        (at, s.start, s.frames, s.hold) for at, s in src["base"]
+    ]
+    assert sum(h for p in got["pieces"] for *_, h in p["runs"]) == 1
+
+
+def test_an_old_layer_is_not_shown_on_a_new_cut(sample_run):
+    ctx = ctx_of(sample_run)
+    before = built(ctx)
+    edl = sample_run.out / "work/edl.json"  # the cut as the cut step writes it again: one piece shorter
+    doc = json.loads(edl.read_text())
+    gone = doc["pieces"].pop()
+    doc["runtime"] = gone["t0"] if "t0" in gone else gone["f0"] / (before["fps"][0] / before["fps"][1])
+    edl.write_text(json.dumps(doc))
+    now = Plans().build(ctx)
+    assert before["moves"] is not None and before["sound"]["mix"]
+    assert now["moves"] == [] and now["dissolves"] == [] and now["sound"]["mix"] is None and not now["ready"]["film"]
+    assert not now["ready"]["captions"] and now["captions"]["events"]  # its own captions, made early
+    assert now["sound"]["voice"] and [s["id"] for s in now["stand_ins"]] == ["skin", "sound"]
+    assert now["rev"] != before["rev"]
+
+
+def test_the_early_captions_leave_the_run_alone(sample_run):
+    ctx = ctx_of(sample_run)
+    out = sample_run.out
+    state = json.loads((out / "state.json").read_text())
+    state["stages"]["captions"]["status"] = "running"
+    (out / "state.json").write_text(json.dumps(state))
+    early = out / "work" / live_plan.EARLY
+
+    def seen():
+        return {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in out.rglob("*") if p.is_file() and early not in p.parents}
+
+    was = seen()
+    final = live_plan.captions(out / "work/captions.ass", lambda *_: "", lambda _: [1, 0.8, 0.2])
+    doc = Plans().build(ctx)
+    assert seen() == was
+    assert doc["captions"]["events"] == final["events"]  # the same step on the same words: the same captions
+    stamp = (early / "stamp").stat().st_mtime_ns
+    Plans().build(ctx)
+    assert (early / "stamp").stat().st_mtime_ns == stamp  # made once for a cut
+
+
+def test_nothing_to_play_before_there_is_a_cut(sample_run):
+    (sample_run.out / "work/edl.json").unlink()
+    assert Plans().build(ctx_of(sample_run)) == {"state": "none"}
+
+
+def test_the_camera_cases_are_what_the_render_does():
+    """tests/fixtures/live_moves.json: the studio's own copy of the formula runs the same cases (live-plan.test.ts)."""
+    from rushes.render.camera import Seg, rect
+
+    for case in MOVES["cases"]:
+        m = case["move"]
+        seg = Seg(m["f0"], m["f1"], m["s0"], m["s1"], tuple(m["c0"]), tuple(m["c1"]), m["ease"])
+        for f, want in case["at"]:
+            assert rect(*seg.at(f))[:3] == pytest.approx(want, abs=1e-6)
+
+
+def test_the_colour_of_the_plan_is_read_as_curves():
+    assert live_plan.grade("") == {}
+    dark = live_plan.grade("eq=brightness=-0.2")
+    assert len(dark["curves"]) == 3 and dark["curves"][0][8] < 0.45
+    assert live_plan.grade("eq=saturation=0")["colour"] < 0.1
+    assert live_plan.grade("no-such-filter") is None
+
+
+def test_an_overlay_clip_keeps_its_transparency(tmp_path):
+    src = tmp_path / "card.mov"
+    make = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red@0.5:s=64x36:r=30:d=0.3,format=rgba", "-c:v", "ffv1", str(src)]
+    subprocess.run(make, check=True)
+    what = live_plan.clip_copy(src, tmp_path / "copy", 320)
+    assert what["alpha"] and what["file"].suffix == ".webm"
+    live_plan.make_clip(src, what)
+    out = subprocess.run(
+        ["ffmpeg", "-v", "error", "-c:v", "libvpx-vp9", "-i", str(what["file"]), "-frames:v", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    assert 100 < out[4 * (64 * 18 + 32) + 3] < 155
+
+
+def test_copies_nobody_used_for_a_week_go(tmp_path):
+    for name, age in (("used", 9), ("new", 0), ("old", 9)):
+        d = tmp_path / name
+        d.mkdir()
+        (d / live_plan.CLIP).write_text("{}")
+        os.utime(d / live_plan.CLIP, (time.time() - age * 86400,) * 2)
+    (tmp_path / "recording").mkdir()  # not one of these: the storyboard's
+    live_plan._tidy(tmp_path, {"used"})
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["new", "recording", "used"]
+
+
+def test_the_beats_under_the_edit(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    sr = 48000
+    t = np.arange(12 * sr) / sr
+    hit = np.exp(-((t % 0.5) * 60)) * np.sin(2 * np.pi * 90 * t) * 0.5
+    sf.write(tmp_path / "fx_bus.wav", hit.astype(np.float32), sr, subtype="FLOAT")
+    live_plan.make_beats(tmp_path / "fx_bus.wav", tmp_path / "a/beats.json")
+    beats = json.loads((tmp_path / "a/beats.json").read_text())
+    assert len(beats) > 15 and all(min(b % 0.5, 0.5 - b % 0.5) < 0.05 for b in beats)
+    sf.write(tmp_path / "quiet.wav", np.zeros(sr, np.float32), sr)
+    live_plan.make_beats(tmp_path / "quiet.wav", tmp_path / "b/beats.json")
+    assert json.loads((tmp_path / "b/beats.json").read_text()) == []
+
+
+def test_the_routes(sample_run, tmp_path):
+    pytest.importorskip("starlette")
+    pytest.importorskip("httpx")
+    from .test_serve_api import AUTH, make_client, serve_layout
+
+    root = serve_layout(sample_run)
+    c = make_client(root)
+    c.headers.update(AUTH)
+    take = next(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+    url = f"/api/takes/{take}/live"
+    end = time.time() + 60
+    while (doc := c.get(url).json()["data"])["making"]:
+        assert time.time() < end
+        time.sleep(0.1)
+    assert doc["state"] == "ready" and doc["waiting"] == []
+    again = c.get(url, params={"rev": doc["rev"]}).json()["data"]
+    assert again == {"state": "ready", "same": True, "rev": doc["rev"], "making": 0, "waiting": []}
+    main = doc["sources"]["main"]
+    assert c.get(f"/media/{take}/@light/{main['key']}/light/{main['files'][0]}").headers["content-type"] == "video/mp4"
+    assert c.get(f"/media/{take}/talking-head/@sound/mix.wav", headers={"Range": "bytes=0-3"}).content == b"RIFF"
+    assert c.get(f"/media/{take}/talking-head/@sound/voice.wav").status_code == 404
+    font = next(iter(doc["captions"]["styles"].values()))["font"]
+    assert c.get(f"/media/{take}/@font/{font}").headers["content-type"].startswith("font/")
+    assert c.get(f"/media/{take}/@font/{'0' * 20}").status_code == 404

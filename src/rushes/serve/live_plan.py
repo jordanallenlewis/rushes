@@ -468,7 +468,8 @@ class Plans:
             "skin": "The skin retouch comes with the finished picture.",
             "bokeh": "The background blur comes with the finished picture.",
         }
-        stand_ins += [{"id": n, "say": says[n], "ready": not blurred} for n in wants_picture]
+        if late or not (blurred and step("render", "out/master.mp4")):  # the film is done without it: nothing is to come
+            stand_ins += [{"id": n, "say": says[n], "ready": not blurred} for n in wants_picture]
 
         # -- camera
         looks["camera"] = step("moves", "work/moves.json")
