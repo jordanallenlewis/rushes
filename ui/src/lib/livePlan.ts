@@ -9,6 +9,7 @@ import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
 import type { Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
 import { mountLetters, retext, type Letters } from './letters';
+import { captionWithout, stretches } from './words';
 import type { Box, CutEntry, ReviewPack } from './types';
 
 export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string }
@@ -126,6 +127,25 @@ export function settledEdges(pack: ReviewPack, c: CutEntry, edges: { src0?: numb
   ];
 }
 
+/** The pieces a planned one becomes when words go out of it or come back: what stays keeps its frames. */
+function reworded(p: LivePiece, c: CutEntry, asked: NonNullable<Change['fb']>['words'], fps: number): LivePiece[] {
+  const { out, back } = stretches(c, asked ?? {});
+  let kept: [number, number][] = [[p.src0, p.src1]];
+  for (const [a, b] of out) kept = kept.flatMap(([x, y]): [number, number][] => (b <= x || y <= a ? [[x, y]] : [[x, Math.max(x, a)], [Math.min(y, b), y]]));
+  for (const [a, b] of back) {
+    const i = kept.findIndex(([x, y]) => a <= y + 0.1 && x - 0.1 <= b);
+    if (i < 0) kept.push([a, b]);
+    else kept[i] = [Math.min(kept[i][0], a), Math.max(kept[i][1], b)];
+  }
+  const part = (x: number, y: number) => (near(x, p.src0, 1e-6) && near(y, p.src1, 1e-6) ? p : stretch(p, x, y, fps));
+  return kept.filter(([x, y]) => (y - x) * fps >= 1).sort((a, b) => a[0] - b[0]).map(([x, y]) => part(x, y));
+}
+/** The part of planned piece `was` that shows its frame `f` now; the last one that starts before it. */
+const partAt = (pieces: LivePiece[], was: number, f: number) => {
+  const own = pieces.filter((p) => p.was === was);
+  return own.filter((p) => (p.off ?? 0) <= f).at(-1) ?? own[0];
+};
+
 export interface Votes { [id: string]: { action: string } | undefined }
 interface Listed { id: string; out0: number; out1: number }
 
@@ -145,10 +165,11 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
     const c = cutOf(p);
     const own = { ...p, was: i, off: 0, mixed: p.at, kept: p.frames };
     if (c && gone(c.id)) return void (touched = true);
-    const edges = c && of(c.id)?.edges;
-    if (!c || !edges) return void pieces.push(own);
+    const { edges, words } = (c && of(c.id)) ?? {};
+    if (!c || !(edges || words)) return void pieces.push(own);
     touched = true;
-    pieces.push(stretch(own, ...settledEdges(pack, c, edges), fps));
+    const long = edges ? stretch(own, ...settledEdges(pack, c, edges), fps) : own;
+    pieces.push(...(words ? reworded(long, c, words, fps) : [long]));
   });
   const lead = plan.pieces.length ? plan.pieces[0].start - plan.pieces[0].src0 * fps : 0;
   for (const r of pack.removed) {
@@ -255,15 +276,16 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       if (out.pieces === plan.pieces) return t;
       const f = Math.round(t * fps);
       const p = plan.pieces.findIndex((x) => x.at <= f && f < x.at + x.frames);
-      const q = out.pieces.find((x) => x.was === p);
+      const q = p < 0 ? undefined : partAt(out.pieces, p, f - plan.pieces[p].at);
       return q ? t + (q.at - (q.off ?? 0) - plan.pieces[p].at) / fps : t;
     };
     const line = changes.find((c) => c.profile && 'captions.position' in c.profile)?.profile?.['captions.position'] as number | undefined;
     for (const c of pack.captions) {
       const [t0, t1] = [shift(c.t0), shift(c.t1)];
       if (gone(c.id)) events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
-      const text = of(c.id)?.text;
-      if (text !== undefined) events = retext(events, t0, t1, text);
+      const text = of(c.id)?.text ?? captionWithout(pack, c, changes) ?? undefined;
+      if (text === '') events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
+      else if (text !== undefined) events = retext(events, t0, t1, text);
     }
     if (line !== undefined) {
       const by = (t0: number, t1: number) => {
@@ -295,7 +317,8 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
   const sound = pack.sound ?? [];
   if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) return 'You hear this change after the update.';
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) return 'The new words of the card are drawn with the update.';
-  const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && x.fb?.edges)) || pack.removed.some((r) => gone(r.id));
+  const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
+  if (changes.some((c) => c.fb?.words?.back)) return 'The word that comes back is in the captions after the update.';
   if (cut && plan.sound.mix) return 'The music is laid under the new cut with the update.';
   return null;
 }
@@ -311,7 +334,7 @@ export function clock(plan: LivePlan, now: LivePlan): { toPlay(t: number): numbe
     toPlay(t) {
       const f = t * fps;
       const k = Math.max(0, plan.pieces.findIndex((p) => f < p.at + p.frames - 1e-6));
-      const p = now.pieces.find((x) => x.was === k);
+      const p = partAt(now.pieces, k, f - plan.pieces[k].at);
       if (p) return (p.at + Math.min(p.frames, Math.max(0, f - plan.pieces[k].at - (p.off ?? 0)))) / fps;
       return (now.pieces.find((x) => (x.was ?? -1) > k)?.at ?? now.frames) / fps;
     },

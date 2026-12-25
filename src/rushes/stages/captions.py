@@ -1446,6 +1446,19 @@ def clean_caption_chunks(
     return out, spans
 
 
+def _words_left(toks: list[str], old: list[str]) -> list[int] | None:
+    """Which words of ``old`` the text ``toks`` still has, when it only leaves some out."""
+    at, k = [], 0
+    for tok in toks:
+        while k < len(old) and bare(old[k]) != bare(tok):
+            k += 1
+        if k == len(old):
+            return None
+        at.append(k)
+        k += 1
+    return at
+
+
 def apply_overrides(
     chunks: list[list[list]],
     src_idx: list[int],
@@ -1457,10 +1470,10 @@ def apply_overrides(
 ) -> tuple[list[list[list]], list[tuple]]:
     """edits.json ``captions`` (``{t, text?, hide?}``) applied to the chunks. An override matches the cue whose first
     source word starts at take time ``t`` (to the millisecond, as the review pack's caption ``src``). ``hide`` drops
-    the cue; ``text`` replaces its words, spread evenly over the cue's span when the word count differs, so the ASS,
-    SRT/VTT, the lint and the cue list agree. The cue keeps its source span (``w0``/``w1``): its review-pack id
+    the cue; ``text`` replaces its words, so the ASS, SRT/VTT, the lint and the cue list agree. The cue keeps its source span (``w0``/``w1``): its review-pack id
     stays, its rev changes. ``legacy_src_idx`` accepts overrides saved before trimmed words were removed from source
-    ranges; the corrected anchor always wins. Returns the chunks and their spans (for ``cue_records``)."""
+    ranges; the corrected anchor always wins. Words the text only leaves out go, and the others keep their times; with
+    another number of words they are spread evenly over the cue's span. Returns the chunks and their spans (for ``cue_records``)."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     if not overrides:
         return chunks, spans
@@ -1488,6 +1501,8 @@ def apply_overrides(
             toks = str(o["text"]).split()
             if len(toks) == len(c):
                 c = [[w[0], w[1], tok] for w, tok in zip(c, toks)]
+            elif (kept := _words_left(toks, [str(w[2]) for w in c])) is not None:
+                c = [[*c[k][:2], tok] for k, tok in zip(kept, toks)]
             else:
                 a, b = float(c[0][0]), float(c[-1][1])
                 d = (b - a) / len(toks)
