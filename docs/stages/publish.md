@@ -18,6 +18,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title. Banned words are checked by the `package` stage, not here: when that stage failed, repair the text and run it again before you publish.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists. A failed gate, a render or qa stage that is not `done`, and a qa older than the latest render are refused with `kind: gate_failed`.
+- It does not check that the texts are as new as the video. A run with `--to qa`, or `--only` with the steps of the video, leaves the title, the description, the chapters, the thumbnails and the Shorts of the run before, and they would be uploaded with the new video. After a change to the edit, let `rushes run` go to its end first.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 

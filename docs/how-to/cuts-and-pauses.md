@@ -82,8 +82,8 @@ rushes run my-take --profile talking-head --set retakes.min_shared_words=99 --se
 The second setting is for the last check. It looks for repeated words as well, and without it the run can end with
 `A repeated phrase or a false start is still in the video` ([more](failed-check.md#let-a-check-warn-instead-of-fail)).
 
-Do not use `retakes.enabled=false` for this. It also brings back sentences that are only "um" and what you said to the
-editor, such as "let me say that again".
+Do not use `retakes.enabled=false` for this. It also brings back what you said to the editor, such as "let me say that
+again", and sentences of filler words, such as "okay, right". An "um" still goes while `cut.fillers` is `remove`.
 
 You can also say it. `--id` takes a name from `review.md`:
 

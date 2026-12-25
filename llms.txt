@@ -12,8 +12,8 @@ Key facts:
 
 - Runs on a plain CPU; uses NVIDIA, AMD, Intel or Apple GPUs automatically when present, with CPU fallback.
 - `rushes run` works without a network connection once the speech model is there; the first transcription downloads it.
-  Otherwise it uses one only for something the user sets up: a hosted AI service, a remote GPU worker, or source cards that
-  open cited web pages. No telemetry. A language model is optional (any local OpenAI-compatible server such as llama.cpp, Ollama, vLLM or
+  Otherwise it uses one only for something the user sets up, such as a hosted AI service, a remote GPU worker, or source cards that
+  open cited web pages. Rushes sends no usage data. A language model is optional (any local OpenAI-compatible server such as llama.cpp, Ollama, vLLM or
   LM Studio, or a hosted API); cuts, captions, loudness and quality gates are deterministic code.
 - One TOML profile per video type (talking-head, screen-tutorial, vlog, short-vertical, podcast-2cam, gameplay,
   news-explainer, voiceover-essay), plus platform presets (YouTube, Shorts, TikTok, Reels, Vimeo, LinkedIn).

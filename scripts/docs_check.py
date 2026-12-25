@@ -815,6 +815,21 @@ def _is_data(dotted: str, around: str) -> bool:
     return ".json" in around and all(f'"{part}"' in _code_text() for part in dotted.split(".")[1:])
 
 
+_DEFAULT_COLUMN = re.compile(r"defaults?(?: values?)?(?: \([^)]*\))?")
+# A cell that says one number, however it is dressed: `5`, 5 s, ~5, about 5 seconds between words. No second number.
+_NUMBER_CELL = re.compile(
+    r"(?P<about>(?:about|around|roughly|nearly|approx\.|ca\.|~|≈)\s*)?`?(?P<number>-?\d+(?:\.\d+)?)`?"
+    r"(?:\s*(?P<unit>[A-Za-z%][A-Za-z%/]*)(?: [A-Za-z ]+)?)?",
+    re.I,
+)
+
+
+def _rounds_to(said: str, value: object) -> bool:
+    """ "about 1 s" is true for 0.9: the value, rounded as the page rounds it."""
+    places = len(said.partition(".")[2])
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and round(float(value), places) == float(said)
+
+
 def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
     """Tables with a Key and a Default column state what the base profile holds."""
     if not page.held:
@@ -832,7 +847,7 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
         if not cols:
             cols = [c.lower() for c in cells]
             continue
-        at = next((i for i, c in enumerate(cols) if i and c in ("default", "default (base)")), 0)
+        at = next((i for i, c in enumerate(cols) if i and _DEFAULT_COLUMN.fullmatch(c.strip("*_` "))), 0)
         if not at or len(cells) <= at or set(line) <= set("|-: "):
             continue
         names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[at])
@@ -859,12 +874,17 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
                 continue
             if key not in flat or not cells[at] or "](" in cells[at]:
                 continue
-            if not stated and "," not in cells[at] and not re.fullmatch(r"-?[\d.]+ ?[a-z%/]*|[\w.-]+", cells[at]):
+            if number := _NUMBER_CELL.fullmatch(cells[at].replace("**", "")):  # "about 5 s"
+                said = number["number"]
+                same = any(_same(f, flat[key]) for f in _forms(key, said, number["unit"] or "")) or (
+                    bool(number["about"]) and _rounds_to(said, flat[key])
+                )
+            elif not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
                 continue  # told in words
-            if not stated and (number := re.match(r"^(-?\d+(?:\.\d+)?) ?[a-z%/]*$", cells[at])):
-                stated = [number[1]]
-            said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[at]
-            if not _same(said, flat[key]):
+            else:
+                said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[at]
+                same = _same(said, flat[key])
+            if not same:
                 yield Finding(
                     page.name, no, "default", f"{key} is {json.dumps(flat[key], ensure_ascii=False)}, the page says {said}"
                 )
@@ -934,7 +954,8 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
     the paragraph names."""
     if not page.held:
         return
-    text = "\n".join(re.sub(r"^\s*(?:>\s?)+", "", line) for _, line in page.prose)
+    # In a table the sentence stands in the cell after the key: | `cut.max_pause` | the longest wait (default 0.9) |
+    text = "\n".join(re.sub(r"^\s*(?:>\s?)+|^\|\s*(?=`)|(?<=`) *\|(?= )", "", line) for _, line in page.prose)
     for pattern in _STATED:
         for m in pattern.finditer(text):
             key, said = m["key"], m["said"] or m["text"]
@@ -1363,6 +1384,10 @@ def check_generated(root: Path) -> Iterator[Finding]:
 
 # ---------------------------------------------------------------- all together
 
+# What a finding can be called, for --only. Those of the second row come only from a check of the whole documentation.
+PAGE_KINDS = ("link", "command", "flag", "setting", "block", "default", "name", "path")
+WHOLE_KINDS = ("index", "stage", "diagram", "gate", "stale")
+
 PAGE_CHECKS: dict[str, Callable[[Page, Path], Iterable[Finding]]] = {
     "links": check_links,
     "commands": check_commands,
@@ -1403,16 +1428,36 @@ def check(root: Path = ROOT, names: list[str] | None = None) -> list[Finding]:
     return sorted(set(out), key=lambda f: (f.page, f.line, f.kind, f.text))
 
 
+def _page_name(ap: argparse.ArgumentParser, given: str) -> str:
+    """The name of a page in the repository, or a word on why it is none."""
+    path = Path(given).resolve()
+    if not path.is_file():
+        ap.error(f"{given}: there is no such page")
+    if path.suffix != ".md" or not path.is_relative_to(ROOT):
+        ap.error(f"{given} is no Markdown page of this repository")
+    return path.relative_to(ROOT).as_posix()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pages", nargs="*", help="pages to check (default: all, with the indexes and the generated pages)")
-    ap.add_argument("--only", action="append", metavar="KIND", help="show only findings of this kind")
+    kinds = [*PAGE_KINDS, *WHOLE_KINDS, "url"]
+    ap.add_argument(
+        "--only",
+        action="append",
+        metavar="KIND",
+        choices=kinds,
+        type=lambda k: k if k in kinds else k.removesuffix("s"),  # "links" is what a person types
+        help=f"show only findings of this kind: {', '.join(kinds)}",
+    )
     ap.add_argument("--urls", action="store_true", help="also ask every outside link")
     a = ap.parse_args(argv)
     os.environ["RUSHES_PROFILE_SEARCH"] = "builtin"  # not the styles of whoever runs it
-    names = [Path(p).resolve().relative_to(ROOT).as_posix() for p in a.pages] or None
+    names = [_page_name(ap, p) for p in a.pages] or None
+    if names and (whole := [k for k in a.only or () if k in WHOLE_KINDS]):
+        ap.error(f"--only {whole[0]} is about all pages together: name no page with it")
     found = check(ROOT, names)
-    if a.urls:
+    if a.urls or "url" in (a.only or ()):
         found += check_urls([_page(ROOT, n) for n in names or page_names(ROOT)])
     found = [f for f in found if not a.only or f.kind in a.only]
     for f in found:

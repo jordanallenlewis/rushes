@@ -102,7 +102,9 @@ targeted fixes, stop and report the gate, its measured value and what you tried.
 
 ## 7. Publishing
 
-Only when a person asks. Always dry-run first and show them the metadata:
+Only when a person asks. After any change to the edit, run to the end first (no `--to`, no `--only`): `publish` does not
+notice a title, description, chapters, thumbnails or Shorts that are older than the video. Always dry-run and show them
+the metadata:
 
 ```bash
 rushes publish ./take --profile my-show --dry-run

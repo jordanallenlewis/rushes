@@ -32,6 +32,16 @@ To change the text, see [titles and thumbnails](titles-and-thumbnails.md).
 
 ## Upload it as private
 
+**After a change to the edit, first let a run go to its end without an error:**
+
+```bash
+rushes run my-take --profile talking-head
+```
+
+A shorter run, such as `--to qa` or `--only` with the steps of the video, makes a new video but leaves the title, the
+description with its chapters, the thumbnails and the Shorts as they were. `rushes publish` does not notice: a sentence
+you took out can still be uploaded in one of these. So look at the dry run and at `out/thumbnail_1.jpg` as well.
+
 ```bash
 rushes publish my-take --profile talking-head
 ```
@@ -92,8 +102,7 @@ rushes publish my-take --profile talking-head --short 1
 Its title is the first sentence of the clip and its description the words of the clip. No thumbnail or caption file is
 sent. The number must be one of the clips in `out/shorts.json`.
 
-After a change to the edit, let the run go to its end first. With `--to qa`, or `--only` with other steps, the Shorts stay as they were, and
-`rushes publish` does not notice: a sentence you took out would still be in them.
+After a change to the edit, the Shorts must be made again as well: [let a run go to its end](#upload-it-as-private) first.
 
 ## What is refused
 
@@ -106,7 +115,8 @@ After a change to the edit, let the run go to its end first. With `--to qa`, or 
 | `<` or `>` in the title or description, or no title | change the text |
 | no client file, or the extra is missing | the setup above |
 
-Nothing is uploaded in any of these cases.
+Nothing is uploaded in any of these cases. Texts, thumbnails and Shorts that are older than the video are **not** refused:
+[make them again](#upload-it-as-private) after every change.
 
 ## Where next
 

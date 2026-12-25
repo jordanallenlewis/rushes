@@ -9,7 +9,8 @@ Every run writes to `<take>/_rushes/<profile>/`:
 - `state.json` records the status, cache key and timing of each stage.
 
 `package`, `thumbnails` and `shorts` run beside the master and never read it, so a run whose `qa` fails can still
-leave their files in `out/`. `rushes publish` refuses such a run.
+leave their files in `out/`. `rushes publish` refuses such a run. The other way round it does not notice: a run with
+`--to qa` leaves the files of these three as they were ([what to do](../how-to/publish.md#upload-it-as-private)).
 
 ## Index
 

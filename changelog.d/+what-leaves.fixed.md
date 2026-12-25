@@ -1,0 +1,1 @@
+The pages on privacy now name all the text a hosted AI service can get: also text read from the screen, sound measurements, your notes and decisions, and the names of your clips. They also name the one request that is not checked for secrets yet: the wording of a picture that a signed-in program makes.

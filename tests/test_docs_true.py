@@ -74,6 +74,17 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ('Set `matte.engine = "no-such"`.', "1 setting"),
         ('Set `qa.warn_only = ["pauzes"]`.', "1 setting"),
         ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 0.1 s | x |", "3 default"),
+        ("| Key | What |\n|---|---|\n| `cut.max_pause` | the longest wait (default 5) |", "3 default"),
+        ("| Key | Defaults | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Key | **Default** | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Key | Default value | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Option | Defaults | What |\n|---|---|---|\n| `--host` | `0.0.0.0` | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | about 5 s | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | about `5` s | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | ~5 | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | **5** seconds | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 5 seconds between words | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `audio.target_lufs` | -20 LUFS | x |", "3 default"),
         ("[a page](no-such-page.md 'Title')", "1 link"),
         ('```bash\npipx install "rushes[asr,sound]"\n```', "2 command"),
         ("```bash\nuv sync --group development\n```", "2 command"),
@@ -177,6 +188,10 @@ def test_a_wrong_page_is_found(text, kind):
         "`audio.crossfade_ms` (default 10 ms). `cut.fade_ms` is 30 ms by default. `cut.max_pause` (default `0.9 s`).",
         "`audio.target_lufs` (default `-14 LUFS`). `cut.max_pause` sets the wait. For the number of tries the default is 3.",
         "The list `a` holds a[0][1] and x[1][2].",
+        "| Key | Defaults |\n|---|---|\n| `cut.max_pause` | about 0.9 s |\n| `audio.true_peak` | -1.5 dBTP |",
+        "| Key | What |\n|---|---|\n| `cut.max_pause` | the longest wait (default 0.9 s) |",
+        "| Key | Default |\n|---|---|\n| `cut.max_pause` | about 1 s |\n| `audio.crossfade_ms` | 10 ms |",
+        "| Key | Default |\n|---|---|\n| `cut.max_pause` | 900 ms |\n| `cut.pre_roll` | 1 or 2 |",
         "[the start](../README.md), [a part](../README.md#often-needed), [outside](https://example.com/gone)",
     ],
 )
@@ -347,3 +362,93 @@ def test_no_page_promises_what_the_network_table_denies():
     for name in names:
         text = " ".join((ROOT / name).read_text("utf-8").split())
         assert not (m := absolute.search(text)), f"{name}: {m[0]}"
+
+
+def cut_out(text: str, heading: str) -> str:
+    """One section of a page, as one line."""
+    return " ".join(text.partition(f"\n## {heading}\n")[2].partition("\n## ")[0].split())
+
+
+def test_one_kind_of_check_is_a_kind_that_exists(monkeypatch, capsys):
+    """`--only links` passed whatever the pages held: findings are called `link`."""
+    lost = dc.Finding("docs/x.md", 1, "link", "gone.md does not exist")
+    monkeypatch.setattr(dc, "check", lambda *_: [lost])
+    assert dc.main(["--only", "link"]) == dc.main(["--only", "links"]) == 1
+    assert dc.main(["--only", "command"]) == 0
+    asked = []
+    monkeypatch.setattr(dc, "check_urls", lambda pages: asked.append(pages) or [])
+    assert dc.main(["--only", "url"]) == 0 and asked  # asks them: without that it would pass whatever they hold
+    capsys.readouterr()
+    for args in (["--only", "lnik"], ["--only", "told"], ["--only", "stale", "docs/README.md"]):
+        with pytest.raises(SystemExit) as stop:
+            dc.main(args)
+        assert stop.value.code == 2
+    said = capsys.readouterr().err
+    assert "'lnik'" in said and "link" in said and "stale" in said
+
+
+def test_every_finding_has_a_kind_that_can_be_asked_for():
+    code = (ROOT / "scripts/docs_check.py").read_text("utf-8")
+    made = set(re.findall(r"""Finding\((?:[^()"']|\([^()]*\)|f?"[^"]*")*?, "([a-z]+)",""", code))
+    assert made == {*dc.PAGE_KINDS, *dc.WHOLE_KINDS, "url"}
+
+
+@pytest.mark.parametrize("name", ["docs/no-such-page.md", "docs/how-to", "scripts/docs_check.py", "/"])
+def test_a_page_that_is_none_is_said_in_words(name, monkeypatch, capsys):
+    monkeypatch.chdir(ROOT)
+    with pytest.raises(SystemExit) as stop:
+        dc.main([name])
+    assert stop.value.code == 2 and name in capsys.readouterr().err
+
+
+def test_the_publish_guide_names_what_a_shorter_run_leaves_old():
+    """`rushes run --to qa` makes a video that `rushes publish` takes, and leaves what the steps after the check write."""
+    from rushes.pipeline import STAGE_NAMES
+
+    made = {
+        "package": ("title", "description", "chapters"),
+        "thumbnails": ("thumbnails",),
+        "shorts": ("Shorts",),
+    }
+    assert set(STAGE_NAMES[STAGE_NAMES.index("qa") + 1 :]) == set(made)
+    guide = cut_out((ROOT / "docs/how-to/publish.md").read_text("utf-8"), "Upload it as private")
+    page = " ".join((ROOT / "docs/stages/publish.md").read_text("utf-8").split())
+    for said in (guide, page):
+        told = next((s for s in re.split(r"(?<=\.) ", said) if "`--to qa`" in s), "")
+        assert all(w in told for words in made.values() for w in words), told or "not told"
+
+
+def test_the_pages_name_what_a_hosted_ai_gets():
+    """The words of the recording are not all of it: see the table of the jobs in docs/models.md."""
+    security = next(x for x in (ROOT / "SECURITY.md").read_text("utf-8").splitlines() if x.startswith("| A hosted AI service"))
+    gui = (ROOT / "docs/how-to/gui.md").read_text("utf-8").partition("- a hosted AI service")[2].partition("\n- ")[0]
+    for text in (security, " ".join(gui.split())):
+        for part in ("transcript", "text read from the screen", "sound", "decisions", "names of your clips", "ictures"):
+            assert part in text, part
+        assert "models.md#choosing-services-by-job)" in text and "Settings" in text
+    # tests/test_copilot.py sends the screen text with `scan.ocr` on and `llm.frames` off
+    assert "goes without **Allow frames**" in cut_out((ROOT / "docs/models.md").read_text("utf-8"), "Choosing services by job")
+
+
+def test_the_table_of_the_jobs_has_every_job():
+    from rushes import roles
+
+    table = cut_out((ROOT / "docs/models.md").read_text("utf-8"), "Choosing services by job")
+    assert re.findall(r"\| `(\w+)` \|", table.partition("| Job key |")[2]) == list(roles.JOBS)
+
+
+def test_every_page_tells_the_same_about_usage_reports():
+    """The code for them exists and has no address: "no telemetry" is not what SECURITY.md says."""
+    for name in ("llms.txt", "site/llms.txt", "site/index.html", "README.md", "docs/explanation/comparison.md"):
+        assert not re.search(r"\bno (telemetry|tracking)\b", (ROOT / name).read_text("utf-8"), re.I), name
+
+
+def test_the_cuts_guide_says_what_comes_back_without_retakes():
+    """`cut.fillers = "remove"` takes an "um" out also when `retakes` marks nothing."""
+    from rushes import phrases, profiles
+
+    p = profiles.load("talking-head", overrides=["retakes.enabled=false"])
+    assert p.get("cut.fillers") == "remove" and "um" in phrases.FILLERS and "okay" not in phrases.FILLERS
+    text = " ".join((ROOT / "docs/how-to/cuts-and-pauses.md").read_text("utf-8").split())
+    told = text.partition("Do not use `retakes.enabled=false`")[2].partition("You can also say it")[0]
+    assert "let me say that again" in told and 'only "um"' not in told and "`cut.fillers`" in told

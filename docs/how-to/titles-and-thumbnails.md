@@ -17,6 +17,9 @@ The files are in the run folder (`my-take/_rushes/<profile>/out/`). The studio s
 Without a text model the title is a phrase from your talk. It can be a poor one: the sample take gets "Lands on a word".
 Write your own, or let a [text model on your computer](../models.md#text-model-tier) propose some.
 
+After a change to the edit, make them again before you [publish](publish.md#upload-it-as-private): a run that stops at the
+check (`--to qa`) leaves all of them as they were.
+
 ## Use your own title, tags and links
 
 Put them in your profile:
