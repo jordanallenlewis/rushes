@@ -346,7 +346,9 @@ components:
   - screen-tutorial
   hardware_profiles:
   - cuda
-  notes: 'Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock.'
+  notes: 'Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock. The graphics
+    filters of the desktop app (PyTorch for NVIDIA cards, src/rushes/data/graphics_filters.json) bring these and more of
+    NVIDIA''s libraries under the same licence, also only after the person agrees.'
   contract: {none: "libraries loaded by faster-whisper and ONNX Runtime: no import of ours"}
 - id: crisperwhisper
   stage: transcribe
@@ -1248,15 +1250,15 @@ components:
   - cuda
   - rocm
   notes: Optional generate provider local:flux2-klein (rushes/generate/scene.py). Staged thumbnail scenes with no people;
-    the real presenter is composited from the take, never generated. Needs a GPU with 10 GB (peak about 9 GB with model
-    CPU offload).
+    the real presenter is composited from the take, never generated. Needs a GPU with 10 GB and 3 GB of free system
+    memory; its two halves are read from the files to the card one after the other, never together.
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_flux2_klein.py
     entry: rushes.generate.scene:SceneProvider.generate
     checked: "2026-12-22"
-    load: {dtype: bfloat16, local_files_only: true}  # `torch_dtype` is deprecated in diffusers 0.43
-    offload: model
+    load: {dtype: bfloat16, device_map: cuda, local_files_only: true}  # `torch_dtype` is deprecated in diffusers 0.43
+    loads: [[transformer, vae], [text_encoder, tokenizer]]  # what each of the two loads leaves out
     call: {num_inference_steps: 4, guidance_scale: 1.0}  # the distilled model's own; guidance above 1 is ignored
-    call_arguments: [prompt, width, height, num_inference_steps, guidance_scale, generator]
+    call_arguments: [prompt_embeds, width, height, num_inference_steps, guidance_scale, generator, callback_on_step_end]
     size_multiple: 16
     generator_device: cpu
 - id: kenney-audio-packs
@@ -2825,7 +2827,7 @@ components:
   update_source:
     type: pypi
     id: torch
-  install: pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org)
+  install: pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org); the desktop app downloads it on request (Hardware, Add graphics filters)
   used_by:
   - bokeh
   - skin
