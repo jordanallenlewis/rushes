@@ -164,8 +164,8 @@ with [CTranslate2 4.9.2](https://github.com/OpenNMT/CTranslate2/blob/v4.9.2/pyth
 for faster-whisper (also needs cuBLAS 12). The GPU runtime and its libraries live in a separate folder. Only a
 checked installation takes precedence over the processor runtime, so recovery works offline.
 
-Skin and bokeh keep their processor paths. The app leaves out the separate PyTorch download because the speedup
-depends on the card and the footage. On Windows the locked DirectML build would downgrade ONNX Runtime from
+Skin and bokeh run on the processor until you add the graphics filters (PyTorch), a
+[download of its own](desktop.md) in Hardware. On Windows the locked DirectML build would downgrade ONNX Runtime from
 1.32 to 1.24 and add a dependency on SymPy, so AMD and Intel cards keep processor inference.
 
 ## Check what each computer can do

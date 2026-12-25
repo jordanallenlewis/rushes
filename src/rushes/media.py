@@ -181,6 +181,27 @@ def fps_rational(fps: float) -> Fraction:
     return Fraction(fps).limit_denominator(1001)
 
 
+RATE_FIT = 0.01  # a clip's rate within this share of a whole step of the video's: at most one picture off in 100
+
+
+def even_rates(clip: float, video: float) -> bool:
+    """Whether a clip at ``clip`` fps plays in a video at ``video`` fps with every picture on screen equally long (or
+    every n-th left out). 24 in 30 does not: each fourth picture is shown twice, and a slow move stutters (#1082)."""
+    if clip <= 0 or video <= 0:
+        return True
+    n = max(clip, video) / min(clip, video)
+    return abs(n / round(n) - 1) <= RATE_FIT
+
+
+def play_rate(made: float, video: float) -> float:
+    """The rate at which a generated clip made at ``made`` fps plays evenly in a video at ``video`` fps, as near to its own
+    as that goes: 24 in 30 plays at 30, in 60 at 30 (each picture twice), 16 in 30 at 15."""
+    if even_rates(made, video) or made > 1.5 * video:
+        return made
+    n = max(1, int(video / made + RATE_FIT))
+    return video / n if video / n <= 1.5 * made else video / (n + 1)
+
+
 def cfr_filter(fps: float) -> str:
     """The conform to constant frame rate, applied at the first decode that needs frames (render, picture stages).
 
