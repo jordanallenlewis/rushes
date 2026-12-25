@@ -416,8 +416,8 @@ def _credit_inserts(ctx: Ctx, k: int, placed: list[dict], W: int, min_text_px: f
     px, gap = math.ceil(min_text_px * W / 1080), 8
     for o in [o for o in placed if o.get("insert") and o["px"] and str(o["id"]) in spans]:
         name = str(spans[str(o["id"])]["insert"])
-        source = (doc.get("sources") or {}).get(name)
-        wants = [({"insert": name, "text": owed.S.short(source)})] if cfg["found"] and owed.S.wants_credit(source) else []
+        text = CR.line_of(name, doc.get("sources") or {}, doc.get("within")) if cfg["found"] else ""
+        wants: list[dict | None] = [{"insert": name, "text": text}] if text else []
         if cfg["text"] and ((doc.get("inserts") or {}).get(name) or {}).get("credit"):
             wants.append(None)  # the profile's own line
         for n, credit in enumerate(wants):
@@ -446,6 +446,7 @@ def _credit_inserts(ctx: Ctx, k: int, placed: list[dict], W: int, min_text_px: f
                     **{"id": f"credit-{o['id']}-{n}", "kind": CR.KIND, "owner": "shorts", "clip": str(clip), "z": CR.Z},
                     **{"out0": o["out0"], "out1": o["out1"], "px": (*free[0], tw, th), "host": o["id"]},
                     **{"text_px": px, "short_text_px": float(px), "box": {}, "credit": credit},
+                    **({"fade": o["fade"]} if o.get("fade") else {}),
                 }
             )
 

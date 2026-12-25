@@ -1167,7 +1167,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     "graphics",
     pins=["graphics"],
     edits=("graphics", "overlays", "redact?"),
-    version=10,
+    version=11,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
@@ -1205,7 +1205,7 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
     cfg = CR.config(ctx.p("graphics.credit", {}))
     bdoc = _read(ctx, "broll", {}) or {}
     spans = load_spans(ctx)
-    own = CR.found(spans, bdoc.get("sources") or {}) if cfg["found"] else []
+    own = CR.found(spans, bdoc.get("sources") or {}, bdoc.get("within")) if cfg["found"] else []
     if not cfg["text"] and not own:
         return None
     edl = read_artifact(ctx.w("edl.json"), "edl")
@@ -1262,6 +1262,7 @@ def _credit_line(
     CR.draw(drawn, px, clip)
     band = reserved(ctx, "graphics")
     vert = str(rec["place"])
+    below = [o for o in overlays.load(ctx, _PRIOR_OVERLAY_OWNERS) if o.get("layer") == "base" and o.get("fade")]
     for i, (a, b, src) in enumerate(plan, len(rec["shown"]) + len(rec["skipped"])):
         others = _overlay_boxes(ctx, a, b) + [
             tuple(c["box"][k] for k in ("x", "y", "w", "h")) for c in [*cards, *rec["shown"]] if c["out0"] < b and a < c["out1"]
@@ -1281,7 +1282,12 @@ def _credit_line(
             continue
         oid = f"credit-{i:03d}"
         credit = None if of is None else {"insert": of, "text": text}
-        overlays.register(ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}", credit=credit)
+        # over one shot the line comes and goes with it, never at full strength over a shot that is leaving
+        fade = next((o["fade"] for o in below if max(abs(o["out0"] - a), abs(o["out1"] - b)) < 1e-3), {})
+        overlays.register(
+            ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}", credit=credit,
+            fade=(fade["in"], fade["out"]) if fade else None, ease=fade.get("ease"),
+        )  # fmt: skip
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
         rec["shown"].append({"id": oid, "out0": round(a, 6), "out1": round(b, 6), "sources": list(src), "box": bx})
     rec.setdefault("clip", str(clip))

@@ -324,3 +324,18 @@ def test_a_found_clips_line_does_not_stand_for_the_profiles_own(ctx_factory):
     _sources(ctx)
     _run(ctx)
     assert _gate(ctx).gates["credit_shown"] is False
+
+
+@pytest.mark.parametrize("credit", [{"text": TEXT}, {"found": True}], ids=["tagged", "found"])
+def test_a_credit_line_fades_with_the_shot_it_is_over(credit, ctx_factory):
+    """At full strength over a shot that is leaving it fails the final check, whatever the video."""
+    from rushes.stages.qa import broll_overlay_fade_gate
+
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": credit}, **CAPTION_KEYS)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], {"walk.mkv"} if "text" in credit else set())
+    _sources(ctx)
+    ctx.stage = "broll"
+    overlays.register(ctx, "broll-0000", "broll", 2.0, 6.0, (0, 0, 1, 1), None, 5, layer="base", fade=(0.2, 0.3), ease="smooth")
+    _run(ctx)
+    assert broll_overlay_fade_gate(overlays.load(ctx), 30.0) == ({"broll_overlays_fade": True}, {})
+    assert _gate(ctx).gates["credit_shown"] is True
