@@ -21,8 +21,8 @@ def timed(made: list[dict], pieces: list[dict]) -> list[dict]:
     out = []
     for fix in made:
         at = fix["move"][1] if "move" in fix else fix["out"][0]
-        off = lambda p: max(p["src0"] - at, at - p["src1"], 0.0)  # noqa: E731,B023
-        p = min(pieces, key=off)
+        edge = "src0" if fix.get("side") == "start" else "src1"
+        p = min(pieces, key=lambda p: abs(p[edge] - at))  # noqa: B023 - the cut itself, not a cold open that plays the place too
         out.append(fix | {"t": round(float(p["out0"]) + min(max(at, p["src0"]), p["src1"]) - float(p["src0"]), 3)})
     return out
 

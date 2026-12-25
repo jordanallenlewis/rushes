@@ -48,7 +48,9 @@ LOST_S = 0.08  # a word's sound must be gone this long ...
 LOST_DB = 18.0  # ... and this far under what it should be
 MAX_LAG_S = 0.6  # how far the sound may have slipped and still be found
 FAR_LAG_S, FAR_FIT = 5.0, 0.8  # looked for this far when it fits nowhere near, and then it has to fit this well
-PART_S = 8.0  # a longer piece is measured in parts: its sound may drift
+PART_S = 4.0  # a longer piece is measured in parts: its sound may drift
+DRIFT_S = 0.05  # the halves of a part may lie this far apart
+VOICE_SHARE = 0.25  # with less voice than this a part would be matched by its breaths
 MIN_LAG_PIECE_S = 1.0  # a shorter piece has too little sound to say where it belongs
 AROUND_S = 2.0  # sound read on each side of a marked place: a recogniser needs a few words
 READ_ALL = 0.7  # when this share of the video has to be read, read it whole
@@ -166,6 +168,8 @@ class Sound:
         a, b = _i(p["out0"]), min(_i(p["out1"]), len(self.want))
         if (b - a) * HOP < MIN_LAG_PIECE_S or not self.gain(p)[1]:  # a silent part would fit the speech beside it
             return None
+        if self.full[a:b].mean() < VOICE_SHARE:
+            return None
         other = sum(max(0.0, min(y, b * HOP) - max(x, a * HOP)) for x, y in self.quiet)
         if other and (b - a) * HOP - other < 3 * MIN_LAG_PIECE_S:
             return None  # too little of the voice alone beside a sound effect
@@ -173,7 +177,8 @@ class Sound:
         return self._agreed(a, b, _i(FAR_LAG_S), FAR_FIT) if near is None else near
 
     def lags(self) -> list[float | None]:
-        """``lag`` of every one of ``parts``. One that cannot be told between two late ones is as late as they are."""
+        """``lag`` of every one of ``parts``. One that cannot be told between two late ones is as late as they are,
+        and so is one right beside a late one: the sound slipped inside it."""
         if self._lags is None:
             told = [self.lag(p) for p in self.parts]
             self._lags = list(told)
@@ -181,7 +186,8 @@ class Sound:
                 if x is None:
                     before = next((y for y in reversed(told[:i]) if y is not None), 0.0)
                     after = next((y for y in told[i + 1 :] if y is not None), before)
-                    self._lags[i] = before if before and after else None
+                    beside = [y for y in (*told[max(0, i - 1) : i], *told[i + 1 : i + 2]) if y]
+                    self._lags[i] = before if before and after else beside[-1] if beside else None
         return self._lags
 
     def _agreed(self, a: int, b: int, n: int, least: float) -> float | None:
@@ -190,7 +196,7 @@ class Sound:
         if whole is None or (b - a) * HOP < 2 * MIN_LAG_PIECE_S:
             return whole
         parts = [x for x in (self._shift(a, half, n, least), self._shift(half, b, n, least)) if x is not None]
-        return whole if all(abs(x - whole) <= 0.03 + 1e-6 for x in parts) else None
+        return whole if all(abs(x - whole) <= DRIFT_S + 1e-6 for x in parts) else None
 
     def _shift(self, a: int, b: int, n: int, least: float) -> float | None:
         x = np.clip(self.want[a:b], self.level - 40, None)

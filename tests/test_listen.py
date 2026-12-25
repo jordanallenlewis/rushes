@@ -355,15 +355,16 @@ def test_sound_that_drifts_from_cut_to_cut_is_found(step):
     assert rows and rows[0]["t"] == pytest.approx({2: 18.0, 3: 12.0}[step]) and len(rows) < 8
 
 
-def test_sound_that_drifts_in_one_long_piece_is_found():
+@pytest.mark.parametrize("end", [0.6, 1.0])
+def test_sound_that_drifts_in_one_long_piece_is_found(end):
     src = _voice(50)
-    late = src[np.minimum((np.arange(5000) / 1.012).astype(int), 4999)]  # 0.6 s late at the end
+    late = src[np.minimum((np.arange(5000) * (50 - end) / 50).astype(int), 4999)]  # ``end`` seconds late at the end
     rows = L.slipped(L.Sound(src, late, pieces((0.0, 50.0))), 0.1)
-    assert rows and 5.0 <= rows[0]["t"] <= 25.0
+    assert rows and 3.0 <= rows[0]["t"] <= 25.0
     assert L.slipped(L.Sound(src, src, pieces((0.0, 50.0))), 0.1) == []
 
 
-@pytest.mark.parametrize("off", [80, 100, 200])
+@pytest.mark.parametrize("off", [80, 100, 200, 300])
 def test_sound_far_out_of_place_is_late_and_not_gone(off):
     src = _voice(40)
     ps = pieces((0.0, 4.0), (5.0, 12.0), (13.0, 13.8), (15.0, 22.0), (24.0, 30.0))
@@ -375,6 +376,27 @@ def test_sound_far_out_of_place_is_late_and_not_gone(off):
     planned = [{"w": "word", "t0": t, "t1": t + 0.5, "src0": t, "src1": t + 0.5, "i": t, "aligned": True} for t in range(24)]
     # only what was pushed out at the end of the video is gone
     assert all(f["t0"] >= len(right) / 100 - off / 100 - 0.1 for f in L.screen(sound, planned, [], []) if f["kind"] == "lost")
+
+
+def test_a_slip_inside_a_piece_is_named_where_it_starts():
+    src = _voice(24)
+    late = np.concatenate([src[:1000], np.full(100, QUIET), src[1000:]])[:2400]
+    sound = L.Sound(src, late, pieces((0.0, 24.0)))
+    (row,) = L.slipped(sound, 0.1)
+    assert 8.0 <= row["t"] <= 10.0 and row["ms"] == 1000
+    planned = [{"w": "word", "t0": t, "t1": t + 0.5, "src0": t, "src1": t + 0.5, "i": t, "aligned": True} for t in range(22)]
+    assert not [f for f in L.screen(sound, planned, [], []) if f["kind"] == "lost"]
+
+
+def test_a_part_with_almost_no_voice_does_not_say_where_it_belongs():
+    src = _voice(20)
+    src[590:830] = np.repeat(np.random.default_rng(4).choice([-42.0, -50.0, -58.0], 48), 5)  # breath and noise
+    src[690:697] = LOUD
+    ps = pieces((0.0, 6.0), (6.0, 8.0), (8.3, 20.0))
+    heard = cut_of(src, ps)
+    heard[600:800] = src[585:785]  # the sound chain changes the noise, and it happens to fit 150 ms later
+    sound = L.Sound(src, heard, ps)
+    assert L.slipped(sound, 0.1) == []
 
 
 def test_an_effect_on_a_short_part_is_not_taken_for_a_slip(tmp_path):
@@ -433,6 +455,12 @@ def test_sound_that_slips_is_named_once_from_where_it_starts():
     (row,) = L.slipped(L.Sound(src, late, ps), 0.1)
     assert row["t"] == 3.0 and row["ms"] == 150 and L.line(row, 60.0) == "At 1:03 the sound is 150 ms late."
     assert L.slipped(L.Sound(src, late, ps), 0.2) == []
+
+
+def test_a_repair_in_the_body_is_not_timed_in_the_cold_open():
+    ps = pieces((4.8, 7.0), (0.8, 3.1), (4.8, 6.0))
+    made = [{"side": "end", "move": [5.9, 6.0]}, {"side": "start", "move": [4.9, 4.8]}, {"side": "end", "move": [3.0, 3.1]}]
+    assert [m["t"] for m in moved_cuts.timed(made, ps)] == [pytest.approx(5.7), 0.0, pytest.approx(4.5)]
 
 
 def test_a_repair_stays_out_of_forbidden_sound():

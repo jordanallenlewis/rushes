@@ -241,7 +241,7 @@ transcribed as "It's a planet". Missed words are mostly ones the recogniser stil
 With a transcript whose words are not aligned on the sound (`transcribe.align`, or a subtitle file), a sentence said twice
 is not found (0 of 4) and 20 of 28 faults were. A word of up to three letters ("not", "no") is never called cut off, also with
 `qa.retranscribe`: recognisers drop "and" and "the" at random. A slip is measured for pieces of at least one second, a long one in
-parts of up to 8 s, not for single words; sound more than 5 s out of place is not recognised as a slip.
+parts of up to 4 s, not for single words; sound more than 5 s out of place is not recognised as a slip.
 
 Time added: 0.2 to 0.5 s when nothing is marked (about 9 s for an hour of video), 3 to 5 s when places are read,
 up to 18 s when words have to be read again on their own; a video with much of its voice gone takes longer. No GPU needed.
