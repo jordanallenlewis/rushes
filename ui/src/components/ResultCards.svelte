@@ -27,9 +27,9 @@
   <ul class="cards">
     {#each turn.outputs as o (o.path)}
       <li class="card">
-        <button class="open" onclick={() => open(o)} aria-label="Open {o.label} in the preview">
+        <button class="open" onclick={() => open(o)} aria-label="{o.label} {figures(o) || 'no measured figures'}, open in the preview">
           <span class="pic" aria-hidden="true">{#if thumb(o)}<img src={thumb(o)} alt="" />{:else}<Icon name={o.kind === 'thumbnail' ? 'image' : 'film'} size={18} />{/if}</span>
-          <span class="what"><b>{o.label}</b><span class="num">{figures(o) || 'no measured figures'}</span></span>
+          <span class="what"><b>{o.label}</b>{' '}<span class="num">{figures(o) || 'no measured figures'}</span></span>
         </button>
         <p class="ids">run <span class="mono">{turn.run ?? 'unknown'}</span>{#if turn.decisions.length} · {#each turn.decisions as id, i (id)}{#if i}, {/if}<button class="link mono" onclick={() => decision(id)}>{id}</button>{/each}{/if}</p>
       </li>

@@ -129,7 +129,7 @@ test('signed out, rating, commenting, reporting and sharing ask to sign in, and 
     await page.getByRole('button', { name: 'Not now' }).click();
     await expect(box).toHaveCount(0);
   }
-  await page.getByRole('button', { name: 'Report', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Report the / }).first().click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Sign in' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.goto('#/profiles/my-show/share');

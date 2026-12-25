@@ -63,7 +63,7 @@
             <b>Version {v.n}</b>{#if v.n === newest}<span class="now">current</span>{/if}</label>
           <p>{v.summary}</p>
           <small class="num">{figures(v)}{v.size_bytes != null ? ` · ${fmtBytes(v.size_bytes)}` : ''}{v.pinned ? ' · pinned' : ''}{v.run ? ` · run ${v.run}` : ''}</small>
-          {#if v.n !== newest}<button class="btn sm" disabled={busy} onclick={() => (asking = v)}>Go back to this</button>{/if}
+          {#if v.n !== newest}<button class="btn sm" disabled={busy} aria-label="Go back to this, version {v.n}" onclick={() => (asking = v)}>Go back to this</button>{/if}
         </li>
       {/each}
     </ol>
@@ -106,5 +106,5 @@
   .compare video { width: 100%; aspect-ratio: 16 / 9; background: var(--c-raised); border-radius: var(--r-sm); }
   .diff { grid-column: 1 / -1; color: var(--c-muted); font-size: var(--fs-sm); }
   @media (pointer: coarse) { .summary { min-height: var(--h-touch); } .list input { width: var(--h-touch); height: var(--h-touch); margin: 0; } }
-  @media (max-width: 699px) { .compare { grid-template-columns: 1fr; } }
+  @media (max-width: 43.6875em) { .compare { grid-template-columns: 1fr; } }
 </style>

@@ -8,6 +8,7 @@
   import { ApiError } from '../lib/api';
   import { nameProblem, profileSlug, type ProfileDraft } from '../lib/profileStyle';
   import Icon from './Icon.svelte';
+  import { giveBack, tabInside } from '../lib/focusTrap';
 
   let { draft, builtIn, existing, onclose, onsaved }: { draft: ProfileDraft; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -21,7 +22,7 @@
   onMount(() => {
     const opener = document.activeElement as HTMLElement | null;
     input.focus(); input.select();
-    return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
+    return () => requestAnimationFrame(() => giveBack(opener));
   });
 
   async function save(e: SubmitEvent) {
@@ -39,13 +40,7 @@
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }
-    if (e.key === 'Tab') {
-      const items = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])')];
-      const at = items.indexOf(document.activeElement as HTMLElement);
-      items[e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : at === items.length - 1 ? 0 : at + 1]?.focus();
-      e.preventDefault();
-      return;
-    }
+    if (e.key === 'Tab') { tabInside(dialog, e); return; }
     // a key typed here is for this dialog, never a shortcut of the screen under it
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   }
@@ -75,7 +70,7 @@
 
 <style>
   .scrim { z-index: 60; }
-  .save { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(480px, calc(100vw - var(--s-8))); padding: var(--s-7); }
+  .save { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(30rem, calc(100vw - var(--s-8))); padding: var(--s-7); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .about { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }

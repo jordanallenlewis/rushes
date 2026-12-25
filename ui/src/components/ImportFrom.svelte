@@ -112,7 +112,7 @@
       <h3>Already in your account</h3>
       <ul data-testid="here">
         {#each here as f (f.id)}
-          <li><div class="what"><b title={f.name}>{f.name}</b><span>{hereSays(f, fmtBytes)}</span></div><div class="acts"><button class="btn" aria-label="Use {f.name}" disabled={!!taking} onclick={() => use(f)}>Use this</button></div></li>
+          <li><div class="what"><b title={f.name}>{f.name}</b><span>{hereSays(f, fmtBytes)}</span></div><div class="acts"><button class="btn" aria-label="Use this: {f.name}" disabled={!!taking} onclick={() => use(f)}>Use this</button></div></li>
         {/each}
       </ul>
     {/if}
@@ -125,8 +125,8 @@
   .from { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }.from > span, p { color: var(--c-muted); }
   ul { display: grid; list-style: none; padding: 0; margin: 0; border: 1px solid var(--c-line); border-radius: var(--r-sm); }
   li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-3) var(--s-4); padding: var(--s-4) var(--s-6); }li + li { border-top: 1px solid var(--c-line); }
-  .what { display: grid; min-width: 0; }.what b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }.what span { color: var(--c-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }.what .bad { color: var(--c-text); }
+  .what { display: grid; min-width: 0; }.what b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: var(--one-line); }.what span { color: var(--c-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }.what .bad { color: var(--c-text); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--s-4); }
   progress { grid-column: 1 / -1; width: 100%; accent-color: var(--c-text); }
-  @container (max-width: 520px) { .from > span { flex-basis: 100%; }.from .btn { flex: 1; justify-content: center; }li[data-state='failed'] { grid-template-columns: minmax(0, 1fr); } }
+  @container (max-width: 32.5rem) { .from > span { flex-basis: 100%; }.from .btn { flex: 1; justify-content: center; }li[data-state='failed'] { grid-template-columns: minmax(0, 1fr); } }
 </style>

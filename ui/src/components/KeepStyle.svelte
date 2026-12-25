@@ -220,8 +220,8 @@
   .where .input { width: auto; min-width: 0; }
   .acts { display: flex; gap: var(--s-3); margin-left: auto; }
   .bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); padding: var(--s-3) var(--s-6); border-bottom: 1px solid var(--c-line); }
-  @media (max-width: 1099px) { form { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 600px) {
+  @media (max-width: 68.6875em) { form { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 37.5em) {
     form { padding: var(--s-5) var(--s-4); }
     fieldset { grid-template-columns: minmax(0, 1fr); }
     .choice { grid-column: 1; grid-row: auto; display: grid; grid-template-columns: auto 1fr 1fr; }

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Rename a project (#256). A manual name wins over the video's title; "Use the video's title" drops it again.
   import { onMount } from 'svelte';
+  import { giveBack, tabInside } from '../lib/focusTrap';
 
   let { current, title = null, manual = false, onsave, oncancel }: {
     current: string; title?: string | null; manual?: boolean;
@@ -9,6 +10,7 @@
   // svelte-ignore state_referenced_locally
   let value = $state(current);
   let input: HTMLInputElement;
+  let dialog: HTMLDivElement;
   const MAX = 120;
   const clean = $derived(value.split(/\s+/).filter(Boolean).join(' '));
   const problem = $derived(!clean ? 'Give the project a name.' : clean.length > MAX ? `Use at most ${MAX} characters.` : '');
@@ -17,19 +19,20 @@
     const opener = document.activeElement as HTMLElement | null;
     input.focus();
     input.select();
-    return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
+    return () => requestAnimationFrame(() => giveBack(opener));
   });
   function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!problem) onsave(clean);
   }
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); oncancel(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); oncancel(); return; }
+    tabInside(dialog, e);
   }
 </script>
 
 <div class="backdrop" role="presentation" onmousedown={(e) => e.currentTarget === e.target && oncancel()}>
-  <div class="confirm panel" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="rename-title" onkeydown={key}>
+  <div class="confirm panel" bind:this={dialog} role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="rename-title" onkeydown={key}>
   <form onsubmit={submit}>
     <h2 id="rename-title">Rename project</h2>
     <label class="field">
@@ -48,13 +51,15 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-6); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
-  .confirm { width: min(500px, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
+  .confirm { width: min(31.25rem, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
-  .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }
-  input { min-height: 40px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-bg); color: var(--c-text); font: inherit; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); margin-top: var(--s-6); }
+  input { width: 100%; min-width: 0; min-height: 40px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-bg); color: var(--c-text); font: inherit; }
   input:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
   p { margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   p.error { color: var(--c-danger); }
   .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
   .reset { margin-right: auto; }
+  :global(html[data-text='large']) .actions { flex-wrap: wrap; }
+  .backdrop { grid-template-columns: minmax(0, 1fr); overflow: auto; }
 </style>

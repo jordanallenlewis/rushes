@@ -169,16 +169,16 @@
 {#snippet pick(r: Row)}
   {#if selecting}<label class="pick" title={r.t.runs.length ? '' : 'Nothing to delete: this project has not run'}><input type="checkbox" disabled={!r.t.runs.length} checked={selected.includes(r.t.take)} onchange={() => toggle(r.t.take)} aria-label="Select {r.named.name}" /></label>{/if}
 {/snippet}
-{#snippet actions(r: Row)}
-  <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
-  {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
+{#snippet actions(r: Row, i: number)}
+  <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} aria-describedby="take-{i}" onclick={() => act(r)}>{r.state.action.label}</button>
+  {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" aria-describedby="take-{i}" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
   {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
 <!-- the row is there while the list loads: the cards do not move down when it has come -->
 {#if takes?.length || (takes === null && !failed)}
-  <div class="display">
+  <div class="display" role="search" aria-label="Which projects to list">
     <div class="filters" role="group" aria-label="Show">
       {#each HOME_FILTERS as f (f.id)}
         <button class="chip" aria-pressed={filter === f.id} data-filter={f.id} onclick={() => (filter = f.id)}>{f.label}{#if f.id !== 'all' && counts[f.id]}<span class="num n">{counts[f.id]}</span>{/if}</button>
@@ -196,10 +196,11 @@
   </div>
 {/if}
 <main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
+  {#if takes?.length !== 0}<h1 class="sr-only">Projects</h1>{/if}
   {#if takes === null && !failed}
     <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
-    <EmptyState icon="warn" title={failed === 'away' ? 'Rushes is not reachable' : 'Your projects could not be loaded'}><p>{failed === 'away' ? 'Start Rushes again, then press Try again. Your projects are safe.' : 'Rushes is running but had a problem. Press Try again; if it stays, restart Rushes. Your projects are safe.'}</p><button class="btn" onclick={load}>Try again</button></EmptyState>
+    <EmptyState icon="warn" title={failed === 'away' ? 'Rushes is not reachable' : 'Your projects could not be loaded'} level={2}><p>{failed === 'away' ? 'Start Rushes again, then press Try again. Your projects are safe.' : 'Rushes is running but had a problem. Press Try again; if it stays, restart Rushes. Your projects are safe.'}</p><button class="btn" onclick={load}>Try again</button></EmptyState>
   {:else if takes?.length === 0 && behind}
     <!-- the first-run sheet lies over an empty shell -->
   {:else if takes?.length === 0}
@@ -219,7 +220,6 @@
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
     </section>
   {:else if takes}
-    <h1 class="sr-only">Projects</h1>
     {#if !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
     {#if !shown.length}
       <p class="none">No project is in this state. <button class="btn sm" onclick={() => (filter = 'all')}>Show all</button></p>
@@ -235,7 +235,7 @@
               {@render progress(r)}
               {#if r.t.videos.length > 1 || r.t.sources?.length}<div class="sources"><SourceList sources={takeSources(r.t)} compact /></div>{/if}
             </div>
-            <div class="actions">{@render actions(r)}</div>
+            <div class="actions">{@render actions(r, i)}</div>
           </article>
         {/each}
       </div>
@@ -246,7 +246,7 @@
             {@render pick(r)}
             <div class="small"><SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} /></div>
             <div class="body"><div class="head">{@render title(r, i)}</div>{@render meta(r)}{@render progress(r)}</div>
-            <div class="actions">{@render actions(r)}</div>
+            <div class="actions">{@render actions(r, i)}</div>
             {@render status(r.state)}
           </article>
         {/each}
@@ -255,7 +255,7 @@
     {#if trash.length}
       <details class="trash">
         <summary>Recently deleted <span class="num">{trash.length}</span></summary>
-        <ul>{#each trash as e (`${e.take}/${e.trash_id}`)}<li><span class="tn">{e.name}</span><span class="tm">{fmtBytes(e.bytes)} · {expiresText(e)}</span><button class="btn sm" onclick={() => restore(e)}><Icon name="undo" size={14} />Restore</button></li>{/each}</ul>
+        <ul>{#each trash as e (`${e.take}/${e.trash_id}`)}<li><span class="tn">{e.name}</span><span class="tm">{fmtBytes(e.bytes)} · {expiresText(e)}</span><button class="btn sm" aria-label="Restore {e.name}" onclick={() => restore(e)}><Icon name="undo" size={14} />Restore</button></li>{/each}</ul>
       </details>
     {/if}
   {/if}
@@ -274,7 +274,7 @@
 
 <style>
   /* the display row: what is shown, in which order, as a grid or as rows */
-  .display { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 36px; padding: 0 var(--s-8); border-bottom: 1px solid var(--c-line); }
+  .display { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 2.25rem; padding: 0 var(--s-8); border-bottom: 1px solid var(--c-line); }
   .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
   .chip { flex: none; border: 0; background: transparent; }
   .chip:hover { color: var(--c-text); }
@@ -300,12 +300,14 @@
   .line { height: 16px; }
   .body { min-width: 0; }
   .head { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
-  h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
+  h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
   /* large text: a card's name and dates wrap instead of being cut */
   .card .body { container-type: inline-size; }
-  @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
-  .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: var(--one-line); }
+  @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
+  :global(html[data-text='large']) .row { height: auto; min-height: 3.5rem; padding-block: var(--s-3); }
+  :global(html[data-text='large']) .display { height: auto; min-height: 2.25rem; flex-wrap: wrap; }
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }
   /* the state: a dot and a word, not a pill */
   .state { flex: none; display: inline-flex; align-items: center; gap: var(--s-3); margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
@@ -323,7 +325,7 @@
 
   /* rows: 56 px, the actions appear on the row that is pointed at or holds the focus */
   .list { margin: 0 calc(-1 * var(--s-4)); }
-  .row { position: relative; display: flex; align-items: center; gap: var(--s-5); height: 56px; padding: 0 var(--s-4); border-radius: var(--r-sm); }
+  .row { position: relative; display: flex; align-items: center; gap: var(--s-5); height: 3.5rem; padding: 0 var(--s-4); border-radius: var(--r-sm); }
   .row + .row::before { content: ''; position: absolute; left: var(--s-4); right: var(--s-4); top: 0; height: 1px; background: var(--c-line); }
   .row:hover, .row:focus-within { background: var(--c-raised); }
   .small { flex: none; width: 80px; }
@@ -345,7 +347,7 @@
   .trash summary .num { color: var(--c-faint); }
   .trash ul { list-style: none; margin: var(--s-4) 0 0; padding: 0; max-width: 720px; }
   .trash li { display: flex; align-items: center; gap: var(--s-6); padding: var(--s-4) 0; border-top: 1px solid var(--c-line); }
-  .tn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-text); text-overflow: ellipsis; white-space: nowrap; }
+  .tn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-text); text-overflow: ellipsis; white-space: var(--one-line); }
   .tm { font-size: var(--fs-sm); }
 
   /* nothing yet: one line, one action */
@@ -369,7 +371,7 @@
     .display { height: auto; min-height: var(--h-touch); padding-top: var(--s-4); padding-bottom: var(--s-4); gap: var(--s-4); }
     .actions { gap: var(--s-4); }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .home { padding: var(--s-5) var(--s-6) var(--s-10); }
     .display { padding: 0 var(--s-6); }
     .count, .sort { display: none; }
@@ -382,4 +384,6 @@
     .row .state { width: auto; margin-left: auto; }
     .card .actions .btn { flex: 1; }
   }
+  :global(html[data-text='large']) .select-bar { flex-wrap: wrap; width: max-content; max-width: calc(100vw - 2 * var(--s-4)); }
+  :global(html[data-text='large']) .select-bar .num { white-space: normal; }
 </style>

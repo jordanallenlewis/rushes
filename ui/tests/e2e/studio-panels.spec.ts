@@ -40,7 +40,7 @@ test('result card opens the main cut', async ({ page }) => {
   await page.locator('.phases button').first().click();
   await page.getByText('Outputs and versions').click();
   await expect(page.getByTestId('turn-summary')).toContainText('Rendered');
-  await page.getByRole('button', { name: 'Open Main cut in the preview' }).click();
+  await page.getByRole('button', { name: /^Main cut .*open in the preview$/ }).click();
   await expect(page).toHaveURL(/\/outputs$/);
 });
 

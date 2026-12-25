@@ -2,6 +2,9 @@
 // exit is the same in reverse and shorter. Both are off when the user asks for less motion (the OS or the setting).
 import { scale } from './tokens';
 
+/** How large the text is that somebody set in the browser: 1 is the usual 16 px, 2 twice that. */
+export const textScale = (): number => (typeof document === 'undefined' ? 1 : (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16);
+
 const ms = (v: string) => Number(v.replace('ms', ''));
 const bezier = (v: string) => v.replace(/^cubic-bezier\(|\)$/g, '').split(',').map(Number) as [number, number, number, number];
 

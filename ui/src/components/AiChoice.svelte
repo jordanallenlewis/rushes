@@ -219,6 +219,7 @@
   .step, .result { grid-column: 1 / -1; }
   .step { display: grid; gap: var(--s-4); padding: var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); }
   .step a { color: var(--c-text); }
+  :global(html[data-text='large']) .model { grid-template-columns: minmax(0, 1fr); min-width: min(100%, 12rem); }
   .copy { display: flex; align-items: end; gap: var(--s-4); flex-wrap: wrap; }
   .copy pre { flex: 1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
   .step > .btn { justify-self: start; }
@@ -235,5 +236,5 @@
   .missing > .btn { margin-top: var(--s-6); }
   .missing summary { display: inline-flex; align-items: center; gap: var(--s-4); margin-bottom: var(--s-4); }
   @media (pointer: coarse) { .missing summary { min-height: 44px; } }
-  @media (max-width: 600px) { .row { grid-template-columns: 1fr; padding: var(--s-6); }.act { justify-self: start; margin-top: var(--s-2); }}
+  @media (max-width: 37.5em) { .row { grid-template-columns: 1fr; padding: var(--s-6); }.act { justify-self: start; margin-top: var(--s-2); }}
 </style>

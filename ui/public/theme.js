@@ -30,4 +30,6 @@
   if (read('rushes.contrast') === 'more') el.setAttribute('data-contrast', 'more');
   if (read('rushes.density') === 'comfortable') el.setAttribute('data-density', 'comfortable');
   if (read('rushes.motion') === 'reduce') el.setAttribute('data-motion', 'reduce');
+  // the text size set in the browser: from a quarter larger on, names take more lines (src/lib/theme.svelte.ts)
+  if (parseFloat(getComputedStyle(el).fontSize) >= 20) el.setAttribute('data-text', 'large');
 })();

@@ -9,6 +9,7 @@
   import { shell } from '../lib/shell.svelte';
   import { taskRows, tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
   import Icon from './Icon.svelte';
+  import { closeOnLeave } from '../lib/focusTrap';
 
   const rows = $derived(taskRows(shell.runs, shell.takes, tasks.views, tasks.secs, tasks.now));
   let root = $state<HTMLElement>();
@@ -60,7 +61,7 @@
 
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
-<div class="tasks-pop popover" role="dialog" aria-label="Background tasks" tabindex="-1" bind:this={root} in:popIn out:popOut>
+<div class="tasks-pop popover" role="dialog" aria-label="Background tasks" tabindex="-1" bind:this={root} use:closeOnLeave={() => close()} in:popIn out:popOut>
   {#if rows.active.length}
     <h2 class="label">Running</h2>
     <ul aria-label="Runs that are going">
@@ -105,13 +106,14 @@
 </div>
 
 <style>
-  .tasks-pop { position: fixed; z-index: 60; left: var(--s-4); bottom: calc(var(--h-sm) + var(--s-6)); width: min(360px, calc(100vw - 2 * var(--s-4))); max-height: min(70vh, 560px); overflow-y: auto; padding: var(--s-4) 0; animation: none; outline: none; }
+  .tasks-pop { position: fixed; z-index: 60; left: var(--s-4); bottom: calc(var(--h-sm) + var(--s-6)); width: min(22.5rem, calc(100vw - 2 * var(--s-4))); max-height: min(70vh, 35rem); overflow-y: auto; padding: var(--s-4) 0; animation: none; outline: none; }
   .label { margin: var(--s-2) var(--s-6) var(--s-2); }
   ul { list-style: none; margin: 0 0 var(--s-2); padding: 0; }
-  .task { position: relative; display: flex; align-items: center; gap: var(--s-2); height: 48px; padding: 0 var(--s-4) 0 var(--s-6); }
+  .task { position: relative; display: flex; align-items: center; gap: var(--s-2); height: 3rem; padding: 0 var(--s-4) 0 var(--s-6); }
+  :global(html[data-text='large']) .task { height: auto; min-height: 3rem; flex-wrap: wrap; }
   .task:hover, .task:focus-within { background: var(--c-hover); }
   .open { flex: 1; min-width: 0; display: grid; gap: 0; height: 100%; align-content: center; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
-  .name, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name, .meta { overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   .name { font-weight: 550; line-height: var(--lh-md); }
   .meta { display: flex; align-items: center; gap: var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .time { flex: none; margin-right: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
@@ -127,5 +129,5 @@
     .task { height: auto; min-height: 56px; gap: var(--s-4); padding-top: var(--s-3); padding-bottom: var(--s-3); }
     .time { display: none; }
   }
-  @media (max-width: 600px) { .tasks-pop { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); } }
+  @media (max-width: 37.5em) { .tasks-pop { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); } }
 </style>

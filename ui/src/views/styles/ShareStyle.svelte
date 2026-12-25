@@ -124,6 +124,6 @@
   .last { padding-top: var(--s-7); border-top: 1px solid var(--c-line); }
   .acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-4); } .acts.mid { justify-content: center; margin-top: var(--s-6); }
   .bad { color: var(--c-danger); } .skeleton { height: 280px; }
-  @media (max-width: 600px) { .page { padding: var(--s-7) var(--s-6) var(--s-11); } }
+  @media (max-width: 37.5em) { .page { padding: var(--s-7) var(--s-6) var(--s-11); } }
   @media (pointer: coarse) { summary { line-height: var(--h-touch); } }
 </style>

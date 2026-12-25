@@ -112,6 +112,12 @@ export const THEMES: Record<Mode, Palette> = { dark, light };
 export const MODES: Mode[] = ['dark', 'light'];
 export const CONTRASTS: Contrast[] = ['normal', 'more'];
 
+/**
+ * What is as large as the text: in rem, so that it grows when somebody sets larger text in the browser (16 px is the
+ * usual size, and then every number here is what it says). Space, corners and lines stay as they are.
+ */
+export const rem = (px: number): string => `${px / 16}rem`;
+
 /** Size / line height / weight. `micro` is the only 11 px text and is always uppercase; Display sizes use Inter's opsz. */
 export const TYPE = {
   micro: { size: 11, line: 14, weight: 600 },
@@ -164,18 +170,23 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
 export function scaleVars(): Record<string, string> {
   const v: Record<string, string> = {};
   for (const [k, t] of Object.entries(TYPE)) {
-    v[`--fs-${k}`] = `${t.size}px`;
-    v[`--lh-${k}`] = `${t.line}px`;
+    v[`--fs-${k}`] = rem(t.size);
+    v[`--lh-${k}`] = rem(t.line);
     v[`--fw-${k}`] = String(t.weight);
   }
   scale.space.forEach((px, i) => (v[`--s-${i + 1}`] = `${px}px`));
-  for (const [k, px] of Object.entries(scale.height)) v[`--h-${k}`] = `${px}px`;
+  // a control is as high as its text needs; a finger needs 44 px, whatever the text
+  for (const [k, px] of Object.entries(scale.height)) v[`--h-${k}`] = k === 'touch' ? `max(${px}px, ${rem(32)})` : rem(px);
   for (const [k, px] of Object.entries(scale.radius)) v[`--r-${k}`] = `${px}px`;
   for (const [k, val] of Object.entries(scale.motion)) v[`--m-${k}`] = val;
+  // a name that is cut with dots when it is too long for its line: with large text it takes more lines instead (app.css)
+  v['--one-line'] = 'nowrap';
   v['--ease'] = scale.ease.std;
   v['--ease-exit'] = scale.ease.exit;
   v['--ease-panel'] = scale.ease.panel;
-  for (const [k, px] of Object.entries(scale.layout)) v[`--w-${k}`] = `${px}px`;
+  for (const [k, px] of Object.entries(scale.layout)) v[`--w-${k}`] = k === 'toolbar' || k === 'statusbar' ? rem(px) : `${px}px`;
+  // twice the text needs more room for the names, but never more than a fifth of the window
+  v['--w-sidebar'] = `clamp(${scale.layout.sidebar}px, ${rem(scale.layout.sidebar)}, 20vw)`;
   return v;
 }
 export function cssVars(mode: Mode, contrast: Contrast = 'normal'): Record<string, string> {
@@ -194,7 +205,7 @@ export function tokensCss(): string {
   const l = colourVars('light');
   const dm = only(colourVars('dark', 'more'), d);
   const lm = only(colourVars('light', 'more'), l);
-  const comfy = Object.fromEntries(COMFORTABLE.map((k) => [`--fs-${k}`, `${TYPE[k].size + 1}px`]));
+  const comfy = Object.fromEntries(COMFORTABLE.map((k) => [`--fs-${k}`, rem(TYPE[k].size + 1)]));
   return [
     block(':root', { ...scaleVars(), ...d }, 'color-scheme: dark; '),
     block(":root[data-theme='light']", l, 'color-scheme: light; '),
@@ -202,6 +213,9 @@ export function tokensCss(): string {
     block(":root[data-contrast='more']", dm),
     block(":root[data-theme='light'][data-contrast='more']", lm),
     `@media (prefers-color-scheme: light) { ${block(":root[data-contrast='more']:not([data-theme])", lm)} }`,
+    // the system's own wish for more contrast is the same as the setting
+    `@media (prefers-contrast: more) { ${block(':root:not([data-contrast])', dm)} ${block(":root[data-theme='light']:not([data-contrast])", lm)} }`,
+    `@media (prefers-contrast: more) and (prefers-color-scheme: light) { ${block(':root:not([data-contrast]):not([data-theme])', lm)} }`,
     block(":root[data-density='comfortable']", comfy),
   ].join('\n');
 }

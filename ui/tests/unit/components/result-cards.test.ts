@@ -25,16 +25,16 @@ describe('ResultCards', () => {
   it('shows the summary and a card per output with its measured duration and aspect', () => {
     render(ResultCards, { turn, take: 't', profile: 'p' });
     expect(screen.getByTestId('turn-summary')).toHaveTextContent(turn.summary);
-    expect(screen.getByRole('button', { name: 'Open Main cut in the preview' })).toHaveTextContent('1:02 · 16:9');
-    expect(screen.getByRole('button', { name: 'Open Vertical cut 1 in the preview' })).toHaveTextContent('0:28 · 9:16');
-    expect(screen.getByRole('button', { name: 'Open Thumbnail 1 in the preview' })).toHaveTextContent('16:9');
+    expect(screen.getByRole('button', { name: /^Main cut .*open in the preview$/ })).toHaveTextContent('1:02 · 16:9');
+    expect(screen.getByRole('button', { name: /^Vertical cut 1 .*open in the preview$/ })).toHaveTextContent('0:28 · 9:16');
+    expect(screen.getByRole('button', { name: /^Thumbnail 1 .*open in the preview$/ })).toHaveTextContent('16:9');
     expect(screen.getAllByText('20261221-101500-ab12')).toHaveLength(3); // every card names its run
   });
 
   it('opens an output in the preview, and a decision on Review, with one click', async () => {
     const go = vi.spyOn(app, 'go').mockImplementation(() => {});
     render(ResultCards, { turn, take: 't', profile: 'p' });
-    await fireEvent.click(screen.getByRole('button', { name: 'Open Vertical cut 1 in the preview' }));
+    await fireEvent.click(screen.getByRole('button', { name: /^Vertical cut 1 .*open in the preview$/ }));
     expect(openRequest.output).toBe('out/short_1.mp4');
     expect(go).toHaveBeenLastCalledWith({ view: 'outputs' });
     await fireEvent.click(screen.getAllByRole('button', { name: 'graphic:link-card:0123456789' })[0]);

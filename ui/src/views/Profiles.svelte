@@ -313,7 +313,7 @@
     {#if ai}
       {@const svc = serviceGroups(ai).current}
       <section class="aisec" aria-labelledby="pf-ai">
-        <h3 class="label" id="pf-ai">AI service</h3>
+        <h2 class="label" id="pf-ai">AI service</h2>
         <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
         <p class="note">{ai.own ? 'This profile names its own service in its file.' : 'It follows the choice in the settings.'}</p>
         <button class="btn" onclick={openAi}>AI services for this profile</button>
@@ -335,7 +335,7 @@
 <div class="profiles">
   {#if rows && current}
     <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
-    <div class="picker">
+    <div class="picker" role="navigation" aria-label="Choose a profile">
       <label for="pf-pick">Profile</label>
       <Select id="pf-pick" value={current.id} onchange={(e) => select((e.currentTarget as HTMLSelectElement).value)}>
         <optgroup label="Built in">{#each entries.built as e (e.id)}<option value={e.id}>{e.label}</option>{/each}</optgroup>
@@ -445,11 +445,11 @@
     </main>
     {#if open}<div class="side"><Inspector label="Style" agent={style} /></div>{/if}
   {:else if failed}
-    <main class="pane"><EmptyState icon="warn" title="Could not list the profiles"><button class="btn" onclick={load}>Try again</button></EmptyState></main>
+    <main class="pane"><EmptyState icon="warn" title="Could not list the profiles" level={1}><button class="btn" onclick={load}>Try again</button></EmptyState></main>
   {:else if rows}
-    <main class="pane"><EmptyState icon="profile" title="No profiles"><p>This Rushes server lists no profile.</p></EmptyState></main>
+    <main class="pane"><EmptyState icon="profile" title="No profiles" level={1}><p>This Rushes server lists no profile.</p></EmptyState></main>
   {:else}
-    <main class="pane"><div class="skeleton tall" aria-busy="true"></div></main>
+    <main class="pane"><h1 class="sr-only">Profiles</h1><div class="skeleton tall" aria-busy="true"></div></main>
   {/if}
 </div>
 
@@ -458,7 +458,7 @@
 <style>
   .profiles { flex: 1; min-height: 0; display: flex; }
   .picker { display: none; }
-  .cli { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .cli { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: var(--one-line); }
   .cli code { color: var(--c-text); }
   .plist { flex: none; width: 240px; overflow: auto; padding: var(--s-4) var(--s-4) var(--s-6); border-right: 1px solid var(--c-line); }
   .plist h2 { display: flex; align-items: center; height: var(--h-sm); padding: 0 var(--s-4); }
@@ -479,8 +479,8 @@
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .head { flex: none; display: flex; align-items: center; gap: var(--s-6); min-height: 56px; padding: var(--s-3) var(--s-6); border-bottom: 1px solid var(--c-line); }
   .what { flex: 1; min-width: 0; }
-  h1 { overflow: hidden; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; white-space: nowrap; }
-  .about { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  h1 { overflow: hidden; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; white-space: var(--one-line); }
+  .about { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: var(--one-line); }
   .what { container-type: inline-size; }
   @container (max-width: 16em) { h1, .about { overflow-wrap: anywhere; white-space: normal; } }
   .stage { position: relative; flex: 1; min-height: 0; overflow: auto; }
@@ -529,7 +529,7 @@
   .keys { display: grid; gap: var(--s-1); margin-top: var(--s-4); }
   .keys.bare { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); }
   .k { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--h-xs); min-width: 0; }
-  .kn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .kn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: var(--one-line); }
   .kv { flex: none; font-size: var(--fs-sm); }
   .k .input { width: 128px; height: var(--h-xs); min-height: 0; padding: 0 var(--s-3); }
   .bare .k .input { flex: 1; width: auto; min-width: 0; }
@@ -537,19 +537,19 @@
   .dim { color: var(--c-muted); }
   .macro .note { margin-top: var(--s-3); }
   .aisec { margin-top: var(--s-2); padding-top: var(--s-6); border-top: 1px solid var(--c-line); }
-  .aisec h3 { margin-bottom: var(--s-3); }
+  .aisec h2 { margin-bottom: var(--s-3); }
   .aisec .now { overflow-wrap: anywhere; }
   .aisec .btn { margin-top: var(--s-4); }
 
   /* a narrow window: the inspector goes under the pane, then the list goes above it */
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .profiles { flex-wrap: wrap; overflow: auto; }
     .pane { min-height: 480px; }
     .side { flex-basis: 100%; border-top: 1px solid var(--c-line); }
     .side :global(.inspector) { width: 100%; border-left: 0; }
     .side :global(.edge) { display: none; }
   }
-  @media (max-width: 719px) {
+  @media (max-width: 44.9375em) {
     .profiles { align-content: flex-start; }
     .plist { display: none; }
     .picker { display: grid; gap: var(--s-2); width: 100%; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); }

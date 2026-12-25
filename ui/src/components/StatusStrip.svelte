@@ -75,7 +75,7 @@
 
 <section class="status-strip {summary.kind}">
   <div class="top">
-    <h1 role={summary.failure ? 'alert' : undefined} aria-live="polite">{summary.headline}</h1>
+    <div class="say" role={summary.failure ? 'alert' : undefined} aria-live={summary.failure ? 'assertive' : 'polite'}><h1>{summary.headline}</h1></div>
     {#if going}
       {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
       {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
@@ -170,17 +170,18 @@
 <style>
   .status-strip { position: relative; min-width: 0; }
   .top { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-md); }
-  h1 { flex: 1; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
+  .say { flex: 1; min-width: 0; }
+  h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
   .step, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
   .meter { height: 3px; background: var(--c-line); margin-top: var(--s-4); }
   .meter i { display: block; height: 100%; background: var(--c-text); }
-  @container (max-width: 600px) {
+  @container (max-width: 37.5rem) {
     .step { display: none; }
     .top { gap: var(--s-3); }
-    h1 { font-size: var(--fs-lg); min-width: 0; }
+    h1 { font-size: var(--fs-lg); }
     /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
     .failed .top, .top:has(.eta, .going) { flex-wrap: wrap; }
-    .failed h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }
+    .failed .say, .top:has(.eta, .going) .say { flex-basis: 100%; }
     .top .eta { flex: 1; text-align: left; }
     .top .going { margin-left: auto; }
   }

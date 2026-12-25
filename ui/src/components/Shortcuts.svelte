@@ -47,6 +47,8 @@
     void stop(id);
   }
   function reset(r: ShortcutRow) { commands.rebind(r.id, null); said = `${r.title}: back to ${showKeys(r.defaultKeys).join(' or ')}`; }
+  /** Some names stand in several groups (Redo): the group is said with them. */
+  const told = (title: string, group: string) => (groups.filter(([, all]) => all.some((x) => x.title === title)).length > 1 ? `${title}, ${group}` : title);
 </script>
 
 <div class="shortcuts" bind:this={root}>
@@ -70,8 +72,8 @@
               <button class="btn sm ghost" onclick={() => stop(r.id)}>Cancel</button>
             {:else}
               <span class="keys">{#each showKeys(r.keys) as k, i (k)}{#if i}<span class="or">or</span>{/if}<kbd class="kbd">{k}</kbd>{:else}<span class="or">None</span>{/each}</span>
-              {#if r.changed}<button class="btn sm ghost undo" aria-label="Reset the shortcut of {r.title}" title="Back to {showKeys(r.defaultKeys).join(' or ')}" onclick={() => reset(r)}>Reset</button>{/if}
-              {#if r.fixed}<span class="fixed" title="Its keys say which way it goes, so they stay.">Fixed</span>{:else}<button class="btn sm ghost change" aria-label="Change the shortcut of {r.title}" onclick={() => start(r.id)}>Change</button>{/if}
+              {#if r.changed}<button class="btn sm ghost undo" aria-label="Reset the shortcut of {told(r.title, group)}" title="Back to {showKeys(r.defaultKeys).join(' or ')}" onclick={() => reset(r)}>Reset</button>{/if}
+              {#if r.fixed}<span class="fixed" title="Its keys say which way it goes, so they stay.">Fixed</span>{:else}<button class="btn sm ghost change" aria-label="Change the shortcut of {told(r.title, group)}" onclick={() => start(r.id)}>Change</button>{/if}
             {/if}
           </li>
         {/each}
@@ -99,5 +101,5 @@
   .rec { flex: none; border-color: var(--c-accent); }
   .clash { flex: none; color: var(--c-warning); font-size: var(--fs-sm); }
   .none { padding: var(--s-6) 0; }
-  @media (max-width: 600px) { .srow { flex-wrap: wrap; padding: var(--s-3) 0; } .title { flex-basis: 100%; } }
+  @media (max-width: 37.5em) { .srow { flex-wrap: wrap; padding: var(--s-3) 0; } .title { flex-basis: 100%; } }
 </style>

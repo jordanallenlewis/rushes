@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
-  let { icon = 'film', title, level = 3, children }: { icon?: string; title: string; /** Of the heading: 2 right under the title of a page. */ level?: 2 | 3; children?: Snippet } = $props();
+  let { icon = 'film', title, level = 3, children }: { icon?: string; title: string; /** Of the heading: 2 right under the title of a page, 1 where it is the title. */ level?: 1 | 2 | 3; children?: Snippet } = $props();
 </script>
 
 <div class="empty enter">

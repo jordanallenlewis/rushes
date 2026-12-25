@@ -6,6 +6,8 @@
   import { ApiError } from '../../lib/api';
   import { profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
+  import { place } from '../../lib/order';
+  import { below, follows } from '../../lib/shell.svelte';
   import { sayChanges, sayCopy, sayOldList, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
   import type { ProfileRow, Run, SharedStyle, StyleCompare, Take } from '../../lib/types';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
@@ -24,6 +26,10 @@
   import StyleMedia from '../../components/styles/StyleMedia.svelte';
   import UpdateStyle from '../../components/styles/UpdateStyle.svelte';
   let { id }: { id: string } = $props();
+  const oneColumn = follows(below(1020)); // then what there is to know stands under the picture
+  let about = $state<HTMLElement>();
+  let changes = $state<HTMLElement>();
+  $effect(() => { if (about && changes) { const left = changes.parentElement!; if (oneColumn.current) place(about, left, changes); else place(about, left.parentElement!, null); } });
 
   let style = $state.raw<SharedStyle | null>(null); let wrong = $state.raw<Trouble | null>(null);
   let profiles = $state.raw<ProfileRow[]>([]); let takes = $state.raw<Take[]>([]);
@@ -185,10 +191,10 @@
           {/if}
           {#if done && tried && show === 'mine'}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video class="mine" controls playsinline preload="metadata" src={app.client.media(tried.take, tried.profile, 'draft')} data-testid="try-video"></video>
+            <video class="mine" controls playsinline preload="metadata" src={app.client.media(tried.take, tried.profile, 'draft')} aria-label="Your draft in this style" data-testid="try-video"></video>
           {:else}<StyleMedia {style} big />{#if !style.clip}<p class="quiet">No sample yet. This drawing is made from its settings.</p>{/if}{/if}
 
-          <section aria-labelledby="st-changes">
+          <section aria-labelledby="st-changes" bind:this={changes}>
             <div class="head"><h2 id="st-changes">What it changes</h2>
               {#if profiles.length}<label class="against"><span>compared with</span><select class="input" bind:value={against}>{#each profiles as p (p.name)}<option value={p.name}>{profileName(p.name)}{p.name === (hub.forTake ? hub.forProfile : lastUsed) ? (hub.forTake ? ', chosen now' : ', used last') : ''}</option>{/each}</select></label>{/if}</div>
             {#if compareBad}<p class="quiet">It cannot be compared right now. {compareBad}</p>
@@ -200,8 +206,7 @@
           <Ratings {style} onchanged={refresh} onreport={(w) => (report = w)} />
           {#if !offline}<Comments {id} author={style.handle} onreport={(w) => (report = w)} />{/if}
         </div>
-
-        <aside aria-label="About this style">
+        <aside bind:this={about} aria-label="About this style">
           {#each have as h (h.name)}
             <UpdateStyle profile={h.name} version={h.version} newest={style.version} {offline} onchanged={refresh} />
           {/each}
@@ -265,9 +270,9 @@
   dt { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); } dd { margin: var(--s-1) 0 0; }
   .videos { display: grid; gap: var(--s-4); } .videos a { display: grid; justify-items: start; text-decoration: none; } .videos a:hover { text-decoration: underline; text-underline-offset: 3px; } .videos .quiet { display: inline-flex; align-items: center; gap: var(--s-2); }
   summary { margin-top: var(--s-3); color: var(--c-muted); cursor: pointer; } ol { margin: var(--s-3) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); }
-  .gh { display: grid; align-content: start; gap: var(--s-4); padding-top: var(--h-sm); } .gh.side { padding-top: 0; } .pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); } .t3 { width: min(380px, 100%); height: 16px; }
+  .gh { display: grid; align-content: start; gap: var(--s-4); padding-top: var(--h-sm); } .gh.side { padding-top: 0; } .pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); } .t3 { width: min(23.75rem, 100%); height: 16px; }
   .t1 { width: min(200px, 70%); height: 28px; } .t2 { height: 420px; border-radius: var(--r-md); } .t2.short { height: 120px; }
-  @media (max-width: 1020px) { .cols { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-5); } .left { display: contents; } .cols > aside { order: 1; margin-top: var(--s-5); } .left > section:not(.try), .left > :global(section:not(.try)) { order: 2; } }
-  @media (max-width: 600px) { .page { padding: var(--s-5) var(--s-6) var(--s-11); } header .acts { width: 100%; } header .acts > .btn { flex: 1; } }
+  @media (max-width: 63.75em) { .cols { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-5); } .left > :global(aside) { margin-top: var(--s-5); } }
+  @media (max-width: 37.5em) { .page { padding: var(--s-5) var(--s-6) var(--s-11); } header .acts { width: 100%; } header .acts > .btn { flex: 1; } }
   @media (pointer: coarse) { .back, summary, .videos a { min-height: var(--h-touch); align-content: center; } summary { line-height: var(--h-touch); } }
 </style>

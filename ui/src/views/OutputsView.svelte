@@ -7,7 +7,8 @@
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { dragOut, nativeShell } from '../lib/platform';
-  import { shell } from '../lib/shell.svelte';
+  import { place } from '../lib/order';
+  import { below, follows, shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
@@ -20,6 +21,8 @@
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
   import Transport from '../components/Transport.svelte';
+  import { roving } from '../lib/roving';
+  import { closeOnLeave } from '../lib/focusTrap';
 
   let { s, runs, onrepeat }: { s: Session; runs: TakeRuns; onrepeat?: () => void } = $props();
   const take = $derived(s.take);
@@ -86,10 +89,14 @@
     pick = id;
     if (focus) void tick().then(() => document.querySelector<HTMLElement>('.olist [aria-current="true"]')?.focus());
   }
+  const oneColumn = follows(below(1099)); // then the files come after what they show
+  let files = $state<HTMLElement>();
+  let pane = $state<HTMLElement>();
+  $effect(() => { if (files && pane) place(files, pane.parentElement!, oneColumn.current ? null : pane); });
   /** In a narrow window the files are under what they show: a press brings that back into view. */
   async function show(id: string) {
     select(id);
-    if (!matchMedia('(max-width: 1099px)').matches) return;
+    if (!oneColumn.current) return;
     await tick();
     document.querySelector('.outputs > .pane')?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
@@ -203,13 +210,16 @@
     const at = all.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeExport(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); }
+    else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); all.at(e.key === 'Home' ? 0 : -1)?.focus(); }
   }
 
   // ---- Peek: the selected thumbnail (or picture) at full size
   let peek = $state(false);
   const pictures = $derived(current?.kind === 'thumbnails' || current?.kind === 'image' ? current.files : []);
+  function unpeek() { peek = false; void tick().then(() => document.querySelector<HTMLElement>('.th[tabindex="0"], .single')?.focus()); }
   function peekKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); peek = false; }
+    if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); unpeek(); }
+    else if (e.key === 'Tab') e.preventDefault(); // one picture and no control: the page under it is out of reach
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length; }
   }
   function stepThumb(e: KeyboardEvent) {
@@ -270,21 +280,22 @@
   </div>
 {/snippet}
 
+<h1 class="sr-only">Outputs</h1>
 {#if failed && !out}
   <div class="fill">
-    <EmptyState icon="warn" title="Could not list what this run made">
+    <EmptyState icon="warn" title="Could not list what this run made" level={2}>
       <button class="btn" onclick={load}>Try again</button>
     </EmptyState>
   </div>
 {:else if out && !out.files.length && !live}
   <div class="fill">
-    <EmptyState icon="film" title="Nothing made yet">
+    <EmptyState icon="film" title="Nothing made yet" level={2}>
       <p>The master, thumbnails, Shorts, captions and the rest show here as the run writes them.</p>
     </EmptyState>
   </div>
 {:else}
   <div class="outputs" aria-busy={!out}>
-    <nav class="olist" aria-label="Outputs">
+    <nav class="olist" bind:this={files} aria-label="Outputs">
       {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
@@ -295,7 +306,7 @@
             <ul>
               {#each rows as it (it.id)}
                 <li>
-                  <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
+                  <button class="orow" data-space="view" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
                     <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
                     <span class="size num">{itemSize(it)}</span>
@@ -329,14 +340,14 @@
       {/if}
     </nav>
 
-    <section class="pane" aria-label={current?.label ?? 'Preview'}>
+    <section class="pane" bind:this={pane} aria-label={current?.label ?? 'Preview'}>
       <header class="head">
         <h2>{current?.label ?? 'Outputs'}</h2>
         {#if file}<span class="fname mono">{fileName(file.path)}</span><span class="dim num">{bytes(file.size)}</span>{/if}
         <div class="sp"></div>
         {#if more.length}<ProjectMenu label="More for {file ? fileName(file.path) : 'this output'}" items={more} down />{/if}
         {#if choices.length}
-          <div class="export">
+          <div class="export" use:closeOnLeave={() => (exporting = false)}>
             <button class="btn primary" bind:this={exportButton} data-command="outputs.export" aria-haspopup="menu" aria-expanded={exporting} title="Export ({exportKeys})" onclick={() => (exporting ? closeExport() : void openExport())}>Export…</button>
             {#if exporting}
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -376,7 +387,7 @@
               {@const line = gateLine(thumbInfo[f.path])}
               {@const look = thumbInfo[f.path]?.needs_a_look}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" data-space="view" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
                   {#if i === 0}<span class="chip best">Best</span>{/if}
                   {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
@@ -389,7 +400,7 @@
           <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
         </div>
       {:else if current.kind === 'image' && file}
-        <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
+        <div class="stage"><button class="single" data-space="view" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
       {:else if current.kind === 'words'}
         <div class="stage scrolls text">
           {#if title || body}
@@ -424,7 +435,7 @@
 {#snippet formats(it: OutputItem)}
   {#if it.files.length > 1}
     <div class="formats"><span class="label">File</span>
-      <div class="seg" role="radiogroup" aria-label="File">
+      <div class="seg" role="radiogroup" aria-label="File" use:roving={true}>
         {#each it.files as f, i (f.path)}<button role="radio" aria-checked={sub === i} onclick={() => (sub = i)}>{fileName(f.path)}</button>{/each}
       </div>
     </div>
@@ -433,7 +444,7 @@
 
 {#if peek && pictures[sub]}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {fileName(pictures[sub].path)}" tabindex="-1" onkeydown={peekKey} onclick={() => (peek = false)} {@attach (el) => (el as HTMLElement).focus()}>
+  <div class="peek" role="dialog" aria-modal="true" aria-label="Peek: {fileName(pictures[sub].path)}" tabindex="-1" onkeydown={peekKey} onclick={unpeek} {@attach (el) => (el as HTMLElement).focus()}>
     <img src={thumbOf(pictures[sub].path)} alt="{current?.label ?? 'Picture'} at full size" />
     <p class="peekbar"><span class="mono">{fileName(pictures[sub].path)}</span>{#if pictures.length > 1}<span class="num">{sub + 1} of {pictures.length}</span>{/if}<span><span class="kbd">Esc</span> closes</span></p>
   </div>
@@ -456,7 +467,7 @@
   .orow[aria-current='true'] { background: var(--c-accent-soft); }
   .pic { flex: none; display: grid; place-items: center; width: 48px; height: 28px; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-faint); }
   .pic img { width: 100%; height: 100%; object-fit: cover; }
-  .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   /* large text (the row is less than 16 letters wide): the name wraps and the row grows, nothing is cut */
   @container (max-width: 16em) { .name { overflow-wrap: anywhere; white-space: normal; } }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
@@ -476,23 +487,25 @@
   .checks.bad summary :global(svg) { color: var(--c-danger); }
   .checks ul { padding: 0 var(--s-6) var(--s-4); display: grid; gap: var(--s-2); }
   .checks li { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); }
-  .checks li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .checks li span { overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   .checks li.failed { color: var(--c-danger); }
 
   /* the preview: a head with the actions, then the stage */
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .head { flex: none; display: flex; align-items: center; gap: var(--s-4); height: var(--w-toolbar); padding: 0 var(--s-5) 0 var(--s-6); border-bottom: 1px solid var(--c-line); }
   .head h2 { flex: none; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
-  .fname { min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .fname { min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: var(--one-line); }
   .head .dim { flex: none; font-size: var(--fs-sm); }
   .head :global(.pm) { margin-left: 0; }
   .export { position: relative; flex: none; }
-  .emenu { position: absolute; z-index: 40; top: calc(100% + var(--s-2)); right: 0; width: 320px; animation: none; }
+  .emenu { position: absolute; z-index: 40; top: calc(100% + var(--s-2)); right: 0; width: min(20rem, calc(100vw - 2 * var(--s-6))); animation: none; }
   .emenu [role='menuitem'] { gap: var(--s-5); }
+  :global(html[data-text='large']) .emenu [role='menuitem'] { flex-wrap: wrap; gap: 0 var(--s-5); }
+  :global(html[data-text='large']) .emenu .detail { flex-basis: 100%; text-align: left; }
   .emenu [aria-disabled='true'] { color: var(--c-faint); cursor: default; }
   .emenu [aria-disabled='true']:hover { background: transparent; }
   .what { flex: none; }
-  .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+  .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: var(--one-line); }
   .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
   .emenu small { flex: none; color: var(--c-warning); font-size: var(--fs-micro); }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }
@@ -558,11 +571,9 @@
     .grid3 { gap: var(--s-6); }
     .emenu [role='menuitem'] { min-height: var(--h-touch); margin-bottom: var(--s-4); }
   }
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .outputs { display: flex; flex-direction: column; }
-    /* what is selected comes first, then the files; Tab follows the eye where the browser can */
-    .outputs { reading-flow: flex-visual; }
-    .olist { order: 1; flex: none; border-top: 1px solid var(--c-line); border-right: 0; }
+    .olist { flex: none; border-top: 1px solid var(--c-line); border-right: 0; }
     .scroll { flex: none; overflow: visible; }
     .checks { max-height: none; }
     .pane { flex: none; }
@@ -571,10 +582,13 @@
     .stage:has(video) { width: 100%; aspect-ratio: 16 / 9; min-height: 0; max-height: 52dvh; }
     .stage.scrolls { overflow: visible; padding: var(--s-6); }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .grid3 { grid-template-columns: 1fr; }
     .fname, .head .dim { display: none; }
-    .emenu { width: min(320px, calc(100vw - 2 * var(--s-6))); }
+    .emenu { width: min(20rem, calc(100vw - 2 * var(--s-6))); }
     .peek { padding: var(--s-6) var(--s-4) var(--s-10); }
   }
+  :global(html[data-text='large']) .head { height: auto; min-height: var(--w-toolbar); flex-wrap: wrap; padding-block: var(--s-2); }
+  :global(html[data-text='large']) .head h2 { flex: 0 1 auto; min-width: 0; }
+  :global(html[data-text='large']) .peekbar { flex-wrap: wrap; width: max-content; max-width: calc(100vw - 2 * var(--s-5)); }
 </style>

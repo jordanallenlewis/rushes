@@ -44,6 +44,32 @@
     from = null;
     if (draft && Math.abs(draft.x1 - draft.x0) < MIN && Math.abs(draft.y1 - draft.y0) < MIN) draft = null;
   }
+  /** With the keyboard: Enter or an arrow puts a drawing in the middle, the arrows move it, with Shift they change its size. */
+  let said = $state('');
+  function key(e: KeyboardEvent) {
+    if (!marking || e.ctrlKey || e.metaKey || e.altKey) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const clear = e.key === 'Delete' || e.key === 'Backspace';
+    if (!d && !clear && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (clear) { draft = null; said = 'Nothing drawn'; return; }
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    if (!draft) draft = { shape, x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 };
+    else if (d && e.shiftKey) {
+      // right and down make it larger, whichever way it was drawn: the end goes on from the start, or comes nearer, never past it;
+      // an arrow has a tip, and that goes anywhere
+      const grown = (a: number, b: number, by: number) => { if (shape === 'arrow') return clamp(b + by * 0.02, 0, 1); const way = b < a ? -1 : 1; return by ? clamp(b + way * by * 0.02, way < 0 ? 0 : Math.min(1, a + 0.02), way < 0 ? Math.max(0, a - 0.02) : 1) : b; };
+      const next = { ...draft, x1: grown(draft.x0, draft.x1, d[0]), y1: grown(draft.y0, draft.y1, d[1]) };
+      if (Math.abs(next.x1 - next.x0) >= MIN || Math.abs(next.y1 - next.y0) >= MIN) draft = next; // an arrow has to point somewhere
+    }
+    else if (d) {
+      const [x, y] = [clamp(d[0] * 0.02, -Math.min(draft.x0, draft.x1), 1 - Math.max(draft.x0, draft.x1)), clamp(d[1] * 0.02, -Math.min(draft.y0, draft.y1), 1 - Math.max(draft.y0, draft.y1))];
+      draft = { ...draft, x0: draft.x0 + x, x1: draft.x1 + x, y0: draft.y0 + y, y1: draft.y1 + y };
+    }
+    const pc = (v: number) => Math.round(v * 100);
+    said = draft.shape === 'arrow' ? `arrow, from ${pc(draft.x0)} % across and ${pc(draft.y0)} % down, to ${pc(draft.x1)} % across and ${pc(draft.y1)} % down` : `${draft.shape}, ${pc(Math.min(draft.x0, draft.x1))} % from the left, ${pc(Math.min(draft.y0, draft.y1))} % from the top, ${pc(Math.abs(draft.x1 - draft.x0))} % wide, ${pc(Math.abs(draft.y1 - draft.y0))} % high`;
+  }
   const head = (m: Shape) => {
     const a = Math.atan2(m.y1 - m.y0, m.x1 - m.x0);
     const k = 0.035;
@@ -61,8 +87,8 @@
   {/if}
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="marks" class:on={marking} bind:this={el} bind:clientWidth={cw} bind:clientHeight={ch} data-testid="marks" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
+<div class="marks" class:on={marking} bind:this={el} bind:clientWidth={cw} bind:clientHeight={ch} data-testid="marks" role={marking ? 'application' : undefined} tabindex={marking ? 0 : undefined} aria-label={marking ? 'Draw on the picture. Enter puts the shape in the middle, the arrow keys move it, with Shift they change its size, Delete takes it away' : undefined} onkeydown={key} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
   <div class="pic" style="left:{pic.left}px;top:{pic.top}px;width:{pic.width}px;height:{pic.height}px">
     <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
       {#each shown as n, i (i)}{#if n.mark}{@render drawn(n.mark, 'saved')}{/if}{/each}
@@ -75,15 +101,17 @@
     {/each}
   </div>
 </div>
+<div class="sr-only" aria-live="polite" data-testid="mark-said">{said}</div>
 
 <style>
   .marks { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
   .marks.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
+  .marks:focus-visible { outline-offset: -2px; }
   .pic { position: absolute; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   ellipse, rect, line, polygon { fill: none; stroke: var(--c-accent); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
   .tip { fill: var(--c-accent); }
   .draft { stroke-dasharray: 6 4; }
   .tip.draft { stroke-dasharray: none; }
-  .say { position: absolute; max-width: 40%; margin-top: 4px; padding: 1px 6px; border-radius: var(--r-xs); background: var(--c-media-scrim); color: var(--c-on-media); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+  .say { position: absolute; max-width: 40%; margin-top: 4px; padding: 1px 6px; border-radius: var(--r-xs); background: var(--c-media-scrim); color: var(--c-on-media); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); pointer-events: none; }
 </style>

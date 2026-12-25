@@ -11,12 +11,14 @@
   import Stepper from './Stepper.svelte';
   import WhereStepsRun from './WhereStepsRun.svelte';
   import { app } from '../lib/app.svelte';
+  import { tabInside } from '../lib/focusTrap';
+  import { PHONE } from '../lib/shell.svelte';
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
 
   let { names, s, run, selected = $bindable(null), onclose, onrerun, readOnly = false }: { names?: ComputerNames; s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void; readOnly?: boolean } = $props();
   // On a phone the panel is a full-screen sheet: it takes focus while open and gives it back to its toggle.
-  const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
+  const phone = typeof matchMedia === 'function' && matchMedia(PHONE).matches;
   let closeButton: HTMLButtonElement;
   onMount(() => {
     if (!phone) return;
@@ -27,13 +29,7 @@
   function trap(e: KeyboardEvent) {
     if (!phone) return;
     if (e.key === 'Escape') { e.preventDefault(); onclose(); return; }
-    if (e.key !== 'Tab') return;
-    const items = [...panel.querySelectorAll<HTMLElement>('button:not([disabled]), [href], select, input, [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null);
-    if (!items.length) return;
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i === items.length - 1 ? 0 : i + 1);
-    items[next]?.focus();
-    e.preventDefault();
+    tabInside(panel, e);
   }
   const focus = $derived(selected ? run.stages[selected] : null);
   const laneRows = $derived(run.run && !run.ended ? lanes(run).map((lane) => ({ ...lane, label: namedDevice(lane.id, names) ?? lane.label })) : []);
@@ -89,7 +85,7 @@
   .gates li { display: flex; align-items: center; gap: var(--s-4); min-height: 36px; }
   .gates .warn { color: var(--c-warning); }
   .gates li span { margin-left: auto; }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .details-panel { position: fixed; inset: 0; z-index: 80; overflow: auto; border-radius: 0; }
     .graph { display: none; }
     .phone-stages { display: block; list-style: none; margin: 0; padding: 0; }

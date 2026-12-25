@@ -212,7 +212,7 @@
   [data-check='ok'] .mark { color: var(--c-success); }
   [data-check='failed'] .mark { color: var(--c-danger); }
   .est { margin-top: var(--s-4); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  @media (max-width: 760px) {
+  @media (max-width: 47.5em) {
     .settings { flex-direction: column; }
     .parts { flex-direction: row; width: auto; padding: var(--s-3) var(--s-4); border-right: 0; border-bottom: 1px solid var(--c-line); overflow: auto hidden; }
     .part { flex: none; }

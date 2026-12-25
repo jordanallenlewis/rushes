@@ -406,7 +406,7 @@ test('a dragged cut stays in the timeline until it is undone, also after a reloa
   const handle = page.getByRole('button', { name: 'Drag the start of piece 3' });
   await dragStart(page, 3, 5.1);
   await expect(band).toBeVisible();
-  await expect(handle).toHaveCSS('background-color', gold);
+  await expect(handle).toHaveCSS('background-color', gold, { pseudo: 'before' });
   expect((await band.boundingBox())!.width).toBeGreaterThan(50); // still open, not back at the join
   await page.reload();
   await seekOverview(page, 5.1);
@@ -416,7 +416,7 @@ test('a dragged cut stays in the timeline until it is undone, also after a reloa
   await page.keyboard.press('Control+z');
   await expect(band).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit cuts' }).click();
-  await expect(handle).not.toHaveCSS('background-color', gold);
+  await expect(handle).not.toHaveCSS('background-color', gold, { pseudo: 'before' });
 });
 
 // #849: what the finished video did with the storyboard that was approved, each difference with its reason

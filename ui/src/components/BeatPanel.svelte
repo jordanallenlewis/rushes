@@ -74,8 +74,8 @@
       {/each}
       <div class="stepper" role="group" aria-label="Place in the video">
         <span>Place</span>
-        <button class="btn" aria-label="Move before the part in front" title="Swap with the part before it" data-command="board.earlier" disabled={part.n === 1} onclick={() => onmove(id, -1)}>Earlier</button>
-        <button class="btn" aria-label="Move after the next part" title="Swap with the part after it" data-command="board.later" disabled={part.n === count} onclick={() => onmove(id, 1)}>Later</button>
+        <button class="btn" aria-label="Earlier: before the part in front" title="Swap with the part before it" data-command="board.earlier" disabled={part.n === 1} onclick={() => onmove(id, -1)}>Earlier</button>
+        <button class="btn" aria-label="Later: after the next part" title="Swap with the part after it" data-command="board.later" disabled={part.n === count} onclick={() => onmove(id, 1)}>Later</button>
       </div>
       </div>
       <button class="btn remove" data-command="board.remove" disabled={count < 2} onclick={() => onremove(id)}><Icon name="trash" />Remove</button>

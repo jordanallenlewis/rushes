@@ -14,7 +14,7 @@
 
 {#if app.capsLoaded && !app.caps.hub}
   <Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: 'Shared styles' }]} />
-  <EmptyState icon="profile" title="Shared styles are not open yet"><p>Until then you can send a style as a file: export it from one Rushes and import it in another.</p><a class="btn" href="#/profiles">Go to your profiles</a></EmptyState>
+  <main><EmptyState icon="profile" title="Shared styles are not open yet" level={1}><p>Until then you can send a style as a file: export it from one Rushes and import it in another.</p><a class="btn" href="#/profiles">Go to your profiles</a></EmptyState></main>
 {:else if app.capsLoaded}
   {#if at.startsWith('share:')}{#key at}<ShareStyle profile={at.slice(6)} />{/key}
   {:else if at.includes('/')}{#key at}<StylePage id={at} />{/key}

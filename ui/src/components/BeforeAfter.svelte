@@ -108,6 +108,8 @@
   .bar { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-accent); box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
   .bar span { position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: var(--c-accent); box-shadow: var(--e-pop); }
   .bar::after { content: ''; position: absolute; inset: 0 -14px; }
+  .bar:focus-visible { outline: none; }
+  .bar:focus-visible span { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   /* Touch: a 44 px grip around the line and a 44 px knob. */
   @media (pointer: coarse) {
     .bar { width: 44px; margin-left: -22px; background: transparent; box-shadow: none; }

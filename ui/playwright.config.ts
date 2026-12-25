@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|a11y|a11y-people)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -61,6 +61,8 @@ export default defineConfig({
         { name: 'notices', testMatch: /notices\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 19}/?t=e2e` } },
         // a server that fetches footage itself
         { name: 'imports', testMatch: /(?<![\w.-])imports\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 21}/?t=e2e` } },
+        // accessibility: every test has a mock of its own (util.ts, ownServer), of the kind its state needs
+        { name: 'a11y', testMatch: /a11y(-people)?\.spec\.ts/ },
         // the player on its own page and server (made by the spec; needs ffmpeg): no mock, and its timings are measured
         { name: 'player', testMatch: /storyboard-player\.spec\.ts/ },
       ],

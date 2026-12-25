@@ -42,7 +42,7 @@
     .tc { font-size: var(--fs-sm); }
     .scrub { height: var(--h-touch); }
   }
-  @media (max-width: 1099px) { .ctrl { padding-block: var(--s-2); } }
+  @media (max-width: 68.6875em) { .ctrl { padding-block: var(--s-2); } }
   /* a scrubber takes what is left of the one row, so the buttons after it stay beside it */
-  @media (max-width: 600px) { .ctrl { column-gap: var(--s-2); } .scrub { min-width: 48px; flex-basis: 48px; } }
+  @media (max-width: 37.5em) { .ctrl { column-gap: var(--s-2); } .scrub { min-width: 48px; flex-basis: 48px; } }
 </style>

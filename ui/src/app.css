@@ -28,11 +28,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; cursor: pointer; }
 b, strong { font-weight: 600; }
 small { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+/* the page itself takes the focus when it is opened: that is a place to go on from, not a control */
+main:focus { outline: none; }
 ::selection { background: color-mix(in oklch, var(--c-text) 24%, transparent); }
 .num, time, .tc { font-variant-numeric: tabular-nums; }
 .mono { font-family: 'JetBrains Mono Variable', ui-monospace, monospace; }
 img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
 :focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+/* what Tab brings into view in a pane that scrolls comes in with its whole ring */
+a, button, input, select, textarea, summary, [tabindex] { scroll-margin: var(--s-4); }
+/* a field without a border of its own: the ring goes round the box it stands in, for the keyboard only */
+:root:not([data-focus='pointer']) .field-box:has(> :is(input, textarea):focus-visible) { outline: 2px solid var(--c-focus); outline-offset: -2px; }
+/* the first stop of a long list: a way past it, seen only while it has the focus */
+.skip-link:not(:focus) { opacity: 0; pointer-events: none; }
+.skip-link { position: absolute; z-index: 95; top: var(--s-3); left: var(--s-3); background: var(--c-raised); box-shadow: var(--e-pop); }
 /* a text field that was clicked takes a quiet grey border; every focus rule reads --c-focus (lib/theme.svelte.ts) */
 :root[data-focus='pointer'] :is(input:where(:not([type]), [type='text'], [type='search'], [type='email'], [type='url'], [type='password'], [type='number'], [type='tel']), textarea, [contenteditable]) { --c-focus: var(--c-line-strong); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -75,6 +84,13 @@ a.btn, .seg > a { cursor: default; }
 .btn.icon.lg, .btn.icon.primary { width: var(--h-md); }
 .btn.icon.sm { width: var(--h-xs); }
 
+/* large text (lib/theme.svelte.ts notes it on <html>): names and buttons take more lines, nothing is cut with dots */
+:root[data-text='large'] { --one-line: normal; }
+:root[data-text='large'] body { overflow-wrap: break-word; }
+:root[data-text='large'] .btn:not(.icon) { height: auto; min-height: var(--h-sm); max-width: 100%; white-space: normal; }
+:root[data-text='large'] .btn:is(.primary, .lg):not(.icon) { min-height: var(--h-md); }
+:root[data-text='large'] .btn.sm:not(.icon) { min-height: var(--h-xs); }
+
 /* text fields: filled, 32 px */
 .input {
   height: var(--h-md); padding: 0 var(--s-4); border: 1px solid transparent; border-radius: var(--r-sm);
@@ -83,6 +99,9 @@ a.btn, .seg > a { cursor: default; }
 .input::placeholder { color: var(--c-faint); }
 .input:hover { border-color: var(--c-line); }
 .input:focus-visible { outline-offset: 0; }
+/* with more contrast asked for, a field has an edge that is seen (3:1), not only a fill */
+:root[data-contrast='more'] .input { border-color: var(--c-line-strong); }
+@media (prefers-contrast: more) { .input { border-color: var(--c-line-strong); } }
 
 /* a segmented control: one 28 px control, its parts touch */
 .seg { display: inline-flex; align-items: center; flex: none; height: var(--h-sm); padding: var(--s-1); gap: var(--s-1); border-radius: var(--r-sm); background: var(--c-raised); }
@@ -137,7 +156,8 @@ button.chip:active:not(:disabled) { background: var(--c-hover); }
   display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4);
   border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; text-decoration: none;
 }
-.menu-list [role='menuitem']:hover, .menu-list [role='menuitem']:focus-visible, .menu-list [role='option']:hover { background: var(--c-hover); outline: none; }
+.menu-list [role='menuitem']:hover, .menu-list [role='menuitem']:focus-visible, .menu-list [role='option']:hover { background: var(--c-hover); }
+.menu-list [role='menuitem']:focus-visible { outline-offset: -2px; }
 .menu-list [role='menuitem']:active:not(:disabled), .menu-list [role='option']:active { background: color-mix(in oklch, var(--c-text) 10%, var(--c-hover)); }
 .menu-list [role='menuitem'].danger { color: var(--c-danger); }
 .menu-list [role='menuitem']:disabled { opacity: 0.45; }

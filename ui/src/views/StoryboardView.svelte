@@ -16,6 +16,7 @@
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
   import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
+  import { roving } from '../lib/roving';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -116,7 +117,11 @@
   const neighbour = (by: number) => {
     const i = kept.findIndex((p) => p.id === part?.id);
     const to = kept[i < 0 ? 0 : Math.min(kept.length - 1, Math.max(0, i + by))];
-    if (to) select(to.id);
+    if (!to) return;
+    // a focus that is on a part goes along, so that the next key means the part that is shown
+    const along = document.activeElement?.matches('[data-part]');
+    select(to.id);
+    if (along) void tick().then(() => document.querySelector<HTMLElement>(`button[data-part="${CSS.escape(to.id)}"]`)?.focus({ preventScroll: true }));
   };
 
   // ---- edits ----
@@ -281,7 +286,7 @@
 {#if !b.loaded}
   <div class="board" aria-busy="true"><div class="screen-wrap"><div class="skeleton stand"></div></div></div>
 {:else if b.failed && !b.doc}
-  <div class="centre"><EmptyState icon="warn" title="The storyboard could not be read"><p>{b.failed}</p><button class="btn" onclick={() => b.refresh()}>Try again</button></EmptyState></div>
+  <div class="centre"><EmptyState icon="warn" title="The storyboard could not be read" level={1}><p>{b.failed}</p><button class="btn" onclick={() => b.refresh()}>Try again</button></EmptyState></div>
 {:else if !b.doc && b.busy}
   <!-- nothing to show yet: what is being read, file by file -->
   <div class="centre reading">
@@ -311,6 +316,7 @@
 {:else}
   <div class="board" class:phone={shell.phone}>
     <header class="top">
+      <h1 class="sr-only">Storyboard</h1>
       <div class="promise">
         <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
@@ -348,7 +354,7 @@
       </div>
 
       <aside class="pane" aria-label="Details">
-        <div class="seg" role="tablist" aria-label="Details">
+        <div class="seg" role="tablist" aria-label="Details" use:roving={true}>
           {#if !shell.phone}<button role="tab" aria-selected={pane === 'part'} onclick={() => (pane = 'part')}>This part</button>
           {:else}<button role="tab" aria-selected={pane === 'part'} onclick={() => (pane = 'part')}>Parts</button>{/if}
           <button role="tab" aria-selected={pane === 'out'} onclick={() => (pane = 'out')}>Left out<span class="num count">{out.length}</span></button>
@@ -362,7 +368,7 @@
               {#each kept as p (p.id)}
                 {@const beat = b.beats.get(p.id)!}
                 <li class:on={p.id === part?.id}>
-                  <button class="line" data-part={p.id} aria-expanded={p.id === unfolded} onclick={(e) => unfold(p.id, e.currentTarget)}>
+                  <button class="line" data-space="view" data-part={p.id} aria-expanded={p.id === unfolded} onclick={(e) => unfold(p.id, e.currentTarget)}>
                     {#if b.poster(p.id)}<img src={b.poster(p.id)} alt="" />{:else}<span class="skeleton"></span>{/if}
                     <span class="what"><b>{nameOf(beat)}</b><small class="muted num">{seconds(p.s)}{#if beat.seen?.kind === 'missing'}<span class="flag"><Icon name="flag" size={12} /> shot missing</span>{/if}</small></span>
                   </button>
@@ -391,10 +397,10 @@
   .start .btn { margin: var(--s-2) 0; }
   .trouble { display: inline-flex; align-items: center; gap: var(--s-3); color: var(--c-warning); }
   .reading { grid-template-rows: 1fr auto; align-items: end; }
-  .read { display: flex; flex-direction: column; gap: var(--s-5); width: min(520px, 100%); align-self: center; align-items: flex-start; }
+  .read { display: flex; flex-direction: column; gap: var(--s-5); width: min(32.5rem, 100%); align-self: center; align-items: flex-start; }
   .read ul { display: flex; flex-direction: column; width: 100%; margin: var(--s-4) 0; padding: 0; list-style: none; }
   .read li { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-touch); border-top: 1px solid var(--c-line); }
-  .read .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .read .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   .ghosts { display: flex; gap: var(--s-2); width: 100%; margin-top: var(--s-6); }
   .ghosts span { height: 92px; border-radius: var(--r-md); }
 
@@ -405,6 +411,7 @@
   .title::placeholder { color: var(--c-faint); }
   .title:hover { background: var(--c-surface); }
   .title:focus { background: var(--c-raised); outline: none; }
+  :global(:root:not([data-focus='pointer'])) .title:focus { outline: 2px solid var(--c-focus); }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }
@@ -433,12 +440,14 @@
   .play { min-width: 92px; }
   .tc { white-space: nowrap; }
   .tc span { color: var(--c-faint); }
-  .last { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+  .last { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); text-align: right; text-overflow: ellipsis; white-space: var(--one-line); }
   .pane { display: flex; flex-direction: column; gap: var(--s-7); min-width: 0; min-height: 0; }
   .pane .seg { align-self: stretch; }
   .pane .seg button { flex: 1; padding: 0 var(--s-3); }
   .count { color: var(--c-faint); }
   .pane-body { flex: 1; min-height: 0; overflow: auto; }
+  /* it scrolls and so clips what is outside a button: the ring is drawn inside */
+  .pane-body :global(:is(button, input, summary):focus-visible) { outline-offset: -2px; }
   .outs, .list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
   .outs li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-5); padding: var(--s-5) 0; }
   .outs li + li { border-top: 1px solid var(--c-line); }
@@ -447,7 +456,7 @@
   .link { padding: 0; border: 0; background: transparent; color: var(--c-muted); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
   .link:hover { color: var(--c-text); }
 
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .board { min-height: auto; padding: var(--s-6); }
     .middle { container-type: normal; }
     .fit { grid-template-columns: minmax(0, 1fr); height: auto; }
@@ -456,7 +465,7 @@
     .top { flex-wrap: wrap; }
   }
   .last.refused { white-space: normal; }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     /* no room for the last edit beside the time: History has it. Why an edit was refused gets a line of its own. */
     .last:not(.refused) { opacity: 0; }
     .last.refused { order: 9; flex: 1 0 100%; padding-bottom: var(--s-3); text-align: left; }
@@ -474,6 +483,8 @@
     .title { min-height: var(--h-touch); margin: 0; padding: var(--s-3) 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
     .fit { gap: var(--s-6); }
     /* the picture stays in view while a part below it is changed */
+    /* the picture stays on top: what Tab reaches comes out from under it */
+    .pane-body :global(:is(button, input, select, summary)) { scroll-margin-top: calc(min(38dvh, 100vw / var(--ratio, 1.78)) + 5rem); }
     .watch { position: sticky; z-index: 5; top: 0; gap: var(--s-2); margin: 0 calc(-1 * var(--s-6)); padding: 0 0 var(--s-3); background: var(--c-bg); }
     .screen { width: min(100cqw, 38dvh * var(--ratio, 1.78)); margin: 0 auto; border-radius: 0; }
     .screen-wrap { place-items: center; }

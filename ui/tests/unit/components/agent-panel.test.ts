@@ -396,7 +396,7 @@ it('keeps explicit reply mode until cancelled and sends a free reply as a change
   s.agent.uncertain = [captions];
   await fireEvent.click(await screen.findByText('Write another answer'));
   s.agent.decisions = [zoom];
-  await fireEvent.click(await screen.findByLabelText('Cancel reply'));
+  await fireEvent.click(await screen.findByLabelText(/Cancel reply$/));
   expect(screen.queryByText('Answering: Captions')).toBeNull();
   await fireEvent.click(screen.getByText('Write another answer'));
   await send('Only the introduction?');

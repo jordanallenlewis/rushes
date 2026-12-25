@@ -104,7 +104,7 @@
   dl div { display: grid; grid-template-columns: 20ch 1fr; gap: var(--s-3); }
   dt { color: var(--c-text); }
   dd { margin: 0; }
-  @media (max-width: 640px) { dl div { grid-template-columns: 1fr; gap: 0; } dl { gap: var(--s-2); } }
+  @media (max-width: 40em) { dl div { grid-template-columns: 1fr; gap: 0; } dl { gap: var(--s-2); } }
   li { display: grid; gap: 2px; }
   li b { color: var(--c-text); font-weight: var(--fw-md); }
 </style>

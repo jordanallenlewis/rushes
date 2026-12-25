@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app } from './lib/app.svelte';
   import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
   import { commands } from './lib/commands.svelte';
   import { SCREEN_SHORTCUTS } from './lib/shortcutCatalog';
   import { notices } from './lib/notices.svelte';
   import { watchHappenings } from './lib/noticeSources.svelte';
+  import { focusPage } from './lib/focusTrap';
   import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
   import { shell } from './lib/shell.svelte';
   import { appearance } from './lib/theme.svelte';
@@ -25,6 +26,23 @@
   import StatusBar from './components/StatusBar.svelte';
   import TasksPopover from './components/TasksPopover.svelte';
   import WindowControls from './components/WindowControls.svelte';
+
+  // Another page: the link that led there may be gone with the page before. The focus then goes to the new page instead of
+  // back to the top of the window, and its name is said. A page that puts the focus somewhere itself comes first.
+  let said = $state('');
+  let at: string | null = null;
+  $effect(() => {
+    const { view, take, section, profile } = app.route;
+    const now = [view, take, section, take && profile].join('/');
+    const moved = at !== null && at !== now;
+    at = now;
+    if (!moved) return;
+    void tick().then(() => requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) focusPage();
+      const title = document.querySelector('main h1')?.textContent?.trim().replace(/\s+/g, ' ');
+      said = title && !document.title.startsWith(title) ? `${title}. ${document.title}` : document.title;
+    }));
+  });
 
   onMount(() => {
     void app.init();
@@ -49,6 +67,7 @@
 <svelte:window onkeydown={(e) => { if (commands.dispatch(e)) keyed = performance.now(); }} />
 
 <div class="app">
+  <button class="btn lg skip-link" onclick={focusPage}>Skip to the page</button>
   <Sidebar />
   <div class="col">
     <div class="view">
@@ -88,6 +107,7 @@
   <TasksPopover />
 {/if}
 <NoticeStack />
+<div class="sr-only" aria-live="polite" data-testid="page-said">{said}</div>
 {#if nativeShell?.captionButtons}<WindowControls shell={nativeShell} />{/if}
 
 <style>

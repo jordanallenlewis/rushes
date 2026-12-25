@@ -135,7 +135,12 @@ function authed(req, url) {
   const b = Buffer.from(TOKEN);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-const runDir = (take, profile) => path.join(ROOT, take, '_rushes', profile);
+// --new-runs-finish: once a project made here has run to its end, it has what the sample take's run made (the video, the
+// decisions, the files), so that the whole way from a new project to its video can be gone. Without it such a run ends empty.
+const NEW_RUNS_FINISH = argv.includes('--new-runs-finish');
+const finished = new Set();
+const like = (take) => (finished.has(take) ? 'sample-take' : take);
+const runDir = (take, profile) => path.join(ROOT, like(take), '_rushes', profile);
 function within(base, rel) {
   const p = path.resolve(base, rel);
   return p === base || p.startsWith(base + path.sep) ? p : null;
@@ -343,6 +348,7 @@ function startRun(take, profile, argvList, filter) {
 }
 function finish(run, state, ok) {
   run.state = state;
+  if (NEW_RUNS_FINISH && ok && created.has(run.take)) finished.add(run.take);
   if (state === 'done') pastOf(run.take).video = new Set(pastView(run.take).changes.filter((c) => c.state === 'on').map((c) => c.op));
   run.ended = Date.now() / 1000;
   run.exit_code = ok ? 0 : 1;
@@ -1710,7 +1716,7 @@ route('POST', '/api/takes/{take}/open', async (req, res, p) => {
 // media
 route('GET', '/media/{take}/{profile}/{what}', (req, res, p) => {
   if (!takeOk(res, p.take, p.profile)) return;
-  const dir = path.join(ROOT, p.take);
+  const dir = path.join(ROOT, like(p.take));
   const mock = exists(path.join(dir, 'mock.json')) ? readJson(path.join(dir, 'mock.json')) : {};
   const rd = runDir(p.take, p.profile);
   let f = null;
@@ -1850,7 +1856,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
 // ---------------------------------------------------------------- outputs (like serve's GET /outputs and /file/{name})
 // mock.json "outputs" maps an out/ path to a file already in the repo, so the fixture commits no new media.
 function readMock(take) {
-  const f = path.join(ROOT, take, 'mock.json');
+  const f = path.join(ROOT, like(take), 'mock.json');
   return exists(f) ? readJson(f) : {};
 }
 function mockOutput(take, profile, rel) {

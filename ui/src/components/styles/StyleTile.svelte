@@ -20,13 +20,13 @@
 
 <style>
   .tile { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s-2); min-width: 0; }
-  a { display: block; margin-top: var(--s-3); overflow: hidden; color: var(--c-text); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+  a { display: block; margin-top: var(--s-3); overflow: hidden; color: var(--c-text); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-decoration: none; text-overflow: ellipsis; white-space: var(--one-line); }
   a::after { content: ''; position: absolute; z-index: 1; inset: 0; border-radius: var(--r-md); }
   a:focus-visible { outline: none; }
   a:focus-visible::after { outline: 2px solid var(--c-focus); outline-offset: 4px; }
   .tile:hover a { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
   p { color: var(--c-text); }
   .by { display: flex; align-items: center; gap: var(--s-5); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   .have { margin-left: auto; white-space: nowrap; }
 </style>

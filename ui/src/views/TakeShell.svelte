@@ -35,6 +35,8 @@
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
   import StoryboardView from './StoryboardView.svelte';
+  import { roving } from '../lib/roving';
+  import { closeOnLeave, holdFocus } from '../lib/focusTrap';
 
   let { take, profile }: { take: string; profile: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -232,6 +234,7 @@
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
     if (!s.active) return;
+    const back = holdFocus(() => document.querySelector<HTMLElement>('.status-strip .btn:not(:disabled), main'));
     busy = true;
     try {
       const next = await app.client.control(s.active.run_id, action);
@@ -240,7 +243,7 @@
       void shell.refresh();
     }
     catch (error) { app.error(error, `Could not ${action} the run`); }
-    finally { busy = false; }
+    finally { busy = false; await tick(); back(); }
   }
   // a server that cannot hold a run (Windows, a run on a hosted GPU) says so: Cancel stands where Pause would
   const canPause = $derived(app.caps.pause !== false);
@@ -276,7 +279,9 @@
     else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
     else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
   }
-  function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
+  function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus()); }
+  /** Undo and Redo stay in the menu; the last one is disabled then, and the focus goes to what can still be used. */
+  async function inMenu(run: () => unknown) { const back = holdFocus(() => menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')); await run(); await tick(); requestAnimationFrame(back); }
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
@@ -300,7 +305,7 @@
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
-    <div class="seg tabs" role="tablist" aria-label="Views of this project">
+    <div class="seg tabs" role="tablist" aria-label="Views of this project" use:roving>
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
       <button role="tab" data-command="view.run" title="Run (1)" aria-selected={onRun} onclick={() => app.go({ view: 'run' })}>Run</button>
       <button role="tab" data-command="view.review" title="Review (2)" aria-selected={app.route.view === 'review'} onclick={() => app.go({ view: 'review' })}>Review</button>
@@ -317,14 +322,16 @@
     {#if !s.loadError}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
     {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
-    <div class="more-wrap" bind:this={moreWrap}>
+    <div class="more-wrap" bind:this={moreWrap} use:closeOnLeave={() => (moreOpen = false)}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
-        <div class="menu popover" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="menu popover" bind:this={menu} onkeydown={menuKey}>
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
+          <div class="items" role="menu" tabindex="-1" aria-label="More for this project">
           {#if app.route.view === 'review'}
-            <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}>Undo<span class="kbd">{undoKeys}</span></button>
-            <button role="menuitem" data-command="review.redo" disabled={!s.canRedoAny} onclick={() => void s.redoAny()}>Redo<span class="kbd">{redoKeys}</span></button>
+            <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void inMenu(() => s.undoAny())}>Undo<span class="kbd">{undoKeys}</span></button>
+            <button role="menuitem" data-command="review.redo" disabled={!s.canRedoAny} onclick={() => void inMenu(() => s.redoAny())}>Redo<span class="kbd">{redoKeys}</span></button>
           {/if}
           {#if hasHistory}<button role="menuitem" data-command="panel.history" onclick={() => { closeMore(false); toggleHistory(); }}>History of the edit</button>{/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
@@ -336,8 +343,9 @@
           {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
-          <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
+          <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(false); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
+          </div>
         </div>
       {/if}
     </div>
@@ -348,15 +356,15 @@
 {#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
-  <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
+  <main class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
-      <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
+      <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title} level={1}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
       <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
-  </div>
+  </main>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
     <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
@@ -365,7 +373,7 @@
   {#if shell.phone}
     <dialog bind:this={pastSheet} onclose={() => (pastOpen = false)} tabindex="-1" aria-label="History of the edit" style:--keyboard="{keyboard}px">{#if pastOpen}{@render past()}{@render question()}{/if}</dialog>
     {#if (onReview || onOutputs) && shell.slots.item}
-      <div class="phone-item">{@render shell.slots.item()}</div>
+      <section class="phone-item" aria-label="What is selected">{@render shell.slots.item()}</section>
     {/if}
     <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
       {@render conversation()}
@@ -381,7 +389,7 @@
 {#snippet question()}{#if s.edits.asking}<ConfirmDialog title="Undo {s.edits.asking.ask.length === 1 ? 'both' : `all ${s.edits.asking.ask.length + 1}`}?" message={askText} confirmLabel={s.edits.asking.ask.length === 1 ? 'Undo both' : `Undo all ${s.edits.asking.ask.length + 1}`} cancelLabel="Keep everything" oncancel={() => (s.edits.asking = null)} onconfirm={() => void s.undoTogether()} />{/if}{/snippet}
 
 <nav class="phone-bar" aria-label="Project controls">
-  <div class="phone-tabs" role="tablist" aria-label="Take views">
+  <div class="phone-tabs" role="tablist" aria-label="Take views" use:roving>
     {#if app.caps.storyboard}<button role="tab" aria-selected={onBoard} aria-current={onBoard ? 'page' : undefined} onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
     <button role="tab" aria-selected={onRun} aria-current={onRun ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
@@ -424,8 +432,9 @@
   .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
   .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .more-wrap { position: relative; }
-  .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 248px; padding: var(--s-2); }
+  .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 15.5rem; max-width: calc(100vw - 2 * var(--s-4)); padding: var(--s-2); }
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
+  :global(html[data-text='large']) .menu button { height: auto; min-height: var(--h-sm); }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
   .menu button.danger { color: var(--c-danger); }
   .menu button:disabled { opacity: 0.45; }
@@ -444,31 +453,32 @@
   .missing { flex: 1; display: grid; place-items: center; padding: var(--s-8); }
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
-  @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }
-  @media (max-width: 1399px) {
+  @media (min-width: 68.75em) and (max-width: 87.4375em) { .untitled { display: none; } }
+  @media (max-width: 87.4375em) {
     /* no room beside the view: the inspector opens over it, from the right */
     .side.open { position: fixed; z-index: 30; top: var(--w-toolbar); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }
   }
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .body { display: block; overflow: auto; }
     .view { min-height: 100%; }
     .side.open { position: static; max-height: 720px; border-top: 1px solid var(--c-line); box-shadow: none; }
     .side :global(.inspector) { flex: 1; width: auto; border-left: 0; }
   }
   @media (pointer: coarse) {
-    .menu { display: grid; gap: var(--s-4); padding: var(--s-4); }
+    .menu, .menu .items { display: grid; gap: var(--s-4); }
+    .menu { padding: var(--s-4); }
     .menu button { height: var(--h-touch); }
     .mode-row { margin: 0; }
   }
-  @media (pointer: coarse) and (max-height: 900px) {
+  @media (pointer: coarse) and (max-height: 56.25em) {
     .status-pill { display: inline-flex; height: var(--h-sm); }
     .side.open { bottom: 0; }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .menu .phone-profile { display: flex; }
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
     .status-pill { display: inline-flex; }
-    .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
+    .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
     .view { min-height: 0; }
 
     .side, .side.open { display: flex; position: static; max-height: none; border-top: 1px solid var(--c-line); box-shadow: none; }
@@ -481,8 +491,16 @@
   }
   .view.run ~ .side.open { position: static; box-shadow: none; }
   .view.run { height: 100%; min-height: 0; }
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .body.editing { display: flex; flex-direction: column; }
     .editing .side.open { position: static; flex: 0 0 36%; min-height: 0; margin: 0; border-radius: 0; border-top: 1px solid var(--c-line); }
   }
+  /* a low window (or a page at 200 %) has no room for both: the page scrolls, and each part keeps its height */
+  @media (max-width: 68.6875em) and (max-height: 40em) {
+    .body.editing { display: block; }
+    .editing .side.open { min-height: 20rem; max-height: none; }
+  }
+  /* large text on a small screen: the menu takes the width there is, and scrolls when it is longer than the screen */
+  @media (max-width: 37.5em) { :global(html[data-text='large']) .menu { position: fixed; top: auto; right: var(--s-4); left: var(--s-4); width: auto; max-height: 70dvh; overflow: auto; } }
+  :global(html[data-text='large']) .phone-bar { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(5.5em, 1fr)); }
 </style>

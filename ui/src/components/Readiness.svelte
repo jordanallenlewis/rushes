@@ -137,5 +137,5 @@
   .extra b { display: block; color: var(--c-text); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
   progress { display: block; width: 100%; }
-  @media (max-width: 600px) { button, label, summary { min-height: var(--h-touch); } }
+  @media (max-width: 37.5em) { button, label, summary { min-height: var(--h-touch); } }
 </style>

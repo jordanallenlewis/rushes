@@ -27,7 +27,9 @@
   // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
   // crosses both. A dragged cut edge opens both at its cut: positions inside a strip are edit time, and the strip is
   // drawn in the segments between the openings (lib/openCuts.ts), so a drag only moves whole segments.
-  import { untrack } from 'svelte';
+  import { commands } from '../lib/commands.svelte';
+  import { closeOnLeave } from '../lib/focusTrap';
+  import { onMount, tick, untrack } from 'svelte';
   import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
   import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
@@ -37,6 +39,8 @@
   import { cubicBezier, reducedMotion } from '../lib/motion';
   import { dragged } from '../lib/tracks';
   import { editToSource, sourceToEdit, type SourceBlock, type SourceLayout } from '../lib/sourceTime';
+  import { roving } from '../lib/roving';
+  import { textScale } from '../lib/motion';
 
   let {
     duration,
@@ -78,7 +82,7 @@
     /** Where a dragged layer takes hold: words, cuts and beats, in order. */
     holdOn?: number[];
     /** A layer was dragged to another time (seconds) or another end. */
-    onlayer?: (id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') => void;
+    onlayer?: (id: string, to: { t0: number; t1: number }, mode: 'move' | 'end', stay?: boolean) => void;
     notes?: { t: number; text: string }[];
     flags?: Flags;
     editCuts?: boolean;
@@ -106,11 +110,12 @@
   } = $props();
 
   /** `t` is the edge in edit time and `t0` where it was; `win0` / `len0` are the view and the opening the drag began with. */
-  interface CutDrag { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; t0: number; x: number; perPx: number; off: number; moved: boolean; slop: number; at: number; win0: number; len0: number; near: { t0: number; t1: number } }
-  interface LayerDrag { kind: 'layer'; id: string; mode: 'move' | 'end'; from: { t0: number; t1: number }; to: { t0: number; t1: number }; x: number; perPx: number; moved: boolean; slop: number }
+  interface CutDrag { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; t0: number; x: number; perPx: number; off: number; moved: boolean; slop: number; at: number; win0: number; len0: number; near: { t0: number; t1: number }; keys?: boolean }
+  interface LayerDrag { kind: 'layer'; id: string; mode: 'move' | 'end'; from: { t0: number; t1: number }; to: { t0: number; t1: number }; x: number; perPx: number; moved: boolean; slop: number; keys?: boolean }
   let track = $state<HTMLDivElement | null>(null);
   let over = $state<HTMLDivElement | null>(null);
   let laneW = $state(0);
+  let head = $state<HTMLElement>();
   let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | CutDrag | LayerDrag>(null);
   let skimT = $state<number | null>(null);
   // the overview in source time: the whole take, the removed spans open with their reason (#459)
@@ -119,6 +124,8 @@
   const stored = Number(readPref(STORE)) || TIMELINE.base;
   const clampH = (v: number) => Math.round(Math.min(TIMELINE.max, Math.max(TIMELINE.min, v)));
   let height = $state(clampH(stored));
+  /** As high as somebody made it; larger text makes it higher, but never so high that the picture has no room. */
+  const tall = $derived(Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0));
   let sizing = $state<{ y: number; h: number } | null>(null);
 
   const dur = $derived(Math.max(duration, 0.001));
@@ -244,7 +251,7 @@
   const crosses = (m: Marker) => m.t1 - m.t0 > 1e-3 && segOf(m.t1 - 1e-3) !== segOf(m.t0);
   /** A cut handle's width, in seconds of the detail: a handle is drawn while all of it is inside the window. */
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  const grip = $derived((coarse ? 48 : 12) / Math.max(1, pxPerS));
+  const grip = $derived((coarse ? 48 : 26) / Math.max(1, pxPerS));
 
   const moved = (i: number, edge: string) => moves.find((m) => m.i === i && m.edge === edge);
   /** A dragged edge in words: "Piece 2 starts 1.20 s earlier, not applied yet". */
@@ -259,6 +266,7 @@
   const tAt = (clientX: number) => clampT(toEdit(open, viewAt(clientX)));
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('[data-cut], .mark, .pin')) return;
+    putDown();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const t = tAt(e.clientX);
     dragging = { kind: 'head', x: e.clientX, t: toView(open, t, dur) };
@@ -266,7 +274,7 @@
     unskim();
   }
   function move(e: PointerEvent) {
-    if (!dragging) return skim(e);
+    if (!dragging || ('keys' in dragging && dragging.keys)) return skim(e); // what the keys carry the pointer leaves alone
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
     if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
     else if (dragging.kind === 'layer') {
@@ -274,20 +282,47 @@
       if (dragging.moved || Math.abs(dx) > dragging.slop) dragging = { ...dragging, moved: true, to: dragged(dragging.from, dragging.mode, dx * dragging.perPx, holdOn, e.altKey ? 0 : 8 * dragging.perPx, dur) };
     } else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: clampT(clampT(dragging.t0 + dragging.off + (e.clientX - dragging.x) * dragging.perPx) - dragging.off) };
   }
-  function up(e?: PointerEvent) {
+  function up(e?: PointerEvent, stay = false) {
     if (dragging?.kind === 'cut') {
       if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
       else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
     }
     if (dragging?.kind === 'layer' && dragging.moved) {
-      if (e?.type === 'pointerup') onlayer?.(dragging.id, dragging.to, dragging.mode);
+      if (e?.type === 'pointerup' || dragging.keys) onlayer?.(dragging.id, dragging.to, dragging.mode, stay);
       dropped = performance.now();
     }
     dragging = null;
   }
+  const byKeys = $derived(!!dragging && 'keys' in dragging && !!dragging.keys);
+  /** What the keys carry is put down where it is before something else starts: the pointer, another control, a command. */
+  function putDown(stay = false) { if (byKeys) { up(undefined, stay); said = ''; } }
+  function takeBack() { dragging = null; said = 'Taken back'; }
+  // put down for a command, it moves neither the playhead nor the selection: the command acts on them
+  onMount(() => commands.carry(() => (byKeys ? { putDown: () => putDown(true), takeBack } : null)));
+  /**
+   * A layer with the keyboard, as a cut handle (cutKey): left and right carry it, up and down make it longer or shorter,
+   * Enter or going on puts it down, Escape takes it back.
+   */
+  function layerKey(e: KeyboardEvent, m: Marker) {
+    const held = dragging?.kind === 'layer' && dragging.keys && dragging.id === m.id ? dragging : null;
+    if (!m.timed || !onlayer || (clicked() && !held) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
+    if (by) {
+      const mode = e.key === 'ArrowUp' || e.key === 'ArrowDown' ? 'end' : 'move';
+      const from = held?.from ?? { t0: m.t0, t1: m.t1 };
+      const to = dragged(held?.to ?? from, mode, by * (e.shiftKey ? 0.5 : 0.1), [], 0, dur);
+      dragging = { kind: 'layer', id: m.id, mode, from, to, x: 0, perPx: 0, moved: true, slop: 0, keys: true };
+      said = `${m.label} at ${fmtTime(to.t0, true)} for ${(to.t1 - to.t0).toFixed(1)} s, Enter puts it here`;
+    } else if (held && e.key === 'Enter') putDown();
+    else if (held && e.key === 'Escape') takeBack();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   let dropped = 0; // the click that ends a drag picks nothing
   function layerDown(e: PointerEvent, m: Marker, mode: 'move' | 'end') {
     if (!m.timed || !onlayer || e.button) return;
+    putDown();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const from = { t0: m.t0, t1: m.t1 };
@@ -297,12 +332,37 @@
   /** How far a press on a cut handle must travel before the handle moves (#458): less is a click, which seeks. */
   const SLOP = { mouse: 4, other: 10 };
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
+    putDown();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const slop = e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other; // a finger or a pen wobbles more than a mouse
     settling = null;
     const perPx = shown / Math.max(1, track?.getBoundingClientRect().width ?? 1);
     dragging = { kind: 'cut', i, edge, t, t0: t, x: e.clientX, perPx, off: viewAt(e.clientX) - edgeAt(open, pieces, i, edge), moved: false, slop, at: tAt(e.clientX), win0: win.t0, len0: Math.max(0, moved(i, edge)?.by ?? 0), near: around };
+  }
+  /**
+   * A cut handle with the keyboard is a drag as well: the arrows carry the edge (a tenth of a second, with Shift half a
+   * second), Enter or going on puts it down, Escape takes it back. Where it is now is said.
+   */
+  let said = $state('');
+  /** Somebody clicked it, to select it or to go there: the arrows stay the page's until Tab brings them here (theme.svelte.ts), or while it is carried. */
+  const clicked = () => document.documentElement.dataset.focus === 'pointer';
+  const carried = (i: number, edge: 'in' | 'out') => (dragging?.kind === 'cut' && dragging.keys && dragging.i === i && dragging.edge === edge ? dragging : null);
+  function cutKey(e: KeyboardEvent, i: number, edge: 'in' | 'out', t: number) {
+    const held = carried(i, edge);
+    if ((clicked() && !held) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.5 : 0.1);
+      settling = null;
+      // from where the edge stands: at the end of the room there is nothing left to walk back
+      const now = liveMove && held ? (edge === 'in' ? pieces[i].out0 - liveMove.by : pieces[i].out1 + liveMove.by) : t;
+      dragging = { ...(held ?? { kind: 'cut', i, edge, t0: t, x: 0, perPx: 0, off: 0, slop: 0, at: t, win0: win.t0, len0: Math.max(0, moved(i, edge)?.by ?? 0), near: around, moved: true, keys: true }), t: clampT(now + by) };
+      void tick().then(() => { said = liveMove && Math.abs(liveMove.by) > 0.005 ? saysMoved(liveMove).replace('not applied yet', 'Enter puts it here') : `Piece ${i + 1} ${edge === 'in' ? 'starts' : 'ends'} where it did`; });
+    } else if (held && e.key === 'Enter') putDown();
+    else if (held && e.key === 'Escape') takeBack();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
   }
   // Touch: a mark is drawn too thin for a finger, so the row takes the tap and picks the mark whose target (at least
   // 44 px wide, the height of its row) holds it; where targets meet, the nearest middle wins.
@@ -341,6 +401,7 @@
   let innerW = $state(0);
   function closeNote() {
     if (!asked) return;
+    if (note?.contains(document.activeElement)) from?.focus();
     asked = null;
     ongone?.(null);
   }
@@ -348,18 +409,42 @@
     if (!inSrc || !source || !over || !partOf) return;
     const r = over.getBoundingClientRect();
     const at = ((e.clientX - r.left) / r.width) * source.duration;
-    const part = source.blocks.find((b) => b.kind === 'gone' && at >= b.src0 && at <= b.src1);
-    if (!part) return;
+    ask(source.blocks.find((b) => b.kind === 'gone' && at >= b.src0 && at <= b.src1));
+  }
+  function ask(part: SourceBlock | undefined) {
+    if (!part || !source || !over || !partOf) return;
+    const r = over.getBoundingClientRect();
     asked = { part, x: r.left + (((part.src0 + part.src1) / 2) * r.width) / source.duration, y: window.innerHeight - r.top + 6 };
     ongone?.(part);
+  }
+  /** The same with the keyboard: Enter on a left-out part asks, the arrows go to the next one, Escape goes back to it. */
+  let note = $state<HTMLElement>();
+  let from: HTMLElement | null = null;
+  function askKey(e: MouseEvent, part: SourceBlock) {
+    if (e.detail) return; // a press with the pointer was answered when it went down
+    from = e.currentTarget as HTMLElement;
+    time = part.out0;
+    ask(part);
+    void tick().then(() => (note?.querySelector<HTMLElement>('button') ?? note)?.focus());
+  }
+  /** A dialog lies over the note: the keys are the dialog's. */
+  const under = () => !!document.activeElement?.closest('[aria-modal="true"], dialog');
+  /** A press opened it and the focus is elsewhere: Tab goes to it first, or it would lie over whatever comes next. */
+  function tabToNote(e: KeyboardEvent) {
+    if (!note || note.contains(document.activeElement) || under()) return;
+    e.preventDefault();
+    from = document.activeElement as HTMLElement | null;
+    (note.querySelector<HTMLElement>('button') ?? note).focus();
   }
   function back() {
     const part = asked?.part;
     closeNote();
     if (part) onback?.(part);
+    if (from) over?.querySelector<HTMLElement>('.srct')?.focus();
   }
   $effect(() => { if (!inSrc) untrack(closeNote); });
   function overDown(e: PointerEvent) {
+    putDown();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragging = { kind: 'over' };
     closeNote();
@@ -398,8 +483,10 @@
     sizing = { y: e.clientY, h: height };
   }
   function sizeMove(e: PointerEvent) {
-    if (sizing) setHeight(sizing.h + (sizing.y - e.clientY));
+    if (sizing) setHeight(sizing.h + (sizing.y - e.clientY) / textScale());
   }
+  /** What a mark says of itself: its kind and time, and the words drawn on it. */
+  const nameOf = (m: Marker) => (m.short && !m.label.includes(m.short) ? `${m.short}, ${m.label}` : m.label);
   function sizeKey(e: KeyboardEvent) {
     const step = e.shiftKey ? 40 : 10;
     if (e.key === 'ArrowUp') setHeight(height + step);
@@ -426,8 +513,13 @@
     data-mark={m.id}
     style="left:{(a / dur) * 100}%;{b > a ? `width:${((b - a) / dur) * 100}%` : ''}"
     title={m.timed ? `${m.label}. Drag to move it, drag its end to make it longer or shorter` : m.label}
-    aria-label={m.label}
-    tabindex="-1"
+    aria-label={nameOf(m)}
+    aria-describedby={m.timed && onlayer ? 'tl-layer-keys' : undefined}
+    tabindex={m.timed && onlayer ? 0 : -1}
+    data-space={m.timed && onlayer ? 'view' : undefined}
+    onkeydown={(e) => layerKey(e, m)}
+    onkeyup={(e) => { if (m.timed && e.key === ' ') e.preventDefault(); }}
+    onblur={() => { if (dragging?.kind === 'layer' && dragging.id === m.id) putDown(); }}
     onpointerdown={(e) => layerDown(e, m, 'move')}
     onpointermove={move}
     onpointerup={up}
@@ -445,7 +537,7 @@
     data-mark={m.id}
     style={place}
     title={m.label}
-    aria-label={m.label}
+    aria-label={nameOf(m)}
     tabindex="-1"
     onclick={() => onmarker?.(m.id)}
   >{#if (m.t1 - m.t0) * pxPerS >= 48}{m.short ?? m.label}{/if}</button>
@@ -454,20 +546,20 @@
 <svelte:window
   bind:innerWidth={innerW}
   onpointerdown={(e) => { if (asked && !(e.target as Element).closest('.why, .overview')) closeNote(); }}
-  onkeydowncapture={(e) => { if (asked && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNote(); } }}
+  onkeydowncapture={(e) => { if (asked && e.key === 'Escape' && !under()) { e.preventDefault(); e.stopPropagation(); closeNote(); } else if (asked && e.key === 'Tab') tabToNote(e); }}
   onresize={closeNote}
 />
 
 {#if asked && partOf}
   {@const say = partOf(asked.part)}
-  <div class="why" bind:clientWidth={noteW} role="dialog" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
+  <div class="why" use:closeOnLeave={() => { asked = null; ongone?.(null); }} bind:this={note} bind:clientWidth={noteW} role="dialog" tabindex="-1" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
     <p>{say.why} <span class="num">{(asked.part.src1 - asked.part.src0).toFixed(1)} s</span></p>
     {#if say.said}<p class="said">“{say.said}”</p>{/if}
     {#if onback}<button class="btn sm" onclick={back}>Bring it back</button>{/if}
   </div>
 {/if}
 
-<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="{Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0)}px" style:--tracks={tracks.length || 1}>
+<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="min({tall / 16}rem, max({tall}px, 38dvh))" style:--tracks={tracks.length || 1}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">
@@ -482,9 +574,11 @@
       {/each}
       {#if source}
         <!-- the same blocks in both views: in edit time a removed span has no width, so toggling animates it open or shut -->
-        <div class="blocks" aria-hidden={!inSrc}>
+        <div class="blocks" role="group" aria-label="The whole take" aria-hidden={!inSrc} use:roving>
           {#each source.blocks as b, i (i)}
-            <i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.reason}</span>{/if}</i>
+            {@const place = `left:${inSrc ? srcPct(b.src0) : pct(b.out0)};width:${inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}`}
+            {#if b.kind === 'gone' && partOf}<button class="blk gone" data-rove disabled={!inSrc} data-reason={b.reason} title={inSrc ? b.label : undefined} aria-label="Left out: {b.reason}, {(b.src1 - b.src0).toFixed(1)} s" style={place} onclick={(e) => askKey(e, b)}><span>{b.reason}</span></button>
+            {:else}<i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style={place}>{#if b.kind === 'gone'}<span>{b.reason}</span>{/if}</i>{/if}
           {/each}
           <i class="srchead" style="left:{srcPct(editToSource(source, time))}"></i>
         </div>
@@ -514,6 +608,7 @@
       </div>
 
       <span class="lab">Voice</span>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="lane wave"
         bind:this={track}
@@ -522,15 +617,21 @@
         onpointermove={move}
         onpointerup={up}
         onpointercancel={up}
-        role="slider"
-        tabindex="0"
-        aria-label="Playhead"
-        aria-valuemin={0}
-        aria-valuemax={Math.round(dur)}
-        aria-valuenow={Math.round(time)}
-        aria-valuetext={fmtTime(time, true)}
-        onkeydown={key}
+        onmousedown={(e) => { if (!(e.target as Element).closest('[data-cut]')) { e.preventDefault(); head?.focus({ preventScroll: true }); } }}
       >
+        <!-- the playhead for the keyboard; it holds nothing, the cut handles stand beside it -->
+        <div
+          class="head-stop"
+          bind:this={head}
+          role="slider"
+          tabindex="0"
+          aria-label="Playhead"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(dur)}
+          aria-valuenow={Math.round(time)}
+          aria-valuetext={fmtTime(time, true)}
+          onkeydown={key}
+        ></div>
         <div class="strip" style={strip}>
           {#each segments as seg, k (k)}
             <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
@@ -562,10 +663,14 @@
                 <button
                   class="handle {edge}"
                   class:moved={live || !!moved(i, edge)}
-                  data-cut
+                  data-cut="{i}-{edge}"
+                  data-space="view"
                   style="transform:translateX({v * pxPerS}px)"
                   aria-label="Drag the {edge === 'in' ? 'start' : 'end'} of piece {i + 1}"
                   title={moved(i, edge) ? saysMoved(moved(i, edge)!) : undefined}
+                  aria-describedby="tl-cut-keys"
+                  onkeydown={(e) => cutKey(e, i, edge, t)}
+                  onblur={() => { if (carried(i, edge)) putDown(); }}
                   onpointerdown={(e) => cutDown(e, i, edge, t)}
                   onpointermove={move}
                   onpointerup={up}
@@ -575,6 +680,7 @@
             {/each}
           {/if}
         </div>
+        {#if editCuts}<p class="sr-only" id="tl-cut-keys">Left and right carry it by a tenth of a second, with Shift by half a second. Enter puts it down, Escape takes it back.</p>{/if}
         {#if !wavePath}<div class="nowave">The waveform appears once the audio is mixed</div>{/if}
       </div>
 
@@ -630,6 +736,8 @@
       </div>
     </div>
   </div>
+  <p class="sr-only" id="tl-layer-keys">Left and right carry it by a tenth of a second, up and down make it longer or shorter, with Shift by half a second. Enter puts it down, Escape takes it back.</p>
+  <div class="sr-only" aria-live="polite" data-testid="cut-said">{said}</div>
   <div class="headwrap" aria-hidden="true">
     {#if !split || (headAt >= win.t0 && headAt <= win.t1)}<div class="playhead" class:below={inSrc} class:split data-testid="playhead" style="left:{split ? ((headAt - win.t0) / shown) * 100 : (headAt / viewDur) * 100}%"><i></i></div>{/if}
     {#if skimT !== null}<div class="skim" style="left:{((toView(open, skimT, dur) - win.t0) / shown) * 100}%"></div>{/if}
@@ -637,30 +745,32 @@
 </section>
 
 <style>
-  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 88px; --over: 40px; --gap: 3px; }
+  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 5.5rem; --over: 2.5rem; --gap: 3px; }
   .grip { position: absolute; z-index: 4; top: -4px; right: 0; left: 0; height: 8px; cursor: row-resize; touch-action: none; }
   .grip::after { content: ''; position: absolute; top: 3px; right: 0; left: 0; height: 2px; background: transparent; transition: background-color var(--m-fast) var(--ease); }
   .grip:hover::after, .sizing .grip::after { background: var(--c-line-strong); }
   .grip:focus-visible { outline: none; }
   .grip:focus-visible::after { background: var(--c-focus); }
   .rows { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: var(--over) minmax(0, 1fr); row-gap: var(--gap); height: 100%; }
-  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px 28px 16px; row-gap: var(--gap); min-height: 0; }
+  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 1.25rem minmax(1.25rem, 1fr) 1.5rem 1.75rem 1rem; row-gap: var(--gap); min-height: 0; }
   .lab { align-self: center; padding-left: var(--s-5); color: var(--c-faint); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.06em; line-height: var(--lh-micro); text-transform: uppercase; white-space: nowrap; }
   .overview { position: relative; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); cursor: ew-resize; touch-action: none; }
   .overview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .overview path { stroke: var(--c-faint); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.35; }
   /* source time (#459): kept pieces and removed spans; the blocks slide between the two layouts */
-  .srct { position: absolute; z-index: 1; top: 50%; right: 4px; transform: translateY(-50%); height: 24px; padding: 0 var(--s-3); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-surface); color: var(--c-muted); font-size: var(--fs-micro); cursor: pointer; }
+  .srct { position: absolute; z-index: 1; top: 50%; right: 4px; transform: translateY(-50%); height: 1.5rem; padding: 0 var(--s-3); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-surface); color: var(--c-muted); font-size: var(--fs-micro); cursor: pointer; }
   .srct[aria-pressed='true'] { border-color: var(--c-line-strong); color: var(--c-text); }
   .blocks { position: absolute; inset: 0; pointer-events: none; }
   .blk { position: absolute; top: 4px; bottom: 4px; overflow: hidden; border-radius: var(--r-xs); transition: left var(--m-panel) var(--ease), width var(--m-panel) var(--ease), opacity var(--m-panel) var(--ease); }
+  button.blk { padding: 0; border: 0; text-align: left; font-style: italic; }
+  button.blk:focus-visible { z-index: 1; outline-offset: -2px; }
   .blk.kept { opacity: 0; background: color-mix(in oklch, var(--c-text) 34%, transparent); }
   .blk.gone { background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 40%, transparent) 0 4px, transparent 4px 8px); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
   .src .blk.kept { opacity: 1; }
   .src .blocks { pointer-events: auto; }
   .blk span { position: absolute; left: 3px; bottom: 1px; color: var(--c-muted); font-size: var(--fs-micro); line-height: var(--lh-micro); white-space: nowrap; opacity: 0; transition: opacity var(--m-panel) var(--ease); }
   .src .blk span { opacity: 1; }
-  .why { position: fixed; z-index: 60; display: grid; gap: var(--s-3); justify-items: start; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: var(--s-4) var(--s-5); transform: translateX(-50%); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-surface); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .why { position: fixed; z-index: 60; display: grid; gap: var(--s-3); justify-items: start; width: max-content; max-width: min(20rem, calc(100vw - 16px)); padding: var(--s-4) var(--s-5); transform: translateX(-50%); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-surface); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why p { margin: 0; }
   .why .num, .why .said { color: var(--c-muted); }
   .why .said { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
@@ -680,7 +790,7 @@
   .stretch { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
   .stretch > :global(*) { pointer-events: auto; }
   .stretch.live { will-change: transform; }
-  .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 500 var(--fs-micro) / 20px 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
+  .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 500 var(--fs-micro) / 1.25rem 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
   .ruler span { position: absolute; padding-left: var(--s-2); border-left: 1px solid var(--c-line); white-space: nowrap; }
   .lane { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); }
   .wave { cursor: ew-resize; touch-action: none; }
@@ -691,10 +801,17 @@
   .pause { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 45%, transparent) 0 2px, transparent 2px 6px); }
   .cut { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-line-strong); }
   .cut.jump { width: 2px; margin-left: -1px; background: var(--c-text); }
-  .handle { position: absolute; left: 0; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); cursor: ew-resize; touch-action: none; }
+  .head-stop { position: absolute; inset: 0; }
+  .head-stop:focus-visible { outline-offset: -2px; }
+  /* 24 px to take hold of, 8 px to see */
+  .handle { position: absolute; left: 0; top: 4px; bottom: 4px; width: 24px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; cursor: ew-resize; touch-action: none; }
+  .handle::before { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 8px; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
   /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
-  .handle.out { margin-left: -10px; }
-  .handle.moved { z-index: 1; background: var(--c-you); }
+  .handle.out { margin-left: -24px; }
+  .handle.out::before { left: auto; right: 2px; }
+  .handle:focus-visible, .handle.moved { z-index: 1; }
+  .handle:focus-visible { outline-offset: -1px; }
+  .handle.moved::before { background: var(--c-you); }
   /* what a drag brings in is filled, what it leaves out is hatched, until it is applied or dropped */
   .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-you) 45%, transparent); }
   .changed.less { background: repeating-linear-gradient(135deg, var(--c-you) 0 2px, transparent 2px 6px); }
@@ -707,14 +824,13 @@
   .wave .changed svg { right: auto; }
   .wave .changed.in svg { right: 0; left: auto; }
   .wave .changed path { stroke: var(--c-text); }
-  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-you-text); font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 24px; text-align: center; white-space: nowrap; }
-  .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
-  .handle.out::after { inset: -8px -2px -8px -12px; }
-  .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
+  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-you-text); font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5rem; text-align: center; white-space: nowrap; }
+  .handle::after { content: ''; position: absolute; inset: -8px 0; }
+  .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 1.125rem; white-space: nowrap; }
   /* one span per decision; its fill says its state: kept is solid, unsure has a broken edge, rejected is hollow and struck through; the one you picked has the gold ring */
-  .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
-  .two .mark { top: 1px; height: 12px; line-height: 12px; }
-  .two .mark.low { top: 15px; }
+  .mark { position: absolute; top: 4px; height: 1.25rem; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 1.25rem; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
+  .two .mark { top: 1px; height: 0.75rem; line-height: 0.75rem; }
+  .two .mark.low { top: calc(0.75rem + 3px); }
   .mark.point { width: 4px; margin-left: -2px; padding: 0; background: var(--c-faint); }
   .mark.kept { background: color-mix(in srgb, var(--c-text) 62%, var(--c-raised)); color: var(--c-bg); }
   .mark.kept.point { background: var(--c-text); }
@@ -724,10 +840,11 @@
   .mark:hover { background: color-mix(in srgb, var(--c-text) 24%, var(--c-raised)); }
   .mark.kept:hover { background: color-mix(in srgb, var(--c-text) 76%, var(--c-raised)); }
   .mark.current { z-index: 1; box-shadow: 0 0 0 1px var(--c-you), inset 0 0 0 1px var(--c-you), inset 0 0 0 2px var(--c-surface); }
-  .tracks .detail { grid-template-rows: 20px minmax(20px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
+  .tracks .detail { grid-template-rows: 1.25rem minmax(1.25rem, 1fr) 1.5rem repeat(var(--tracks), 1.375rem) 1rem; }
   .tracks .mark { top: 1px; }
   /* a layer that can be moved shows its end as something to hold; a change that waits has the colour of a person's change */
   .mark.timed { cursor: grab; touch-action: pan-y; }
+  .mark:focus-visible { z-index: 2; outline-offset: -2px; }
   .mark.held { z-index: 2; cursor: grabbing; }
   .mark.changed-mark { box-shadow: inset 0 0 0 1px var(--c-you); }
   .mark .end { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; }
@@ -749,37 +866,33 @@
   @media (pointer: coarse) {
     .grip { display: none; }
     .mark, .pin { pointer-events: none; min-height: 0; min-width: 0; }
-    .handle { min-width: 44px; min-height: 44px; margin-left: 0; background: transparent; box-shadow: none; }
+    .handle { min-width: 44px; min-height: 44px; }
     .handle.out { margin-left: -44px; }
-    .handle::after, .handle.out::after { inset: -8px 0; }
-    .handle.out::before { left: auto; right: 2px; }
-    .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
-    .handle.moved { background: transparent; }
-    .handle.moved::before { background: var(--c-you); }
-    .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
-    .tracks .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
+    .handle::before { width: 10px; }
+    .detail { grid-template-rows: 1.25rem minmax(44px, 1fr) 1.5rem 1.75rem 1rem; }
+    .tracks .detail { grid-template-rows: 1.25rem minmax(44px, 1fr) 1.5rem repeat(var(--tracks), 1.375rem) 1rem; }
     .mark.timed.current { pointer-events: auto; } /* a finger picks a layer first, then drags it */
     .mark .end { width: 28px; }
-    .tl:has(.srct) { --over: 44px; }
+    .tl:has(.srct) { --over: max(44px, 2.5rem); }
     .srct { height: 44px; min-width: 44px; right: 0; }
   }
   /* one column, so the page scrolls: a row of marks is as high as a finger needs, and the timeline grows with it */
-  @media (pointer: coarse) and (max-width: 1099px) {
+  @media (pointer: coarse) and (max-width: 68.6875em) {
     .tl { height: auto; }
     .rows { grid-template-rows: var(--over) auto; height: auto; }
-    .detail { grid-template-rows: 20px 64px 24px auto auto; }
-    .tracks .detail { grid-template-rows: 20px 64px 24px repeat(var(--tracks), auto) auto; }
+    .detail { grid-template-rows: 1.25rem 4rem 1.5rem auto auto; }
+    .tracks .detail { grid-template-rows: 1.25rem 4rem 1.5rem repeat(var(--tracks), auto) auto; }
     .marks { height: var(--h-touch); }
     .marks .mark { top: 12px; }
     .marks.two { height: calc(2 * var(--h-touch)); }
-    .marks.two .mark { top: 12px; height: 20px; line-height: 20px; }
+    .marks.two .mark { top: 12px; height: 1.25rem; line-height: 1.25rem; }
     .marks.two .mark.low { top: calc(var(--h-touch) + 12px); }
     .pins { height: 16px; }
     .pins.some { height: var(--h-touch); }
     .pins.some .pin { top: 17px; }
   }
-  @media (max-width: 600px) {
-    .tl { --lab: 78px; padding-right: var(--s-4); }
+  @media (max-width: 37.5em) {
+    .tl { --lab: 4.875rem; padding-right: var(--s-4); }
     .lab { padding-left: var(--s-4); }
   }
 </style>

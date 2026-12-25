@@ -118,6 +118,30 @@ Use the browser's **Add to Home Screen** action for a standalone window. Rushes 
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
 
+## Use it with the keyboard, a screen reader or large text
+
+Everything in the studio works without a mouse, from a new project to the finished video and its file.
+
+- **Tab** goes through the page in the order you see it, and a gold ring shows where you are. The first stop is **Skip to
+  the page**, past the sidebar; in Review, **Skip the decisions** goes past the list to the video.
+- **Enter** or **Space** presses the button that has the ring. A link opens with **Enter** only. On a link, a decision, a
+  part of the storyboard, an output, a picture and what the arrow keys move, **Space** belongs to the page: it plays the
+  video, or shows the picture large. Tabs and choices are one stop: the arrow keys move inside them, as they do in a
+  menu.
+- **Escape** closes a dialog or a menu, and you are back where you were.
+- **Ctrl+K** (Cmd+K on a Mac) finds any command by its name, and **?** lists the shortcuts of the page. Change a shortcut,
+  or switch it off, under **Settings**, **Shortcuts**.
+- In Review, the up and down arrows go from decision to decision, **A** keeps and **R** rejects. With **Edit cuts** on, the
+  arrow keys carry the edge of a piece by a tenth of a second (with Shift by half a second); **Enter** puts it down,
+  **Escape** or Undo takes it back. Going on, or saving, puts it down as well.
+- A graphic or a clip that lies over the picture is carried the same way: Tab to it on the timeline, left
+  and right move it, up and down change how long it stays.
+- To mark a part of the picture, choose a shape and press Shift+Tab until the picture has the ring. **Enter** puts the shape
+  down, the arrow keys move it, Shift with the arrows changes its size (or moves the tip of an arrow), **Delete** takes it away.
+
+The studio follows what you set in your browser and your system: larger text (up to 200 %), more
+contrast, less motion, light or dark. The last three also have a switch under **Settings**, **Appearance**.
+
 ## Play and change the edit before it is made
 
 As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,
@@ -159,7 +183,8 @@ approvals, or every change was refused or had changed since you reviewed it), no
 ## Lengthen or shorten a piece of the cut
 
 In the review view, **Edit cuts** shows a grip at the start and end of every kept piece on the timeline. Drag one
-outwards over words the cut left out and they come back; drag it inwards over words the piece holds and they go.
+outwards over words the cut left out and they come back; drag it inwards over words the piece holds and they go. With
+the keyboard, Tab to a grip and carry it with the arrow keys; **Enter** puts it down.
 
 The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
 say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you

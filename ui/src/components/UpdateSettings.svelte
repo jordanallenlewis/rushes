@@ -80,7 +80,7 @@
   dl div { display: flex; gap: var(--s-5); padding: var(--s-2) 0; }
   dt { flex: none; width: 96px; color: var(--c-muted); }
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; user-select: text; }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .state .btn, .about .btn, .link { min-height: var(--h-touch); }
     .state > .btn { flex: 1 1 100%; }
   }

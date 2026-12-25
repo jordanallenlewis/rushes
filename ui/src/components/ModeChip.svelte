@@ -3,6 +3,7 @@
   import { autonomy, type Autonomy } from '../lib/autonomy.svelte';
   import AutonomyDial from './AutonomyDial.svelte';
   import Icon from './Icon.svelte';
+  import { closeOnLeave } from '../lib/focusTrap';
 
   // One mode control in every state: a compact chip that opens a small menu. Before a run it chooses the mode for the
   // next run; while a run is live it only reports the mode that run was started with.
@@ -19,7 +20,7 @@
 
 <svelte:window onclick={(e) => { if (open && root && !root.contains(e.target as Node)) open = false; }} onkeydown={key} />
 
-<details class="mode" class:inline bind:this={root} bind:open>
+<details class="mode" class:inline bind:this={root} bind:open use:closeOnLeave={() => (open = false)}>
   <summary aria-label="How often to ask: {names[shown]}">How often to ask <b>{names[shown]}</b><Icon name="chevron-down" size={12} /></summary>
   {#if open}<div class="pop panel">
     {#if liveMode}
@@ -37,7 +38,7 @@
   summary::-webkit-details-marker { display: none; }
   summary b { color: var(--c-text); font-weight: 500; }
   @media (pointer: coarse) { summary { min-height: 44px; } }
-  .pop { position: absolute; z-index: 45; top: calc(100% + var(--s-4)); right: 0; width: 340px; padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-4); background: var(--c-raised); }
+  .pop { position: absolute; z-index: 45; top: calc(100% + var(--s-4)); right: 0; width: 21.25rem; max-width: calc(100vw - 2 * var(--s-4)); padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-4); background: var(--c-raised); }
   .pop p { margin: 0; color: var(--c-text); font-size: var(--fs-sm); }
   .pop .help { color: var(--c-muted); }
   .inline summary { min-height: var(--h-sm); border: 0; color: var(--c-text); }
@@ -45,4 +46,5 @@
   .inline summary b { flex: 1; color: var(--c-muted); }
   .inline .pop { position: static; width: auto; padding: var(--s-4); border: 0; background: transparent; box-shadow: none; }
   @media (pointer: coarse) { .inline summary { min-height: var(--h-touch); } }
+  @media (max-width: 37.5em) { .mode:not(.inline) .pop { position: fixed; top: auto; right: var(--s-4); left: var(--s-4); width: auto; } }
 </style>
