@@ -306,6 +306,12 @@ def by_water(way: np.ndarray, middle: float) -> np.ndarray | None:
         i = np.clip(np.floor(q).astype(int), 0, (w - 1, h - 1))
         return free[i[:, 1], i[:, 0]]
 
+    def open_sea(q: np.ndarray) -> np.ndarray:
+        i = np.clip(np.floor(q).astype(int), 0, (w - 1, h - 1))
+        port = np.minimum(np.hypot(*(q - at[0]).T), np.hypot(*(q - at[-1]).T)) / FINE
+        return free[i[:, 1], i[:, 0]] & (room[i[:, 1], i[:, 0]] >= np.minimum(0.35, 0.3 * port))
+
+    at = sea.straight(at, open_sea, 0.5)
     for _ in range(120):  # smooth, but never onto land, nor from one side of a cape to the other
         mid = at.copy()
         mid[1:-1] = (at[:-2] + 2 * at[1:-1] + at[2:]) / 4

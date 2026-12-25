@@ -18,6 +18,8 @@ Invariants:
 - It points where it goes and never flips. Test: tests/test_scenes_route.py::test_it_points_where_it_goes
 - A ship's way that crosses land is no way. Test: tests/test_scenes_route.py::test_a_way_over_land_is_refused
 - Such a scene is not made. Test: tests/test_scenes_route.py::test_the_scene_is_not_made_when_the_way_would_cross_land
+- A place is in the picture when it is named.
+  Test: tests/test_scenes_route.py::test_a_place_is_in_the_picture_when_it_is_named
 - It stops beside the last place. Test: tests/test_scenes_route.py::test_it_stops_beside_its_port
 - The longer leg gets the more time. Test: tests/test_scenes_route.py::test_a_leg_takes_as_long_as_it_is
 - Names stay sharp while the map goes by. Test: tests/test_scenes_route.py::test_names_are_never_blurred
@@ -204,6 +206,7 @@ class Trip:
     wide_at: float = 0.0  # when the whole way is seen
     push: float = PUSH  # how much closer it comes after the last place
     _goes: Any = None
+    _opens: Any = None  # how the camera goes back, where it has to be sooner than usual
 
     def far(self, f: Any) -> Any:
         """How far along the way it is at ``f``, 0 to 1."""
@@ -228,7 +231,9 @@ class Trip:
         """How much of the last view there is at ``f``."""
         if self._goes is None:
             return 1.0
-        a, b = self.leaves, self.wide_at
+        a, b = min(self.leaves, self.names[0].f + 0.25 * self.fps), self.wide_at
+        if self._opens is not None:
+            return float(np.clip(self._opens(min(max(f, a), b)), 0, 1))
         return glide((f - a) / max(1.0, b - a)) ** 0.9
 
     def view(self, f: float) -> View:
@@ -242,13 +247,16 @@ class Trip:
         per = math.exp(math.log(per0) * (1 - u) + math.log(per1) * u)
         head = self.head * u
         here = np.array(self.last[:2])
-        if self._goes is not None:  # what travels is in the middle first, and in the end where the last view has it
-            end = View(*here, per1, self.steep, cx, cy, self.head)(self.at([1 - self.gaps[1]]))[0, :2]
-            if f > self.comes:
-                more = 0.7 * self.push * _on((f - self.comes) / max(1.0, self.frames - self.comes))
-                end = end + (np.array([cx, 0.56 * self.high]) - end) * more
-            spot = np.array([cx, 0.62 * self.high]) * (1 - u) + end * u
-            here = self.at(self.mid(f)) - View(0.0, 0.0, per * slow, self.steep, cx, cy, head).back(*spot)
+        if self._goes is not None:  # it goes with what travels first, and then back to the view of all of the way
+            near = self.at(self.mid(f)) - View(0.0, 0.0, per * slow, self.steep, cx, cy, head).back(cx, 0.62 * self.high)
+            part = (1 / per0 - 1 / per) / (1 / per0 - 1 / per1)
+            here = near + (here - near) * part
+            if f > self.comes:  # in the end it goes on towards where the way ends
+                u = _on((f - self.comes) / max(1.0, self.frames - self.comes))
+                port = View(*self.last[:2], per1, self.steep, cx, cy, self.head)(self.at([1 - self.gaps[1]]))[0, :2]
+                to = port + (np.array([cx, 0.56 * self.high]) - port) * 0.7 * self.push * u
+                closer = View(0.0, 0.0, per1 * (1.0 + self.push * u), self.steep, cx, cy, self.head).back(*to)
+                here = here + self.at(1 - self.gaps[1]) - closer - self.last[:2]
         a, b = self.rises
         if b > a and f < b:  # up from the ground
             v = glide((f - a) / (b - a))
@@ -375,6 +383,8 @@ class Planner:
         self._last()
         if legs and t.rider is not None:
             self._ends()
+        if legs:
+            self._open()
         self._close()
         self._names()
         t.flash = min((float(on[s["word"]]) for s in steps if s["do"] == "number"), default=1e9)
@@ -408,6 +418,27 @@ class Planner:
         first, last = 0.62 * t._long(0.0) / (v / CLOSE) / t.length, (0.5 * t._long(1.0) + 20.0) / v / t.length
         much = max(1.0, (first + last) / 0.5)
         t.gaps = (first / much, last / much)
+
+    def _open(self) -> None:
+        """The camera goes back as soon as the next place needs it: a place is in the picture when it is named."""
+        from scipy.interpolate import PchipInterpolator  # noqa: PLC0415
+
+        t, fps = self.trip, self.fps
+        xs, us = [min(t.leaves, t.names[0].f + 0.25 * fps)], [0.0]
+        for n in t.names[1:]:
+            f = n.f + 0.06 * fps
+            if not xs[-1] + 2 < f < t.wide_at - 2:
+                continue
+            usual = t._share(f)
+            for u in np.linspace(usual, 1, 40):
+                t._opens = lambda _, u=u: u
+                x, y = t.view(f)(n.at)[0, :2]
+                if 0.10 * self.w < x < 0.90 * self.w and 0.12 * self.h < y < self.floor - 0.10 * self.h:
+                    break
+            t._opens = None
+            xs.append(f), us.append(max(us[-1], float(u)))
+        if len(xs) > 1:
+            t._opens = PchipInterpolator([xs[0] - 9.0, *xs, t.wide_at, t.wide_at + 9.0], [0.0, *us, 1.0, 1.0])
 
     def _close(self) -> None:
         """The camera comes closer in the end only as far as the whole way stays well inside the picture."""

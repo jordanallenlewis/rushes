@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import functools
 import math
+from collections.abc import Callable
 
 import cv2
 import numpy as np
@@ -118,6 +119,27 @@ def _port(lon: float, lat: float) -> int | None:
     return int(y[k] * cols + x[k]) if d[k] <= HARBOUR else None
 
 
+def straight(at: np.ndarray, clear: Callable[[np.ndarray], np.ndarray], step: float) -> np.ndarray:
+    """A way from cell to cell without the corners that only the cells have: from each point straight to the last one that
+    can be reached so. ``clear``: which points may be crossed; ``step``: how close they are looked at."""
+    out, i, n = [at[0]], 0, len(at)
+    while i < n - 1:
+        good, wide = i + 1, 2
+        tries = [i + 1]
+        while tries[-1] < n - 1:  # further and further, then closer round the last that could be reached
+            tries.append(min(n - 1, i + wide))
+            wide = max(wide + 1, int(wide * 1.3))
+        for j in reversed(tries):
+            m = max(2, math.ceil(float(np.hypot(*(at[j] - at[i]))) / step))
+            if j == i + 1 or clear(at[i] + (at[j] - at[i]) * np.linspace(0, 1, m)[:, None]).all():
+                good = j
+                break
+        m = max(2, math.ceil(float(np.hypot(*(at[good] - at[i]))) / (2 * step)))
+        out += list(at[i] + (at[good] - at[i]) * np.linspace(0, 1, m)[1:, None])
+        i = good
+    return np.array(out)
+
+
 @functools.lru_cache(maxsize=64)
 def way(a: tuple[float, float], b: tuple[float, float]) -> tuple[tuple[float, float], ...] | None:
     """The way by sea from port to port as (lon, lat), the longitude running on over the date line; None if there is none."""
@@ -135,6 +157,16 @@ def way(a: tuple[float, float], b: tuple[float, float]) -> tuple[tuple[float, fl
     cols = _sea()[0].shape[1]
     at = np.array([[(c % cols + 0.5) * CELL - 180, NORTH - (c // cols + 0.5) * CELL] for c in reversed(cells)])
     at[:, 0] = np.degrees(np.unwrap(np.radians(at[:, 0])))
+    # straight over the open sea, but no closer to a coast than it is there anyway
+    off = np.array([room(*p) for p in at])
+    keep = min(1.5, float(np.median(off)))
+    ends = np.array([at[0], at[-1]])
+
+    def clear(q: np.ndarray) -> np.ndarray:
+        port = np.min([np.hypot(*(q - e).T) for e in ends], 0)
+        return np.array([wet(*p) and room(*p) >= min(keep, 0.4 * d) for p, d in zip(q, port)])
+
+    at = straight(at, clear, CELL / 2)
     for _ in range(40):  # smooth, but never onto land
         mid = at.copy()
         mid[1:-1] = (at[:-2] + 2 * at[1:-1] + at[2:]) / 4

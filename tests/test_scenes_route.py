@@ -102,6 +102,14 @@ def test_names_are_never_blurred(routed):
     assert least < 2.0
 
 
+def test_a_place_is_in_the_picture_when_it_is_named(routed):
+    t = routed.trip
+    for n in t.names:
+        f = n.f + 0.1 * t.fps
+        x, y = t.view(f)(n.at)[0, :2]
+        assert 0.08 * t.wide < x < 0.92 * t.wide and 0.08 * t.high < y < 0.85 * t.high, n.text
+
+
 def test_it_stops_beside_its_port(routed):
     t = routed.trip
     f = t.frames - 1
