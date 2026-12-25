@@ -1,5 +1,5 @@
 """The studio's page about versions, the room left for a project, and what goes on now: ``/api/updates``,
-``/api/takes/{take}/room`` and ``/api/going``.
+``/api/updates/edits`` (what an update would make again), ``/api/takes/{take}/room`` and ``/api/going``.
 
 Nothing here installs anything. The desktop app updates itself and hears only its own window; any other installation is
 updated by hand (``rushes.newest``)."""
@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from .. import newest
+from .. import newest, open_edit
 from ..contract import RushesError
 from .going import Going
 
@@ -46,7 +46,16 @@ def routes(
     take_dir: Callable[[str], Path],
     ui_dir: Path | None,
     going: Going,
+    root: Path,
 ) -> list[Route]:
+    held: dict[str, Any] = {}  # "Update after this edit": the steps of the version that waits
+
+    def waits() -> int:
+        """How many edits the update waits for. The person finishes them, so nothing here ends it but that."""
+        return len(open_edit.before_update(root, held["steps"])["edits"]) if held else 0
+
+    going.sources.append(("person", waits))
+
     def answer(request: Request, state: dict[str, Any]) -> Response:
         return ok("serve updates", state | {"page": page_script(ui_dir), "here": is_here(request)})
 
@@ -72,6 +81,22 @@ def routes(
             raise RushesError("usage", "unknown field", fix='send {} or {"auto": true}')
         return answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False)))
 
+    @handle("serve updates edits")
+    async def edits_ep(request: Request) -> Response:
+        """The edits in work that would lose finished steps to an update. ``steps``: those of the new version, as the
+        app's release list has them; without it those of the newest release the engine knows. ``wait``: whether the update
+        waits until these edits are finished (``person`` in ``/api/going``)."""
+        owner(request)
+        sent = await body(request)
+        if set(sent) - {"steps", "wait"} or not isinstance(sent.get("wait", False), bool):
+            raise RushesError("usage", "unknown field", fix='send {"steps": {...}, "wait": true}, both optional')
+        theirs = open_edit.known_steps(sent["steps"]) if "steps" in sent else await anyio.to_thread.run_sync(newest.steps)
+        if "wait" in sent:
+            held.clear()
+            held.update({"steps": theirs} if sent["wait"] else {})
+        got = await anyio.to_thread.run_sync(open_edit.before_update, root, theirs)
+        return ok("serve updates edits", got | {"waits": bool(held)})
+
     @handle("serve room")
     async def room_ep(request: Request) -> Response:
         folder = take_dir(request.path_params["take"])
@@ -92,5 +117,6 @@ def routes(
         Route("/api/going", going_ep, methods=["GET", "POST"]),
         Route("/api/updates", updates_ep, methods=["GET", "POST"]),
         Route("/api/updates/check", check_ep, methods=["POST"]),
+        Route("/api/updates/edits", edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/room", room_ep),
     ]

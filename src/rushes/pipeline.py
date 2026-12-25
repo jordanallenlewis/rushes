@@ -467,6 +467,7 @@ class Ctx:
             importlib.import_module(".edit_log", __package__).settle(self.take)
         except (OSError, RushesError) as e:
             log(f"edits: the history could not be read ({e}); edits.json is used as it is")
+        self.profile = _open_edit().frozen(self.profile, self.outdir)  # an update changes no default inside an edit
         if f.exists():
             values = read_artifact(f, "edits").get("profile") or {}
             if values:
@@ -584,6 +585,11 @@ class _Declared(dict):
         return super().__contains__(key)
 
 
+def _open_edit() -> Any:
+    """``rushes.open_edit``, by name: what it knows of older versions is in no stage's code."""
+    return importlib.import_module(".open_edit", __package__)
+
+
 STATE_SCHEMA = "rushes.state/2"
 
 
@@ -651,24 +657,36 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     """The recorded key of a finished stage while its result still stands, else None. The devices in front decide
     ``"auto"`` values, so a key computed now changes when a worker comes or goes. Here the recorded choice
     (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
-    code, inputs, settings. Asks no worker anything."""
+    code, inputs, settings. Asks no worker anything. In an open edit the code may also be that of the Rushes that made
+    the result, with the stage version of now (``rushes.open_edit``)."""
     chosen = record.get("chosen")
-    if record.get("status") != "done" or not record.get("key") or not chosen or not engine_in_use(ctx, st):
+    if record.get("status") != "done" or not record.get("key"):
         return None
-    from .engines import builtin_ports  # noqa: PLC0415
-    from .engines.ports import material_fingerprint, port  # noqa: PLC0415
+    view, fp = ctx, None
+    if chosen:
+        if not engine_in_use(ctx, st):
+            return None
+        from .engines import builtin_ports  # noqa: PLC0415
+        from .engines.ports import material_fingerprint, port  # noqa: PLC0415
 
-    builtin_ports()
-    eng = port(st.engine or "").engines().get(chosen["engine"])
-    if eng is None:
+        builtin_ports()
+        eng = port(st.engine or "").engines().get(chosen["engine"])
+        if eng is None:
+            return None
+        material = {**chosen["material"], **getattr(eng, "code_material", {})}
+        fp = material_fingerprint(eng.manifest, chosen["backend"], material)
+        if chosen["params"]:
+            fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
+        view = ctx.for_stage(st.name)
+        view.chosen_engine = chosen["engine"]
+        if cache_key(view, st, fp) == record["key"]:
+            return record["key"]
+    made = _open_edit().carried(ctx, st, record, tool_fingerprint(st.tool))
+    if made is None:
         return None
-    material = {**chosen["material"], **getattr(eng, "code_material", {})}
-    fp = material_fingerprint(eng.manifest, chosen["backend"], material)
-    if chosen["params"]:
-        fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
-    view = ctx.for_stage(st.name)
-    view.chosen_engine = chosen["engine"]
-    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+    # the key it was planned with stands for a fallback's own, as it did there (``_run_stage``)
+    key = cache_key(view, st, fp, made=made)
+    return key if key in (record["key"], record.get("planned_key")) else None
 
 
 def _retried(ctx: Ctx, record: dict) -> bool:
@@ -718,7 +736,9 @@ def _file_id(p: Path) -> list[int] | None:
     return [st.st_size, st.st_mtime_ns] if p.is_file() else None
 
 
-def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None, *, asked: bool = False) -> list[str]:
+def _input_fps(
+    ctx: Ctx, paths: list[Path], consumer: str | None = None, *, asked: bool = False, sections: tuple[str, ...] | None = None
+) -> list[str]:
     """Input fingerprints (ADR 0005). Rushes (files outside the run folder) are hashed in full. A file a stage wrote is
     keyed by the producer's recorded stage key (``state.json`` ``files``), as long as the file is still the one that
     stage wrote (same size and mtime); otherwise, and for a stage's own earlier output (scan rewrites edl.json), the
@@ -728,12 +748,13 @@ def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None, *, aske
     hash (matte.json lists work/matte/<range>.mkv; camoverlay and bokeh read the alphas through it), so an index that
     came out byte-identical over changed alphas must still re-run its consumers. The producer's key vouches for both.
     The decisions in ``CONTENT_KEYED`` list no media and are the exception. Of the take's edits.json only
-    the sections ``consumer`` declares count.
+    the sections ``consumer`` declares count (``sections``: these instead).
 
     ``asked``: a file the consumer rewrites is keyed as it was handed over, by the stage that makes it (``asked_key``)."""
     paths = [Path(p) for p in paths]
     edits = Path(ctx.take) / "edits.json"
-    sections = REGISTRY[consumer].edits if consumer in REGISTRY else None
+    if sections is None:
+        sections = REGISTRY[consumer].edits if consumer in REGISTRY else None
     is_rush = [p.is_file() and not p.is_relative_to(ctx.outdir) and p != edits for p in paths]
     hashes = iter(rush_hashes([p for p, r in zip(paths, is_rush) if r], hashes_memo(ctx.outdir)))
     produced = load_state(ctx).get("files") or {}
@@ -880,10 +901,9 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
-    """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
-    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
-    values = ctx.profile.subset(st.reads)
+def _key_settings(ctx: Ctx, st: Stage, reads: list[str]) -> dict:
+    """The settings in the key of a stage that reads ``reads``, with what follows from them."""
+    values = ctx.profile.subset(reads)
     if st.key_values:
         values = st.key_values(ctx, values)
     if "llm.provider" in values:
@@ -896,6 +916,24 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         from .job_report import recommendations  # noqa: PLC0415
 
         values["llm.job_order"] = recommendations()
+    return values
+
+
+def cache_key(
+    ctx: Ctx,
+    st: Stage,
+    engine_fp: str | None = None,
+    *,
+    frames_on: str | None = None,
+    asked: bool = False,
+    made: dict | None = None,
+) -> str:
+    """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
+    every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it).
+    ``made``: as an earlier Rushes computed it, whose code and reads these are (``open_edit.carried``)."""
+    values = _key_settings(ctx, st, st.reads if made is None else sorted({*st.reads, *made["reads"]}))
+    if made is not None:
+        values = {k: v for k, v in values.items() if k not in made["new"]} | made["own"]
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
     return stage_key(
@@ -903,9 +941,10 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         st.version,
         st.module or "rushes.pipeline",
         engine_fp if engine_fp is not None else _engine_fp(ctx, st),
-        tool_fingerprint(st.tool),
+        tool_fingerprint(st.tool) if made is None else made["tool"],
         values,
-        _input_fps(ctx, st.input_paths(ctx), st.name, asked=asked),
+        _input_fps(ctx, st.input_paths(ctx), st.name, asked=asked, sections=None if made is None else tuple(made["edits"])),
+        code=None if made is None else made["code"],
     )
 
 
@@ -1049,6 +1088,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "before",
             "asked_key",
             "without_model",
+            "made_of",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1150,6 +1190,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.name == "render" and not _signoff_gate(ctx):
         return False
+    if prev.get("status") == "done" and not force and _open_edit().read(ctx.outdir) and _open_edit().changed(st, prev):
+        ctx.events.notice("notice", "The update changed how this step works, so it is made again.")
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
@@ -1218,6 +1260,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
+        info["made_of"] = _open_edit().made_of(st, tool_fingerprint(st.tool), _key_settings(ctx, st, st.reads))
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
@@ -1353,6 +1396,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         names = only or STAGE_NAMES[STAGE_NAMES.index(start or STAGE_NAMES[0]) : STAGE_NAMES.index(stop or STAGE_NAMES[-1]) + 1]
         ctx.events.refused(ctx.outdir, names, e, take=str(ctx.take), profile=ctx.profile.name)
         raise
+    first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
+    names = only or STAGE_NAMES[first : last + 1]
     try:
         # the take's edits.json, shared with every profile: no feedback apply rewrites it while this run reads it
         with _edits_lock(ctx):
@@ -1362,35 +1407,55 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
-            ran = ctx._shared["ran"] = set()
-            ok = _run(ctx, start, stop, force, only)
-            if ok:
-                first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
-                importlib.import_module(".kept", __package__).remember(ctx, only or STAGE_NAMES[first : last + 1])
-            heal = ctx._shared.pop("qa_heal", None)
-            if ok or not heal or ctx.p("review.signoff", False):
-                return ok
-            if not (heal := _useful_heal(ctx, heal, ran)):
-                log("qa: no automatic repair would change this result; not rendering again")
-                return ok
-            restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
-            retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
-            if not heal.get("overlays") and not _repair_changes_the_edit(ctx, heal, restart):
-                log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
-                ctx.failed = "qa"
-                return False
-            if heal.get("edges") or heal.get("overlays"):
-                jsave(ctx.w("qa-heal.json"), heal)
-            log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
-            ctx.events.notice(
-                "notice",
-                f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
-            )
-            return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
+            ctx._shared["ran"] = set()
+            _open_edit().begin(ctx, load_stages())
+            ok = _run_and_repair(ctx, start, stop, force, only, names)
+            if _edit_is_over(ctx, names, ok):
+                _open_edit().end(ctx)
+            return ok
     finally:
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
+
+
+def _edit_is_over(ctx: Ctx, names: list[str], ok: bool) -> bool:
+    """The video is finished, or a step failed. A run that waits for its person, was stopped or did only a part leaves
+    the edit open."""
+    if not ok:
+        rec = load_state(ctx)["stages"].get(ctx.failed or "") or {}
+        ran = ctx.failed == "qa" or ctx.failed in ctx._shared["ran"]
+        return ran and rec.get("status") == "failed" and rec.get("kind") != "interrupted"
+    kept, skip = importlib.import_module(".kept", __package__), ctx.p("stages.skip") or []
+    return all(n in names or n in skip or kept.finished(ctx, st) for n, st in load_stages().items())
+
+
+def _run_and_repair(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None, names: list[str]) -> bool:
+    """The run, and once more from the step that QA's own repair changes."""
+    ran = ctx._shared["ran"]
+    ok = _run(ctx, start, stop, force, only)
+    if ok:
+        importlib.import_module(".kept", __package__).remember(ctx, names)
+    heal = ctx._shared.pop("qa_heal", None)
+    if ok or not heal or ctx.p("review.signoff", False):
+        return ok
+    if not (heal := _useful_heal(ctx, heal, ran)):
+        log("qa: no automatic repair would change this result; not rendering again")
+        return ok
+    restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
+    retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
+    if not heal.get("overlays") and not _repair_changes_the_edit(ctx, heal, restart):
+        log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
+        ctx.failed = "qa"
+        return False
+    if heal.get("edges") or heal.get("overlays"):
+        jsave(ctx.w("qa-heal.json"), heal)
+    log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
+    ctx.events.notice(
+        "notice",
+        f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
+    )
+    return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
 
 
 def _repair_changes_the_edit(ctx: Ctx, heal: dict, restart: str) -> bool:

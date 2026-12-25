@@ -2748,7 +2748,7 @@ def build_app(cfg: Config) -> Starlette:
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going)
     from .updates import routes as update_routes  # noqa: PLC0415
 
-    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going, root)
 
     def downloads() -> int:
         there = [local_parts, *([s.worker.preparation] if (s := shared.get("on")) else [])]

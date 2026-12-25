@@ -63,6 +63,8 @@ pub struct Work {
     /// Feedback being applied, or an answer to it.
     pub feedback: usize,
     pub downloads: usize,
+    /// Edits an update waits for, because it would make their finished steps again. Quitting ends nothing of them.
+    pub person: usize,
     /// Anything else the engine is busy with, also what a newer one has a name for.
     pub other: usize,
 }
@@ -87,6 +89,7 @@ impl Work {
                 "upload" => &mut work.uploads,
                 "feedback" => &mut work.feedback,
                 "download" => &mut work.downloads,
+                "person" => &mut work.person,
                 _ => &mut work.other,
             } += count;
         }
@@ -176,7 +179,7 @@ pub enum Do {
 }
 
 pub fn decide(event: Event, now: Now) -> Do {
-    let quit = if now.work.is_none() {
+    let quit = if now.work.going().is_none() {
         Do::Quit
     } else {
         Do::AskStop
@@ -266,6 +269,7 @@ mod tests {
         uploads: 0,
         feedback: 0,
         downloads: 0,
+        person: 0,
         other: 0,
     };
     const EDIT: Work = Work { runs: 1, ..NONE };
@@ -417,6 +421,10 @@ mod tests {
             assert!(!one(kind).is_none(), "{kind}");
             assert!(one(kind).going().unwrap().contains(says), "{kind}");
         }
+        // an update waits for an edit that waits for its person; quitting ends nothing of it, so nothing is asked
+        let person = one("person");
+        assert!(!person.is_none() && person.going().is_none());
+        assert_eq!(question(Some(person), "Quitting stops it."), None);
         assert_eq!(of(r#"{"busy": false, "work": []}"#), Some(NONE));
         assert!(!of(r#"{"busy": true, "work": []}"#).unwrap().is_none());
         for bad in [

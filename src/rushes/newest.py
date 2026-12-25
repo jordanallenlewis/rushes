@@ -4,6 +4,7 @@ The desktop app updates itself (desktop/src-tauri/src/update.rs) and then ``meth
 GitHub in that case. Every other installation is updated by its package manager, so Rushes only says that there is a newer
 version and names the one command. It asks GitHub when the person presses Check for updates, or once a day while the
 studio is open if they switched that on. It is off at first. The request says nothing about the person or their videos.
+With a newer release it reads what the steps of that release are made from, to say whether an open edit keeps its own.
 """
 
 from __future__ import annotations
@@ -23,12 +24,15 @@ from typing import Any
 
 from . import __version__, settings
 from .cache import file_lock
+from .open_edit import known_steps
 from .readiness import update_method
 from .util import jload, jsave, log
 
 PROJECT = "https://github.com/jordanallenlewis/rushes"
 LATEST = PROJECT.replace("github.com", "api.github.com/repos") + "/releases/latest"  # never a pre-release
 RELEASES = f"{PROJECT}/releases"
+# what each step of a release makes its results from (rushes.open_edit), as the release's own code has it
+STEPS = PROJECT.replace("github.com", "raw.githubusercontent.com") + "/v{version}/src/rushes/data/steps.json"
 MAX_BYTES = 1 << 20
 AUTO_EVERY_S = 24 * 3600
 SUMMARY_MAX = 240
@@ -202,6 +206,22 @@ def _ask() -> dict:
         return {"tag_name": answer.geturl().rstrip("/").rsplit("/", 1)[-1]}
 
 
+def _steps(version: str) -> dict | None:
+    """The steps of a release; None when it does not say them, or cannot be asked now."""
+    request = urllib.request.Request(STEPS.format(version=version), headers={"user-agent": "rushes"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as answer:  # noqa: S310 - the constant https address above
+            return known_steps(json.loads(answer.read(MAX_BYTES)))
+    except (OSError, ValueError) as e:
+        log(f"update check: what {version} changes is not known ({e})")
+        return None
+
+
+def steps() -> dict | None:
+    """The steps of the newest release, as the last check found them."""
+    return known_steps(_saved().get("steps"))
+
+
 def check(auto: bool = False) -> dict[str, Any]:
     """Ask GitHub now, and keep the answer. ``auto``: only when that is switched on and a day has passed."""
     now = state()
@@ -219,5 +239,6 @@ def check(auto: bool = False) -> dict[str, Any]:
         limited = isinstance(e, urllib.error.HTTPError) and e.code in (403, 429)
         why = "GitHub asks to wait. Try again in an hour." if limited else "GitHub could not be reached."
         return now | {"why": why}
-    _save({"checked": int(time.time()), "newest": version, "summary": summary(found.get("body") or "")})
+    more = {"steps": _steps(version) if newer(version) else None}
+    _save({"checked": int(time.time()), "newest": version, "summary": summary(found.get("body") or ""), **more})
     return state()

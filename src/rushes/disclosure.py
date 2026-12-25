@@ -55,6 +55,7 @@ OUTBOUND = {
     "rushes.deps:_get": "no take data: version check",
     "rushes.deps:_remote_size": "no take data: version check",
     "rushes.newest:_ask": "no take data: asks GitHub for the newest release, when the person asks or switched that on",
+    "rushes.newest:_steps": "no take data: reads what the steps of the newest release are made from, after that check",
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",

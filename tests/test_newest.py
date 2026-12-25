@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import newest
+from rushes import newest, open_edit
 
 NOTES = "Rushes 9.1 finds every pause.\n\n### Added\n\n- x"
 
@@ -28,8 +28,14 @@ def github(tmp_path, monkeypatch):
         asked = 0
         page = None
         said = {"tag_name": "v9.1.0", "body": NOTES}
+        steps = None  # what the release's steps are made from; None: it does not say
 
     def answer(request, timeout):
+        if "/steps.json" in request.full_url:
+            assert request.full_url == newest.STEPS.format(version="9.1.0") and set(request.headers) == {"User-agent"}
+            if Hub.steps is None:
+                raise urllib.error.HTTPError(request.full_url, 404, "not found", None, None)
+            return io.BytesIO(json.dumps(Hub.steps).encode())
         Hub.asked += 1
         assert timeout and request.headers["User-agent"] == "rushes" and set(request.headers) <= {"User-agent", "Accept"}
         if request.full_url != newest.LATEST:
@@ -125,6 +131,75 @@ def test_a_network_that_asked_too_often_still_gets_the_version(github):
     github.page = newest.RELEASES + "/tag/v9.1.0"
     s = newest.check()
     assert (s["newest"], s["summary"], s["why"]) == ("9.1.0", "", None)
+
+
+OURS = json.loads(open_edit.STEPS.read_text(encoding="utf-8"))
+NEXT = {**OURS, "matte": {**OURS["matte"], "is": "another"}}  # the next version cuts people out in another way
+
+
+def test_a_check_reads_what_the_release_changes(github):
+    github.steps = NEXT
+    newest.check()
+    assert newest.steps() == NEXT and "steps" not in newest.state()
+    github.steps = {"matte": "?"}
+    newest.check()
+    assert newest.steps() is None, "not what a release says, so it is not known"
+
+
+@pytest.fixture
+def held(root):  # noqa: F811
+    """``take1``, stopped for its person: the words and the cut-out are finished."""
+    run = root / "take1" / "_rushes" / "talking-head"
+    run.mkdir(parents=True, exist_ok=True)
+    made = lambda n: {"status": "done", "key": n, "made_of": {"version": 1}}  # noqa: E731
+    stages = {n: made(n) for n in ("ingest", "transcribe", "cut", "matte", "bokeh")} | {"render": {"status": "held"}}
+    (run / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "stages": stages, "history": []}))
+    deps = {"cut": ["transcribe"], "matte": ["cut"], "bokeh": ["matte"]}
+    open_edit._write(run, {"schema": open_edit.SCHEMA, "open": True, "deps": deps, "builds": [], "chosen": []})
+    return run
+
+
+SAYS = "Updating now makes 2 finished steps of “take1” again: person cut-out, blur."
+
+
+def test_the_update_waits_for_an_edit_it_would_make_again(github, root, held):  # noqa: F811
+    c = make_client(root)
+    ask = lambda **body: c.post("/api/updates/edits", json=body, headers=AUTH).json()["data"]  # noqa: E731
+    going = lambda: c.get("/api/going", headers=AUTH).json()["data"]  # noqa: E731
+    got = ask(steps=NEXT)
+    assert got["say"] == SAYS and not got["waits"]
+    assert [(e["take"], e["running"], e["again"]) for e in got["edits"]] == [("take1", False, ["matte", "bokeh"])]
+    assert ask(steps=OURS) == {"edits": [], "say": None, "waits": False}
+    assert ask(steps=None)["say"] == "This update may make the finished steps of “take1” again."
+    assert not going()["busy"], "nobody asked the update to wait"
+    ask(steps=NEXT, wait=True)
+    assert going()["work"] == [{"kind": "person", "count": 1}]
+    ask(steps=NEXT, wait=False)
+    assert not going()["busy"]
+    ask(steps=NEXT, wait=True)
+    was = open_edit.read(held)
+    open_edit._write(held, {**was, "open": False})
+    assert not going()["busy"], "the edit is finished, so the update goes on"
+    open_edit._write(held, was)
+    github.steps = NEXT
+    newest.check()
+    assert ask()["say"] == SAYS, "without the app, by the newest release the engine knows"
+
+
+def test_rushes_update_says_it_and_waits_by_default(github, root, held, capsys):  # noqa: F811
+    from rushes.cli import main
+
+    github.steps = NEXT
+    assert main(["update", str(root)]) == 0
+    said = capsys.readouterr().out
+    assert SAYS in said and "Update after this edit" in said and "pip install" not in said
+    assert main(["update", str(root), "--now"]) == 0
+    said = capsys.readouterr().out
+    assert SAYS in said and "pip install" in said
+    github.steps = OURS
+    assert main(["update", str(root), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["newest"] == "9.1.0" and data["edits"] == [] and not data["after_this_edit"] and data["command"]
 
 
 def test_the_desktop_app_looks_for_itself(github, monkeypatch):

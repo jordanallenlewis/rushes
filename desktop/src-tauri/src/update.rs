@@ -12,6 +12,7 @@
 
 use rushes_desktop_core::background::Work;
 use rushes_desktop_core::updates::{self, Ask, Asked, Later, Phase, Still, Told};
+use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -225,6 +226,7 @@ fn look(app: &AppHandle, asked: Asked) -> bool {
         return false;
     };
     let (version, summary) = (update.version.clone(), updates::summary(&update.raw_json));
+    let steps = updates::steps(&update.raw_json);
     let here = {
         let mut found = lock(&updates.found);
         let file = found
@@ -241,6 +243,7 @@ fn look(app: &AppHandle, asked: Asked) -> bool {
         t.phase = if here { Phase::Ready } else { Phase::Available };
         t.next = Some(version);
         t.summary = summary;
+        t.steps = steps;
     });
     true
 }
@@ -421,8 +424,17 @@ fn recheck(app: &AppHandle, version: &str, signature: &str) -> Result<Still, Str
     Ok(updates::still((version, signature), now))
 }
 
-/// For the app's own dialogs: nothing goes on and nothing can begin, or the user agreed to stop it.
-fn may_restart(app: &AppHandle) -> bool {
+/// For the app's own dialogs: no open edit loses finished steps, nothing goes on and nothing can begin, or the user agreed
+/// to stop it. The studio's page asks the first by itself, and offers to update now all the same.
+fn may_restart(app: &AppHandle, manifest: &Value) -> bool {
+    if let Some(what) = app.state::<Shared>().loses(updates::steps(manifest)) {
+        say(
+            app,
+            "Update after this edit",
+            &format!("{what}\n\nFinish the edit first, then update. To update now all the same, open Settings, Updates."),
+        );
+        return false;
+    }
     may_stop_runs(app, "Stop it and update", "Updating stops it.")
 }
 
@@ -574,7 +586,9 @@ pub fn by_hand(app: &AppHandle) {
                     if ask(&app, "Update Rushes", &text, "Update and restart", "Later") {
                         let result = download(&update).and_then(|file| {
                             match recheck(&app, &update.version, &update.signature)? {
-                                Still::There if may_restart(&app) => install(&app, &update, file),
+                                Still::There if may_restart(&app, &update.raw_json) => {
+                                    install(&app, &update, file)
+                                }
                                 Still::There => Ok(()), // the work goes on
                                 Still::Gone => Err(called_back(&update.version)),
                                 Still::Other => {
@@ -705,8 +719,12 @@ fn look_quietly(app: &AppHandle, told: &mut String) {
     let text = format!("Rushes {version} is downloaded. Restarting takes a moment.");
     if ask(app, "Update Rushes", &text, "Restart now", "Later") {
         let _one = lock(&updates.working);
-        match still_offered(app) {
-            Still::There if may_restart(app) => install_found(app),
+        let offered = still_offered(app);
+        let manifest = lock(&updates.found)
+            .as_ref()
+            .map_or(Value::Null, |f| f.update.raw_json.clone());
+        match offered {
+            Still::There if may_restart(app, &manifest) => install_found(app),
             Still::There | Still::Other => return, // the work goes on, or the next look finds the newer one
             Still::Gone => {}
         }

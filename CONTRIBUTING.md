@@ -89,6 +89,10 @@ uv run rushes profile schema --markdown > docs/profile-reference.md
 
 After changing `components/registry.yaml`: `uv run rushes deps docs`.
 
+After changing what a stage declares (`@stage(...)`) or an engine: `uv run python scripts/gen_steps.py`. Raise the stage's
+`version` when the results of the code before are wrong; an edit somebody is in the middle of keeps them otherwise
+([why](docs/explanation/caching.md#an-open-edit-survives-an-update)).
+
 ### Real footage regressions
 
 When a bug depends on camera noise, compression or a change of view that generated frames miss, add a small

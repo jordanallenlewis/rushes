@@ -57,7 +57,9 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
 3. A new profile key goes in `schema.py` and `data/profiles/base.toml`, then regenerate
    `data/schema/profile.schema.json` and `docs/profile-reference.md` (`rushes profile schema [--markdown]`); tests
    check they are in sync.
-4. A stage declares every profile section or key it reads in `@stage(reads=...)`; the cache depends on it.
+4. A stage declares every profile section or key it reads in `@stage(reads=...)`; the cache depends on it. Raise its
+   `version` when older results are wrong: an open edit keeps them through an update otherwise. Then run
+   `scripts/gen_steps.py`.
 5. Uploaders always send privacy explicitly, default private, read it back; public needs an explicit flag; tests cover it.
 6. No personal data, hostnames, absolute home paths, secrets or tracking links anywhere in the repository.
 7. Only CC0 / public-domain media (US government works such as NASA footage count), with a MANIFEST.md.

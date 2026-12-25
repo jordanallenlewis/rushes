@@ -908,7 +908,7 @@ let doing = []; // POST /mock/going: what else goes on beside the runs
 route('POST', '/mock/going', async (req, res) => { doing = (await body(req)).work; send(res, 200, env('mock going', { work: doing })); });
 liveRoute('GET', '/api/going', 'going', 'serve going', () => {
   const edits = [...runs.values()].filter((r) => ['running', 'paused'].includes(view(r).state)).length;
-  const work = [...(edits ? [{ kind: 'edit', count: edits }] : []), ...doing.map((kind) => ({ kind, count: 1 }))];
+  const work = [...(edits ? [{ kind: 'edit', count: edits }] : []), ...(updateWaits && losing.edits.length ? [{ kind: 'person', count: losing.edits.length }] : []), ...doing.map((kind) => ({ kind, count: 1 }))];
   return { busy: work.length > 0, closed: false, work };
 });
 liveRoute('GET', '/api/updates', 'updates', 'serve updates', versionsNow);
@@ -919,6 +919,10 @@ liveRoute('POST', '/api/updates/check', 'updates', 'serve updates check', (b) =>
   Object.assign(versions, { checked: Math.floor(Date.now() / 1000), newest: versions.version }, finds);
   return versionsNow();
 });
+// what an update would make again (rushes.open_edit): POST /mock/losing {say, edits}
+let losing = { edits: [], say: null }; let updateWaits = false;
+route('POST', '/mock/losing', async (req, res) => { losing = await body(req); updateWaits = false; send(res, 200, env('mock losing', losing)); });
+liveRoute('POST', '/api/updates/edits', 'updates', 'serve updates edits', (b) => { updateWaits = b.wait ?? updateWaits; return { ...losing, waits: updateWaits }; });
 liveRoute('GET', '/api/takes/{take}/room', 'updates', 'serve room', () => room);
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: hardware.name, workers: workerRows(), sharing }));
 liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No devices found.' }));

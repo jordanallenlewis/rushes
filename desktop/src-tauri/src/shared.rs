@@ -6,7 +6,7 @@ use rushes_desktop_core::environment::{self, Os};
 use rushes_desktop_core::managed::{Bundle, Engines};
 use rushes_desktop_core::restarts::Restarts;
 use rushes_desktop_core::state::State;
-use rushes_desktop_core::{http, runs};
+use rushes_desktop_core::{http, runs, updates};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -275,6 +275,18 @@ impl Shared {
         if let Some(ready) = self.ready() {
             let _ = self.set_closed(&ready, true);
         }
+    }
+
+    /// What an update to a version with these steps would make again, in a sentence (`rushes.open_edit`).
+    pub fn loses(&self, steps: Option<serde_json::Value>) -> Option<String> {
+        let body = serde_json::json!({ "steps": steps }).to_string();
+        let answer = http::post(
+            &self.ready()?,
+            "/api/updates/edits",
+            &body,
+            Duration::from_secs(10),
+        );
+        updates::loses(&answer.ok()?.body)
     }
 
     fn set_closed(&self, ready: &Ready, closed: bool) -> io::Result<http::Answer> {
