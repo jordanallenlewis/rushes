@@ -413,8 +413,8 @@ def globe(p: Page) -> None:
             "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": (1 if s.y else SMALL) if p.doc.get("trail") else 0,
         },
     })  # fmt: skip
-    if near and p.tall:  # it stays between the words and the source, like a map of a part of the world
-        node["clip"] = [[[0, v, "lin"]] for v in (-50.0, words[3] + 50, p.w + 50, p.foot - 4)]
+    if near and p.tall:  # it begins under the words and runs down behind the captions
+        node["clip"] = [[[0, v, "lin"]] for v in (-50.0, words[3] + 50, p.w + 50, p.h + 50)]
     p.nodes.insert(0, p.nodes.pop())  # everything that is written lies on it
     for n, row in enumerate(order):
         p.stands_for(node, "ball", row, s.lat, copy=n)
