@@ -315,8 +315,10 @@ def speech_like(seconds, sr=48000, seed=0):
 
 
 @pytest.mark.parametrize("fps", [24000 / 1001, 25.0, 30.0, 60.0])
-def test_the_check_passes_many_joins_of_short_pieces_and_finds_the_shifted_ones(tmp_path, fps):
-    """A long edit rounds a few samples away from the plan, and a piece of 0.6 s is shorter than what is looked at."""
+@pytest.mark.parametrize(("joins", "fade"), [("crossfade", 30), ("fade", 80), ("fade", 200), ("roomtone", 60), ("roomtone", 200)])
+def test_the_check_passes_many_joins_of_short_pieces_and_finds_the_shifted_ones(tmp_path, fps, joins, fade):
+    """A long edit rounds a few samples away from the plan, and a piece of 0.6 s is shorter than what is looked at. The
+    parts may fade for longer than an offset lasts (``cut.fade_ms``)."""
     from types import SimpleNamespace
 
     from rushes.stages.cut import place
@@ -330,11 +332,12 @@ def test_the_check_passes_many_joins_of_short_pieces_and_finds_the_shifted_ones(
         pieces.append({"src0": round(round(t * fps) / fps, 4), "src1": round(round((t + n) * fps) / fps, 4)})
         t += n + rng.uniform(0.2, 0.6)
     pieces = place(pieces, fps)
+    keys = {"audio.joins": joins, "cut.fade_ms": fade}
 
     def gate(played):
-        splice(tmp_path / "voice.wav", played, 30, tmp_path / "voice_edit.wav")
+        splice(tmp_path / "voice.wav", played, fade, tmp_path / "voice_edit.wav", joins=joins)
         r = SimpleNamespace(edl={"pieces": pieces}, fps=fps, gates={}, info={}, master=tmp_path / "none", master_json={})
-        r.ctx = SimpleNamespace(w=lambda f: tmp_path / f)
+        r.ctx = SimpleNamespace(w=lambda f: tmp_path / f, p=lambda key, default=None: keys.get(key, default))
         join_sync_gate(r)
         return r.gates["join_sync"], r.info["join_sync"]
 
@@ -344,7 +347,9 @@ def test_the_check_passes_many_joins_of_short_pieces_and_finds_the_shifted_ones(
     for k in range(3, len(moved), 6):
         moved[k]["split"] = {"s": rng.choice([-1, 1]) * timeline.sound_shift(4, fps)}
     bad, info = gate(moved)
-    assert not bad and {w["piece"] for w in info["wrong"]} >= set(range(3, len(moved), 6))
+    moved_ones, found = set(range(3, len(moved), 6)), {w["piece"] for w in info["wrong"]}
+    # what lies in a long fade is hard to place: there the check would rather pass a join than fail a good one
+    assert not bad and (found >= moved_ones if joins == "crossfade" else len(found & moved_ones) >= 3), found
 
 
 def test_a_click_the_splice_takes_out_is_no_fault(tmp_path):

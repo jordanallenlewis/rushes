@@ -2474,7 +2474,9 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
 
 JOIN_LOOK_S = 0.7  # the sound around a join is compared this far on both sides
 JOIN_TOLERANCE_F = 1.0  # frames the sound or the picture may change away from where the plan has it
-JOIN_FADE_S = 0.025  # nor is this heard, however short a frame is: the fade at a join (``audio.fade_ms``) lies on it
+JOIN_FADE_S = 0.025  # nor is this heard, however short a frame is: the fade at a join (``cut.fade_ms``) lies on it
+JOIN_FADED_S = 0.04  # where both sides fade for long, the change itself is this hard to place
+JOIN_LONG_FADE_MS = 40  # a longer fade of the parts themselves (``audio.joins`` fade, roomtone) is allowed for
 JOIN_SHOWS = 3.0  # mean luma (0..255) the two sides of a join differ by where its picture can be judged
 JOIN_LOOKS = 40  # straight joins whose picture is looked at in the master
 JOIN_QUIET = 3e-5  # a difference in level (full scale) under this between the two sides cannot be heard or measured
@@ -2484,38 +2486,47 @@ JOIN_ALIGN = 3  # samples the splice and the plan may round apart
 JOIN_EDGE_S = 0.03  # the fade at the far end of a piece is no part of what is compared
 
 
-def _join_slack_s(fps: float) -> float:
-    return max(JOIN_TOLERANCE_F / fps, JOIN_FADE_S)
+def _join_slack_s(fps: float, faded: bool = False) -> float:
+    return max(JOIN_TOLERANCE_F / fps, JOIN_FADED_S if faded else JOIN_FADE_S)
 
 
 def sound_change(
-    heard: np.ndarray, before: np.ndarray, after: np.ndarray, sr: int, planned: float, fps: float, left: int | None = None
-) -> float | None:
+    heard: np.ndarray, before: np.ndarray, after: np.ndarray, sr: int, planned: float, fps: float, left: int | None = None,
+    faded: bool = False,
+) -> float | None:  # fmt: skip
     """How many frames after the picture's cut the sound of the spliced voice changes from one side to the other.
     ``heard``: the spliced voice around that cut, which is ``left`` samples in (default: the middle); ``before`` and
     ``after``: the recording at the same moments, as it runs on across the end of the one piece and up to the start of the
     other, each with ``JOIN_ALIGN`` samples more at both ends. The sound changes where following first the one and then the
     other explains what is heard best. ``planned``: seconds the plan has it later. None where that cannot be told: the two
-    sides sound alike between there and the plan, or what is heard there is neither (a click the splice took out)."""
+    sides sound alike between there and the plan, or what is heard there is neither (a click the splice took out).
+    ``faded``: the splice fades both sides at the join for longer than the check allows for anyway (``cut.fade_ms``), so
+    what is softer than the recording there still counts as that side."""
     n = len(heard) // 2 if left is None else left
 
-    def off(side: np.ndarray, part: slice) -> np.ndarray:
-        """The squared error of following ``side``, at the lag that fits its own end of the stretch best."""
-        lags = [np.square(heard - side[i : i + len(heard)], dtype=np.float64) for i in range(2 * JOIN_ALIGN + 1)]
-        return min(lags, key=lambda e: float(e[part].sum()))
+    # every few milliseconds have one vote, however loud: the splice takes clicks out of a pause and fades at the join
+    step = max(1, round(JOIN_VOTE_S * sr))
+    edges = np.arange(0, len(heard), step)
+    added = lambda x, y: np.add.reduceat(x.astype(np.float64) * y, edges)  # noqa: E731
 
-    want, slack = min(max(n + round(planned * sr), 0), len(heard)), round(_join_slack_s(fps) * sr)
-    ea, eb = (
+    def off(side: np.ndarray, part: slice) -> tuple[np.ndarray, np.ndarray]:
+        """The squared error of following ``side``, per sample and per vote, at the lag that fits its own end of the stretch
+        best."""
+        lags = [side[i : i + len(heard)] for i in range(2 * JOIN_ALIGN + 1)]
+        best = min(lags, key=lambda s: float(np.square(heard[part] - s[part], dtype=np.float64).sum()))
+        power, both = added(best, best), added(heard, best)
+        gain = np.clip(both / np.maximum(power, 1e-60), 0.0, 1.0) if faded else 1.0
+        votes = np.maximum(added(heard, heard) - 2 * gain * both + gain**2 * power, 0.0)
+        return np.square(heard - best, dtype=np.float64), votes
+
+    want, slack = min(max(n + round(planned * sr), 0), len(heard)), round(_join_slack_s(fps, faded) * sr)
+    (ea, sa), (eb, sb) = (
         off(before, slice(0, max(1, min(n, want) - slack))),
         off(after, slice(min(len(heard) - 1, max(n, want) + slack), None)),
     )
     late = _all_late(heard, np.concatenate([before[JOIN_ALIGN : JOIN_ALIGN + want], after[JOIN_ALIGN + want : -JOIN_ALIGN]]))
     if late is not None and abs(late) > slack:
         return round((want + late - n) * fps / sr, 2)
-    # every few milliseconds have one vote, however loud: the splice takes clicks out of a pause and fades at the join
-    step = max(1, round(JOIN_VOTE_S * sr))
-    edges = np.arange(0, len(heard), step)
-    sa, sb = np.add.reduceat(ea, edges), np.add.reduceat(eb, edges)
     told = np.maximum(sa, sb) > 2 * step * JOIN_QUIET**2
     after_it = np.where(told, sa**2 / np.maximum(sa**2 + sb**2, 1e-60), 0.5)  # 0: heard as the one side has it, 1: as the other
     cost = np.concatenate([[0.0], np.cumsum(after_it)]) + np.concatenate([np.cumsum(1 - after_it[::-1])[::-1], [0.0]])
@@ -2564,6 +2575,7 @@ def join_sync_gate(r: QARun) -> None:
     changes = planned_changes(r) | _scenes_shown(r) if looked else set()
     head, rows, wrong = round(master_offset_s(r.edl, r.master_json) * r.fps), [], []
     starts = _heard_starts(pieces, rates[voice], sr)
+    faded = str(r.ctx.p("audio.joins", "crossfade")) != "crossfade" and float(r.ctx.p("cut.fade_ms", 30)) > JOIN_LONG_FADE_MS
     for k, (p, q) in enumerate(zip(pieces, pieces[1:]), 1):
         split = q.get("split") or {}
         if int(p["f1"]) != int(q["f0"]) or p.get("loud") or abs(float(q["src0"]) - float(p["src1"])) < 0.5 / r.fps:
@@ -2572,7 +2584,7 @@ def join_sync_gate(r: QARun) -> None:
         cut, look, edge = starts[k][0] - round(plan * sr), round(JOIN_LOOK_S * sr), round(JOIN_EDGE_S * sr)
         # no further than the two pieces are heard: behind them comes the next join
         left, right = min(look, cut - starts[k - 1][0] - edge), min(look, starts[k][1] - cut - edge)
-        got, least = None, max(sr // 40, round((abs(plan) + _join_slack_s(r.fps)) * sr))
+        got, least = None, max(sr // 40, round((abs(plan) + _join_slack_s(r.fps, faded)) * sr))
         if min(left, right) >= least:
             at = (
                 (edit, cut, 0),
@@ -2580,10 +2592,10 @@ def join_sync_gate(r: QARun) -> None:
                 (voice, round(float(q["src0"]) * sr), JOIN_ALIGN),
             )
             parts = [_sound_at(f, t - left - more, left + right + 2 * more, sr, rates[f]) for f, t, more in at]
-            got = sound_change(*parts, sr, plan, r.fps, left)
+            got = sound_change(*parts, sr, plan, r.fps, left, faded)
         row = {"piece": k, "out": round(float(q["out0"]), 3), "planned_frames": round(plan * r.fps, 2), "measured_frames": got}
         rows.append(row)
-        off = got is not None and abs(got - plan * r.fps) > _join_slack_s(r.fps) * r.fps + 0.05
+        off = got is not None and abs(got - plan * r.fps) > _join_slack_s(r.fps, faded) * r.fps + 0.05
         if k in looked:
             seen = _join_picture(r, head + int(q["f0"]), changes)
             if seen is not None and abs(seen) > JOIN_TOLERANCE_F and not _join_shows(r, k, seen):
@@ -5154,6 +5166,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         "render.intro",
         "stages.skip",
         "audio.chain",
+        *("audio.joins", "cut.fade_ms"),  # join_sync: how long the parts fade at a join
         "picture.layout",
         *("audio.denoise", "sound.sfx", "sound.sfx_source"),
         *("audio.music", "sound.library", "sound.music"),  # cuts_on_beat: the track the cut was laid on
