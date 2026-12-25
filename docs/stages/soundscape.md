@@ -73,6 +73,31 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
     a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. At every density a
     sound stays off the words.
+  - **Sounds that belong together.** `sound.sfx_family` (`off` by default) gives the edit one family of sounds: `soft`,
+    `clean` or `deep`. Each kind of moment has one sound, and it comes back for the same kind of moment. The sounds are
+    made for their place and replace the pack and generated ones.
+
+    | Kind of moment | Sound | When |
+    |---|---|---|
+    | contact: a small thing appears, a punch-in, a hit | click | within 1 frame |
+    | answer: a number, a punchline, a group of large words | soft pop | within 1 frame |
+    | movement: a card, the camera picture, the start of a drawn scene, a reveal | low sweep | starts 4 to 8 frames early, arrives within 2 frames |
+    | change: one drawn thing turns into another | growing texture | the same |
+
+    - Each moment has a weight from 0 to 1, by its kind and, for a card, its size. The smallest is 10 dB quieter than the
+      largest. The heavier moment is placed first.
+    - The most important sentence (highest score in `work/salience.json`) is the main message. Of the moments at it, one gets
+      the full weight. No new sound follows for 1 s after it.
+    - An important click or pop has 4 frames of quiet before it: the music goes down 12 dB. Where a word or another sound is
+      in the way, the sound is played as a small one.
+    - A list of three or more like changes in a drawn scene rises by a semitone a step. It counts as one sound for the
+      limits. Other repeats vary a little in pitch and level.
+    - Changes less than 3 frames apart are one sound. A sound that has no room between the words is left out.
+    - `scenes` and `type` in `sound.sfx_on` add the changes of the drawn scenes and the large spoken words. Most of them
+      start on a word, so only those in a pause get a sound.
+
+    `qa` measures these rules on the finished mix (`sfx_family`, with the numbers of every sound in `qa.json`
+    `info.sfx_family`). `sound.sfx = "off"` stays without any sound.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
