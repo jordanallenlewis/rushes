@@ -79,7 +79,9 @@ class Box:
             (self.dir / f"finish-{s}").write_text("")
 
     def starts(self):
-        return json.loads((self.dir / "starts.json").read_text())
+        while not (text := (self.dir / "starts.json").read_text()):  # empty for a moment while the run rewrites it
+            time.sleep(0.01)
+        return json.loads(text)
 
     def graphic(self):
         return self.c.get("/api/takes/take1/review-pack").json()["data"]["graphics"][0]

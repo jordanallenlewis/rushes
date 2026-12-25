@@ -13,6 +13,7 @@
 //   the one the finished film shows at that time, and the picture is asked for in the middle of that frame.
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
+import { createTypeLayer, framing, typeAt, type PlayType } from './boardType';
 import { paintScene, type Score } from './scenePlayer';
 
 export interface Picture {
@@ -46,7 +47,7 @@ export interface Draw {
   /** Left out until it is ready, without a stand-in. */
   optional?: boolean;
 }
-export interface Shot { draw?: Draw; at: number; dur: number; picture: Picture; voice?: { source: string; from: number }; join?: Join; camera?: Camera }
+export interface Shot { draw?: Draw; at: number; dur: number; picture: Picture; voice?: { source: string; from: number }; join?: Join; camera?: Camera; /** The recording itself, no clip over it. */ speaker?: boolean }
 export interface Insert { draw?: Draw; at: number; dur: number; picture: Picture; box?: Box; join?: Join; leave?: Join; camera?: Camera }
 export interface Source {
   /** The light copies in order, each `chunk` seconds long. */
@@ -80,6 +81,8 @@ export interface PlayBoard {
   layer?: (stage: HTMLElement) => { draw(t: number): void; destroy(): void };
   /** gain: the level alone; under: what is left of it under speech. */
   music?: { url: string; from?: number; gain: number; under: number };
+  /** The spoken words as large type; the captions step aside while they show the same words. */
+  type?: PlayType;
 }
 export interface PlayerState { time: number; duration: number; playing: boolean; waiting: boolean }
 export interface PlayerStats { heldSeconds: number; videos: number; music: { gain: number; time: number } | null }
@@ -122,6 +125,8 @@ export interface Cue {
   join?: Join;
   leave?: Join;
   camera?: Camera & { at0: number; at1: number };
+  /** The one who speaks, in the picture: framed anew beside large words. */
+  speaker?: boolean;
   draw?: Draw;
 }
 
@@ -132,7 +137,7 @@ const overlaps = (j?: Join) => (j && j.s > 0 && j.style !== 'cut' && j.style !==
 function place(b: PlayBoard, shot: Shot | Insert, z: number): Cue[] {
   const p = shot.picture;
   const camera = shot.camera && { ...shot.camera, at0: shot.at, at1: shot.at + shot.dur };
-  const base = { kind: p.kind, at0: shot.at, at1: shot.at + shot.dur, hold: 0, z, media: 0, camera, draw: shot.draw };
+  const base = { kind: p.kind, at0: shot.at, at1: shot.at + shot.dur, hold: 0, z, media: 0, camera, draw: shot.draw, ...('speaker' in shot && shot.speaker && { speaker: true }) };
   if (p.kind !== 'video') return [{ ...base, url: p.url, say: p.say }];
   const source = b.sources[p.source!];
   if (shot.draw?.held) {
@@ -281,6 +286,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   let extra: { draw(t: number): void; destroy(): void } | null = null;
   const dip = div(stage, { ...FILL, background: 'black', opacity: '0', zIndex: '4000', pointerEvents: 'none' });
   dip.dataset.dip = '';
+  const large = createTypeLayer(stage);
   const overlays = div(stage, { ...FILL, zIndex: '5000' });
   const label = div(stage, { ...CHIP, top: 'var(--s-3)', left: 'var(--s-3)', zIndex: '6000' });
   const name = () => {
@@ -598,11 +604,13 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   }
 
   function camera(cue: Cue, t: number): string {
+    const at = cue.speaker && board?.type ? typeAt(board.type, t) : null;
+    const beside = at?.block.face ? framing(at.block.view, at.framed) : '';
     const c = cue.camera;
-    if (!c) return '';
+    if (!c) return beside;
     const k = Math.min(1, Math.max(0, (t - c.at0) / (c.at1 - c.at0)));
     const [s, x, y] = c.from.map((v, i) => round(v + (c.to[i] - v) * k));
-    return `scale(${s}) translate(${x * 100}%, ${y * 100}%)`;
+    return `${beside} scale(${s}) translate(${x * 100}%, ${y * 100}%)`;
   }
 
   function boxed(e: HTMLElement, box?: Box): void {
@@ -694,6 +702,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       flats.delete(cue);
     }
     dip.style.opacity = String(Math.max(0, black));
+    large.paint(t);
   }
 
   /** The word being said lights up, as in the finished video. */
@@ -738,8 +747,9 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
         e.hidden = true; // the speaker stays in the picture
       }
     }
+    const loud = board?.type?.blocks.some((b) => t >= b.at && t < b.at + b.dur);
     for (const caption of board?.captions ?? []) {
-      if (t < caption.at || t >= caption.at + caption.dur) continue;
+      if (loud || t < caption.at || t >= caption.at + caption.dur) continue;
       on.add(caption);
       const there = shown.get(caption);
       if (there) {
@@ -833,6 +843,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       pieces = soundPieces(next);
       duration = boardDuration(next);
       stage.style.aspectRatio = `${next.width} / ${next.height}`;
+      large.load(next.type);
       if (!same) {
         bad.clear();
         headers.clear();

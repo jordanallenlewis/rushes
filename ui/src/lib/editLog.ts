@@ -40,8 +40,9 @@ function checkValue(k: string, value: unknown) {
   function valid() {
     switch (section) {
       case 'order': return number(row.rank);
-      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row)
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row || 'type' in row)
         && (!('seen' in row) || picture(row.seen))
+        && (!('type' in row) || (!!row.type && typeof row.type === 'object' && !Array.isArray(row.type) && Object.keys(row.type).length > 0))
         && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
@@ -163,7 +164,8 @@ export type Names = Record<string, string>;
 export function plain(k: string, names: Names = {}): string {
   const [section, id = '', what = ''] = k.split('/');
   if (names[id] && (section === 'beats' || section === 'order')) {
-    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : what === 'camera' ? 'the camera in ' : '';
+    const leads: Names = { start: 'the start of ', end: 'the end of ', camera: 'the camera in ', seen: 'the picture on ', type: 'the large type in ' };
+    const lead = section === 'order' ? 'the place of ' : leads[what.split('@')[0]] ?? '';
     return `${lead}\u201c${names[id]}\u201d`;
   }
   return PLAIN[section] ?? 'something else';

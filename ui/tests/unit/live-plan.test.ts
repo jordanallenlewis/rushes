@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { changed, clock, fadeAt, liveBoard, moveAt, notShown, pictureIn, type LiveAnswer, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
@@ -9,7 +9,8 @@ import type { Change } from '../../src/lib/changes';
 import type { ReviewPack } from '../../src/lib/types';
 
 // The planned edit as it plays before it is rendered (#1050).
-const cases = JSON.parse(readFileSync(join(process.cwd(), '../tests/fixtures/live_moves.json'), 'utf8')).cases as { move: LiveMove; at: [number, [number, number, number]][] }[];
+const shared = JSON.parse(readFileSync(join(process.cwd(), '../tests/fixtures/live_moves.json'), 'utf8'));
+const cases = shared.cases as { move: LiveMove; at: [number, [number, number, number]][] }[];
 
 const style = { font: 'f', metrics: [1000, 900, 300] as [number, number, number], size: 60, bold: true, fill: '#ffffff', fill_a: 1, line: '#000000', line_a: 1, bord: 2, an: 2, spacing: 0 };
 const said = (text: string, t0: number, t1: number) => ({ t0, t1, layer: 0, style: 'cap', spans: [{ text: '', tags: { pos: [960, 900] as [number, number] } }, { text }] });
@@ -44,6 +45,24 @@ describe('the camera of the planned edit', () => {
     expect(moveAt(plan.moves, 10)).toEqual([0, 0, 1]);
     expect(pictureIn({ fit: 'pad', width: 1920, height: 1080, source_size: [1080, 1920] })).toEqual([(1 - 0.31640625) / 2, 0, 0.31640625, 1]);
     expect(pictureIn({ fit: 'crop', width: 1920, height: 1080, source_size: [1080, 1920] })[2]).toBe(1);
+  });
+});
+
+describe('the speaker beside the large words', () => {
+  const large = shared.framing as { rows: LiveFraming[]; at: [number, [number, number, number]][] }[];
+  it('is framed as the render does it, on every case both run', () => {
+    for (const c of large) for (const [f, want] of c.at) framingAt(c.rows, f).forEach((v, i) => expect(v).toBeCloseTo(want[i], 5));
+    expect(framingAt(large[0].rows, 39)).toEqual([0, 0, 1]);
+    expect(framingAt(undefined, 50)).toEqual([0, 0, 1]);
+  });
+  it('is put on after the camera, and moves with a changed cut', () => {
+    const row = { f0: 60, f1: 180, scene0: 60, scene1: 180, lead: 0, tail: 0, x: -0.1, y: 0, s: 1 };
+    const framed = { ...plan, framing: [row] };
+    const moved = liveBoard(framed, urls).shots[1].draw!.transform!;
+    expect(moved(3)).toMatch(/^translate\(10%, 0%\) scale\(1\) translate\(.*\) scale\(1\./);
+    expect(moved(5)).toBe('translate(10%, 0%) scale(1)');
+    expect(liveBoard(plan, urls).shots[2].draw!.transform!(5)).toBe('');
+    expect(changed(framed, pack, [], no('cut:a')).framing).toEqual([{ ...row, f0: 0, f1: 120, scene0: 0, scene1: 120 }]);
   });
 });
 

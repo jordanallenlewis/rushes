@@ -152,6 +152,41 @@ def test_the_camera_cases_are_what_the_render_does():
             assert rect(*seg.at(f))[:3] == pytest.approx(want, abs=1e-6)
 
 
+def test_the_framing_cases_are_what_the_render_does():
+    """The speaker beside the large words (#1047), as `place` counts it; the studio runs the same cases."""
+    from rushes.bigtype import place
+
+    for case in MOVES["framing"]:
+        for f, want in case["at"]:
+            g = next(r for r in case["rows"] if r["f0"] <= f < r["f1"])
+            u = place.glide(f, g["scene0"], g["scene1"], g["lead"], g["tail"])
+            v = place.between(place.WHOLE, place.View(g["x"], g["y"], g["s"]), u)
+            assert (v.x, v.y, 1 / v.s) == pytest.approx(want, abs=1e-6)
+
+
+def test_the_large_words_play_with_their_framing(sample_run, monkeypatch):
+    from rushes.bigtype import saved
+    from rushes.stages.render import load_framing
+
+    ctx = ctx_of(sample_run, **{"graphics.type": {"where": "all"}})
+    assert saved.is_on(ctx.profile)
+    state = json.loads((ctx.outdir / "state.json").read_text())
+    done = state["stages"].pop("spokentype")  # not run yet
+    (ctx.outdir / "state.json").write_text(json.dumps(state))
+    doc = Plans().build(ctx)
+    assert "large" in [s["id"] for s in doc["stand_ins"]] and doc["framing"] == []
+
+    shot = {"f0": 10, "f1": 60, "side": "right", "view": [-0.1, 0.0, 1.2]}
+    scene = {"id": "spoken-type-00", "f0": 10, "f1": 60, "lead": 5, "tail": 5, "shots": [shot]}
+    ctx.w("type.json").touch()  # made on this cut
+    monkeypatch.setattr(saved, "load", lambda _ctx: {"scenes": [scene], "groups": [{"id": "type:1"}]})
+    state["stages"]["spokentype"] = {**done, "status": "done"}
+    (ctx.outdir / "state.json").write_text(json.dumps(state))
+    doc = Plans().build(ctx)
+    assert "large" not in [s["id"] for s in doc["stand_ins"]]
+    assert doc["framing"] == [vars(g) for g in load_framing(ctx)] and len(doc["framing"]) == 1
+
+
 def test_the_colour_of_the_plan_is_read_as_curves():
     assert live_plan.grade("") == {}
     dark = live_plan.grade("eq=brightness=-0.2")

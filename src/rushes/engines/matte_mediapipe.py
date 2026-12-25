@@ -13,6 +13,7 @@ Invariants:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +57,31 @@ def _model(name: str) -> Path:
         return model_path(mid)
     except Exception as e:  # noqa: BLE001 - missing_tool and registry problems alike
         raise EngineError("unavailable", f"model {mid} is not downloaded", fix=f"rushes models fetch {mid}") from e
+
+
+BARE_SKIN = 2  # the multiclass segmenter's class for hands, arms and neck (3 is the face)
+
+
+def bare_skin(frames: Iterable[np.ndarray]) -> list[np.ndarray] | None:
+    """Where RGB frames show hands, arms or a neck: a mask per frame, at most ``INFER_WIDTH`` wide. None where the
+    segmenter or its model is not installed."""
+    if unavailable_reason():
+        return None
+    import mediapipe as mp  # noqa: PLC0415 - optional extra
+    from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
+    from PIL import Image  # noqa: PLC0415
+
+    opts = vision.ImageSegmenterOptions(
+        base_options=BaseOptions(**model_option(_model("multiclass"))), output_confidence_masks=True, output_category_mask=False
+    )
+    out = []
+    with vision.ImageSegmenter.create_from_options(opts) as seg:
+        for rgb in frames:
+            size = low_size((rgb.shape[1], rgb.shape[0]), INFER_WIDTH)
+            small = np.asarray(Image.fromarray(rgb).resize(size, Image.BILINEAR))
+            found = seg.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(small))).confidence_masks
+            out.append(np.asarray(found[BARE_SKIN].numpy_view(), np.float32).reshape(small.shape[:2]) > 0.5)
+    return out
 
 
 def unavailable_reason(model: str = "multiclass") -> str:

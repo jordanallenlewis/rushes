@@ -42,6 +42,7 @@ STORYBOARD = {
     "beats": ("Leave a part out, bring one back, or shorten it", PARTS),
     "camera": ("Decide the camera in a part", ("moves", "qa")),
     "seen": ("Add, change or take away the picture on a part", ("broll", "qa")),
+    "large": ("Change the large words in a part", ("spokentype", "qa")),
     "order": ("Move a part", PARTS),
     "title": ("Change the title", ("package", "qa")),
     "sound": ("Decide the music or the sound of the place", ("audio", "cut", "qa")),

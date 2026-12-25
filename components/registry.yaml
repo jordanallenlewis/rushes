@@ -3091,7 +3091,7 @@ models:
   update_source:
     type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
-  used_by: matte; hair/face/body/clothes classes
+  used_by: matte; hair/face/body/clothes classes; qa, hands under large words
   files:
   - name: selfie_multiclass_256x256.tflite
     url: https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite

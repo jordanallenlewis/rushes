@@ -70,6 +70,7 @@ export class BoardSession {
     light: (key, piece) => this.client.light(this.take, key, `light/${String(piece).padStart(3, '0')}.mp4`),
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
     music: (mood) => this.client.music(this.take, this.profile, mood),
+    font: (pair, level) => this.client.typeFont(this.take, pair, level),
     still: (key, at) => this.client.light(this.take, key, 'still.jpg', Math.round(at * 10) / 10),
   };
 
@@ -116,10 +117,17 @@ export class BoardSession {
   /** Pictures of the board that are still being made. */
   private get loading(): boolean {
     const a = this.answer;
+    if (a?.state === 'ready' && a.type?.making) return true;
     if (!a || a.state !== 'ready' || Date.now() > this.hurry) return false;
     return a.board.beats.some((b) => [b.seen, ...(b.seen?.more ?? [])].some((s) => s?.file && !a.files[s.file]));
   }
   private take_(got: sb.BoardAnswer): void {
+    const old = this.answer;
+    if (got.type?.making && old?.state === 'ready' && old.type?.fonts && old.rev === got.rev) {
+      // the large words stay where they were until their new places are known
+      const words = Object.fromEntries(Object.entries(got.words).map(([id, w]) => [id, { ...w, type: w.type ?? old.words[id]?.type }]));
+      got = { ...got, words, type: { ...old.type, making: true } };
+    }
     this.answer = got;
     this.known = got.state === 'ready' ? got.log.operations : [];
   }
@@ -154,9 +162,10 @@ export class BoardSession {
 
   // ---- edits ----
 
+  /** Set entries of the storyboard. `undefined` takes one away, so what was proposed stands again. */
   edit(say: string, set: Record<string, unknown>, needs?: string[]): void {
     this.settle();
-    this.push({ say, set: Object.entries(set).map(([entry, to]) => ({ entry, to })), ...(needs?.length ? { needs } : {}) });
+    this.push({ say, set: Object.entries(set).map(([entry, to]) => (to === undefined ? { entry, drop: true as const } : { entry, to })), ...(needs?.length ? { needs } : {}) });
   }
   /** Read everything again although the storyboard is the same: what the profile says was changed. */
   async again(): Promise<void> {
@@ -231,7 +240,7 @@ export class BoardSession {
       }
     }
     this.sending = false;
-    if (switched || this.strategy) await this.refresh();
+    if (switched || this.strategy || this.answer?.type) await this.refresh();
   }
   private touchesVersion(row: Operation): boolean {
     if ('set' in row) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;
