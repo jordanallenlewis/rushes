@@ -149,6 +149,7 @@ function answered(draft: ProfileDraft): Record<string, unknown> {
   const out: Record<string, unknown> = {
     'captions.position': ({ top: 0.16, middle: 0.7, bottom: draft.answers.base_profile === 'short-vertical' ? 0.708 : 0.879 } as Record<string, number>)[String(draft.answers.caption_position)],
   };
+  if (draft.answers.caption_style !== undefined) out['captions.style'] = draft.answers.caption_style;
   for (const m of MACROS) {
     const at = m.through === 'answers' ? stopOf(m, plain) : null;
     if (at !== null) Object.assign(out, m.stops[at].keys);

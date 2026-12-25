@@ -32,7 +32,7 @@ export const LOOK_GROUPS: LookGroup[] = [
     { key: 'sound.music', label: 'Music' }, { key: 'sound.music_under_db', label: 'Music under the voice (dB)' },
     { key: 'sound.sfx', label: 'Sound effects' } ] },
   { id: 'broll', label: 'B-roll', keys: [
-    { key: 'broll.enabled', label: 'B-roll' }, { key: 'broll.max_per_min', label: 'Most spans a minute' } ] },
+    { key: 'broll.enabled', label: 'Extra clips over the voice' }, { key: 'broll.max_per_min', label: 'Most extra clips a minute' } ] },
   { id: 'graphics', label: 'Graphics', keys: [
     { key: 'graphics.enabled', label: 'Graphics cards' }, { key: 'graphics.hold', label: 'Card hold (s)' } ] },
   { id: 'transitions', label: 'Transitions', keys: [
@@ -47,7 +47,7 @@ type NumberEdit = Extract<RuleEdit, { kind: 'number' }>;
 /** A number as the page shows it: 0.0593 of the frame is 64 px. */
 export function inUnit(v: unknown, e: NumberEdit): string {
   if (typeof v !== 'number') return '';
-  const shown = e.offset + e.scale * v;
+  const shown = e.offset + e.scale * (e.stands ?? v);
   return String(e.step >= 1 && Math.abs(e.scale) !== 1 ? Math.round(shown) : Math.round(shown * 100) / 100);
 }
 /** The value for what was typed, inside what the setting allows; null for no number. */

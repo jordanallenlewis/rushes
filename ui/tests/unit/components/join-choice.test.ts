@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
+import DecisionItem from '../../../src/components/DecisionItem.svelte';
 import JoinChoice from '../../../src/components/JoinChoice.svelte';
 import type { Change } from '../../../src/lib/changes';
 import type { TransitionEntry } from '../../../src/lib/types';
@@ -25,5 +26,25 @@ describe('JoinChoice', () => {
     expect(s.changes[0].fb).toEqual({ style: 'dissolve', duration_s: 1 }); // the longest a cut can blend
     await fireEvent.change(screen.getByRole('combobox'), { target: { value: 'none' } });
     expect(s.changes).toEqual([]); // what it was: no change
+  });
+});
+
+describe('the inspector of a decision in Review', () => {
+  afterEach(cleanup);
+  const pack = { cuts: [], captions: [], transitions: [join, { ...join, id: 'transition:clip', n: 2, join: 'broll_in', style: 'dissolve', duration_s: 0.2, out: 5 }] };
+  const show = (kind: string, id: string, t0: number) =>
+    render(DecisionItem, { s: { ...session(), fb: { votes: {} } } as never, d: { id, rev: 'r', kind, t0, t1: t0, label: 'x', votable: true } as never, pack: pack as never, onvote: () => {} });
+
+  it('offers the look of the cut a piece starts with, and none at a piece without one', () => {
+    show('cut', 'cut:1', 3.01);
+    expect((screen.getByRole('combobox', { name: 'How this piece starts' }) as HTMLSelectElement).value).toBe('none');
+    cleanup();
+    show('cut', 'cut:0', 0);
+    expect(screen.queryByTestId('join-choice')).toBeNull();
+  });
+  it('offers the look and the length of a transition itself', () => {
+    show('transition', 'transition:clip', 5);
+    expect((screen.getByRole('combobox', { name: 'How it looks' }) as HTMLSelectElement).value).toBe('dissolve');
+    expect((screen.getByRole('spinbutton', { name: 'Seconds' }) as HTMLInputElement).value).toBe('0.2');
   });
 });

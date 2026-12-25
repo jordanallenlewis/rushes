@@ -34,6 +34,7 @@
     return () => { dead = true; };
   });
   const rows = $derived((learned?.rows ?? []).filter((r) => r.rule !== 'answer')); // those are asked where they were answered: in the conversation
+  const held = $derived((learned?.blocked_by_lock ?? []).filter((r) => r.rule !== 'answer')); // a lock keeps these out: said, not hidden
   const sentence = (r: LearnRow) => r.says ?? `${r.label ?? r.key}: ${shown(r.proposed)} instead of ${shown(r.current)}`;
   const seen = (r: LearnRow) => `You did this in ${r.evidence.takes.length} of ${r.evidence.of} videos: ${r.evidence.takes.join(', ')}`;
   const left = (r: LearnRow) => { if (learned) learned = { ...learned, rows: learned.rows.filter((x) => x.key !== r.key) }; };
@@ -68,7 +69,7 @@
   }
 </script>
 
-{#if !closed && (rows.length || said || problem)}
+{#if !closed && (rows.length || held.length || said || problem)}
   <section class="offer panel" aria-labelledby="so-head" data-testid="style-offer">
     <header><h2 id="so-head">Make this part of your style?</h2><button class="btn sm ghost" onclick={() => (closed = true)}>{rows.length ? 'Not now' : 'Close'}</button></header>
     {#if rows.length}
@@ -83,6 +84,8 @@
       </ul>
       {#if !learned?.own && !copy}<p class="note">{profile} is built in and stays as it is. The first “Every video” makes your own copy, {learned?.copy_name ?? `my-${profile}`}.</p>{/if}
     {/if}
+    {#each held as r (r.key)}<p class="note">{sentence(r)}: not offered, because it is locked in {profile}.</p>{/each}
+    {#if onrules && held.length && !said}<button class="btn sm ghost rules" onclick={() => onrules(profile)}>See your rules</button>{/if}
     {#if said}<div class="said"><p role="status">{said}</p>{#if done}<button class="btn sm" disabled={busy} onclick={undo}>Undo</button>{/if}{#if onrules && (learned?.own || copy)}<button class="btn sm ghost" onclick={() => onrules(copy || profile)}>See your rules</button>{/if}</div>{/if}
     {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
   </section>
@@ -95,6 +98,7 @@
   ul { list-style: none; margin: 0; padding: 0; }
   .note, .said p { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .said { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); }
+  .rules { align-self: flex-start; }
   .bad { color: var(--c-danger); }
   @media (pointer: coarse) { .btn { min-height: var(--h-touch); } }
 </style>

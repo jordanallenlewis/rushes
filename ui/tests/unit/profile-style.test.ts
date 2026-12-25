@@ -189,6 +189,9 @@ describe('a draft beside its saved rules', () => {
     expect(next.set).toEqual({ 'moves.style': 'off', 'cut.max_pause': 0.4 });
     expect(next.answers).toEqual(draft.answers);
     expect(synced(draft, built, built).set).toEqual({}); // what the answers give is not written twice
+    // a caption style the answers hold is no change either
+    const styled: ProfileDraft = { answers: { ...draft.answers, caption_style: 'word' }, set: {} };
+    expect(synced(styled, { ...built, 'captions.style': 'word' }, { ...built, 'captions.style': 'word' }).set).toEqual({});
     // the pause was taken out: what holds now is the base's, not the answer's
     const { 'cut.max_pause': _gone, ...rest } = built;
     expect(synced(draft, rest, { ...built, 'cut.max_pause': 0.9 }).set).toEqual({ 'cut.max_pause': 0.9 });

@@ -186,7 +186,7 @@
       </footer>
     </form>
   </section>
-{:else if q && (rows.length || done)}
+{:else if q && (rows.length || done || q.locked?.length)}
   <section class="bar" aria-label="Keep your choices" data-testid="keep-closed">
     {#if done}
       <p role="status" tabindex="-1" bind:this={said}>
@@ -197,6 +197,9 @@
       </p>
       {#if done.undo && !undone}<button class="btn sm" disabled={busy} onclick={undo}>Undo</button>{/if}
       {#if onrules && done.written.length}<button class="btn sm ghost" onclick={() => onrules(done!.profile)}>See your rules</button>{/if}
+    {:else if !rows.length}
+      <p class="note"><Icon name="lock" size={12} /> {(q.locked ?? []).map((r) => r.says).join('. ')}: not offered for your style, because it is locked in {profile}.</p>
+      {#if onrules}<button class="btn sm ghost" onclick={() => onrules(profile)}>See your rules</button>{/if}
     {:else}
       <p class="note">{rows.length === 1 ? 'One choice' : `${rows.length} choices`} from this video could be kept for the next one.</p>
     {/if}

@@ -1029,7 +1029,7 @@ export interface KeepResult { profile: string; file: string | null; written: str
 // ---- the rules of a style (GET / POST /api/profiles/{profile}/rules, capability style_rules)
 /** How a value can be set. A number is shown as offset + scale * value, in `unit`. */
 export type RuleEdit =
-  | { kind: 'number'; min: number | null; max: number | null; whole: boolean; unit: string; scale: number; offset: number; step: number }
+  | { kind: 'number'; min: number | null; max: number | null; whole: boolean; unit: string; scale: number; offset: number; step: number; /** What a 0 stands for: as the camera style has it. */ stands?: number }
   | { kind: 'switch' } | { kind: 'text'; max: number }
   | { kind: 'choice'; choices: { value: string; label: string }[] }
   | { kind: 'join'; choices: { value: string; label: string }[]; max: number };

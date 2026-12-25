@@ -83,4 +83,11 @@ describe('StyleOffer', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
     expect(screen.queryByTestId('style-offer')).toBeNull();
   });
+
+  it('names a change that a lock keeps out, instead of saying nothing', async () => {
+    const held = { ...row('captions.size', 0.07, 0.06), says: 'Captions 64 px high instead of 80' };
+    render(StyleOffer, { profile: 'mine', client: { ...client(), profileLearn: vi.fn(async () => ({ ...learned(true), rows: [], blocked_by_lock: [held] })) }, ask: 1 });
+    expect(await screen.findByText('Captions 64 px high instead of 80: not offered, because it is locked in mine.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Every video' })).toBeNull();
+  });
 });

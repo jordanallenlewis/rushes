@@ -248,4 +248,20 @@ describe('StylePanel', () => {
     expect(screen.queryByTestId('style-rules')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Lock/ })).toBeNull();
   });
+
+  it('opens a target on the settings that move it, to change them there', async () => {
+    const c = ruled();
+    render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
+    await fireEvent.click((await screen.findByText('cuts a minute')).closest('button')!);
+    const mover = within(await waitFor(() => { const m = document.querySelector('.movers'); expect(m).not.toBeNull(); return m as HTMLElement; }));
+    await fireEvent.change(mover.getByRole('spinbutton', { name: 'Longest pause kept, s' }), { target: { value: '0.4' } });
+    expect(last(c)).toEqual(['mine', { set: { 'cut.max_pause': 0.4 } }]);
+  });
+
+  it('finds any setting behind All settings', async () => {
+    render(StylePanel, { profile: 'mine', own: true, client: ruled(), rules: true });
+    const all = (await screen.findByText('All settings (3)')).closest('details')!;
+    await fireEvent.input(within(all).getByRole('searchbox', { hidden: true, name: 'Search the settings' }), { target: { value: 'max_pause' } });
+    expect([...all.querySelectorAll('[data-key]')].map((x) => x.getAttribute('data-key'))).toEqual(['cut.max_pause']);
+  });
 });

@@ -182,4 +182,9 @@ describe('KeepStyle', () => {
     expect(c.restoreProfile).not.toHaveBeenCalled();
     expect(onwrote).toHaveBeenLastCalledWith('mine', { 'captions.position': 0.88 });
   });
+
+  it('names a locked choice also when there is nothing else to keep', async () => {
+    show(client(question({ rows: [], ask: false, locked: [{ key: 'sound.music', label: 'Music', says: 'No music instead of music' }] })));
+    expect(await screen.findByTestId('keep-closed')).toHaveTextContent('No music instead of music: not offered for your style, because it is locked in mine.');
+  });
 });
