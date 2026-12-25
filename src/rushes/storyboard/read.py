@@ -27,7 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from ..cache import atomic_write, read_text_shared, rush_hash
+from ..cache import atomic_write, file_lock, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import (
     AUDIO_EXT,
@@ -157,8 +157,11 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     """(24 kHz mono for playing, 16 kHz mono for the recogniser)."""
     folder = Path(row["dir"])
     play, hear = folder / "voice24.wav", folder / "voice16.wav"
-    if not play.is_file() or not hear.is_file():
-        folder.mkdir(parents=True, exist_ok=True)
+    if play.is_file() and hear.is_file():
+        return play, hear
+    with file_lock(folder / ".voice.lock"):
+        if play.is_file() and hear.is_file():  # a run and a studio may both want it
+            return play, hear
         with atomic_write(play) as a, atomic_write(hear) as b:
             one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
             # a broken stream still gives its good part; -xerror would throw that away
@@ -334,12 +337,20 @@ def in_the_background(cmd: list[str], hurry: bool = False) -> subprocess.Complet
 
 def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: bool = False) -> dict:
     """One light copy file: ``{file, from, to, bad}``. ``bad``: the seconds of it that could not be decoded."""
-    k, a, b = piece
-    dst = Path(row["dir"]) / "light" / f"{k:03d}.mp4"
+    dst = Path(row["dir"]) / "light" / f"{piece[0]:03d}.mp4"
     note = dst.with_suffix(".json")
     if dst.is_file() and (old := _load(note)) is not None:
         return {**old, "file": str(dst)}
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(
+        dst.with_name(f".{dst.stem}.lock")
+    ):  # a run and a studio may both want it: the second one takes what the first made
+        if dst.is_file() and (old := _load(note)) is not None:
+            return {**old, "file": str(dst)}
+        return _light_copy(row, piece, dst, threads, hurry)
+
+
+def _light_copy(row: dict, piece: tuple[int, float, float], dst: Path, threads: int, hurry: bool) -> dict:
+    _k, a, b = piece
     got = 0.0
     with atomic_write(dst) as tmp:
         r = in_the_background(copy_args(row, a, b, tmp, threads), hurry)
@@ -352,7 +363,7 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: 
             raise OSError(f"no picture from {a:.0f} s on: {r.stderr.decode(errors='replace')[-200:]}")
     bad = [[round(a + got, 2), round(b, 2)]] if b - a - got > 0.5 else []
     doc = {"from": a, "to": round(a + got, 3) if bad else b, "bad": bad}
-    _store(note, doc)
+    _store(dst.with_suffix(".json"), doc)
     return {**doc, "file": str(dst)}
 
 

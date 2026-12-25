@@ -404,6 +404,8 @@ class Plans:
             return self._build(ctx)
 
     def _build(self, ctx: Ctx) -> dict:  # noqa: PLR0915
+        from ..stages.captions import flash_frames  # noqa: PLC0415
+
         run, take = Path(ctx.outdir), Path(ctx.take)
         work = run / "work"
         try:
@@ -527,6 +529,8 @@ class Plans:
         if burn and ass is not None and ass.is_file():
             brand = str(ctx.p("brand_values.font_dir") or "")
             letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
+            # how a caption that is moved stands to the ones beside it (stages.captions.put_cues)
+            letters |= {"gap": int(ctx.p("captions.min_gap_frames", 2)), "flash": flash_frames(f)}
 
         # -- everything laid over the picture
         layers = []
@@ -682,11 +686,12 @@ def _voice(ing: dict, take: Path) -> dict:
     return {"key": Path(row["dir"]).name, "file": Path(row["dir"]) / "voice24.wav", "offset": offset, "row": row}
 
 
-def _jobs(row: dict, pieces: list) -> list[tuple[Path, Callable[[], Any]]]:
+def _jobs(row: dict, pieces: list, hurry: bool = True) -> list[tuple[Path, Callable[[], Any]]]:
+    """``hurry``: somebody waits for the picture, so the first one goes before other work."""
     light = Path(row["dir"]) / "light"
 
     def make(piece: tuple[int, float, float]) -> dict:
-        first = not any(light.glob("*.json"))  # nothing plays yet: this one gets the whole processor
+        first = hurry and not any(light.glob("*.json"))  # nothing plays yet: this one gets the whole processor
         return read.light_copy(row, piece, len(affinity_cpus()) if first else _threads(), first)
 
     return [(light / f"{p[0]:03d}.json", functools.partial(make, p)) for p in pieces]

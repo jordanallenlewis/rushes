@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
-from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
+from .cache import INHERITED_LOCK_ENV, RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
@@ -1346,6 +1346,7 @@ def _signoff_gate(ctx: Ctx) -> bool:
 
 
 def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool = False, only: list[str] | None = None) -> bool:
+    by_studio = bool(os.environ.get(INHERITED_LOCK_ENV))  # it holds the folder for this run, and makes the light copies
     lock = RunLock(ctx.outdir)
     try:
         lock.__enter__()
@@ -1353,6 +1354,9 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         names = only or STAGE_NAMES[STAGE_NAMES.index(start or STAGE_NAMES[0]) : STAGE_NAMES.index(stop or STAGE_NAMES[-1]) + 1]
         ctx.events.refused(ctx.outdir, names, e, take=str(ctx.take), profile=ctx.profile.name)
         raise
+    copies = None if by_studio else importlib.import_module(".play_copies", __package__).PlayCopies(ctx)
+    ctx._shared["play_copies"] = copies
+    over = False  # it came to its own end, not to an interruption
     try:
         # the take's edits.json, shared with every profile: no feedback apply rewrites it while this run reads it
         with _edits_lock(ctx):
@@ -1364,6 +1368,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("qa_heal", None)
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
+            over = True
             if ok:
                 first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
                 importlib.import_module(".kept", __package__).remember(ctx, only or STAGE_NAMES[first : last + 1])
@@ -1388,6 +1393,9 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
+        ctx._shared.pop("play_copies", None)
+        if copies is not None:
+            copies.close(over)
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
@@ -2123,7 +2131,10 @@ def _run(
             with compute.share(pl.threads or ctx.compute_threads()):
                 rerun = (force and (not only or n in only)) or (force_audio and n == "audio")
                 rerun = rerun or (ctx.retry_model and _retried(ctx, load_state(ctx)["stages"].get(n) or {}))
-                return run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
+                made = run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
+                if made and (copies := ctx._shared.get("play_copies")) is not None:
+                    copies.on_done(n)
+                return made
         finally:
             sctx.on_backend = None
             sctx.park = None
