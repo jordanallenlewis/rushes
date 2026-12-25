@@ -2601,7 +2601,7 @@ def build_edl(
     veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
     half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or [])) - protected - veto
     if clean:
-        dropped |= half
+        dropped |= half - (board.sure if board is not None else set())  # what the storyboard shows is written
     if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
         half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or []), unsure=True) - protected - veto
         dropped |= (half & board.kept_words) - board.sure

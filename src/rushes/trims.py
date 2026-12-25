@@ -70,7 +70,7 @@ _WHOLE_FRONTS = frozenset(  # prefixes, and first halves that stand before a hyp
     """anti auto bi bio co contra counter cyber de dis e eco electro ex extra hyper infra inter intra macro mega meta micro
     mid mini mis mono multi neo non para per poly post pre pro pseudo quasi re retro self semi socio sub super tele trans tri
     ultra il im in ir un uni vice all cross ever far full half high ill light long low much near open part short so well
-    al wi sci hi jean anne anna marie mary hans karl klaus pierre mother father brother sister son daughter grand great left right north south east west
+    mother father brother sister son daughter grand great left right north south east west
     ab an auf aus be bei durch ein ent er fort ge gegen haupt her hin hinter innen miss mit nach neben nicht ober quer
     rück selbst teil über um unter ver vor weg wieder zer zu zurück zwischen halb viel voll hoch
     après arrière avant demi mi sous sur grands petit petits belle beau
@@ -127,17 +127,16 @@ _STARTERS = {
     "nl": "het hij zij ze we wij dit dat de een er hier",
     "sv": "det den han hon vi de detta här en ett",
 }
-# Words of two letters. Any other piece that short, and one without a vowel ("fi-", "th-", "str-"), is no word at all.
-_SHORT_WORDS = {
-    "en": "ad ah am an as at ax be by do go ha he hi id if in is it la ma me mr ms my no of oh ok on or ox pa pi so to tv uk up us we",
-    "de": "ab am an da du ei er es im in ja je na ob so um wo zu",
-    "fr": "ai as au ce ci de du en es et eu il je la le lu ma me mi ne ni nu on os ou où pu sa se si su ta te tu un va vu",
-    "es": "al da de di el en es fe ha he ir la le lo me mi ni no os se si sí su te tu tú un va ve vi ya yo",
-    "it": "ad ai al ci da di ed fa fu ha ho il in io la le lo ma me mi ne no se si sì su te ti tu un va vi",
-    "pt": "ao as da de do em eu há ir já lá má me na no os ou pé pó se só tu um vi",
-    "nl": "af al de en er ga ik in is ja je na nu of om op te uw we ze zo",
-    "sv": "av bo de du då en er ge gå in ja ni nu ny på se så ta ut vi år åt",
-}
+# Words of two letters and common short forms, of all languages together: a take may be in another one than its settings say.
+# Any other piece of one or two letters, or without a vowel ("fi-", "th-", "str-"), is no word at all.
+_SHORT_WORDS = frozenset(
+    """ab ad af ah ai al am an ao as at au av ax bo by cá ce ci da de dá di dê do dû du då ed ei el em en er es et eu
+    få fa fe fu ga ge go gå ha há hå he hi ho hé hó hú id ía ia if ik il im in io ir is it já ja je jo ju ka ki la là lá le lê
+    li lo lu ma má me mi mí mo må my na ne né ni no nu nå ny ob of oh ok öl om on op or os ou où ox pa pé pi pó på re ró sa se sé
+    sí sì si so só su sù så ta te ti to tú tu tä té um un up us ut uw va vá vê ve vi vu we wo ya ye yo yr za ze zo zu är åt ån ö
+    bbc bmw cd cm css dj dvd gmbh gp gps hr hrs html kg km kw lb mm mp mph mr mrs ms pc pdf php phd pr pst shh sms sql tsk tv uk usb vs""".split()
+)
+_JUDGED = frozenset("en de fr es it pt nl sv".split())  # languages these hold for
 _COMPOUND_LINKS = frozenset("to by in for and after".split())  # "day- to- day", "step- by- step"
 _BROKEN_REACH = 4  # words after a broken-off one in which it has to be said whole
 _AGAIN_REACH = 6  # the same when every word before it is said again as well
@@ -424,12 +423,18 @@ def _half_a_word(words: list[dict], nw: list[str], k: int, *, whole_next: bool =
     )  # "W- We went"
 
 
-def _no_word(word: str, lang: str) -> bool:
-    """A piece that is no word of the language or of English, so it can only be half of one."""
-    if not re.search(r"[aeiouyàáâãäåæèéêëìíîïòóôõöøùúûü]", word):
-        return True
-    own = (lang or "en").split("-")[0].lower()
-    return len(word) <= 2 and own in _SHORT_WORDS and word not in _words(_SHORT_WORDS, own) | _words(_SHORT_WORDS, "en")
+def _no_word(written: str, lang: str) -> bool:
+    """A piece that can only be half a word. One with a capital may be a name or an abbreviation ("Jo-", "EU-"), except where
+    nobody could say it as one ("Sch-")."""
+    m = _CUT_OFF.fullmatch(written)
+    piece = m.group(1) if m else ""
+    low = piece.lower()
+    if (lang or "en").split("-")[0].lower() not in _JUDGED or not re.fullmatch(r"[a-zß-öø-ÿ]+", low) or low in _SHORT_WORDS:
+        return False
+    silent = not re.search(r"[aeiouyß-æè-ïò-öø-ÿ]", low)
+    if not piece.islower():
+        return silent and len(piece) > 2 and piece[1:].islower()
+    return silent or len(low) <= 2
 
 
 def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int, lang: str) -> bool:
@@ -440,8 +445,8 @@ def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int, lang: str) -
         return False
     if whole or nxt == k + 1:
         return whole
-    names = words[k]["w"][:1].isupper() and words[nxt]["w"][:1].isupper()  # one name taken back for another
-    return _no_word(nw[k], lang) or (names and not (nw[k] == "new" and nw[nxt] in _NEW_NAMES))
+    # "New- uh, Washington": alone it only begins a name; any other piece may be the first half of what follows
+    return _no_word(words[k]["w"], lang) or (nw[k] == "new" and words[nxt]["w"][:1].isupper() and nw[nxt] not in _NEW_NAMES)
 
 
 def _clause_front(words: list[dict], nw: list[str], first: int, a: int) -> bool:
@@ -642,7 +647,7 @@ def broken_words(
     cue shows half a word. A similar word later on proves nothing ("a C- in chemistry", "Vor- und Nachteile von
     Vorschlägen"): the whole word has to follow at once (fillers aside: "fi- fifth"), or the speaker has to go back first:
 
-    * to a word before the broken one ("in the ho- in the house", "a fi- a fifth"): all from that word on goes, when each
+    * to a word before the broken one ("in the st- in the street", "a fi- a fifth"): all from that word on goes, when each
       word of it is said again, or is an article or a form of "be";
     * to a new sentence ("a fi- It's the fifth"): the broken word goes, with an article right before it.
 
@@ -671,7 +676,7 @@ def broken_words(
             if _broken_off(words, nw, k, after[0], lang):
                 out.add(k)
             continue
-        if not _half_a_word(words, nw, k) or not (unsure or len(nw[k]) == 1 or _no_word(nw[k], lang)):
+        if not _half_a_word(words, nw, k) or not (unsure or len(nw[k]) == 1 or _no_word(words[k]["w"], lang)):
             continue
         between = [nw[j] for j in after[:n]]
         back = _goes_back(words, nw, k, between, articles | _BEGUN, small)

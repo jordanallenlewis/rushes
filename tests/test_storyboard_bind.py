@@ -259,8 +259,9 @@ def test_a_broken_off_start_the_storyboard_does_not_show_is_not_heard(tmp_path, 
 
 
 @pytest.mark.parametrize("trims", ["keep", "remove"])
-def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trims):
-    shown, said, captions = _heard_again(tmp_path, set(), trims=trims)
+@pytest.mark.parametrize("clean", [True, False])
+def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trims, clean):
+    shown, said, captions = _heard_again(tmp_path, set(), trims=trims, **{"captions.clean_repeats": clean})
     assert said == captions == shown == " ".join(BROKEN)
 
 
