@@ -942,6 +942,40 @@ def test_a_checksum_that_is_none_breaks_nothing(tmp_path):
     assert doc["maker"] == "Jane Doe" and "sha256" not in doc
 
 
+def test_a_line_drawn_into_a_short_fades_with_its_picture(tmp_path):
+    from rushes import credit as CR
+    from rushes.stages import shorts
+
+    ctx = _finished(tmp_path, **{"graphics.credit": {"found": True}})
+    fade = {"in": 0.2, "out": 0.3, "ease": "smooth"}
+    host = {"id": "broll-0000", "insert": True, "px": (0, 0, 540, 300), "out0": 1.0, "out1": 2.8, "fade": fade}
+    placed = [host, {**{k: v for k, v in host.items() if k != "fade"}, "id": "broll-0001"}]
+    shorts._credit_inserts(ctx, 1, placed, 540, 30.0)
+    assert [o.get("fade") for o in placed if o.get("kind") == CR.KIND] == [fade, None]
+
+
+def test_a_picture_whose_source_is_found_again_is_rendered_again(tmp_path):
+    from rushes.stages.render import _key_values
+
+    ctx = _finished(tmp_path)
+    assert _key_values(ctx, {"a": 1}) == {"a": 1}  # every other render keeps its key
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**doc, "sources": {**doc["sources"], "walk.mkv": None}})
+    assert _key_values(ctx, {"a": 1}) == {"a": 1, "lost": ["walk.mkv"]}
+
+
+def test_two_reels_with_a_picture_of_one_name_each_name_their_own(tmp_path):
+    files = {}
+    for insert, name in (("one", "walk.mkv"), ("two", "boat.mkv"), ("three", "walk.mkv")):
+        files[insert] = tmp_path / f"{insert}.mp4"
+        files[insert].write_bytes(b"x")
+        jsave(files[insert].with_suffix(".json"), {"sources_shown": {"clip": {**_doc(name), "sha256": name}}})
+    got = owed.noted({**files, "made here": None})
+    makers = {k: [d["maker"] for d in owed.of_insert(got, k).values()] for k in [*files, "made here"]}
+    jane, max_ = ["Jane Doe"], ["Max Muster / Example Archive"]
+    assert makers == {"one": jane, "two": max_, "three": jane, "made here": []} and len(got["sources"]) == 2
+
+
 # ------------------------------------------------------------------------------------------- nobody adds a way unseen
 # run writes out/: the description, a Short's text; voiceover makes a new recording of an old one
 GOES = {"publish", "export", "showcase", "montage", "run", "voiceover"}

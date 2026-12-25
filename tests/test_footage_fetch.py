@@ -450,3 +450,55 @@ def test_a_full_disk_is_said_in_plain_words(at, film, tmp_path, monkeypatch):
     monkeypatch.undo()
     assert not sources.files(tmp_path) and not scraps(tmp_path / "s")
     assert not list((tmp_path / "found").glob("*") if (tmp_path / "found").exists() else [])
+
+
+@pytest.mark.parametrize("code", ["ENOSPC", "EDQUOT"])
+def test_a_full_disk_while_looking_or_writing_is_said_too(code, film, tmp_path, monkeypatch):
+    import errno
+
+    from PIL import Image
+
+    def full(*_, **__):
+        raise OSError(getattr(errno, code), "full")
+
+    stand_in(monkeypatch, film)
+    monkeypatch.setattr(fetch, "replace_shared", full)
+    with pytest.raises(net.Refused, match="no room"):
+        fetch.look(row(), LIB, "preview", tmp_path / "looks" / "preview.mp4")
+    photo = tmp_path / "p.png"
+    Image.new("RGB", (64, 64), "red").save(photo)
+    monkeypatch.setattr(Image.Image, "save", lambda *a, **k: (_ for _ in ()).throw(OSError("encoder error -2")))
+    monkeypatch.setattr(fetch.shutil, "disk_usage", lambda p: type("Use", (), {"free": 0})())
+    with pytest.raises(net.Refused, match="no room"):
+        fetch.clean_photo(photo, tmp_path / "q.jpg")
+
+
+def test_a_film_no_picture_comes_out_of_is_refused(film, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        fetch, "run", lambda cmd, seconds, stop=None: (0, b"") if "rawvideo" in cmd else _real(cmd, seconds, stop)
+    )
+    with pytest.raises(net.Refused, match="does not open"):
+        fetch.clean_video(film, tmp_path / "new.mkv")
+    assert not (tmp_path / "new.mkv").exists()
+
+
+_real = fetch.run
+
+
+def test_a_see_through_sixteen_bit_scan_and_a_print_photo(tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    grey = np.full((64, 256), 30000, np.uint16)
+    grey[:, :128] = 100
+    Image.fromarray(grey).save(tmp_path / "x.png", transparency=100)
+    got = _photo(tmp_path / "x.png")
+    assert min(got.getpixel((20, 20))) > 250 and abs(got.getpixel((230, 20))[0] - 117) < 4
+    Image.new("CMYK", (256, 64), (0, 255, 255, 0)).save(tmp_path / "c.jpeg")
+    seen, real = [], fetch._our_colours
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(fetch, "_our_colours", lambda im, profile: seen.append(im.mode) or real(im, profile))
+    try:
+        assert _photo(tmp_path / "c.jpeg").getpixel((9, 9))[0] > 240 and seen == ["CMYK"]
+    finally:
+        monkeypatch.undo()

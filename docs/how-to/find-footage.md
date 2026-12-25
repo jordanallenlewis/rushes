@@ -38,7 +38,7 @@ None needs a key or an account. Rushes offers public domain, CC0 and CC BY. It n
 
 - whose terms forbid paid use (NC) or changes (ND): a video cuts the footage, and it may earn money;
 - whose terms would bind your whole video to the same licence (SA);
-- whose terms, maker or own page nobody can name;
+- whose terms or own page nobody can name, or whose terms ask for credit while nobody says whom to credit;
 - where one place says something else about the terms than another: a name that says NC beside a link that does not.
 
 The page says how many were left out and why. The libraries do not guarantee what they say about a file, so look at its
@@ -61,10 +61,10 @@ encoded once, because the later steps would show it squeezed. So is an old film 
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
   (`rushes montage`) have a `.credits.txt` beside them. A take made with `rushes voiceover` keeps the source of its
   recording. A found file, a reel or a wall that you use as intro, as outro or as a picture over the voice is credited as
-  well: everybody in it. None of them is made while a picture in it has lost its source. Where making one again fails, the
+  well: everybody in it whose terms ask for it. None of them is made while a picture in it has lost its source. Where making one again fails, the
   old one keeps its credits. Rushes cannot know a video that you copied somewhere else without the files beside it.
 - **On screen.** Set `graphics.credit = { found = true }` with `graphics.enabled = true`
-  ([credit footage](credit-footage.md)). The line over a reel names every maker in it. A Short then shows the line too, or leaves the picture out where the line has no
+  ([credit footage](credit-footage.md)). The line over a reel names every maker in it whose terms ask for credit. A Short then shows the line too, or leaves the picture out where the line has no
   room. Nothing draws a line over a found file used as intro or outro, so the final check then fails (`credit_shown`).
 - **Publishing.** `rushes publish` refuses a description that lost a credit, for example by an edit of yours. It goes by the
   video that is there, also after you went back to an older version, or chose another clip and have not rendered it yet.
@@ -84,8 +84,8 @@ are links to. Mark that folder as well.
 ## Limits
 
 A search takes at most 20 seconds in all, and a library that does not answer, or not for every result, is named. A video may
-have 2 GB and take 30 minutes, a photo 200 MB. Each step of checking a file ends after 20 seconds and a little more for each megabyte, at
-most ten minutes. Files come only over https, from the addresses each library uses, never from a private network.
+have 2 GB and take 30 minutes, a photo 200 MB. Copying the picture ends after 20 seconds and a little more for each megabyte, at
+most ten minutes; looking whether pictures come out of it, after a minute for each of the two that are tried. Files come only over https, from the addresses each library uses, never from a private network.
 What arrives is checked by its content before anything else opens it. What a killed download left goes with the next search.
 
 With the local picture model that `rushes log --shot` uses, Rushes suggests the seconds that show your words best. Without

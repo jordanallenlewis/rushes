@@ -339,3 +339,15 @@ def test_a_credit_line_fades_with_the_shot_it_is_over(credit, ctx_factory):
     _run(ctx)
     assert broll_overlay_fade_gate(overlays.load(ctx), 30.0) == ({"broll_overlays_fade": True}, {})
     assert _gate(ctx).gates["credit_shown"] is True
+
+
+def test_each_line_fades_as_its_own_clip_and_a_longer_line_not_at_all(ctx_factory):
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"found": True, "text": TEXT, "when": "always"}}, **CAPTION_KEYS)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0), _span("walk.mkv", 8.0, 10.0)], set())
+    _sources(ctx)
+    ctx.stage = "broll"
+    for n, (a, b, fade) in enumerate([(2.0, 6.0, (0.2, 0.3)), (8.0, 10.0, (0.4, 0.1))]):
+        overlays.register(ctx, f"broll-{n:04d}", "broll", a, b, (0, 0, 1, 1), None, 5, layer="base", fade=fade)
+    _run(ctx)
+    lines = {o["out0"]: o.get("fade") for o in overlays.load(ctx) if o["kind"] == CR.KIND}
+    assert lines == {0.0: None, 2.0: {"in": 0.2, "out": 0.3}, 8.0: {"in": 0.4, "out": 0.1}}
