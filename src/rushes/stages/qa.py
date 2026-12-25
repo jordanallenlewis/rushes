@@ -133,7 +133,7 @@ from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
-from ..util import fhash, log, out, run, stderr_of
+from ..util import fhash, log, mmss, out, run, stderr_of
 from ..voice_activity import voice_envelope
 
 Gates = dict[str, bool]
@@ -312,6 +312,34 @@ def bed_dip_info(r: QARun) -> None:
     r.info["bed_dip"] = {k: dip.get(k) for k in ("t", "sid", "reason", "db", "recovered_db")}
 
 
+def music_gaps(aj: dict) -> list[list[float]]:
+    """Where the music cannot be heard for a few seconds although the edit has music there (s of the edit): from the laid
+    music before its levels (``music_bed``) and from the music as it went into the mix."""
+    bed = aj.get("music_bed") or {}
+    over = bed.get("over_s")  # it closed with its own ending there
+    without = [d for d in (aj.get("sound") or {}).get("decisions") or [] if d.get("kind") == "music" and not d.get("chosen")]
+    found = [*(bed.get("silent") or []), *((aj.get("stages") or {}).get("music_silent") or [])]
+    out: list[list[float]] = []
+    for a, b in sorted((float(a), float(b if over is None else min(b, over))) for a, b in found):
+        if any(float(d["t0"]) - 1 <= a and b <= float(d["t1"]) + 1 for d in without) or b - a <= 3:
+            continue
+        if out and a <= out[-1][1] + 0.5:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def music_info(r: QARun) -> None:
+    """``info.music_silent`` and a notice when the music disappears for more than a few seconds and nobody asked for it."""
+    gaps = music_gaps(r.art("work/audio.json", "audio", {}) or {})
+    if not gaps:
+        return
+    r.info["music_silent"] = gaps
+    said = ", ".join(f"from {mmss(a)} to {mmss(b)}" for a, b in gaps)
+    r.notices.append(f"The music cannot be heard {said} of the edit. Choose other music, or have it made again.")
+
+
 def voice_dynamics_info(r: QARun) -> None:
     """Report speech-only voice LRA and the spread of p90 speech level across 30 s windows; never add a gate."""
     import soundfile as sf  # noqa: PLC0415
@@ -423,6 +451,20 @@ def word_end_drops(
     return drops
 
 
+VOICE_OVER_DB = 25.0  # dB under the word: the voice is over
+
+
+def not_the_word(drops: list[dict], words: list, voice: np.ndarray) -> None:
+    """A fall at a join where the voice alone (its 10 ms levels, edit time) is already silent is the music's, a rest before
+    its last hit for one: no word ended there."""
+    for d in drops:
+        word = next((w for w in reversed(words) if w[0] < d["join_s"]), None)
+        k = round(d["join_s"] * 100)
+        said = voice[round(word[0] * 100) : k] if word else voice[:0]
+        if d["drop_db"] and len(said) > 4 and k <= len(voice) and said[-4:].max() < said.max() - VOICE_OVER_DB:
+            d["music_db"], d["drop_db"] = d["drop_db"], 0.0
+
+
 def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.ndarray | None] | None:
     """``word_end_drops``' view of the unedited voice (work/voice.wav): edit time ``t`` -> the 10 ms levels of the
     ``n`` source frames from there, read through the piece that ends at or after ``t`` (past its end the source runs
@@ -506,6 +548,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     joins = [p["out1"] for p in r.edl["pieces"][:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
     drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
     if drops:
+        if (bus := r.ctx.w("voice_bus.wav")).exists():
+            not_the_word(drops, words, trimlib.envelope_file(bus, 0.01))
         r.info["word_end_drops"] = drops
         r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)
     sr = sf.info(wav).samplerate
@@ -551,6 +595,7 @@ def sound_gates(r: QARun) -> None:
     harshness_check(r, wav)
     voice_dynamics_info(r)
     bed_dip_info(r)
+    music_info(r)
     env = trimlib.envelope_file(wav, 0.01)
     delivery_audio_gates(r, wav, env)
     cuts_on_beat_gate(r, wav)

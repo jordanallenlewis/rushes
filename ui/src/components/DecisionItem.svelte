@@ -15,12 +15,14 @@
   import CaptionText from './CaptionText.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
   let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear, onplace }: { s: Session; /** Puts a caption or a camera move at another time. */ onplace?: (id: string, to: { t0: number; t1: number }) => void; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
   const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
   const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
+  const track = $derived(d?.kind === 'sound' ? pack?.sound?.find((x) => x.id === d.id)?.track ?? null : null);
   const voted = $derived(d ? rowState(s.fb, d) : 'open');
   const conf = $derived(confidenceWord(a?.confidence ?? null));
   let asking = $state(false);
@@ -62,6 +64,7 @@
     {#if caption}<CaptionText {s} {d} {caption} />{/if}
     {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
     {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
+    {#if track}<MusicTrack {s} {track} span={d.t1 - d.t0} />{/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
 

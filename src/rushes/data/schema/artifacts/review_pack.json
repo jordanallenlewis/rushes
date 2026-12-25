@@ -1214,6 +1214,22 @@
             "type": "string",
             "description": "the id in work/audio.json or work/sfx.json"
           },
+          "track": {
+            "type": "object",
+            "description": "music: a file of the person's own or a generated one, where it starts and ends (s of the track as it is used); audio.music_start_s and audio.music_end change it",
+            "required": ["length", "start", "end", "own_ending", "wave", "steps"],
+            "properties": {
+              "length": {"type": "number"},
+              "start": {"type": "number"},
+              "end": {"type": ["number", "null"], "description": "null: it repeats"},
+              "own_ending": {"type": "boolean", "description": "the video closes with the music's own ending"},
+              "ending_film": {"type": "number", "description": "where that ending falls in the video"},
+              "why_not": {"type": "string", "description": "why the ending that was asked for is not used"},
+              "wave": {"type": "array", "items": {"type": "integer"}, "description": "how loud it is over its length, 0 to 100"},
+              "steps": {"type": "array", "items": {"type": "string"}, "description": "what was done to it"}
+            },
+            "additionalProperties": false
+          },
           "candidates": {
             "type": "array",
             "items": {
