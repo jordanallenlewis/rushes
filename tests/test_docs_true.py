@@ -480,7 +480,7 @@ def test_the_pages_name_what_a_hosted_ai_gets():
 def test_the_pages_name_what_a_question_about_the_edit_takes_along():
     """`conversation._answer` sends what Rushes chose, with the reasons, and the title and the parts of the storyboard."""
     row = next(x for x in (ROOT / "docs/models.md").read_text("utf-8").splitlines() if x.startswith("| `notes` |"))
-    for part in ("what Rushes chose and why", "title", "point", "reasons of the storyboard"):
+    for part in ("what Rushes chose and why", "about the storyboard, its title, point, part names and reasons"):
         assert part in row, part
     for name in ("SECURITY.md", "docs/how-to/gui.md", "docs/agents.md"):
         text = " ".join((ROOT / name).read_text("utf-8").split())

@@ -177,7 +177,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `copilot` | Transcript excerpts, scene times, up to 100 lines of text read from the screen (with `scan.ocr` on), draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
 | `storyboard` | Words of the light read, clip names and lengths, what you wrote about the video, your style notes, optional stills and what a model read in them | Point, opening, cuts and pictures per beat, and the check of its own result |
-| `notes` | Your notes, rules and earlier messages, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words, and the title, point, part names and reasons of the storyboard | Proposed decisions and settings |
+| `notes` | Your notes, rules and earlier messages, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words and, when you ask about the storyboard, its title, point, part names and reasons | Proposed decisions and settings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. With
