@@ -371,10 +371,10 @@ def _keys_of(section: str, items: list, known: dict[str, list[str]], like: dict,
         places.setdefault(_base(section, item), []).append(n)
     out: dict[int, str] = {}
     for base, mine in places.items():
-        left = {k: json.dumps(like[k], sort_keys=True) for k in known.get(base, ())}
+        left = dict.fromkeys(known.get(base, ()))
         by_text: dict[str, list[str]] = {}
-        for k, held in left.items():
-            by_text.setdefault(held, []).append(k)
+        for k in left:
+            by_text.setdefault(json.dumps(like[k], sort_keys=True), []).append(k)
         for n in mine:  # the same thing as before
             if by_text.get(text[n]):
                 out[n] = by_text[text[n]].pop(0)
@@ -383,10 +383,13 @@ def _keys_of(section: str, items: list, known: dict[str, list[str]], like: dict,
             out[n] = key
     if len(out) == len(items):
         return [out[n] for n in range(len(items))]
-    had: dict[str, dict[str, str]] = {}  # place -> key -> what it held last
+    had: dict[str, dict[str, None]] = {}  # place -> its keys
+    held: dict[tuple[str, str], dict[str, None]] = {}  # place and thing -> the keys that ever held it
     for key, value in past:
         if key.partition("/")[0] == section:
-            had.setdefault(based_on(key, value), {})[key] = json.dumps(value, sort_keys=True)
+            base = based_on(key, value)
+            had.setdefault(base, {})[key] = None
+            held.setdefault((base, json.dumps(value, sort_keys=True)), {})[key] = None
     taken = {k for k in like if k.partition("/")[0] == section}
     for base, mine in places.items():
         before = had.get(base, {})
@@ -395,7 +398,7 @@ def _keys_of(section: str, items: list, known: dict[str, list[str]], like: dict,
         for n in mine:  # there once, or new
             if n in out:
                 continue
-            key = next((k for k, held in before.items() if held == text[n] and k not in taken), None)
+            key = next((k for k in held.get((base, text[n]), ()) if k not in taken), None)
             while key is None:
                 count += 1
                 key = base if count == 1 else f"{base}#{count}"

@@ -423,6 +423,29 @@ def test_twins_survive_a_hand_edit(tmp_path):
     assert read(tmp_path) == DOC | {"cut": [1], "overlays": [A, B]}
 
 
+def test_the_same_thing_put_in_again_is_no_twin_of_itself(tmp_path):
+    """Also when it was changed to something else in between, and that was undone."""
+    for x in (A, B):
+        write(tmp_path, overlays=[x])
+        edit_log.load(tmp_path)
+    undo(tmp_path)
+    write(tmp_path)
+    gone = edit_log.load(tmp_path)["operations"][-1]["op"]
+    write(tmp_path, overlays=[A])
+    assert "You see no difference" in undo(tmp_path, gone, alone=True)["say"]
+    assert read(tmp_path)["overlays"] == [A]
+
+
+def test_an_order_with_nothing_left_to_order_says_so(tmp_path):
+    write(tmp_path, shorts=SHORTS)
+    edit_log.load(tmp_path)
+    write(tmp_path, shorts=SHORTS[::-1])
+    swap = edit_log.load(tmp_path)["operations"][-1]["op"]
+    write(tmp_path, shorts=SHORTS[:1])
+    assert undo(tmp_path, swap)["say"] == "Undone: Changed edits.json by hand. You see no difference."
+    assert read(tmp_path)["shorts"] == SHORTS[:1]
+
+
 @pytest.mark.parametrize("by", ["hand", "writer"])
 def test_a_new_twin_never_takes_the_place_of_an_undone_one(tmp_path, by):
     a = writes(tmp_path, "A", overlays=[A])

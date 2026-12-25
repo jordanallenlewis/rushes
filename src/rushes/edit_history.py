@@ -265,8 +265,9 @@ def _stays(start: dict, operations: list[dict], new: dict, op: str) -> list[str]
     named = "; ".join(said(by_op[k]) for k in waits[:3]) + (f" and {len(waits) - 3} more" if len(waits) > 3 else "")
     out = [f"Not in the video until it is back: {named}."] if waits else []
     same = not edit_log.moved(before["entries"], state["entries"])
-    if same and not waits and _again_later(state, operations, op):
-        out.append("You see no difference: it was changed again later, and that stays.")
+    if same and not waits:
+        again = _again_later(state, operations, op)
+        out.append("You see no difference: it was changed again later, and that stays." if again else "You see no difference.")
     return out
 
 
