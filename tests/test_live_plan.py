@@ -274,3 +274,25 @@ def test_only_the_first_copy_hurries(tmp_path, monkeypatch):
     for _dst, job in live_plan._jobs({"dir": str(tmp_path)}, [(4, 120.0, 150.0), (0, 0.0, 30.0)]):
         job()
     assert made == [(4, 8, True), (0, 4, False)]
+
+
+def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
+    from rushes import overlays
+
+    ctx = ctx_of(sample_run, **{"scenes.enabled": True})
+    state = json.loads((ctx.outdir / "state.json").read_text())
+    done = state["stages"].pop("scenes")  # not run yet
+    (ctx.outdir / "state.json").write_text(json.dumps(state))
+    assert "scenes" in [s["id"] for s in Plans().build(ctx)["stand_ins"]]
+
+    clip = ctx.w("scenes") / "scene.mov"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    draw = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x36:d=1:r=30", "-c:v", "qtrle", str(clip)]
+    subprocess.run(draw, check=True)
+    ctx.stage = "scenes"  # as the step puts it there
+    overlays.register(ctx, "scene-01", "drawn-scene", 0.5, 1.5, (0, 0, 1, 1), clip, 20, layer="base")
+    state["stages"]["scenes"] = {**done, "status": "done"}
+    (ctx.outdir / "state.json").write_text(json.dumps(state))
+    doc = built(ctx)
+    assert "scenes" not in [s["id"] for s in doc["stand_ins"]]
+    assert [(x["out0"], x["out1"], x["ready"]) for x in doc["layers"] if x["owner"] == "scenes"] == [(0.5, 1.5, True)]

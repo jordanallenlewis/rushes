@@ -556,6 +556,9 @@ class Plans:
         for c in late:
             jobs.append((c["file"], lambda c=c: make_clip(c["src"], c)))
         looks["graphics"] = step("graphics", "work/graphics.json")
+        drawn = overlays.live(ctx, "scenes") or bool(ctx.edits().get("scenes"))
+        if drawn and "scenes" not in (ctx.p("stages.skip") or []) and not step("scenes", "work/scenes.json"):
+            stand_ins.append({"id": "scenes", "say": "The drawn scenes come once they are drawn.", "ready": False})
         looks["pictures"] = (
             step("broll", "work/broll.json") and step("cards", "work/cards.json") and step("layout", "work/layout.json")
         )
@@ -620,7 +623,7 @@ class Plans:
                 "cut": _stamp(run, ("work/edl.json",)), "moves": _stamp(run, ("work/moves.json",)),
                 "captions": _stamp(run, ("work/captions.ass",)), "graphics": _stamp(run, ("work/graphics.json",)),
                 "broll": _stamp(run, ("work/broll.json",)), "camoverlay": _stamp(run, ("work/camoverlay.json",)),
-                "audio": _stamp(run, ("work/audio.json",)), "cards": _stamp(run, ("work/cards.json",)),
+                "audio": _stamp(run, ("work/audio.json",)), "cards": _stamp(run, ("work/cards.json",)), "scenes": _stamp(run, ("work/scenes.json",)),
                 "layout": _stamp(run, ("work/layout.json",)),
             },
             "ready": looks, "stand_ins": stand_ins,
