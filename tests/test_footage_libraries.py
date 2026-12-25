@@ -161,6 +161,7 @@ def test_the_space_agency_is_named_wherever_its_pictures_are_kept():
     [
         {"photographer": "Alex Smith/Getty Images"}, {"photographer": "AP Photo/Jane Doe"}, {"photographer": "Jane Doe/University of X"},
         {"secondary_creator": "European Space Agency"}, {"secondary_creator": "Japan Aerospace Exploration Agency"},
+        {"photographer": "EUMETSAT"}, {"photographer": "Alex Smith for The New York Times"},
         {"photographer": "National Geographic"}, {"photographer": "Blue Origin"}, {"description": "Image credit: Jane Doe"},
     ],
 )  # fmt: skip

@@ -171,7 +171,7 @@ class Space(Library):
     # and whoever made it, where that names somebody else than its own people
     MAKERS = re.compile(
         r"getty|\bAP\b|associated press|reuters|\bAFP\b|shutterstock|alamy|national geographic|blue origin|lockheed|northrop"
-        r"|united launch|\bULA\b|virgin|axiom|rocket lab|sierra (space|nevada)|\bCSA\b",
+        r"|united launch|\bULA\b|virgin|axiom|rocket lab|sierra (space|nevada)|\bCSA\b|eumetsat|\bISRO\b|\bCNES\b|\bDLR\b|\btimes\b|magazine|newspaper|agency|photo service",
         re.I,
     )
     PEOPLE = re.compile(

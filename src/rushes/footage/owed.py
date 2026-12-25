@@ -58,9 +58,9 @@ def _broll(run: Path) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------ what is in it
-def of_file(path: Path) -> Shown:
+def of_file(path: Path, seen: frozenset[Path] = frozenset()) -> Shown:
     """What one file shows: a picture with a source; a wall or a reel, whose manifest names them; or an output of a run,
-    also of a version that was kept."""
+    also of a version that was kept. ``seen``: the runs on the way here; videos may open or end with each other."""
     out = S.shown({path.name: path})
     doc = _json(path.with_suffix(".json"))
     if isinstance(doc, dict) and isinstance(doc.get("sources_shown"), dict):
@@ -68,15 +68,20 @@ def of_file(path: Path) -> Shown:
     folder = next((f for f in path.parents if f.name == "out"), None)
     if folder is None or not ((folder / "master.json").is_file() or (folder.parent / "work").is_dir()):
         return out
+    run = folder.parent.resolve()
+    if run in seen:
+        return out
+    seen |= {run}
     shorts = folder / "shorts.json"
     items = read_artifact(shorts, "shorts") if shorts.is_file() else []
     item = next((s for s in items if Path(str(s.get("file"))).name == path.name), None)
     get = recorded(folder.parent)
-    return out | (of_short(folder.parent, item, get) if item else of_video(folder.parent, get))
+    return out | (of_short(folder.parent, item, get, seen) if item else of_video(folder.parent, get, seen))
 
 
-def files_with_a_source(run: Path, get: Get) -> list[Path]:
+def files_with_a_source(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> list[Path]:
     """The recordings, the intro and the outro of a run that have a source file beside them (or should have one)."""
+    seen |= {Path(run).resolve()}
     ing = _json(Path(run) / "work" / "ingest.json")
     named = json.dumps({k: v for k, v in ing.items() if k != "broll"}) if isinstance(ing, dict) else ""
     main = Path(str(ing["main"])) if isinstance(ing, dict) and ing.get("main") else None
@@ -85,7 +90,7 @@ def files_with_a_source(run: Path, get: Get) -> list[Path]:
         files.append(main)
         if main.parent.is_dir():
             files += [p for p in sorted(main.parent.iterdir()) if p != main and json.dumps(p.name)[1:-1] in named]
-    return [p for p in dict.fromkeys(files) if p.is_file() and (of_file(p) or S.beside(p).exists())]
+    return [p for p in dict.fromkeys(files) if p.is_file() and (of_file(p, seen) or S.beside(p).exists())]
 
 
 def notes(run: Path, get: Get) -> list[Path]:
@@ -94,33 +99,34 @@ def notes(run: Path, get: Get) -> list[Path]:
     return [f for p in there for f in (S.beside(p), p.with_suffix(".json")) if f.is_file()]
 
 
-def others(run: Path, get: Get) -> Shown:
+def others(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """What the recordings, the intro and the outro show of others."""
     out: Shown = {}
-    for p in files_with_a_source(run, get):
-        out |= of_file(p)
+    seen |= {Path(run).resolve()}
+    for p in files_with_a_source(run, get, seen):
+        out |= of_file(p, seen)
     return out
 
 
-def of_run(run: Path, get: Get) -> Shown:
+def of_run(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """Every picture of others that the plan of a run shows (``work/``): what a stage makes its output from."""
-    return {**(_broll(run).get("sources") or {}), **others(run, get)}
+    return {**(_broll(run).get("sources") or {}), **others(run, get, seen)}
 
 
-def of_video(run: Path, get: Get) -> Shown:
+def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """Every picture of others in the finished video (``out/``). The render wrote down what it put in; the plan can be a
     newer one (after going back to an older version) or gone. A video older than that note goes by the plan, and without
     a plan nobody can tell: then a take with found footage has an unknown picture."""
     made = _json(Path(run) / "out" / "master.json")
-    now = of_run(run, get)
+    now = of_run(run, get, seen)
     if isinstance(made, dict) and isinstance(made.get("shown"), dict):
         return {n: now.get(n) or d for n, d in made["shown"].items()}
-    if not (Path(run) / "work" / "broll.json").is_file() and any(S.files(p) for p in Path(run).parents[:4]):
+    if not (Path(run) / "work" / "broll.json").is_file() and any(S.ours(f) for p in Path(run).parents[:4] for f in S.files(p)):
         return {**now, "a found picture (work/broll.json is gone)": None}
     return now
 
 
-def of_short(run: Path, item: dict[str, Any], get: Get) -> Shown:
+def of_short(run: Path, item: dict[str, Any], get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     """Every picture of others in one Short (an item of out/shorts.json): the pictures laid over the voice that it kept,
     and the recordings. Only a reframed Short shows the former; where it does not say which, all that show meanwhile."""
     if isinstance(item.get("shown"), dict):
@@ -136,7 +142,7 @@ def of_short(run: Path, item: dict[str, Any], get: Get) -> Shown:
             here = str(sp.get("overlay")) in kept if kept is not None and sp.get("overlay") else sp["out0"] < b and sp["out1"] > a
             if name in known and here:
                 out[name] = known[name]
-    return {**out, **others(run, get)}
+    return {**out, **others(run, get, seen)}
 
 
 # ------------------------------------------------------------------------------------------------------ how it is said

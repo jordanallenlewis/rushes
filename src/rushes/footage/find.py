@@ -19,6 +19,7 @@ import json
 import re
 import shutil
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -108,9 +109,11 @@ def clean_words(words: str, prof: Any) -> str:
     from ..detect import scan_text  # noqa: PLC0415
 
     private = prof.get("scan.words") if prof is not None else None
-    text = " ".join(re.sub(r"[^\w\s'’-]|_", " ", str(words)).split())
+    words = unicodedata.normalize("NFKC", str(words))  # one way to write a letter, and none that cannot be seen
+    words = "".join(c for c in words if unicodedata.category(c) != "Cf")
+    text = " ".join(re.sub(r"[^\w\s'’-]|_", " ", words).split())
     text = " ".join(w for w in (x.strip("-'’") for x in text.split()) if w)
-    if any(scan_text(t, True, True, private) for t in (str(words), text, text.replace("-", " "))):  # as typed, and as sent
+    if any(scan_text(t, True, True, private) for t in (words, text, text.replace("-", " "))):  # as typed, and as sent
         raise RushesError("usage", "These words look private. They were not sent.", fix="search with other words")
     if not text:
         raise RushesError("usage", "There are no words to search with.", fix="type one to three words")

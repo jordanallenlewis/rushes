@@ -164,15 +164,23 @@ def _take_closed(take: Path) -> str:
 
 
 def _on_the_way(link: Path) -> set[Path]:
-    """The folder of every step from a link to its file: a link may lead there over a private take."""
+    """Every link that is passed from a link to its file, and where each leads: the way may go over a private take."""
     out: set[Path] = set()
-    at = link
-    for _ in range(41):  # as many as a system follows
-        if not at.is_symlink():
-            return out | {link.resolve(), link.resolve().parent}
-        at = Path(os.path.abspath(at.parent.resolve() / os.readlink(at)))
-        out |= {at, at.parent}
-    raise OSError("links that go round in a circle")
+    todo, at = list(link.parts[1:]), Path(link.anchor)
+    left = 200  # links; a system follows fewer
+    while todo:
+        part = todo.pop(0)
+        if part == "..":
+            at = at.parent
+            continue
+        at /= part
+        if at.is_symlink():
+            if (left := left - 1) < 0:
+                raise OSError("links that go round in a circle")
+            out |= {at, at.parent}
+            to = Path(os.path.join(at.parent, os.readlink(at)))
+            todo, at = [*to.parts[1:], *todo], Path(to.anchor)
+    return out | {at, at.parent}
 
 
 def private_why(outdir: Path, take: Path | None = None) -> str:
@@ -187,7 +195,7 @@ def private_why(outdir: Path, take: Path | None = None) -> str:
             with os.scandir(take) as it:
                 for e in it:
                     if e.is_symlink():
-                        places |= _on_the_way(Path(e.path))
+                        places |= _on_the_way(Path(os.path.abspath(e.path)))
         places |= {p.resolve() for p in places} | {Path(os.path.abspath(p)) for p in places}
     except (OSError, RuntimeError):  # RuntimeError: links that go round in a circle
         return "unreadable"

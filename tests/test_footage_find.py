@@ -212,7 +212,19 @@ def test_a_broken_character_does_not_stop_the_search(take, run, prof, monkeypatc
     assert got["left_out"]["its entry is damaged"] == 1
 
 
-@pytest.mark.parametrize("words", ["acme_corp", "acme/corp", "acme  corp", "ACME-corp", "acme corp"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        "acme_corp",
+        "acme/corp",
+        "acme  corp",
+        "ACME-corp",
+        "acme corp",
+        "ac\u00adme corp",
+        "ac\u200bme corp",
+        "\uff41\uff43\uff4d\uff45 corp",
+    ],
+)
 def test_a_private_word_is_seen_however_it_is_written(words):
     with pytest.raises(RushesError, match="look private"):
         find.clean_words(words, {"scan.words": ["acme corp"]})

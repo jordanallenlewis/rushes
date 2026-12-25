@@ -117,14 +117,17 @@ def test_the_line_says_what_was_done_and_keeps_the_whole_name():
     assert "changed" in sources.line({**DOC, "kind": "photo"})
 
 
-def test_only_the_found_folder_of_a_take_makes_a_file_a_found_one(tmp_path):
-    """A take or a folder of one's own that happens to have that name is nobody's library."""
-    own = tmp_path / "found" / "take.mp4"
-    own.parent.mkdir()
-    own.write_bytes(b"x")
-    assert sources.shown({"take.mp4": own}) == {}
-    (tmp_path / "_rushes").mkdir()  # now it is <take>/found
-    assert sources.shown({"take.mp4": own}) == {"take.mp4": None}
+def test_only_what_rushes_brought_counts_as_found(tmp_path):
+    """A take or a folder of one's own may be called "found" too, and one's own clips may lie in it."""
+    (tmp_path / "_rushes").mkdir()
+    for name in ("take.mp4", "holiday.jpg", "my-clip-of-mine.mkv", "holiday-walk-0a0a0a0a.mkv"):
+        own = tmp_path / "found" / name
+        own.parent.mkdir(exist_ok=True)
+        own.write_bytes(b"x")
+        assert sources.shown({name: own}) == {}, name
+    ours = tmp_path / "found" / "nasa-ice-0a0a0a0a.jpg"
+    ours.write_bytes(b"x")
+    assert sources.shown({"x": ours}) == {"x": None}
 
 
 def test_the_name_on_the_picture_is_whole():

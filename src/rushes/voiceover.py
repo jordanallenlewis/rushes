@@ -240,8 +240,9 @@ def build(
         "lines": records,
         "holds": plan["holds"],
     }
+    note = (out / TAKE_VIDEO).with_suffix(".json")
+    note.unlink(missing_ok=True)  # of a take made here before
     if shown:  # whose pictures it shows goes along with them (rushes.footage.owed reads it here)
-        note = (out / TAKE_VIDEO).with_suffix(".json")
         note.write_text(json.dumps({"sources_shown": shown}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc

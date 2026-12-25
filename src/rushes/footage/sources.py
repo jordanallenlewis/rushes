@@ -126,12 +126,13 @@ def short(doc: dict[str, Any]) -> str:
     return f"{name(doc)}, {(T.whole(doc['licence']) or {})['label']}"
 
 
-def _ours(path: Path) -> bool:
-    """Whether a file was found by Rushes: it lies in a take's ``found`` folder, or has a name Rushes gives. A take or a
-    folder of the person's own may be called "found" as well."""
-    if path.parent.name != FOLDER:
-        return False
-    return (path.parent.parent / "_rushes").is_dir() or bool(re.fullmatch(r"[a-z]+-.+-[0-9a-f]{8}\.(mkv|jpg)", path.name))
+def ours(path: Path) -> bool:
+    """Whether Rushes brought this file: it lies in a folder ``found`` under a name Rushes gives (``fetch.name_of``). A
+    folder of the person's own may be called "found" too, and their own clips may lie in it."""
+    from .libraries import LIBRARIES  # noqa: PLC0415
+
+    known = "|".join(x.id for x in LIBRARIES)
+    return path.parent.name == FOLDER and bool(re.fullmatch(rf"(?:{known})-.+-[0-9a-f]{{8}}\.(?:mkv|jpg)", path.name))
 
 
 def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
@@ -141,7 +142,7 @@ def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
         doc = known(path)
         if doc is not None:
             out[name] = {k: doc[k] for k in ("title", "maker", "page", "licence", "sha256", "kind") if k in doc}
-        elif _ours(path) or beside(path).exists():
+        elif ours(path) or beside(path).exists():
             out[name] = None
     return out
 

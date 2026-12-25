@@ -348,6 +348,8 @@ def test_what_the_video_was_made_of_counts_not_what_was_planned_later(then, tmp_
     _pass(ctx)
     if then != "work is gone, old run":
         _made(ctx)
+    brought = sources.folder(ctx.take) / "commons-walk-0a0a0a0a.mkv"
+    (sources.folder(ctx.take) / "walk.mkv").rename(brought)  # as Rushes names it
     if then == "went back":  # to the version with the pictures, after a newer plan without them
         write_artifact(ctx.w("broll.json"), "broll", {"spans": [], "dropped": [], "inserts": {}})
     else:
@@ -392,7 +394,9 @@ def test_the_final_check_looks_at_an_opener_too(tmp_path):
 
     ctx = _finished(tmp_path)
     write_artifact(ctx.w("broll.json"), "broll", {"spans": [], "dropped": [], "inserts": {}})
-    opener = sources.folder(ctx.take) / "boat.mkv"
+    opener = sources.folder(ctx.take) / "commons-boat-0b0b0b0b.mkv"
+    for f in (lambda p: p, sources.beside):
+        f(sources.folder(ctx.take) / "boat.mkv").rename(f(opener))
     ctx.profile.values["render.intro"] = str(opener)
     ctx.stage = "qa"
 
@@ -462,6 +466,10 @@ def test_a_voiceover_of_a_found_film_keeps_its_source(tmp_path, monkeypatch):
         voiceover.build(film, "0:00 Hello there.", tmp_path / "no")
     sources.write(film, {**_doc("walk.mkv"), "sha256": sources.sha256(film)})
     voiceover.build(film, "0:00 Hello there.", tmp_path / "new")
+    make_film(tmp_path / "mine.mkv", 3)
+    voiceover.build(film, "0:00 Hello there.", tmp_path / "again")
+    voiceover.build(tmp_path / "mine.mkv", "0:00 Hello there.", tmp_path / "again")  # into the same folder
+    assert owed.of_file(tmp_path / "again" / voiceover.TAKE_VIDEO) == {}
     (tmp_path / "run" / "work").mkdir(parents=True)
     jsave(tmp_path / "run" / "work" / "ingest.json", {"main": str(tmp_path / "new" / voiceover.TAKE_VIDEO)})
     _names_all(owed.block(owed.of_run(tmp_path / "run", {}.get)), ["walk.mkv"])
@@ -506,6 +514,47 @@ def test_the_credits_leave_room_for_the_text_of_the_video(tmp_path):
     write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": many})
     text = _package(ctx)["snippet"]["description"]
     assert len(text) <= owed.MOST and not owed.unnamed(text, many)
+
+
+def test_videos_that_open_with_each_other_come_to_an_end(tmp_path):
+    """A reel in the run's own out/ as its intro, and two runs that end with each other's video."""
+    runs = [tmp_path / n / "_rushes" / "x" for n in ("one", "two")]
+    for run, other, name in zip(runs, reversed(runs), OWED, strict=False):
+        (run / "work").mkdir(parents=True)
+        (run / "out").mkdir()
+        for f in ("master.mp4", "showcase.mp4"):
+            (run / "out" / f).write_bytes(b"x")
+        write_artifact(
+            run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}, "sources": {name: _doc(name)}}
+        )
+        values = {"render.intro": str(run / "out" / "showcase.mp4"), "render.outro": str(other / "out" / "master.mp4")}
+        jsave(run / "state.json", {"profile_values": values})
+    for run in runs:
+        get = owed.recorded(run)
+        assert set(owed.of_run(run, get)) == set(owed.of_video(run, get)) == {"walk.mkv", "boat.mkv"}
+
+
+@needs_ffmpeg
+def test_a_folder_of_ones_own_called_found_stops_nobody(tmp_path, capsys):
+    from rushes.stages import qa
+
+    ctx = _finished(tmp_path)
+    shutil.rmtree(sources.folder(ctx.take))
+    for folder in (sources.folder(ctx.take), ctx.take.parent / "found"):
+        folder.mkdir()
+        (folder / "holiday.jpg").write_bytes(b"x")
+        (folder / "clip-of-mine.mkv").write_bytes(b"x")
+    mine = sources.folder(ctx.take) / "clip-of-mine.mkv"
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": sources.shown({"clip-of-mine.mkv": mine})})
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+    qa.picture_sources_gate(r)
+    assert "picture_sources" not in r.gates
+    nle.export_zip(ctx, "resolve", tmp_path / "x.zip")
+    ctx.w("broll.json").unlink()
+    _package(ctx)
+    _pass(ctx)
+    assert "Footage" not in _published(ctx, capsys)
 
 
 def test_a_reel_used_as_an_opener_brings_its_credits(tmp_path):

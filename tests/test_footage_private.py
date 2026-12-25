@@ -225,6 +225,13 @@ def test_a_chain_of_links_through_a_private_take_counts(take, web, tmp_path):  #
     (folder := tmp_path / "folder").mkdir()
     (folder / "clips").symlink_to(take)  # the whole private take as a folder inside another
     assert ask(folder) == 2 and not web.asked
+    (clips := tmp_path / "clips").mkdir()
+    (clips / "v.mp4").write_bytes(b"x")
+    (take / "more").symlink_to(clips)
+    (between := tmp_path / "between").symlink_to(take / "more")  # a folder link over a folder link of the private take
+    (far := tmp_path / "far").mkdir()
+    (far / "v.mp4").symlink_to(between / "v.mp4")
+    assert (far / "v.mp4").exists() and ask(far) == 2 and not web.asked
     (loop := tmp_path / "loop").mkdir()
     (loop / "a.mp4").symlink_to(loop / "b.mp4")
     (loop / "b.mp4").symlink_to(loop / "a.mp4")
