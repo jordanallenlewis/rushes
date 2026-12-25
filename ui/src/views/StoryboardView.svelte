@@ -15,7 +15,7 @@
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -308,6 +308,7 @@
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
         </p>
+        {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}

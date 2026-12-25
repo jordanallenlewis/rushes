@@ -150,7 +150,9 @@ class Boards:
         ident = tuple(sorted((n, r["key"], r["voice"]) for n, r in files.items()))
         if (hit := self._docs.get(key)) and hit[0] == ident:
             return hit[1]
-        got = edits.words_of(doc, self.words(take, files))
+        heard = self.words(take, files)
+        look = take / "_rushes" / read.LOOK_DIR
+        got = edits.words_of(doc, heard, {n: read.edges_kept(look / files[n]["key"], ws) for n, ws in heard.items() if ws})
         self._docs[key] = (ident, got, rev)
         return got
 

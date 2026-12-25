@@ -1956,5 +1956,219 @@
     "lost": []
    }
   }
+ ],
+ "edges": [
+  {
+   "name": "a clean start and end say nothing",
+   "unclean": {
+    "beat:aaaaaaaaaa": {
+     "no_start": [
+      [
+       2.4,
+       "runs_on"
+      ]
+     ]
+    },
+    "beat:dddddddddd": {
+     "no_end": [
+      [
+       19.7,
+       "unfinished"
+      ]
+     ]
+    }
+   },
+   "entries": {},
+   "expected": []
+  },
+  {
+   "name": "the start is moved into running speech",
+   "unclean": {
+    "beat:aaaaaaaaaa": {
+     "no_start": [
+      [
+       2.4,
+       "runs_on"
+      ]
+     ]
+    }
+   },
+   "entries": {
+    "beats/beat:aaaaaaaaaa/start": {
+     "t0": 2.4
+    }
+   },
+   "expected": [
+    {
+     "note": {
+      "side": "start",
+      "id": "beat:aaaaaaaaaa",
+      "why": "runs_on",
+      "near": {
+       "id": "beat:aaaaaaaaaa",
+       "t": 2.0
+      }
+     },
+     "text": "The video cannot start here: there is no pause before the first word. The nearest line that can: “The boat lay under the harbour …”"
+    }
+   ]
+  },
+  {
+   "name": "the first part cannot start at all: another one can",
+   "unclean": {
+    "beat:aaaaaaaaaa": {
+     "no_start": [
+      [
+       2.0,
+       "runs_on"
+      ]
+     ]
+    }
+   },
+   "entries": {},
+   "expected": [
+    {
+     "note": {
+      "side": "start",
+      "id": "beat:aaaaaaaaaa",
+      "why": "runs_on",
+      "near": {
+       "id": "beat:eeeeeeeeee",
+       "t": 0.2
+      }
+     },
+     "text": "The video cannot start here: there is no pause before the first word. The nearest line that can: “So, hello and welcome.”"
+    }
+   ]
+  },
+  {
+   "name": "the end is moved into the sentence",
+   "unclean": {
+    "beat:dddddddddd": {
+     "no_end": [
+      [
+       19.7,
+       "unfinished"
+      ]
+     ]
+    }
+   },
+   "entries": {
+    "beats/beat:dddddddddd/end": {
+     "t1": 19.7
+    }
+   },
+   "expected": [
+    {
+     "note": {
+      "side": "end",
+      "id": "beat:dddddddddd",
+      "why": "unfinished",
+      "near": {
+       "id": "beat:dddddddddd",
+       "t": 20.1
+      }
+     },
+     "text": "The video cannot end here: the sentence is not finished. The nearest line that can: “… it out with two old tractors.”"
+    }
+   ]
+  },
+  {
+   "name": "another part becomes the last one",
+   "unclean": {
+    "beat:cccccccccc": {
+     "no_end": [
+      [
+       15.1,
+       "runs_on"
+      ]
+     ]
+    },
+    "beat:dddddddddd": {
+     "no_end": [
+      [
+       20.1,
+       "source_ends"
+      ]
+     ]
+    }
+   },
+   "entries": {
+    "beats/beat:dddddddddd/keep": {
+     "keep": false
+    }
+   },
+   "expected": [
+    {
+     "note": {
+      "side": "end",
+      "id": "beat:cccccccccc",
+      "why": "runs_on",
+      "near": {
+       "id": "beat:bbbbbbbbbb",
+       "t": 10.5
+      }
+     },
+     "text": "The video cannot end here: there is no pause after the last word. The nearest line that can: “… had tied it to the wall.”"
+    }
+   ]
+  },
+  {
+   "name": "nothing in reach",
+   "unclean": {
+    "beat:aaaaaaaaaa": {
+     "no_end": [
+      [
+       5.5,
+       "source_ends"
+      ]
+     ]
+    },
+    "beat:bbbbbbbbbb": {
+     "no_end": [
+      [
+       10.5,
+       "source_ends"
+      ]
+     ]
+    },
+    "beat:cccccccccc": {
+     "no_end": [
+      [
+       15.1,
+       "source_ends"
+      ]
+     ]
+    },
+    "beat:dddddddddd": {
+     "no_end": [
+      [
+       20.1,
+       "source_ends"
+      ]
+     ]
+    },
+    "beat:eeeeeeeeee": {
+     "no_end": [
+      [
+       1.7,
+       "source_ends"
+      ]
+     ]
+    }
+   },
+   "entries": {},
+   "expected": [
+    {
+     "note": {
+      "side": "end",
+      "id": "beat:dddddddddd",
+      "why": "source_ends",
+      "near": null
+     },
+     "text": "The video cannot end here: the recording stops on the last word."
+    }
+   ]
+  }
  ]
 }

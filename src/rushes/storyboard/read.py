@@ -9,6 +9,7 @@ Invariants:
 - Results arrive in order: every file, then words and pictures as they are ready, then the end. Test: tests/test_storyboard_read.py::test_partial_results_arrive_in_order
 - A file that does not open, or breaks half way, never stops the others. Test: tests/test_storyboard_read.py::test_a_damaged_file_does_not_stop_the_rest
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
+- Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
 
@@ -188,6 +189,36 @@ def loud_parts(row: dict, most: float) -> list[dict]:
         {"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]}
         for m in loud_moments.moments(y, rate, row["words"], most, black)
     ]
+
+
+def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:
+    """The words of a file the video could not start or end on, by the rule of the final check (``edges.unclean_words``):
+    ``{"starts": {"12": why}, "ends": {...}}``, kept beside the words for the page."""
+    from .. import edges  # noqa: PLC0415
+    from ..util import vhash  # noqa: PLC0415
+    from ..voice_activity import voice_envelope  # noqa: PLC0415
+
+    room, folder = edges.room_of(prof.get), Path(row["dir"])
+    of = words_key(words)
+    kept = folder / f"edges-{of}-{vhash([room, RECIPE])[:8]}.json"
+    if (old := _load(kept)) is not None:
+        os.utime(kept)
+        return old
+    env = voice_envelope(voice_files(row)[1])
+    found = edges.unclean_words([dict(w, i=i) for i, w in enumerate(words)], env, row["duration"], room, row.get("fps") or 0.0)
+    return _store(kept, {side: {str(k): why for k, why in rows.items()} for side, rows in found.items()})
+
+
+def words_key(words: list[dict]) -> str:
+    from ..util import vhash  # noqa: PLC0415
+
+    return vhash([[w["w"], w["t0"], w["t1"]] for w in words])[:12]
+
+
+def edges_kept(folder: Path, words: list[dict]) -> dict:
+    """What ``edge_words`` last found for exactly these words, or nothing."""
+    kept = sorted(folder.glob(f"edges-{words_key(words)}-*.json"), key=lambda p: p.stat().st_mtime)
+    return (_load(kept[-1]) if kept else None) or {}
 
 
 def holes_of(words: list[dict], spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -617,6 +648,8 @@ class Reader:
                 r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "timing": got["timing"]}
                 if self.ctx.p("cut.loud_moments", True):
                     r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
+                if got["words"]:
+                    r["edges"] = edge_words(r, got["words"], self.ctx.profile)
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)

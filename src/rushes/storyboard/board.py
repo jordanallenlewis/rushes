@@ -9,6 +9,7 @@ Invariants:
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
+- The video never opens or ends on a word the final check would refuse, when another one is in reach. Test: tests/test_storyboard_edges.py::test_the_sketch_opens_and_ends_where_the_sound_allows_it
 - A thumbnail always comes from the light read. Test: tests/test_storyboard_promise.py::test_a_thumbnail_is_a_still_of_the_light_read
 - A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
 """
@@ -137,6 +138,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             int(prof.get("retakes.min_shared_words", 3)),
         ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
         gone = removed_words(r, sents, prof)
+        no_start, no_end = ({int(k) for k in (r.get("edges") or {}).get(side, {})} for side in ("starts", "ends"))
         edges = [s["t0"] for s in r["shots"][1:]]
         for s in sents:
             idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
@@ -156,6 +158,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                         "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
+                    | ({"no_start": bad} if (bad := [k for k, i in enumerate(part[:4]) if i in no_start]) else {})
+                    | ({"no_end": True} if part[-1] in no_end else {})
                 )  # fmt: skip
         out += _loud(r, [u for u in out if u["file"] == r["name"]])
     if speaks(out):
@@ -345,14 +349,50 @@ def first_word(text: str) -> str:
     return broll.norm(text.split()[0]) if text.split() else ""
 
 
-def _opening(text: str) -> tuple[str, int]:
-    """The first line without the small words that lean on something before it, and how many went."""
+def _opening(text: str, no_start: list[int] | tuple[int, ...] = ()) -> tuple[str, int]:
+    """The first line without the small words that lean on something before it, and how many went. ``no_start``: words
+    (counted from 0) the voice runs straight into; a small word in front of one stays, so the video can start on it."""
     words = text.split()
     k = 0
     while k < min(3, len(words) - 3) and broll.norm(words[k]) in _LEAD:
         k += 1
+    while k and k in no_start:
+        k -= 1
     rest = " ".join(words[k:])
     return (rest[:1].upper() + rest[1:], k) if k else (text, 0)
+
+
+def opens(u: dict) -> bool:
+    """Whether the video can start on this part: on its first word, or on the one after its small words."""
+    bad = u.get("no_start") or []
+    return _opening(u["text"], bad)[1] not in bad
+
+
+NO_START = "there is no pause before it, so the video cannot start there"
+NO_END = "there is no pause after it, so the video cannot end there"
+
+
+def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
+    """Start on the first sentence and end on the last one that the final check accepts (``edges.unclean_words``). What lies
+    outside goes, unless that is half of the video or something loud: then the part stays and the page says so."""
+    row = [n for n in plan.order if n not in plan.drop]
+    least = 0.5 * sum(by_n[n]["s"] for n in row)
+
+    def leave(gone: list[int], why: str) -> bool:
+        stay = sum(by_n[n]["s"] for n in row if n not in gone)
+        if not gone or stay < least or any(by_n[n].get("loud") for n in gone):
+            return False
+        plan.drop.update(dict.fromkeys(gone, why))
+        return True
+
+    if row and by_n[row[0]]["text"] and not opens(by_n[row[0]]):
+        k = next((k for k, n in enumerate(row) if k and by_n[n]["text"] and by_n[n]["first"] and opens(by_n[n])), 0)
+        if leave(row[:k], NO_START):
+            row = row[k:]
+    if row and by_n[row[-1]]["text"] and by_n[row[-1]].get("no_end"):
+        fits = lambda u: u["text"] and u["last"] and not u.get("no_end")  # noqa: E731
+        k = next((k for k in range(len(row) - 2, -1, -1) if fits(by_n[row[k]])), len(row) - 1)
+        leave(row[k + 1 :], NO_END)
 
 
 def stills(shots: dict[int, dict]) -> dict[int, dict]:
@@ -414,7 +454,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         text = spell(" ".join(u["text"] for u in us), plan.spelling)
         lead = 0
         if k == 0 and text:
-            text, lead = _opening(text)
+            text, lead = _opening(text, us[0].get("no_start") or ())
             text = text[:1].upper() + text[1:]
         if any(n in plan.chapters for n in part):
             chapter = {"id": decision_key("chapter", [us[0]["file"], ms(us[0]["t0"])]), "title": plan.chapters[

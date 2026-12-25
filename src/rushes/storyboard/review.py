@@ -295,6 +295,8 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
         after = order[order.index(first) + 1 :]
         if any(story.loud(n) for n in after):
             return None, "what is so loud after it belongs in the video"
+        if by_n[first].get("no_end"):
+            return None, board.NO_END
         if sum(by_n[n]["s"] for n in after) > 0.25 * sum(by_n[n]["s"] for n in order):
             return None, "too much would be lost after it"
         new.drop |= dict.fromkeys(after, "the ending is stronger one line earlier")

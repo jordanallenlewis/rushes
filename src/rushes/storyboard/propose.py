@@ -118,6 +118,7 @@ def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "") -> Pla
         _pick_looks(units, plan, prof)
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none
         plan.drop = {}
+    board.clean_edges(plan, {u["n"]: u for u in units})
     if units and not board.speaks(units):
         plan.waiting = not about
         _label_looks(look, units, plan)
@@ -820,7 +821,7 @@ class Story:
 
     def _close(self, plan: Plan, last: int, total: float, target: float) -> None:
         kept = [n for n in plan.order if n not in plan.drop]
-        if last not in kept or not self.by_n[last]["last"]:
+        if last not in kept or not self.by_n[last]["last"] or self.by_n[last].get("no_end"):
             return
         after = [n for n in kept[kept.index(last) + 1 :] if not self.loud(n)]
         spare = sum(self.by_n[n]["s"] for n in kept) - self.least(total, target)
@@ -865,6 +866,7 @@ class Story:
 
     def settle(self, plan: Plan) -> Plan:
         """Fix the beats of a plan as they now fall, so later changes move one beat and not all of them."""
+        board.clean_edges(plan, self.by_n)
         groups = board.group(self.by_n, plan)
         starts = {g[0] for g in groups}
         for s in list(plan.notes):  # a title whose beat was merged away goes with it

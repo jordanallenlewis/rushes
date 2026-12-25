@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; unclean?: Record<string, object> }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -50,7 +50,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: data.words, captions: data.captions,
+      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
@@ -90,6 +90,20 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
 const names = (page: Page) => page.locator('.cell .name').allInnerTexts();
 const part = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^Part \\d+: ${name}`) });
 const TITLES = ['Eleven years under water', 'Tied to the wall', 'The water goes down', 'Two old tractors'];
+
+test('says at once when the video cannot start where a part was moved to', async ({ page }) => {
+  const [a] = data.board.beats;
+  await open(page, { unclean: { [a.id]: { no_start: [[2.4, 'runs_on']] } } });
+  const note = page.getByText('The video cannot start here: there is no pause before the first word.');
+  await part(page, TITLES[0]).click();
+  await expect(note).toHaveCount(0);
+  await page.locator('.panel-body').hover();
+  await page.getByRole('button', { name: 'Start one word later' }).click();
+  await expect(note).toBeVisible();
+  await expect(note).toContainText('The nearest line that can: “The boat lay under the harbour …”');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(note).toHaveCount(0);
+});
 
 test('shows the video as parts with what is heard, seen and why', async ({ page }) => {
   await open(page);

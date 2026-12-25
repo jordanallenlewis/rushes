@@ -188,7 +188,7 @@ def ways(story: Story, plan: Plan, spare: float) -> dict[int, dict]:
     allowed = min(spare, SKIP_SHARE * sum(by_n[n]["s"] for n in kept))
     for n in kept:
         part = _line(by_n, n)
-        if n == natural or not part or any(k not in kept for k in part) or not stands(by_n, n):
+        if n == natural or not part or any(k not in kept for k in part) or not stands(by_n, n) or not board.opens(by_n[n]):
             continue
         if by_n.get(n - 1, {"text": ""})["text"].endswith("?") and n - 1 in kept:
             continue  # the answer never comes before its question
