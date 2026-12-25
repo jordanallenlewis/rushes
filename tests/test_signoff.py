@@ -509,6 +509,13 @@ def test_a_signature_of_the_agent_does_not_count_where_a_person_asked(tmp_path, 
     assert main(["run", str(q), "--set", "review.signoff=true", *only]) == 1
     _as_agent(monkeypatch)
     assert main(["run", str(q), *only]) == 1 and len(made) == 1
+    main(["signoff", "status", str(q), "--json"])
+    assert '"state": "signed"' not in capsys.readouterr().out.rpartition('"signoff status"')[2]
+    from rushes import project_desk
+
+    shown = project_desk.show(q, load("talking-head"), q / "_rushes" / "talking-head")
+    assert {r["state"] for r in shown["signoff"]} == {"unsigned"}  # what does not count is not shown as signed
+    assert main(["signoff", "look", str(q), "--json"]) == 2
     monkeypatch.setenv(agent_rights.ENV, "all")  # now with leave, which stays when the person runs it
     for g in signoff.ORDER:
         assert main(["signoff", g, str(q), "--json"]) == 0
