@@ -121,13 +121,9 @@ def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa
     import subprocess
 
     part = _part_name(Path(dst))
-    args = [str(a) for a in args]
-    if part.suffix in (".mp4", ".mov") and not {"-c", "-c:v", "-vcodec", "-preset", "-vn"} & set(args):
-        # a made-up picture needs no careful encoder: the same kind of stream (B-frames, CABAC), five times sooner
-        args += ["-preset", "superfast"]
     try:
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", *args, str(part)],
+            ["ffmpeg", "-v", "error", "-y", *map(str, args), str(part)],
             check=True,
             capture_output=True,
             input=input,
