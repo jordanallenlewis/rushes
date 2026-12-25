@@ -2069,7 +2069,7 @@
        "t": 20.1
       }
      },
-     "text": "The video cannot end here: the sentence is not finished. The nearest line that can: “… it out with two old tractors.”"
+     "text": "The end will sound cut off: the sentence is not finished. The nearest line with a clean end: “… it out with two old tractors.”"
     }
    ]
   },
@@ -2109,7 +2109,7 @@
        "t": 10.5
       }
      },
-     "text": "The video cannot end here: there is no pause after the last word. The nearest line that can: “… had tied it to the wall.”"
+     "text": "The end will sound cut off: there is no pause after the last word. The nearest line with a clean end: “… had tied it to the wall.”"
     }
    ]
   },
@@ -2166,7 +2166,7 @@
       "why": "source_ends",
       "near": null
      },
-     "text": "The video cannot end here: the recording stops on the last word."
+     "text": "The end may sound cut off: the recording stops right after the last word."
     }
    ]
   }

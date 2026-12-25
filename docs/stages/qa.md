@@ -300,10 +300,17 @@ rushes deps bump vmaf-ffmpeg-quality-metrics
 
 The storyboard asks the same rule as `edges_clean` (`rushes.edges.unclean_words`) for every word of the recording. The
 proposal starts on the first sentence and ends on the last one that pass; what lies outside is left out, unless that
-is half of the video. A small first word ("So") stays when the next one follows it without a pause. When you move the
-start or the end to a place the check would refuse, the storyboard says why at once and names the nearest line that can.
-The recording stands in for the finished voice there, and the sound 4 s around a word is looked at. A storyboard made
-before this version has no such notes until it is made again.
+is half of the video. A last sentence after which the recording simply stops is kept. A small first word ("So") stays
+when the next one follows it without a pause. When you move the start or the end to a place that does not pass, the
+storyboard says why at once and names the nearest line that does.
+
+- **Start:** the final check refuses such a start, also an approved one.
+- **End:** the final check lets every approved ending pass. The note then says how the end will sound.
+- **Not seen before the full edit:** a picture cut within two frames of the first word, while its sound has already begun.
+  The storyboard knows picture cuts only to 0.1 s, so only the final check can tell.
+
+The recording stands in for the finished voice there, and the sound 4 s around a word is looked at. The notes belong to
+the style the storyboard was made with. A storyboard made before this version has none until it is made again.
 
 ## How sure `storyboard_match` is
 

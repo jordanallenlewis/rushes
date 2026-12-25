@@ -15,7 +15,8 @@ never a model. Its callers take a loud, steady background out of that envelope f
   before a stressed word) stands behind the same interface.
 * ``edges_gate``: the qa gate ``edges_clean`` on the finished edit.
 * ``unclean_words``: which words of a recording the video could not start or end on. It plans each as the cut does
-  (``fit_edges``) and asks ``edges_gate``, so the storyboard and the final check cannot disagree.
+  (``fit_edges``) and asks ``edges_gate``, so the storyboard and the final check judge the sound by one rule. The check
+  also lets every approved ending pass, and sees a picture cut right at the first word, which the storyboard cannot.
 
 Floors and thresholds are relative: the voice's own quiet level (10th percentile of the envelope, never below -70 dBFS)
 plus a margin, so a quiet room and a noisy one are judged alike.
@@ -950,8 +951,8 @@ def _judged(
 
 
 def unclean_words(words: list[dict], env: np.ndarray, duration: float, room: dict, fps: float = 0.0) -> dict[str, dict[int, str]]:
-    """``{"starts": {word: why}, "ends": {word: why}}``: the words the finished video could not start or end on without
-    failing ``edges_clean``. ``why``: the voice runs straight on (``RUNS_ON``), the sentence is not over (``UNFINISHED``) or
+    """``{"starts": {word: why}, "ends": {word: why}}``: the words with no clean start or end by the rule of
+    ``edges_clean`` (an approved ending passes there all the same). ``why``: the voice runs straight on (``RUNS_ON``), the sentence is not over (``UNFINISHED``) or
     the recording stops there (``SOURCE_ENDS``). ``env`` is the voice's envelope, ``room`` comes from ``room_of``."""
     out: dict[str, dict[int, str]] = {"starts": {}, "ends": {}}
     if not len(env):

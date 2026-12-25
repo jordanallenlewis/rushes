@@ -195,12 +195,10 @@ def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, s
     """The words of a file the video could not start or end on, by the rule of the final check (``edges.unclean_words``):
     ``{"starts": {"12": why}, "ends": {...}}``, kept beside the words for the page."""
     from .. import edges  # noqa: PLC0415
-    from ..util import vhash  # noqa: PLC0415
     from ..voice_activity import voice_envelope  # noqa: PLC0415
 
-    room, folder = edges.room_of(prof.get), Path(row["dir"])
-    of = words_key(words)
-    kept = folder / f"edges-{of}-{vhash([room, RECIPE])[:8]}.json"
+    room = edges.room_of(prof.get)
+    kept = edges_file(Path(row["dir"]), words, edges_tag(prof))
     if (old := _load(kept)) is not None:
         os.utime(kept)
         return old
@@ -209,16 +207,28 @@ def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, s
     return _store(kept, {side: {str(k): why for k, why in rows.items()} for side, rows in found.items()})
 
 
+def edges_tag(prof: Any) -> str:
+    """The style's part of the name ``edge_words`` keeps its answer under: another style may ask for more room. The
+    storyboard remembers it (``made.edges``), so its page shows the notes of the style it was made with."""
+    from .. import edges  # noqa: PLC0415
+    from ..util import vhash  # noqa: PLC0415
+
+    return vhash([edges.room_of(prof.get), RECIPE])[:8]
+
+
+def edges_file(folder: Path, words: list[dict], tag: str) -> Path:
+    return folder / f"edges-{words_key(words)}-{tag}.json"
+
+
 def words_key(words: list[dict]) -> str:
     from ..util import vhash  # noqa: PLC0415
 
     return vhash([[w["w"], w["t0"], w["t1"]] for w in words])[:12]
 
 
-def edges_kept(folder: Path, words: list[dict]) -> dict:
-    """What ``edge_words`` last found for exactly these words, or nothing."""
-    kept = sorted(folder.glob(f"edges-{words_key(words)}-*.json"), key=lambda p: p.stat().st_mtime)
-    return (_load(kept[-1]) if kept else None) or {}
+def edges_kept(folder: Path, words: list[dict], tag: str | None) -> dict:
+    """What ``edge_words`` found for exactly these words and this style (``edges_tag``), or nothing."""
+    return (_load(edges_file(folder, words, tag)) if tag else None) or {}
 
 
 def holes_of(words: list[dict], spans: list[tuple[float, float]]) -> list[tuple[float, float]]:

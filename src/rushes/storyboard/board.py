@@ -9,7 +9,7 @@ Invariants:
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
-- The video never opens or ends on a word the final check would refuse, when another one is in reach. Test: tests/test_storyboard_edges.py::test_the_sketch_opens_and_ends_where_the_sound_allows_it
+- The sketch never opens where the final check would refuse it, nor ends in running speech, when another place is in reach. Test: tests/test_storyboard_edges.py::test_the_sketch_opens_and_ends_where_the_sound_allows_it
 - A thumbnail always comes from the light read. Test: tests/test_storyboard_promise.py::test_a_thumbnail_is_a_still_of_the_light_read
 - A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
 """
@@ -24,6 +24,7 @@ from typing import Any
 
 from .. import broll, loud_moments, trims
 from ..decision_id import decision_key, ms, rev_of
+from ..edges import SOURCE_ENDS
 from ..phrases import is_function
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
@@ -138,7 +139,11 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             int(prof.get("retakes.min_shared_words", 3)),
         ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
         gone = removed_words(r, sents, prof)
-        no_start, no_end = ({int(k) for k in (r.get("edges") or {}).get(side, {})} for side in ("starts", "ends"))
+        # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
+        no_start, no_end = (
+            {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
+            for side in ("starts", "ends")
+        )
         edges = [s["t0"] for s in r["shots"][1:]]
         for s in sents:
             idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
@@ -369,12 +374,12 @@ def opens(u: dict) -> bool:
 
 
 NO_START = "there is no pause before it, so the video cannot start there"
-NO_END = "there is no pause after it, so the video cannot end there"
+NO_END = "there is no pause after it, so the end would sound cut off"
 
 
 def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
-    """Start on the first sentence and end on the last one that the final check accepts (``edges.unclean_words``). What lies
-    outside goes, unless that is half of the video or something loud: then the part stays and the page says so."""
+    """Start on the first sentence the final check accepts and end on the last one that sounds finished
+    (``edges.unclean_words``; the check itself lets every approved ending pass). What lies outside goes, unless that is half of the video or something loud: then the part stays and the page says so."""
     row = [n for n in plan.order if n not in plan.drop]
     least = 0.5 * sum(by_n[n]["s"] for n in row)
 

@@ -93,10 +93,10 @@ def test_the_final_check_says_the_same(tmp_path, side):
 
 
 # ------------------------------------------------------------------------------------------------------ the proposal
-def _sketch(starts=(), ends=(), texts=None, plan=None):
+def _sketch(starts=(), ends=(), texts=None, plan=None, why=edges.RUNS_ON):
     look = spoken(texts) if texts else spoken()
     row = look["files"][0]
-    row["edges"] = {"starts": {str(k): edges.RUNS_ON for k in starts}, "ends": {str(k): edges.RUNS_ON for k in ends}}
+    row["edges"] = {"starts": {str(k): edges.RUNS_ON for k in starts}, "ends": {str(k): why for k in ends}}
     prof = profile()
     board.number_shots(look)
     units = board.units_of(look, prof)
@@ -114,6 +114,32 @@ def test_the_sketch_opens_and_ends_where_the_sound_allows_it():
     assert {b["why"].lower() for b in doc["left_out"]} == {board.NO_START, board.NO_END}
     said = edits.words_of(doc, {"talk.mp4": row["words"]}, {"talk.mp4": row["edges"]})
     assert "edges" not in edits.resolve(doc, said, {}), "nothing to say about the proposal itself"
+
+
+def test_a_whole_last_sentence_stays_when_the_recording_stops_after_it():
+    """Nothing is cut off there and an approved ending passes the final check: only the page mentions it, with the true reason."""
+    texts = ["This boat was under water for eleven years .", "It lay in the harbour .", "Thanks for watching ."]
+    _, plain, row = _sketch(texts=texts)
+    last = len(row["words"]) - 1
+    _, doc, row = _sketch(ends=[last], texts=texts, why=edges.SOURCE_ENDS)
+    assert [b["heard"]["text"] for b in doc["beats"]] == [b["heard"]["text"] for b in plain["beats"]] and doc["left_out"] == []
+    said = edits.words_of(doc, {"talk.mp4": row["words"]}, {"talk.mp4": row["edges"]})
+    (note,) = edits.resolve(doc, said, {})["edges"]
+    assert edits.edge_text(note, said).startswith("The end may sound cut off: the recording stops right after the last word.")
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_an_approved_ending_is_never_refused(tmp_path):
+    """So no note may say that the video cannot end there: it says how it will sound."""
+    for k in (2, 3, 9, 14):
+        folder = tmp_path / str(k)
+        folder.mkdir()
+        ctx = _cut_ctx(folder, SPEC, [(a, b) for _, a, b in SPEC], 9.85)  # and the recording stops on the last word
+        words = read_artifact(ctx.w("words.json"), "words")
+        doc = approved([part(1, SPEC[0][1], SPEC[k][2])], SPEC)
+        pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
+        edl = build_edl(ctx)
+        assert _qa_edges_hands_off(ctx, edl)[1]["end"]["ok"], SPEC[k][0]
 
 
 def test_the_small_first_word_stays_where_the_next_one_has_no_pause():
@@ -154,7 +180,10 @@ def test_the_read_says_where_the_video_cannot_start(tmp_path):
     words = read_artifact(ctx.w("words.json"), "words")
     got = read.edge_words(row, words, ctx.profile)
     assert got["starts"].keys() == {"4", "8", "9", "10"}
-    assert read.edges_kept(folder, words) == got  # the page reads what the read left
+    tag = read.edges_tag(ctx.profile)
+    assert read.edges_kept(folder, words, tag) == got  # the page reads what the read left
     (folder / "voice16.wav").unlink()
     assert read.edge_words(row, words, ctx.profile) == got  # and a second read measures nothing
-    assert read.edges_kept(folder, words[1:]) == {}, "other words: nothing is known about them"
+    assert read.edges_kept(folder, words[1:], tag) == read.edges_kept(folder, words, None) == {}, (
+        "other words: nothing is known about them"
+    )

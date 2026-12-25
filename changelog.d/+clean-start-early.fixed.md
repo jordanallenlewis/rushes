@@ -1,1 +1,1 @@
-The storyboard no longer opens or ends in the middle of running speech, and says at once when you move the start or the end to such a place, with the nearest line that works.
+The storyboard no longer opens in the middle of running speech, or ends there while a better place is in reach, and says at once when you move the start or the end to such a place, with the nearest line that works.

@@ -32,7 +32,7 @@ export interface BoardDoc {
   thumbnail?: { file: string; time: number; idea: string } | null;
 }
 export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
-export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges the video cannot start or end on, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
+export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
 export type Words = Record<string, Said>;
 export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[] }
 export interface Making {
@@ -151,7 +151,7 @@ export interface Part {
   /** Only when somebody decided it: the camera of the proposal holds otherwise. */
   camera?: 'push-in' | 'still';
 }
-/** The video starts or ends where the final check would refuse it; `near`: the nearest line that can. */
+/** The video has no clean start or end by the rule of the final check; `near`: the nearest line that has one. */
 export interface EdgeNote { side: 'start' | 'end'; id: string; why: NoEdge; near: { id: string; t: number } | null }
 export interface Resolved { title: string; seconds: number; parts: Part[]; lost: string[]; edges?: EdgeNote[] }
 
@@ -243,15 +243,15 @@ const takenOut = (t0: number, t1: number, trims: [number, number][]) =>
 /** A note about the start or the end, in words; the same as `edge_text` in edits.py. */
 export function edgeText(note: EdgeNote, words: Words): string {
   const start = note.side === 'start';
-  const why = note.why === 'unfinished' ? 'the sentence is not finished'
-    : note.why === 'source_ends' ? 'the recording stops on the last word'
-    : start ? 'there is no pause before the first word' : 'there is no pause after the last word';
-  const said = `The video cannot ${note.side} here: ${why}.`;
+  const said = start ? 'The video cannot start here: there is no pause before the first word.'
+    : note.why === 'source_ends' ? 'The end may sound cut off: the recording stops right after the last word.'
+    : note.why === 'unfinished' ? 'The end will sound cut off: the sentence is not finished.'
+    : 'The end will sound cut off: there is no pause after the last word.';
   const { near } = note;
   if (!near) return said;
   let line = words[near.id].words.filter(([, a, c]) => (start ? a >= near.t - EPS : c <= near.t + EPS)).map(([w]) => w);
   if (line.length > NEAR_WORDS) line = start ? [...line.slice(0, NEAR_WORDS), '…'] : ['…', ...line.slice(-NEAR_WORDS)];
-  return `${said} The nearest line that can: “${line.join(' ')}”`;
+  return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${line.join(' ')}”`;
 }
 
 function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number, number][]): [number, number][] {

@@ -1275,9 +1275,10 @@ class Maker:
 
     def write(self, doc: dict) -> dict:
         from ..artifacts import write_artifact  # noqa: PLC0415
+        from .read import edges_tag  # noqa: PLC0415
         from .steer import style_of  # noqa: PLC0415
 
-        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}, **style_of(self.ctx)}
+        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}, "edges": edges_tag(self.prof), **style_of(self.ctx)}
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
         return doc
 
