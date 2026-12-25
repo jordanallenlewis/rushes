@@ -289,13 +289,45 @@
    },
    {
     "message": "MediaPipe: skin retouch: not done (skin unavailable: no model)",
-    "say": "I couldn’t use the best tool for the skin. Check how your face looks."
+    "say": "I left the skin as it is, because the tool for it didn’t work."
+   },
+   {
+    "message": "some tool: transcription: not done (it gave no result); re-run it",
+    "say": "I couldn’t read the words, because the tool for it didn’t work."
+   },
+   {
+    "message": "some tool: word alignment: not done (it gave no result); re-run it",
+    "say": "I couldn’t time each word exactly. Check cuts close to a word."
+   },
+   {
+    "message": "some tool: motion graphics: not done (it gave no result); re-run it",
+    "say": "I couldn’t draw all the graphics. Check which ones are missing."
+   },
+   {
+    "message": "some tool: sound effects: not done (it gave no result); re-run it",
+    "say": "I couldn’t add the sound effects."
+   },
+   {
+    "message": "some tool: voice clean-up: not done (it gave no result); re-run it",
+    "say": "I couldn’t clean up your voice."
+   },
+   {
+    "message": "some tool: loudness: not done (it gave no result); re-run it",
+    "say": "I couldn’t set the volume with the best tool. Check how loud the video is."
+   },
+   {
+    "message": "some tool: background blur: not done (it gave no result); re-run it",
+    "say": "I couldn’t blur the background."
+   },
+   {
+    "message": "some tool: generated B-roll: not done (it gave no result); re-run it",
+    "say": "I couldn’t make all the supporting clips you asked for."
    }
   ],
   "stages/thumbnails.py::_check_scene": [
    {
     "message": "first_choice: a local scene model: thumbnails: not done (no staged scene was made); rushes tools install best",
-    "say": "I couldn’t use the best tool for the thumbnails. Check how they look."
+    "say": "I couldn’t make a new scene for the thumbnails."
    }
   ],
   "features.py::message": [
@@ -459,11 +491,11 @@
   "pipeline.py::run": [
    {
     "message": "QA repaired audio, overlays automatically and is re-checking once",
-    "say": "The final check found a problem with the sound and graphics. I repaired it and I’m checking again."
+    "say": "The final check found a problem with the sound and graphics. I repaired it for a second check."
    },
    {
     "message": "QA repaired edges automatically and is re-checking once",
-    "say": "The final check found a problem with the start or the end of the video. I repaired it and I’m checking again."
+    "say": "The final check found a problem with the start or the end of the video. I repaired it for a second check."
    }
   ],
   "skill_guides.py::stopped": [
@@ -533,11 +565,11 @@
    },
    {
     "message": "graphics: the Cinetic renderer is not ready (the cinetic extra is missing); using the built-in renderer",
-    "say": "I used the built-in renderer. Check how the graphics look."
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
    },
    {
     "message": "graphics: graphics/cinetic does not draw quote-card cards; using the built-in renderer",
-    "say": "I used the built-in renderer. Check how the graphics look."
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
    },
    {
     "message": "graphics: off, Node 22 is needed; 3 card(s) not drawn",

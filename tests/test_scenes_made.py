@@ -63,6 +63,19 @@ def test_without_a_service_icons_are_drawn_and_it_says_so(take, monkeypatch):  #
     assert len(told) == 1 and "icons" in told[0] and not P.folder(ctx.take).exists()
 
 
+def test_icons_that_fail_too_are_not_said_to_be_there(take, monkeypatch):  # noqa: F811
+    ctx = take(**{"scenes.style": "ink"})
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append(message))
+
+    def broken(*a, **k):
+        raise OSError("no room")
+
+    monkeypatch.setattr(stage, "_draw", broken)
+    stage.scenes(ctx)
+    assert told == ["One drawn scene was left out."] and not result(ctx)["scenes"]
+
+
 def test_icons_by_choice_say_nothing(take, service, monkeypatch):  # noqa: F811
     ctx = take(**(ON | {"scenes.style": "icons"}))
     monkeypatch.setattr(ctx.events, "notice", lambda *a, **kw: pytest.fail("a choice is no news"))

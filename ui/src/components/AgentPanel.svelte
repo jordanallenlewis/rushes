@@ -126,7 +126,7 @@
     | { key: string; time: number; kind: 'steps' }
     | { key: string; time: number; kind: 'resolved'; text: string }
     | { key: string; time: number; kind: 'note'; text: string; notice: NoticeEntry }
-    | { key: string; time: number; kind: 'op'; op: Operation & { set: unknown[]; say: string } };
+    | { key: string; time: number; kind: 'op'; text?: string; undo: boolean; op: Operation & { set: unknown[]; say: string } };
   const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
     'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
   const savedNote = 'Saved as a note. The video has not changed.';
@@ -139,7 +139,10 @@
     })),
     ...a.resolved.map((u, i) => ({ key: 'resolved-' + i, time: u.t, kind: 'resolved' as const, text: plain(u.question + ' ' + u.answer) })),
     ...notices.map(notice => ({ key: 'note-' + notice.line, time: notice.t, kind: 'note' as const, text: notice.line, notice })),
-    ...ops.map((op) => ({ key: 'op-' + op.op, time: Date.parse(op.at) / 1000 || 0, kind: 'op' as const, op })),
+    ...ops.map((op) => {
+      const undo = !s.board?.state.undone.includes(op.op); // one that is undone is struck through: it does not read the same
+      return { key: 'op-' + op.op, time: Date.parse(op.at) / 1000 || 0, kind: 'op' as const, op, undo, text: op.say.includes('\n') ? undefined : (undo ? '' : 'undone: ') + op.say };
+    }),
   ]);
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
@@ -420,7 +423,7 @@
   {:else if item.kind === 'resolved'}<div class="msg"><small>{@render timed(item.text)}</small></div>
   {:else if item.kind === 'routine'}
     <div class="msg fold enter">
-      <button class="foldline" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{item.same ? `${item.same} ${item.items.length} times` : routineLine(item.group, item.items.length)}</button>
+      <button class="foldline" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{item.same ? `${item.same.replace(/\.$/, '')} (${item.items.length} times)` : routineLine(item.group, item.items.length)}</button>
       {#if open.includes(item.key)}
         <div class="folded">
           {#each item.items as d (d.id)}{@render said(d)}{/each}

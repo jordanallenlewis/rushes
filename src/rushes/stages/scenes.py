@@ -160,11 +160,11 @@ def scenes(ctx: Ctx) -> None:
                     _draw(ctx, (film.film.frame, film.f1 - film.f0), clip, size, fps, (n, len(plans)), most=3)
                     f0, f1, facts, text_px = film.f0, film.f1, film.facts, film.text_px
                 except Exception as e:  # noqa: BLE001 - the whole scene with icons, never a mix
-                    icons_why = str(e)[:400] or type(e).__name__
-                    more = {"style": ICONS, "style_why": icons_why}
-                    log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {icons_why[:300]}")
+                    more = {"style": ICONS, "style_why": str(e)[:400] or type(e).__name__}
+                    log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {more['style_why'][:300]}")
             if more["style"] == ICONS:
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))
+                icons_why = more.get("style_why") or icons_why  # said once the icons are there
         except Exception as e:  # noqa: BLE001 - one scene never costs the edit
             clip.unlink(missing_ok=True)
             skipped.append(about | {"why": str(e)[:400] or type(e).__name__})

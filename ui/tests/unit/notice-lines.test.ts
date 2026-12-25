@@ -16,6 +16,7 @@ describe('the notices the stages can write', () => {
     expect(noticeLine('no face track on piece 4: the camera moves leave it static')).toBe('I lost track of your face, so the camera stays still here.');
     expect(noticeLine('no headroom for punch-ins (scale cap 1.010)')).toMatch(/top of your head/);
     expect(noticeLine('no camera moves: 3 candidate(s) refused')).toBe('I kept the framing still.');
+    expect(noticeLine('no headroom demo.mp4 has no sound track: it is edited as a silent video.')).toMatch(/has no sound/);
   });
   it('is not misled by the words of a person: a title, a name or an address inside a notice', () => {
     for (const [, message] of rows) {
@@ -50,7 +51,7 @@ describe('notices as messages', () => {
   const check = (id: string, sentence: string) => ({ id, sentence });
   const first = (jobs: string) => check('first_choice', `The first choice for ${jobs} did not deliver its result.`);
   const early = note('motion graphics: Cinetic is not ready; rushes tools install best', { stage: 'graphics' });
-  const late = note('HyperFrames: motion graphics: not done (failed)', { stage: 'qa' });
+  const late = note('Cinetic: motion graphics: HyperFrames (failed)', { stage: 'qa' });
   it('leaves out what the final check says, early and late, and says it when the check does not', () => {
     const list = [early, late, note('One drawn scene was left out.')];
     expect(noticeEntries(list)).toHaveLength(2);

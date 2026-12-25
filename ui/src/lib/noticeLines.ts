@@ -14,18 +14,19 @@ const many = (n: string | number, one: string, more = one + 's') => `${n} ${Numb
 const and = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 const slower = 'This can take longer.';
 
-/** The jobs of rushes.toolreport: what each is to the person, and where to look when a simpler tool did it. */
-const JOBS: Record<string, [what: string, look: string]> = {
-  transcription: ['reading the words', 'Check the transcript.'],
-  'word alignment': ['timing each word', 'Check cuts close to a word.'],
-  'skin retouch': ['the skin', 'Check how your face looks.'],
-  'motion graphics': ['the graphics', 'Check how they look.'],
-  'sound effects': ['the sound effects', 'Check how they sound.'],
-  'voice clean-up': ['cleaning up your voice', 'Check how it sounds.'],
-  loudness: ['setting the volume', 'Check how loud the video is.'],
-  'background blur': ['blurring the background', 'Check the edges around you.'],
-  'generated B-roll': ['making supporting clips', 'Check those clips.'],
-  thumbnails: ['the thumbnails', 'Check how they look.'],
+/** The jobs of rushes.toolreport: what each is to the person, where to look when a simpler tool did it, and what to say when
+ *  none did. */
+const JOBS: Record<string, [what: string, look: string, none: string]> = {
+  transcription: ['reading the words', 'Check the transcript.', 'I couldn’t read the words, because the tool for it didn’t work.'],
+  'word alignment': ['timing each word', 'Check cuts close to a word.', 'I couldn’t time each word exactly. Check cuts close to a word.'],
+  'skin retouch': ['the skin', 'Check how your face looks.', 'I left the skin as it is, because the tool for it didn’t work.'],
+  'motion graphics': ['the graphics', 'Check how they look.', 'I couldn’t draw all the graphics. Check which ones are missing.'],
+  'sound effects': ['the sound effects', 'Check how they sound.', 'I couldn’t add the sound effects.'],
+  'voice clean-up': ['cleaning up your voice', 'Check how it sounds.', 'I couldn’t clean up your voice.'],
+  loudness: ['setting the volume', 'Check how loud the video is.', 'I couldn’t set the volume with the best tool. Check how loud the video is.'],
+  'background blur': ['blurring the background', 'Check the edges around you.', 'I couldn’t blur the background.'],
+  'generated B-roll': ['making supporting clips', 'Check those clips.', 'I couldn’t make all the supporting clips you asked for.'],
+  thumbnails: ['the thumbnails', 'Check how they look.', 'I couldn’t make a new scene for the thumbnails.'],
 };
 /** What rushes.features calls the parts of a video (`section` or `section.part`), in plain words. */
 const FEATURES: Record<string, string> = {
@@ -66,6 +67,8 @@ const THUMBS: [RegExp, string][] = [
 const REPAIRED: Record<string, string> = { audio: 'the sound', edges: 'the start or the end of the video', overlays: 'graphics' };
 
 const RULES: Rule[] = [
+  // first: it starts with the name of a file, which may read like anything below
+  { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
   // the picture
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
@@ -91,7 +94,6 @@ const RULES: Rule[] = [
   { on: /^Could not read camera signs/, say: 'I couldn’t read the signs in the picture, so names are spelled as I heard them.' },
   { on: /^Camera signs supplied (\d+) spelling corrections/, say: (m) => (m[1] === '0' ? null : `I corrected ${many(m[1], 'word')} in the transcript from signs in the picture.`) },
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
-  { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
 
   // cards, graphics and scenes
   { on: /^cards: https?:\/\/([^/\s]+)\S* skipped \(/, say: (m) => `I left out the source card for ${m[1]}, because I couldn’t show the page.` },
@@ -99,7 +101,7 @@ const RULES: Rule[] = [
   { on: /^cards: .+ is not installed; (\d+) browser source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because the browser that draws them is missing.` },
   { on: /^cards: graphics engine unavailable; (\d+) source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because I couldn’t draw them.` },
   { on: /^graphics: off,/, say: 'I couldn’t draw the cards for this video.' },
-  { on: /^graphics: .+; using the built-in renderer$/, say: 'I used the built-in renderer. Check how the graphics look.' },
+  { on: /^graphics: .+; using the built-in renderer$/, say: () => tool('motion graphics') },
   { on: /^graphics: .+: brand (?:card colour|accent) /, say: 'I didn’t use your brand colour on a card, because its text would be hard to read.' },
   { on: /^graphics: no LUMEN backdrop/, say: 'I couldn’t draw the moving background, so full-screen cards have a plain one.' },
   { on: /^graphics: credit not shown/, say: 'I left out the credit line, because it is too long for the screen.' },
@@ -129,10 +131,10 @@ const RULES: Rule[] = [
       parts.length ? `Look at ${parts.length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '',
       whole.length ? `Not as you approved: ${and(whole)}.` : '', unsure ? `I couldn’t check ${many(unsure, 'thing')}.` : ''].filter(Boolean).join(' ');
   } },
-  { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it and I’m checking again.` },
+  { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it for a second check.` },
   { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
   { on: new RegExp(`^(${Object.keys(JOBS).join('|')}): .+ is not ready; `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
-  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
+  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): (not done)?`), check: 'first_choice', about: true, say: (m) => (m[2] ? JOBS[m[1]][2] : tool(m[1])) },
 
   // the model
   { on: /^(?:co-pilot|critic): /, say: 'The AI model isn’t ready, so nobody looked at the edit a second time.' },

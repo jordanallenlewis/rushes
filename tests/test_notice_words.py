@@ -117,8 +117,9 @@ def _read(key: str, x: ast.expr, depth: int = 0) -> list[str]:
     if isinstance(x, ast.JoinedStr):
         text = "".join(re.escape(v.value) if isinstance(v, ast.Constant) else _part(key, v.value, depth + 1) for v in x.values)
         return [text if re.search(r"[^\W\d_]{3}", text) else UNREAD + text]
-    if isinstance(x, ast.BinOp):  # a text and what may follow it
-        return [w + ".*" for w in _read(key, x.left, depth)]
+    if isinstance(x, ast.BinOp):  # a text and what follows it
+        follows = _part(key, x.right, depth) if isinstance(x.op, ast.Add) else ".*"
+        return [w + follows for w in _read(key, x.left, depth)]
     if isinstance(x, ast.IfExp):
         return _read(key, x.body, depth) + _read(key, x.orelse, depth)
     if isinstance(x, ast.Call) and _name(x.func) in PASSES_ON:
@@ -174,10 +175,36 @@ def test_every_message_can_be_read_or_names_who_words_it():
 
 
 def _reasons(key: str) -> list[ast.expr]:
-    """The messages and reasons a function hands to whoever sends them: ``{"message": ...}`` and ``{"why": ...}``."""
-    rows = [x for x in _own(_functions()[key]) if isinstance(x, ast.Dict)]
-    pairs = [(k.value, v) for x in rows for k, v in zip(x.keys, x.values) if isinstance(k, ast.Constant)]
-    return [v for k, v in pairs if k in ("message", "why")]
+    """The messages and reasons a function hands to whoever sends them: ``{"message": ...}``, ``{"why": ...}``, and, when
+    it sends none itself, the texts it returns."""
+    own = _own(_functions()[key])
+    rows = [(k.value, v) for x in own if isinstance(x, ast.Dict) for k, v in zip(x.keys, x.values) if isinstance(k, ast.Constant)]
+    out = [v for k, v in rows if k in ("message", "why")]
+    todo = [] if key in _sent() else [x.value for x in own if isinstance(x, ast.Return) and x.value is not None]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, ast.List | ast.Tuple | ast.Set):
+            todo += x.elts
+        elif isinstance(x, ast.ListComp | ast.GeneratorExp | ast.Starred):
+            todo.append(x.value if isinstance(x, ast.Starred) else x.elt)
+        elif isinstance(x, ast.BinOp) and any(isinstance(y, ast.List | ast.ListComp) for y in (x.left, x.right)):
+            todo += [x.left, x.right]
+        else:
+            out.append(x)
+    return out
+
+
+def test_no_notice_is_sent_under_another_name():
+    """``tell = ctx.events.notice`` would hide what ``tell`` says from this file."""
+    for f in sorted(SRC.rglob("*.py")):
+        text = f.read_text(encoding="utf-8")
+        if not re.search(r"\b(events|ev)\.(notice|emit)\b(?!\()", text):
+            continue
+        tree = ast.parse(text)
+        called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        loose = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in ("notice", "emit")
+                 and _name(n.value) in ("events", "ev") and id(n) not in called]  # fmt: skip
+        assert not loose, f"{f.name}, line {loose}: call events.notice() itself"
 
 
 def test_every_reason_a_computer_is_left_out_is_on_the_list():
