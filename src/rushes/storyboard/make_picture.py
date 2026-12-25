@@ -215,7 +215,7 @@ def choose(rows: list[dict], wanted: str | None) -> dict:
         if got is None:
             down = next((r for r in rows if r["why"]), None)
             what = f"{down['name']}: {down['why']}" if down else "No service for made pictures is set up."
-            raise _no(what, (down and agent_way()) or "docs/how-to/make-pictures.md says how to set one up")
+            raise _no(what, (agent_way() if down else "") or "docs/how-to/make-pictures.md says how to set one up")
     if not got["ready"]:
         raise _no(f"{got['name']}: {got['why']}", agent_way() or "start it, or choose another service")
     if origin.who() != origin.PERSON and (got["cost"]["kind"] != FREE or got["place"] == "online"):
