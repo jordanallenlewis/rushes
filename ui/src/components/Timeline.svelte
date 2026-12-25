@@ -299,8 +299,8 @@
    * Enter or going on puts it down, Escape takes it back.
    */
   function layerKey(e: KeyboardEvent, m: Marker) {
-    if (!m.timed || !onlayer || clicked() || e.ctrlKey || e.metaKey || e.altKey) return;
     const held = dragging?.kind === 'layer' && dragging.keys && dragging.id === m.id ? dragging : null;
+    if (!m.timed || !onlayer || (clicked() && !held) || e.ctrlKey || e.metaKey || e.altKey) return;
     const by = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
     if (by) {
       const mode = e.key === 'ArrowUp' || e.key === 'ArrowDown' ? 'end' : 'move';
@@ -340,12 +340,12 @@
    * second), Enter or going on puts it down, Escape takes it back. Where it is now is said.
    */
   let said = $state('');
-  /** Somebody clicked it, to select it or to go there: the arrows stay the page's until Tab brings them here (theme.svelte.ts). */
+  /** Somebody clicked it, to select it or to go there: the arrows stay the page's until Tab brings them here (theme.svelte.ts), or while it is carried. */
   const clicked = () => document.documentElement.dataset.focus === 'pointer';
   const carried = (i: number, edge: 'in' | 'out') => (dragging?.kind === 'cut' && dragging.keys && dragging.i === i && dragging.edge === edge ? dragging : null);
   function cutKey(e: KeyboardEvent, i: number, edge: 'in' | 'out', t: number) {
-    if (clicked() || e.ctrlKey || e.metaKey || e.altKey) return;
     const held = carried(i, edge);
+    if ((clicked() && !held) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.5 : 0.1);
       settling = null;
@@ -422,9 +422,11 @@
     ask(part);
     void tick().then(() => (note?.querySelector<HTMLElement>('button') ?? note)?.focus());
   }
+  /** A dialog lies over the note: the keys are the dialog's. */
+  const under = () => !!document.activeElement?.closest('[aria-modal="true"], dialog');
   /** A press opened it and the focus is elsewhere: Tab goes to it first, or it would lie over whatever comes next. */
   function tabToNote(e: KeyboardEvent) {
-    if (!note || note.contains(document.activeElement) || document.activeElement?.closest('[aria-modal="true"], dialog')) return;
+    if (!note || note.contains(document.activeElement) || under()) return;
     e.preventDefault();
     from = document.activeElement as HTMLElement | null;
     (note.querySelector<HTMLElement>('button') ?? note).focus();
@@ -537,7 +539,7 @@
 <svelte:window
   bind:innerWidth={innerW}
   onpointerdown={(e) => { if (asked && !(e.target as Element).closest('.why, .overview')) closeNote(); }}
-  onkeydowncapture={(e) => { if (asked && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNote(); } else if (asked && e.key === 'Tab') tabToNote(e); }}
+  onkeydowncapture={(e) => { if (asked && e.key === 'Escape' && !under()) { e.preventDefault(); e.stopPropagation(); closeNote(); } else if (asked && e.key === 'Tab') tabToNote(e); }}
   onresize={closeNote}
 />
 

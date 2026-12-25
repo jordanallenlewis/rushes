@@ -60,7 +60,8 @@
       // right and down make it larger, whichever way it was drawn: the end goes on from the start, or comes nearer, never past it;
       // an arrow has a tip, and that goes anywhere
       const grown = (a: number, b: number, by: number) => { if (shape === 'arrow') return clamp(b + by * 0.02, 0, 1); const way = b < a ? -1 : 1; return by ? clamp(b + way * by * 0.02, way < 0 ? 0 : Math.min(1, a + 0.02), way < 0 ? Math.max(0, a - 0.02) : 1) : b; };
-      draft = { ...draft, x1: grown(draft.x0, draft.x1, d[0]), y1: grown(draft.y0, draft.y1, d[1]) };
+      const next = { ...draft, x1: grown(draft.x0, draft.x1, d[0]), y1: grown(draft.y0, draft.y1, d[1]) };
+      if (Math.abs(next.x1 - next.x0) >= MIN || Math.abs(next.y1 - next.y0) >= MIN) draft = next; // an arrow has to point somewhere
     }
     else if (d) {
       const [x, y] = [clamp(d[0] * 0.02, -Math.min(draft.x0, draft.x1), 1 - Math.max(draft.x0, draft.x1)), clamp(d[1] * 0.02, -Math.min(draft.y0, draft.y1), 1 - Math.max(draft.y0, draft.y1))];

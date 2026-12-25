@@ -63,7 +63,8 @@ export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: ()
     node.removeEventListener('keydown', keys);
     document.removeEventListener('keydown', stray, true);
   };
-  const fade = () => { end(); if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); giveBack(opener); };
+  // (told late it may be open again by then: Svelte makes only what goes away inert)
+  const fade = () => { if (node.inert === false) return; end(); if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); giveBack(opener); };
   node.addEventListener('outrostart', fade);
   node.addEventListener('introstart', start); // opened again before it was gone: it is the same element, and traps again
   start();
