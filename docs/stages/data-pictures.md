@@ -40,10 +40,12 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
   week in a column that is called week, and `2021-W05` everywhere. Lines need rows in their order: months by the alphabet are asked about, and so are dates like `03/04/2021`,
-  unless they stand in even steps. Weeks, months, days or hours without their year that begin again (51, 52, 1, 2) are asked about in every kind,
-  and so are columns called time, period or date, and ones that count on from 0 or 1, when their rows look cut in two that way.
-- **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. A row that has no place, no reach or no value
-  for the size of its dot is refused with its line, and so is one whose dot would be too small to be seen beside the largest; one with nothing beside its year is passed over. A reach is counted in km from the middle, and its column says so: `reach (km)`.
+  unless they stand in even steps. Weeks, months, days or hours without their year that do not stand in their order (51, 52, 1, 2, or by the clock 2200, 2300, 0, 100) are asked about in
+  every kind. So are the numbers of any other column that rise, fall once and end below where they began (30, 40, 10, 20). Years like 2001 are sure, and other numbers without an order are sorted.
+- **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. Small letters (`25.1n` beside `78.6w`) are read when both columns have them;
+  in a column that stands alone they are asked about. A short name like `long` is a place only beside its partner (`lat`) and with values on the globe: "Long" beside "Short" is none.
+  Rows that have no place, no reach or no value for the size of their dot are refused with their lines, and so are ones whose dot would be too small to be seen beside the largest, also
+  a true 0: take those lines out. One with nothing beside its year is passed over. A reach is counted in km from the middle, and its column says so: `reach (km)`.
 - **Empty cells**, `n/a` and `#N/A` are gaps, not zeros: a year between others keeps its empty place, and empty years at either end are not shown. A name without a value (a country, a team, Q2) is refused with its line; only a line stays open above it. So is a row that is filled in, but has nothing in the column that orders the rows. A cell that is no number among numbers is refused with its line.
 - The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
 
@@ -85,7 +87,7 @@ Rules read the request, in English:
 | You want | Say, for example |
 |---|---|
 | a kind | "as bars", "as a line", "the record so far", "on a map", "on a globe", "compare the average of 1900 to 1930 with 1990 to 2020" (two stretches compared are always their averages) |
-| columns | their names: "births and deaths", "the yearly change" |
+| columns | their names: "births and deaths", "the yearly change"; "by latitude" when a place orders the rows |
 | a stretch | "from 1950 to 2025", "since 1950", "after 2000", "in the 1990s", "the last 10 years", "the last 3 months" |
 | rows pointed out | "mark 2024", "mark Germany and Peru", "mark the highest and the last", `mark 1998 as "a dry year"` |
 | the rest | `title "Up and up"`, "with 1 decimal", "source NASA" |
@@ -113,7 +115,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `kind`, `file` | the picture, and the table in the project's `data` folder |
 | `title` | the one idea, in a few words |
 | `source` | who measured it: always shown |
-| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers; one whose name says latitude or longitude is never taken for either |
+| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year, a date or the first column, and the first column of numbers. A column of latitudes or longitudes is never taken for either, and Rushes asks when a name like "Long" leaves that open, or when the title names another column. What was taken is written into the document |
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file; several lines: a list, one for each, such as `[" °C", " mm"]`), fewer decimals than the file has. An average has one more than the file |
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
