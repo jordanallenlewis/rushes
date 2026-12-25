@@ -70,10 +70,11 @@ def busy(ctx: Ctx) -> list[tuple[float, float]]:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
+    edits = [ctx.take / "edits.json"]
     if not (ctx.p("scenes.enabled", False) or ctx.edits().get("scenes")):
-        return [ctx.take / "edits.json"]
-    there = [ctx.take / "edits.json", *(ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest"))]
-    return [p for p in there if p.exists()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
+        return edits
+    there = [ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest")]
+    return edits + [p for p in there if p.exists()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
