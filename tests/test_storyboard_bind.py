@@ -223,6 +223,44 @@ def test_the_profile_never_trims_an_approved_word(tmp_path):
     assert said == f"{SAID[2]} {SAID[3]}"
 
 
+BROKEN = ["Hello there everyone.", "It rose a lot a fi- It's the fifth of an ice age.", "And then it worked."]
+
+
+def _heard_again(tmp_path, shown, *, trims="keep", voice=True):
+    """The storyboard was made from quick words without the broken-off start; the full read hears it."""
+    spec, at = script(BROKEN)
+    quick = [w for k, w in enumerate(spec) if k not in shown]
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], at[-1][1] + 1.0)
+    ctx.profile.values.update({"cut.false_starts": trims, "captions.clean_repeats": False})
+    # word times that are only a guess allow no clean cut
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "whisper.cpp", "timing": "aligned" if voice else "asr"})
+    doc = ctx.approved = approved([part(k + 1, *a) for k, a in enumerate(at)], quick)
+    words = read_artifact(ctx.w("words.json"), "words")
+    pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
+    edl = build_edl(ctx)
+    found = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    captions = " ".join(w[2] for w in caption_stream(words, edl, found)[0])
+    return " ".join(w[0] for w in quick), heard(edl, words), captions
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_off_start_the_storyboard_does_not_show_is_not_heard(tmp_path, trims):
+    """#997: the words in the video are the words of the storyboard, whatever the style does with false starts."""
+    shown, said, captions = _heard_again(tmp_path, {7, 8}, trims=trims)
+    assert "fi-" not in shown and said == captions == shown
+
+
+def test_what_the_storyboard_shows_of_a_broken_start_stays(tmp_path):
+    """The quick read heard the "a": it is shown, so it plays; only the broken-off word goes."""
+    shown, said, captions = _heard_again(tmp_path, {8})
+    assert said == captions == shown and "a lot a It's" in said
+
+
+def test_a_broken_word_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path):
+    shown, said, captions = _heard_again(tmp_path, {7, 8}, voice=False)
+    assert "fi-" in said and captions == shown
+
+
 def test_the_opening_line_plays_again_in_its_place(tmp_path):
     ctx, edl, said = cut_of(tmp_path, [{"line": 3, "again": True}, {"line": 0}, {"line": 1}, {"line": 3}])
     assert said == f"{SAID[3]} {SAID[0]} {SAID[1]} {SAID[3]}"

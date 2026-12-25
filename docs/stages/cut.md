@@ -239,6 +239,10 @@ Rules first and deterministic (`src/rushes/trims.py`):
   including numbers and names, before the cut can drop them. The review pack marks kept items as `parallel_list`.
   A phrase that trails off on a function word ("we can open the, we can build the model") is a false start; only a number
   or a name in it is kept.
+- **Broken-off start.** A broken-off word that is said again whole within the next four words ("a fi- It's the fifth") goes,
+  with the articles and prepositions that led into it. When its whole sentence begins again ("This is a fi- It's the
+  fifth"), the small words in front go too. A start that only the full transcript heard, and the approved storyboard
+  never showed, is cut whatever `cut.false_starts` says; without room for a clean cut no caption shows it.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
   more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
   no comma or pause when the content words of the abandoned run come back just after the restart: "we are seeing the

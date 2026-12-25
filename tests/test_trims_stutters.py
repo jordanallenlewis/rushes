@@ -97,6 +97,13 @@ PATTERNS = [
     ),
     pytest.param("She lived in New- uh, Washington for a while.", "She lived in Washington for a while.", id="cut-off-word"),
     pytest.param("It measures the cli- climate from space.", "It measures the climate from space.", id="word-fragment"),
+    pytest.param(
+        "It rose 2 degrees a fi- It's the fifth of an ice age.",
+        "It rose 2 degrees It's the fifth of an ice age.",
+        id="broken-start",
+    ),
+    pytest.param("This is a fi- It's the fifth of them.", "It's the fifth of them.", id="broken-sentence"),
+    pytest.param("We need about a fi- a fifth of it.", "We need about a fifth of it.", id="broken-article"),
     pytest.param("The probe is, is sitting on the surface.", "The probe is sitting on the surface.", id="auxiliary"),
 ]
 
@@ -125,6 +132,7 @@ def test_the_default_trims_cut_it_from_the_sound_and_the_captions(tmp_path, said
         "It happened again and again and again.",
         "The code is 5 5 5 1 2.",
         "Both pre- and post-war houses.",
+        "It is a well- known thing.",
         "What it is is that I had had enough.",
     ],
 )

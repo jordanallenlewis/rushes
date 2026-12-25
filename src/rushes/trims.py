@@ -93,6 +93,15 @@ def tokens(w: str, lang: str = "en") -> list[str]:
     return [n]
 
 
+def heard_by_both(found: list[dict], words: list[dict], approved: set[int]) -> None:
+    """A broken-off start (``detect``) that reaches back over words the approved storyboard shows takes only the words
+    after them: what is shown is said, and what is broken off after it still goes."""
+    for t in found:
+        shown = [k for k in range(t["w0"], t["w1"] + 1) if k in approved]
+        if t.get("broken") and shown and shown[-1] < t["w1"]:
+            t.update(_cand(words, t["reason"], shown[-1] + 1, t["w1"]))
+
+
 def is_filler(word: str, lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> bool:
     n = norm(word)
     if not n:
@@ -132,7 +141,8 @@ def detect(
     Speech that repeats on purpose stays: emphasis of any length ("very, very, very"), "again and again and again", a
     list with different content ("we saw heat, we saw rain", reported only with ``include_lists``), and
     "the year before, and the year before that" (``_parallel``). A word the speaker broke off ("New- uh, Washington",
-    "cli- climate") is a false start of its own.
+    "cli- climate") is a false start of its own, and so is a broken-off start with the words that led into it ("a fi- It's
+    the fifth", ``broken_words``; ``broken`` is set on it).
     """
     lng = (lang or "en").split("-")[0].lower()
     fil = [is_filler(w["w"], lang, extra_fillers) for w in words]
@@ -211,6 +221,9 @@ def detect(
             continue
         a = on
     if false_starts:
+        for w0, w1 in _broken_starts(words, nw, covered, same_sent, max_fs_words):
+            found.append({**_cand(words, "false_start", w0, w1), "broken": True})
+            covered.update(range(w0, w1 + 1))
         for k, nxt in zip(content, content[1:]):
             if k not in covered and same_sent(k, nxt) and _broken_off(words, nw, k, nxt):
                 found.append(_cand(words, "false_start", k, k))
@@ -311,6 +324,32 @@ def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
     if not _CUT_OFF.fullmatch(words[k]["w"]) or nw[nxt] in {"and", "or", "to"}:
         return False
     return nxt > k + 1 or (nw[nxt].startswith(nw[k]) and len(nw[nxt]) > len(nw[k]))
+
+
+def _broken_starts(words: list[dict], nw: list[str], covered: set[int], same_sent, most: int) -> list[tuple[int, int]]:  # noqa: ANN001
+    """The runs of ``broken_words`` inside one sentence. When the sentence begins again right after the run ("It's a fi-
+    it's the fifth", "This is a fi- It's the fifth"), a front of at most ``most`` small words goes with it: alone it says
+    nothing."""
+    broken = sorted(broken_words(words) - covered)
+    small = lambda k: nw[k].split("'")[0] in FUNCTION_WORDS  # noqa: E731 - "it's" is as small as "it"
+    out: list[tuple[int, int]] = []
+    for k in broken:
+        if out and k == out[-1][1] + 1:
+            out[-1] = (out[-1][0], k)
+        else:
+            out.append((k, k))
+    rows = []
+    for a, b in out:
+        if not same_sent(a, b + 1):
+            continue
+        first = a
+        while first and same_sent(first - 1, a) and small(first - 1) and first - 1 not in covered:
+            first -= 1
+        begins = first == 0 or not same_sent(first - 1, a)
+        new = words[b + 1]["w"]
+        again = nw[b + 1] == nw[first] or (new[:1].isupper() and small(b + 1) and nw[b + 1].split("'")[0] != "i")
+        rows.append((first if begins and again and b - first < most else a, b))
+    return rows
 
 
 def _restarts(
@@ -461,7 +500,7 @@ def broken_words(words: list[dict]) -> set[int]:
     out: set[int] = set()
     nw = [norm(w["w"]) for w in words]
     for k, w in enumerate(words):
-        if not re.fullmatch(r"[^\W\d_]+-", w["w"]) or nw[k + 1 : k + 2] in (["and"], ["or"], ["to"]):
+        if not _CUT_OFF.fullmatch(w["w"]) or nw[k + 1 : k + 2] in (["and"], ["or"], ["to"]):
             continue
         again = next((j for j in range(k + 1, min(k + 5, len(words))) if nw[j].startswith(nw[k]) and nw[j] != nw[k]), None)
         if again is None:

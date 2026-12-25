@@ -1432,6 +1432,8 @@ def word_trims(
         sent_of=sent_of,
     )
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
+    if approved is not None:
+        trimlib.heard_by_both(found, words, approved)
     previous = []
     if ctx.w("trims.json").exists():  # the last run's trims: resolves vetoes whose words moved since (annotate)
         try:
@@ -1440,9 +1442,12 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
-    for t in found if approved else []:
-        if t["action"] == "cut" and not approved.isdisjoint(range(t["w0"], t["w1"] + 1)):
+    for t in found if approved is not None else []:
+        shown = not approved.isdisjoint(range(t["w0"], t["w1"] + 1))
+        if t["action"] == "cut" and shown:
             t["action"], t["why"] = "keep", "approved"
+        elif t.get("broken") and t["why"] == "profile" and not shown:  # the storyboard never showed it, whatever the style keeps
+            t["action"], t["why"] = "cut", None
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)
@@ -2585,6 +2590,8 @@ def build_edl(
     if clean:
         veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
         dropped |= trimlib.broken_words(words) - protected - veto
+    if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
+        dropped |= (trimlib.broken_words(words) & board.kept_words) - board.sure - protected
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)
