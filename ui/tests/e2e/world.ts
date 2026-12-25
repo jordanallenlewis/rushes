@@ -61,6 +61,8 @@ export interface World {
   fresh?: boolean;
   /** Nothing answers, or every answer takes for ever; from the start, or from when `lost.now` is set. */
   answer?: 'never' | 'offline' | 'error';
+  /** Set by a test when the server is back: its event streams can be opened again. */
+  over?: boolean;
 }
 
 const rowOf = (end: End | undefined) => (!end ? {} : {
@@ -78,7 +80,7 @@ export async function lay(page: Page, w: World): Promise<void> {
   if (w.answer) {
     const refuse = (r: Route) => (w.answer === 'never' ? undefined : w.answer === 'offline' ? r.abort('connectionrefused') : r.fulfill({ status: 500, contentType: 'application/json', body: 'Internal Server Error' }));
     await page.route(/\/(api|media)\//, refuse);
-    await page.routeWebSocket(/\/api\/events\//, (socket) => void socket.close());
+    await page.routeWebSocket(/\/api\/events\//, (socket) => void (w.over ? socket.connectToServer() : socket.close()));
     return;
   }
   await page.route('**/api/takes', async (r) => {

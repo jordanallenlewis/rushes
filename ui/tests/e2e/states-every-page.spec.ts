@@ -21,7 +21,7 @@ const faults = (page: Page) => page.evaluate(() => {
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && r.right > width + 1 && !scrolls(e.parentElement)) bad.push(`cut at the edge: ${(e.textContent || e.ariaLabel || '').trim().slice(0, 50)}`);
   }
-  // nothing lies over a control that is on the screen, and no control's words leave it. A notice may: it goes away.
+  // nothing lies over a control that is on the screen, and no control's words leave it. A notice may: it goes away. A phone's bar at the foot may: the list under it scrolls.
   const front = document.querySelector<HTMLElement>('dialog[open], [aria-modal="true"]') ?? document.body;
   for (const e of front.querySelectorAll<HTMLElement>('button, a.btn, select')) {
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || e.closest('.notice, .tl, .timeline, [inert]')) continue;
@@ -34,7 +34,7 @@ const faults = (page: Page) => page.evaluate(() => {
     }
     if (!seen) continue;
     const top = document.elementFromPoint(x, y);
-    if (top && !e.contains(top) && !top.contains(e) && !top.closest('.notice')) bad.push(`covered: ${name} by ${top.className}`);
+    if (top && !e.contains(top) && !top.contains(e) && !top.closest('.notice, .phone-bar')) bad.push(`covered: ${name} by ${top.className}`);
     const words = document.createRange(); words.selectNodeContents(e); const w = words.getBoundingClientRect();
     const cut = [...e.querySelectorAll('*'), e].some((n) => getComputedStyle(n).textOverflow === 'ellipsis' || getComputedStyle(n).overflowX !== 'visible');
     if (!cut && !e.matches('select') && w.width && (w.left < r.left - 2 || w.right > r.right + 2 || w.top < r.top - 2 || w.bottom > r.bottom + 2)) bad.push(`words leave their button: ${name}`);
@@ -125,9 +125,11 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
         const next = await page.context().newPage();
         await next.goto('#/settings');
         await expect(next.getByRole('heading', { name: 'General' })).toBeVisible();
-        await lay(next, { answer: 'offline' });
+        const lost: World = { answer: 'offline' };
+        await lay(next, lost);
         await next.evaluate((h) => { location.hash = h; }, hash);
         await expect(next.locator('p.lost')).toContainText('It goes on by itself', { timeout: 15_000 });
+        lost.over = true;
         await next.unrouteAll();
         await expect(next.locator('p.lost')).toHaveCount(0, { timeout: 15_000 });
         await expect(next.locator('#app')).toContainText(words, { timeout: 15_000 });

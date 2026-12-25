@@ -177,7 +177,9 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, boardApproved: row?.board_approved, heard: s.heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  // steps were done, but the events that say how it ended have not come yet: that is no project that never started
+  const heard = $derived(s.heard && (!!run.run || ['live', 'norun', 'busy'].includes(s.conn) || !Object.keys(s.status?.stages ?? {}).length));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, boardApproved: row?.board_approved, heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
