@@ -261,6 +261,7 @@ You can write them by hand too:
   reviewed creative and quality keys in `rushes.setkeys.SAFE_SET_KEYS` are accepted (the same list agents and serve
   clients use): never `llm.*`, `hardware.*`, `publish.*`, `plugins.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`) or a key whose
   value is a path, URL, template name, raw ffmpeg argument or environment variable name. Any other key, or a wrong
-  type, is a usage error naming `edits.json`. An overlay `change` is held to the same list.
+  type, is a usage error naming `edits.json`. An overlay `change` is held to the same list, and so are the defaults an unfinished edit keeps through an
+  [update](../explanation/caching.md#an-open-edit-survives-an-update).
 - The captions stage is keyed on the `captions` overrides alone (copied to `work/edits_captions.json`), so other
   edits reach it only through the EDL.

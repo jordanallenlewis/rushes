@@ -6,8 +6,13 @@ changes nothing about it. While an edit is open, ``<run>/open-edit.json`` keeps 
 
 - the code of every step in each Rushes that worked on this edit (``builds``), so that a finished step made by one of them
   is recognised, and its key can be computed again as that Rushes did (``carried``, used by ``pipeline.finished_key``);
-- the built-in defaults it began with. They stay in force until it is finished, so that no two steps of one video follow
-  different defaults (``frozen``).
+- the built-in defaults it began with. The creative ones stay in force until it is finished, so that no two steps of one
+  video follow different defaults (``frozen``).
+
+The record lies in the project folder, and that may come from someone else. So it holds on to nothing that ``edits.json``
+could not set either (``rushes.setkeys``): never a model, an address, a path, a plugin, publishing or a check, and no
+locked key. Such a default is that of the Rushes that runs, and the steps made with another one are made again. ``redone``
+names them before the update (``defaults`` in ``data/steps.json``).
 
 Everything else in the key is as it is now. A finished step is made again when an input, a setting of the person, its
 engine, its program (ffmpeg) or the ``version`` of the stage changed. ``version`` is how a change of the code says that
@@ -31,6 +36,8 @@ Invariants:
 - One failed step costs that step alone, before and after an update. Test: tests/test_open_edit.py::test_one_failed_step_after_an_update_costs_only_that_step
 - A project of a released version keeps what its keys prove. Test: tests/test_open_edit.py::test_a_project_of_a_released_version_keeps_its_steps
 - A step that is made again because of its version says so. Test: tests/test_open_edit.py::test_a_project_of_an_unknown_version_says_that_it_starts_over
+- A project folder chooses no address, path, plugin, publishing or check. Test: tests/test_open_edit.py::test_a_project_folder_sets_no_address_path_or_gate
+- A look at the projects asks no address one of them names. Test: tests/test_open_edit.py::test_a_look_before_an_update_asks_no_address_of_a_project
 - A damaged record stops no run and hides no other project. Test: tests/test_open_edit.py::test_one_damaged_project_hides_no_other
 - A finished edit takes the new Rushes as a whole. Test: tests/test_open_edit.py::test_a_finished_edit_takes_the_new_code
 - What an update makes again is said before it. Test: tests/test_open_edit.py::test_what_an_update_makes_again_is_known_before_it
@@ -55,8 +62,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import __version__, cache
-from .profiles import BUILTIN, Profile, value_errors
-from .util import jload, jsave, log
+from . import util
+from .profiles import BUILTIN, Profile, _locked, _read, flatten, value_errors
+from .setkeys import is_safe_set_key
+from .util import jsave, log
 
 if TYPE_CHECKING:
     from .pipeline import Ctx, Stage
@@ -67,6 +76,14 @@ STEPS = Path(__file__).parent / "data" / "steps.json"
 RELEASED = Path(__file__).parent / "data" / "released.json"
 # in a stage key beside the settings, and decided by the Rushes that runs, never by the person
 OF_THE_BUILD = ("llm.guidance", "llm.job_order", "rapidocr")
+
+
+def jload(p: Path) -> Any:
+    """``util.jload``; a file nested so deep that nobody wrote it is a ValueError, as any other that is no record."""
+    try:
+        return util.jload(p)
+    except RecursionError:
+        raise ValueError("nested too deep") from None
 
 
 def _texts(v: Any) -> bool:
@@ -180,9 +197,9 @@ def _layers(prof: Profile) -> list[str]:
 
 
 def frozen(prof: Profile, outdir: Path) -> Profile:
-    """``prof`` with the built-in defaults this open edit began with. A value somebody chose, and one that comes from
-    another built-in style than before, stays as it is now."""
-    was = read(outdir).get("defaults") or {}
+    """``prof`` with the creative built-in defaults this open edit began with. A value somebody chose or locked, and one that
+    comes from another built-in style than before, stays as it is now. So does every key a project folder may not set."""
+    was = {n: {k: v for k, v in d.items() if is_safe_set_key(k)} for n, d in (read(outdir).get("defaults") or {}).items()}
     if not was:
         return prof
     here = [name for name in _layers(prof) if name in was]
@@ -195,7 +212,8 @@ def frozen(prof: Profile, outdir: Path) -> Profile:
         name = now_from if now_from in from_ else from_[0]
         if prof.values.get(k, ...) != was[name][k]:
             values[k], source[k] = was[name][k], str(BUILTIN / name)
-    values = {k: v for k, v in values.items() if k not in prof.values or not value_errors(prof, {k: v})}
+    locked = _locked(values, prof.get("locks") or [])
+    values = {k: v for k, v in values.items() if k not in locked and not value_errors(prof, {k: v})}
     if not values:
         return prof
     return dataclasses.replace(prof, values={**prof.values, **values}, source={**prof.source, **{k: source[k] for k in values}})
@@ -276,12 +294,22 @@ def why_again(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> str | None
             return f"{st.tool or 'Its program'} has another version now, so this step is made again."
         if made["code"] == cache.code_fingerprint(st.module or "rushes.pipeline"):
             return None
-        if any(True for _ in _makers(st.name, record, read(ctx.outdir))):
-            return None  # it is taken over, so an input or a setting changed
+        doc = read(ctx.outdir)
+        if any(True for _ in _makers(st.name, record, doc)):  # it is taken over, so an input or a setting changed
+            return (
+                "The update changed a built-in setting of this step, so it is made again." if _new_default(ctx, st, doc) else None
+            )
     if ctx._shared.get("said_older"):
         return None
     ctx._shared["said_older"] = True
     return OLDER
+
+
+def _new_default(ctx: Ctx, st: Stage, doc: dict) -> bool:
+    """Whether a built-in setting ``st`` reads is another one now than when the edit began (one that is not held on to)."""
+    was = doc.get("defaults") or {}
+    now_ = ctx.profile.subset(st.reads)
+    return any(k in (d := was.get(layer(ctx.profile.source.get(k)) or "") or {}) and d[k] != v for k, v in now_.items())
 
 
 # ------------------------------------------------------------------------------------------------------ begin and end
@@ -416,12 +444,23 @@ def sources(f: Callable) -> dict[str, Any]:
     return dict(sorted(found.items()))
 
 
+def _digests(reads: list[str], layers: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Per built-in profile file one digest of the defaults a step reads and an open edit does not hold on to."""
+    out = {}
+    for name, values in layers.items():
+        mine = {k: v for k, v in values.items() if any(k == r or k.startswith(r + ".") for r in reads) and not is_safe_set_key(k)}
+        if mine:
+            out[name] = _digest(mine)
+    return out
+
+
 def steps(names: dict[str, str]) -> dict[str, dict]:
     """What every step of this Rushes makes its results from, for ``data/steps.json``: a finished result stays right
     under another Rushes whose entry says the same. ``names``: what a person calls each step."""
     engines = importlib.import_module("rushes.engines")
     engines.builtin_ports()
     source = lambda f: sources(f) if callable(f) else f  # noqa: E731
+    layers = {p.relative_to(BUILTIN).as_posix(): flatten(_read(p)) for p in sorted(BUILTIN.rglob("*.toml"))}
     out = {}
     for name, st in importlib.import_module("rushes.pipeline").load_stages().items():
         algorithm = getattr(importlib.import_module(st.module), "ALGO", None)
@@ -432,6 +471,7 @@ def steps(names: dict[str, str]) -> dict[str, dict]:
             "is": _digest(st.version, source(st.inputs), source(st.key_values), algorithm, st.pins, st.outputs),
             "reads": sorted(st.reads),
             "edits": sorted(st.edits),
+            "defaults": _digests(st.reads, layers),
             "engines": {
                 i: _digest(e.manifest.version, e.manifest.weights, getattr(e, "code_material", {}))
                 for i, e in sorted(own.items())
@@ -447,7 +487,7 @@ def known_steps(doc: Any) -> dict[str, dict] | None:
 
     def fits(v: Any) -> bool:
         there = isinstance(v, dict) and isinstance(v.get("is"), str) and isinstance(v.get("engines"), dict)
-        return there and _texts(v.get("reads")) and _texts(v.get("edits"))
+        return there and _texts(v.get("reads")) and _texts(v.get("edits")) and isinstance(v.get("defaults", {}), dict)
 
     return doc if all(fits(v) for v in doc.values()) else None
 
@@ -503,18 +543,35 @@ def open_edits(root: Path) -> list[dict]:
 
 
 def _take(run: Path) -> Path:
-    """The project folder of an edit; one kept elsewhere (``--out``) names it."""
+    """The project folder of an edit; one kept elsewhere (``--out``) names it. A name on another computer is not followed:
+    just looking at one signs in there on Windows."""
     if run.parent.name == "_rushes":
         return run.parents[1]
-    return Path(str(jload(run / "state.json").get("take") or run))
+    named = str(jload(run / "state.json").get("take") or "")
+    return Path(named) if named and not named.replace("\\", "/").startswith("//") else run
 
 
 def _profile(run: Path) -> Profile:
-    """The settings the last run of an edit had. Where they came from was not noted: those of ``base`` are taken for it."""
+    """The settings the last run of an edit had. Where they came from was not noted: those of ``base`` are taken for it. The
+    folder may be from someone else, and working out a key can ask the address in a setting. So a setting that a project
+    may not choose, and that no built-in style has, is the one of ``base`` here."""
     state, base = jload(run / "state.json"), _base()
-    values, file = state["profile_values"], str(BUILTIN / "base.toml")
+    file = str(BUILTIN / "base.toml")
+    values = {k: v for k, v in state["profile_values"].items() if not _of_someone(k, v)}
+    values = {**{k: v for k, v in base.items() if k in state["profile_values"]}, **values}
     source = {k: file for k, v in values.items() if k in base and base[k] == v}
     return Profile(name=str(state.get("profile") or run.name), path=run / "state.json", values=values, source=source)
+
+
+def _of_someone(key: str, value: Any) -> bool:
+    """A setting only a person can have chosen, of the kind a project folder may not decide."""
+    return not is_safe_set_key(key) and all(value != layer_[key] for layer_ in _shipped() if key in layer_)
+
+
+@functools.cache
+def _shipped() -> tuple[dict[str, Any], ...]:
+    """The values of ``base`` and of every built-in profile file."""
+    return (_base(), *(flatten(_read(p)) for p in sorted(BUILTIN.rglob("*.toml"))))
 
 
 @functools.cache
@@ -577,7 +634,11 @@ def _proved(run: Path, names: tuple[str, ...], mtime_ns: int) -> set[str]:
     pipeline = importlib.import_module("rushes.pipeline")
     ctx = pipeline.Ctx(take=_take(run), outdir=run, profile=_profile(run), apply_take_profile=False)
     stages, was, out, sure = pipeline.load_stages(), records(run), set(), True
+    chosen = [k for k, v in jload(run / "state.json")["profile_values"].items() if _of_someone(k, v)]
     for n in names:
+        if any(k == r or k.startswith(r + ".") for k in chosen for r in stages[n].reads):
+            out.add(n)  # made with a setting that is not looked into (``_profile``): it may stand
+            continue
         try:
             if pipeline.finished_key(ctx, stages[n], was[n]) is not None:
                 out.add(n)
@@ -597,6 +658,8 @@ def redone(edit: dict, theirs: dict | None, ours: dict | None = None) -> list[st
     ours = jload(STEPS) if ours is None else ours
     doc, stages = edit["doc"], edit["stages"]
     chosen = doc["chosen"]
+    followed = next((b["layers"] for b in reversed(doc["builds"]) if b.get("layers")), ["base.toml", f"{edit['profile']}.toml"])
+    default = lambda step, name: (step.get("defaults") or {}).get(name)  # noqa: E731
 
     def differs(name: str) -> bool:
         record, new, old = stages[name], theirs.get(name), ours.get(name)
@@ -610,6 +673,7 @@ def redone(edit: dict, theirs: dict | None, ours: dict | None = None) -> list[st
             new["is"] != old["is"]
             or any(new["engines"].get(e) != old["engines"].get(e) for e in ran)
             or any(k == r or k.startswith(r + ".") for r in more for k in chosen)
+            or ("defaults" in new and any(default(new, x) != default(old, x) for x in followed))
             or asked(edit["folder"], set(new["edits"]) - set(old["edits"]))
         )
 

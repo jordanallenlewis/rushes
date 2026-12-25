@@ -59,8 +59,12 @@ The code of a stage is in its key, so an update of Rushes changes every key. For
 runs or waits for you is different: an hour of finished work would be made again because of code that changes nothing
 about it. So while an edit is open, `<run>/open-edit.json` remembers the code of every Rushes that worked on it and the
 built-in defaults it began with. A finished step made by one of them stands as long as its inputs, your settings, its
-engine, its program (another FFmpeg makes its steps again) and the `version` of the stage are the same. A new default
-counts from the next edit on.
+engine, its program (another FFmpeg makes its steps again) and the `version` of the stage are the same.
+
+A new creative default (pacing, captions, sound, look) counts from the next edit on. Every other built-in setting is the one
+of the Rushes that runs: a model, an address, a path, a plugin, publishing, a check. The record lies in the project folder,
+which may come from someone else, so it can set only what `edits.json` can set too (`rushes.setkeys`), and never a key you
+locked. A step made with another such setting is made again, and Rushes names it before the update.
 
 The edit ends when the video is finished. The next change to it then follows the new version as a whole and says so. A step
 that fails, a stop and a run of only a part (`--to`) leave the edit open: a failure costs the step that failed, not the

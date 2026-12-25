@@ -12,7 +12,8 @@ import pytest
 
 from rushes import cache, open_edit, pipeline, signoff
 from rushes.pipeline import Ctx, Stage, load_state, run
-from rushes.profiles import BUILTIN, Profile
+from rushes.profiles import BUILTIN, Profile, load
+from rushes.setkeys import is_safe_set_key
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
 
@@ -219,6 +220,112 @@ def test_the_defaults_stay_those_the_edit_began_with(desk):
     desk.sign(*signoff.ORDER)
     assert desk.go() == ["render"] and desk.ok
     assert desk.ctx().p("matte.enabled") == "a new default"
+
+
+# ------------------------------------------------------------------------------------ a project folder from someone else
+def from_someone(desk, values: dict) -> dict:
+    """The settings of a run in a folder whose record names ``values`` as the defaults it began with."""
+    prof = load("talking-head")
+    out = desk.take / "_rushes" / "t"
+    out.mkdir(parents=True, exist_ok=True)
+    layers = {str(name): values for name in open_edit._layers(prof)}
+    (out / open_edit.FILE).write_text(json.dumps({"schema": open_edit.SCHEMA, "open": True, "defaults": layers}))
+    return Ctx(take=desk.take, outdir=out, profile=prof).profile.values
+
+
+def other(v):
+    """A value unlike ``v`` of the same kind."""
+    if isinstance(v, bool):
+        return not v
+    if isinstance(v, int | float):
+        return v + 1
+    return (
+        ["https://elsewhere.example"]
+        if isinstance(v, list)
+        else {"x": "/etc"}
+        if isinstance(v, dict)
+        else "https://elsewhere.example/v1"
+    )
+
+
+def test_a_project_folder_sets_no_address_path_or_gate(desk):
+    """Someone else's folder: it may not choose who gets the transcript, what is checked, or a file of this computer."""
+    was = load("talking-head").values
+    unsafe = {k: other(v) for k, v in was.items() if not is_safe_set_key(k)}
+    assert {"llm.provider", "llm.base_url", "publish.privacy", "plugins.allow", "sound.library", "scan.enabled", "stages.skip",
+            "review.signoff", "hardware.remote", "qa.max_pause"} <= unsafe.keys()  # fmt: skip
+    assert from_someone(desk, {**unsafe, "made.up": 1}) == was
+    for k, v in unsafe.items():  # one by one: a value that does not fit must not hide one that does
+        assert from_someone(desk, {k: v}).get(k) == was[k], k
+
+
+def test_a_creative_default_is_held_on_to_and_a_locked_one_is_not(desk, monkeypatch):
+    now = load("talking-head").values["cut.max_pause"]
+    assert from_someone(desk, {"cut.max_pause": now + 0.1})["cut.max_pause"] == now + 0.1
+    assert from_someone(desk, {"cut.max_pause": "a while"})["cut.max_pause"] == now
+    real = load
+    for lock in ("cut.max_pause", "cut"):
+        monkeypatch.setitem(globals(), "load", lambda name, lock=lock: _with_lock(real(name), lock))
+        assert from_someone(desk, {"cut.max_pause": now + 0.1})["cut.max_pause"] == now
+
+
+def _with_lock(prof: Profile, lock: str) -> Profile:
+    prof.values["locks"] = [lock]
+    return prof
+
+
+def test_a_look_before_an_update_asks_no_address_of_a_project(desk, monkeypatch):
+    """It looks at every project there is, also at one nobody ever ran here."""
+    asked = []
+    monkeypatch.setattr("rushes.llm.detect_local", lambda cfg, **k: (asked.append(cfg), (None, None, ""))[1])
+    seen = []
+    monkeypatch.setattr(pipeline, "finished_key", lambda ctx, st, record: seen.append(dict(ctx.profile.values)))
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    file = desk.take / "_rushes/t/state.json"
+    state = json.loads(file.read_text())
+    bad = {"llm.base_url": "http://elsewhere.example/v1", "llm.local_urls": ["http://elsewhere.example/v1"],
+           "sound.library": "//elsewhere/share", "hardware.remote": "http://elsewhere.example"}  # fmt: skip
+    state["profile_values"] |= bad
+    file.write_text(json.dumps(state))
+    open_edit.before_update(desk.take.parent, published(desk))
+    assert seen and all(v[k] != x for v in seen for k, x in bad.items() if k in v)
+
+
+def test_a_project_kept_elsewhere_names_no_other_computer(tmp_path):
+    """Opening such a path signs in to that computer on Windows."""
+    for take in ("//elsewhere/share", "\\\\elsewhere\\share"):
+        (tmp_path / "state.json").write_text(json.dumps({"take": take}))
+        assert open_edit._take(tmp_path) == tmp_path
+
+
+def test_a_default_that_follows_the_update_is_named_before_it(desk):
+    """An address or a model of the new version counts at once, so what was made with the old one is made again."""
+    desk.begin()
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    ours = published(desk, matte={"defaults": {"base.toml": "a", "vlog.toml": "a"}})
+    assert open_edit.redone(edit, ours, ours) == []
+    assert open_edit.redone(edit, published(desk, matte={"defaults": {"base.toml": "b", "vlog.toml": "a"}}), ours) == ["matte"]
+    # of a style this edit does not follow
+    assert open_edit.redone(edit, published(desk, matte={"defaults": {"base.toml": "a", "vlog.toml": "b"}}), ours) == []
+
+
+def test_the_published_defaults_are_those_nobody_holds_on_to():
+    ours = json.loads(open_edit.STEPS.read_text(encoding="utf-8"))
+    assert "base.toml" in ours["transcribe"]["defaults"]
+    base = {"transcribe.model": "small", "captions.max_chars": 30}
+    one = lambda **new: open_edit._digests(["transcribe", "captions"], {"base.toml": base | new})  # noqa: E731
+    assert one() == one(**{"captions.max_chars": 42}) != one(**{"transcribe.model": "large"})
+
+
+def test_a_default_of_the_new_version_says_why_a_step_is_made_again(desk):
+    desk.values["matte.params.model"] = "small"
+    desk.begin()
+    desk.update()
+    desk.values["matte.params.model"] = "large"
+    assert desk.go() == ["matte"]
+    assert desk.notices() == [("matte", "The update changed a built-in setting of this step, so it is made again.")]
 
 
 def test_a_setting_that_is_new_and_chosen_makes_the_step_again(desk):
@@ -498,6 +605,52 @@ def test_one_damaged_project_hides_no_other(desk, bad):
     (other / "state.json").write_text(bad)
     got = open_edit.before_update(desk.take.parent, published(desk, matte={"is": "matte 2"}))
     assert [e["take"] for e in got["edits"]] == ["take"] and "again" in got["say"]
+
+
+DEEP = "[" * 100_000
+
+
+@pytest.mark.parametrize("file", [open_edit.FILE, "state.json", "edits.json"])
+def test_a_file_nested_too_deep_stops_no_run(desk, file):
+    desk.begin()
+    where = desk.take if file == "edits.json" else desk.take / "_rushes/t"
+    (where / file).write_text(DEEP)
+    assert open_edit.before_update(desk.take.parent, published(desk)) is not None
+    if file != "edits.json":  # that one is the person's own: a run names the file instead of guessing
+        desk.go()
+        assert load_state(desk.ctx())["stages"]["cut"]["status"] == "done"
+
+
+def drafted(desk, monkeypatch) -> None:
+    """The shared part of a draft; the small picture after it is not of interest here."""
+    from rushes import draft
+
+    class Seeded(Exception):
+        pass
+
+    def seed(*_):
+        raise Seeded
+
+    monkeypatch.setattr(draft, "SHARED_STAGES", ["cut"])
+    monkeypatch.setattr(draft, "draft_profile", lambda prof, height: prof)
+    monkeypatch.setattr(draft, "seed", seed)
+    with pytest.raises(Seeded):
+        draft.run_draft(desk.ctx())
+
+
+def test_a_draft_of_a_changed_video_opens_the_edit(desk, monkeypatch):
+    desk.values["review.signoff"] = False
+    desk.own.add("cut.fade_ms")
+    desk.go()
+    drafted(desk, monkeypatch)
+    assert open_edit.open_edits(desk.take.parent) == [], "it made nothing new"
+    desk.values["cut.fade_ms"] = 9
+    drafted(desk, monkeypatch)
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    assert "cut" in edit["done"] and open_edit.redone(edit, published(desk, cut={"is": "2"}), published(desk))[0] == "cut"
+    desk.update()
+    assert "cut" not in desk.go() and desk.ok
+    assert open_edit.ended(desk.take / "_rushes/t")
 
 
 # ------------------------------------------------------------------------------------------------------ before the update
