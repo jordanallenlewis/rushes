@@ -138,7 +138,7 @@ def test_transcript(ctx_factory, monkeypatch, mode):
     write_artifact(ctx.w("ingest.json"), "ingest", {"main": str(path), "fps": 30, "width": 120, "height": 100, "duration": 65})
     if mode == "sidecar":
         write_artifact(ctx.take / "words.json", "words", words())
-    heard_voice(ctx.w("voice.wav"))
+    heard_voice(ctx.w("voice.wav"), 65)
     monkeypatch.setattr(tr, "run", lambda *a: None)
     monkeypatch.setattr(tr, "faster_whisper", lambda *a, **kw: words()[:3] if mode == "ordinary" else words())
     import importlib.metadata

@@ -65,13 +65,15 @@ def sidecar_of(clip: Path) -> Path | None:
 # --- transcript ------------------------------------------------------------------------------------------------------
 
 
-def transcript(clip: Path, work: Path, prof, has_audio: bool) -> tuple[list[dict], list[dict], dict]:  # noqa: ANN001
-    """``(words, sentences, info)`` of one clip: its sidecar transcript, else the transcribe stage on its sound."""
-    from .stages.transcribe import join_words, read_sidecar, sentences_from_words, transcribe  # noqa: PLC0415
+def transcript(
+    clip: Path, work: Path, prof, has_audio: bool, seconds: float | None = None
+) -> tuple[list[dict], list[dict], dict]:  # noqa: ANN001
+    """``(words, sentences, info)`` of one clip (``seconds`` long): its sidecar transcript, else the transcribe stage on its sound."""
+    from .stages.transcribe import join_words, read_sidecar, sentences_from_words, transcribe, within  # noqa: PLC0415
 
     gap, lang = float(prof.get("transcribe.sentence_gap", 1.6)), str(prof.get("transcribe.language", "en"))
     if (side := sidecar_of(clip)) is not None:
-        words = join_words(sorted(read_sidecar(side), key=lambda w: w["t0"]))
+        words = join_words(sorted(within(read_sidecar(side), seconds), key=lambda w: w["t0"]))
         for i, w in enumerate(words):
             w["i"] = i
         return words, sentences_from_words(words, gap, None, lang), {"engine": "sidecar", "file": side.name, "unheard": []}
@@ -298,7 +300,7 @@ def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
             pass
     pr = probe(clip)
     dur = format_duration(pr, clip)
-    words, sents, info = transcript(clip, work, prof, bool(audio_streams(pr)))
+    words, sents, info = transcript(clip, work, prof, bool(audio_streams(pr)), dur)
     e = {
         "file": clip.name,
         "duration": round(dur, 2),

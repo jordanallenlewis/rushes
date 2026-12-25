@@ -1,0 +1,1 @@
+A transcript or subtitle file that does not fit the recording no longer stops the edit with a message about the cut: words outside the recording are left out and Rushes says how many, a file from another recording is refused by name, and one that cannot be read (other letters, no times, half a file) is refused in plain words. Subtitles saved as UTF-16 open.

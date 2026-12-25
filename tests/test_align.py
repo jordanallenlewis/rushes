@@ -620,7 +620,7 @@ def test_transcribe_keeps_unheard_candidates_in_the_cut_stream(ctx_factory, monk
     from rushes.stages import transcribe as tr
 
     ctx = ctx_factory(**{"transcribe.engine": "faster-whisper", "transcribe.language": "en"})
-    heard_voice(ctx.w("voice.wav"))
+    heard_voice(ctx.w("voice.wav"), 10)
     asr = [("and", 0.2), ("it", 0.4), ("But", 0.6), ("it", 0.7), ("turns", 0.8), ("out.", 1.1)]
     monkeypatch.setattr(tr, "run", lambda *a, **k: None)
     monkeypatch.setattr(tr, "align_mode", lambda *a, **k: ("ctc", "ok"))

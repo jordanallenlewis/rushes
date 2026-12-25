@@ -236,13 +236,13 @@ def model_name(prof: Any, cores: int, duration: float) -> str:
 def hear_words(row: dict, ctx: Ctx, threads: int, cores: int = 0) -> dict:
     """``{words, timing, engine}`` of one file, from a transcript beside it or the recogniser, then the aligner."""
     from ..footage_log import sidecar_of  # noqa: PLC0415
-    from ..stages.transcribe import asr_context, asr_vocabulary, join_words, read_sidecar, verbatim_prompt  # noqa: PLC0415
+    from ..stages.transcribe import asr_context, asr_vocabulary, join_words, read_sidecar, verbatim_prompt, within  # noqa: PLC0415
     from ..util import vhash  # noqa: PLC0415
 
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
-        words = join_words(sorted(read_sidecar(Path(side)), key=lambda w: w["t0"]))
+        words = join_words(sorted(within(read_sidecar(Path(side)), row.get("duration")), key=lambda w: w["t0"]))
         got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
         # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got

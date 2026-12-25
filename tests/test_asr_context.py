@@ -261,7 +261,7 @@ def test_token_boundaries_reach_alignment_and_transcript(monkeypatch, tmp_path, 
         return [dict(w, aligned=True, asr_t0=w["t0"], asr_t1=w["t1"]) for w in words]
 
     monkeypatch.setattr(tr, "align_ctc", align)
-    heard_voice(ctx.w("voice.wav"))
+    heard_voice(ctx.w("voice.wav"), 10)
     tr.transcribe(ctx)
     record = read_artifact(ctx.w("transcribe.json"), "transcribe")
     assert record["version"] == "1.2" and record["alignment"]["version"].startswith("wav2vec2-base-960h-onnx@")

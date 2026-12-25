@@ -4,6 +4,7 @@ Invariants:
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
 - Ask every recogniser window for written sentences. Test: tests/test_asr_context.py::test_every_window_is_asked_for_written_sentences
+- Every word lies inside the recording, whoever wrote it down. Test: tests/test_hard_transcripts.py::test_every_word_that_is_kept_lies_inside_the_recording
 - Tied DTW starts keep token order without overlaps. Test: tests/test_asr_context.py::test_equal_dtw_starts_keep_word_order
 - Deduplicate vocabulary case-insensitively in first-seen order and count excess terms. Test: tests/test_asr_context.py::test_vocabulary_pack_dedupes_caps_and_keeps_order
 - A multi-token whisper.cpp word starts at its first DTW timestamp and ends by the next word. Test: tests/test_asr_context.py::test_whisper_cli_dtw_words_of_several_tokens_stay_ordered
@@ -11,9 +12,11 @@ Invariants:
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -32,7 +35,7 @@ from ..media import holds_nothing
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
-from ..util import jload, log, run, which
+from ..util import log, run, which
 from ..vocab import shown_names, unique
 
 # Disfluent initial prompts: a recogniser primed with fillers writes them down instead of dropping them and stretching
@@ -381,28 +384,71 @@ def _ts(s: str) -> float:
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
+_CUE = re.compile(r"\s*([\d:.,]+)\s*-->\s*([\d:.,]+)(?:\s|$)")
+
+
+def _unreadable(p: Path, why: str) -> RushesError:
+    """What a person is told of a transcript from another program. Never quotes the file: it can hold private words."""
+    return RushesError(
+        "bad_input",
+        f"the transcript {p.name} cannot be read: {why}",
+        file=str(p),
+        fix='save it as .srt or .vtt subtitles in UTF-8, or as {"words": [{"w": "Hello", "t0": 0.5, "t1": 0.9}]} in seconds; '
+        "or take it out of the folder and Rushes listens for itself",
+    )
+
+
+def _sidecar_text(p: Path) -> str:
+    """The text of a sidecar: UTF-8, or UTF-16 when the file says so in its first two bytes (Windows editors)."""
+    if p.stat().st_size >= 2:
+        with p.open("rb") as f:
+            marked = f.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+        if marked:
+            return p.read_bytes().decode("utf-16")
+    return read_text_shared(p)
+
+
 def read_sidecar(p: Path) -> list[dict]:
-    """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue."""
-    if p.suffix == ".json":
-        d = jload(p)
-        ws = d.get("words", d) if isinstance(d, dict) else d
+    """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue. A file that is
+    neither is a ``bad_input`` error that says so."""
+    try:
+        text = _sidecar_text(p)
+    except UnicodeDecodeError:
+        raise _unreadable(p, "its letters are not in UTF-8") from None
+    if p.suffix.lower() == ".json":
+        try:
+            d = json.loads(text)
+        except ValueError:
+            raise _unreadable(p, "it is not complete JSON") from None
+        ws = d.get("words") if isinstance(d, dict) else d
+        if not isinstance(ws, list):
+            raise _unreadable(p, "it holds no list of words")
         fields = ("aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
-        return [
-            {"w": str(w["w"]), "t0": float(w["t0"]), "t1": float(w["t1"])} | {k: w[k] for k in fields if k in w}
-            for w in ws
-            if str(w["w"]).strip()
-        ]
+        try:
+            return [
+                {"w": str(w["w"]), "t0": float(w["t0"]), "t1": float(w["t1"])} | {k: w[k] for k in fields if k in w}
+                for w in ws
+                if str(w["w"]).strip()
+            ]
+        except (KeyError, TypeError, ValueError, IndexError):
+            raise _unreadable(p, 'a word in it has no "w" (the word), "t0" or "t1" (its start and end in seconds)') from None
     words = []
-    blocks = re.split(r"\n\s*\n", read_text_shared(p).replace("\r", ""))
-    for b in blocks:
-        m = re.search(r"([\d:.,]+)\s*-->\s*([\d:.,]+)", b)
-        if not m:
+    text = text.replace("\r", "")
+    if "-->" not in text and text.strip() and not text.lstrip().startswith("WEBVTT"):
+        raise _unreadable(p, "it holds text but no times")
+    for b in re.split(r"\n\s*\n", text):
+        lines = b.splitlines()
+        at = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
+        if at is None:
             continue
-        t0, t1 = _ts(m.group(1)), _ts(m.group(2))
-        text = " ".join(
-            ln for ln in b.splitlines()[b.splitlines().index(next(x for x in b.splitlines() if "-->" in x)) + 1 :]
-        ).strip()
-        toks = re.sub(r"<[^>]+>", "", text).split()
+        try:
+            m = _CUE.match(lines[at])
+            t0, t1 = (_ts(m.group(1)), _ts(m.group(2))) if m else (None, None)
+        except ValueError:
+            t0 = t1 = None
+        if t0 is None or t1 is None:
+            raise _unreadable(p, "a time in it is not written as hours:minutes:seconds")
+        toks = re.sub(r"<[^>]+>", "", " ".join(lines[at + 1 :]).strip()).split()
         if not toks:
             continue
         step = (t1 - t0) / len(toks)
@@ -411,6 +457,22 @@ def read_sidecar(p: Path) -> list[dict]:
             for k, t in enumerate(toks)
         ]
     return words
+
+
+def within(words: list[dict], seconds: float | None) -> list[dict]:
+    """The words of a recording ``seconds`` long: one that lies outside it is left out, one that sticks out ends where
+    the recording does. Subtitles made for another version of a video do that, and so does a recogniser with the last
+    word; the cut cannot keep a word the recording does not have. A word that ends before it starts has no length."""
+    end = math.inf if seconds is None else float(seconds)
+    kept = []
+    for w in words:
+        t0, t1 = float(w["t0"]), float(w["t1"])
+        if not (math.isfinite(t0) and math.isfinite(t1)) or t0 >= end or (t0 < 0 and t1 <= 0):
+            continue
+        a = max(0.0, t0)
+        b = min(max(a, t1), end)
+        kept.append(w if (a, b) == (t0, t1) else w | {"t0": a, "t1": b})
+    return kept
 
 
 # ggml's worker threads spin-wait at every barrier, so on a busy machine more threads than free cores make the
@@ -728,6 +790,24 @@ def _voice_seconds(ctx: Ctx) -> float | None:
         return None
 
 
+def _fitting(ctx: Ctx, side: Path, words: list[dict]) -> list[dict]:
+    """The words of the sidecar that lie in the recording, and a word to the person when some do not."""
+    seconds = _voice_seconds(ctx)
+    kept = within(words, seconds)
+    if seconds is not None and (gone := len(words) - len(kept)):
+        if not kept:
+            raise StageFailed(
+                f"no word of {side.name} lies inside the recording, which is {seconds:.1f} s long",
+                kind="bad_input",
+                fix=f"put the transcript of this recording there, or take {side.name} out of the folder and Rushes listens for itself",
+                detail=f"{side.name} belongs to another recording.",
+            )
+        message = f"{gone} of {len(words)} words in {side.name} lie outside the recording ({seconds:.1f} s) and are left out."
+        log(f"transcribe: WARNING: {message}")
+        ctx.events.notice("warning", message, fix="check that it is the transcript of this recording, not of another version")
+    return kept
+
+
 def _sign_version(ctx: Ctx) -> str:
     from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
 
@@ -849,7 +929,7 @@ def transcribe(ctx: Ctx) -> None:
                 "engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder",
                 detail="Add a transcript to the project folder.",
             )
-        words = read_sidecar(side)
+        words = _fitting(ctx, side, read_sidecar(side))
     elif nothing:
         words = []
         message = "The recording's sound is silent, so there are no words to read."
@@ -869,6 +949,7 @@ def transcribe(ctx: Ctx) -> None:
     else:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
+    words = within(words, _voice_seconds(ctx))
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
     if eng != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
         words = join_words(words)
