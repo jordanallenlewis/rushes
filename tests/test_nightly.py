@@ -128,7 +128,7 @@ def test_every_system_and_python_gates_the_nightly():
 
 
 def test_a_run_of_the_tests_alone_publishes_nothing():
-    assert WF["jobs"]["report-failure"]["if"] == "failure() && !inputs.tests_only"
+    assert WF["jobs"]["report-failure"]["if"] == "(failure() || cancelled()) && !inputs.tests_only"
     for name in ("build", "release", "image"):  # they need the build, which this run does not have
         assert WF["jobs"][name].get("if") == "needs.check.outputs.build == 'true'" or "build" in WF["jobs"][name]["needs"]
     gate = WF["jobs"]["check"]["steps"][-1]["run"]

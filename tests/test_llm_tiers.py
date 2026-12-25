@@ -189,7 +189,7 @@ def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waki
     assert [round(x, 2) for x in looks if x > 0.05] == [0.5], "one long wait, then only brief looks"
     assert len(looks) == 5
     waking.delay = 0.0
-    cfg["detect_timeout"] = 10  # it is there now; a slow computer may take its time to say so
+    cfg |= {"detect_timeout": 10, "timeout": 30}  # it is there now; a slow computer may take its time to say so
     assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
 
 

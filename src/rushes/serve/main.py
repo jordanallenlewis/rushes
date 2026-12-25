@@ -203,7 +203,7 @@ def serve(args) -> int:  # noqa: ANN001
         from ..firstaid import studio_step  # noqa: PLC0415
 
         print(
-            f"The studio's pages are not in this copy of Rushes (it was built without Node.js).\nfix: {studio_step()}",
+            f"The studio's pages are not in this copy of Rushes (it was built without Node.js).\nfix: install Node.js 22 or newer, then: {studio_step()}",
             file=sys.stderr,
         )
     if lan:

@@ -136,6 +136,11 @@ def studio(w: Walk, name: str, rushes: str, want: str) -> None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(ready["pid"])], capture_output=True, check=False)
 
 
+def words(command: str) -> list[str]:
+    """A printed command as a terminal reads it."""
+    return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', command.removeprefix("& "))]
+
+
 def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: str, version: str, **env: str) -> None:
     """One way from the first command to nothing left."""
     for again in ("", ", a second time"):
@@ -149,10 +154,16 @@ def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: 
     code, said = w.run(rushes, "serve")
     if plain(f"{way}: the studio's part is missing, and the command to add it is printed", code, said, "serve extra"):
         command = step_of(said)
-        words = [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', command)]
-        code, said = w.run(*words, timeout=900, **env)
+        code, said = w.run(*words(command), timeout=900, **env)
         check(f"{way}: that command works as printed: {command}", code == 0, said)
         studio(w, way, rushes, WITHOUT_STUDIO if way == "git" else '<div id="')
+    if way == "git" and shutil.which("node", path=w.env["PATH"]):  # the person installs Node.js and does what doctor says
+        code, said = w.run(rushes, "doctor")
+        step = re.search(r"^studio: .*, then: (.+)$", said, re.M)
+        if check("git: doctor names the command for the studio", step is not None, said) and step:
+            code, said = w.run(*words(step[1]), timeout=900)
+            check(f"git: with Node.js that command works as printed: {step[1]}", code == 0, said)
+            studio(w, way, rushes, '<div id="')
     code, said = w.run(*remove)
     left = shutil.which(rushes, path=w.env["PATH"])
     check(f"{way}: removed, and nothing is left on PATH", code == 0 and left is None, f"{said}\n{left}")

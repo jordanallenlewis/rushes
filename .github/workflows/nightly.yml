@@ -329,7 +329,8 @@ jobs:
   report-failure:
     name: Open or update the "Nightly build failing" issue
     needs: [check, test, build, image, release]
-    if: failure() && !inputs.tests_only
+    # cancelled: a job past its limit, or one that never got a runner; nothing was published then either
+    if: (failure() || cancelled()) && !inputs.tests_only
     runs-on: ubuntu-latest
     permissions: {issues: write, actions: read}
     timeout-minutes: 10
@@ -343,7 +344,7 @@ jobs:
         run: |
           set -euo pipefail
           failed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure") | "- \(.name)"')"
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "- \(.name) (\(.conclusion))"')"
           {
             echo "The nightly build of \`${SHA:0:12}\` failed: $RUN_URL"
             echo

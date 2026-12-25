@@ -20,6 +20,7 @@ progress events.
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import os
 import shutil
@@ -165,7 +166,7 @@ def _room(need: int, what: str) -> None:
             "stage_failed",
             f"There is not enough free space for {what}: it needs {(need + SPARE_BYTES) / 1e6:.0f} MB, and {there} has {free / 1e6:.0f} MB.",
             fix="free some space, or set RUSHES_MODELS to a folder on another disk, then run the same command again",
-        )
+        ) from OSError(errno.ENOSPC, "not enough free space")  # the studio goes by the number
 
 
 def _part(dest: Path) -> Path:
@@ -202,6 +203,12 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
             req = urllib.request.Request(f["url"], headers=headers)
             with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r:
+                if "text/html" in str(r.headers.get("content-type", "")):  # the network's own page, as in a hotel
+                    raise RushesError(
+                        "stage_failed",
+                        f"{mid}: a web page came instead of the file, probably the login page of this network.",
+                        fix="open a browser, sign in to the network, then run the same command again",
+                    )
                 if have and not (r.status == 206 and str(r.headers.get("content-range", "")).startswith(f"bytes {have}-")):
                     have = 0  # a server that cannot go on in the middle sends the whole file
                 length = r.headers.get("content-length")
@@ -297,7 +304,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         )
     pairs = list(zip(_files(m), m["files"], strict=True))
     if not all(_intact(p, f, deep=True) for p, f in pairs):
-        with file_lock(user_cache_dir() / "locks" / f"model-{id}.lock"):  # a second command waits for the first one's file
+        with file_lock(pairs[0][0].parent / ".lock"):  # a second command waits for the first one's file
             for p, f in pairs:
                 if not _intact(p, f, deep=True):
                     _download_patiently(f, p, id, progress)

@@ -247,7 +247,7 @@ def test_doctor_warns_about_an_ffmpeg_that_cannot_do_it(ffmpeg, says, monkeypatc
     assert len(warned) == bool(says) and all(says in w for w in warned)
     assert main(["doctor"]) == 0
     last = capsys.readouterr().out.rstrip().splitlines()[-1]
-    assert last.startswith("Not ready: ") and says in last if says else last.startswith("Ready")
+    assert last.startswith("Almost ready: ") and says in last if says else last.startswith("Ready")
 
 
 def test_doctor_ends_with_the_next_step_when_ffmpeg_is_missing(monkeypatch, capsys):
@@ -263,6 +263,90 @@ def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
 
     monkeypatch.setattr(firstaid, "method", lambda: "pipx")
     page = app._placeholder()
-    assert "pipx install --force &quot;rushes[serve]&quot;" in page and "Node.js" in page and "%" not in page.split("</style>")[1]
+    assert "pipx reinstall rushes" in page and "Node.js 22" in page and "can be older" in page
+    assert "%" not in page.split("</style>")[1]
     monkeypatch.setattr(firstaid, "method", lambda: "source")
-    assert "npm ci &amp;&amp; npm run build" in app._placeholder()
+    assert "npm --prefix ui run build" in app._placeholder() and "can be older" not in app._placeholder()
+
+
+# --------------------------------------------------------------------------------------- what the first review broke
+@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
+@pytest.mark.parametrize("text", [ASR, BOTH, "pip install 'rushes[asr]' and python -m pip install torch"])
+def test_a_text_that_passes_twice_stays_the_same(how, text, installed, monkeypatch):
+    installed(how)
+    for exe in ("/env/bin/python", "/env/bin/python3.13", "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe"):
+        monkeypatch.setattr(firstaid.sys, "executable", exe)
+        assert firstaid.fit(firstaid.fit(text)) == firstaid.fit(text)
+
+
+def test_a_path_with_a_space_starts_in_powershell(installed, monkeypatch):
+    installed("pip")
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(firstaid.sys, "platform", "win32")
+    monkeypatch.setattr(firstaid.sys, "executable", "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe")
+    said = firstaid.fit(BOTH)
+    assert said.startswith('& "C:\\Users\\Jane Doe\\env\\Scripts\\python.exe" -m pip install') and "&&" not in said
+
+
+def test_the_container_says_whole_sentences(installed):
+    installed("docker")
+    said = firstaid.fit("Run python -m pip install 'rushes[asr]' in the Rushes environment and restart Rushes.")
+    assert said.startswith("this part is not in the container") and "Run" not in said and "environment" not in said
+    assert firstaid.fit("pip install torch") == "pip install torch"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        FileNotFoundError(2, "No such file", "/x/take/ffmpeg.json"),
+        ValueError("the log says No space left on device"),
+        OSError(errno.ENOSPC, "inotify watch limit reached"),
+    ],
+)
+def test_words_alone_are_no_proof(error, monkeypatch):
+    monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
+    assert firstaid.explain(error) is None
+
+
+def test_the_full_disk_of_another_computer_is_not_this_one():
+    from rushes.engines.ports import EngineError
+
+    assert not firstaid.disk_full(EngineError("unavailable", "worker gpu1: No space left on device"))
+
+
+@pytest.mark.parametrize(
+    ("how", "step"), [("pipx", "pipx reinstall rushes"), ("uv", "uv tool upgrade --reinstall --no-cache rushes")]
+)
+def test_the_studio_step_keeps_this_version(how, step, installed):
+    installed(how)
+    assert firstaid.studio_step() == step
+
+
+def test_the_studio_step_of_pip_names_where_it_came_from(installed, monkeypatch):
+    from rushes import newest
+
+    installed("pip")
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
+    git = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "b", "commit_id": "a" * 40}}
+    monkeypatch.setattr(newest, "_direct", lambda: git)
+    step = '/env/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir "rushes @ git+https://example.org/r@b"'
+    assert firstaid.studio_step() == step
+
+
+def test_a_reader_that_goes_away_is_no_fault():
+    code = "import sys; from rushes.cli import main; sys.exit(main(['stages']))"
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdout.close()
+    err = p.stderr.read()
+    p.wait(60)
+    assert b"Traceback" not in err and b"wrong inside" not in err
+
+
+def test_doctor_without_ffprobe_fails_as_it_says(monkeypatch, capsys):
+    caps = _caps()
+    caps["tools"]["ffprobe"] = None
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
+    assert main(["doctor"]) == 127
+    assert "Not ready: ffprobe not found" in capsys.readouterr().out
+    assert main(["doctor", "--json"]) == 127
+    assert "ffprobe" in json.loads(capsys.readouterr().out)["error"]["message"]

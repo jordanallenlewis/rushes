@@ -39,6 +39,7 @@ Every command takes --json: one envelope object on stdout, logs on stderr (see d
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import json
 import os
@@ -1546,8 +1547,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     ff_warn = firstaid.ffmpeg_warnings(caps["ffmpeg"])
     data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
     if args.json:
-        if not caps["tools"]["ffmpeg"]:
-            return emit(envelope("doctor", False, data, firstaid.missing_ffmpeg()))
+        if gone := _no_ffmpeg(caps):
+            return emit(envelope("doctor", False, data, gone))
         _out(
             args,
             data,
@@ -1663,19 +1664,25 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     own += [m] if own[0] not in (m := models_dir()).parents else []
     L.append("folders of Rushes (cache and models, programs, settings): " + ", ".join(str(p) for p in own))
     if ui_dir(None) is None:
-        L.append(f"studio: its pages are not in this copy; run: {firstaid.studio_step()}")
+        L.append(f"studio: its pages are not in this copy. Install Node.js 22 or newer, then: {firstaid.studio_step()}")
     L += _verdict(caps, ff_warn, core_missing)
     print(fit("\n".join(L)))
-    return 0 if caps["tools"]["ffmpeg"] else EXIT["missing_tool"]
+    return EXIT["missing_tool"] if _no_ffmpeg(caps) else 0
+
+
+def _no_ffmpeg(caps: dict) -> RushesError | None:
+    for name in ("ffmpeg", "ffprobe"):
+        if not caps["tools"].get(name, name == "ffprobe"):
+            return firstaid.missing_ffmpeg(name)
+    return None
 
 
 def _verdict(caps: dict, ff_warn: list[str], core_missing: list[str]) -> list[str]:
     """The end of `rushes doctor`: whether this computer can make a video now, and the one thing to do next."""
-    if not caps["tools"].get("ffmpeg") or not caps["tools"].get("ffprobe", True):
-        gone = firstaid.missing_ffmpeg("ffmpeg" if not caps["tools"].get("ffmpeg") else "ffprobe")
+    if gone := _no_ffmpeg(caps):
         return ["", f"Not ready: {gone.message}", f"fix: {gone.fix}"]
     if ff_warn:
-        return ["", f"Not ready: {ff_warn[0]}"]
+        return ["", f"Almost ready: {ff_warn[0]}"]
     if not caps["python"].get("faster_whisper") and not caps["tools"].get("whisper-cli"):
         return [
             "",
@@ -3706,7 +3713,13 @@ def main(argv: list[str] | None = None) -> int:
     args = None
     try:
         args = build_parser().parse_args(raw)
-        return int(args.fn(args) or 0)
+        code = int(args.fn(args) or 0)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:  # `rushes doctor | head`: the reader has seen enough
+        with contextlib.suppress(OSError, ValueError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
         err = _as_error(e)
     if _Parser.json_mode:

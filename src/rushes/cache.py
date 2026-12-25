@@ -291,7 +291,7 @@ def decode_text(raw: bytes) -> str:
     as that there, so an older project still opens. ``echo ... > file`` in Windows PowerShell writes UTF-16, which its first
     two bytes tell."""
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return raw.decode("utf-16").replace("\r\n", "\n").replace("\r", "\n")
+        return raw.decode("utf-16", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:

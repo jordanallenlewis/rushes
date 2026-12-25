@@ -87,10 +87,16 @@ def _chain(e: BaseException) -> list[BaseException]:
 
 
 def disk_full(e: BaseException) -> bool:
+    """The system said so, or a program that Rushes started did. A text that only quotes the words is no proof, and what
+    an engine reports may be the disk of another computer."""
     for x in _chain(e):
+        if "inotify" in str(x):
+            continue
         if isinstance(x, OSError) and (x.errno in _FULL_CODES or getattr(x, "winerror", None) in _FULL_WINDOWS):
             return True
-        said = [str(x), getattr(x, "stderr", None), getattr(x, "output", None)]
+        said = [getattr(x, "stderr", None), getattr(x, "output", None)]
+        if type(x) is RuntimeError or type(x).__name__ == "StageFailed":  # ffmpeg's last words, in our message
+            said.append(str(x))
         if any(_FULL.search(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
             return True
     return False
@@ -138,7 +144,7 @@ def explain(e: BaseException) -> RushesError | None:
     if disk_full(e):
         return full_disk_error(getattr(e, "filename", None))
     if isinstance(e, FileNotFoundError):
-        named = Path(str(e.filename)).stem.lower() if e.filename else ""
+        named = Path(str(e.filename)).name.lower().removesuffix(".exe") if e.filename else ""
         if named in ("ffmpeg", "ffprobe") and shutil.which(str(e.filename)) is None:
             return missing_ffmpeg(named)
         if not named and getattr(e, "winerror", None) == 2:  # Windows does not say which program it did not find
@@ -167,14 +173,21 @@ def explain(e: BaseException) -> RushesError | None:
 
 
 # ---------------------------------------------------------------------------------- commands for this very installation
+# Not matched: a command that names its own python or environment already (``fit`` ran before), and one for another computer.
 _PIP = re.compile(
-    r"(?:\buv )?(?:\bpython3? -m )?\bpip install (?P<up>-U |--upgrade )?(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?"
+    r"(?<![\w/\\.\"-])(?:uv |python3? -m )?pip install (?!--python )(?P<up>-U |--upgrade )?"
+    r"(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?(?! on the worker)"
 )
+_IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.)?")
 _PLAYWRIGHT = re.compile(r"(?<!-m )\bplaywright install\b")
 
 
-def _quoted(path: str) -> str:
-    return f'"{path}"' if re.search(r"[\s()&]", path) else path
+def _python() -> str:
+    """This environment's python as a terminal starts it. PowerShell needs ``&`` before a program in quotes."""
+    exe = sys.executable
+    if not re.search(r"[\s()&]", exe):
+        return exe
+    return f'& "{exe}"' if sys.platform == "win32" else f'"{exe}"'
 
 
 def _uv_receipt() -> dict[str, Any]:
@@ -214,6 +227,8 @@ def _install(m: re.Match[str], how: str) -> str:
         if how == "docker":
             return "docker pull ghcr.io/jordanallenlewis/rushes"
     if how == "docker":
+        if not what:
+            return m[0]  # not a part of Rushes: left as it is
         return f"this part is not in the container; install Rushes on the computer itself for it ({INSTALL_PAGE})"
     head = {"pipx": "pipx runpip rushes install "}.get(how)
     if how == "uvx" and names:
@@ -224,8 +239,10 @@ def _install(m: re.Match[str], how: str) -> str:
             both = sorted({*(have.get("extras") or []), *names})
             return f'uv tool install "rushes[{",".join(both)}]{have.get("specifier", "")}"'
     if head is None:
-        exe = _quoted(sys.executable)
-        head = f"{exe} -m pip install " if importlib.util.find_spec("pip") else f"uv pip install --python {exe} "
+        if importlib.util.find_spec("pip"):
+            head = f"{_python()} -m pip install "
+        else:
+            head = f"uv pip install --python {_python().removeprefix('& ')} "
     return f"{head}{up or ''}{what}"
 
 
@@ -236,8 +253,12 @@ def fit(text: str) -> str:
     how = method()
     if how not in ("pipx", "uv", "uvx", "docker", "pip") or (how == "pip" and _active()):
         return text  # a source checkout, the desktop app, or pip in its active environment: right as it is
-    text = _PIP.sub(lambda m: _install(m, how), text)
-    return _PLAYWRIGHT.sub(lambda m: f"{_quoted(sys.executable)} -m playwright install", text)
+    text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: _install(m, how), text)
+    if how != "docker":
+        text = _PLAYWRIGHT.sub(lambda m: f"{_python()} -m playwright install", text)
+    if sys.platform == "win32":  # the PowerShell that Windows brings knows no &&
+        text = text.replace(" && ", "; ")
+    return text
 
 
 def fit_all(value: Any) -> Any:
@@ -252,13 +273,18 @@ def fit_all(value: Any) -> Any:
 
 
 def studio_step() -> str:
-    """How this copy gets the studio's pages when it was built without them."""
+    """The command that installs this very version again, once Node.js is there to make the studio's pages."""
+    from . import newest  # noqa: PLC0415
+
     how = method()
     if how == "source":
-        return "cd ui && npm ci && npm run build"
-    return {
-        "pip": fit("python -m pip install --force-reinstall --no-deps rushes"),
-        "pipx": 'pipx install --force "rushes[serve]"',
-        "uv": 'uv tool install --force "rushes[serve]"',
-        "uvx": 'uvx --from "rushes[serve]" rushes serve',
-    }.get(how, f"install Rushes again: {INSTALL_PAGE}")
+        return "npm --prefix ui ci; npm --prefix ui run build"
+    if how == "pipx":
+        return "pipx reinstall rushes"
+    if how == "uv":
+        return "uv tool upgrade --reinstall --no-cache rushes"
+    vcs, url = newest._direct().get("vcs_info") or {}, newest._direct().get("url")  # noqa: SLF001
+    if how == "pip" and url and vcs.get("vcs") == "git":
+        ref = vcs.get("requested_revision") or vcs.get("commit_id")
+        return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "rushes @ git+{url}@{ref}"')
+    return "install Rushes again the way you did"

@@ -30,6 +30,7 @@ def server(tmp_path):
     root = tmp_path / "www"
     root.mkdir()
     (root / "w.bin").write_bytes(BLOB)
+    (root / "login.html").write_text("<html>Welcome to the hotel</html>")
     fails.clear()
     breaks.clear()
     asked.clear()
@@ -69,6 +70,11 @@ def server(tmp_path):
     srv.shutdown()
 
 
+def _kept(store):
+    """Every file of the store but the lock."""
+    return [p for p in store.rglob("*") if p.is_file() and p.name != ".lock"]
+
+
 def _reg(url, *, sha=None, size=None, tier="core", **extra):
     f = {"name": "w.bin", "url": f"{url}/w.bin", "sha256": sha or hashlib.sha256(BLOB).hexdigest(), "size": size or len(BLOB)}
     return [{"id": "toy", "name": "Toy", "licence": "MIT", "tier": tier, "files": [f], **extra}]
@@ -85,13 +91,13 @@ def test_fetch_verifies_hash(server, store):
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=bad)
     assert e.value.kind == "stage_failed" and "sha256" in e.value.message
-    assert not list(store.rglob("*.bin")) and not [p for p in store.rglob("*") if p.is_file()], "nothing stored"
+    assert not list(store.rglob("*.bin")) and not _kept(store), "nothing stored"
     with pytest.raises(RushesError):
         models.model_path("toy", registry=bad)
     # a wrong size is refused the same way
     with pytest.raises(RushesError):
         models.fetch("toy", registry=_reg(server, size=len(BLOB) + 1))
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 @pytest.fixture
@@ -123,14 +129,14 @@ def test_fetch_gives_up_with_the_plain_error(server, store, waits, codes, waited
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server))
     assert f"HTTP {codes[0]}" in e.value.message and len(waits) == waited
-    assert not [p for p in store.rglob("*") if p.is_file()], "nothing stored"
+    assert not _kept(store), "nothing stored"
 
 
 def test_a_broken_download_goes_on_where_it_stopped(server, store, waits):
     breaks.extend([5000, 3000])
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
     assert asked == ["", "bytes=5000-", "bytes=8000-"] and waits == [2.0, 8.0]
-    assert sorted(p.name for p in store.rglob("*") if p.is_file()) == ["w.bin", "w.bin.sha256"]
+    assert sorted(p.name for p in _kept(store)) == ["w.bin", "w.bin.sha256"]
 
 
 def test_what_arrived_stays_for_the_next_command_and_is_said(server, store, waits):
@@ -158,6 +164,25 @@ def test_a_server_that_cannot_go_on_sends_the_whole_file(server, waits):
     resumes[0] = False
     breaks.append(5000)
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
+def test_a_login_page_costs_nothing_that_arrived(server, store):
+    reg = _reg(server)
+    reg[0]["files"][0]["url"] = f"{server}/login.html"
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=reg)
+    assert "sign in" in e.value.fix and (store / "toy" / "w.bin.part").read_bytes() == BLOB[:5000]
+
+
+def test_the_lock_is_where_the_file_is(server, store, monkeypatch, tmp_path):
+    """Two people, or two containers, with one folder for the models and a cache of their own."""
+    seen = []
+    real = models.file_lock
+    monkeypatch.setattr(models, "file_lock", lambda p: (seen.append(p), real(p))[1])
+    models.fetch("toy", registry=_reg(server))
+    assert seen[0].parent.parent == store
 
 
 def test_a_damaged_part_is_thrown_away_once(server, store):
@@ -231,7 +256,7 @@ def test_plugin_model_needs_accept(server, store):
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=reg)
     assert e.value.kind == "licence_blocked" and "--accept-licence" in e.value.fix
-    assert not store.exists() or not [p for p in store.rglob("*") if p.is_file()]
+    assert not store.exists() or not _kept(store)
     assert models.fetch("toy", accept_licence=True, registry=reg).is_file()
 
 
@@ -243,7 +268,7 @@ def test_redirect_to_disallowed_scheme_is_refused(server, store, target):
         models.fetch("toy", registry=reg)
     # urllib itself refuses file:// redirects (stage_failed); ours refuses ftp:// and plain http (usage)
     assert e.value.kind in {"usage", "stage_failed"}
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 def test_redirect_to_loopback_http_is_followed(server):
@@ -256,7 +281,7 @@ def test_oversize_stream_stops_early_and_stores_nothing(server, store):
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server, size=10))
     assert "more than" in e.value.message
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 def test_model_path_requires_the_verified_stamp(server):
@@ -398,7 +423,7 @@ def test_cli_fetch_core_verifies_checksums(server, store, monkeypatch, capsys):
     monkeypatch.setattr(models, "load", lambda path=None: _bad_core(server))
     assert main(["models", "fetch", "--core", "--json"]) == EXIT["stage_failed"]
     assert "sha256" in json.loads(capsys.readouterr().out)["error"]["message"]
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 def _bad_core(url):

@@ -86,10 +86,10 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
         raise RuntimeError(f"RUSHES_UI_BUILD={mode}: use {', '.join(MODES[:-1])} or {MODES[-1]}")
     if not (ui / "package.json").is_file():
         return None
+    if mode == "skip":
+        _warn("installed without the studio (RUSHES_UI_BUILD=skip); everything else works.")
+        return None
     if not prebuilt:
-        if mode == "skip":
-            _warn("installed without the studio (RUSHES_UI_BUILD=skip); everything else works.")
-            return None
         if not npm:
             need = f"Node.js {NODE_MAJOR} or newer"
             if mode == "require":
@@ -99,7 +99,7 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
                 return dist
             _warn(
                 f"{need} was not found: installed without the studio (`rushes serve`); everything else works.\n"
-                "  To get the studio, install a release (pipx install rushes), or install Node.js and then this again."
+                "  To get the studio, install Node.js and then this again, or a release (pipx install rushes), which can be older."
             )
             return None
         cache = npm_cache_dir()

@@ -15,6 +15,9 @@ tutorial and the use cases link here.
 When something goes wrong, Rushes prints one line that says what, and one that starts with `fix:`, which is the next step.
 [Troubleshooting](#troubleshooting) has the rest.
 
+This page describes the newest Rushes. The release before it (0.3) does not print all of these lines yet;
+`rushes --version` says which one you have.
+
 ## Pick your install
 
 Two installs cover almost everything. The extras are explained once, in [Extras](#extras).
@@ -369,7 +372,8 @@ way by itself. If a run still ends with this line, run it again: the finished st
 ### The disk is full
 
 Nothing is lost: free some space and run the same command again; finished steps are kept. `rushes cache gc --max-gb 1`
-empties most of Rushes' own cache, and `rushes project delete <take>` removes the runs of a take you no longer need. To
+empties most of Rushes' own cache, and `rushes project delete <take> --all --permanent` removes the videos Rushes made of a take, for
+good; the recording stays. To
 keep the models on another disk, set `RUSHES_MODELS` to a folder there before `rushes models fetch --core`.
 
 If the install itself stops with `No space left on device`, `pip` may have run out of room in the folder for temporary
