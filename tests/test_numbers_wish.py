@@ -1,0 +1,368 @@
+"""A request in words is drawn as it was meant, or asked about: made-up wishes, held against a reading of their own.
+
+What is expected is worked out here from how a wish was put together, never with the code that reads it."""
+
+import calendar
+import datetime as dt
+import functools
+import itertools
+import random
+import re
+import time
+
+import pytest
+
+from rushes.scenes.numbers import T, wish
+
+LANDS = ("Peru", "Germany", "Chad", "Italy", "France", "Poland", "South Sudan", "Sudan")
+TABLES = {
+    "years": "year,rain\n" + "".join(f"{y},{(y * 7) % 41 + 0.5}\n" for y in range(1990, 2025)),
+    "people": "year,births,deaths,death rate\n" + "".join(f"{y},{y % 7 + 3},{y % 5 + 2},{y % 3 + 1}\n" for y in range(1990, 2025)),
+    "lands": "country,GDP\n" + "".join(f"{c},{k * 3 % 8 + 1}.5\n" for k, c in enumerate(LANDS)),
+    "days": "day,rain\n" + "".join(f"{dt.date(2021, 1, 1) + dt.timedelta(k)},{k % 7 + 1}\n" for k in range(420)),
+    "months": "month,rain\n" + "".join(f"{2015 + k // 12}-{k % 12 + 1:02d},{k % 7 + 1}\n" for k in range(100)),
+    "weeks": "week,rain\n" + "".join("{}-{:02d},{}\n".format(*(dt.date(2020, 1, 6) + dt.timedelta(7 * k)).isocalendar()[:2], k % 7 + 1) for k in range(90)),
+    "quakes": "year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,9.5,Valdivia\n1964,61,-147,9.2,Alaska\n1970,5,5,8.3,Nigeria\n1971,-30,140,8.4,Australia\n",
+}  # fmt: skip
+
+
+@functools.lru_cache
+def table(name):
+    return T.parse("a.csv", TABLES[name].encode())
+
+
+def read(name, text):
+    """(document, marks), or None when it was asked about."""
+    try:
+        got = wish.read(text, table(name))
+    except ValueError as e:
+        assert str(e).strip()
+        return None
+    return got.doc, got.marks
+
+
+GOOD = [
+    ("years", "please show me the rain as bars, source NASA"),
+    ("years", "the yearly rain since 2000 as a line chart, mark the highest and 2010, source NASA"),
+    ("years", "rain of the last 10 years with 2020 marked, source World Bank"),
+    ("years", 'bars called "A dry time", source NASA and mark 1998 as "dry"'),
+    ("years", "compare the average rain of 1990 to 2000 with 2010 to 2020, source: NASA"),
+    ("years", "source the town, the highest so far with 1 decimal"),
+    ("years", "rain between 1995 and 2005; point out the two lowest; source U.S. Geological Survey"),
+    ("people", "births and deaths over time as lines, mark the last, source NASA"),
+    ("people", "compare births to deaths until 2010, source NASA"),
+    ("people", "show the deaths, not births, source NASA"),
+    ("people", "the death rate in the 1990s, source NASA"),
+    ("lands", "GDP by country, mark Germany and South Sudan, source World Bank"),
+    ("lands", "GDP of all countries, mark the highest, source World Bank"),
+    ("days", "rain of the last 3 months, source the town"),
+    ("days", "daily rain since 2021-05-04 and mark 2021-06-01, source the town"),
+    ("months", "monthly rain from 2016-03 to 2018-02, source the town"),
+    ("quakes", "a map of the mag, mark Alaska and the strongest, source USGS"),
+    ("quakes", "on a globe, mark Valdivia in 1960, source USGS"),
+]
+STRANGE = (
+    "leave omit hide skip drop exclude remove ignore without except but not never no nor neither unless instead other others rest besides "
+    "sum total add plus minus times divided multiply percent percentage share shares proportion ratio pie donut stacked area scatter radar "
+    "cumulative running median average typical mode variance spread trend forecast growth rate difference double half quarter-wise twice "
+    "sorted descending reversed upside backwards random alternate second third fourth top bottom few some any most-of several many every both "
+    "above below over under around near outside beyond within roughly about more less fewer greater bigger smaller equal exceeding positive "
+    "negative zero relative compared versus-average per logarithmic log scaled normalized index rank inverted red blue dark thick dotted "
+    "animated slowly twice zoom rotate Europe Atlantis Tuesday winter 7 1066 3000 12% #1 * + = > \u2265 % \u00d7 / ~ nicht ohne au\u00dfer sans sauf "
+    "sin excepto \u0431\u0435\u0437 \u9664\u4e86 \u0628\u062f\u0648\u0646 \U0001f967 or if when why who which until since after before between"
+).split()
+
+
+def test_the_wishes_these_tests_start_from_are_understood():
+    for name, text in GOOD:
+        assert read(name, text), text
+
+
+def _gaps(text):
+    """Every place between two words that is not inside a title or a label."""
+    return [m.start() for m in re.finditer(r" |$", text) if text[: m.start()].count('"') % 2 == 0]
+
+
+@pytest.mark.parametrize("name, text", GOOD)
+def test_a_word_nothing_used_is_asked_about(name, text):
+    """Whatever stands anywhere in a wish that is understood: it is asked about, or nothing would say it was not followed."""
+    pick = random.Random(text)
+    for at in _gaps(text):
+        for word in pick.sample(STRANGE, 45):
+            odd = f"{text[:at]} {word}{text[at:]}"
+            got = read(name, odd)
+            if got and word in got[0]["source"] and not re.fullmatch(r"[a-z-]+", word):
+                continue  # "source Europe World Bank": a name, and the picture shows it as one
+            assert got is None or _read_by_hand(name, odd, word), (odd, got)
+
+
+def _read_by_hand(name, odd, word):
+    """The few strange words that make a wish of another sort at some places, and which wish that is."""
+    fine = {
+        "until": r"until (?:19|20)\d\d", "since": r"since (?:19|20)\d\d", "after": r"after (?:19|20)\d\d", "before": r"before (?:19|20)\d\d",
+        "between": r"between \d{4}\S* (?:and|to)", "rate": r"rate", "every": r"every (?:year|country)", "second": r"second (?:highest|lowest|strongest)",
+        "third": r"third (?:highest|lowest|strongest)", "when": r"when I say",
+        "1066": r"1066 until 2010", "7": r"7 until 2010", "average": r"compare .*average", "over": r"over (?:the last|last|all)", "=": r"source:? = ",
+    }  # fmt: skip
+    return word in fine and bool(re.search(fine[word], odd))
+
+
+OUT = ("leave out {}", "but not {}", "except {}", "except for {}", "all but {}", "without {}", "not {}", "hide {}", "skip {}", "drop {}", "exclude {}",
+       "minus {}", "other than {}", "omit {}", "everything but {}", "do not show {}", "don't mark {}", "never mark {}", "no {}", "ignoring {}", "{} left out",
+       "{} removed", "{} aside", "less {}", "excluding {}", "apart from {}", "rather than {}", "mark all but {}", "mark everything except {}")  # fmt: skip
+
+
+def test_what_is_to_be_left_out_is_never_shown_as_if_nothing_was_said():
+    pick = random.Random(1)
+    said = {
+        "years": ["2020", "the year 2003", "2000 to 2005", "the highest", "the last 3 years", "the 1990s"],
+        "lands": ["Italy", "Germany and France", "South Sudan", "the highest", "the last country"],
+        "days": ["2021-05-04", "the last 2 weeks", "2021-05", "the first month"],
+        "people": ["deaths", "births and deaths", "2010"],
+        "quakes": ["Alaska", "the strongest", "1960"],
+    }
+    base = {"years": "rain", "lands": "GDP", "days": "rain", "people": "births", "quakes": "a map of the mag"}
+    for (name, what), out in itertools.product([(n, w) for n, ws in said.items() for w in ws], OUT):
+        wish_ = out.format(what)
+        for text in (
+            f"{base[name]}, {wish_}, source NASA",
+            f"{base[name]}, source NASA {wish_}",
+            f"{base[name]} {wish_} as bars. Source: World Bank",
+            f"{wish_}, {base[name]}, source NASA, mark {what}",
+        ):
+            got = read(name, text)
+            if name == "people" and wish_ == "not deaths" and got:  # the one that is understood: "births, not deaths"
+                assert got[0]["y"] == ["births"], text
+                continue
+            assert got is None, (text, got)
+    assert pick
+
+
+SUMS = ("the sum of {}", "total {}", "cumulative {}", "{} added up", "the share of {}", "{} in percent", "{} as a pie", "{} as a pie chart", "a donut of {}",
+        "median {}", "average {}", "the mean {}", "{} divided by 2", "{} per head", "{} / 2", "{} * 3", "{} + 1", "{} growth", "the change in {}", "{} every five years",
+        "{} per decade", "{} smoothed", "{} sorted", "the ratio of {}", "a running total of {}", "{} doubled", "log {}", "{} by size", "the {} trend", "{} squared", "{}\u00b2",
+        "{} relative to 2000", "{} above 3", "{} > 3", "{} in dollars", "{} so far", "the top 3 of {}", "the highest {}", "{} upside down", "{} stacked", "1/{}", "-{}", "{}%")  # fmt: skip
+
+
+def test_a_sum_a_share_or_a_pie_is_asked_about():
+    for (name, column), how in itertools.product(
+        (("years", "rain"), ("people", "births"), ("people", "births and deaths"), ("lands", "GDP"), ("days", "rain")), SUMS
+    ):
+        for text in (
+            f"{how.format(column)}, source NASA",
+            f"source NASA, {how.format(column)}",
+            f"show me {how.format(column)} as bars, source NASA",
+        ):
+            assert read(name, text) is None, text
+
+
+def test_two_columns_are_only_shown_together_when_that_was_said():
+    for word in (
+        "over",
+        "by",
+        "per",
+        "of",
+        "in",
+        "for",
+        "minus",
+        "plus",
+        "without",
+        "against",
+        "to",
+        "-",
+        "/",
+        "+",
+        ":",
+        "\u00d7",
+        "",
+        "from",
+        "as",
+        "on",
+        "under",
+        "or",
+        "than",
+    ):
+        for tail in ("", " as lines", " since 2000"):
+            assert read("people", f"births {word} deaths{tail}, source NASA") is None, word
+    for word in ("and", ",", "&", "vs", "versus", "with"):
+        assert read("people", f"births {word} deaths, source NASA")[0]["y"] == ["births", "deaths"], word
+
+
+# ------------------------------------------------------------------------------------- the same wish, read by somebody else
+def _day_of(name, cell):
+    if name == "days":
+        return dt.date.fromisoformat(cell)
+    if name == "months":
+        return dt.date(int(cell[:4]), int(cell[5:]), 1)
+    return dt.date.fromisocalendar(int(cell[:4]), int(cell[5:]), 1)
+
+
+def _back(day, months):
+    y, m = divmod(day.year * 12 + day.month - 1 - months, 12)
+    return dt.date(y, m + 1, min(day.day, calendar.monthrange(y, m + 1)[1]))
+
+
+COUNT = {2: "two", 3: "three", 5: "five", 10: "ten", 12: "twelve", 20: "twenty"}
+
+
+@pytest.mark.parametrize("name", ["days", "weeks", "months"])
+def test_time_is_counted_in_time(name):
+    cells = [r[0] for r in table(name).rows]
+    days = [_day_of(name, c) for c in cells]
+    fits = {"days": ("day", "week", "month", "year"), "weeks": ("week", "month", "year"), "months": ("month", "year")}[name]
+    for unit, n in itertools.product(("day", "week", "month", "year"), (1, 2, 3, 5, 10, 12, 20)):
+        for how in ("last", "past", "latest"):
+            number = COUNT.get(n, str(n)) if how == "past" else str(n)
+            got = read(name, f"rain of the {how} {number} {unit}{'s' if n > 1 else ''}, source NASA")
+            if unit in ("day", "week"):
+                shown = [c for c, d in zip(cells, days) if (days[-1] - d).days < n * (1 if unit == "day" else 7)]
+            else:
+                shown = [c for c, d in zip(cells, days) if d > _back(days[-1], n * (1 if unit == "month" else 12))]
+            if unit not in fits or len(shown) < 2:
+                assert got is None, (unit, n, got)
+            else:
+                assert got[0]["from"] == shown[0] and "to" not in got[0], (unit, n, got)
+
+
+def _wish(pick, name):
+    """A wish put together from parts, in some order, and what somebody who made it so expects."""
+    want: dict = {}
+    if name == "lands":
+        parts = [pick.choice(["GDP", "the GDP", "GDP by country", "GDP of all countries"])]
+        rows, values = list(LANDS), [float(r[1]) for r in table(name).rows]
+    else:
+        parts = [pick.choice(["rain", "the rain", "yearly rain", "the rain per year", "rain over time"])]
+        rows, values = [str(y) for y in range(1990, 2025)], [float(r[1]) for r in table(name).rows]
+        a, b = sorted(pick.sample(range(1991, 2023), 2))
+        if b - a > 4:
+            how = pick.randrange(8)
+            said, keep = [
+                (f"from {a} to {b}", (a, b)), (f"between {a} and {b}", (a, b)), (f"since {a}", (a, None)), (f"after the year {a}", (a + 1, None)),
+                (f"until {b}", (None, b)), (f"before {b}", (None, b - 1)), (f"of the last {b - a} years", (2025 - (b - a), None)), ("", (None, None)),
+            ][how]  # fmt: skip
+            parts += [said] if said else []
+            want["from"], want["to"] = (None if v is None else str(v) for v in keep)
+            shown = [k for k, y in enumerate(rows) if int(y) >= (keep[0] or 0) and int(y) <= (keep[1] or 9999)]
+            rows, values = [rows[k] for k in shown], [values[k] for k in shown]
+    want.setdefault("from", None)
+    want.setdefault("to", None)
+    if kind := pick.choice(["", "bars", "lines", "record"]):
+        parts.append(
+            {
+                "bars": pick.choice(["as bars", "in bars", "as a bar chart"]),
+                "lines": pick.choice(["as a line", "as a line chart"]),
+                "record": "the record so far",
+            }[kind]
+        )
+        want["kind"] = kind
+    ranked = sorted(range(len(rows)), key=lambda k: values[k])
+    ways = {
+        "the highest": [ranked[-1]],
+        "the lowest": [ranked[0]],
+        "the second highest": [ranked[-2]],
+        "the two lowest": ranked[:2],
+        "the last": [len(rows) - 1],
+    }
+    named = pick.sample(range(len(rows)), 2)
+    ways |= {rows[named[0]]: [named[0]], f"{rows[named[0]]} and {rows[named[1]]}": named}
+    said = pick.choice([None, *ways])
+    # two rows of one value could both be meant; "the last" of the names of countries is nothing anybody says
+    if said and not (len(set(values)) < len(values) and "est" in said) and not (name == "lands" and "last" in said):
+        parts.append(pick.choice([f"mark {said}", f"point out {said}", f"highlight {said}"]))
+        want["marks"] = sorted(rows[k] for k in ways[said])
+    if pick.random() < 0.4:
+        want["title"] = pick.choice(["Not without rain", "All but one", "Rain, 1066"])
+        parts.append(f'title "{want["title"]}"')
+    want["source"] = pick.choice(["NASA", "World Bank", "NASA GISTEMP v4", "UN", "the Institute of Land and Sea"])
+    parts.append(f"source {want['source']}")
+    first, rest = parts[0], parts[1:]
+    pick.shuffle(rest)
+    return pick.choice([", ", "; "]).join([pick.choice(["", "show ", "please show me ", "draw "]) + first, *rest]), want
+
+
+@pytest.mark.parametrize("name", ["years", "lands"])
+def test_the_same_wish_as_somebody_reads_it(name):
+    pick, understood = random.Random(7), 0
+    for _ in range(700):
+        text, want = _wish(pick, name)
+        got = read(name, text)
+        assert got, (text, want)
+        doc, marks = got
+        have = {k: doc.get(k) for k in want if k != "marks"}
+        assert have == {k: v for k, v in want.items() if k != "marks"}, (text, doc)
+        assert sorted(m["x"] for m in marks) == want.get("marks", []), (text, marks)
+        understood += 1
+    assert understood == 700
+
+
+def test_what_is_made_is_what_was_asked_for():
+    """Take any word away from a wish that was understood: it is no wish any more, or another one, or the word was small."""
+    said_twice = "as bars line chart yearly daily monthly by all countries over time year years so far compare average per lines death rate map 1960"
+    small = wish.SMALL | set(f"{said_twice} rain gdp".split())  # what the table settles by itself
+    for name, text in GOOD:
+        doc = read(name, text)
+        inside = [m.span() for m in re.finditer(r'"[^"]*"|source.*?(?:[;,](?= )|$| and mark)', text)]
+        for m in re.finditer(r"[\w-]+", text):
+            if m[0].lower() in small or any(a <= m.start() < b for a, b in inside):
+                continue
+            assert read(name, text[: m.start()] + text[m.end() :]) != doc, (m[0], text)
+
+
+SOURCES = [
+    ("source NASA but not 2020", None), ("source NASA leave out 2020", None), ("source NASA, leave out 2020", None), ("source NASA Except Italy", None),
+    ("source NASA without 2020", None), ("source the town reversed", None), ("source NASA 2020", None), ("source National Records", None),
+    ("source NASA. Hide 2020", None), ("source NASA (inverted)", None), ("source NASA, source NOAA", None), ("source of water", None),
+    ("source NASA", "NASA"), ("source EU", "EU"), ("(source UN)", "UN"), ("source: NASA, GISTEMP v4", "NASA, GISTEMP v4"), ('source "The 2020 census, hidden"', "The 2020 census, hidden"),
+    ("source NASA and NOAA", "NASA and NOAA"), ("source is the Institute of Land and Sea", "the Institute of Land and Sea"), ("source our own measurements", "our own measurements"),
+    ("source U.S. Census Bureau", "U.S. Census Bureau"), ("source https://data.un.org/rain", "https://data.un.org/rain"), ("source the town of Bath", "the town of Bath"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("said, source", SOURCES)
+def test_a_wish_is_no_part_of_a_source(said, source):
+    got = read("years", f"rain as bars, {said}")
+    assert (got[0]["source"] if got else None) == source
+    if source:
+        assert read("years", f"{said}; rain as bars, mark 2003")[1] == [{"x": "2003"}]
+
+
+@pytest.mark.parametrize(
+    "raw, text, says",
+    [
+        ("country,v\nPeru,3\nChad,2\nTotal,5\n", "mark the highest", "'Total' looks like a row that adds up"),
+        ("country,v\nPeru,3\nChad,2\nMean,2.5\n", "mark the second lowest", "'Mean' looks like"),
+        ("year,v\n2001,3\n2002,-9\n2003,2\n", "mark the largest", "below zero"),
+        ("year,rain\n2001,3\n2002,9\n2003,2\n", "mark the warmest year", "temperatures"),
+        ("year,v\n2001,3\n2002,9\n2003,2\n", "on a map", "latitude"),
+        ("year,v\n2001,3\n2002,9\n2003,2\n", "mark 2001, 2002, 2003 and the last", "is said twice|at most 3|was not understood"),
+        ("year,v,w\n2001,3,1\n2002,9,1\n2003,2,1\n", "v, mark the highest w", "Name every column to show"),
+        ("day,v\n2021-01-01,3\n2021-01-02,9\n", "the last 3 hours", "only one row"),
+    ],
+)  # fmt: skip
+def test_what_could_be_meant_in_two_ways_is_asked(raw, text, says):
+    if "2001, 2002" in text:  # the last one is 2003 again: nothing is lost
+        assert len(wish.read(f"{text}, source NASA", T.parse("a.csv", raw.encode())).marks) == 3
+        return
+    with pytest.raises(ValueError, match=says):
+        wish.read(f"{text}, source NASA", T.parse("a.csv", raw.encode()))
+
+
+@pytest.mark.budget
+def test_a_long_table_is_read_at_once():
+    rows = "".join(f"{dt.date(1970, 1, 1) + dt.timedelta(k)},{k % 7},Place {k}\n" for k in range(20_000))
+    t = T.parse("a.csv", f"day,rain,name\n{rows}".encode())
+    [t.column(c) for c in t.columns]
+    began = time.process_time()
+    assert wish.read("rain, mark 2001-06-01, source World Bank", t).marks == [{"x": "2001-06-01"}]
+    assert time.process_time() - began < 4  # it was 14 s, a pattern for each name
+
+
+def test_a_row_is_marked_under_its_whole_name():
+    t = table("quakes")
+    for near in ("Austria", "Niger", "Al", "Vald", "Alask"):
+        assert read("quakes", f"a map, mark {near}, source USGS") is None, near
+    twice = T.parse("a.csv", b"year,lat,lon,place\n2005,1,1,Sumatra\n2012,2,2,Sumatra\n2013,3,3,Java\n")
+    with pytest.raises(ValueError, match="2005, 2012"):
+        wish.read("a map, mark Sumatra, source USGS", twice)
+    assert wish.read("a map, mark the 2012 Sumatra, source USGS", twice).marks == [{"x": "2012", "name": "Sumatra"}]
+    assert t.columns

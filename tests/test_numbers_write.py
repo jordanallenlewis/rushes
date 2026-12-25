@@ -60,7 +60,6 @@ def test_kinds_columns_and_stretches(text, name, words, want):
         ("bars since 1950, mark 2024, source NASA", "NASA", ["2024"], ("1950", None)),
         ("source is the Institute of Land and Sea, as bars, mark 2024", "the Institute of Land and Sea", ["2024"], (None, None)),
         ("bars from 1950 to 1990, mark the highest, source NASA", "NASA", ["1990"], ("1950", "1990")),
-        ("show 2024 as bars, source NASA", "NASA", ["2024"], (None, None)),
     ],
 )  # fmt: skip
 def test_where_the_source_ends_and_what_is_marked(text, source, marks, stretch):
@@ -95,7 +94,7 @@ QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia
         (SMALL, "rain from 1950 to 1980, source the town", {"from": "1960", "to": "1980", "marks": []}),
         (SMALL, "rain until 1990, source the town", {"to": "1990", "marks": []}),
         (SMALL, "rain of the last 10 years, source the town", {"from": "2015", "marks": []}),
-        (SMALL, "the average change per year as bars, source the town", {"kind": "bars", "y": ["change"]}),
+        (SMALL, "the yearly change as bars, source the town", {"kind": "bars", "y": ["change"]}),
         (SMALL, "rain as bars, mark the highest since 2000, source the town", {"from": "2000", "marks": ["2004"]}),
         (SMALL, "rain as bars, source the town, until 1990", {"to": "1990", "source": "the town"}),
         (SMALL, "rain as bars, source the town, the last 10 years", {"from": "2015", "source": "the town"}),
@@ -108,7 +107,7 @@ QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia
         (SMALL, "rain after 2000, source the town", {"from": "2001"}),
         (SMALL, "rain before 1970, source the town", {"to": "1969"}),
         (SMALL, 'rain as bars, mark 1990 as "a dry year", source the town', {"marks": ["1990"], "title": "Rain", "label": "a dry year"}),
-        (SMALL, "rain sources as bars, source the town", {"source": "the town"}),
+        (b"year,rain sources\n2001,1\n2002,2\n", "rain sources as bars, source the town", {"y": ["rain sources"], "source": "the town"}),
         (MONTH, "v as bars, mark the 2 highest, source the town", {"marks": ["12", "11"]}),
         (MONTH, "v as bars with 1 decimal, source the town", {"marks": [], "decimals": 1}),
         (SUDAN, "v as bars, mark South Sudan, source the town", {"marks": ["South Sudan"]}),
@@ -165,6 +164,10 @@ def test_what_is_asked_for_is_what_is_shown(raw, text, want):
         (SMALL, "rain from January 2021 to March 2022, source the town", "name the first and the last row"),
         (SMALL, "rain as bars, mark the second to last, source the town", "a row before the last"),
         (TEMPS, "show the temp as bars, source the town", "several columns"),
+        # these were drawn as something near to them: the values of every year, and all of them with one marked
+        (SMALL, "the average change per year as bars, source the town", '"average change per year" was not understood'),
+        (SMALL, "rain sources as bars, source the town", '"sources as bars" was not understood'),
+        (SMALL, "show rain 2020 as bars, source the town", '"2020 as bars" was not understood.*mark 2020'),
         (SMALL, "rain as bars, mark the fifth highest, source the town", "cannot be marked in words"),
     ],
 )
@@ -249,6 +252,32 @@ def test_a_right_answer_is_used(monkeypatch):
     said = next(w.t0 for w in words if w.text == "warmest")
     assert doc["marks"][0]["t"] == said  # when a word is said is looked up, not believed
     assert "decades" in seen["user"] and "1880" in seen["user"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "lines"},
+        {"marks": []},
+        {"marks": [{"x": 2016, "word": "warmest"}]},
+        {"from": 2000},
+        {"to": 2023, "marks": [{"x": 2024, "word": "warmest"}]},
+        {"decimals": 1},
+    ],
+)
+def test_a_model_cannot_change_what_was_asked_for(monkeypatch, change):
+    words = timed(CASES["bars"]["text"])
+    rules = write.by_rule(ASK, table("temperature.csv"), words)
+    _answers(monkeypatch, {**rules, "title": "Warmer", **change})
+    doc, who = write.write({}, ASK, table("temperature.csv"), words)
+    assert who["by"] == "rules" and doc == rules
+
+
+def test_a_unit_is_no_part_of_a_word(monkeypatch):
+    words = timed(CASES["bars"]["text"])
+    _answers(monkeypatch, {**write.by_rule(ASK, table("temperature.csv"), words), "unit": " g"})  # of "change"
+    doc, who = write.write({}, ASK, table("temperature.csv"), words)
+    assert who["by"] == "model" and "unit" not in doc
 
 
 def test_a_model_cannot_name_a_source(monkeypatch):
