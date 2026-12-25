@@ -87,13 +87,13 @@ put back. The log names the restored frames.
 **A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
 a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
 makes each such patch clearly subject or clearly room. A neighbouring frame that shows the same picture there and is sure
-decides, and an open gap stays open as long as the picture there is like it was when it opened. Else the picture decides:
+decides, and an open gap stays open as long as the picture there is like it was on the frames since it opened, up to 24 back. Else the picture decides:
 a place opens where it shows the room that was seen there on nearby frames of the same shot. Next to such a place the gap
 also opens where nobody saw the room, if it looks the same or goes on falling off in light. If a good part of the patch
 looks like neither the room nor the subject beside it, a hand or a print lies there, and nothing new opens. The same goes
 where the model rather sees subject (above 0.75). Where nobody saw the room at all, the patch opens only if it looks like
 the room right beside it and the model leans that way clearly (0.4 or less). On doubt a patch stays subject: a filled gap
-is the smaller harm than a hole. So a gap can stay filled, in part too, when the camera moves, when a strong shadow falls
+does less harm than a hole. So a gap can stay filled, in part too, when the camera moves, when a strong shadow falls
 on the room, or when its background was never seen. And a print or a hand that has nearly the colour of the wall (within
 about 10 of 255 steps) can still open where that wall was seen before; the hole then shows nearly the same colour.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the

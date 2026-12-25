@@ -170,6 +170,14 @@ def test_a_start_anywhere_in_a_card_is_held(early):
     assert holds.unheld_crossings([piece], 30.0, [round(cut, 4)], seen)[0]["frames"] == early
 
 
+@pytest.mark.parametrize("off", [-0.0005, 0.0005])
+def test_a_time_rounded_to_a_millisecond_leaves_no_card_frame(off):
+    """The person, then the card, start on a half between two output frames; the recording's own clock may round either way."""
+    half = 4.0 + 0.5 / 30
+    assert holds.piece_holds(3.9, 60, 30.0, [(3.9, half + off, "no presenter")]) == [[0, 4]]
+    assert holds.piece_holds(3.9, 60, 30.0, [(half + off, 6.0, "no presenter")]) == [[3, 60]]
+
+
 def test_a_face_sample_from_before_the_take_counts():
     """The recording starts before the Take does; the last sample that surely shows the card lies there."""
     seen = [{"t": round(k / 5 - 0.31, 2), "box": None if k < 2 else [0.4, 0.1, 0.2, 0.3]} for k in range(12)]

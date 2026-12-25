@@ -5,8 +5,8 @@ the whole patch, on the frames it looks at itself too, and the background shines
 real thing looks like that: each point of the patch shows either the subject or the room. `settle` decides which:
 
 1. The same picture has the same answer. Where the model is sure on a neighbouring frame of the same shot, and the picture
-   there has not changed on the way, that answer is taken. A place that is open stays open while the picture there is like all the ones since it opened,
-   and the model is not sure of the subject.
+   there has not changed on the way, that answer is taken. A place that is open stays open while the picture there is like
+   the ones since it opened (`LOOKS_BACK`, up to 24 frames), and the model is not sure of the subject.
 2. Else a place may only open where the picture shows the room that was seen there on nearby frames of the shot, to within
    `ROOM_DIFF`, and is less like the subject beside the patch and at this place; not where the model rather sees subject
    (`MAY_BE_ROOM`). Where nobody saw the room, it opens with what looks the same beside it, or, where the model leans to
@@ -180,9 +180,7 @@ def _unlike(a: np.ndarray, b: np.ndarray, size: int) -> np.ndarray:
     even = np.max(np.abs(_smooth(diff, size)), axis=-1)
     plain = np.max(np.abs(diff), axis=-1)
     apart = minimum_filter(np.where(known, np.maximum(even, _smooth(plain, size) - GRAIN), np.inf), size, mode="nearest")
-    here = minimum_filter(np.where(known, np.max(np.abs(_smooth(diff, 3)), axis=-1), np.inf), 3, mode="nearest")
-    own = np.where(plain < DIFF_HIGH, np.where(here < ALIKE, 0.0, here), plain)
-    return np.where(known, np.maximum(apart, own), np.inf)
+    return np.where(known, np.where(plain < DIFF_HIGH, apart, np.maximum(apart, plain)), np.inf)
 
 
 def _most(mask: np.ndarray, within: np.ndarray, size: int) -> np.ndarray:

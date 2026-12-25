@@ -40,11 +40,10 @@ T = TypeVar("T")
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
-OWN_S = (
-    0.05  # a presenter seen for less than this (one to three frames) is a sliver of a neighbouring shot, not the piece's own shot
-)
+# a presenter seen for less than this (one to three frames) is a sliver of a neighbouring shot, not the piece's own shot
+OWN_S = 0.05
 EARLY_S = 0.1  # a face sample shows a frame up to this much later: so close before a cut it may be the next shot's
-SCENE_S = 6e-4  # a scene's start in analysis.json is this exact, and so are the times in a recording that counts in ms
+SCENE_S = 6e-4  # how far a stored time can be off: analysis.json rounds to 0.1 ms, some recordings to whole milliseconds
 EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
 
