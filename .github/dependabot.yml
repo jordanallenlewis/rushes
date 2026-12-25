@@ -48,6 +48,12 @@ updates:
     groups:
       desktop-minor-patch: {update-types: [minor, patch]}
       desktop-major: {update-types: [major]}
+    ignore:
+      # zbus follows the version Tauri's own plugins use (5); zbus 6 has no zbus::blocking, which src-tauri/src/tray.rs needs.
+      - {dependency-name: zbus, versions: [">=6"]}
+      # windows 0.101 and windows-numerics 0.101 go together and break the installer's drawing code (setup/src/canvas.rs).
+      - {dependency-name: windows, versions: [">=0.63"]}
+      - {dependency-name: windows-numerics, versions: [">=0.4"]}
   - package-ecosystem: npm  # the Tauri CLI that builds it (desktop/package.json + package-lock.json)
     directory: /desktop
     schedule: {interval: weekly}
