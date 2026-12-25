@@ -60,6 +60,7 @@ KINDS = {
     "captions": "Change or hide a caption", "moves": "Change or leave out a camera move", "broll": "Change or leave out a clip over the voice",
     "cards": "Change or leave out a source card", "layout": "Change the layout for a moment", "thumbnail": "Change the thumbnail",
     "shorts": "Choose the shorts", "scenes": "Draw, change or leave out a scene", "type": "Change, move or leave out words shown large",
+    "transitions": "Change one transition, or make it a straight cut",
 }  # fmt: skip
 
 

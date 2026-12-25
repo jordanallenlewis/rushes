@@ -101,3 +101,110 @@ def test_the_schema_lists_every_broll_join():
     from rushes import join_style, schema
 
     assert schema.BROLL_JOINS == [*join_style.STYLES, *join_style.BROLL_EFFECTS]
+
+
+# ------------------------------------------------------------------------------------------------ cuts inside the recording
+def _cuts(boxes=None, *, faces=True, chapters=(), seconds=(3.0, 3.0, 3.0, 3.0), **kw):  # noqa: ANN001, ANN202
+    """(pieces, plan) of a face take whose face jumps 8 px at the first cut."""
+    from rushes.picture import moves as M
+
+    from .test_moves import FPS, cfg, make_pieces, salience_for, sentences_for, words_for
+    from .test_moves_covers import box, track
+
+    pieces = make_pieces(list(seconds))
+    boxes = boxes or [box(), *[box(0.004)] * (len(pieces) - 1)]
+    return pieces, M.plan(
+        pieces, words_for(pieces), track(pieces, boxes) if faces else None, FPS, cfg(**kw), chapters=list(chapters),
+        sentences=sentences_for(pieces), salience=salience_for(pieces, [0.0] * len(pieces)),
+    )  # fmt: skip
+
+
+def _drawn(plan) -> dict:  # noqa: ANN001
+    return {d["f"]: d["frames"] for d in plan.dissolves}
+
+
+def test_no_entry_plans_the_same_moves() -> None:
+    _p, old = _cuts()
+    _p, new = _cuts(house_cut=J.cut_join(p_of({}), "cut"), house_chapter=J.cut_join(p_of({}), "chapter"), join_edits=[])
+    assert J.cut_join(p_of({"transitions.cut": {}, "transitions.chapter": {}}), "chapter") is None
+    assert new.doc() == old.doc() and new.considered == old.considered and len(old.dissolves) == 1
+
+
+def test_a_style_with_straight_cuts_blends_none() -> None:
+    from rushes.picture import moves as M
+
+    pieces, plan = _cuts(house_cut=("none", 0.0), house_chapter=("none", 0.0), min_cut_step=0.12)
+    assert plan.dissolves == []
+    assert {c["exempt"] for c in plan.cuts} == {M.HARD_CUT} and {c["asked"] for c in plan.cuts} == {"none"}
+    assert all(M.gates(plan.doc())[0].values())
+    assert not [n for n in M.notices(plan.doc()) if "jump cut" in n]  # asked for: nothing to warn about
+
+
+def test_a_style_that_dissolves_does_so_where_the_picture_allows_it() -> None:
+    from rushes.picture import moves as M
+
+    from .test_moves_covers import box
+
+    pieces, plan = _cuts(
+        [box(), box(0.001), box(0.03)], seconds=(3.0,) * 3, house_cut=("dissolve", 0.4), house_chapter=("dissolve", 0.4)
+    )
+    f1, f2 = (p["f0"] for p in pieces[1:])
+    assert _drawn(plan) == {f1: 12}  # 0.4 s at 30 fps; at the second cut the face is 56 px away
+    why = {c["f"]: c["exempt"] for c in plan.cuts}
+    assert why[f1] is None
+    assert any(m["f0"] == f2 for m in plan.moves) or "two of them" in why[f2]  # covered by another framing, or said
+    assert all(M.gates(plan.doc())[0].values())
+
+
+def test_a_chapter_goes_by_its_own_entry_else_by_the_cut() -> None:
+    values = {"transitions.cut": {"style": "none"}, "transitions.chapter": {"style": "dissolve"}}
+    assert J.cut_join(p_of(values), "chapter") == ("dissolve", J.CUT_S) and J.cut_join(p_of(values), "cut") == ("none", 0.0)
+    assert J.cut_join(p_of({"transitions.cut": {"style": "none"}}), "chapter") == ("none", 0.0)
+    assert J.cut_join(p_of({"transitions.chapter": {"style": "none"}}), "cut") is None
+    pieces, plan = _cuts(house_cut=("none", 0.0), house_chapter=("dissolve", 0.2), chapters=[{"t": 6.0, "title": "Two"}])
+    assert _drawn(plan) == {pieces[2]["f0"]: 6}
+
+
+@pytest.mark.parametrize("off", [{"style": "off"}, {"faces": False}])
+def test_the_default_holds_without_camera_moves(off: dict) -> None:
+    """Straight cuts with a dissolve at every chapter must not need the camera moves to be on, or a face finder."""
+    pieces, plan = _cuts(house_cut=("none", 0.0), house_chapter=("dissolve", 0.2), chapters=[{"t": 3.0, "title": "One"}], **off)
+    assert plan.moves == [] and _drawn(plan) == {pieces[1]["f0"]: 6}
+    assert [c.get("asked") for c in plan.cuts] == ["dissolve", "none", "none"]
+    before = _cuts(**off)[1]
+    assert before.dissolves == [] and not any("asked" in c for c in before.cuts)
+
+
+def test_one_cut_can_differ_from_the_default() -> None:
+    from .test_moves_covers import box
+
+    same = [box()] * 4
+    pieces = _cuts(same)[0]
+    edits = [{"join": "cut", "t": pieces[2]["src0"], "rush": "main", "style": "none"}]
+    pieces, plan = _cuts(same, house_cut=("dissolve", 0.2), join_edits=edits)
+    assert _drawn(plan) == {pieces[1]["f0"]: 6, pieces[3]["f0"]: 6}
+    edits = [{"join": "cut", "t": pieces[2]["src0"], "rush": "main", "style": "dissolve", "duration_s": 0.4}]
+    pieces, plan = _cuts(same, join_edits=edits)
+    assert _drawn(plan) == {pieces[2]["f0"]: 12} and plan.dissolves[0]["reason"].endswith("in Review")
+
+
+def test_a_length_needs_a_style() -> None:
+    from rushes.profiles import value_errors
+
+    prof = load("base")
+    assert value_errors(prof, {"transitions.cut": {"duration_s": 0.2}})
+    assert value_errors(prof, {"transitions.cut": {"style": "whip"}})  # the render has no such cut inside the recording
+    assert not value_errors(prof, {"transitions.cut": {"style": "dissolve"}, "transitions.chapter": {"style": "none"}})
+
+
+def test_the_storyboard_proposes_what_the_style_does() -> None:
+    from rushes.storyboard import board
+
+    prof = load("base")
+    prof.values |= {"transitions.cut": {"style": "dissolve"}, "transitions.broll_in": {"style": "whip"}}
+    unit = lambda n, t0, t1: {"n": n, "t0": t0, "t1": t1, "file": "a.mp4", "shot": 1, "text": "words"}  # noqa: E731
+    by_n = {1: unit(1, 0, 2), 2: unit(2, 5, 7), 3: unit(3, 9, 11)}
+    beat = lambda kind: {"seen": {"kind": kind}, "camera": None}  # noqa: E731
+    beats = [beat("speaker"), beat("speaker"), beat("clip")]
+    board._joins(beats, [[1], [2], [3]], by_n, board.Plan(by="rules"), prof)
+    assert [b["next"]["join"] for b in beats] == ["dissolve", "whip", "end"]

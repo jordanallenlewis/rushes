@@ -154,6 +154,11 @@ def name(sec: str, e: dict) -> str:
         return f"the camera {str(e.get('kind', 'move')).replace('-', ' ')}"
     if sec == "overlays":
         return f"the {str(e.get('kind', '')).replace('-', ' ')} overlay"
+    if sec == "transitions":
+        what = {"cut": "the cut", "chapter": "the cut into the chapter", "bumper": "the edges of the intro and the outro"}
+        what |= {"layout_in": "the change to the presenter", "layout_out": "the change back to the screen"}
+        what |= {"broll_in": f"the way into {e.get('insert')}", "broll_out": f"the way out of {e.get('insert')}"}
+        return what[e["join"]] + (f" at {_fmt(float(e['out']))}" if e["join"] != "bumper" else "")
     return f"the {sec.rstrip('s')}"
 
 
@@ -221,6 +226,8 @@ def _change(entry: dict, sec: str, say: str, t: float | None = None, e: dict | N
 
 def stage_of(sec: str, e: dict, ctx: Any = None) -> str | None:
     """Where a re-run starts for a decision of section ``sec``; overlays and sounds by the profile key apply writes."""
+    if sec == "transitions":
+        return fb.JOIN_STAGE.get(e["join"], "render" if e["join"] == "bumper" else "moves")
     if sec in STAGE:
         return STAGE[sec]
     if sec == "overlays":
@@ -580,6 +587,10 @@ def describe(entry: dict, pack: dict) -> str:
     act = entry.get("action")
     if act == "approve":
         return _say("keep", what, "as it is")
+    if sec == "transitions" and act in ("reject", "change"):
+        style = "none" if act == "reject" else entry.get("style", e.get("style"))
+        long = f", {float(entry['duration_s']):g} s long" if "duration_s" in entry else ""
+        return _say("make", what, "a straight cut" if style == "none" else f"a {style}{long}")
     if act == "reject":
         return f"Put back {what}" if sec == "removed" else _say("remove", what)
     parts = []

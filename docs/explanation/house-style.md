@@ -44,9 +44,10 @@ Settings already cover most of what a house style needs: pacing (`cut.*`), zooms
 `audio.music_duck_db`), B-roll density (`broll.*`), intro and outro (`intro.place`, `render.intro`, `render.outro`),
 colour look (`picture.lut`) and thumbnails (`thumbnails.*`). Two are covered in part. The voice can lead or trail a
 picture change to B-roll, a card or another layout (`cut.voice_lead_frames`), but J and L cuts between two pieces of
-speech are not built ([#159](https://github.com/jordanallenlewis/rushes/issues/159)). The `transitions.*` keys set the
-house default per join kind, such as into and out of B-roll, not for every join
-([#394](https://github.com/jordanallenlewis/rushes/issues/394)).
+speech are not built ([#159](https://github.com/jordanallenlewis/rushes/issues/159)). How joins look is stated in one
+place, `[transitions]`: at cuts, at the start of a chapter, into and out of B-roll, between you and your screen, and at the
+edges of the intro and outro ([#394](https://github.com/jordanallenlewis/rushes/issues/394)). A dip, whip, zoom or slide is
+drawn at B-roll only.
 
 ## The style-match score
 
@@ -106,9 +107,12 @@ The studio shows this most-important-first ([#397](https://github.com/jordanalle
 
 1. the last run's score and its targets;
 2. your style notes and their mapping;
-3. pending suggestions from corrections and reference videos;
-4. the dozen settings that shape the look, each with a lock;
-5. everything else, behind "All settings".
+3. pending suggestions from corrections, one sentence each, with the older rule each would go against;
+4. the rules of the style, one sentence each: change one, switch it off, undo it;
+5. the settings that shape the look, each with a lock;
+6. everything else, behind "All settings".
+
+History and export are in a menu.
 
 ## What this is not
 

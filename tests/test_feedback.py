@@ -467,6 +467,8 @@ def feedback_for(draw, p):
                 d["hold"] = draw(st.sampled_from([3.0, 6.5]))
             elif sec == "moves":  # a move's framing (sample packs place moves and screen-reframe covers)
                 d["params"] = draw(st.sampled_from([{"scale": 1.2}, {"centre": [0.4, 0.5]}]))
+            elif sec == "transitions":  # one join's look
+                d["style"] = draw(st.sampled_from(["none", "dissolve"]))
             else:
                 d["params"] = draw(st.sampled_from([{"style": "circle"}, {"size": 0.2}]))
         out.append(d)

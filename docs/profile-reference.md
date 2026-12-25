@@ -407,11 +407,33 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 ## [transitions]
 
+One place for how each kind of join looks: `cut`, `chapter`, `broll_in`, `broll_out`, `layout` and `bumper`, each `{ style, duration_s }`. An entry left empty changes nothing.
+
+**Precedence**, the first that says something wins:
+
+1. One join of one video: `edits.json` `transitions`, what you answered in Review (`rushes feedback`, a `transition:` id).
+2. The approved storyboard, for the join between two of its parts.
+3. For the length into or out of a clip: `transition_s` of that clip (`broll.inserts.<name>`).
+4. The entry of the kind here. An entry without `style` or `duration_s` leaves that part to the next step.
+5. For `chapter`: the entry `cut`.
+6. The older key:
+
+| Entry | Style falls back to | Length falls back to |
+|---|---|---|
+| `cut`, `chapter` | decided for each cut from the picture (`moves.*`) | 0.25 s |
+| `broll_in`, `broll_out` | `transitions.style` | `broll.transition_s` |
+| `layout` | a dissolve (`layout.transition` picks crossfade or morph) | `layout.transition_s` |
+| `bumper` | a dissolve | `render.bumper_transition_s` |
+
+`dip`, `whip`, `zoom` and `slide` are drawn at a clip over the voice only. A dissolve inside the recording is left out where it would show two of you: the review pack says so on that transition.
+
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `style` | string | `dissolve`, `cut`, `material` | How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match cuts directly. |
 | `min_match` | number | 0..1 | material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side cuts directly. Two focus boxes always match. |
 | `match_frames` | integer | 6..30 | material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time). |
+| `cut` | object |  | House default at every cut between two kept pieces of the recording: { style, duration_s }. none: always a straight cut (the framing may still change on it). dissolve: a dissolve of duration_s (0.25 s without one) wherever the picture allows it; where the speaker is in another place after the cut, or a close-up starts, it stays a straight cut. Empty: the moves stage decides per cut. |
+| `chapter` | object |  | House default at the cut a chapter starts on: { style, duration_s }, as transitions.cut. Empty: a cut like any other (transitions.cut). |
 | `broll_in` | object |  | House default into a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts. |
 | `broll_out` | object |  | House default out of a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts. |
 | `layout` | object |  | House default at the presenter's full-frame appearances (layout.transition): { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to layout.transition_s. |
@@ -709,6 +731,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `notes` | string |  | Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none. |
 | `choose` | array |  | Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
+| `off` | object |  | Rules of this style that are switched off: key -> the value it had, so it can be switched on again (the studio's Style page, `rushes profile rules`). What the profile builds on holds meanwhile. Read by no stage. |
 | `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
 
 ## [llm]

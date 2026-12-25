@@ -121,6 +121,10 @@
         "cold_open": {
           "type": "integer",
           "minimum": 0
+        },
+        "transitions": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -1437,6 +1441,32 @@
           "stale": {
             "type": "boolean"
           }
+        },
+        "additionalProperties": false
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "description": "Every join a viewer sees, as it was drawn (rushes.review_joins): cuts inside the recording (cut, or chapter where a chapter starts on it), into and out of a clip over the voice (broll_in, broll_out) and of the presenter's full frame (layout_in, layout_out), and the edges of the intro and outro (bumper, one entry for all of them). Reject: a straight cut. Change: style and / or duration_s.",
+      "items": {
+        "type": "object",
+        "required": ["id", "rev", "n", "anchor", "key", "stale", "join", "style", "duration_s", "out", "src", "reason", "ref"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^transition:[0-9a-f]{10,64}(-[0-9]+)?$"},
+          "rev": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+          "n": {"type": "integer", "minimum": 1},
+          "anchor": {"enum": ["take", "section"]},
+          "key": {"type": "array", "minItems": 1},
+          "stale": {"type": "boolean"},
+          "join": {"enum": ["cut", "chapter", "broll_in", "broll_out", "layout_in", "layout_out", "bumper"]},
+          "style": {"enum": ["none", "dissolve", "dip", "whip", "zoom", "slide", "material"], "description": "none: a straight cut; material: a matched seam (transitions.style)"},
+          "duration_s": {"type": "number", "minimum": 0},
+          "out": {"type": "number", "minimum": 0, "description": "output time of the join"},
+          "src": {"type": ["number", "null"], "description": "take time of its anchor; null for the bumper"},
+          "rush": {"type": "string"},
+          "insert": {"type": "string"},
+          "reason": {"type": "string"},
+          "ref": {"type": "string", "description": "the decision it belongs to: the cover:, broll: or layout: id"}
         },
         "additionalProperties": false
       }

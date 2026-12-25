@@ -318,6 +318,9 @@ min_match = 0.45
 match_frames = 12
 # the house default per join kind: { style = "none" | "dissolve", duration_s }; {} = the older key
 # B-roll also supports dip, whip, zoom and slide. An omitted style inherits transitions.style.
+# cut = {}: decided per cut; chapter = {}: as cut
+cut = {}
+chapter = {}
 broll_in = {}
 broll_out = {}
 layout = {}
@@ -624,6 +627,7 @@ providers = {}
 [style]
 notes = ""  # your house style in plain words; rushes profile notes maps it onto values, read by no stage
 choose = []  # keys a model may set per take (feedback --propose); empty = every key a take may set
+off = {}  # rules that are switched off, with the value they had
 
 [style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 

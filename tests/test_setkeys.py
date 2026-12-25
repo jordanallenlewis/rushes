@@ -49,6 +49,10 @@ def test_safe_set_keys_are_reviewed_creative_keys():
                 assert set(typ) <= {"number", "integer", "string"}, key
                 assert "string" not in typ or re.fullmatch(r"\^[a-z_|()]+\$", pat), key
                 continue
+        if key.startswith("transitions.") and typ == "object":  # closed: a word from a fixed list and a bounded number
+            assert extra["additionalProperties"] is False and set(extra["properties"]) == {"style", "duration_s"}, key
+            assert extra["properties"]["style"]["enum"] and extra["properties"]["duration_s"]["maximum"] <= 2, key
+            continue
         assert typ != "object", key  # objects can hide paths and URLs (graphics.links, lower_third)
         free = (typ == "string" and "enum" not in extra) or (
             typ == "array" and extra.get("items", {}).get("type") == "string" and "enum" not in extra.get("items", {})

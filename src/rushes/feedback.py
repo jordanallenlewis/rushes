@@ -33,6 +33,9 @@ decision            reject                                               change
 ``layout:``         ``layout`` ``{t, hide}`` (the beat stays on the      ``move`` ``{out0, out1}`` (output s): the
                     screen)                                              veto plus a pin ``{t0, t1, layout: face}``
                                                                          in take time (the beat moves there)
+``transition:``     ``transitions`` ``{join, t, style: none}``: that     ``style`` and / or ``duration_s`` of that one join
+                    join is a straight cut (the ``bumper``:
+                    ``profile["transitions.bumper"]``)
 ==================  ===================================================  ===============================================
 
 A top-level ``profile`` (``{"captions.position": 0.8}``) sets per-take profile values in ``edits.json`` ``profile``;
@@ -94,6 +97,7 @@ SECTION["card"] = "cards"
 SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
 SECTION["cold_open"] = "cold_open"
+SECTION["transition"] = "transitions"
 CHANGE_FIELDS = {
     "cuts": ("edges", "words"),
     "removed": (),
@@ -108,8 +112,9 @@ CHANGE_FIELDS = {
     "intro": (),
     "layout": ("move",),
     "cold_open": ("sid",),
+    "transitions": ("style", "duration_s"),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid", "style", "duration_s")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
@@ -125,6 +130,10 @@ EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": 
 EDIT_STAGE |= {"scenes": "scenes"}
 EDIT_STAGE |= {"type": "spokentype"}
 EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from retakes
+EDIT_STAGE |= {"transitions": "broll"}  # the first of the three that draw one; ``JOIN_STAGE`` says which
+
+
+JOIN_STAGE = {"cut": "moves", "broll_in": "broll", "broll_out": "broll", "layout_in": "layout", "layout_out": "layout"}
 
 
 def rerun_from(changes: list[dict], ctx: Any = None) -> str | None:
@@ -144,7 +153,10 @@ def rerun_from(changes: list[dict], ctx: Any = None) -> str | None:
             read = {k for r in st.reads for k in keys if r == k or k.startswith(r + ".")}
             if read - unread.get(name, set()):
                 found.add(name)
-    found |= {EDIT_STAGE[s] for c in changes if (s := str(c["path"]).split(".", 1)[0]) in EDIT_STAGE}
+    for c in changes:
+        if (section := str(c["path"]).split(".", 1)[0]) in EDIT_STAGE:
+            join = (c.get("value") or {}).get("join") if section == "transitions" else None
+            found.add(JOIN_STAGE.get(join, EDIT_STAGE[section]))
     return min(found, key=STAGE_NAMES.index) if found else None
 
 
@@ -261,6 +273,8 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
     if sec == "cold_open" and act == "change" and "sid" in entry:
         if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
             errs.append(f"decision {i}: sid must be a sentence id (work/transcript.txt)")
+    if sec == "transitions" and act == "change":
+        errs += [f"decision {i}: {m}" for m in _join_errors(entry, e)]
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -273,6 +287,22 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
                 f"decision {i}: {', '.join(f'{owner}.{k}' for k in bad)}: not a profile key a take may set "
                 "(rushes.setkeys.SAFE_SET_KEYS)"
             )
+    return errs
+
+
+def _join_errors(entry: dict, e: dict) -> list[str]:
+    """What is wrong with a changed transition: a style this join cannot have, or a length it cannot last."""
+    from .review_joins import STYLES, longest_s  # noqa: PLC0415
+
+    errs, can, most = [], STYLES[e["join"]], longest_s(e["join"])
+    if "style" in entry and entry["style"] not in can:
+        errs.append(f"style {entry['style']!r} cannot be drawn at this join (it takes {', '.join(can)})")
+    if "duration_s" in entry:
+        v = entry["duration_s"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= most:
+            errs.append(f"duration_s must be a number of seconds over 0, at most {most:g}")
+        elif entry.get("style", e["style"]) == "none":
+            errs.append("a straight cut has no length: give a style too")
     return errs
 
 
@@ -511,6 +541,24 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             changes.append({"path": "layout", "op": "set", "value": pin})
         ed["layout"] = sorted([*items, veto], key=lambda x: (float(x.get("t", x.get("t0", 0.0))), canon(x)))
         return changes, None
+    if sec == "transitions":
+        style = "none" if act == "reject" else str(entry.get("style", e["style"]))
+        style = "dissolve" if style == "material" else style  # a matched seam with a length of its own is a dissolve
+        how: dict[str, Any] = {"style": style}
+        if style != "none" and "duration_s" in entry:
+            how["duration_s"] = round(float(entry["duration_s"]), 3)
+        elif style != "none" and "style" not in entry:
+            how["duration_s"] = float(e["duration_s"])
+        if e["join"] == "bumper":  # the render joins the intro and the outro alike
+            ed["profile"] = dict(sorted({**(ed.get("profile") or {}), "transitions.bumper": how}.items()))
+            return [{"path": "profile.transitions.bumper", "op": "set", "value": how, "scope": "the intro and the outro"}], None
+        where = {"join": "cut" if e["join"] == "chapter" else e["join"], "t": round(float(e["src"]), 3)}
+        where |= {k: str(e[k]) for k in ("rush", "insert") if k in e}
+        new = {**where, **how}
+        same = lambda x: ms(float(x["t"])) == ms(where["t"]) and all(x.get(k) == where.get(k) for k in ("join", "rush", "insert"))  # noqa: E731
+        items = [x for x in ed.get("transitions") or [] if not same(x)]
+        ed["transitions"] = sorted([*items, new], key=lambda x: (float(x["t"]), canon(x)))
+        return [{"path": "transitions", "op": "set", "value": new}], None
     # overlays: profile values of the owner stage (they apply to every overlay of that owner)
     owner = str(e.get("owner") or "")
     prof = ed.setdefault("profile", {})

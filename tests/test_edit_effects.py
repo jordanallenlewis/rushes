@@ -39,6 +39,7 @@ EXAMPLES = {
     "shorts": ({}, {"shorts": [{"from": 0, "to": 2}]}),
     "scenes": ({}, {"scenes": [{"t": 1.0, "hide": True}]}),
     "type": ({}, {"type": [{"t": 1.0, "off": True}]}),
+    "transitions": ({}, {"transitions": [{"join": j, "t": 1.0, "style": "none"} for j in ("cut", "broll_in", "layout_out")]}),
 }
 
 

@@ -891,6 +891,7 @@ def test_build_writes_draft_review_from_work_files(tmp_path):
         "captions": len(inp["cues"]),
         "graphics": 2,
         "overlays": 1,
+        "transitions": 1,
     }
     assert [o["owner"] for o in doc["overlays"]] == ["camoverlay"]  # graphics come from graphics.json, once
     assert {g["ref"] for g in doc["graphics"]} == {"gfx-000-link-card", "gfx-001-lower-third"}

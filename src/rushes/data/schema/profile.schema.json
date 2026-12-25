@@ -2581,6 +2581,54 @@
      "minimum": 6,
      "maximum": 30
     },
+    "cut": {
+     "type": "object",
+     "description": "House default at every cut between two kept pieces of the recording: { style, duration_s }. none: always a straight cut (the framing may still change on it). dissolve: a dissolve of duration_s (0.25 s without one) wherever the picture allows it; where the speaker is in another place after the cut, or a close-up starts, it stays a straight cut. Empty: the moves stage decides per cut.",
+     "additionalProperties": false,
+     "properties": {
+      "style": {
+       "type": "string",
+       "enum": [
+        "none",
+        "dissolve"
+       ]
+      },
+      "duration_s": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      }
+     },
+     "dependentRequired": {
+      "duration_s": [
+       "style"
+      ]
+     }
+    },
+    "chapter": {
+     "type": "object",
+     "description": "House default at the cut a chapter starts on: { style, duration_s }, as transitions.cut. Empty: a cut like any other (transitions.cut).",
+     "additionalProperties": false,
+     "properties": {
+      "style": {
+       "type": "string",
+       "enum": [
+        "none",
+        "dissolve"
+       ]
+      },
+      "duration_s": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      }
+     },
+     "dependentRequired": {
+      "duration_s": [
+       "style"
+      ]
+     }
+    },
     "broll_in": {
      "type": "object",
      "description": "House default into a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
@@ -4197,6 +4245,11 @@
      "items": {
       "type": "string"
      }
+    },
+    "off": {
+     "type": "object",
+     "description": "Rules of this style that are switched off: key -> the value it had, so it can be switched on again (the studio's Style page, `rushes profile rules`). What the profile builds on holds meanwhile. Read by no stage.",
+     "additionalProperties": true
     },
     "targets": {
      "type": "object",

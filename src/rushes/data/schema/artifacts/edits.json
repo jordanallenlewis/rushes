@@ -827,6 +827,61 @@
         "additionalProperties": false
       },
       "description": "retakes.script: the take of a script line to keep, by a moment inside it (recording s)"
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "join",
+          "t",
+          "style"
+        ],
+        "properties": {
+          "join": {
+            "enum": [
+              "cut",
+              "broll_in",
+              "broll_out",
+              "layout_in",
+              "layout_out"
+            ],
+            "description": "which join: the cut into a piece of the recording, into or out of a clip over the voice, or into or out of the presenter's full frame"
+          },
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "take time (s) of the join's anchor (the review pack's transitions src)"
+          },
+          "rush": {
+            "type": "string",
+            "description": "a cut: the recording of the piece it starts"
+          },
+          "insert": {
+            "type": "string",
+            "description": "a clip over the voice: its insert name"
+          },
+          "style": {
+            "enum": [
+              "none",
+              "dissolve",
+              "dip",
+              "whip",
+              "zoom",
+              "slide"
+            ],
+            "description": "none is a straight cut; dip, whip, zoom and slide only at a clip over the voice"
+          },
+          "duration_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "description": "how long it lasts; without it, as long as the profile says"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "single transitions a reviewer changed or took out (rushes feedback reject or change of a transition: id); each wins over the profile's transitions.*"
     }
   },
   "additionalProperties": false

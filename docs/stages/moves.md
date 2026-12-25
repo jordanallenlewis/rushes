@@ -276,6 +276,12 @@ too; in between (or unmeasured) the picture crossfades for `layout.transition_s`
 `max_per_min` or `min_gap_s`; `moves.cover_screen_cuts = false` gives plain cuts only. (Older runs may hold
 `screen-zoom` covers and `ken-burns` moves; both are still read.)
 
+**What the style says about cuts.** `transitions.cut` and `transitions.chapter` (`{ style, duration_s }`) decide the join
+instead: `none` is a straight cut everywhere (a reframe may still land on it), `dissolve` a dissolve of that length. They
+hold with `moves.style = "off"` and without a face finder too. A dissolve is left out, with the reason on the cut, where
+the face or the body is in another place after it, where a close-up starts and where the shot is too short. One cut can
+differ from the style: reject or change its `transition:` in review.
+
 ### Density: why these defaults
 
 Moments earn attention by being rare. The first version placed a punch-in at every other jump cut (70 in 8:47, about 8 a

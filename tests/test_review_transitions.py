@@ -1,0 +1,173 @@
+"""Transitions in the review pack (rushes#394): every join has an id, and one of them can be answered on its own."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from rushes import feedback as fb
+from rushes import review_joins as RJ
+from rushes import review_pack as rp
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.contract import RushesError
+
+FPS = 30.0
+
+
+def _pieces(n: int = 4, seconds: float = 3.0) -> list[dict]:
+    frames, out = round(seconds * FPS), []
+    for k in range(n):
+        out.append({"rush": "main", "src0": 10.0 * k + 1, "src1": 10.0 * k + 1 + seconds, "out0": k * seconds,
+                    "out1": (k + 1) * seconds, "f0": k * frames, "f1": (k + 1) * frames, "frames": frames, "sids": []})  # fmt: skip
+    return out
+
+
+def _edl(**more) -> dict:
+    pieces = _pieces()
+    base = {"pieces": pieces, "chapters": [{"t": 6.0, "title": "Two", "id": None}], "runtime": 12.0, "out_fps": FPS, "fps": FPS}
+    return base | {"kept_sentences": [], "cut_sentences": [], "source": "a.mp4", "reject": [], "warnings": [],
+                   "source_duration": 40.0} | more  # fmt: skip
+
+
+MOVES = {
+    "dissolves": [{"f": 90, "frames": 12, "id": "cover:0123456789", "reason": "soft"}],
+    "cuts": [{"f": 90, "exempt": None}, {"f": 180, "exempt": "no face"}, {"f": 270, "exempt": "hidden under a B-roll span (x)"}],
+}
+SPAN = {
+    "insert": "map",
+    "src": 14.0,
+    "f0": 30,
+    "f1": 80,
+    "out0": 1.0,
+    "out1": 2.667,
+    "fade_in": 0.2,
+    "fade_out": 0.0,
+    "id": "broll:1",
+}
+BEAT = {"src": 23.0, "f0": 200, "f1": 260, "out0": 6.667, "out1": 8.667, "fade": [0.25, 0.25], "id": "layout:1"}
+MASTER = {"bumper_transition_s": 0.3, "bumper_frames": 60, "tail_pad_frames": 0}
+
+
+def _listed(**over) -> list[dict]:
+    given = {"moves": MOVES, "spans": [SPAN], "appearances": [BEAT], "master": MASTER} | over
+    return RJ.listed(_edl(), FPS, given["moves"], given["spans"], given["appearances"], given["master"])
+
+
+def test_every_join_is_listed_with_how_it_looks() -> None:
+    rows = {r["join"]: (r["style"], r["duration_s"]) for r in _listed()}
+    assert rows == {
+        "bumper": ("dissolve", 0.3), "cut": ("dissolve", 0.4), "chapter": ("none", 0.0), "broll_in": ("dissolve", 0.2),
+        "broll_out": ("none", 0.0), "layout_in": ("dissolve", 0.25), "layout_out": ("dissolve", 0.25),
+    }  # fmt: skip
+    styled = {**SPAN, "styles": {"in": "whip", "out": "none"}}
+    assert {r["join"]: r["style"] for r in _listed(spans=[styled])}["broll_in"] == "whip"
+
+
+def test_a_hidden_cut_is_not_listed() -> None:
+    assert 9.0 not in {r["out"] for r in _listed() if r["join"] == "cut"}
+    assert 9.0 in {r["out"] for r in _listed(moves=None) if r["join"] == "cut"}  # nothing says it is hidden
+    joined = {**SPAN, "join_out": True}
+    assert "broll_out" not in {r["join"] for r in _listed(spans=[joined])}  # the next clip starts there
+    assert "bumper" not in {r["join"] for r in _listed(master={**MASTER, "tail_pad_frames": 60})}
+
+
+def _pack(**over) -> dict:
+    return rp.pack(_edl(), joins=_listed(**over))
+
+
+def _of(pack: dict, join: str) -> dict:
+    return next(t for t in pack["transitions"] if t["join"] == join)
+
+
+def test_an_id_survives_another_style() -> None:
+    a, b = _of(_pack(), "cut"), _of(_pack(moves={**MOVES, "dissolves": []}), "cut")
+    assert a["id"] == b["id"] and a["id"].startswith("transition:") and a["rev"] != b["rev"]
+    assert len({t["id"] for t in _pack()["transitions"]}) == len(_pack()["transitions"])
+
+
+def _apply(pack: dict, *entries: dict, edits: dict | None = None) -> dict:
+    return fb.apply(pack, {"schema": "rushes.feedback/1", "decisions": list(entries)}, edits)
+
+
+def test_one_transition_is_rejected_or_changed() -> None:
+    pack = _pack()
+    cut, clip, beat, chapter = (_of(pack, j) for j in ("cut", "broll_in", "layout_out", "chapter"))
+    got = _apply(
+        pack,
+        {"id": cut["id"], "action": "reject", "rev": cut["rev"]},
+        {"id": clip["id"], "action": "change", "style": "whip"},
+        {"id": beat["id"], "action": "change", "duration_s": 0.5},
+        {"id": chapter["id"], "action": "change", "style": "dissolve", "duration_s": 0.3},
+    )
+    assert got["edits"]["transitions"] == [
+        {"join": "cut", "t": 11.0, "rush": "main", "style": "none"},
+        {"join": "broll_in", "t": 14.0, "insert": "map", "style": "whip"},
+        {"join": "cut", "t": 21.0, "rush": "main", "style": "dissolve", "duration_s": 0.3},
+        {"join": "layout_out", "t": 23.0, "style": "dissolve", "duration_s": 0.5},
+    ]
+    again = _apply(pack, {"id": cut["id"], "action": "change", "duration_s": 0.2}, edits=got["edits"])["edits"]["transitions"]
+    assert len(again) == 4 and again[0] == {"join": "cut", "t": 11.0, "rush": "main", "style": "dissolve", "duration_s": 0.2}
+    bumper = _apply(pack, {"id": _of(pack, "bumper")["id"], "action": "reject"})
+    assert bumper["edits"]["profile"] == {"transitions.bumper": {"style": "none"}}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"style": "whip"}, {"style": "none", "duration_s": 0.2}, {"duration_s": 1.5}, {"duration_s": 0}, {"text": "x"}, {}],
+)
+def test_what_a_cut_cannot_do_is_refused(bad: dict) -> None:
+    pack = _pack()
+    with pytest.raises(RushesError):
+        _apply(pack, {"id": _of(pack, "cut")["id"], "action": "change", **bad})
+
+
+def test_only_the_stage_that_draws_it_runs_again() -> None:
+    change = lambda join: [{"path": "transitions", "op": "set", "value": {"join": join, "t": 1.0, "style": "none"}}]  # noqa: E731
+    assert [fb.rerun_from(change(j)) for j in ("cut", "broll_out", "layout_in")] == ["moves", "broll", "layout"]
+
+
+def test_each_stage_sees_its_own_joins_only(tmp_path) -> None:  # noqa: ANN001
+    from rushes.pipeline import Ctx, load_stages
+    from rushes.profiles import load
+    from rushes.stages.broll import broll_edits
+    from rushes.stages.layout import layout_edits
+    from rushes.stages.moves import move_edits
+
+    load_stages()
+    run = tmp_path / "take" / "_rushes" / "base"
+    (run / "work").mkdir(parents=True)
+    items = [{"join": j, "t": 1.0, "style": "none"} for j in ("cut", "broll_in", "layout_out")]
+    write_artifact(tmp_path / "take" / "edits.json", "edits", {"transitions": items})
+    ctx = Ctx(take=tmp_path / "take", outdir=run, profile=load("base"))
+    for name, read, join in (
+        ("moves", move_edits, "cut"),
+        ("broll", broll_edits, "broll_in"),
+        ("layout", layout_edits, "layout_out"),
+    ):
+        (f,) = read(ctx.for_stage(name))
+        assert [x["join"] for x in read_artifact(f, f"edits_{name}")["transitions"]] == [join]
+    (tmp_path / "take" / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2"}))
+    assert not any(
+        read(ctx.for_stage(n)) for n, read in (("moves", move_edits), ("broll", broll_edits), ("layout", layout_edits))
+    )
+
+
+def test_a_changed_transition_has_its_own_entry_in_history() -> None:
+    from rushes.edit_log import _entries
+
+    item = {"join": "cut", "t": 11.0, "rush": "main", "style": "none"}
+    assert list(_entries({"transitions": [item]})) == ['transitions/{"join":"cut","t":11.0,"rush":"main"}']
+
+
+def test_a_clip_join_is_drawn_as_answered() -> None:
+    from rushes.stages.broll import _reviewed_joins
+
+    span = {"insert": "map", "src": 14.0}
+    edits = [{"join": "broll_in", "t": 14.0, "insert": "map", "style": "none"}]
+    edits += [{"join": "broll_out", "t": 14.0, "insert": "map", "style": "zoom", "duration_s": 0.6}]
+    styles = {"in": "dissolve", "out": "dissolve"}
+    assert _reviewed_joins(span, edits, styles, 0.2, 0.2, 3.0) == (0.0, 0.6) and styles == {"in": "none", "out": "zoom"}
+    styles = {"in": "dissolve", "out": "dissolve"}
+    assert _reviewed_joins({**span, "read_s": 2.6}, edits, styles, 0.2, 0.2, 3.0)[1] == 0.2  # it still has to be read
+    assert _reviewed_joins({**span, "src": 15.0}, edits, styles, 0.2, 0.2, 3.0) == (0.2, 0.2)  # another place

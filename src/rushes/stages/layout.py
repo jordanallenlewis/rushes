@@ -54,10 +54,11 @@ def layout_edits(ctx: Ctx) -> list[Path]:
     when they change; nothing (and no file) without one."""
     p = ctx.w("edits_layout.json")
     items = ctx.edits().get("layout") or []
-    if not items:
+    joins = [x for x in ctx.edits().get("transitions") or [] if x["join"] in ("layout_in", "layout_out")]
+    if not items and not joins:
         p.unlink(missing_ok=True)
         return []
-    want = {"schema": schema_id("edits_layout"), "layout": items}
+    want = {"schema": schema_id("edits_layout"), "layout": items} | ({"transitions": joins} if joins else {})
     try:
         same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
@@ -324,7 +325,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
 
 @stage(
     "layout",
-    edits=("layout",),
+    edits=("layout", "transitions"),
     reads=[
         *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"),
         *J.reads("layout"),
@@ -372,9 +373,8 @@ def layout(ctx: Ctx) -> None:
     if ctx.w("salience.json").exists():
         sal = read_artifact(ctx.w("salience.json"), "salience")
         salience = {int(s["id"]): s for s in sal.get("sentences") or []}
-    items = (read_artifact(ctx.w("edits_layout.json"), "edits_layout") if ctx.w("edits_layout.json").exists() else {}).get(
-        "layout"
-    ) or []
+    reviewed = read_artifact(ctx.w("edits_layout.json"), "edits_layout") if ctx.w("edits_layout.json").exists() else {}
+    items = reviewed.get("layout") or []
     vetoes = [x for x in items if x.get("hide") and x.get("t") is not None]
     pins = [x for x in items if x.get("t0") is not None and x.get("t1") is not None]
     pieces = from_dicts(edl["pieces"], fps)
@@ -423,14 +423,18 @@ def layout(ctx: Ctx) -> None:
     boxes = redact.load(ctx)
     for n, a in enumerate(res.appearances):
         f0, f1 = int(a["f0"]), int(a["f1"])
-        n_in, n_out = transition_frames(f0, f1, total, xfade, fps) if morph else (0, 0)
+        secs = [xfade, xfade]  # in, out
+        for side, name in enumerate(("layout_in", "layout_out")):
+            if said := J.edited(reviewed.get("transitions"), name, float(a["src"])):
+                secs[side] = J.edited_s(said, xfade)
+        n_in, n_out = (transition_frames(f0, f1, total, x, fps)[side] if morph else 0 for side, x in enumerate(secs))
         b0, b1 = f0 + n_in, f1 - n_out  # with the morph, camoverlay draws [f0, b0) and [b1, f1) from the camera itself
         dst = out_dir / f"face-{n:04d}.mkv"
         sources = cam_sources(placed, b0, b1, fps, cam_path, cam_off, col, tail_clone=tail_clone, boxes=boxes)
         render_face(sources, crop, (W, H), fps, col, dst, exposure)
         d = (f1 - f0) / fps
-        fin = 0.0 if (morph or f0 == 0) else min(xfade, d / 3)
-        fout = 0.0 if (morph or f1 >= total) else min(xfade, d / 3)
+        fin = 0.0 if (morph or f0 == 0) else min(secs[0], d / 3)
+        fout = 0.0 if (morph or f1 >= total) else min(secs[1], d / 3)
         oid = f"face-{n:04d}"
         overlays.register(ctx, oid, "face", b0 / fps, b1 / fps, (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fin, fout))
         a |= {"clip": str(dst), "overlay": oid, "fade": [round(fin, 6), round(fout, 6)], "body": [b0, b1]}

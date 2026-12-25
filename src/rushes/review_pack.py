@@ -5,7 +5,8 @@ kept pieces (``cut:``), the sentences the edit left out (``removed:``), the word
 (``trim:``: fillers, repeats, false starts, cut or kept), chapters (``chapter:``), caption cues
 (``caption:``), graphics (``graphic:<kind>:``), the other overlays (``overlay:<kind>:``), when the moves stage placed
 any, the camera moves (``move:``; push-in, punch-in, ken-burns; ``cover:``; the quiet cut covers, static reframe and dissolve), and the soundscape's choices (``sound``: ``music:``
-per section, ``ambience:``, ``sfx:`` per sound), each with its source and output times.
+per section, ``ambience:``, ``sfx:`` per sound), and the transitions (``transition:``, ``rushes.review_joins``), each with
+its source and output times.
 Feedback refers to decisions by these ids.
 
 Scheme ``rushes.decision-id/1`` (docs/reference/review-pack.md). Every entry has two hashes:
@@ -60,6 +61,7 @@ KINDS = (
     "layout",
     "intro",
     "cold_open",
+    "transitions",
 )
 PREFIX = {
     "cuts": "cut",
@@ -69,6 +71,7 @@ PREFIX = {
     "captions": "caption",
     "intro": "intro",
     "cold_open": "cold_open",
+    "transitions": "transition",
 }
 SNAP_TOL = 0.005  # a take time within 5 ms of a word start is that word
 DRAFT_DIR = "draft"  # work/draft/: where the draft tier (R1) writes, and the pack's default home
@@ -291,6 +294,7 @@ def pack(
     model_flags: dict | None = None,
     hand: list[dict] | None = None,
     tight: list[int] | None = None,
+    joins: list[dict] | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -303,6 +307,7 @@ def pack(
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
     ``cut_out``: the stretches it leaves out (``cut_spans``);
     ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
+    ``joins``: ``review_joins.listed``;
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
@@ -757,6 +762,17 @@ def pack(
             ly.append(e)
         ly.sort(key=lambda e: e["out0"])
         out["layout"] = ly
+    if joins:
+        out["transitions"] = [
+            entry(
+                j["key"],
+                [j["style"], j["duration_s"]],
+                "take" if j.get("src") is not None else "section",
+                stale={"broll": "broll", "layout": "layout"}.get(j["join"].partition("_")[0], "moves") in stale,
+                **{k: v for k, v in j.items() if k != "key"},
+            )
+            for j in joins
+        ]
     for name, entries in out.items():
         if name == "cards":
             assign_ids(entries, lambda e: "card")
@@ -1059,6 +1075,10 @@ def build(
         if got:
             check(rel, f"overlays:{f.stem}", f"{f.stem} overlays")
         ovs += got
+    from . import review_joins  # noqa: PLC0415
+
+    done = jload(run / "out" / "master.json") if (run / "out" / "master.json").exists() else None
+    seen = [(brs or {}).get("spans"), (lay or {}).get("appearances")]
     p = pack(
         edl,
         words=words,
@@ -1084,8 +1104,9 @@ def build(
         moves=(mvs or {}).get("moves") or None,
         broll=(brs or {}).get("spans") or None,
         cards=(cards_doc or {}).get("cards") or None,
-        master=jload(run / "out" / "master.json") if (run / "out" / "master.json").exists() else None,
+        master=done,
         layout=(lay or {}).get("appearances") or None,
+        joins=review_joins.listed(edl, output_fps(edl), mvs, *seen, None if draft else done),
     )
     if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
         if findings := jload(record).get("findings"):
@@ -1343,6 +1364,21 @@ def markdown(p: dict) -> str:
         "Face beats",
         ["n", "id", "output", "why"],
         [[e["n"], _idc(e), f"{_tc(e['out0'])}-{_tc(e['out1'])}", e["reason"]] for e in p.get("layout") or []],
+    )
+    table(
+        "Transitions",
+        ["n", "id", "output", "join", "how", "why"],
+        [
+            [
+                e["n"],
+                _idc(e),
+                _tc(e["out"]),
+                e["join"],
+                e["style"] + (f" {e['duration_s']:g} s" if e["duration_s"] else ""),
+                e["reason"],
+            ]
+            for e in p.get("transitions") or []
+        ],
     )
     if any(e.get("reason") for e in p["captions"]):
         table(

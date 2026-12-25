@@ -242,7 +242,7 @@ _PLAIN = {
     "chapters": "a chapter", "joins": "how two parts join",
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
-    "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
+    "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening", "transitions": "a transition",
     "scenes": "a drawn scene", "type": "words shown large", "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
 }  # fmt: skip
 
@@ -283,6 +283,7 @@ _ANCHORS = {
     "overlays": ("sid", "kind"),
     "shorts": ("from",),
     "cards": ("url", "t", "phrase", "trigger"),
+    "transitions": ("join", "t", "rush", "insert"),
 }
 
 

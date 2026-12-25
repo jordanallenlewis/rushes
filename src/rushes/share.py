@@ -439,7 +439,7 @@ _shared(
 )
 _local("layout", "phrases of one speaker and language: free text", "opinion address demo cta visual")
 _shared("transitions", "how one picture gives way to the next", "style", min_match=(0, 1), match_frames=(6, 30))
-for _join, _most in (("broll_in", 2), ("broll_out", 2), ("layout", 2), ("bumper", 1)):
+for _join, _most in (("cut", 1), ("chapter", 1), ("broll_in", 2), ("broll_out", 2), ("layout", 2), ("bumper", 1)):
     _shared(f"transitions.{_join}", "how one picture gives way to the next", "style", duration_s=(0, _most))
 _shared(
     "camoverlay",
@@ -645,6 +645,7 @@ _shared(
 _shared("style.targets.*", "the numbers the style aims at", value=(0, 1e5), tolerance=(0, 1e5), weight=(0, 100))
 _local("style", "your own words about your style", "notes")
 _local("style", "what you let a model change for one video", "choose")
+_local("style", "rules you switched off", "off")
 
 # ---- one take, one computer
 _local("ingest", "finds the files of one take", "main clips cam cam_as_main_when_alone audio audio_track sync")

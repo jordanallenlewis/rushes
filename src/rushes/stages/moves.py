@@ -133,10 +133,11 @@ def move_edits(ctx: Ctx) -> list:
 
     p = ctx.w("edits_moves.json")
     vetoes = ctx.edits().get("moves") or []
-    if not vetoes:
+    joins = [x for x in ctx.edits().get("transitions") or [] if x["join"] == "cut"]
+    if not vetoes and not joins:
         p.unlink(missing_ok=True)
         return []
-    want = {"schema": schema_id("edits_moves"), "moves": vetoes}
+    want = {"schema": schema_id("edits_moves"), "moves": vetoes} | ({"transitions": joins} if joins else {})
     try:
         same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
@@ -1048,7 +1049,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
 @stage(
     "moves",
     pins=["moves"],
-    edits=("moves",),
+    edits=("moves", "transitions"),
     reads=[
         "moves",
         "screen",
@@ -1060,7 +1061,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
         "camoverlay.style",
         "camoverlay.size",
         "camoverlay.margin",
-        *J.reads("layout"),
+        *J.reads("layout", *J.CUTS),
     ],
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
@@ -1091,6 +1092,9 @@ def moves(ctx: Ctx) -> None:
         "over_headroom": str(ctx.p("moves.over_headroom", "cap")),
         "headroom": head,
         "vetoes": (_read(ctx, "edits_moves") or {}).get("moves") or [],
+        "join_edits": (_read(ctx, "edits_moves") or {}).get("transitions") or [],
+        "house_cut": J.cut_join(ctx.p, "cut"),
+        "house_chapter": J.cut_join(ctx.p, "chapter"),
         "covered": _covered(ctx),
         "cards": _cards(ctx),
     }
@@ -1102,6 +1106,9 @@ def moves(ctx: Ctx) -> None:
     words, sentences = _read(ctx, "words") or [], _read(ctx, "sentences") or []
     asked = pins.asks(ctx, "moves")
     clock = follow.Clock(edl["pieces"], words, fps)
+    # how one approved part goes over into the next was approved with it: the profile's default holds inside the parts
+    starts = {rows[0][2] for a in pins.asks(ctx, "cut") if a.get("words") and (rows := clock.stretches(a))}
+    cfg["approved_joins"] = {k for k, p in enumerate(edl["pieces"]) if int(p["f0"]) in starts}
     if asked:
         cfg["asked_push"] = follow.pushes([a for a in asked if a["key"].endswith("/camera")], clock)
         cfg["asked_still"] = follow.stills([a for a in asked if a["key"].endswith("/still")], clock)

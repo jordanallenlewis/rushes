@@ -130,6 +130,15 @@
           "overrun_frames": {
             "type": "integer"
           },
+          "styles": {
+            "type": "object",
+            "properties": {
+              "in": {"enum": ["none", "dissolve", "dip", "whip", "zoom", "slide", "material"]},
+              "out": {"enum": ["none", "dissolve", "dip", "whip", "zoom", "slide", "material"]}
+            },
+            "additionalProperties": false,
+            "description": "How the span comes in and goes out, as drawn; none is a straight cut."
+          },
           "kind": {
             "enum": [
               "data",

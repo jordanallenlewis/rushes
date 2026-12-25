@@ -45,11 +45,18 @@ STYLE_METRICS = [
     "caption_chars_per_line",
 ]
 
+
 # Mark settings that authorize a program, its code or its environment with x-rushes-program.
 # True covers every value, a string matches provider ids by prefix. Mark a server address or the name of a variable that
 # holds a key with x-rushes-connection: together they would send this machine's key and the transcript to the sender's
 # server. Profile sharing checks both annotations.
 # section -> key -> (type, description, extra JSON-schema keywords)
+def _join(styles: list[str], most: float) -> dict[str, Any]:
+    """One entry of ``[transitions]``: how a join looks and how long it lasts."""
+    seconds = {"type": F, "minimum": 0, "maximum": most}
+    return {"additionalProperties": False, "properties": {"style": {"type": S, "enum": styles}, "duration_s": seconds}}
+
+
 SPEC: dict[str, dict[str, tuple]] = {
     "stages": {
         "skip": (
@@ -1551,53 +1558,43 @@ SPEC: dict[str, dict[str, tuple]] = {
             "material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time).",
             {"minimum": 6, "maximum": 30},
         ),
+        "cut": (
+            D,
+            "House default at every cut between two kept pieces of the recording: { style, duration_s }. none: always a "
+            "straight cut (the framing may still change on it). dissolve: a dissolve of duration_s (0.25 s without one) "
+            "wherever the picture allows it; where the speaker is in another place after the cut, or a close-up starts, it "
+            "stays a straight cut. Empty: the moves stage decides per cut.",
+            _join(["none", "dissolve"], 1) | {"dependentRequired": {"duration_s": ["style"]}},
+        ),
+        "chapter": (
+            D,
+            "House default at the cut a chapter starts on: { style, duration_s }, as transitions.cut. Empty: a cut like "
+            "any other (transitions.cut).",
+            _join(["none", "dissolve"], 1) | {"dependentRequired": {"duration_s": ["style"]}},
+        ),
         "broll_in": (
             D,
             "House default into a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. "
             "For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
-            {
-                "additionalProperties": False,
-                "properties": {
-                    "style": {"type": S, "enum": BROLL_JOINS},
-                    "duration_s": {"type": F, "minimum": 0, "maximum": 2},
-                },
-            },
+            _join(BROLL_JOINS, 2),
         ),
         "broll_out": (
             D,
             "House default out of a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. "
             "For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
-            {
-                "additionalProperties": False,
-                "properties": {
-                    "style": {"type": S, "enum": BROLL_JOINS},
-                    "duration_s": {"type": F, "minimum": 0, "maximum": 2},
-                },
-            },
+            _join(BROLL_JOINS, 2),
         ),
         "layout": (
             D,
             "House default at the presenter's full-frame appearances (layout.transition): { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
             "the dissolve's length. Empty, or a field left out, falls back to layout.transition_s.",
-            {
-                "additionalProperties": False,
-                "properties": {
-                    "style": {"type": S, "enum": ["none", "dissolve"]},
-                    "duration_s": {"type": F, "minimum": 0, "maximum": 2},
-                },
-            },
+            _join(["none", "dissolve"], 2),
         ),
         "bumper": (
             D,
             "House default at the intro and outro sting edges: { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
             "the dissolve's length. Empty, or a field left out, falls back to render.bumper_transition_s.",
-            {
-                "additionalProperties": False,
-                "properties": {
-                    "style": {"type": S, "enum": ["none", "dissolve"]},
-                    "duration_s": {"type": F, "minimum": 0, "maximum": 1},
-                },
-            },
+            _join(["none", "dissolve"], 1),
         ),
     },
     "layout": {
@@ -2771,6 +2768,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(rushes.setkeys.SAFE_SET_KEYS).",
             {"items": {"type": S}},
         ),
+        "off": (
+            D,
+            "Rules of this style that are switched off: key -> the value it had, so it can be switched on again (the studio's "
+            "Style page, `rushes profile rules`). What the profile builds on holds meanwhile. Read by no stage.",
+            {"additionalProperties": True},
+        ),
         "targets": (
             D,
             "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
@@ -3021,6 +3024,32 @@ def json_schema(ports: list[Port] | None = None) -> dict[str, Any]:
     }
 
 
+# What ``rushes.join_style`` and the stages that use it do, in the reference beside the keys.
+TRANSITION_ORDER = [
+    "One place for how each kind of join looks: `cut`, `chapter`, `broll_in`, `broll_out`, `layout` and `bumper`, each "
+    "`{ style, duration_s }`. An entry left empty changes nothing.",
+    "",
+    "**Precedence**, the first that says something wins:",
+    "",
+    "1. One join of one video: `edits.json` `transitions`, what you answered in Review (`rushes feedback`, a `transition:` id).",
+    "2. The approved storyboard, for the join between two of its parts.",
+    "3. For the length into or out of a clip: `transition_s` of that clip (`broll.inserts.<name>`).",
+    "4. The entry of the kind here. An entry without `style` or `duration_s` leaves that part to the next step.",
+    "5. For `chapter`: the entry `cut`.",
+    "6. The older key:",
+    "",
+    "| Entry | Style falls back to | Length falls back to |",
+    "|---|---|---|",
+    "| `cut`, `chapter` | decided for each cut from the picture (`moves.*`) | 0.25 s |",
+    "| `broll_in`, `broll_out` | `transitions.style` | `broll.transition_s` |",
+    "| `layout` | a dissolve (`layout.transition` picks crossfade or morph) | `layout.transition_s` |",
+    "| `bumper` | a dissolve | `render.bumper_transition_s` |",
+    "",
+    "`dip`, `whip`, `zoom` and `slide` are drawn at a clip over the voice only. A dissolve inside the recording is left "
+    "out where it would show two of you: the review pack says so on that transition.",
+]
+
+
 def reference_markdown(ports: list[Port] | None = None) -> str:
     lines = [
         "# Profile reference",
@@ -3038,7 +3067,9 @@ def reference_markdown(ports: list[Port] | None = None) -> str:
     for k, (t, d, _) in TOP.items():
         lines.append(f"| `{k}` | {_tname(t)} | {d} |")
     for sec, keys in SPEC.items():
-        lines += ["", f"## [{sec}]", "", "| Key | Type | Allowed | What it does |", "|---|---|---|---|"]
+        lines += ["", f"## [{sec}]", ""]
+        lines += [*TRANSITION_ORDER, ""] if sec == "transitions" else []
+        lines += ["| Key | Type | Allowed | What it does |", "|---|---|---|---|"]
         for k, (t, d, extra) in keys.items():
             allowed = ", ".join(f"`{str(e).lower() if isinstance(e, bool) else e}`" for e in extra.get("enum", [])) or (
                 f"{extra.get('minimum', '')}..{extra.get('maximum', '')}" if "minimum" in extra or "maximum" in extra else ""

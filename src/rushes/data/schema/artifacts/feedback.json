@@ -22,7 +22,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^(cut|removed|chapter|caption|move|cover|music|ambience|sfx|broll|card|layout|intro|cold_open|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$",
+            "pattern": "^(cut|removed|chapter|caption|move|cover|music|ambience|sfx|broll|card|layout|intro|cold_open|transition|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$",
             "description": "a decision id from the review pack (rushes review-pack)"
           },
           "action": {
@@ -132,6 +132,16 @@
             "type": "integer",
             "minimum": 0,
             "description": "change: the sentence (id) the video opens on (a cold_open: decision)"
+          },
+          "style": {
+            "enum": ["none", "dissolve", "dip", "whip", "zoom", "slide"],
+            "description": "change: how a transition: looks (none is a straight cut; dip, whip, zoom and slide only at a clip over the voice)"
+          },
+          "duration_s": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 2,
+            "description": "change: how long a transition: lasts, in seconds"
           }
         },
         "additionalProperties": false

@@ -1,0 +1,1 @@
+`[transitions]` now also sets the look of cuts and of chapter starts (`cut`, `chapter`), and every transition of a video is listed in Review with an id, so you can change one or make it a straight cut.

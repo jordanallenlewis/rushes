@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import broll, loud_moments, trims
+from .. import join_style as J
 from ..decision_id import decision_key, ms, rev_of
 from ..phrases import is_function
 
@@ -557,7 +558,12 @@ def _run_on(beats: list[dict], files: list[dict]) -> None:
 def _joins(beats: list[dict], groups: list[list[int]], by_n: dict[int, dict], plan: Plan, prof: Any) -> None:
     """How each beat goes over into the next: only joins the render can make, and what the join has to hide."""
     clip_style = str(prof.get("transitions.style", "dissolve"))
-    clip_style = {"none": "cut"}.get(clip_style, clip_style if clip_style in CLIP_JOINS else "dissolve")
+    clip_style = clip_style if clip_style in CLIP_JOINS else "dissolve"
+
+    def house(side: str) -> str:  # what the profile says about this side of a picture, else about both
+        style = (prof.get(f"transitions.broll_{side}") or {}).get("style") or clip_style
+        return "cut" if style == "none" else style
+
     for a, b, ga, gb in zip(beats, beats[1:], groups, groups[1:]):
         ua, ub = by_n[ga[-1]], by_n[gb[0]]
         note = plan.notes.get(ga[0], {}).get("join")
@@ -565,12 +571,13 @@ def _joins(beats: list[dict], groups: list[list[int]], by_n: dict[int, dict], pl
         into = {x["seen"]["kind"] for x in (a, b)} & {"clip", "still", "screen"}
         if a["seen"]["kind"] in ("clip", "still") and "until" in a["seen"]:
             into = {b["seen"]["kind"]} & {"clip", "still", "screen"}
+        into_style = house("in" if b["seen"]["kind"] in ("clip", "still") else "out")
         if ub["text"] and gap is not None and 0 <= gap < 0.6 and ub["n"] == ua["n"] + 1:
-            join = {"join": clip_style if into else "none", "why": "runs straight on"}
+            join = {"join": into_style if into else "none", "why": "runs straight on"}
             if into:
                 join["why"] = "the voice runs on"
         elif into:
-            join = {"join": clip_style}
+            join = {"join": into_style}
         elif gap is not None and gap < 0:
             join = {"join": "cut", "why": "back to the beginning" if a is beats[0] else "back to an earlier moment"}
         elif ua["shot"] != ub["shot"] or gap is None:
@@ -579,6 +586,10 @@ def _joins(beats: list[dict], groups: list[list[int]], by_n: dict[int, dict], pl
             join = {"join": "cut", "hide": True}  # same view, words taken out between: a jump
             taken = f"{gap:.0f} s taken out" if gap and gap >= 1 else "a pause taken out"
             join["why"] = f"{taken}: the picture is a little closer after it, so it does not jump" if b["camera"] else taken
+        if join["join"] == "cut" and not into:
+            said = J.cut_join(prof.get, "chapter" if b.get("chapter") else "cut")
+            if said and said[0] == "dissolve":
+                join = {"join": "dissolve", "why": "your style dissolves here"}
         if note and note in (CLIP_JOINS if into else JOINS):
             join |= {"join": note}
         a["next"] = join

@@ -23,6 +23,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -58,10 +59,11 @@ def broll_edits(ctx: Ctx) -> list[Path]:
     change, so the broll key follows them and no other edit; nothing (and no file) without a veto."""
     p = ctx.w("edits_broll.json")
     vetoes = ctx.edits().get("broll") or []
-    if not vetoes:
+    joins = [x for x in ctx.edits().get("transitions") or [] if x["join"] in ("broll_in", "broll_out")]
+    if not vetoes and not joins:
         p.unlink(missing_ok=True)
         return []
-    want = {"schema": schema_id("edits_broll"), "broll": vetoes}
+    want = {"schema": schema_id("edits_broll"), "broll": vetoes} | ({"transitions": joins} if joins else {})
     try:
         same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
@@ -541,7 +543,7 @@ def matched_seams(
 @stage(
     "broll",
     pins=["broll"],
-    edits=("broll",),
+    edits=("broll", "transitions"),
     version=5,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
     inputs=_inputs,
@@ -588,7 +590,8 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         return {}
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
-    vetoes = (read_artifact(ctx.w("edits_broll.json"), "edits_broll") if ctx.w("edits_broll.json").exists() else {}).get("broll")
+    reviewed = read_artifact(ctx.w("edits_broll.json"), "edits_broll") if ctx.w("edits_broll.json").exists() else {}
+    vetoes = reviewed.get("broll")
     clip_frames = {k: round(float(found[k]["duration"]) * fps) for k in usable}
     cfg = {
         k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s", "min_on_screen_s")
@@ -733,6 +736,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         want_in, want_out = (x_in, x_out) if own is None else (float(own), float(own))
         if sp.get("joins"):  # approved: it has a length whatever the profile joins with
             want_in, want_out = want_in or JOIN_S, want_out or JOIN_S
+        want_in, want_out = _reviewed_joins(sp, reviewed.get("transitions"), styles, want_in, want_out, dur)
         fade_in = 0.0 if styles["in"] in ("none", "cut") else min(want_in, dur / 3)
         fade_out = 0.0 if styles["out"] in ("none", "cut") else min(want_out, dur / 3)
         fade = max(fade_in, fade_out)
@@ -791,6 +795,10 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             "fade": round(max(fade, fin, fout), 6),
             "fade_in": round(fin, 6),
             "fade_out": round(fout, 6),
+            "styles": {
+                "in": "none" if sp.get("join_in") or not fin or styles["in"] == "cut" else styles["in"],
+                "out": "none" if sp.get("join_out") or not fout or styles["out"] == "cut" else styles["out"],
+            },
         }
         if sp.get("joins"):
             sp["joins"] = {
@@ -828,6 +836,22 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     for w in p.warnings:
         log(f"broll: WARNING: {w}")
     return odd
+
+
+def _reviewed_joins(
+    sp: dict, edits: list[dict] | None, styles: dict[str, str], secs_in: float, secs_out: float, dur: float
+) -> tuple[float, float]:
+    """How long the two joins of a span last, with what each got in review (``styles`` changes in place). A picture that
+    has to be read keeps its read time: a longer join only takes what is over."""
+    secs = {"in": secs_in, "out": secs_out}
+    spare = max(0.0, dur - float(sp["read_s"])) / 2 if sp.get("read_s") else math.inf
+    for side in secs:
+        said = J.edited(edits, f"broll_{side}", float(sp["src"]), insert=str(sp["insert"]))
+        if said is not None:
+            styles[side] = str(said["style"])
+            wanted = J.edited_s(said, secs[side])
+            secs[side] = min(wanted, max(secs[side], spare))
+    return secs["in"], secs["out"]
 
 
 def opaque_s(sp: dict, fps: float) -> float:

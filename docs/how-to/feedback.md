@@ -40,6 +40,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
+| `transition:` | makes that one join a straight cut (`transitions` `{join, t, style}`) | `style` (`none`, `dissolve`; at a clip over the voice also `dip`, `whip`, `zoom`, `slide`) and `duration_s` |
 
 `approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
 

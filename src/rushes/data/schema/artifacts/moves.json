@@ -268,6 +268,13 @@
             ],
             "description": "The visible treatment that prevents this cut from being bare."
           },
+          "asked": {
+            "enum": [
+              "none",
+              "dissolve"
+            ],
+            "description": "The join asked for at this cut, by the profile (transitions.cut, transitions.chapter) or in review (edits.json transitions); absent: decided by this stage."
+          },
           "jump_px": {
             "type": "number",
             "description": "How far the face jumps across this cut, px at 1080p (cuts with a face on both sides); qa fails a cut that says 'no visible jump' with 6 px or more."
