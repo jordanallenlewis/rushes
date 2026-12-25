@@ -57,12 +57,16 @@ FIX = (
     "or take the finding out of the footage"
 )
 # Cache keys and digests: 16 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
-_DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{16})")
+_DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16})")
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
 # phone or card number (20261221T152738-04717cc9 holds "152738-0471"), so it is not text the take could leak.
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 # A decision id such as "cut:8ab4769d9f": about one in a hundred has only digits, which reads as a phone number.
-_DECISION_ID = re.compile(r"([a-z][a-z_-]*):[0-9a-f]{10}")
+# A clash makes one longer, equal decisions are numbered, and an option of a part puts its verb first ("drop:beat:...").
+_DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\d{1,3})?")
+# The fields that hold such ids, or the digests that name an entry of the history. Free text is never in one of them.
+_ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
+_ENTRY_FIELDS = frozenset({"entry", "ops", "history"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
 _PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
 _ENV_LOCK = threading.Lock()
@@ -99,9 +103,6 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                     field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "rev", "digest", "sha256"}
                 ) and _DIGEST.fullmatch(v):
                     continue
-                if k in {"id", "ref"} and (made := _DECISION_ID.fullmatch(v)):
-                    yield made.group(1)
-                    continue
                 if field == "inputs" or k == "input":
                     prefix, _, digest = v.rpartition(":")
                     if re.fullmatch(r"[\w.-]+(?::[\w-]+)?", prefix) and _DIGEST.fullmatch(digest):
@@ -110,7 +111,12 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             yield from _strings(v, k)
     elif isinstance(value, (list, tuple)):
         for v in value:
-            yield from _strings(v)
+            # A list of names keeps the name of its field; the digests of a list under "inputs" are not that.
+            yield from _strings(v, field if isinstance(v, str) and field in _ID_FIELDS | _ENTRY_FIELDS else "")
+    elif isinstance(value, str) and field in _ID_FIELDS and (made := _DECISION_ID.fullmatch(value)):
+        yield made.group(1)
+    elif isinstance(value, str) and field in _ENTRY_FIELDS and _DIGEST.fullmatch(value):
+        return
     elif isinstance(value, str) and not _RUN_ID.fullmatch(value) and not _PART_ENTRY.fullmatch(value):
         yield value
 

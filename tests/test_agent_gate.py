@@ -398,6 +398,27 @@ def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
         assert scan_text(gate.outgoing_text({"data": {"text": said}}), True, True, []), said
 
 
+def test_no_name_rushes_makes_reads_as_personal_data():
+    """Every place a whole video over MCP put such a name in an answer, with the unlucky names."""
+    from rushes.detect import scan_text
+
+    cut, digest = "cut:2125551234", "a2125551234bcdef"
+    env = {
+        "turn": {"decisions": [cut, "caption:2125551234-2"]},
+        "changes": [{"source": cut}],
+        "options": [{"id": "drop:beat:2125551234"}, {"id": "cut:212555123456"}],
+        "applied": [{"entry": digest, "id": cut}],
+        "ops": [digest * 2],
+        "history": [digest * 2],
+    }
+    assert not scan_text(gate.outgoing_text({"data": env}), True, True, [])
+    for field in ("source", "decisions", "entry", "ops", "history", "text"):
+        for said in ("212-555-1234", "call 2125551234", "2125551234"):
+            for value in (said, [said], [{"text": said}]):
+                assert scan_text(gate.outgoing_text({"data": {field: value}}), True, True, []), (field, value)
+    assert scan_text(gate.outgoing_text({"data": {"notes": [cut]}}), True, True, [])
+
+
 def test_thumbnail_digest_is_exempt_only_in_the_run_file_index():
     digest = "a1037945926bcdef" * 4
     path = f"work/thumbs/candidate-1/generated/none/{digest}.png.json"
