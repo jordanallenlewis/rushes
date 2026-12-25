@@ -174,3 +174,22 @@ def test_a_sentence_that_opened_with_a_hesitation_starts_with_a_capital():
     words = [["That's it.", 0.0, 0.5], ["Um,", 0.6, 0.9], ["and", 1.0, 1.2], ["so", 1.2, 1.4], ["we", 1.4, 1.6], ["go.", 1.6, 2]]
     got = large_type.sentences(words, [[0.0, 2.0]], {})
     assert [w.text for w in got[-1].words] == ["And", "so", "we", "go."]
+
+
+def test_a_drawn_scene_has_the_picture_to_itself(board, monkeypatch):
+    """The same choice as in the finished video: the captions say what is said under the drawing."""
+    from rushes.storyboard import drawn
+
+    ctx, got, _ = board()
+    assert got["parts"]["b1"]
+    shown = [{"part": "b1", "at": 0.5, "dur": 0.4, "score": {}}]
+    monkeypatch.setattr(drawn, "scenes_of", lambda *_: shown)
+    _, got, said = board()
+    assert got["parts"]["b1"] == []
+    assert follow(ctx, said)[0]["groups"] == []
+
+
+def test_a_scene_drawn_by_hand_places_the_words_anew():
+    said = edits.words_of(DOC, {"cam.mp4": WORDS})
+    by_hand = {"scenes/0.5": {"t": 0.5, "hide": True}}
+    assert large_type.state_of(DOC, said, {}, {})[0] != large_type.state_of(DOC, said, by_hand, {})[0]

@@ -36,6 +36,7 @@ EXAMPLES = {
     "layout": ({}, {"layout": [{"t": 1.0, "hide": True}]}),
     "thumbnail": ({}, {"thumbnail": {"text": "New"}}),
     "shorts": ({}, {"shorts": [{"from": 0, "to": 2}]}),
+    "scenes": ({}, {"scenes": [{"t": 1.0, "hide": True}]}),
     "type": ({}, {"type": [{"t": 1.0, "off": True}]}),
 }
 
@@ -110,7 +111,7 @@ def test_the_table_is_what_the_keys_do(project, monkeypatch):
         assert direct == set(row["direct"]), name
         assert every <= {*row["direct"], *row["after"]}, name
         if {"plan", "cut", "retakes"} & direct or name in ("captions", "thumbnail", "shorts"):
-            assert every == {*row["direct"], *row["after"]} - {"cards"}, name  # source cards are off in the sample
+            assert every == {*row["direct"], *row["after"]} - {"cards", "scenes"}, name  # both are off in the sample
 
 
 def test_every_storyboard_edit_is_in_the_table():

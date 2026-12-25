@@ -114,6 +114,7 @@ EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "cold_open": "cu
 EDIT_STAGE |= dict.fromkeys(cut_spans.FIELDS, "cut")
 EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
 EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
+EDIT_STAGE |= {"scenes": "scenes"}
 EDIT_STAGE |= {"type": "spokentype"}
 EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from retakes
 

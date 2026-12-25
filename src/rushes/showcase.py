@@ -40,6 +40,7 @@ _STAGES = (
     "broll",
     "graphics",
     "chapterstrip",
+    "scenes",
     "spokentype",
     "sfx",
 )
@@ -76,6 +77,7 @@ LAYERS: tuple[Layer, ...] = (
             "broll",
             "graphics",
             "chapterstrip",
+            "scenes",
             "spokentype",
         ),
     ),

@@ -57,6 +57,9 @@ def state_of(doc: dict, said: dict, entries: dict, files: dict) -> tuple[str, li
     parts = [p for p in edits.resolve(doc, said, entries)["parts"] if p["keep"]]
     seen = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     rows = [[p["id"], p["spans"], edits_of(entries, p["id"]), seen[p["id"]].get("seen")] for p in parts]
+    drawings = sorted([k, v] for k, v in entries.items() if k.startswith("scenes/"))
+    if drawings:
+        rows.append(drawings)
     return rev_of([rows, doc.get("spelling"), {n: [f["key"], f.get("light")] for n, f in files.items()}]), parts
 
 
@@ -93,8 +96,9 @@ def placed(take: Path, run: Path, profile: Any, doc: dict, rev: str, entries: di
 
 
 def look_of(profile: Any) -> str:
-    keys = ("graphics.type", "render.width", "render.height", "picture.fit")
-    return rev_of([T.settings(_ctx(profile)), *(profile.get(k) for k in keys)])
+    keys = ("graphics.type", "render.width", "render.height", "picture.fit", "stages.skip")
+    drawings = [profile.section("scenes"), profile.get("brand_values.accent_color")] if profile.get("scenes.enabled") else None
+    return rev_of([T.settings(_ctx(profile)), *(profile.get(k) for k in keys), drawings])
 
 
 def _ctx(profile: Any) -> Any:
@@ -197,6 +201,10 @@ def plan(  # noqa: PLR0913
         words = [w for w in words if not any(a <= (w[1] + w[2]) / 2 <= b for a, b in trims)]
         told[p["id"]] = sentences(words, p["spans"], spelling)
     pick = chosen(cfg["where"], [s for rows in told.values() for s in rows])
+    drawn = drawings(ctx.profile, doc, said, entries, files, parts)
+    for p in parts:  # a drawn scene has the picture to itself, as in the finished video
+        taken = [(a - p["from"], b - p["from"]) for a, b in drawn]
+        told[p["id"]] = [s for s in told[p["id"]] if not any(a < s.words[-1].t1 and s.words[0].t0 < b for a, b in taken)]
     out: dict[str, list[dict]] = {}
     keys: dict[str, str] = {}
     for p in parts:
@@ -216,6 +224,16 @@ def plan(  # noqa: PLR0913
                 raise NotSeen("the light copies are still being made; the finished video places the large words itself")
             out[p["id"]] = part(ctx, cfg, size, p, beats[p["id"]], rows, mine, file) if there else []
     return out, keys
+
+
+def drawings(profile: Any, doc: dict, said: dict, entries: dict, files: dict, parts: list[dict]) -> list[tuple[float, float]]:
+    """When the sketch shows a drawn scene, in its own time."""
+    from .drawn import scenes_of  # noqa: PLC0415
+
+    first = files.get(next((b["at"]["file"] for b in doc["beats"] if parts and b["id"] == parts[0]["id"]), "")) or {}
+    start = {p["id"]: p["from"] for p in parts}
+    shown = scenes_of(doc, said, entries, profile, first, True)
+    return [(start[s["part"]] + s["at"], start[s["part"]] + s["at"] + s["dur"]) for s in shown]
 
 
 def sentences(words: list[list], spans: list[list[float]], spelling: dict[str, str]) -> list[T.Said]:

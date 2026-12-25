@@ -28,7 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, edits, large_type, read, strategy
+from ..storyboard import approve, drawn, edits, large_type, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -226,6 +226,7 @@ def view(
     boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
+    captions = _captions_on(prof, dirs)
     return {
         "state": "ready",
         "stamp": rev_of([new[1], rev, _log_stamp(take, run), files]),  # the first look at edits.json may have made the log
@@ -235,7 +236,8 @@ def view(
         "board": doc,
         "words": said,
         **({"type": large} if large else {}),
-        "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if _captions_on(prof, dirs) else {},
+        "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions),
         "files": files,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
@@ -245,8 +247,12 @@ def view(
 
 def _tall(doc: dict, files: dict[str, dict]) -> bool:
     """Whether the sketch is upright: its first part's recording is."""
-    first = files.get(doc["beats"][0]["at"]["file"]) if doc["beats"] else None
-    return bool(first) and (first.get("height") or 0) > (first.get("width") or 0)
+    first = _first(doc, files)
+    return (first.get("height") or 0) > (first.get("width") or 0)
+
+
+def _first(doc: dict, files: dict[str, dict]) -> dict:
+    return (files.get(doc["beats"][0]["at"]["file"]) if doc["beats"] else None) or {}
 
 
 def _profile(prof: str, dirs: list[str]) -> Any:

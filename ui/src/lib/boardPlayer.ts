@@ -11,6 +11,7 @@
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
 import { createTypeLayer, framing, typeAt, type PlayType } from './boardType';
+import { paintScene, type Score } from './scenePlayer';
 
 export interface Picture {
   kind: 'video' | 'still' | 'missing';
@@ -48,6 +49,8 @@ export interface PlayBoard {
   shots: Shot[];
   inserts?: Insert[];
   cards?: Card[];
+  /** Drawings over the whole picture; the captions stay above them. */
+  scenes?: { at: number; dur: number; score: Score }[];
   /** y: the baseline's share of the height; size: the text's share of the height; starts: when each word is said. */
   captions?: { at: number; dur: number; lines: string[]; starts?: number[]; y: number; size: number }[];
   /** gain: the level alone; under: what is left of it under speech. */
@@ -647,6 +650,27 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       div(e, { fontWeight: '650', ...(card.look && { fontSize: big, lineHeight: '1.1', letterSpacing: '-0.02em' }) }, card.title);
       if (card.text) div(e, card.look ? { fontSize: small, lineHeight: '1.3', opacity: '0.85' } : {}, card.text);
       shown.set(card, e);
+    }
+    for (const scene of board?.scenes ?? []) {
+      if (t < scene.at || t >= scene.at + scene.dur) continue;
+      on.add(scene);
+      let e = shown.get(scene);
+      if (!e) {
+        shown.set(scene, (e = div(overlays, FILL)));
+        overlays.prepend(e); // under the cards and captions
+        const canvas = e.appendChild(document.createElement('canvas'));
+        canvas.dataset.scene = '';
+        canvas.setAttribute('aria-hidden', 'true');
+        Object.assign(canvas.style, { width: '100%', height: '100%', display: 'block' });
+      }
+      const canvas = e.firstChild as HTMLCanvasElement;
+      const wide = Math.min(1920, Math.max(320, Math.round(stage.clientWidth * (devicePixelRatio || 1))));
+      if (canvas.width !== wide) Object.assign(canvas, { width: wide, height: Math.round((wide * board!.height) / board!.width) });
+      try {
+        paintScene(canvas, scene.score, Math.min(scene.score.frames - 1, (t - scene.at) * scene.score.fps));
+      } catch {
+        e.hidden = true; // the speaker stays in the picture
+      }
     }
     const loud = board?.type?.blocks.some((b) => t >= b.at && t < b.at + b.dur);
     for (const caption of board?.captions ?? []) {

@@ -339,3 +339,22 @@ def test_the_finished_video_shows_the_words_and_keeps_the_caption_file(sample_ru
     for g in read_artifact(ctx.w("type.json"), "type")["groups"]:
         middle = (g["f0"] + g["f1"]) / 2 / FPS * 1000
         assert not [e for e in burned if e.start <= middle < e.end], g["id"]
+
+
+@pytest.mark.parametrize("a, b", [(0.0, 4.0), (1.6, 2.4)])
+def test_a_drawn_scene_has_the_picture_to_itself(run, a, b):
+    """It fills the frame, so the words would vanish under it while the captions stepped aside: the captions say them."""
+    ctx, doc = run()
+    assert doc["groups"]
+    clip = ctx.w("scenes/scene-00.mkv")
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"x")
+    ctx.stage = "scenes"
+    overlays.register(ctx, "scene-00", "drawn-scene", a, b, (0.0, 0.0, 1.0, 1.0), clip, 40, layer="base", reason="by hand")
+    ctx.stage = "spokentype"
+    assert ctx.w("overlays/scenes.json") in st._inputs(ctx)  # another drawing: the step runs again
+    st.spokentype(ctx)
+    doc = read_artifact(ctx.w("type.json"), "type")
+    assert not doc["groups"] and doc["skipped"][0]["why"] == "a drawn scene fills the frame"
+    assert [o["owner"] for o in overlays.load(ctx)] == ["scenes"]
+    assert saved.load(ctx) is None  # so no caption steps aside

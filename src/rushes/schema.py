@@ -436,6 +436,34 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["pill", "plain"]},
         ),
     },
+    "scenes": {
+        "enabled": (
+            B,
+            "Draw what is explained: where the words name things, numbers or places, a picture of them is drawn over the whole "
+            "frame, each change on its word (docs/stages/scenes.md). Works with no AI service.",
+            {},
+        ),
+        "most": (I, "The most scenes of one video.", {"minimum": 0, "maximum": 20}),
+        "apart_s": (F, "The least time between two scenes, in seconds.", {"minimum": 0, "maximum": 600}),
+        "llm": (
+            B,
+            "Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is "
+            "checked; without one, or with a wrong one, the scene made by rule stays.",
+            {},
+        ),
+        "paper": (S, "The ground the scene is drawn on.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "accent": (
+            S,
+            "The colour of what matters; empty: brand_values.accent_color, else a gold.",
+            {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
+        ),
+        "fonts": (
+            S,
+            "The fonts of the words and the figures: clean (sans) or poster (sans words, narrow heavy figures).",
+            {"enum": ["clean", "poster"]},
+        ),
+    },
     "cut": {
         "engine": (
             S,

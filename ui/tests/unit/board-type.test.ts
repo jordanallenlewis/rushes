@@ -81,6 +81,10 @@ describe('large words in the sketch', () => {
     expect(got.shots.every((s) => s.speaker)).toBe(true); // framed anew, with or without a voice file
     expect(got.type!.fonts).toEqual({ small: 'editorial-small', big: 'editorial-big' });
     expect(playBoard(doc, resolve(doc, words, {}), { files, captions: {}, words }, media)).not.toHaveProperty('type');
+    const scenes = [{ part: 'b1', at: 0, dur: 100, score: {} as never }];
+    const drawn = playBoard(doc, resolve(doc, words, {}), { files, captions: {}, words, type: style, scenes }, media);
+    expect(drawn.scenes).toHaveLength(1); // the drawing has the picture to itself
+    expect(drawn).not.toHaveProperty('type');
   });
 });
 
