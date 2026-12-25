@@ -219,6 +219,13 @@ def test_only_missing_words_are_listened_to_twice(ctx_factory, monkeypatch):
     assert len(asked) == 1
 
 
+def test_a_word_stretched_over_missing_ones_is_heard_again_with_them():
+    asked = []
+    words = [word(1, 1.5, "say"), word(4, 8, "that"), word(12, 12.4, "is"), word(30, 33, "far")]
+    fit.repair(words, [(1, 3.5), (4, 11), (30, 33)], 40, lambda a, b: asked.append((a, b)) or [], timing=False)
+    assert len(asked) == 1 and asked[0][0] <= 1.5 and 11 <= asked[0][1] < 20
+
+
 def test_silence_and_isolated_short_words_do_not_trigger_a_retry():
     words = [word(0.2, 0.22, "I"), word(10, 10.5)]
     assert fit.repair(words, [(0, 0.3), (10, 10.5)], 20, lambda *_: pytest.fail("retried")) == (words, [])

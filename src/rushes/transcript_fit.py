@@ -164,6 +164,7 @@ def _agree(xs: list[dict], ys: list[dict]) -> int:
     return next((k for k, (x, y) in enumerate(zip(xs, ys)) if _token(x) != _token(y)), min(len(xs), len(ys)))
 
 
+BESIDE_S = 3.0
 ECHO_S = 0.5  # a word this close to the edge of a stretch can be the word beyond it, heard a little later or earlier
 
 
@@ -188,6 +189,12 @@ def without_echo(words: list[dict], new: list[dict], a: float, b: float, lead: l
     return new[: len(new) - echo(after[:3], new[::-1], trail)]
 
 
+def _missing(issues: list[Problem]) -> list[Problem]:
+    """Where words are missing, with the impossible times right beside it: a word is stretched over those it lost."""
+    holes = [p for p in issues if p.missing]
+    return [p for p in issues if any(p.start < h.end + BESIDE_S and h.start < p.end + BESIDE_S for h in holes)]
+
+
 def repair(
     words: list[dict],
     speech: list[Span],
@@ -196,11 +203,11 @@ def repair(
     timing: bool = True,
 ) -> tuple[list[dict], list[Problem]]:
     """One attempt per suspect region. Compare both versions on the same audio, retaining ties. ``timing`` off: only
-    where words are missing, not where their times are impossible."""
+    where words are missing or right beside it, not where only times are impossible."""
     issues = problems(words, speech)
     if not issues:
         return words, []
-    for a, b in windows(words, speech, [p for p in issues if timing or p.missing], duration):
+    for a, b in windows(words, speech, issues if timing else _missing(issues), duration):
         # Never split a word at a splice or silently lose the rest of a boundary word.
         a = min((w["t0"] for w in words if w["t0"] < a < w["t1"]), default=a)
         b = max((w["t1"] for w in words if w["t0"] < b < w["t1"]), default=b)
