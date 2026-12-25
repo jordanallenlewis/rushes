@@ -881,8 +881,11 @@ def _style_name(file: Path) -> str:
 
 def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile export``: the shared file and its lock, and what stays on this computer."""
+    from . import profile_history as H  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .cache import atomic_write  # noqa: PLC0415
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
     made = share.export(prof)
     out = Path(args.output or f"{made.slug}{share.SUFFIX}")
@@ -890,6 +893,9 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     if there := [f for f in (out, lock) if f.exists()]:
         if not args.yes:
             raise RushesError("usage", f"{there[0]} exists", fix="pick another -o file, or add --yes to replace it")
+    keep_what_is_asked({out: made.shared.text()}, args.profile_path)  # the file may be a profile, or take the name of one
+    if not P.shared_file(out):
+        H.snapshot(out, f"before rushes profile export {prof.name}")
     for f, text in ((lock, made.lock), (out, made.shared.text())):
         with atomic_write(f) as tmp:
             Path(tmp).write_bytes(text.encode())  # the lock is checked by its hash: the same bytes on every system

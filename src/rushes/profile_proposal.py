@@ -71,12 +71,14 @@ def _asks(file: Path, extra: list[str]) -> tuple[dict[str, Any], str]:
     try:
         for f in P.links(file, extra):
             layers.append({k: v for k, v in P.flatten(P._read(f)).items() if k.partition(".")[0] == "review"})
-    except (P.ProfileError, RushesError, OSError, ValueError) as e:
+    except (P.ProfileError, RushesError, OSError, ValueError, RuntimeError) as e:  # RuntimeError: a ~name nobody has
         why = str(e)
         layers.append(P.flatten({"review": P._read(P.BUILTIN / "base.toml")["review"]}))
     asks: dict[str, Any] = {}
     for layer in reversed(layers):
         asks |= layer
+    # one the profile sets itself wins over what the person asked for in a video, also "off" (storyboard.approve.mode_of)
+    asks["storyboard is its own"] = any("review.storyboard" in layer for layer in layers[:-1])
     return asks, why
 
 
@@ -90,7 +92,7 @@ def _all_ask(texts: dict[Path, Any], kinds: set[str], extra: list[str], read: di
         for name in {f.stem for f in files}:
             try:
                 rows[name] = rows[P.find(name, extra)]
-            except (P.ProfileError, KeyError):  # a file outside the search path has no name
+            except (P.ProfileError, KeyError, RuntimeError):  # a file outside the search path has no name
                 continue
         return rows
 

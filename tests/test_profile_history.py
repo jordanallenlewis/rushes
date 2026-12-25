@@ -618,3 +618,38 @@ def test_a_studio_in_an_agent_session_drops_no_level_on_save(home, monkeypatch):
     save_profile(answers, overwrite=True)  # the person at the page may
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     save_profile(answers | {"pacing": "calm"}, overwrite=True)  # and now there is none to lose
+
+
+def test_an_agent_cannot_export_over_a_level_and_an_export_keeps_the_old_file(tmp_path, home, agent, monkeypatch):
+    from rushes.cli import main
+
+    (home / "mine.toml").write_text(now := MINE + LEVEL)
+    (home / "plain.toml").write_text(MINE)
+    argv = ["profile", "export", "plain", "-o", str(home / "mine.toml"), "--yes"]
+    agent()
+    assert main(argv) == 2 and (home / "mine.toml").read_text() == now
+    assert sorted(f.name for f in home.iterdir()) == ["mine.toml", "plain.toml"]  # no lock file either
+    assert main(["profile", "export", "plain", "-o", str(tmp_path / "out.rushes-profile.toml")]) == 0
+    for k in ("RUSHES_AGENT_GUARD", "RUSHES_PROFILE_SEARCH"):
+        monkeypatch.delenv(k, raising=False)
+    assert main(argv) == 0 and len(H.versions(home / "mine.toml")) == 1  # a person may, and can go back
+
+
+def test_an_agent_cannot_bring_back_a_storyboard_switched_off_in_so_many_words(tmp_path, monkeypatch):
+    """An ``off`` of the profile's own wins over what the person asked for in a video, the built-in one does not."""
+    from rushes.cli import main
+
+    d = _mine(tmp_path, MINE + '\n[review]\nstoryboard = "off"\n')
+    H.snapshot(d / "mine.toml", "older")
+    (d / "mine.toml").write_text(MINE)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) == 2
+    assert (d / "mine.toml").read_text() == MINE
+
+
+def test_a_file_with_an_odd_name_is_in_nobodys_way(home, agent):
+    from rushes.cli import main
+
+    (home / "~nouser.toml").write_text(MINE)
+    agent()
+    assert main(["profile", "new", "another"]) == 0
