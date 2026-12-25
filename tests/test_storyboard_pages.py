@@ -274,3 +274,112 @@ def test_the_finished_video_shows_the_part_that_was_chosen(sample_run, capsys, f
     assert ok and not faults(res)
     (sample_run.take / pages.FOLDER / shot["file"]).write_bytes(_screenshot((1280, 720)))
     assert approve.load(sample_run.out)["parts"]
+
+
+# --------------------------------------------------------------------------------- faults an independent review found
+BIRD = "https://birds.example.org/wiki/Tern_(bird)"
+
+
+def test_an_address_with_brackets_stays_whole(it):  # noqa: F811
+    known(it, cards__sources=[{"phrase": "the boat", "url": BIRD}])
+    assert offered(it)[0]["address"] == BIRD
+    known(it, cards__sources=[{"phrase": "the boat", "url": "https://birds.example.org/really?"}])
+    assert offered(it)[0]["address"].startswith("https://birds.example.org/really")
+    known(it, cards__sources=[{"phrase": "the boat", "url": "https://birds.example.org/etc..."}])
+    assert offered(it)[0]["address"] == "https://birds.example.org/etc..."  # it is written down: nothing is taken off
+
+
+@pytest.mark.parametrize(
+    ("text", "address"),
+    [
+        ("See https://www.harbour.org/Tern_(bird).", "https://www.harbour.org/Tern_(bird)"),
+        ("(see https://www.harbour.org/wall)", "https://www.harbour.org/wall"),
+        ("(see https://www.harbour.org/Tern_(bird))!", "https://www.harbour.org/Tern_(bird)"),
+        ("[the wall](https://www.harbour.org/wall), later", "https://www.harbour.org/wall"),
+        ("“https://www.harbour.org/wall”", "https://www.harbour.org/wall"),
+    ],
+)
+def test_an_address_in_a_text_loses_only_what_belongs_to_the_text(it, text, address):  # noqa: F811
+    say(it, "the", "Harbour")
+    it.do({"do": "brief", "text": text})
+    assert [o["address"] for o in offered(it)] == [address]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://alice.harbour.io/",
+        "https://alice.harbour.co.uk/",
+        "https://www.harbour.org/@alice",
+        "https://harbour.org/~alice",
+        "https://harbour.org/alice/boats",
+        "https://harbour.org/watch?v=alice",
+    ],
+)
+def test_a_name_many_people_share_is_nobodys_page(it, address):  # noqa: F811
+    say(it, "the", "Harbour")
+    it.do({"do": "brief", "text": f"See {address}"})
+    assert offered(it) == []
+    doc = pages.own(it.take, _screenshot(), address=address)
+    pages.take_shot(it.take, doc["id"], (1920, 1080))
+    assert offered(it) == []
+
+
+def test_a_site_known_by_its_name_only_says_so(it):  # noqa: F811
+    say(it, "the", "Harbour")
+    it.do({"do": "brief", "text": "See https://harbour.co.uk/wall"})
+    (o,) = offered(it)
+    assert o["address"] == "https://harbour.co.uk/wall" and "only its name is said here" in o["why"]
+
+
+def test_a_page_is_taken_whose_name_is_said_twice(it, monkeypatch):  # noqa: F811
+    say(it, "boat", "and", "boat")
+    known(it, cards__sources=[{"phrase": "boat", "url": BOAT}])
+    monkeypatch.setattr(pages, "look", lambda folder, address, **k: pages.own(folder, _screenshot(), address=address))
+    (o,) = offered(it)
+    it.do({"do": "take_offer", "offer": o["id"]})
+    (pic,) = it.pictures(A)
+    assert pic["start"]["t"] == o["t"] and pages.shots(it.take)[pic["file"]]["address"] == BOAT
+
+
+def test_a_refused_address_does_not_hold_up_a_screenshot(it, client, take):  # noqa: F811
+    (it.take / "own.png").write_bytes(_screenshot())
+    said_ = it.do({"do": "page", "part": 1, "file": "own.png", "address": "http://192.168.1.4/"})["changed"][0]
+    assert "address was not kept" in said_
+    (pic,) = it.pictures(A)
+    assert pages.shots(it.take)[pic["file"]]["address"] == ""
+    r = client.put(f"{URL}/page/own", content=_screenshot(), params={"address": "http://192.168.1.4/"})
+    assert r.status_code == 200 and "address was not kept" in r.json()["data"]["note"] and r.json()["data"]["address"] == ""
+
+
+def test_a_title_with_an_emoji_at_the_end_of_its_room(it, client, take):  # noqa: F811
+    title = "a" * 79 + "😀" + "b"
+    assert pages.__name__ and steer.pages.shows({"address": BOAT, "title": title, "day": "2026-01-01"}).startswith(
+        "The page “" + title[:80] + "”"
+    )
+    half = {"kind": "still", "file": "x.png", "from": 0, "hold": 2, "shows": "The page “aaa\ud83d”"}
+    body = json.dumps({"operations": [{"op": "a", "say": "x", "set": [{"entry": f"beats/{THIRD}/seen", "to": {"seen": half}}]}]})
+    r = client.post(f"{URL}/edits", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 400 and "half a character" in r.json()["error"]["message"]
+    assert client.get(URL).status_code == 200
+
+
+def test_a_damaged_shot_does_not_stop_the_storyboard(it):  # noqa: F811
+    doc = pages.own(it.take, _screenshot(), address=BOAT)
+    shot = pages.take_shot(it.take, doc["id"], (1920, 1080))
+    beside = it.take / pages.FOLDER / (shot["file"] + ".json")
+    beside.write_text(json.dumps(json.loads(beside.read_text()) | {"address": "http://[bad"}))
+    assert offered(it) == []
+    beside.write_text("[" * 200_000)
+    assert offered(it) == []
+
+
+def test_the_command_line_prints_no_codes_of_a_page():
+    from rushes.storyboard import pages as named
+
+    row = {"text": "Low\x1b[2J water\x9b now\u202e"}
+    doc = {"title": "Tide\x1b]0;x\x07", "address": BOAT, "day": "2026-01-01", "look": "dark", "notices": 1, "missing": 0, "id": "0" * 16,
+           "lines": [row], "notice_left": True, "cut_off": True, "note": ""}  # fmt: skip
+    said_ = named.text_of(doc)
+    assert not any(c in said_ for c in "\x1b\x9b\x07\u202e") and "Low" in said_
+    assert "may still be in the picture" in said_ and "longer than Rushes keeps" in said_

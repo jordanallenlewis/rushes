@@ -12,6 +12,7 @@ A storyboard shows a shot like any other still, by the name of its file, so undo
 Invariants:
 - An address that carries a sign-in or a key is refused, and so is every one the source cards refuse. Test: tests/test_pages.py::test_addresses_that_are_refused
 - A shot is made without the network, from what the page sent the first time. Test: tests/test_pages.py::test_a_shot_is_sharp_and_fetches_nothing
+- What a project keeps of a page is only ever its own files: a name that leads elsewhere, or a link, is not followed. Test: tests/test_pages.py::test_no_file_from_outside_is_drawn_into_a_shot
 - The marker changes nothing outside the line. Test: tests/test_pages.py::test_the_marker_stays_on_the_line
 - The line ends above the captions and the picture comes to rest. Test: tests/test_pages.py::test_the_move_is_calm_and_ends_clear_of_the_captions
 """
@@ -62,6 +63,12 @@ ROOM = 0.35  # of a frame
 SETTLED_S = 0.5  # the marked line has to stand at least this long, else there is no move
 ACCENT = (255, 214, 92)
 OWN_WAY = "Use a screenshot of your own instead."
+UNKEPT = "The address was not kept with it: Rushes keeps only addresses of public pages, without a sign-in."
+NOTICE_LEFT = "A cookie notice may still be in the picture. Choose a part without it, or use a screenshot of your own."
+CUT_OFF = "The page is longer than Rushes keeps: its end is missing here."
+_BODY = re.compile(r"\d{3,6}\.body")  # what ``_Archive`` calls the pieces of a page
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
+AREA_MOST = 1e6  # no page is that large
 _TRACKING = re.compile(
     r"(utm.(source|medium|campaign|term|content|id).*|gclid|fbclid|msclkid|dclid|mc_[ce]id|igshid|ref_src)", re.IGNORECASE
 )
@@ -82,6 +89,11 @@ class PageError(RushesError):
         super().__init__("usage", message, fix=fix)
 
 
+def plain(text: object) -> str:
+    """The words of a page without what steers a terminal or turns the writing around."""
+    return " ".join(_CONTROL.sub(" ", str(text)).split())
+
+
 # ----------------------------------------------------------------------------------------------------------- an address
 def address_of(raw: str) -> str:
     """The address as it is opened and kept: https where nothing is said, without what only follows the reader around."""
@@ -97,7 +109,11 @@ def address_of(raw: str) -> str:
         if "port" in str(e):
             raise PageError("Rushes opens web pages on the usual ports only.") from None
         raise PageError("This is not the address of a web page.", "Paste it as the browser shows it: https://...") from None
-    if re.search(r"\s", text) or not ("." in host or ":" in host or host.isdigit() or host == "localhost"):
+    if (
+        re.search(r"\s", text)
+        or _CONTROL.search(text)
+        or not ("." in host or ":" in host or host.isdigit() or host == "localhost")
+    ):
         raise PageError("This is not the address of a web page.", "Paste it as the browser shows it: https://...")
     literal = C._literal_address(host)
     if host == "localhost" or host.endswith(C._NON_PUBLIC_NAMES[1:]) or (literal and not C._public_address(literal)):
@@ -140,12 +156,29 @@ def window_of(size: tuple[int, int]) -> tuple[int, int]:
 
 
 # ----------------------------------------------------------------------------------------------------- opening a page
+def _sent(folder: Path) -> dict[str, dict]:
+    """What a kept page got as its answers. A project may come from somebody else: only the page's own files count."""
+    rows = json.loads((folder / "sent.json").read_text(encoding="utf-8"))
+    if not isinstance(rows, dict) or not all(isinstance(x, dict) and _BODY.fullmatch(str(x.get("body"))) for x in rows.values()):
+        raise ValueError("a kept page names a file that is not its own")
+    if any((folder / x["body"]).is_symlink() for x in rows.values()):
+        raise ValueError("a kept page has a link in place of a file")
+    return rows
+
+
+def _refuse_links(take: Path) -> None:
+    """The two folders pages are written to are the project's own."""
+    for name in (KEPT, FOLDER):
+        if (Path(take) / name).is_symlink():
+            raise PageError(f"The project's folder {name} is a link to another place.", "Remove the link and try again.")
+
+
 class _Archive:
     """Answers the browser and keeps what it answered; ``only``: from what was kept, and nothing else."""
 
     def __init__(self, folder: Path, *, only: bool = False, until: float = math.inf):
         self.folder, self.only, self.until = folder, only, until
-        self.rows: dict[str, dict] = json.loads((folder / "sent.json").read_text(encoding="utf-8")) if only else {}
+        self.rows: dict[str, dict] = _sent(folder) if only else {}
         self.missing, self.charged = 0, False
 
     def keep(self, url: str, status: int, headers: dict, body: bytes) -> None:
@@ -291,6 +324,7 @@ def look(
     if look not in LOOKS:
         raise RushesError("usage", f"a page is shown {' or '.join(LOOKS)}, not {look!r}", fix="use dark or light")
     url, day, window = address_of(address), date.today().isoformat(), window_of(size)
+    _refuse_links(take)
     key = hashlib.sha256(json.dumps([url, day, look, window]).encode()).hexdigest()[:16]
     folder = Path(take) / KEPT / key
     if not fresh and (old := kept(take, key)):
@@ -320,9 +354,10 @@ def look(
         (tmp / "page.png").unlink()
         doc = {
             "id": key, "kind": "page", "address": url, "landed": landed, "day": day, "look": look,
-            "title": page["title"] or shown_address(url), "width": window[0], "height": page["height"], "window": list(window),
-            "lines": [{"text": x["text"], "box": [round(float(x[k]), 1) for k in "xywh"]} for x in page["lines"]],
-            "notices": int(page["notices"]), "missing": archive.missing, "sent": archive.digest(),
+            "title": plain(page["title"]) or shown_address(url), "width": window[0], "height": page["height"], "window": list(window),
+            "lines": [{"text": text, "box": [round(float(x[k]), 1) for k in "xywh"]} for x in page["lines"] if (text := plain(x["text"]))],
+            "notices": int(page["notices"]), "notice_left": bool(page["notice_left"]), "cut_off": bool(page["cut_off"]),
+            "missing": archive.missing, "sent": archive.digest(), "note": "",
         }  # fmt: skip
         (tmp / "look.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         _put(tmp, folder)
@@ -350,7 +385,7 @@ _GUARD = re.compile(
 def _readable(page: dict, picture: Image.Image) -> None:
     """Refuse a picture that is not the page: nothing on it, or a form to sign in."""
     said = sum(len(x["text"]) for x in page["lines"])
-    if page["password"] and said < 600:
+    if page["sign_in"] == "only" or (page["sign_in"] and said < 600):
         raise PageError("This page asks for a sign-in. Rushes never signs in anywhere.")
     for pattern, why in ((_GUARD, "The site does not let Rushes open this page."), (_PROGRAMS, _EMPTY)):
         rest = [x["text"] for x in page["lines"] if not pattern.search(x["text"])]
@@ -364,6 +399,8 @@ def _readable(page: dict, picture: Image.Image) -> None:
 
 def _put(tmp: Path, folder: Path) -> None:
     """``tmp`` is ``folder`` from now on; the oldest looks go, the shots made of them stay."""
+    if folder.is_symlink():
+        folder.unlink()
     shutil.rmtree(folder, ignore_errors=True)
     try:
         tmp.rename(folder)
@@ -371,7 +408,7 @@ def _put(tmp: Path, folder: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
         if not (folder / "look.json").is_file():
             raise
-    rows = [p for p in folder.parent.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    rows = [p for p in folder.parent.iterdir() if ID.fullmatch(p.name) and p.is_dir() and not p.is_symlink()]
     for old in sorted(rows, key=lambda p: p.stat().st_mtime)[:-KEEP_LOOKS]:
         shutil.rmtree(old, ignore_errors=True)
 
@@ -379,20 +416,45 @@ def _put(tmp: Path, folder: Path) -> None:
 def kept(take: Path, key: str) -> dict | None:
     """The page that was opened under this id, or None."""
     folder = Path(take) / KEPT / key
-    if not ID.fullmatch(key) or folder.is_symlink():
+    if not ID.fullmatch(key) or folder.is_symlink() or folder.parent.is_symlink():
         return None
     try:
-        doc = json.loads((folder / "look.json").read_text(encoding="utf-8"))
+        doc = _read_whole(folder / "look.json")
         texts = all(isinstance(doc[k], str) for k in ("id", "kind", "address", "landed", "day", "look", "title"))
-        whole = texts and doc["width"] > 0 and doc["height"] > 0 and all(len(x["box"]) == 4 and x["text"] for x in doc["lines"])
+        whole = (
+            texts
+            and doc["id"] == key
+            and _numbers([doc["width"], doc["height"]], 2, above=0)
+            and _numbers(doc["window"], 2, above=0)
+        )
+        whole = whole and all(_numbers(x["box"], 4) and isinstance(x["text"], str) and x["text"] for x in doc["lines"])
         there = ["page.jpg", "own.png"] if doc["kind"] == "screenshot" else ["page.jpg", "sent.json"]
-        whole = whole and len(doc["window"]) == 2 and min(doc["notices"], doc["missing"]) >= 0
+        whole = whole and min(doc["notices"], doc["missing"]) >= 0
         if doc["kind"] == "page":
-            sent = json.loads((folder / "sent.json").read_text(encoding="utf-8"))
+            sent = _sent(folder)
             there += [sent[doc["landed"]]["body"], *(x["body"] for x in sent.values())]
-        return doc if whole and all((folder / n).is_file() for n in there) else None
-    except (OSError, ValueError, KeyError, TypeError):
+        fine = whole and not (folder / "look.json").is_symlink()
+        return doc if fine and all((folder / n).is_file() and not (folder / n).is_symlink() for n in there) else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
+
+
+def _read_whole(path: Path) -> Any:
+    """A file of a project, which may be damaged: with every text and number one that can be sent on, and a sound address."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    json.dumps(doc, ensure_ascii=False, allow_nan=False).encode()
+    for k in ("address", "landed"):
+        if doc.get(k) and not urlsplit(doc[k]).hostname:
+            raise ValueError("no address of a page")
+    return doc
+
+
+def _numbers(row: Any, many: int, *, above: float = -math.inf) -> bool:
+    return (
+        isinstance(row, (list, tuple))
+        and len(row) == many
+        and all(type(v) in (int, float) and above < v <= AREA_MOST for v in row)
+    )
 
 
 def need(take: Path, key: str) -> dict:
@@ -412,10 +474,16 @@ def upright(im: Image.Image) -> Image.Image:
 
 
 def own(take: Path, picture: Path | bytes, *, address: str = "", look: str = "dark") -> dict:
-    """A screenshot of the person's own in place of a page Rushes cannot open; like ``look``, without the network."""
+    """A screenshot of the person's own in place of a page Rushes cannot open; like ``look``, without the network. An address
+    that is refused does not hold it up: the picture is kept without it, and ``note`` says so."""
     import io  # noqa: PLC0415
 
-    url = address_of(address) if address else ""
+    url = note = ""
+    try:
+        url = address_of(address) if str(address).strip() else ""
+    except PageError:
+        note = UNKEPT
+    _refuse_links(take)
     try:
         data = picture if isinstance(picture, bytes) else Path(picture).read_bytes()
     except OSError:
@@ -443,11 +511,11 @@ def own(take: Path, picture: Path | bytes, *, address: str = "", look: str = "da
         old = {
             "id": key, "kind": "screenshot", "address": url, "landed": url, "day": date.today().isoformat(), "look": look,
             "title": shown_address(url) or "Your screenshot", "width": page.width, "height": page.height,
-            "window": [page.width, page.height], "lines": [], "notices": 0, "missing": 0,
+            "window": [page.width, page.height], "lines": [], "notices": 0, "notice_left": False, "cut_off": False, "missing": 0,
         }  # fmt: skip
         (tmp / "look.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
         _put(tmp, folder)
-    return old
+    return {**old, "note": note}
 
 
 # ---------------------------------------------------------------------------------------------- the part that is shown
@@ -481,7 +549,7 @@ def area_of(doc: dict, size: tuple[int, int], *, line: int | None = None, area: 
     else around ``line``, close enough to read; else the top of the page."""
     fw, fh = frame_of(doc, size)
     if area is not None:
-        if len(area) != 4 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in area) or min(area[2:]) <= 0:
+        if not _numbers(area, 4, above=-AREA_MOST) or min(area[2:]) <= 0:
             raise RushesError("usage", "a part of the page is x, y, width and height", fix="for example 0,120,800,450")
         w = min(fw, max(float(area[2]), float(area[3]) * fw / fh, fw / MOST_ZOOM))
         cx, cy = area[0] + area[2] / 2, area[1] + area[3] / 2
@@ -502,6 +570,7 @@ def area_of(doc: dict, size: tuple[int, int], *, line: int | None = None, area: 
 def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] | None = None, line: int | None = None) -> dict:
     """The picture for the video, and beside it what it is: ``{file, address, day, title, look, kind, area, line, ...}``.
     ``area`` and ``line`` of the answer are in the pixels of the picture."""
+    _refuse_links(take)
     doc = need(take, key)
     if line is not None and not 0 <= line < len(doc["lines"]):
         raise RushesError("usage", "the page has no such line", fix="use a line from `rushes storyboard page`")
@@ -578,12 +647,16 @@ def shot_of(path: Path) -> dict | None:
     if not NAME.fullmatch(path.name) or path.is_symlink() or beside.is_symlink():
         return None
     try:
-        got = json.loads(beside.read_text(encoding="utf-8"))
+        got = _read_whole(beside)
         texts = all(isinstance(got[k], str) for k in ("address", "day", "title", "look", "kind"))
-        fine = got["schema"] == "rushes.page/1" and texts and len(got["area"]) == 4 and got["width"] > 0 and got["height"] > 0
-        fine = fine and "sharp" in got and "id" in got["from"] and (got["line"] is None or len(got["line"]["box"]) == 4)
+        fine = got["schema"] == "rushes.page/1" and texts and _numbers(got["area"], 4)
+        fine = (
+            fine and _numbers([got["width"], got["height"]], 2, above=0) and "sharp" in got and isinstance(got["from"]["id"], str)
+        )
+        if fine and got["line"] is not None:
+            fine = isinstance(got["line"]["text"], str) and _numbers(got["line"]["box"], 4)
         return {**got, "file": path.name} if fine and path.is_file() else None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 

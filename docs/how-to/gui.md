@@ -199,12 +199,16 @@ In the video the page comes up on that word, moves calmly to the part you chose 
 **Remove** and Undo work as for every picture. The picture, its address and the day are kept in the project's folder `pages`.
 
 **Pages you name** suggests a page where you say a name whose address your style or the project knows: from
-`cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. An address
-you say aloud is suggested too, with a note that it was only heard. Nothing is opened until you ask for it.
+`cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. For the last
+two Rushes knows only the name in the address, and says so. It suggests nothing where many people can share that name:
+`ann.example.org`, `example.org/@ann` or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
+too, with a note that it was only heard. Nothing is opened until you ask for it.
 
-Most cookie notices are taken off the picture; nothing in them is accepted. Rushes does not run a page's programs and never signs in,
-so some pages stay empty. It says so in one sentence: **Use my own screenshot** takes a picture of yours instead. One with
-fewer points than the video looks soft; the window tells you. Opening
+Most cookie notices are taken off the picture; nothing in them is accepted. Rushes leaves a box in the picture when it could be the
+page itself, and tells you when a notice may still be there. A page longer than 12,000 pixels is kept without its end; the window
+says that too. Rushes does not run a page's programs and never signs in, so some pages stay empty. It says so in one sentence:
+**Use my own screenshot** takes a picture of yours instead. An address Rushes refuses, such as one in your own network, is not
+kept with it. A screenshot with fewer points than the video looks soft; the window tells you. Opening
 an address works on Linux only. On Windows and macOS use a screenshot; the rest is the same.
 
 ## Take out one word, or put it back

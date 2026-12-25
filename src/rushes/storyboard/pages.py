@@ -8,6 +8,7 @@ looked up. A suggestion opens nothing: the page is fetched when somebody asks fo
 Invariants:
 - A name whose address nobody gave is not suggested. Test: tests/test_storyboard_pages.py::test_nothing_is_guessed
 - An address that was only heard says so. Test: tests/test_storyboard_pages.py::test_a_spoken_address_says_that_it_was_heard
+- An address is suggested as it was written, and a name many people share is nobody's page. Test: tests/test_storyboard_pages.py::test_a_name_many_people_share_is_nobodys_page
 - A page that shows, or that somebody left, is not suggested again. Test: tests/test_storyboard_pages.py::test_a_suggestion_is_taken_or_left
 """
 
@@ -17,6 +18,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .. import pages
 from ..cache import read_text_shared
@@ -27,8 +29,10 @@ from . import edits
 HOLD_S = 6.0
 MOST = 12
 _ADDRESS = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
 _ENDS = "com|org|net|io|dev|app|ai|co|edu|gov|info|tv|eu|uk|de|fr|es|it|nl|ch|at|se|no|dk|ca|au|nz|in|jp|br|us"
 _ENDS_SAID = "com|co|org|net|io|dev|app|ai|edu|gov|info|tv|eu|uk|de|fr|ch|nl"  # after "dot"; "in", "at" and "it" are words
+_BY_NAME = "; only its name is said here"  # so it may not be the page that is meant
 _SMALL = {
     "the",
     "an",
@@ -55,17 +59,33 @@ _SPOKEN = re.compile(rf"(?:https?://)?(?:[a-z0-9-]+\.)+(?:{_ENDS})(?:/[^\s,;!?]*
 
 def _clean(raw: Any) -> str:
     try:
-        return pages.address_of(str(raw or "").rstrip(".,!?;:)"))
+        return pages.address_of(str(raw or ""))
     except RushesError:
         return ""
 
 
+def _in_text(raw: str) -> str:
+    """An address as it stands in a text, without the text's own marks after it: a bracket goes only where the address did
+    not open it ("see https://example.org/Tern_(bird)).")."""
+    while raw and (
+        raw[-1] in ".,!?;:'\"”“’‘»«…。、，" or (raw[-1] in _CLOSERS and raw.count(raw[-1]) > raw.count(_CLOSERS[raw[-1]]))
+    ):
+        raw = raw[:-1]
+    return raw
+
+
 def _name_of(address: str) -> str:
-    """What people call a site: "low-tide.example.org/x" is "low tide". Too short a name is none."""
-    parts = pages.host_of(address).split(".")
+    """What people call a site: "https://low-tide.org/x" is "low tide". Too short a name is none. A place that may be one of
+    many under that name is not the site: another host in front ("ann.example.org"), a person's page ("/@ann", "/~ann"), a
+    page further in or one that is asked for ("/ann/boats", "/watch?v=1")."""
+    if not address:
+        return ""
+    parts, at = pages.host_of(address).split("."), urlsplit(address)
     if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "ac", "gov"):
         parts = parts[:-1]
-    name = " ".join(re.findall(r"[a-z0-9]+", parts[-2] if len(parts) >= 2 else ""))
+    if len(parts) != 2 or at.query or not re.fullmatch(r"/?|/[^/@~][^/]*/?", at.path):
+        return ""
+    name = " ".join(re.findall(r"[a-z0-9]+", parts[0]))
     return name if len(name) >= 4 else ""
 
 
@@ -91,9 +111,10 @@ def known(take: Path, prof: Any, entries: dict[str, Any]) -> list[dict]:
         if isinstance(s, dict):
             add([s.get("phrase") or s.get("trigger")], s.get("url"), "this project has the address")
     for shot in pages.shots(take).values():
-        add([_name_of(shot["address"])], shot["address"], "this project showed the page before", site=True)
-    for found in _ADDRESS.findall(str(entries.get("brief") or "")):
-        add([_name_of(_clean(found))], found, "you wrote the address in what the video is for", site=True)
+        add([_name_of(shot["address"])], shot["address"], f"this project showed the page before{_BY_NAME}", site=True)
+    for raw in _ADDRESS.findall(str(entries.get("brief") or "")):
+        found = _in_text(raw)
+        add([_name_of(_clean(found))], found, f"you wrote the address in what the video is for{_BY_NAME}", site=True)
     return out
 
 
@@ -114,8 +135,8 @@ def _aloud(words: list[list]) -> list[tuple[int, str, str]]:
             and re.fullmatch(_ENDS_SAID, labels[-1].casefold())
         ):
             out.append((k, " dot ".join(labels), ".".join(labels).casefold()))
-        elif _SPOKEN.fullmatch(texts[k]):
-            out.append((k, texts[k], texts[k]))
+        elif _SPOKEN.fullmatch(raw := _in_text(str(words[k][0]).lstrip("(\"'“‘[«"))):
+            out.append((k, raw, raw))
             end = k
         else:
             end = k
@@ -201,7 +222,8 @@ def shot(take: Path, prof: Any, c: dict) -> dict:
     else:
         raise RushesError("usage", "page needs an address, or a file with your own screenshot.", fix="give address, page or file")
     line = pages.find_line(doc, c["line"]) if c.get("line") else None
-    return pages.take_shot(take, doc["id"], size, area=c.get("area"), line=line)
+    said = [doc.get("note"), pages.NOTICE_LEFT if doc.get("notice_left") else ""]
+    return {**pages.take_shot(take, doc["id"], size, area=c.get("area"), line=line), "note": " ".join(x for x in said if x)}
 
 
 def shows(shot: dict) -> str:
@@ -210,9 +232,11 @@ def shows(shot: dict) -> str:
     return f"The page “{shot['title'][:80]}” ({where}, {shot['day']})"
 
 
-def soft(shot: dict) -> str:
-    """What to say of a picture with fewer points than the video."""
-    return "" if shot["sharp"] else ". It will look soft: the screenshot has fewer points than the video"
+def remarks(shot: dict) -> str:
+    """What to say of a picture that is not quite what was asked for (``shot``)."""
+    soft = "" if shot["sharp"] else "It will look soft: the screenshot has fewer points than the video."
+    said = " ".join(x for x in (soft, shot["note"]) if x)
+    return f". {said.removesuffix('.')}" if said else ""
 
 
 def text_of(doc: dict) -> str:
@@ -220,6 +244,12 @@ def text_of(doc: dict) -> str:
     head = [doc["title"], f"{doc['address'] or 'a screenshot of your own'}, {doc['day']}, {doc['look']}"]
     if doc["notices"]:
         head.append("A cookie notice was taken off the picture. Nothing was accepted.")
+    if doc.get("notice_left"):
+        head.append(pages.NOTICE_LEFT)
+    if doc.get("cut_off"):
+        head.append(pages.CUT_OFF)
+    if doc.get("note"):
+        head.append(doc["note"])
     if doc["missing"]:
         head.append(f"{doc['missing']} pieces of the page did not arrive.")
-    return "\n".join([*head, f"page {doc['id']}", "", *(x["text"] for x in doc["lines"][:200])])
+    return "\n".join([*map(pages.plain, head), f"page {doc['id']}", "", *(pages.plain(x["text"]) for x in doc["lines"][:200])])

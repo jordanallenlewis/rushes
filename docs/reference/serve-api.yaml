@@ -1886,12 +1886,13 @@ paths:
   /api/takes/{take}/storyboard/page:
     post:
       tags: [serve]
-      summary: "Open a public web page to show it: {id, title, address, day, width, height, lines, frame, area, notices}"
+      summary: "Open a public web page to show it: {id, title, address, day, width, height, lines, frame, area, notices, notice_left, cut_off, note}"
       description: |
         The page is fetched once, with the limits of the source cards (no sign-in, public addresses only, 5 MB per answer, 15 MB
         and 30 s in all; Linux), and kept in the project. Its picture is GET /media/{take}/@page/{id}.jpg. lines are the lines
         of text, {text, box, area}: box in the page's pixels, area the part to show around it. fresh opens it again; page in
-        place of address gives one that was opened before. Nothing in the storyboard changes. 400 with one sentence when the page cannot be shown.
+        place of address gives one that was opened before. notice_left: a cookie notice may still be in the picture; cut_off: the
+        page is longer than what is kept (12,000 pixels). Nothing in the storyboard changes. 400 with one sentence when the page cannot be shown.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true
@@ -1913,6 +1914,8 @@ paths:
     put:
       tags: [serve]
       summary: "A screenshot of your own as the body (PNG, JPEG, WebP, at most 40 MB) in place of a page that cannot be opened"
+      description: |
+        address is kept with it. One that would be refused is left out, and note says so.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: address, in: query, schema: {type: string}}

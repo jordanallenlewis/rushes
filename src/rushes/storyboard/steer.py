@@ -416,7 +416,9 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         raise _no(f"There is no picture {c['file']!r} here.", "use a name from `pictures` in `rushes storyboard view`")
     seen: dict[str, Any] = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
     left = row["s"]
-    if "word" in c:
+    if "start" in c:  # the place is known: an offer has it (``_offer``)
+        seen["start"] = c["start"]
+    elif "word" in c:
         first, _ = t.phrase(row, c["word"])
         if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
             raise _no(f"{c['word']!r} was cut off this part.", "choose a word that is still in it")
@@ -443,12 +445,12 @@ def _page(t: Table, c: dict, row: dict) -> tuple[list[dict], str]:
     if "which" in c:
         _which(t, c, row)
     got = pages.shot(t.take, t.prof, c)
-    picture = {k: c[k] for k in ("part", "word", "seconds", "which", "also") if k in c}
+    picture = {k: c[k] for k in ("part", "word", "start", "seconds", "which", "also") if k in c}
     name = strategy.clip(got["title"] or got["address"], 40)
     shows = pages.shows(got)
     return _picture(
         t, {**picture, "do": "page", "file": got["file"], "shows": shows}, row
-    ), f"Shows the page “{name}”{pages.soft(got)}"
+    ), f"Shows the page “{name}”{pages.remarks(got)}"
 
 
 def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
@@ -457,7 +459,11 @@ def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
         if c["do"] == "leave_offer":
             return _set(t, f"offers/{page['id']}", {"left": True}), f"Left the page “{strategy.clip(page['name'], 40)}” out"
         more = {k: c[k] for k in ("line", "area", "look") if k in c}
-        ask = {**more, "do": "page", "address": page["address"], "word": page["word"], "seconds": page["seconds"], "also": True}
+        start = {
+            "word": page["word"].split()[0].strip(".,;:!?"),
+            "t": page["t"],
+        }  # its name may be said twice in the part: here is where it was found
+        ask = {**more, "do": "page", "address": page["address"], "start": start, "seconds": page["seconds"], "also": True}
         return _page(t, ask, t.part(page["part"]))
     o = next((o for o in t.offers() if o["id"] == c["offer"]), None)
     if o is None:

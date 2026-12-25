@@ -685,3 +685,296 @@ def test_the_box_around_the_page_is_never_the_notice(tmp_path, body):
     notice = "<div class='cookie-banner'>We use cookies to improve this site. <button>Accept</button></div>"
     doc = _look(tmp_path, body.format(text, notice))
     assert text in _said(doc) and doc["notices"] == 1 and "We use cookies to improve this site. Accept" not in _said(doc)
+
+
+# --------------------------------------------------------------------------------- faults an independent review found
+def test_a_screenshot_goes_without_an_address_that_was_refused(tmp_path):
+    for address in ("http://192.168.1.4/", "https://example.org/?token=abc", "tides of the bay"):
+        doc = P.own(tmp_path, _screenshot(), address=address)
+        assert doc["address"] == "" and "address was not kept" in doc["note"] and doc["title"] == "Your screenshot"
+        assert "192.168" not in (tmp_path / P.KEPT / doc["id"] / "look.json").read_text()
+    assert P.own(tmp_path, _screenshot())["note"] == ""  # the same picture, and no address was given
+    assert P.own(tmp_path, _screenshot(), address=ARTICLE)["note"] == ""
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div class='cookie-policy'><h1>Cookie policy</h1><p>We use cookies to keep you signed in.</p><button>Accept all</button></div><footer>Bay Notes, 2026</footer>",
+        "<div class='cookie-policy'><h2>Cookie policy</h2><p>We use cookies to keep you signed in.</p><button>Accept all</button></div><footer>Bay Notes, 2026</footer>",
+        "<div class='cookie-policy'><p>We use cookies to keep you signed in.</p><button>Accept all</button></div><footer>Bay Notes, 2026</footer>",
+        "<div class='cookie-policy'><p>We use cookies. {long}</p><button>Accept all</button></div><p>Written by the harbour office.</p>",
+        "<div style='position:fixed;inset:0;overflow:auto'><h1>Cookie policy</h1><p>We use cookies to keep you signed in.</p><button>Accept all</button></div><p>Home</p>",
+        "<div style='position:fixed;inset:0;overflow:auto'><p>We use cookies. {long}</p><button>Accept all</button></div><p>Home</p>",
+        "<div style='position:sticky;top:0'><h1>How we use cookies</h1><p>We use cookies on this site.</p><button>Accept all</button></div><p>Home</p>",
+    ],
+)
+def test_a_page_about_cookies_is_never_taken_for_its_notice(tmp_path, body):
+    doc = _look(tmp_path, body.replace("{long}", "They keep the place where you stopped reading in the tide tables. " * 12))
+    assert any("We use cookies" in x for x in _said(doc)) and doc["notices"] == 0
+    assert doc["notice_left"]  # it cannot be told from a notice for sure, so the person is told
+
+
+NOTICES = {
+    "nl": ("Wij gebruiken cookies om deze site te verbeteren.", "Alles accepteren"),
+    "no": ("Vi bruker informasjonskapsler for å gjøre siden bedre.", "Godta alle"),
+    "pl": ("Używamy plików cookie, aby ulepszać tę stronę.", "Akceptuję"),
+    "ja": ("当サイトではクッキーを使用しています。", "同意する"),
+    "sv": ("Vi använder kakor för att förbättra sidan.", "Godkänn alla"),
+    "da": ("Vi bruger cookies for at forbedre siden.", "Tillad alle"),
+    "fi": ("Käytämme evästeitä sivuston parantamiseen.", "Hyväksy kaikki"),
+    "cs": ("Používáme soubory cookie ke zlepšení stránek.", "Přijmout vše"),
+    "pt": ("Usamos cookies para melhorar este site.", "Aceitar tudo"),
+    "es": ("Usamos cookies para mejorar el sitio.", "Aceptar todo"),
+    "it": ("Utilizziamo i cookie per migliorare il sito.", "Accetta tutti"),
+    "tr": ("Bu sitede çerezleri kullanıyoruz.", "Tümünü kabul et"),
+    "ru": ("Мы используем файлы cookie, чтобы улучшить сайт.", "Принять все"),
+    "zh": ("本网站使用 Cookie 来改善体验。", "接受全部"),
+    "ko": ("이 사이트는 쿠키를 사용합니다.", "모두 동의"),
+}
+
+
+@browser
+@pytest.mark.parametrize("language", NOTICES)
+def test_notices_in_other_languages_are_taken_off(tmp_path, language):
+    text, button = NOTICES[language]
+    doc = _look(tmp_path, f"<p>The page.</p><div style='position:fixed;bottom:0'><p>{text}</p><button>{button}</button></div>")
+    assert _said(doc) == ["The page."] and doc["notices"] == 1 and not doc["notice_left"]
+
+
+@browser
+def test_a_sticky_notice_without_a_name_goes(tmp_path):
+    bar = "<div style='position:sticky;bottom:0'>We use cookies on this site. <button>Accept</button></div>"
+    doc = _look(tmp_path, f"<h1>Tide</h1><p>The page.</p>{bar}")
+    assert _said(doc) == ["Tide", "The page."] and doc["notices"] == 1 and not doc["notice_left"]
+
+
+@browser
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "<div style='position:fixed;bottom:0'>Notum við cookies á þessum vef. <button>Samþykkja</button></div>",
+        "<div>We use cookies on this site. <button>Accept all</button></div>",
+        "<iframe title='Cookie consent' style='position:fixed;bottom:0;width:600px;height:200px'></iframe>",
+        "<div style='position:fixed;bottom:0'><template shadowrootmode=open>We use cookies. <button>Accept</button></template></div>",
+    ],
+)
+def test_a_notice_that_may_remain_is_said(tmp_path, notice):
+    doc = _look(tmp_path, f"<h1>Tide</h1><p>The page.</p>{notice}")
+    assert doc["notice_left"] and "The page." in _said(doc)
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<h1>Tide</h1><p>The page.</p>",
+        "<div style='position:sticky;top:0'><a>Cookies</a> <a>Cakes</a> <button>Cart</button></div><h1>Crumb and Co</h1><p>All we bake.</p>",
+        "<h1>What a cookie is</h1><p>We use cookies in this story.</p><p>Long after that the boats came home.</p><button>Subscribe</button>",
+        "<h1>Tide</h1><p>The page.</p><footer><a>Cookie settings</a> <button>Contact</button></footer>",
+    ],
+)
+def test_nothing_is_said_of_a_notice_where_there_is_none(tmp_path, body):
+    doc = _look(tmp_path, body)
+    assert doc["notices"] == 0 and not doc["notice_left"]
+
+
+@pytest.mark.parametrize("way", ["path", "name", "link", "folder"])
+def test_no_file_from_outside_is_drawn_into_a_shot(tmp_path, way):
+    """A project somebody sent: what it calls the answer of a page is a file of this computer."""
+    secret = tmp_path / "secret.txt"
+    secret.write_text("a secret of this computer")
+    key, take = "ab" * 8, tmp_path / "take"
+    folder = take / P.KEPT / key
+    folder.mkdir(parents=True)
+    body = {"path": str(secret), "name": "../../../../secret.txt", "link": "000.body", "folder": "000.body"}[way]
+    if way == "link":
+        (folder / "000.body").symlink_to(secret)
+    elif way == "folder":
+        (folder / "000.body").write_text("x")
+    doc = {"id": key, "kind": "page", "address": ARTICLE, "landed": ARTICLE, "day": "2026-01-01", "look": "dark", "title": "x", "width": 1280,
+           "height": 720, "window": [1280, 720], "lines": [], "notices": 0, "missing": 0}  # fmt: skip
+    (folder / "look.json").write_text(json.dumps(doc))
+    (folder / "page.jpg").write_bytes(b"x")
+    (folder / "sent.json").write_text(json.dumps({ARTICLE: {"status": 200, "headers": {}, "body": body}}))
+    if way == "folder":
+        (take / P.KEPT).rename(tmp_path / "elsewhere")
+        (take / P.KEPT).symlink_to(tmp_path / "elsewhere")
+    assert P.kept(take, key) is None
+    with pytest.raises(P.PageError if way == "folder" else ValueError):
+        P._refuse_links(take) if way == "folder" else P._Archive(folder, only=True)
+
+
+def test_a_linked_screenshot_is_not_used(tmp_path):
+    doc = P.own(tmp_path, _screenshot())
+    folder = tmp_path / P.KEPT / doc["id"]
+    (folder / "own.png").rename(tmp_path / "private.png")
+    (folder / "own.png").symlink_to(tmp_path / "private.png")
+    assert P.kept(tmp_path, doc["id"]) is None
+
+
+def test_a_linked_folder_is_neither_written_nor_cleared(tmp_path):
+    take, other = tmp_path / "take", tmp_path / "other"
+    (take / "_rushes").mkdir(parents=True)
+    for k in range(P.KEEP_LOOKS + 3):
+        (other / f"mine-{k}").mkdir(parents=True)
+    (take / P.KEPT).symlink_to(other)
+    with pytest.raises(P.PageError, match="link"):
+        P.own(take, _screenshot())
+    assert len(list(other.iterdir())) == P.KEEP_LOOKS + 3
+    (take / P.KEPT).unlink()
+    (take / P.FOLDER).symlink_to(other)
+    with pytest.raises(P.PageError, match="link"):
+        P.take_shot(take, P.own(take, _screenshot())["id"], (1280, 720))
+    assert len(list(other.iterdir())) == P.KEEP_LOOKS + 3
+
+
+def test_only_kept_pages_are_cleared_away(tmp_path):
+    (tmp_path / P.KEPT / "notes of mine").mkdir(parents=True)
+    for k in range(P.KEEP_LOOKS + 1):
+        (tmp_path / P.KEPT / f"{k:016x}").mkdir()
+    P.own(tmp_path, _screenshot())
+    assert (tmp_path / P.KEPT / "notes of mine").is_dir() and len(list((tmp_path / P.KEPT).iterdir())) == P.KEEP_LOOKS + 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"address": "http://[bad"},
+        {"title": "half \ud83d"},
+        {"area": [0, 0, float("nan"), 1]},
+        {"area": ["a", 0, 1, 1]},
+        {"line": {"text": 3, "box": [0, 0, 1, 1]}},
+        {"line": {"text": "x", "box": [0, 0, None, 1]}},
+        {"from": {"id": 7}},
+        {"from": 5},
+        {"width": "wide"},
+        "deep",
+    ],
+)
+def test_a_shot_with_damaged_values_is_left_alone(tmp_path, change):
+    shot = P.take_shot(tmp_path, P.own(tmp_path, _screenshot(), address=ARTICLE)["id"], (1280, 720))
+    beside = tmp_path / P.FOLDER / (shot["file"] + ".json")
+    assert list(P.shots(tmp_path)) == [shot["file"]]
+    beside.write_text("[" * 200_000 if change == "deep" else json.dumps(json.loads(beside.read_text()) | change))
+    assert P.shots(tmp_path) == {}
+
+
+def test_a_kept_page_nested_too_deep_is_not_used(tmp_path):
+    doc = P.own(tmp_path, _screenshot())
+    (tmp_path / P.KEPT / doc["id"] / "look.json").write_text("[" * 200_000)
+    assert P.kept(tmp_path, doc["id"]) is None
+
+
+@pytest.mark.parametrize("bad", [10**400, 1e308, float("inf"), True, "1"])
+def test_a_part_with_a_number_nobody_means_is_refused(bad):
+    doc = {"width": 1280, "height": 5000, "lines": []}
+    for k in range(4):
+        area = [0, 0, 100, 100]
+        area[k] = bad
+        with pytest.raises(RushesError, match="a part of the page is"):
+            P.area_of(doc, (1920, 1080), area=area)
+
+
+def test_an_address_holds_no_control_characters():
+    for raw in (
+        "https://example.org/\x1b[2J",
+        "https://example.org/a\u202eb",
+        "https://example.org/\ud83d",
+        "https://example.org/\x9b",
+    ):
+        with pytest.raises(P.PageError, match="not the address"):
+            P.address_of(raw)
+
+
+@browser
+def test_a_page_leaves_no_control_characters_and_no_half_ones(tmp_path):
+    emoji = "😀"
+    doc = _look(
+        tmp_path,
+        f"<title>Tide\x1b[31m red</title><p>Low\x1b]0;x\x07 water\u202e now</p><p style='font:5px monospace'>{'a' * 399}{emoji}</p>",
+    )
+    texts = [doc["title"], *_said(doc)]
+    assert texts[0].startswith("Tide") and not any(ord(c) < 32 or c in "\x9b\u202e" for t in texts for c in t)
+    assert texts[-1] == "a" * 399 + emoji
+    (tmp_path / P.KEPT / doc["id"] / "look.json").read_text(encoding="utf-8")
+
+
+LAW = "By going on you agree to the terms of use and to how we keep your data. " * 14
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<title>Sign in</title><h1>Sign in</h1><form><input type=email autocomplete=username><input type=password></form><p>{law}</p>",
+        "<h1>Sign in to Bay Notes</h1><form><input type=email autocomplete=username><button>Next</button></form><p>{law}</p>",
+        "<title>Iniciar sesión</title><h1>Iniciar sesión</h1><form><input type=email><button>Siguiente</button></form>",
+        "<h1>Inicia sesión</h1><form><input type=text><button>Siguiente</button></form>",
+        "<h1>Connexion</h1><form><input type=email><button>Suivant</button></form>",
+        "<h1>ログイン</h1><form><input type=email><button>次へ</button></form>",
+        "<h1>Zaloguj się</h1><form><input type=email><button>Dalej</button></form>",
+    ],
+)
+def test_a_form_to_sign_in_is_no_page(tmp_path, body):
+    with pytest.raises(P.PageError, match="asks for a sign-in"):
+        _look(tmp_path, body.replace("{law}", LAW))
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<h1>Tides of the bay</h1><form><input type=text><input type=password></form><p>{law}</p>",
+        "<h1>How to sign in without a password</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
+        "<h1>Sign in sheets for the harbour</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
+        "<h1>Connexion des bateaux</h1><p>{law}</p><form><input type=email></form>",
+    ],
+)
+def test_a_page_with_a_small_form_on_it_is_a_page(tmp_path, body):
+    assert len(_said(_look(tmp_path, body.replace("{law}", LAW)))) > 2
+
+
+@browser
+def test_a_very_long_page_says_that_its_end_is_missing(tmp_path):
+    doc = _look(tmp_path, "<h1>Tide tables of the bay</h1><div style='height:13000px'></div><p>The end.</p>")
+    assert doc["cut_off"] and doc["height"] == P.PAGE_MOST and _said(doc) == ["Tide tables of the bay"]
+    assert not _look(tmp_path, "<h1>Tide</h1><p>The end.</p>", fresh=True)["cut_off"]
+
+
+@browser
+def test_a_shot_never_asks_for_a_piece_that_did_not_arrive(tmp_path, monkeypatch):
+    site = _site(body=b"<html><body><h1>Harbour lights</h1><img src='/late.png'><p>Twelve lamps.</p></body></html>")
+
+    def fails(url, **given):
+        if url.endswith(".png"):
+            raise RuntimeError("the server broke off")
+        return site(url, **given)
+
+    doc = P.look(tmp_path, ARTICLE, fetcher=fails, resolver=resolver)
+    assert doc["missing"] == 1
+    asked = []
+    monkeypatch.setattr(C, "_serve_browser_fetch", lambda message, **k: asked.append(message["url"]) or {"ok": False})
+    monkeypatch.setattr(C, "_fetch_once", lambda url, **k: asked.append(url))
+    P.take_shot(tmp_path, doc["id"], (1280, 720), line=1)
+    assert asked == []
+
+
+@browser
+def test_a_page_that_leads_on_later_stays_the_page(tmp_path):
+    """Its pictures take longer than its own refresh: the browser would be on another page by then."""
+    import time
+
+    site = _site(
+        body=b"<meta http-equiv=refresh content='4;url=/other'><h1>Harbour lamps</h1><img src='/1.png'><img src='/2.png'>"
+    )
+    site.pages["https://notes.example.org/other"] = (200, {"content-type": "text/html"}, b"<h1>Another page</h1>")
+
+    def slow(url, **given):
+        if url.endswith(".png"):
+            time.sleep(3)
+        return site(url, **given)
+
+    assert _said(P.look(tmp_path, ARTICLE, fetcher=slow, resolver=resolver)) == ["Harbour lamps"]
+    assert "https://notes.example.org/other" not in site.asked
