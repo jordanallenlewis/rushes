@@ -45,6 +45,31 @@ leave their files in `out/`. `rushes publish` refuses such a run.
 | shorts | derived | Stand-alone 9:16 clips with word-highlight captions. | Simple | [shorts](shorts.md) |
 | publish | (command) | Uploads the passed master to YouTube, private by default. | Full for YouTube | [publish](publish.md) |
 
+## The tool behind each stage
+
+| Stage | Default | Alternatives / plugins | Today |
+|---|---|---|---|
+| Transcribe | whisper.cpp, faster-whisper (MIT) | sidecar transcript; WhisperX, Parakeet (roadmap); CrisperWhisper (plugin, non-commercial weights) | full |
+| Retakes and filler | Rushes retake detector (deterministic) + optional LLM | | full |
+| Cut | word-boundary EDL; ffmpeg silencedetect; auto-editor (Unlicense) | | full |
+| Safety scan | built-in patterns, gitleaks (MIT), RapidOCR (Apache-2.0); on-screen secrets blurred | Presidio (roadmap) | full |
+| Audio | ffmpeg voice chain (de-plosive, expander, de-esser, compression, loudness), DeepFilterNet (MIT/Apache), ffmpeg-normalize (MIT) | LSP plugins (plugin) | full |
+| Matte | BiRefNet (MIT, ONNX Runtime; model picked for your hardware), MediaPipe selfie (Apache-2.0) | MatAnyone 2 (opt-in plugin in `plugins/rushes-matanyone2`, non-commercial) | full |
+| Skin | Rushes frequency separation on a MediaPipe face mesh (no generative model) | | full |
+| Background blur | Rushes bokeh: clean plate, disc blur in linear light, edge-aware composite; Video Depth Anything Small (Apache-2.0) for depth | | full |
+| Camera overlay | Rushes corner scorer + ffmpeg composite (rounded, circle, cut-out) | | full |
+| Motion graphics | HyperFrames (Apache-2.0, pinned): lower thirds, link, chapter and end cards | Remotion (plugin, source-available) | full |
+| Captions | pysubs2 (MIT) + libass (ISC), placed clear of faces and overlays | HyperFrames caption blocks (roadmap) | full |
+| Picture | ffmpeg (fit, denoise, LUT, grade) | auto-zoom (roadmap) | simple |
+| Render | ffmpeg, GPU encoder auto-pick with CPU fallback, lossless mezzanine for pixel stages | | full |
+| QA | ffmpeg ebur128 / blackdetect / freezedetect, Rushes gates (matte, skin, bokeh, overlays) | VMAF (informational), lip-sync check (roadmap) | full |
+| Thumbnails | real frames, matte cut-out, HTML templates, 320 px scorecard with RapidOCR | | full |
+| Package / shorts | Rushes packager, window finder | subject reframing with RF-DETR / MediaPipe (roadmap) | simple |
+| Publish | google-api-python-client (Apache-2.0), private by default | other platforms via the Publisher interface (roadmap) | full (YouTube) |
+
+Every component with its licence, hardware and update source is in the [component list](../components/README.md);
+[coverage](../reference/contract-coverage.md) says which ones Rushes calls today.
+
 ## Layers
 
 Stages run in this order, most fundamental first.
