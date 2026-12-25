@@ -175,3 +175,10 @@ def test_a_look_file_somebody_changed_is_no_look(tmp_path):
     ):
         held.write_text(json.dumps(good | change))
         assert save.load(file, _settings(file)) is None, change
+
+
+def test_one_word_at_a_time_is_another_look_than_whole_lines():
+    word, two = copy.deepcopy(CAPTIONS), copy.deepcopy(CAPTIONS)
+    word["values"]["text.single"], two["values"]["text.lines"] = _v(True), _v(2)
+    assert compare(CAPTIONS, word)["score"] < 90 and compare(CAPTIONS, two)["score"] < compare(CAPTIONS, CAPTIONS)["score"]
+    assert next(p for p in compare(CAPTIONS, word)["parts"] if p["part"] == "amount")["score"] == 0

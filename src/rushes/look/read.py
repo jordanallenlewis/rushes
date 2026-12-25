@@ -1160,7 +1160,8 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
         _put(out, "text.lines", lines, agree * enough, at, "")
         long = [max(p.rows, key=lambda r: len(r.letters)) for p in use]
         chars = [len(r.letters) + r.words - 1 for r in long]
-        # letters that touch or break up are counted wrong: the length of the line has to agree
+        # letters that touch or break up are counted wrong. Even where the length of the line agreed, only 93 of 100 counts were
+        # right on clips that were new to the reader (docs/design/look-copy.md): it is never sure, and the setting stays as it was
         steps = [[b.x - a.x for a, b in zip(r.letters, r.letters[1:]) if b.x - a.x - a.w <= r.space] for r in long]
         agree = float(
             np.mean(
@@ -1170,7 +1171,7 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
                 ]
             )
         )
-        _put(out, "text.chars", int(np.percentile(chars, 85 if n >= 10 else 100)), 0.9 * agree * enough, at, "")
+        _put(out, "text.chars", int(np.percentile(chars, 85 if n >= 10 else 100)), 0.65 * agree * enough, at, "")
         one = [sum(r.words for r in p.rows) == 1 and p.t1 - p.t0 < 1.2 for p in use]
         single, agree = _most(one)
         _put(out, "text.single", single, agree * enough, at, "")

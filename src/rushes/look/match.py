@@ -25,16 +25,16 @@ ENOUGH = 0.5  # with less of the look compared than this share of its weight, a 
 CHANCE = 0.3  # what two videos that have nothing to do with each other agree on (`python -m tests.look_set strangers`)
 COMMON = 0.25  # the weight of agreeing on what nearly every video has
 TITLES = {
-    "words": "How words are shown", "letters": "Letters", "case": "Capitals", "size": "Size of the letters", "place": "Where they stand",
+    "words": "How words are shown", "letters": "Letters", "case": "Capitals", "size": "Size of the letters", "place": "Where they stand", "amount": "How much at once",
     "ink": "Colour of the words", "accent": "Second colour", "edge": "Edge of the letters", "entrance": "How they come in",
     "shape": "Shape of the picture", "changes": "From one picture to the next", "pace": "Pace", "music": "Music", "hits": "Sounds on changes",
 }  # fmt: skip
-WEIGHT = {"words": 3, "letters": 4, "ink": 3, "accent": 2, "place": 2, "entrance": 2, "case": 1.5, "edge": 1, "size": 1, "shape": 1, "changes": 0.5, "pace": 0.5, "music": 1, "hits": 0.5}  # fmt: skip
+WEIGHT = {"words": 3, "letters": 4, "ink": 3, "accent": 2, "place": 2, "amount": 2, "entrance": 2, "case": 1.5, "edge": 1, "size": 1, "shape": 1, "changes": 0.5, "pace": 0.5, "music": 1, "hits": 0.5}  # fmt: skip
 
 # what each part is judged by: where one of these could not be told in either video, the part is not counted
 FROM = {
     "words": ["text.kind"], "letters": ["text.serif"], "case": ["text.upper"], "size": ["text.size"], "place": ["text.side"], "ink": ["colour.ink"],
-    "accent": ["colour.accent"], "edge": ["text.outline", "text.box"], "entrance": ["text.entrance"], "music": ["sound.music"], "hits": ["sound.hits"], "changes": ["change.kind"], "pace": ["rhythm.cuts_per_min"],
+    "accent": ["colour.accent"], "edge": ["text.outline", "text.box"], "entrance": ["text.entrance"], "music": ["sound.music"], "hits": ["sound.hits"], "changes": ["change.kind"], "amount": ["text.single", "text.lines"], "pace": ["rhythm.cuts_per_min"],
 }  # fmt: skip
 TOLD = 0.7  # as in `rushes.look.read.SURE`: what would be asked is not counted either
 
@@ -71,7 +71,7 @@ def _part(name: str, a: Callable, b: Callable) -> tuple[float, bool] | None:  # 
     both = words and b("text.kind") != "none"
     if name == "words":
         return float(a("text.kind") == b("text.kind")), a("text.kind") == "captions"
-    if name in ("letters", "case", "size", "place", "ink", "accent", "edge", "entrance") and not both:
+    if name in ("amount", "letters", "case", "size", "place", "ink", "accent", "edge", "entrance") and not both:
         return (0.0, False) if words else None
     if name == "letters":
         return _letters(a, b)
@@ -86,6 +86,13 @@ def _part(name: str, a: Callable, b: Callable) -> tuple[float, bool] | None:  # 
             return float(a("text.side") == b("text.side")), a("text.side") == "both"
         beside = a("text.side", "middle") == b("text.side", "middle")
         return _fall(abs(a("text.y") - b("text.y")), 0.03, 0.16) * (1.0 if beside else 0.5), a("text.y") > 0.84 and beside
+    if name == "amount":
+        if "large" in (a("text.kind"), b("text.kind")):
+            return None
+        if bool(a("text.single")) != bool(b("text.single")):
+            return 0.0, False
+        same = bool(a("text.single")) or a("text.lines", 1) == b("text.lines", 1)
+        return (1.0 if same else 0.3), not a("text.single") and a("text.lines", 1) == 1
     if name == "ink":
         light = all(v > 225 for v in rgb_of(a("colour.ink")))
         return _colour(a("colour.ink"), b("colour.ink")), light

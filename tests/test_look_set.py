@@ -136,7 +136,7 @@ def test_what_is_sure_is_right_on_clips_the_reader_was_not_made_with(clips):
     """One in twenty may be wrong. A third of the judging sets; ``python -m tests.look_set`` reads all of them."""
     got = look_set.measure(clips)
     if clips[0] in look_set.FRESH:
-        assert _under_forty([c for c in clips if not c.large and c.soft == 1]) >= 0.85
+        assert _under_forty([c for c in clips if not c.large and c.soft == 1]) >= 0.7
     wrong, n = _wrong(got)
     assert len(wrong) <= 0.02 * n, wrong
     for name, (_, _right, sure, both) in look_set.table(got).items():

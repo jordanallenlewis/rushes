@@ -47,33 +47,33 @@ HDR video are always asked, because its brightness is coded in another way.
 ffmpeg), two make the scenes, and the sounds come from two voices and two makers of music. The grounds are flat colours from black to
 white, busy drawings and public-domain footage; some copies are small or blurred; wide and upright. Captions stand in the middle or
 flush left, in one line or two, word by word or one word at a time, with an edge, a shadow, a dark or a coloured box, or as large type.
-The reader was made with four sets and corrected after a fifth, which is no longer kept. The table is of a sixth, read once after the
-last change to the reader. Its texts, two of its fonts, its highlight colours, flat grounds and drawings are new; its footage is the
+The reader was made with four sets and corrected after a fifth and a sixth, which are no longer kept. The table is of a seventh, read
+once after the last change to how anything is read. Its texts, two of its fonts, its highlight colours, flat grounds and drawings are new; its footage is the
 same few files, for there is no other in this repository.
 
 | Reading | Clips | Right | Said to be sure | Right when sure |
 |---|---|---|---|---|
-| Captions or large words | 84 | 100 % | 100 % | 100 % |
+| Captions or large words | 84 | 99 % | 94 % | 100 % |
 | No words (in the scenes) | 20 | 100 % | 65 % | 100 % |
-| Serifs | 84 | 99 % | 90 % | 99 % |
-| Bold | 83 | 87 % | 81 % | 100 % |
-| Narrow poster letters | 83 | 100 % | 87 % | 100 % |
-| Capitals | 82 | 99 % | 96 % | 100 % |
-| Size | 84 | 99 % | 89 % | 100 % |
-| Height in the picture | 72 | 99 % | 100 % | 99 % |
-| Side | 84 | 99 % | 100 % | 99 % |
-| Lines | 72 | 100 % | 99 % | 100 % |
-| One word at a time | 72 | 100 % | 100 % | 100 % |
-| Longest line | 68 | 100 % | 74 % | 100 % |
-| How they come in | 84 | 99 % | 86 % | 100 % |
-| Outline | 72 | 86 % | 53 % | 100 % |
-| Box | 72 | 94 % | 83 % | 100 % |
-| Colour of the words | 84 | 98 % | 89 % | 99 % |
-| Second colour | 84 | 99 % | 88 % | 100 % |
-| Its job | 72 | 99 % | 92 % | 100 % |
-| Ground | 32 | 100 % | 100 % | 100 % |
-| Large word: serifs | 12 | 100 % | 100 % | 100 % |
-| Large word: narrow | 12 | 92 % | 83 % | 100 % |
+| Serifs | 83 | 100 % | 92 % | 100 % |
+| Bold | 82 | 100 % | 91 % | 100 % |
+| Narrow poster letters | 82 | 99 % | 93 % | 99 % |
+| Capitals | 82 | 100 % | 93 % | 100 % |
+| Size | 83 | 99 % | 78 % | 98 % |
+| Height in the picture | 71 | 100 % | 94 % | 100 % |
+| Side | 83 | 92 % | 87 % | 99 % |
+| Lines | 71 | 100 % | 93 % | 100 % |
+| One word at a time | 71 | 100 % | 94 % | 100 % |
+| Longest line | 67 | 85 % | 0 % | - |
+| How they come in | 83 | 96 % | 65 % | 98 % |
+| Outline | 70 | 86 % | 54 % | 100 % |
+| Box | 70 | 100 % | 87 % | 100 % |
+| Colour of the words | 83 | 96 % | 88 % | 97 % |
+| Second colour | 82 | 98 % | 85 % | 99 % |
+| Its job | 70 | 99 % | 90 % | 100 % |
+| Ground | 31 | 100 % | 100 % | 100 % |
+| Large word: serifs | 12 | 100 % | 92 % | 100 % |
+| Large word: narrow | 12 | 100 % | 92 % | 100 % |
 | Colour of the box | 4 | 100 % | 100 % | 100 % |
 | Pace | 40 | 98 % | 70 % | 100 % |
 | Steps closer | 40 | 100 % | 70 % | 100 % |
@@ -87,8 +87,10 @@ same few files, for there is no other in this repository.
 | Sounds on changes | 30 | 100 % | 100 % | 100 % |
 | How far under | 15 | 100 % | 100 % | 100 % |
 
-Wrong and sure were 4 of about 1,350 values in the clips with words, in 3 clips: a mint highlight taken for the colour of the words, serifs on a
-bold plain face over footage, and the height and side of single words over a rocket engine. Nothing was wrong and sure in the scenes and sounds.
+Wrong and sure were 7 of about 1,140 values in the clips with words, in 6 clips, three of them set in a wide monospaced face: twice the
+colour of the words, and once each narrow letters, size, side, a missing second colour, and how the words come in. Nothing was wrong
+and sure in the scenes and sounds. The longest line came out right in 93 of 100 cases that had been called sure; since then it never is,
+and the setting for it stays as it was.
 
 Pace, steps and pushes are never sure in the clips with words, because those last under 10 s; the scenes judge them. The fast tests read
 a few made clips and check the rules one by one; the end-to-end tests read a third of the judging sets.
@@ -108,7 +110,7 @@ letters, colour of drawn paper, how far a step goes, share and order of drawn pa
 
 ## The match
 
-`rushes style-match <take> --look` reads the finished edit and compares 14 parts, only those that are sure in both. A trait that nearly every video has counts a
+`rushes style-match <take> --look` reads the finished edit and compares 15 parts, only those that are sure in both. A trait that nearly every video has counts a
 quarter when both have it. From the whole, 30 % is taken off for what unrelated videos agree on by chance. A part that could not be told
 in one of the two is shown and not counted, and so is a question nobody answered. What the person chose differently or changed later in
 the profile, and what Rushes has no setting for, is named with the reason and not counted. With less than half of the look left to
@@ -116,13 +118,14 @@ compare there is no score.
 
 | | Score |
 |---|---|
-| A video against itself, 37 made ones | 100; one has no score, because too little of it could be read |
+| A video against itself, 37 made ones | 100; six have no score, because too little of them could be read |
 | Five made references in unlike looks against each other | 0 to 5 |
-| Every second clip of the judging set (`python -m tests.look_set strangers`), 465 pairs | 9 in the middle, 91 % under 40, the highest 97 |
+| Every second clip of the judging set (`python -m tests.look_set strangers`), 325 pairs | 14 in the middle, 82 % under 40, the highest 100; 171 more pairs have no score |
 | An edit of the sample take against its own look, what was wanted left out | 80 or more, in `tests/test_look_e2e.py` |
 
-So one pair in eleven misses the aim of "an unrelated video under 40". The clips share faces, colours and places from a short list, so some pairs come out as twins by chance: the pair with 97
-has the same face, size, colour, height and entrance. A high score means "looks alike", not "was made from it".
+So about one pair in six misses the aim of "an unrelated video under 40". The clips share faces, colours and
+places from a short list, and some come out as twins by chance: the pair with 100 is one white and one cream word at a time in the same
+face, size, height and edge. A high score means "looks alike", not "was made from it".
 
 No person has yet picked references from results alone.
 
