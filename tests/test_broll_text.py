@@ -1,10 +1,27 @@
 """#194: captions over B-roll text (a year counter, chart axes) are lifted clear of it."""
 
-from PIL import Image
+import json
+import shutil
+import subprocess
+from pathlib import Path
 
-from rushes.broll_text import MAX_LIFT, lift_for_text, sample_offsets, span_text, text_in_frame, text_overlap
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from rushes.broll_text import (
+    MAX_LIFT,
+    TOP_THIRD,
+    lift_for_text,
+    lowest_unread,
+    sample_offsets,
+    span_text,
+    text_in_frame,
+    text_overlap,
+)
 from rushes.captions_place import cue_box
-from rushes.stages.qa import caption_broll_text_gate
+from rushes.fonts import BOLD
+from rushes.screen import tesseract_available
+from rushes.stages.qa import caption_band_gate, caption_broll_text_gate
 
 CFG = {"size": 0.05, "position": 0.915, "outline": 0.05, "shadow": 0.06, "bold": True, "box": 0.0, "lines": 2}
 W, H = 1920, 1080
@@ -103,6 +120,121 @@ def test_no_lift_into_an_overlay_or_past_the_limit():
     assert cues[0]["baseline"] == CFG["position"] and cues[0]["text_overlap"] > 0
 
 
+# ------------------------------------------------------------------------------------------------ #433: the first clear slot
+SPAN = [{"out0": 10.0, "out1": 14.0}]
+LOW = [b for _, b, _ in AXIS]  # a line near the bottom
+MIDDLE = [(0.35, y / 100, 0.3, 0.03) for y in range(62, 88, 4)]  # a short's own burned-in captions in the middle
+
+
+def choose(cues, text, whole=(), overlays=(), **kw):
+    n = lift_for_text(cues, SPAN, {0: text}, lambda a, b: list(overlays), CFG, W, H, lambda k: [*text, *whole], **kw)
+    return n, [c.get("slot") for c in cues]
+
+
+def test_text_at_the_bottom_and_in_the_middle_sends_the_captions_to_the_top():
+    """The lifted captions landed on the other text of the insert, and the run could not go on."""
+    cues = [placed(10.0, 11.0), placed(11.1, 13.0, ("a longer second cue", "on two rows"))]
+    assert choose(cues, [*LOW, *MIDDLE]) == (2, ["top", "top"])
+    for c in cues:
+        assert c["text_overlap"] == 0.0 and "warning" not in c and "no clear room" in c["slot_why"]
+        assert 0.05 - 1e-6 <= c["box"][1] and c["box"][1] + c["box"][3] <= TOP_THIRD
+        assert not any(text_overlap(c["box"], [t]) for t in [*LOW, *MIDDLE])
+    r = _QA()
+    caption_broll_text_gate(r, {"placement": {"text_probe": "tesseract", "cues": cues}})
+    assert r.gates["caption_broll_text"] is True
+
+
+def test_the_captions_stay_at_the_bottom_when_no_slot_is_clear():
+    title = (0.4, 0.1, 0.2, 0.05)
+    for blocked in ({"whole": [title]}, {"overlays": [(0.3, 0.0, 0.4, 0.2)]}, {"top_margin": 0.3}):
+        cues = [placed(10.0, 11.0)]
+        assert choose(cues, [*LOW, *MIDDLE], **blocked) == (0, ["bottom"]), blocked
+        assert cues[0]["baseline"] == CFG["position"] and "no other place is clear" in cues[0]["slot_why"]
+        assert "no clear baseline" in cues[0]["warning"]
+
+
+def test_the_first_clear_slot_wins_and_the_rest_of_the_frame_is_not_read():
+    def never(k):
+        raise AssertionError("the whole clip was read although a lower slot is clear")
+
+    for text, slot in ((LOW, "lifted"), ([(0.02, 0.86, 0.15, 0.03)], "bottom"), ([], "bottom")):
+        cues = [placed(10.0, 11.0)]
+        lift_for_text(cues, SPAN, {0: text}, lambda a, b: [], CFG, W, H, never)
+        assert cues[0]["slot"] == slot and cues[0]["slot_why"]
+
+
+def test_a_cue_that_runs_on_over_the_speaker_does_not_go_to_the_top():
+    cues = [placed(10.0, 12.0), placed(13.5, 15.0)]
+    assert choose(cues, [*LOW, *MIDDLE])[1] == ["top", "bottom"]
+    assert "warning" in cues[1]
+
+
+def test_the_band_check_accepts_the_top_slot_and_nothing_else_up_there():
+    from rushes.caption_band import band_for
+
+    band = band_for(CFG | {"max_chars": 32}, W, H).as_dict()
+    cues = [placed(10.0, 11.0)]
+    choose(cues, [*LOW, *MIDDLE])
+    top = {k: cues[0][k] for k in ("t0", "t1", "baseline", "box", "lifted", "slot")}
+    assert caption_band_gate({"band": band, "cues": [top]}, [], H)[0] is True
+    assert caption_band_gate({"band": band, "cues": [top | {"slot": "lifted"}]}, [], H)[0] is False
+    assert caption_band_gate({"band": band, "cues": [top | {"box": [0.3, 0.4, 0.4, 0.1]}]}, [], H)[0] is False
+    card = {"id": "c", "layer": "card", "out0": 10.0, "out1": 11.0, "box": {"x": 0.3, "y": 0.05, "w": 0.4, "h": 0.2}}
+    assert caption_band_gate({"band": band, "cues": [top]}, [card], H)[0] is False  # a card over the moved caption
+
+
+def test_every_cue_records_its_slot_and_the_reason():
+    from rushes.stages.captions import _slot
+
+    calm = placed(1.0, 2.0)
+    assert _slot(calm, CFG, []) == {"slot": "bottom", "slot_why": "the usual place"}
+    assert "not read" in _slot(placed(10.0, 11.0), CFG, SPAN)["slot_why"]
+    assert _slot(calm | {"baseline": 0.7}, CFG, [])["slot"] == "moved"
+    assert _slot(calm | {"slot": "top", "slot_why": "x"}, CFG, []) == {"slot": "top", "slot_why": "x"}
+
+
+def drawn_clip(path: Path, rows, ground=(18, 18, 22), size=44) -> dict:
+    """A clip with a line of text at every height in ``rows`` (share of the frame), on a dark ground."""
+    img = Image.new("RGB", (W, H), ground)
+    font = ImageFont.truetype(str(BOLD), size)
+    for y in rows:
+        ImageDraw.Draw(img).text((W / 2, y * H), "Heat waves by region 1995", font=font, fill=(240, 240, 240), anchor="mm")
+    img.save(path.with_suffix(".png"))
+    cmd = ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(path.with_suffix(".png")), "-t", "3", "-r", "10"]
+    subprocess.run([*cmd, "-pix_fmt", "yuv420p", str(path)], check=True)
+    return {"out0": 10.0, "out1": 13.0, "clip": str(path)}
+
+
+@pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
+def test_text_is_read_as_high_as_a_caption_can_be_lifted(tmp_path):
+    """Large type on two rows, on the higher line of an upright video: lifted, its top is above the lower 40 %."""
+    from rushes.stages.captions import _lift_for_broll_text
+
+    cfg = CFG | {"size": 0.06, "position": 0.8}
+    c = {"t0": 10.2, "t1": 11.4, "lines": ["in intense rainfall", "and in the heat"]}
+    c |= {"baseline": 0.8, "cx": 0.5, "box": cue_box(c, 0.8, cfg, W, H)}
+    span = drawn_clip(tmp_path / "clip.mp4", (0.56, 0.75))  # the lifted rows end up on the upper line
+    _lift_for_broll_text([c], [span], [], None, cfg, W, H)
+    assert c["slot"] == "top" and lowest_unread(cfg) < 0.5
+    assert lowest_unread(CFG | {"position": 0.95, "size": 0.03}) == 0.6
+
+
+@pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
+@pytest.mark.parametrize(
+    ("rows", "slot"),
+    [((0.4,), "bottom"), ((0.9,), "lifted"), ((0.66, 0.74, 0.82, 0.9), "top"), ((0.1, 0.66, 0.74, 0.82, 0.9), "bottom")],
+)
+def test_from_a_drawn_clip_to_the_first_clear_slot(tmp_path, rows, slot):
+    from rushes.stages.captions import _lift_for_broll_text
+
+    span = drawn_clip(tmp_path / "clip.mp4", rows)
+    cues = [placed(10.2, 11.4), placed(11.5, 12.8)]
+    assert _lift_for_broll_text(cues, [span], [], None, CFG, W, H) == "tesseract"
+    assert [c["slot"] for c in cues] == [slot] * 2
+    assert all((c["text_overlap"] == 0) != (len(rows) == 5) for c in cues)
+    json.dumps(cues)  # what goes into captions.json
+
+
 class _QA:
     def __init__(self):
         self.info, self.gates = {}, {}
@@ -138,7 +270,7 @@ def test_captions_stage_lifts_and_remeasures(monkeypatch, tmp_path):
     monkeypatch.setattr(screen, "tesseract_available", lambda: False)
     assert _lift_for_broll_text(cues, spans, [], None, CFG, W, H) == "none"
     monkeypatch.setattr(screen, "tesseract_available", lambda: True)
-    monkeypatch.setattr(bt, "span_text", lambda s, read, ocr: {0: [b for _, b, _ in AXIS]})
+    monkeypatch.setattr(bt, "span_text", lambda s, read, ocr, region: {0: [b for _, b, _ in AXIS]})
     activity = lambda t0, t1, box: {"luma": 200.0, "busy": 0.01}  # noqa: E731
     assert _lift_for_broll_text(cues, spans, [], activity, CFG, W, H) == "tesseract"
     assert cues[0]["lifted"] == "broll_text" and cues[0]["style"] == "halo" and cues[0]["busy"] == 0.01

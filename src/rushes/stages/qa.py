@@ -3915,10 +3915,11 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
 
     One move is the captions stage's own and is not drift: a cue it raised clear of text inside the B-roll under it
     (``lifted = "broll_text"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
-    hide), at most ``MAX_LIFT`` above the band's baseline, never lower. Those cues are listed in ``lifted`` and
+    hide), at most ``MAX_LIFT`` above the band's baseline or at the top of the frame (``slot = "top"``: the upper third),
+    never lower. Those cues are listed in ``lifted`` and
     their actual boxes are checked for overlays as well as the band (the room above the band is not reserved, so an
     overlay placed there after the lift would cover them). ``caption_broll_text`` judges the lift itself."""
-    from ..broll_text import MAX_LIFT  # noqa: PLC0415
+    from ..broll_text import MAX_LIFT, TOP_THIRD  # noqa: PLC0415
 
     if not placement.get("band"):
         return None, {}
@@ -3927,7 +3928,10 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
 
     def text_lift(c: dict) -> bool:
         rise = band.baseline - float(c["baseline"])
-        return c.get("lifted") == "broll_text" and bool(c.get("box")) and 0 < rise * H <= MAX_LIFT * H + tol
+        if c.get("lifted") != "broll_text" or not c.get("box") or rise <= 0:
+            return False
+        at_top = c.get("slot") == "top" and float(c["box"][1]) + float(c["box"][3]) <= TOP_THIRD
+        return at_top or rise * H <= MAX_LIFT * H + tol
 
     cues = [c for c in placement.get("cues") or [] if "baseline" in c]
     off = [c for c in cues if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6]

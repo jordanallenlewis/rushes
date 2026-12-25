@@ -1,0 +1,1 @@
+Captions raised over a clip with its own text no longer land on other text in that clip: they take the first clear place, just above the text or at the top, and stay at the bottom only when nothing is clear. `captions.json` says which place each caption took and why.

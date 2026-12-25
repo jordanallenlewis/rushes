@@ -536,8 +536,8 @@ GATE_HELP: dict[str, GateHelp] = {
         None,
         "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
         "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
-        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
-        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text, or moves them to "
+        "the top); if no place is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
         rerun_from="captions",
     ),
     "card_broll_text": GateHelp(
