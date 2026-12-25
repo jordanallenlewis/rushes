@@ -138,7 +138,7 @@ def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadM
         jobs = max(1, min(jobs, int(CARD_SHARE * memory[0] * 1.048576 // most)))
     if jobs == 1:
         # as it always was, unless that many decoder threads would not fit: then fewer pictures are held
-        free = window_mb(windows[0], sources, read_mb, share + 1) <= ctx.memory_room_gb() * 1000
+        free = max(window_mb(w, sources, read_mb, share + 1) for w in windows) <= ctx.memory_room_gb() * 1000
         return Plan(windows, 1, None if free else 1, read_mb)
     return Plan(parts, jobs, max(THREADS, ceil(share / jobs)), read_mb)
 
@@ -178,8 +178,17 @@ class _Room:
         taken = sum(j.need for j in self.running) * self.ratio
         if taken + need * self.ratio > self.ctx.memory_room_gb() * 1000:
             return False
-        keep = max(KEEP_FREE_MB, KEEP_FREE_SHARE * total_ram_gb() * 1000)
-        return free_memory_bytes() / 1e6 - ahead - keep >= need * self.ratio
+        return self.unused() - ahead >= need * self.ratio
+
+    def unused(self) -> float:
+        """MB nothing on the computer uses, less what is left alone."""
+        return free_memory_bytes() / 1e6 - max(KEEP_FREE_MB, KEEP_FREE_SHARE * total_ram_gb() * 1000)
+
+    def threads_alone(self, reckon: Callable[[int], float], most: int) -> int:
+        """Threads for a window that starts with none beside it. It runs however little memory there is, so with less than
+        it is reckoned to take (``reckon(threads)``) it gets fewer: each holds pictures of its own."""
+        limit = min(self.ctx.memory_room_gb() * 1000, self.unused())
+        return next((k for k in range(most, 1, -1) if reckon(k) * self.ratio <= limit), 1)
 
 
 def compose_all(
@@ -254,6 +263,8 @@ def _side_by_side(
                     alone = i in again
                     left = len(waiting) + len(going)  # the last ones share the threads that would stand idle
                     threads = places // min(todo.jobs, left)
+                    if not going:
+                        threads = room.threads_alone(lambda k, i=i: window_mb(windows[i], sources, todo.read_mb, k), threads)
                     need = window_mb(windows[i], sources, todo.read_mb, threads)
                     if going and (alone or not room.fits(need)):
                         break

@@ -239,6 +239,33 @@ def test_no_piece_starts_into_memory_that_is_not_there(ctx, tmp_path, monkeypatc
     assert fake.most == 4
 
 
+def test_one_piece_at_a_time_reckons_with_the_heaviest(ctx, tmp_path, monkeypatch):
+    """The first window reads one file, a later one eight: that one decides whether each file may have all threads."""
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source("a.mp4", 0, 30))])
+    S.base += [(30 + 3 * k, Source(f"{k}.mp4", 0, 3)) for k in range(8)] + [(54, Source("a.mp4", 30, 30))]
+    S.pre = ["hqdn3d"]  # not split
+    ws = [Window(a / FPS, b / FPS, a, b, ()) for a, b in ((0, 30), (30, 54), (54, 84))]
+    light, heavy = (several.window_mb(w, S, 12.0, 5) for w in ws[:2])
+    assert heavy > 3 * light
+    monkeypatch.setattr(several, "THREADS", 5)  # (two at once do not fit)
+    ctx.room_gb = lambda: 1.5 * light / 1000
+    assert several.plan(ctx, ws, S, 12.0) == several.Plan(ws, 1, 1, 12.0)
+    assert several.plan(ctx, [ws[0]], S, 12.0).threads is None
+
+
+def test_a_piece_that_starts_alone_gets_the_threads_that_fit(ctx, tmp_path, monkeypatch):
+    """One always runs, but the last one does not take the threads of all places when the memory for them is gone."""
+    ws = windows_of(1)
+    todo = several.Plan(ws, 4, 2, 12.0)
+    by_threads = {k: several.window_mb(ws[0], plain(30), 12.0, k) for k in range(1, 9)}
+    monkeypatch.setattr(several, "total_ram_gb", lambda: 8.0)
+    for free, want in ((10_000, 8), (by_threads[3] + 1, 3), (0, 1)):
+        monkeypatch.setattr(several, "free_memory_bytes", lambda free=free: int((free + several.KEEP_FREE_MB) * 1e6))
+        fake = Fake(monkeypatch)
+        several.compose_all(ctx, todo, plain(30), None, ENC, tmp_path, (0.0, 0.8))
+        assert fake.by_start == [want]
+
+
 def test_pieces_that_take_more_than_reckoned_hold_the_next_back(ctx, monkeypatch):
     ctx.profile.values["hardware.max_memory_gb"] = 1.0
     monkeypatch.setattr(several, "free_memory_bytes", lambda: 10**12)
