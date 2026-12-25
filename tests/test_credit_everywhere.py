@@ -1,7 +1,8 @@
 """No picture of somebody else leaves Rushes without the credit its terms ask for, whichever way the video goes (#1100).
 
-``WAYS`` is every way out; ``test_every_way_out_names_whom_it_owes`` walks them all over one finished run. A new command
-or agent tool must be put into ``COMMANDS`` or ``TOOLS`` first, so that nobody adds a way out without a thought for it.
+``WAYS`` is every way out of one finished run; ``test_every_way_out_names_whom_it_owes`` walks them all. A new command must be
+put into ``GOES`` or ``STAYS`` first, and a new agent tool or address of the studio that makes a video fails a test, so
+that nobody adds a way out without a thought for it.
 """
 
 from __future__ import annotations
@@ -409,6 +410,104 @@ def test_the_final_check_looks_at_an_opener_too(tmp_path):
     assert gates() == {"picture_sources": False}
 
 
+@needs_ffmpeg
+def test_a_real_wall_and_what_the_commands_say(tmp_path, capsys):
+    """``rushes montage`` and ``rushes export`` as a person runs them: the credits lie there and the last line says so."""
+    from PIL import Image
+
+    take = tmp_path / "take"
+    for n, name in enumerate(["a.jpg", "b.jpg"]):
+        p = take / "found" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (320, 180), (80 * n, 90, 60)).save(p)
+        sources.write(p, {**_doc(["walk.mkv", "ice.jpg"][n]), "sha256": sources.sha256(p)})
+    out = tmp_path / "wall.mp4"
+    sets = ["montage.source=found", "montage.max_tiles=4", "render.width=320", "render.height=180", "render.fps=30"]
+    capsys.readouterr()
+    assert main(["montage", str(take), "--out", str(out), *[x for v in sets for x in ("--set", v)]]) == 0
+    assert "publish it with the text of" in capsys.readouterr().out
+    _names_all(owed.beside(out).read_text(encoding="utf-8"), ["walk.mkv", "ice.jpg"])
+    (tmp_path / "second").mkdir()
+    ctx = _finished(tmp_path / "second")
+    write_artifact(ctx.w("broll.json"), "broll", {"spans": [], "dropped": [], "inserts": {}})
+    ctx.profile.values["render.outro"] = str(out)  # the wall as the end of another video
+    _names_all(_package(ctx)["snippet"]["description"], ["walk.mkv", "ice.jpg"])
+
+
+@needs_ffmpeg
+def test_export_says_that_credits_go_along(tmp_path, capsys):
+    ctx = _finished(tmp_path)
+    capsys.readouterr()
+    assert main(["export", str(ctx.take), "--format", "resolve"]) == 0
+    assert "credits.txt in it" in capsys.readouterr().out
+
+
+@needs_ffmpeg
+def test_a_voiceover_of_a_found_film_keeps_its_source(tmp_path, monkeypatch):
+    from rushes import generate, voiceover
+
+    from .footage_fake import make_film
+
+    film = sources.folder(tmp_path) / "commons-walk-0a0a0a0a.mkv"
+    film.parent.mkdir()
+    make_film(film, 3)
+    voice = tmp_path / "v.wav"
+    import numpy as np
+    import soundfile as sf
+
+    sf.write(voice, np.full(voiceover.SR, 0.1, np.float32), voiceover.SR)
+    said = type("Said", (), {"path": voice, "provider": "x", "model": "y", "cached": False, "notices": []})()
+    monkeypatch.setattr(generate, "voice", lambda *a, **k: said)
+    with pytest.raises(RushesError, match="nobody knows where"):
+        voiceover.build(film, "0:00 Hello there.", tmp_path / "no")
+    sources.write(film, {**_doc("walk.mkv"), "sha256": sources.sha256(film)})
+    voiceover.build(film, "0:00 Hello there.", tmp_path / "new")
+    (tmp_path / "run" / "work").mkdir(parents=True)
+    jsave(tmp_path / "run" / "work" / "ingest.json", {"main": str(tmp_path / "new" / voiceover.TAKE_VIDEO)})
+    _names_all(owed.block(owed.of_run(tmp_path / "run", {}.get)), ["walk.mkv"])
+
+
+@needs_ffmpeg
+def test_footage_the_profile_tags_itself_is_credited_in_a_short(tmp_path):
+    from rushes import credit as CR
+    from rushes.stages import shorts
+
+    text = "Footage: Old Town Museum"
+    ctx = _finished(tmp_path, **{"graphics.credit": {"text": text}})
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    broll["inserts"]["free.mkv"]["credit"] = True
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": {}})
+    assert ctx.w("broll.json") in shorts._inputs(ctx) and "graphics.credit" in shorts._key_values(ctx, {})
+    ctx.w("overlays/graphics.json").unlink()  # the line of the wide video had no place
+    (short,) = _run_shorts(ctx)
+    (line,) = [o for o in short["overlays"] if o["kind"] == CR.KIND]
+    assert line["host"] == "broll-0003"
+    assert text in ctx.o("short_1.txt").read_text(encoding="utf-8")
+
+
+@needs_ffmpeg
+def test_a_short_cut_from_the_recording_alone_owes_nothing(tmp_path):
+    from rushes.stages import shorts
+
+    ctx = _finished(tmp_path, **{"shorts.fit": "blur"})
+    (short,) = _run_shorts(ctx)
+    assert short["shown"] == {} and "credits" not in short and not ctx.o("short_1.txt").exists()
+    note = sources.beside(ctx.take / "take.mp4")
+    sources.write(ctx.take / "take.mp4", {**_doc("walk.mkv"), "sha256": sources.sha256(ctx.take / "take.mp4")})
+    assert note in shorts._inputs(ctx)
+
+
+@needs_ffmpeg
+def test_the_credits_leave_room_for_the_text_of_the_video(tmp_path):
+    ctx = _finished(tmp_path)
+    ctx.profile.values["package.description"] = "{lead} " + "word " * 700
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    many = {f"f{n}": {**_doc("walk.mkv"), "maker": f"Person {n}", "page": f"{WIKI}Walk_{n}.webm"} for n in range(9)}
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": many})
+    text = _package(ctx)["snippet"]["description"]
+    assert len(text) <= owed.MOST and not owed.unnamed(text, many)
+
+
 def test_a_reel_used_as_an_opener_brings_its_credits(tmp_path):
     reel = tmp_path / "reel.mp4"
     reel.write_bytes(b"x")
@@ -418,11 +517,12 @@ def test_a_reel_used_as_an_opener_brings_its_credits(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------- nobody adds a way unseen
-GOES = {"publish", "export", "showcase", "montage", "run"}  # run writes out/: the description, a Short's text
+# run writes out/: the description, a Short's text; voiceover makes a new recording of an old one
+GOES = {"publish", "export", "showcase", "montage", "run", "voiceover"}
 STAYS = {
     "agent", "bench", "cache", "contract", "deps", "doctor", "draft", "edits", "eval", "examples", "feedback", "footage", "keep",
     "log", "look", "mcp", "models", "profile", "project", "qa", "review", "review-pack", "select", "serve", "setup", "signoff",
-    "skills", "stages", "status", "storyboard", "style", "style-match", "telemetry", "thread", "tools", "version", "voiceover",
+    "skills", "stages", "status", "storyboard", "style", "style-match", "telemetry", "thread", "tools", "version",
     "worker",
 }  # fmt: skip
 
@@ -433,14 +533,33 @@ def test_every_command_was_thought_about():
     assert set(sub.choices) == GOES | STAYS
 
 
+def test_no_address_of_the_studio_sends_a_video_anywhere():
+    """What the studio gives out is the files of a run: its texts carry the credit. A new address must be thought about."""
+    from rushes.serve.spec import ENDPOINTS
+
+    words = ("publish", "upload", "export", "showcase", "montage", "share", "voiceover")
+    makes = {path for _, path, _ in ENDPOINTS if any(w in path for w in words)}
+    assert makes == MAKES
+
+
+MAKES = {
+    "/api/profiles/{profile}/publish",  # a style, never a video
+    "/api/takes/{take}/upload/{name}",  # a recording into the project
+}  # fmt: skip
+
+
 def test_no_agent_tool_publishes_and_the_ones_that_run_leave_the_credit():
-    """Over MCP a video leaves as a run's files (WAYS: by hand) or an export; publishing is the person's."""
+    """Over MCP a video leaves as a run's files (WAYS: by hand): ``rushes_export`` renders the video of a run, with its
+    description beside it, and sends nothing. Publishing is the person's."""
     pytest.importorskip("mcp")
     from rushes.agent.tools import tool_table
 
     names = {t["name"] for t in tool_table()}
     makes = {n for n in names if any(w in n for w in ("publish", "upload", "export", "showcase", "montage"))}
     assert makes <= {"rushes_export"}, "a new way out for agents: give it a credit and a place in WAYS"
+    from rushes.agent.tools import TOOLS
+
+    assert TOOLS["rushes_export"].argv({"take": "x"})[0] == "run"
 
 
 def test_the_reader_of_a_recorded_profile(tmp_path):

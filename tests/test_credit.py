@@ -316,3 +316,11 @@ def test_a_wrapped_line_loses_no_letter(text):
     got = CR.wrap(text, 40, 500)
     assert got.replace("\n", "").replace(" ", "") == text.replace(" ", "")
     assert not text or CR.measure(got, 40)[0] <= 500
+
+
+def test_a_found_clips_line_does_not_stand_for_the_profiles_own(ctx_factory):
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"found": True}}, **CAPTION_KEYS)  # no text of its own
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], {"walk.mkv"})  # but the profile tags the clip too
+    _sources(ctx)
+    _run(ctx)
+    assert _gate(ctx).gates["credit_shown"] is False

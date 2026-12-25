@@ -169,9 +169,9 @@ def _on_the_way(link: Path) -> set[Path]:
     at = link
     for _ in range(41):  # as many as a system follows
         if not at.is_symlink():
-            return out | {link.resolve().parent}
+            return out | {link.resolve(), link.resolve().parent}
         at = Path(os.path.abspath(at.parent.resolve() / os.readlink(at)))
-        out.add(at.parent)
+        out |= {at, at.parent}
     raise OSError("links that go round in a circle")
 
 

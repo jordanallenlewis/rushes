@@ -50,7 +50,7 @@ it. NASA does not allow the names or faces of its present staff in advertising.
 The file goes into `found` in the project folder, so it is never taken for a recording. Beside it lies
 `<name>.source.json`: address, page, maker, terms, the day it came, and its checksum. Rushes keeps the picture without
 encoding it again. It drops the sound and hidden data. A film with non-square points, half pictures or a turned picture is
-encoded once, because the later steps would show it squeezed. A photo is saved again as a JPEG at high quality, at most
+encoded once, because the later steps would show it squeezed. So is an old film that cannot be copied as it is. A photo is saved again as a JPEG at high quality, at most
 7680 px long.
 
 - **Description.** Where the terms ask for credit, Rushes adds it under "Footage": title, maker, licence, its address and
@@ -59,7 +59,8 @@ encoded once, because the later steps would show it squeezed. A photo is saved a
 - **Shorts.** A Short gets the credits of the pictures it shows. `rushes publish --short` sends them. If you upload a Short
   yourself, copy the text under it in **Outputs**, or take `out/short_1.txt`.
 - **Other ways out.** A timeline for another editor has `credits.txt` in its zip. A reel (`rushes showcase`) and a wall
-  (`rushes montage`) have a `.credits.txt` beside them. A found file, a reel or a wall that you use as intro or outro is credited
+  (`rushes montage`) have a `.credits.txt` beside them. A take made with `rushes voiceover` keeps the source of its
+  recording. Rushes cannot know a video that you copied somewhere else without the files beside it. A found file, a reel or a wall that you use as intro or outro is credited
   as well. None of them is made while a picture in it has lost its source.
 - **On screen.** Set `graphics.credit = { found = true }` with `graphics.enabled = true`
   ([credit footage](credit-footage.md)). A Short then shows the line too, or leaves the picture out where the line has no
@@ -82,7 +83,7 @@ are links to. Mark that folder as well.
 ## Limits
 
 A search takes at most 20 seconds in all, and a library that does not answer, or not for every result, is named. A video may
-have 2 GB and take 30 minutes, a photo 200 MB. Checking a file ends after 20 seconds and a little more for each megabyte, at
+have 2 GB and take 30 minutes, a photo 200 MB. Each step of checking a file ends after 20 seconds and a little more for each megabyte, at
 most ten minutes. Files come only over https, from the addresses each library uses, never from a private network.
 What arrives is checked by its content before anything else opens it. What a killed download left goes with the next search.
 
@@ -92,8 +93,9 @@ it, it goes by the library's captions, and then by the steadiest shot.
 ## Add a library
 
 Write a small class in `src/rushes/footage/libraries.py`: its name, its hosts, where its pages are, and `ask`, which turns
-its answer into rows. Rows without a page at that library, or with terms Rushes does not know, are left out by themselves. Add it to `LIBRARIES`, and put one of its answers into `tests/data/footage/answers.json`. The shared tests in
-`tests/test_footage_libraries.py` then check it without a network. Read the library's own rules first. These were read on
+its answer into rows. Rows without a page at that library, or with terms Rushes does not know, are left out by themselves. Add it to `LIBRARIES`, put one of its answers into `tests/data/footage/answers.json`, and let the stand-in in
+`tests/footage_fake.py` give it for the library's host. The shared tests in `tests/test_footage_libraries.py` then check it
+without a network. Read the library's own rules first. These were read on
 25 December 2026:
 
 - NASA: [interface](https://images.nasa.gov/docs/images.nasa.gov_api_docs.pdf),

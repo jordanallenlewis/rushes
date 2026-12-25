@@ -5,7 +5,7 @@ import { BoardSession } from '../../../src/lib/boardSession.svelte';
 import type { BoardAnswer } from '../../../src/lib/storyboard';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-const asked = [{ id: 'nasa', name: 'NASA', site: '' }, { id: 'prelinger', name: 'Prelinger Archives', site: '' }];
+const asked = [{ id: 'nasa', name: 'NASA', site: '', kinds: ['video', 'photo'] }, { id: 'prelinger', name: 'Prelinger Archives', site: '', kinds: ['video'] }];
 const row = { id: '0123456789abcdef', kind: 'video', title: 'Ice', page: 'https://example.org/ice', maker: 'Jane', library: 'NASA', terms: { id: 'CC-BY-4.0', label: 'CC BY 4.0', url: 'https://example.org/by', credit: true, note: '' }, seconds: 12, width: 640, height: 360, bytes: 5e6, people: true, picture: false, preview: false, file: null };
 const file = { id: row.id, file: 'nasa-ice.mkv', kind: 'clip', seconds: 12, stretches: [{ from: 3, seconds: 4, why: 'a steady shot' }, { from: 7, seconds: 4, why: 'a steady shot' }], source: { title: 'Ice', credit: '“Ice” by Jane' } };
 
@@ -32,6 +32,9 @@ it('asks nobody before Search is pressed, and says what is sent and where', asyn
   const { client } = open();
   await waitFor(() => expect(screen.getByLabelText('Search words')).toHaveValue('old ice'));
   expect(screen.getByText(/Only these words are sent, to NASA and Prelinger Archives/)).toBeInTheDocument();
+  await fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
+  expect(screen.getByText(/Only these words are sent, to NASA\./)).toBeInTheDocument();
+  await fireEvent.click(screen.getByRole('button', { name: 'Videos' }));
   expect(client.footageFind).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   expect(client.footageFind).toHaveBeenCalledWith('take', 'profile', 'old ice', 'video');

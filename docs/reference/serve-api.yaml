@@ -1881,7 +1881,7 @@ paths:
   /api/takes/{take}/footage:
     get:
       tags: [serve]
-      summary: "Find footage (#1100): {private, asked: [{id, name, site}], words, seconds, coming}. Asks nobody"
+      summary: "Find footage (#1100): {private, asked: [{id, name, site, kinds}], words, seconds, coming}. Asks nobody"
       description: |
         words: what to search with for ?part=<id>, from what is said there. coming: the file on its way or the last one,
         {id, part, state: coming|stopping|done|failed|stopped, got, total, error, file}; file, once done: {id, file, kind:

@@ -191,8 +191,8 @@ def shown(take: Path, row: dict[str, Any], here: dict[tuple[str, str], str]) -> 
     }  # fmt: skip
 
 
-def asked() -> list[dict[str, str]]:
-    return [{"id": x.id, "name": x.name, "site": x.site} for x in libraries.LIBRARIES]
+def asked() -> list[dict[str, Any]]:
+    return [{"id": x.id, "name": x.name, "site": x.site, "kinds": list(x.kinds)} for x in libraries.LIBRARIES]
 
 
 def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VIDEO) -> dict[str, Any]:

@@ -16,7 +16,7 @@ export interface FoundList { words: string; kind: FootageKind; asked: string[]; 
 export interface Stretch { from: number; seconds: number; why: string }
 export interface Brought { id: string; file: string; kind: 'clip' | 'still'; seconds: number | null; stretches: Stretch[]; source: { title: string; credit: string } }
 export interface Coming { id: string; part: string; state: 'coming' | 'stopping' | 'done' | 'failed' | 'stopped'; got: number; total: number; error: string; file: Brought | null }
-export interface FootagePanel { private: boolean; asked: { id: string; name: string; site: string }[]; words: string; seconds: number | null; coming: Coming | null }
+export interface FootagePanel { private: boolean; asked: { id: string; name: string; site: string; kinds: FootageKind[] }[]; words: string; seconds: number | null; coming: Coming | null }
 
 /** Whether a file is still on its way, or being taken away again. */
 export const underWay = (c: Coming | null): boolean => c?.state === 'coming' || c?.state === 'stopping';

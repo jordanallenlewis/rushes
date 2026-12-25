@@ -1,7 +1,7 @@
 """The public libraries Rushes can ask, one small adapter each (#1100). None needs a key or an account.
 
 To add one: subclass ``Library``, name its hosts and where its pages are, turn its answer into ``Found`` rows with
-``terms.of`` in ``ask``, add it to ``LIBRARIES`` and put an answer of it into ``tests/test_footage_libraries.py``. An adapter only reads: ``get`` (``net``)
+``terms.of`` in ``ask``, add it to ``LIBRARIES`` and put an answer of it into ``tests/data/footage/answers.json``. An adapter only reads: ``get`` (``net``)
 is handed in, so a test needs no network. What the adapters rely on was read at the source on 25 December 2026; the
 addresses are in docs/how-to/find-footage.md.
 

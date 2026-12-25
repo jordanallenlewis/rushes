@@ -26,7 +26,7 @@
   let input = $state<HTMLInputElement>();
   let video = $state<HTMLVideoElement>();
   let gone = false;
-  const names = $derived((panel?.asked ?? []).filter((a) => kind === 'video' || a.id !== 'prelinger').map((a) => a.name));
+  const names = $derived((panel?.asked ?? []).filter((a) => a.kinds.includes(kind)).map((a) => a.name));
   const hold = $derived(brought ? holdOf(length, from, brought.kind === 'clip' ? brought.seconds : null) : 0);
   const last = $derived(brought?.kind === 'clip' ? Math.max(0, (brought.seconds ?? 0) - Math.min(length, brought.seconds ?? 0)) : 0);
   const said = (e: unknown) => (e instanceof Error ? e.message : 'Rushes is not reachable.');

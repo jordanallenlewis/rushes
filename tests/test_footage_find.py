@@ -225,3 +225,12 @@ def test_two_searches_at_once_tidy_up_together(take, run, prof, monkeypatch):  #
     monkeypatch.setattr(find, "KEEP", 1)
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(lambda _: find.find(take, run, prof, "glacier"), range(40)))
+
+
+def test_a_search_takes_away_what_a_killed_download_left(take, run, prof, monkeypatch):  # noqa: F811
+    stand_in(monkeypatch)
+    left = find.scratch(take) / ("ab" * 16)
+    left.mkdir(parents=True)
+    (left / "raw").write_bytes(b"x")
+    find.find(take, run, prof, "glacier")
+    assert not left.exists()

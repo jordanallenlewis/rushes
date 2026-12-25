@@ -222,6 +222,9 @@ def test_a_chain_of_links_through_a_private_take_counts(take, web, tmp_path):  #
     (other / "walk.mp4").symlink_to("../root/harbour/walk.mp4")
     private(take)
     assert (other / "walk.mp4").exists() and ask(other) == 2 and not web.asked
+    (folder := tmp_path / "folder").mkdir()
+    (folder / "clips").symlink_to(take)  # the whole private take as a folder inside another
+    assert ask(folder) == 2 and not web.asked
     (loop := tmp_path / "loop").mkdir()
     (loop / "a.mp4").symlink_to(loop / "b.mp4")
     (loop / "b.mp4").symlink_to(loop / "a.mp4")

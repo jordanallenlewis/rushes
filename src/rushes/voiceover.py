@@ -169,10 +169,13 @@ def build(
 
     Raises ValueError for a bad script and RuntimeError (with every provider notice) when a line cannot be spoken."""
     from . import generate  # noqa: PLC0415
+    from .footage import owed  # noqa: PLC0415
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .source_tags import DROP  # noqa: PLC0415
 
     sections = parse_script(script)
+    shown = owed.of_file(recording)
+    owed.refuse_unknown(shown)
     info = probe(recording)
     vs = video_stream(info)
     if vs is None:
@@ -237,5 +240,8 @@ def build(
         "lines": records,
         "holds": plan["holds"],
     }
+    if shown:  # whose pictures it shows goes along with them (rushes.footage.owed reads it here)
+        note = (out / TAKE_VIDEO).with_suffix(".json")
+        note.write_text(json.dumps({"sources_shown": shown}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc
