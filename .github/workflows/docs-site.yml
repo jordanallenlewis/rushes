@@ -1,17 +1,20 @@
 name: Docs site
-# The pages under docs/ as a website (scripts/docs_site.py). Every pull request builds it in tests/test_docs_site.py;
-# this workflow builds it from main and publishes it on GitHub Pages.
+# The pages under docs/ as a website (scripts/docs_site.py), and the tutorials word for word. A pull request that touches
+# them runs both here; from main the site is also published on GitHub Pages. That the pages are true is a test
+# (tests/test_docs_true.py), which runs on every pull request.
 # To switch publishing on, once: Settings > Pages > Source "GitHub Actions", then add the repository variable
 # DOCS_SITE with the value "on" (Settings > Secrets and variables > Actions > Variables). Until then it only builds.
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", ".github/workflows/docs-site.yml"]
+    paths: ["docs/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", "site/assets/fonts/**", ".github/workflows/docs-site.yml"]
+  pull_request:
+    paths: ["docs/**", "examples/sample-take/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", "tests/test_docs_tutorials.py", ".github/workflows/docs-site.yml"]
   workflow_dispatch:
 permissions: {}
 concurrency:
-  group: docs-site
-  cancel-in-progress: false
+  group: docs-site-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,11 +30,25 @@ jobs:
       - name: Build
         run: uv run --only-group dev python scripts/docs_site.py --out build/docs-site --url "$URL"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        if: ${{ vars.DOCS_SITE == 'on' }}
+        if: ${{ vars.DOCS_SITE == 'on' && github.ref == 'refs/heads/main' }}
         with: {path: build/docs-site}
+  tutorials:
+    # With the plain install the tutorials ask for: no extras.
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: false}
+      - name: System tools (ffmpeg, fonts)
+        run: .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig
+      - name: Every command of docs/tutorials, in order
+        run: uv run --group dev pytest -q -n 2 tests/test_docs_tutorials.py --durations=5
   publish:
     needs: build
-    if: ${{ vars.DOCS_SITE == 'on' }}
+    if: ${{ vars.DOCS_SITE == 'on' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions: {pages: write, id-token: write}
     timeout-minutes: 10

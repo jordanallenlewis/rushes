@@ -55,6 +55,13 @@ function score([url, title, heading, words], terms) {
   return heading === title ? sum + 3 : sum;
 }
 
+// The words around the first hit.
+function part(words, terms) {
+  const at = Math.max(0, ...terms.map((t) => words.toLowerCase().indexOf(t)));
+  const from = at < 80 ? 0 : words.indexOf(" ", at - 60) + 1;
+  return (from ? "… " : "") + words.slice(from, from + 150) + (words.length > from + 150 ? " …" : "");
+}
+
 function choose(i) {
   const items = [...list.querySelectorAll("[role=option]")];
   chosen = items.length ? (i + items.length) % items.length : -1;
@@ -101,7 +108,7 @@ async function search() {
       a.tabIndex = -1;
       a.append(heading);
       const small = document.createElement("small");
-      small.textContent = heading === title ? words : title;
+      small.textContent = heading === title ? part(words, terms) : `${title}: ${part(words, terms)}`;
       a.append(small);
       li.append(a);
       list.append(li);
@@ -117,8 +124,11 @@ input.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     choose(e.key === "ArrowDown" ? chosen + 1 : chosen < 0 ? -1 : chosen - 1);
-  } else if (e.key === "Enter") list.querySelectorAll("a")[Math.max(chosen, 0)]?.click();
+  } else if (e.key === "Enter" && !list.hidden) list.querySelectorAll("a")[Math.max(chosen, 0)]?.click();
   else if (e.key === "Escape") close();
+});
+document.querySelector(".find").addEventListener("focusout", (e) => {
+  if (!e.currentTarget.contains(e.relatedTarget)) close();
 });
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".find")) close();

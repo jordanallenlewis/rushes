@@ -121,7 +121,7 @@ rushes status <take>                            # stage table for a take
 A file named `edits.json` in the take folder lets a human or an agent override decisions without touching the profile:
 
 ```json
-{"cut": [12, 13], "keep": [4], "chapters": [{"id": 0, "title": "Intro"}, {"id": 21, "title": "Setup"}], "cards": [{"phrase": "the field note", "url": "https://example.com/note", "screenshot": "sources/note.png"}]}
+{"cut": [12, 13], "keep": [4], "chapters": [{"id": 0, "title": "Intro"}, {"id": 21, "title": "Setup"}], "cards": [{"phrase": "the field note", "url": "https://example.com/note"}]}
 ```
 
 - `cut`: sentence ids to drop from the edit (read by `cut`).
@@ -129,7 +129,9 @@ A file named `edits.json` in the take folder lets a human or an agent override d
 - `chapters`: replaces generated chapters; ids are sentence ids (read by `plan`).
 - `cards`: adds explicit source phrase/URL mappings or vetoes one reviewed source card (read by `cards`).
 
-Sentence ids are the numbers in `work/transcript.txt` and `work/sentences.json`. The cache keys of `plan`, `cut` and `scan` include `edits.json`, so changing it re-runs them.
+Sentence ids are the numbers in `work/transcript.txt` and `work/sentences.json`. The file can hold more than these four:
+[every kind of edit](../reference/edits.md) lists them all with the steps each one makes again. A stage runs again only
+when a part of the file that it reads has changed.
 
 ## Updating tools
 

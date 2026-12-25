@@ -67,3 +67,28 @@ def test_a_folder_with_other_files_is_left_alone(tmp_path):
     with pytest.raises(SystemExit):
         docs_site.main(["--out", str(tmp_path)])
     assert (tmp_path / "mine.txt").is_file()
+
+
+def test_a_failed_build_leaves_the_last_site(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    assert docs_site.main(["--out", str(out)]) == 0
+    (out / "old.txt").write_text("from the build before")
+    monkeypatch.setattr(docs_site, "broken", lambda *_: ["a.html: gone.html is not on the site"])
+    assert docs_site.main(["--out", str(out)]) == 1
+    assert (out / "old.txt").is_file() and (out / "index.html").is_file()
+    monkeypatch.undo()
+    assert docs_site.main(["--out", str(out)]) == 0
+    assert not (out / "old.txt").exists() and [p.name for p in tmp_path.iterdir()] == ["out"]
+
+
+def test_another_folder_with_a_search_json_is_left_alone(tmp_path):
+    (tmp_path / "search.json").write_text("[]")
+    with pytest.raises(SystemExit):
+        docs_site.main(["--out", str(tmp_path)])
+    assert (tmp_path / "search.json").is_file()
+
+
+def test_the_search_finds_words_deep_in_a_section(site):
+    entries = json.loads((site / "search.json").read_text("utf-8"))
+    for word in ("RUSHES_CACHE", "rushes[asr", "warmth"):
+        assert any(word in e[3] for e in entries), word

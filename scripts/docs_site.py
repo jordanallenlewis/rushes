@@ -18,6 +18,7 @@ import posixpath
 import re
 import shutil
 import sys
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from pygments.util import ClassNotFound
 ROOT = Path(__file__).resolve().parent.parent
 PARTS = Path(__file__).resolve().parent / "docs_site"  # page.html, site.css, site.js
 REPO = "https://github.com/jordanallenlewis/rushes"
+MARK = ".rushes-docs-site"  # in a folder this script made, and may replace
 LEFT_OUT = {"docs/TODO.md"}  # a list for contributors, made from the issues
 # The menu: a heading, the index that fills it, and pages that belong there but lie elsewhere.
 MENU = (
@@ -96,9 +98,9 @@ class Site:
         """HTML written in a page: its links, too."""
 
         def one(m: re.Match) -> str:
-            return f'{m[1]}="{html.escape(self.link(name, html.unescape(m[2])))}"'
+            return f'{m[1].lower()}="{html.escape(self.link(name, html.unescape(m[3])))}"'
 
-        return re.sub(r'\b(href|src|srcset)="([^"]+)"', one, text)
+        return re.sub(r"""(?i)\b(href|src|srcset)=(["'])(.+?)\2""", one, text)
 
     # ------------------------------------------------ one page
 
@@ -128,10 +130,10 @@ class Site:
                 heads.append((int(t.tag[1]), slug, words))
                 if t.tag != "h1":
                     found.append([slug, words, ""])
-            elif t.type == "inline" and tokens[i - 1].type != "heading_open" and len(found[-1][2]) < 160:
+            elif t.type == "inline" and tokens[i - 1].type != "heading_open":
                 found[-1][2] += " " + "".join(c.content if c.type in ("text", "code_inline") else " " for c in t.children or [])
         out = self.md.renderer.render(self._dressed(tokens), self.md.options, {})
-        return out, heads, [(a, b, re.sub(r"\s+", " ", c).strip()[:160]) for a, b, c in found]
+        return out, heads, [(a, b, re.sub(r"\s+", " ", c).strip()) for a, b, c in found]
 
     def _dressed(self, tokens: list[Token]) -> list[Token]:
         """Coloured code, tables that scroll on their own on a small screen, an anchor behind each heading."""
@@ -198,7 +200,7 @@ class Site:
             first = next((c for _, _, c in words if c), "")
             fill = {
                 "title": html.escape(self.titles[name]),
-                "about": html.escape(first),
+                "about": html.escape(first[:200]),
                 "up": up,
                 "menu": self.menu(name),
                 "body": body,
@@ -341,16 +343,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True, help="an empty or new folder")
     ap.add_argument("--url", default="", help="the address the site will have")
     a = ap.parse_args(argv)
-    if a.out.exists() and any(a.out.iterdir()) and not (a.out / "search.json").is_file():
+    if a.out.exists() and any(a.out.iterdir()) and not (a.out / MARK).is_file():
         ap.error(f"{a.out} holds other files")
-    if a.out.exists():
-        shutil.rmtree(a.out)
-    a.out.mkdir(parents=True)
-    try:
-        n = Site(ROOT).build(a.out, a.url)
-    except BrokenLink as e:
-        print(e)
-        return 1
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=a.out.parent, prefix=".docs-site-") as tmp:
+        new = Path(tmp) / "site"  # beside the old one, which stays until the new one is whole
+        new.mkdir()
+        try:
+            n = Site(ROOT).build(new, a.url)
+        except BrokenLink as e:
+            print(e)
+            return 1
+        (new / MARK).write_text("built by scripts/docs_site.py; the next build replaces this folder\n")
+        if a.out.exists():
+            a.out.rename(Path(tmp) / "old")
+        new.rename(a.out)
     print(f"{n} pages in {a.out}")
     return 0
 
