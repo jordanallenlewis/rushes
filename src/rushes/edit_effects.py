@@ -130,15 +130,15 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
             "say": "Nothing has to be made again: the earlier result is still here." + then,
         }
     everywhere = "cut" in names or values or was != asks or sections - MOMENTS
-    lasting = sum(_lasts(before, k) + _lasts(now, k) for k in changed)
+    was_there = _entries(before)
+    lasting = sum(_lasts(was_there.get(k)) + _lasts(_entries(now, was_there).get(k)) for k in changed)
     out["seconds"] = seconds(ctx, names, None if everywhere else len(changed), lasting)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
     return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
 
 
-def _lasts(doc: dict, entry: str) -> float:
+def _lasts(value: Any) -> float:
     """The seconds an entry says it is about; 0 for one that names a moment only."""
-    value = _entries(doc).get(entry)
     if not isinstance(value, dict) or not isinstance(value.get("t1"), (int, float)):
         return 0.0
     return max(0.0, float(value["t1"]) - float(value.get("t0", value.get("t", 0.0)) or 0.0))
@@ -167,7 +167,8 @@ def waiting(ctx: Ctx, now: dict) -> dict | None:
 
 
 def _changed(before: dict, now: dict) -> list[dict]:
-    got = difference(_entries(before), _entries(now))
+    was = _entries(before)
+    got = difference(was, _entries(now, was))
     return [*got.get("set", []), *({"entry": k[0]} for k in got.get("lists", {}).values() if k)]
 
 

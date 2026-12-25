@@ -58,5 +58,16 @@
     {"name": "the order of a list", "ops": ["swap"], "start": {"shorts/2": {"from": 2}, "shorts/5": {"from": 5}, "shorts/9": {"from": 9}}, "keys": ["shorts/9", "shorts/2", "shorts/5"], "expected": {"entries": {"shorts/2": {"from": 2}, "shorts/5": {"from": 5}, "shorts/9": {"from": 9}}, "undone": [], "waiting": {}, "changed": {}, "order": []}},
     {"name": "a change to the large words of a part", "ops": ["words"], "start": {}, "expected": {"entries": {"beats/a/type@11415": {"type": {"size": 0.91}}}, "undone": [], "waiting": {}, "changed": {}, "order": []}},
     {"name": "a drawn scene and words shown large", "ops": ["drawn"], "start": {"scenes/0": {"t": 0, "hide": true}}, "expected": {"entries": {"scenes/0": {"t": 0, "hide": true}, "scenes/1": {"t": 1, "hide": true}, "type/2": {"t": 2, "off": true}}, "undone": [], "waiting": {}, "changed": {}, "order": []}}
+  ],
+  "put_back": [
+    {"name": "undone alone", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "u", "undo": ["a"]}], "op": "a", "undo": [["u"]]},
+    {"name": "undone alone, then with others", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "u", "undo": ["a"]}, {"op": "b", "say": "b", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "v", "undo": ["a", "u", "b"]}], "op": "a", "undo": [["b"], ["v", "u"]]},
+    {"name": "one of a step", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "b", "say": "b", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "v", "undo": ["a", "b"]}, {"op": "c", "say": "c", "set": [{"entry": "cut/1", "to": 1}]}], "op": "a", "undo": [["b"], ["v"]]},
+    {"name": "undone twice at once", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "u", "undo": ["a"]}, {"op": "v", "undo": ["a"]}], "op": "a", "undo": [["u", "v"]]},
+    {"name": "another stays undone by its own undo", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "b", "say": "b", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "u", "undo": ["b"]}, {"op": "v", "undo": ["a", "b"]}], "op": "a", "undo": [["v"]]},
+    {"name": "a step taken back comes back in force", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "b", "say": "b", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "u", "undo": ["a"]}, {"op": "r", "undo": ["u"]}, {"op": "v", "undo": ["r", "b"]}], "op": "a", "undo": [["u"]]},
+    {"name": "a name stays taken away", "rows": [{"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "n", "name": "Calm"}, {"op": "f", "undo": ["n"]}, {"op": "v", "undo": ["a"]}], "op": "a", "undo": [["v"]]},
+    {"name": "the version it was made on goes with it", "rows": [{"op": "p", "set": [{"entry": "storyboard/x", "to": 1}]}, {"op": "a", "say": "a", "set": [{"entry": "beats/a/keep", "to": 1}]}, {"op": "b", "say": "b", "set": [{"entry": "beats/b/keep", "to": 1}]}, {"op": "v", "undo": ["p", "a", "b"]}], "op": "b", "undo": [["a"], ["v"]]},
+    {"name": "no version for an edit of the file", "rows": [{"op": "p", "set": [{"entry": "storyboard/x", "to": 1}]}, {"op": "a", "say": "a", "set": [{"entry": "cut/1", "to": 1}]}, {"op": "v", "undo": ["p", "a"]}], "op": "a", "undo": [["p"], ["v"]]}
   ]
 }

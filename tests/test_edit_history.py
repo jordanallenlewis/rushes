@@ -77,6 +77,70 @@ def test_a_new_change_ends_redo_but_the_list_still_brings_it_back(tmp_path):
     assert read(tmp_path)["cut"] == [1, 2]
 
 
+def put_back(take, op):
+    return eh.act(take, "redo", op=op, by="person")
+
+
+def test_put_back_restores_the_named_change_alone(tmp_path):
+    """Undone alone, then once more with others by going back: only the named one returns, and the answer names it."""
+    a = change(tmp_path, "Cut one", cut__1=1)
+    undo(tmp_path)
+    b = change(tmp_path, "Cut two", cut__2=2)
+    eh.act(tmp_path, "back", op=eh.START, by="person")
+    assert put_back(tmp_path, a)["say"] == "Back in place: Cut one." and read(tmp_path) == DOC | {"cut": [1]}
+    assert put_back(tmp_path, a)["say"] == "This is in place already."
+    assert put_back(tmp_path, b)["say"] == "Back in place: Cut two." and read(tmp_path) == DOC | {"cut": [1, 2]}
+
+
+def test_put_back_leaves_the_others_of_a_step_undone(tmp_path):
+    a = change(tmp_path, "Cut one", cut__1=1)
+    change(tmp_path, "Cut two", cut__2=2)
+    eh.act(tmp_path, "back", op=eh.START, by="person")
+    change(tmp_path, "Cut three", cut__3=3)
+    assert put_back(tmp_path, a)["say"] == "Back in place: Cut one."
+    assert read(tmp_path) == DOC | {"cut": [1, 3]}
+    assert [c["state"] for c in eh.view(edit_log.load(tmp_path))["changes"]] == ["on", "undone", "on"]
+
+
+def test_redo_after_a_put_back_goes_on_with_the_rest_of_the_step(tmp_path):
+    a = change(tmp_path, "Cut one", cut__1=1)
+    change(tmp_path, "Cut two", cut__2=2)
+    eh.act(tmp_path, "back", op=eh.START, by="person")
+    put_back(tmp_path, a)
+    assert eh.act(tmp_path, "redo", by="person")["say"] == "Back in place: Cut two."
+    assert read(tmp_path)["cut"] == [1, 2] and not eh.act(tmp_path, "redo", by="person")["changed"]
+
+
+def test_put_back_says_what_it_still_waits_for(tmp_path):
+    back = change(tmp_path, "Put a sentence back", keep__7=7)
+    words = change(tmp_path, "Changed its caption", needs=["keep/7"], captions__4={"t": 4, "text": "Hi"})
+    undo(tmp_path, back, agreed=[words])
+    got = put_back(tmp_path, words)
+    assert got["say"] == "Back in place: Changed its caption. Waiting: a sentence that stays is not in the video now."
+    assert read(tmp_path) == DOC
+    put_back(tmp_path, back)
+    assert read(tmp_path) == DOC | {"keep": [7], "captions": [{"t": 4, "text": "Hi"}]}
+
+
+def test_a_step_taken_again_says_what_came_back(tmp_path):
+    """The step back names a change that was undone before it: that one stays undone, and nobody says it came back."""
+    change(tmp_path, "Cut one", cut__1=1)
+    undo(tmp_path)
+    change(tmp_path, "Cut two", cut__2=2)
+    eh.act(tmp_path, "back", op=eh.START, by="person")
+    assert eh.act(tmp_path, "redo", by="person")["say"] == "Back in place: Cut two."
+    assert read(tmp_path)["cut"] == [2]
+
+
+def test_a_name_put_back_stays_when_going_back(tmp_path):
+    change(tmp_path, "Cut one", cut__1=1)
+    calm = eh.act(tmp_path, "name", name="Calm", by="person")["ops"][0]
+    eh.act(tmp_path, "forget", op=calm, by="person")
+    assert put_back(tmp_path, calm)["say"] == "Back in place: the name “Calm”."
+    eh.act(tmp_path, "back", op=eh.START, by="person")
+    assert [v["name"] for v in eh.view(edit_log.load(tmp_path))["versions"]] == ["Calm"]
+
+
 def test_undo_asks_when_a_later_change_needs_it(tmp_path):
     back = change(tmp_path, "Put a sentence back", keep__7=7)
     words = change(tmp_path, "Changed its caption", needs=["keep/7"], captions__4={"t": 4, "text": "Hi"})
@@ -126,6 +190,23 @@ def test_only_this_one_says_what_waits_for_it(tmp_path):
     eh.act(tmp_path, "redo", op=back, by="person")
     assert read(tmp_path) == DOC | {"keep": [7], "captions": [{"t": 4, "text": "Hi"}]}, "both are there again"
     assert undo(tmp_path, words, alone=True)["say"] == "Undone: Changed its caption."
+
+
+def test_only_this_one_never_contradicts_itself(tmp_path):
+    """Changed again later, yet a caption waits for the first one: there is a difference to see."""
+    first = change(tmp_path, "Put a sentence back", keep__7=7)
+    change(tmp_path, "Changed its caption", needs=["keep/7"], captions__4={"t": 4, "text": "Hi"})
+    change(tmp_path, "Put it back again", keep__7=7)
+    got = undo(tmp_path, first, alone=True)
+    assert got["say"] == "Undone: Put a sentence back. Not in the video until it is back: Changed its caption."
+
+
+def test_only_this_one_blames_nothing_that_waited_before(tmp_path):
+    ground = change(tmp_path, "Put a sentence back", keep__7=7)
+    words = change(tmp_path, "First words", captions__4={"t": 4, "text": "One"})
+    change(tmp_path, "Second words", needs=["keep/7"], captions__4={"t": 4, "text": "Two"})
+    undo(tmp_path, ground, alone=True)
+    assert undo(tmp_path, words, alone=True)["say"] == "Undone: First words."
 
 
 def test_a_change_whose_ground_came_back_another_way_says_what_to_do(tmp_path):
@@ -202,6 +283,140 @@ def test_the_order_of_shorts_survives(tmp_path):
     assert read(tmp_path)["shorts"] == [c, b, a], "put first by hand, still first after another change"
     eh.act(tmp_path, "back", op=eh.START, by="person")
     assert read(tmp_path) == DOC | {"shorts": [b, a]}
+
+
+SHORTS = [{"from": 1, "to": 2}, {"from": 5, "to": 6}]
+
+
+@pytest.mark.parametrize("by", ["hand", "writer"])
+def test_going_back_brings_the_order_back(tmp_path, by):
+    write(tmp_path, shorts=SHORTS)
+    calm = eh.act(tmp_path, "name", name="Calm", by="person")["ops"][0]
+    if by == "hand":
+        write(tmp_path, shorts=SHORTS[::-1])
+    else:
+        edit_log.write(tmp_path, eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": SHORTS[::-1]}, [], "person", []))
+    history = edit_log.load(tmp_path)
+    assert [c["say"] for c in eh.compare(history, calm, None)] == ["The order of the shorts: different"]
+    got = eh.act(tmp_path, "back", op=calm, by="person")
+    assert got["changed"] and got["say"] == "Went back to “Calm”."
+    assert read(tmp_path)["shorts"] == SHORTS and eh.compare(edit_log.load(tmp_path), calm, None) == []
+    assert eh.act(tmp_path, "back", op=calm, by="person")["say"].startswith("Nothing is different")
+    eh.act(tmp_path, "redo", by="person")
+    assert read(tmp_path)["shorts"] == SHORTS[::-1]
+
+
+def test_an_order_taken_back_during_a_run_reaches_the_file(tmp_path):
+    write(tmp_path, shorts=SHORTS)
+    edit_log.write(tmp_path, eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": SHORTS[::-1]}, [], "person", []))
+    with EditsLock(tmp_path, shared=True):
+        assert undo(tmp_path)["changed"] and read(tmp_path)["shorts"] == SHORTS[::-1]
+    assert edit_log.settle(tmp_path) and read(tmp_path)["shorts"] == SHORTS
+
+
+def test_a_hand_edit_beside_a_waiting_order_does_not_take_it_back(tmp_path):
+    write(tmp_path, shorts=SHORTS)
+    edit_log.write(tmp_path, eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": SHORTS[::-1]}, [], "person", []))
+    with EditsLock(tmp_path, shared=True):
+        undo(tmp_path)
+        write(tmp_path, shorts=SHORTS[::-1], cut=[4])
+        edit_log.load(tmp_path)
+    edit_log.settle(tmp_path)
+    assert read(tmp_path) == DOC | {"cut": [4], "shorts": SHORTS}
+
+
+def test_an_order_put_by_hand_is_never_written_over(tmp_path):
+    write(tmp_path, shorts=SHORTS)
+    edit_log.write(tmp_path, eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": SHORTS[::-1]}, [], "person", []))
+    write(tmp_path, shorts=SHORTS)
+    assert edit_log.settle(tmp_path) and read(tmp_path)["shorts"] == SHORTS
+    undo(tmp_path)
+    assert read(tmp_path)["shorts"] == SHORTS[::-1], "the hand's order is the last change"
+
+
+def test_a_crash_after_an_order_was_written_is_no_hand_edit(tmp_path, monkeypatch):
+    write(tmp_path, shorts=SHORTS)
+
+    class Killed(BaseException):
+        pass
+
+    real = edit_log._append
+
+    def append(path, rows, *rest):
+        if rows and "wrote" in rows[0]:
+            raise Killed
+        real(path, rows, *rest)
+
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        m.setattr(edit_log, "_append", append)
+        edit_log.write(tmp_path, eh.steps(tmp_path, read(tmp_path), DOC | {"shorts": SHORTS[::-1]}, [], "person", []))
+    assert edit_log.settle(tmp_path)
+    assert [c["by"] for c in eh.view(edit_log.load(tmp_path))["changes"]] == ["person"]
+
+
+# ------------------------------------------------------------------------------------- two of a kind at the same place
+A, B, C = ({"sid": 3, "kind": "callout", "params": {"text": t}} for t in "ABC")
+
+
+def writes(take: Path, say: str, **sections) -> str:
+    """A writer leaves this edits.json, as one change."""
+    (row,) = eh.steps(take, read(take), DOC | sections, [], "person", [])
+    edit_log.write(take, [row | {"say": say}])
+    return row["op"]
+
+
+def test_twins_survive_a_hand_edit(tmp_path):
+    a = writes(tmp_path, "A", overlays=[A])
+    writes(tmp_path, "B", overlays=[A, B])
+    undo(tmp_path, a)
+    write(tmp_path, overlays=[B], cut=[1])
+    hand = edit_log.load(tmp_path)["operations"][-1]
+    assert hand["set"] == [{"entry": "cut/1", "to": 1}], "the hand touched no graphic"
+    assert put_back(tmp_path, a)["say"] == "Back in place: A."
+    assert read(tmp_path) == DOC | {"cut": [1], "overlays": [A, B]}
+
+
+@pytest.mark.parametrize("by", ["hand", "writer"])
+def test_a_new_twin_never_takes_the_place_of_an_undone_one(tmp_path, by):
+    a = writes(tmp_path, "A", overlays=[A])
+    undo(tmp_path, a)
+    if by == "hand":
+        write(tmp_path, overlays=[C])
+    else:
+        writes(tmp_path, "C", overlays=[C])
+    assert put_back(tmp_path, a)["say"] == "Back in place: A."
+    assert sorted(o["params"]["text"] for o in read(tmp_path)["overlays"]) == ["A", "C"]
+
+
+def test_a_writer_changes_the_twin_that_is_left(tmp_path):
+    a = writes(tmp_path, "A", overlays=[A])
+    b = writes(tmp_path, "B", overlays=[A, B])
+    undo(tmp_path, a)
+    writes(tmp_path, "C for B", overlays=[C])
+    assert read(tmp_path)["overlays"] == [C]
+    undo(tmp_path)
+    assert read(tmp_path)["overlays"] == [B]
+    put_back(tmp_path, a)
+    undo(tmp_path, b)
+    assert read(tmp_path)["overlays"] == [A]
+
+
+def test_going_back_to_a_finished_version_knows_the_twins(tmp_path):
+    a = writes(tmp_path, "A", overlays=[A])
+    writes(tmp_path, "B", overlays=[A, B])
+    undo(tmp_path, a)
+    with EditsLock(tmp_path, shared=False):
+        eh.become(tmp_path, DOC | {"overlays": [A, B]}, "Went back", "person")
+    assert read(tmp_path)["overlays"] == [A, B]
+    undo(tmp_path)
+    assert read(tmp_path)["overlays"] == [B]
+
+
+def test_a_decision_names_its_own_twin(tmp_path):
+    """Two decisions, two graphics of one kind on one sentence: each is a change of its own with its own words."""
+    given = [([{"path": "overlays", "op": "set", "value": x}], f"Added {x['params']['text']}", "person") for x in (B, A)]
+    rows = eh.steps(tmp_path, DOC, DOC | {"overlays": [A, B]}, given, "person", [])
+    assert [(r["say"], [c["to"] for c in r["set"]]) for r in rows] == [("Added B", [B]), ("Added A", [A])]
 
 
 def test_two_people_at_once(tmp_path):
@@ -337,6 +552,18 @@ def test_an_old_project_opens_unchanged(tmp_path):
     assert (log.read_bytes(), (tmp_path / "edits.json").read_bytes()) == before
 
 
+def test_an_old_project_keeps_its_order_through_an_undo(tmp_path):
+    """The log of an earlier version never knew it: the first step tells it, and that is no change anybody made."""
+    test_an_old_project_opens_unchanged(tmp_path)
+    before = read(tmp_path)
+    assert undo(tmp_path)["say"] == "Undone: Removed a part."
+    assert len(eh.view(edit_log.load(tmp_path))["changes"]) == 2
+    change(tmp_path, "Cut one", cut__1=1)
+    assert read(tmp_path)["shorts"] == before["shorts"]
+    eh.act(tmp_path, "back", op=eh.view(edit_log.load(tmp_path))["changes"][0]["op"], by="person")
+    assert read(tmp_path)["shorts"] == before["shorts"]
+
+
 def test_what_an_edit_needs_comes_from_the_edit():
     sentences = [{"id": 3, "t0": 0.0, "t1": 2.0}, {"id": 4, "t0": 2.5, "t1": 5.0}]
     entries = {"keep/4": 4, "profile/sound.enabled": True}
@@ -409,7 +636,7 @@ def test_everything_undone_is_the_start(tmp_path_factory, start, moves):
         if kind == "hand":
             write(take, **what)
         elif kind == "doc":
-            rows = eh.steps(read(take), DOC | what, [], "agent", [])
+            rows = eh.steps(take, read(take), DOC | what, [], "agent", [])
             edit_log.write(take, rows)
             assert keys(take) == keys_of(take, what)
         elif kind == "name":

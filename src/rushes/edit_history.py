@@ -18,6 +18,7 @@ Invariants:
 from __future__ import annotations
 
 import bisect
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -50,9 +51,20 @@ def said(row: dict) -> str:
     return row.get("say") or f"Changed {edit_log.plain(row['set'][0]['entry'] if row.get('set') else '')}"
 
 
+def _order_note(row: dict) -> bool:
+    """The order of the lists, told to a log of an earlier version that did not know it."""
+    return row.get("by") == "file" and "say" not in row and row.get("set") == []
+
+
 def quiet(row: dict) -> bool:
-    """The note of which storyboard an edit was made on. It goes with that edit and is no change of its own."""
-    return "set" in row and "say" not in row and bool(k := _keys(row)) and all(x.startswith("storyboard/") for x in k)
+    """No change of its own: the note of which storyboard an edit was made on, which goes with that edit, or of an order."""
+    return (
+        _order_note(row)
+        or "set" in row
+        and "say" not in row
+        and bool(k := _keys(row))
+        and all(x.startswith("storyboard/") for x in k)
+    )
 
 
 def _keys(row: dict) -> set[str]:
@@ -61,7 +73,7 @@ def _keys(row: dict) -> set[str]:
 
 def latest(operations: list[dict]) -> tuple[str | None, str | None]:
     """What Undo and Redo act on: the last change in force, and the last step back that no change followed."""
-    off = _undone(operations)
+    off = out_of_force(operations)
     sets = {r["op"] for r in operations if "set" in r and not quiet(r)}
     undo = next((r["op"] for r in reversed(operations) if r["op"] in sets - off), None)
     for r in reversed(operations):
@@ -74,7 +86,8 @@ def latest(operations: list[dict]) -> tuple[str | None, str | None]:
     return undo, None
 
 
-def _undone(operations: list[dict]) -> set[str]:
+def out_of_force(operations: list[dict]) -> set[str]:
+    """The operations that an undo in force took back."""
     off: set[str] = set()
     for r in reversed(operations):
         if r["op"] not in off:
@@ -86,29 +99,66 @@ def undone(take: Path) -> set[str]:
     """The operations of a take that are not in force; none without a history."""
     if not (Path(take) / edit_log.LOG).is_file():
         return set()
-    return _undone(edit_log._update(Path(take), read_only=True)[1]["operations"])
+    return out_of_force(edit_log._update(Path(take), read_only=True)[1]["operations"])
 
 
 def become(take: Path, doc: dict, say: str, by: str, *, undo: list[str] | None = None) -> None:
     """Make edits.json say ``doc``, as one change in the history. ``undo``: the rows that made the difference; when
     undoing them gives exactly ``doc`` that is what is recorded. The caller holds the take's ``EditsLock``."""
     state, history = edit_log._update(take)
-    want = edit_log._entries(doc)
-    known = {r["op"] for r in history["operations"]} - _undone(history["operations"])
+    want = edit_log._entries(doc, edit_log.file_part(state["entries"]), edit_log.told(history))
+    known = {r["op"] for r in history["operations"]} - out_of_force(history["operations"])
     if undo and known.issuperset(undo):
         new = row(by, undo=undo)
         after = edit_log.add_up(history["start"], [*history["operations"], new])["entries"]
-        if not edit_log.difference(edit_log._entries(edit_log.document(after)), want):
+        if not edit_log.differ(edit_log.document(after), doc):
             edit_log.write(take, [new], held=True)
             return
     if changes := edit_log.difference(edit_log.file_part(state["entries"]), want):
         edit_log.write(take, [row(by, say=say, **changes)], held=True)
 
 
-def _was_name(operations: list[dict], r: dict) -> bool:
-    """Whether ``r`` only took a name away."""
-    names = {x["op"] for x in operations if "name" in x}
-    return bool(undoes(r)) and names.issuperset(undoes(r))
+def _about_names(operations: list[dict]) -> set[str]:
+    """The rows that give a name, take one away or bring one back: no change of the edit."""
+    names: set[str] = set()
+    for r in operations:
+        if "name" in r or undoes(r) and names.issuperset(undoes(r)):
+            names.add(r["op"])
+    return names
+
+
+def _in_force(operations: list[dict]) -> set[str]:
+    """The changes and names that count."""
+    return {r["op"] for r in operations if not undoes(r)} - out_of_force(operations)
+
+
+def _made_on(operations: list[dict], op: str) -> list[str]:
+    """The note of which storyboard an edit of it was made on: it goes with the edit."""
+    at = next(n for n, r in enumerate(operations) if r["op"] == op)
+    if not _keys(operations[at]) - edit_log.file_part(dict.fromkeys(_keys(operations[at]))).keys():
+        return []
+    last = next((r for r in reversed(operations[:at]) if any(k.startswith("storyboard/") for k in _keys(r))), None)
+    return [last["op"]] if last and quiet(last) else []
+
+
+def put_back(operations: list[dict], op: str) -> list[list[str]]:
+    """What to undo, row by row, so that ``op`` counts again and everything else stays as it is. The steps that took it
+    away go; what else they had undone is undone on its own first, so Redo can still bring the rest back. The page does the
+    same (ui/src/lib/editLog.ts), held to the same cases (tests/data/edit-log-examples.json)."""
+    want = _in_force(operations) | {op, *_made_on(operations, op)}
+    lift: list[str] = []
+    hold: list[str] = []
+    while True:
+        rows = [k for k in (hold, lift) if k]
+        trial = [*operations, *({"op": f"trial {n}", "undo": k} for n, k in enumerate(rows))]
+        off, on = out_of_force(trial), _in_force(trial)
+        gone = want - on
+        above = [r["op"] for r in operations if r["op"] not in off and not gone.isdisjoint(undoes(r))]
+        others = [r["op"] for r in operations if r["op"] in on - want]
+        if not above and not others:
+            return rows
+        lift += above
+        hold += others
 
 
 def _again(keys: set[str], touched: set[str]) -> list[str]:
@@ -180,45 +230,65 @@ def act(
         raise _usage(f"There is no step {action!r}.", f"Use one of {', '.join(ACTIONS)}.")
     take = Path(take)
     for _ in range(20):
-        _, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
+        # the order of a list counts as well
+        _, history = edit_log._update(
+            take, read_only=dry, ordered=True
+        )  # a hand edit is recorded first: it is a change like any other
         start, operations = history["start"], history["operations"]
         new, answer = _work_out(start, operations, action, by, op, name, set(agreed), alone)
-        answer |= {"ops": [new["op"]] if new else [], "changed": bool(new) and not dry, "written": True}
+        answer |= {"ops": [r["op"] for r in new], "changed": bool(new) and not dry, "written": True}
         answer["before"] = edit_log.add_up(start, operations)["entries"]
-        rows = [new] if new else []
-        answer["after"] = edit_log.add_up(start, [*operations, *rows])["entries"]
+        answer["after"] = edit_log.add_up(start, [*operations, *new])["entries"]
         if dry or not new:
             return answer
-        known = len(operations)
+        known = len(operations) + len(new)
 
         def unmoved(state: dict, got: dict, known: int = known) -> None:
-            if len(got["operations"]) != known + 1:
+            if len(got["operations"]) != known:
                 raise _Moved
             if check:
                 check(state, got)
 
         try:
-            answer["written"] = edit_log.write(take, [new], unmoved)[2]
+            answer["written"] = edit_log.write(take, new, unmoved)[2]
             return answer
         except _Moved:
             continue
     raise _usage("The edits keep changing.", "Try again in a moment.")
 
 
-def _stays(state: dict, by_op: dict[str, dict], op: str, later: list[str]) -> list[str]:
+def _stays(before: dict, state: dict, operations: list[dict], op: str) -> list[str]:
     """What became of the later changes that lean on ``op`` once it alone was undone."""
-    waits = [k for k in later if k in state["waiting"]]
+    by_op = {r["op"]: r for r in operations}
+    waits = [r["op"] for r in operations if r["op"] in state["waiting"] and r["op"] not in before["waiting"]]
     named = "; ".join(said(by_op[k]) for k in waits[:3]) + (f" and {len(waits) - 3} more" if len(waits) > 3 else "")
     out = [f"Not in the video until it is back: {named}."] if waits else []
-    if state["changed"].get(op) and _keys(by_op[op]) == state["changed"][op].keys():
+    same = not edit_log.moved(before["entries"], state["entries"])
+    if same and not waits and _again_later(state, operations, op):
         out.append("You see no difference: it was changed again later, and that stays.")
     return out
 
 
+def _again_later(state: dict, operations: list[dict], op: str) -> bool:
+    """Whether later changes in force decided everything ``op`` did, the order of a list included."""
+    at = next(n for n, r in enumerate(operations) if r["op"] == op)
+    off = {*state["undone"], *state["waiting"]}
+    later = {k for r in operations[at + 1 :] if r["op"] not in off for k in r.get("lists", {})}
+    return _keys(operations[at]) == state["changed"].get(op, {}).keys() and later.issuperset(operations[at].get("lists", {}))
+
+
+def _what(rows: list[dict]) -> str:
+    changes = [r for r in rows if "set" in r and not quiet(r)]
+    if not changes:
+        return "; ".join(f"the name “{r['name']}”" for r in rows if "name" in r) or "the version of the storyboard"
+    return said(changes[0]) if len(changes) == 1 else f"{len(changes)} changes"
+
+
 def _work_out(
     start: dict, operations: list[dict], action: str, by: str, op: str | None, name: str | None, agreed: set[str], alone: bool
-) -> tuple[dict | None, dict]:
-    off = _undone(operations)
+) -> tuple[list[dict], dict]:
+    """The rows of one step, none when there is nothing to do or something to agree to first, and the answer."""
+    off = out_of_force(operations)
     by_op = {r["op"]: r for r in operations}
     if op is not None and op not in by_op and not (action == "back" and op == START):
         raise _usage("This change is not in the history.", "Reload the page.")
@@ -226,61 +296,67 @@ def _work_out(
         clean = " ".join(str(name or "").split())
         if not 0 < len(clean) <= MOST_NAME:
             raise _usage(f"A name has 1 to {MOST_NAME} characters.", "Give a short name.")
-        return row(by, name=clean), {"say": f"Named this version “{clean}”.", "ask": []}
+        return [row(by, name=clean)], {"say": f"Named this version “{clean}”.", "ask": []}
     if action == "forget":
         target = by_op.get(op or "")
         if not target or "name" not in target:
             raise _usage("This is not a named version.", "Reload the page.")
         if op in off:
-            return None, {"say": "This name is gone already.", "ask": []}
-        return row(by, undo=op), {"say": f"Took the name “{target['name']}” away. The changes stay.", "ask": []}
+            return [], {"say": "This name is gone already.", "ask": []}
+        return [row(by, undo=op)], {"say": f"Took the name “{target['name']}” away. The changes stay.", "ask": []}
     last_undo, last_redo = latest(operations)
     if action == "undo":
         op = op or last_undo
         if op is None:
-            return None, {"say": "There is nothing to undo.", "ask": []}
+            return [], {"say": "There is nothing to undo.", "ask": []}
         target = by_op[op]
         if "set" not in target:
             raise _usage("Only a change can be undone.", "Use redo to take a step back again.")
         if op in off:
-            return None, {"say": f"Undone already: {said(target)}.", "ask": []}
+            return [], {"say": f"Undone already: {said(target)}.", "ask": []}
         also = with_it(start, operations, op)
         if alone:
             new = row(by, undo=op)
-            state = edit_log.add_up(start, [*operations, new])
-            return new, {"say": " ".join([f"Undone: {said(target)}.", *_stays(state, by_op, op, list(also))]), "ask": []}
+            was, state = edit_log.add_up(start, operations), edit_log.add_up(start, [*operations, new])
+            return [new], {"say": " ".join([f"Undone: {said(target)}.", *_stays(was, state, operations, op)]), "ask": []}
         if set(also) - agreed:
             count = "one later change" if len(also) == 1 else f"{len(also)} later changes"
             ask = [{"op": k, "say": said(by_op[k]), "why": " ".join(v)} for k, v in also.items()]
-            return None, {"say": f"{said(target)}: {count} {'goes' if len(also) == 1 else 'go'} with it.", "ask": ask}
+            return [], {"say": f"{said(target)}: {count} {'goes' if len(also) == 1 else 'go'} with it.", "ask": ask}
         both = [r["op"] for r in operations if r["op"] == op or r["op"] in also]
         more = f" and {len(also)} later" if also else ""
-        return row(by, undo=both if also else op), {"say": f"Undone: {said(target)}{more}.", "ask": []}
+        return [row(by, undo=both if also else op)], {"say": f"Undone: {said(target)}{more}.", "ask": []}
     if action == "redo":
         op = op or last_redo
         if op is None:
-            return None, {"say": "There is nothing to redo.", "ask": []}
+            return [], {"say": "There is nothing to redo.", "ask": []}
         target = by_op[op]
-        if "set" in target and op in off:  # asked for by the change itself: the step that undid it
-            op = next(r["op"] for r in reversed(operations) if r["op"] not in off and op in undoes(r))
-            target = by_op[op]
-        if not undoes(target) or op in off:
-            return None, {"say": "This is in place already.", "ask": []}
-        back = [by_op[k] for k in undoes(target)]
-        new = row(by, undo=op)
-        state = edit_log.add_up(start, [*operations, new])
-        held = [why for r in back for why in edit_log.reasons(state, r["op"])]
-        changes = [r for r in back if "set" in r]
-        what = said(changes[0]) if len(changes) == 1 else f"{len(changes)} changes"
-        return new, {"say": " ".join([f"Back in place: {what}.", *held]), "ask": []}
+        if not undoes(target):  # asked for by the change itself: it alone comes back
+            new = [row(by, undo=k) for k in put_back(operations, op)] if op in off else []
+        else:  # a step back is taken back whole
+            new = [row(by, undo=op)] if op not in off else []
+        if not new:
+            return [], {
+                "say": "This is in place already." if not undoes(target) else "This step was taken back already.",
+                "ask": [],
+            }
+        after = [*operations, *new]
+        state = edit_log.add_up(start, after)
+        was, now_ = _in_force(operations), _in_force(after)
+        out = [f"{lead}: {_what([r for r in operations if r['op'] in ops])}."
+               for lead, ops in (("Back in place", now_ - was), ("Undone", was - now_)) if ops]  # fmt: skip
+        held = [why for r in operations if r["op"] in now_ - was for why in edit_log.reasons(state, r["op"])]
+        return new, {"say": " ".join([*(out or ["Nothing is different."]), *held]), "ask": []}
     at = 0 if op == START else [r["op"] for r in operations].index(op or operations[-1]["op"]) + 1
-    later = [r["op"] for r in operations[at:] if "name" not in r and not _was_name(operations, r)]
+    names = _about_names(operations)
+    later = [r["op"] for r in operations[at:] if r["op"] not in names and not _order_note(r)]
     target = by_op.get(op or "", {})
     there = f"to “{target['name']}”" if "name" in target else f"to: {said(target)}" if target else "here"
     where = "before the first change" if op == START else there
-    if not later or edit_log.add_up(start, operations)["entries"] == edit_log.add_up(start, operations[:at])["entries"]:
-        return None, {"say": "Nothing is different: the edit is as it was then.", "ask": []}
-    return row(by, undo=later), {"say": f"Went back {where}.", "ask": []}
+    there_, here = (edit_log.add_up(start, rows)["entries"] for rows in (operations[:at], operations))
+    if not later or not edit_log.moved(here, there_):
+        return [], {"say": "Nothing is different: the edit is as it was then.", "ask": []}
+    return [row(by, undo=later)], {"say": f"Went back {where}.", "ask": []}
 
 
 # ----------------------------------------------------------------------------------------------------------- the list
@@ -322,7 +398,8 @@ def entries_at(history: dict, op: str | None) -> dict:
 
 
 def compare(history: dict, a: str | None, b: str | None) -> list[dict]:
-    """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``."""
+    """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``. For a list in
+    another order the entry is the list, and ``was`` and ``now`` are its entries in order."""
     was, now_ = entries_at(history, a), entries_at(history, b)
     out = []
     for key in [*was, *(k for k in now_ if k not in was)]:
@@ -331,6 +408,10 @@ def compare(history: dict, a: str | None, b: str | None) -> list[dict]:
         what = edit_log.plain(key)
         how = "only in the first" if key not in now_ else "only in the second" if key not in was else "different"
         out.append({"entry": key, "say": f"{what[0].upper()}{what[1:]}: {how}", "was": was.get(key), "now": now_.get(key)})
+    for section, keys in edit_log.moved(was, now_).get("lists", {}).items():
+        had = [k for k in was if k.partition("/")[0] == section]
+        name = edit_log.plain_list(section)
+        out.append({"entry": section, "say": f"The order of {name}: different", "was": had, "now": keys})
     return out
 
 
@@ -367,16 +448,22 @@ def needs(entries: dict, changes: list[dict], sentences: list[dict] | None = Non
     return sorted(set(out) - own)
 
 
-def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]], by: str, sentences: list[dict]) -> list[dict]:
+def steps(
+    take: Path, before: dict, after: dict, decided: list[tuple[list[dict], str, str]], by: str, sentences: list[dict]
+) -> list[dict]:
     """The rows that turn the document ``before`` into ``after``: one for each decision that changed something, in
     order, and one more for the rest. ``decided``: (its changes as ``feedback.apply`` reports them, what it is called,
-    who made it). Decisions that changed the same entry are one row."""
-    was, now_ = edit_log._entries(before), edit_log._entries(after)
+    who made it). Decisions that changed the same entry are one row. ``take``: whose history they go into, for
+    the keys its things have there."""
+    state, history = edit_log._update(take, read_only=True)
+    past = edit_log.told(history)
+    was = edit_log._entries(before, edit_log.file_part(state["entries"]), past)
+    now_ = edit_log._entries(after, was, past)
     left = {c["entry"]: c for c in edit_log._file_changes(was, now_)}
     groups: list[tuple[list[str], list[str], str]] = []  # (entries, names, who)
     owner: dict[str, int] = {}
     for changes, say, who in decided:
-        keys = [k for c in changes for k in _entry_keys(c) if k in left]
+        keys = [k for c in changes for k in made_by(c, left)]
         if not keys:
             continue
         home = next((owner[k] for k in keys if k in owner), None)
@@ -403,6 +490,20 @@ def steps(before: dict, after: dict, decided: list[tuple[list[dict], str, str]],
     elif order:
         rows.append(row(by, say="Changed the order", set=[], lists=order))
     return rows
+
+
+def made_by(change: dict, changes: dict[str, dict]) -> list[str]:
+    """Which of ``changes`` (entry -> its ``to`` or ``drop``) one change of a decision made: at one place there may be
+    several things, so it is the one that holds the value, when there is one."""
+    value = change.get("value")
+    values = value if isinstance(value, list) else [value]
+    out = []
+    for place in _entry_keys(change):
+        here = [
+            k for k, c in changes.items() if (edit_log.based_on(k, c["to"]) if "to" in c else re.sub(r"#\d+$", "", k)) == place
+        ]
+        out += [k for k in here if "to" in changes[k] and any(edit_log._same(changes[k]["to"], v) for v in values)] or here
+    return out
 
 
 def _entry_keys(change: dict) -> list[str]:

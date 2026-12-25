@@ -188,3 +188,9 @@ def test_time_is_measured_or_not_known(project):
 )
 def test_spoken_time(secs, said):
     assert fx.spoken(secs) == said
+
+
+def test_a_twin_taken_out_is_one_change():
+    """Two graphics of one kind on one sentence: the second one did not change because the first one went."""
+    one, two = ({"sid": 3, "kind": "callout", "params": {"text": t}} for t in "AB")
+    assert len(fx._changed({"overlays": [one, two]}, {"overlays": [two]})) == 1

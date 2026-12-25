@@ -161,8 +161,18 @@ def play(take: Path, moves: list) -> None:
             alone_or_with_it(take, eh.latest(rows)[0], False)
         elif changes and kind == "undo":
             alone_or_with_it(take, changes[what % len(changes)], more[0])
+        elif changes and kind == "redo":
+            put_back(take, changes[what % len(changes)])
         elif changes:
             eh.act(take, kind, op=changes[what % len(changes)], by="person")
+
+
+def put_back(take: Path, op: str) -> None:
+    """The named change counts again, and no other one came or went."""
+    before = {r["op"] for r in remaining(edit_log.load(take)["operations"])}
+    got = eh.act(take, "redo", op=op, by="person")
+    after = {r["op"] for r in remaining(edit_log.load(take)["operations"])}
+    assert got["changed"] == (op not in before) and after == before | {op}
 
 
 def alone_or_with_it(take: Path, op: str | None, alone: bool) -> None:
@@ -210,6 +220,87 @@ def test_undone_in_any_order_is_the_start(tmp_path_factory, start, changes, data
         assert eh.act(take, "undo", op=op, by="person", alone=True)["changed"]
     assert edit_log.snapshot(take) == entries
     assert edit_log._entries(read(take)) == edit_log._entries(first)
+
+
+# ----------------------------------------------------------------------- several things at one place, and their order
+TWIN = {
+    "overlays": lambda n: {"sid": 3, "kind": "callout", "params": {"text": f"text {n}"}},
+    "shorts": lambda n: {"from": 3, "to": 4 + n},
+}
+WHO = st.sampled_from(["hand", "writer"])
+AT = st.integers(0, 9)
+TWIN_STEP = st.one_of(
+    st.tuples(st.just("add"), WHO, AT),
+    st.tuples(st.just("add"), WHO, AT),
+    st.tuples(st.just("take out"), WHO, AT),
+    st.tuples(st.just("other"), WHO, AT),
+    st.tuples(st.just("undo"), WHO, AT),
+    st.tuples(st.just("undo"), WHO, AT),
+    st.tuples(st.just("redo"), WHO, AT),
+    st.tuples(st.just("back"), WHO, AT),
+)
+
+
+@pytest.mark.parametrize("section", TWIN)
+@settings(max_examples=80, deadline=None, suppress_health_check=SLOW)
+@given(moves=st.lists(TWIN_STEP, min_size=3, max_size=14))
+def test_two_of_a_kind_at_one_place_are_never_mixed_up(tmp_path_factory, section, moves):
+    """Each thing is in the file exactly while the change that put it there counts and none that took it out does, whoever
+    wrote the file and wherever in the list it stands."""
+    take = tmp_path_factory.mktemp("take")
+    made, gone = {}, {}  # change -> the thing it put in, or took out
+    text = functools.partial(json.dumps, sort_keys=True)
+    for n, (kind, who, at) in enumerate(moves):
+        doc, ops = read(take), [r["op"] for r in edit_log.load(take)["operations"] if "set" in r]
+        there = doc.get(section, [])
+        if kind in ("add", "take out", "other"):
+            if kind == "add":
+                thing = TWIN[section](n)
+                now = doc | {section: [*there[: at % (len(there) + 1)], thing, *there[at % (len(there) + 1) :]]}
+            elif kind == "take out" and there:
+                thing = there[at % len(there)]
+                now = doc | {section: [x for x in there if x != thing]}
+            else:
+                thing, now = None, doc | {"cut": [*doc.get("cut", []), 100 + n]}
+            if who == "hand":
+                (take / "edits.json").write_text(json.dumps(now))
+            else:
+                edit_log.write(take, eh.steps(take, doc, now, [], "person", []))
+            op = edit_log.load(take)["operations"][-1]["op"]
+            assert op not in ops, "one change"
+            if thing is not None:
+                (made if kind == "add" else gone)[op] = text(thing)
+        elif ops and kind == "undo":
+            alone_or_with_it(take, ops[at % len(ops)], True)
+        elif ops and kind == "redo":
+            put_back(take, ops[at % len(ops)])
+        elif ops:
+            eh.act(take, "back", op=ops[at % len(ops)], by="person")
+        on = {r["op"] for r in remaining(edit_log.load(take)["operations"])}
+        want = {t for op, t in made.items() if op in on} - {t for op, t in gone.items() if op in on}
+        assert sorted(map(text, read(take).get(section, []))) == sorted(want)
+
+
+@settings(max_examples=80, deadline=None, suppress_health_check=SLOW)
+@given(orders=st.lists(st.tuples(WHO, st.permutations(range(4)), st.integers(1, 4)), min_size=2, max_size=6), to=AT, back=AT)
+def test_going_back_gives_the_same_list_in_the_same_order(tmp_path_factory, orders, to, back):
+    take = tmp_path_factory.mktemp("take")
+    seen = {}
+    for who, order, many in orders:
+        doc = DOC | {"shorts": [{"from": n, "to": 9} for n in order[:many]], "captions": [{"t": n, "hide": True} for n in order]}
+        was = edit_log.load(take)["operations"]
+        if who == "hand":
+            (take / "edits.json").write_text(json.dumps(doc))
+        else:
+            edit_log.write(take, eh.steps(take, read(take), doc, [], "person", []))
+        rows = edit_log.load(take)["operations"]
+        assert (len(rows) > len(was)) == (bool(seen) is False or doc != list(seen.values())[-1])
+        seen[rows[-1]["op"]] = doc
+    for at in (to, back):
+        op = list(seen)[at % len(seen)]
+        eh.act(take, "back", op=op, by="person")
+        assert read(take) == seen[op]
+        assert eh.compare(edit_log.load(take), op, None) == []
 
 
 # ------------------------------------------------------------------------------------------------ what is made again

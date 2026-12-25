@@ -204,14 +204,16 @@ first, with who made it: you or the agent. It holds what was applied from Review
 `edits.json`, and every answer and edit of the storyboard. The storyboard page shows its own part of the list beside the
 board. An edit of the storyboard reaches the video once the storyboard is approved as it is then; the list says so.
 
-- **Undo** on a row takes that one change back and keeps the later ones. **Put back** returns it.
+- **Undo** on a row takes that one change back and keeps the later ones. **Put back** returns that one change and no other, also when
+  several were undone in one step.
 - `Ctrl+Z` and `Ctrl+Shift+Z` (`Cmd` on a Mac) undo and redo step by step, first the decisions you have not applied yet,
   then the changes of the edit. There is no limit on the number of steps.
 - When a later change needs the older one, or changed the same thing again, the studio names it and asks whether to
   undo both. Until you agree nothing changes. **Undo only this one** leaves the later ones as they are. A later change
   that needs it then waits, and the list says so. It is back when you put the older one back.
 - The clock on a row goes back to that point. **Name this version** keeps a name for the edit as it is now, to compare it
-  or go back to it later. A name holds the decisions, not a copy of the video.
+  or go back to it later. A name holds the decisions, not a copy of the video. The order of a list, such as the shorts,
+  counts as well: it is compared, and going back brings it back.
 - An undo changes the edit, not the finished video. **Update the video** runs what is out of date. The line above it says
   how many steps that is and about how long, from times measured in this project, or "not known yet". Results from before
   are used again when they are still kept.
@@ -219,7 +221,8 @@ board. An edit of the storyboard reaches the video once the storyboard is approv
 You can undo while a run is working. The run finishes with the edit it started with, and your change reaches the edit when it ends.
 
 In a terminal, `rushes edits list <take>` shows the same list, and `undo`, `redo`, `back`, `name`, `compare` and `forget`
-take the steps. `--dry-run` only says what would happen. [What each edit makes again](../reference/edits.md) has the full table.
+take the steps. `--dry-run` only says what would happen. `undo --together` also undoes the later changes that need it,
+`undo --only` just this one; no other step takes these two. [What each edit makes again](../reference/edits.md) has the full table.
 
 ## Type a direction
 

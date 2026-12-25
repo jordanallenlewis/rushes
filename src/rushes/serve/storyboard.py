@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, origin, procs
+from .. import edit_history, edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -314,11 +314,14 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
         doc, rev, _ = got
         said = boards.said(take, doc, rev, boards.files(take, prof))
         by_op = {r["op"]: r for r in history["operations"]}
+        sent = {r["op"] for r in rows}
+        off = edit_history.out_of_force([r for r in history["operations"] if r["op"] not in sent])
         for row in rows:
             edits.check(doc, said, row)
             if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
                 row["needs"] = sorted(needs)
-            if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):
+            # one that is undone already only stays so (`edit_history.put_back`)
+            if any(by_op[k]["by"] == "file" and k not in off for k in edit_log.undoes(row) if k in by_op):
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
