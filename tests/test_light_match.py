@@ -3,6 +3,7 @@
 The room has a window, a grey card, a wall, skin and a light blue shirt. A camera with two exposures, or a grade made
 afterwards, gives the two parts. What is compared are delivered colours in 8-bit RGB, surface by surface."""
 
+import itertools
 import subprocess
 
 import numpy as np
@@ -594,6 +595,49 @@ def test_a_small_step_in_the_middle_is_a_step_and_no_ramp():
         assert {s["start"] == s["end"] for s in rec["stretches"]} == {True}
 
 
+def light_over(level):
+    """The room under the exposures ``level``, one per frame."""
+    return np.stack([room(lambda s, e=e: seen(s, e)) for e in level])
+
+
+@pytest.mark.parametrize(
+    "level",
+    [
+        np.r_[np.full(100, 1.0), np.linspace(1.0, 0.7, 60), np.full(40, 0.7)],
+        np.r_[np.full(40, 0.55), np.linspace(0.55, 1.0, 40), np.full(160, 1.0)],
+    ],
+)
+def test_a_slow_change_leaves_the_long_good_part_and_is_even_on_its_way(level):
+    rgb = light_over(level)
+    rec, _ = planned(rgb, scenes=())
+    wall = delivered(rgb, rec)[:, 70, 40].astype(int)
+    off = abs(wall - rgb[np.argmax(level == 1.0), 70, 40]).max(axis=1)
+    assert off[level == 1.0].max() <= 2 and off[[0, 10, -10, -1]].max() <= NEAR
+    assert off.max() <= 13 and rec["steps"] == []  # on the way: under the limit for the room
+
+
+def test_a_slow_fade_in_leaves_the_rest_alone():
+    rgb = film(seen, seen, (60, 240)).astype(float)
+    rgb[:30] *= np.linspace(0, 1, 30)[:, None, None, None]
+    rgb = np.rint(rgb).astype(np.uint8)
+    assert np.array_equal(delivered(rgb, planned(rgb, scenes=())[0])[60:], delivered(rgb, dict(matched=False))[60:])
+
+
+def test_the_same_person_with_a_lamp_of_their_own_is_not_made_too_bright():
+    rgb = film(lambda s: seen(s, 0.75 if s in ("skin", "shirt") else 0.5), seen)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert abs(colours(out[20])["skin"] - colours(out[150])["skin"]).max() <= NEAR
+    assert "room" in rec["steps"][0]["differs"]
+
+
+def test_the_shirt_is_found_also_when_the_last_picture_has_no_face(monkeypatch):
+    monkeypatch.setitem(SHIRTS, "lit", (1.3, 1.3, 1.3))
+    rgb = film(someone("mid", "lit"), someone("mid", "black"))
+    faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2 - 1)]
+    assert plan_match(samples(rgb[::2], faces, 5, 0), "auto", 1, 0.9, 0, FPS)["steps"] == []
+
+
 def test_two_parts_on_either_side_of_the_reference_come_together():
     """Each is a little off, so they are 20 codes from each other: together they stay under the limit for the room."""
     parts = [np.repeat(room(lambda s, e=e: seen(s, e))[None], 80, axis=0) for e in (0.87, 1.0, 0.77)]
@@ -626,6 +670,19 @@ def test_an_empty_chair_in_the_dim_part_keeps_its_light():
     faces = [dict(t=i / 5, box=None if 30 <= i < 60 else BOX) for i in range(len(rgb) // 2)]
     rec = plan_match(samples(rgb[::2], faces, 5, 0), "auto", 1, 0.9, 0, FPS, [{"t": 6.0}, {"t": 12.0}])
     assert np.ptp(delivered(rgb, rec)[:, 70, 40].astype(int), axis=0).max() <= NEAR
+
+
+def test_matching_never_takes_the_room_further_away():
+    """Every pair of people and shirts, the first of them in other light."""
+    for exposure in (0.55, 1.6):
+        for one, two in itertools.product(itertools.product(SKINS, ("blue", "white", "black")), repeat=2):
+            rgb = film(someone(*one, exposure=exposure), someone(*two), (24, 36))
+            faces = [dict(t=i / 5, box=BOX) for i in range(30)]
+            rec = plan_match(samples(rgb[::2], faces, 5, 0), "auto", 1, 0.9, 0, FPS)
+            first, last = (rec["stretches"][k] for k in (0, -1))
+            before, after = (abs(first[k]["background"] - last[k]["background"]) for k in ("before", "after"))
+            assert after <= before + 3, (exposure, one, two)
+            assert after <= 13 or rec["steps"], (exposure, one, two)
 
 
 def test_a_lamp_on_the_person_alone_is_named_and_the_room_stays():

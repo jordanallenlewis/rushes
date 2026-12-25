@@ -68,6 +68,7 @@ LOST = 250  # brightest channel (8 bit): a place that reaches this holds no deta
 SKIN_LOST = 0.25  # of the face without detail: the exposure was too high, whatever the rest says
 NIGHT = 24  # video-range code: a picture darker than this is black, and no backdrop
 SMALL = 0.55  # of a tolerance: a difference of the room that is matched once there is anything to match
+STEADY = np.array([1.0, 0.55, 1.0, 1.0])  # of the tolerances: how far one held correction reaches along a ramp
 SHORTER = 2  # a look with less clipping is followed unless another one lasts more than this many times as long
 ALONE = 0.5  # the room moved less than this share of what the person's change would do to it: the light of the room is the same
 PLAIN = -1  # in place of a setup number: a backdrop without structure, which cannot tell one camera position from another
@@ -356,7 +357,7 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
                     yield i, setup, cells
 
         places: dict[int, _Places] = {}
-        for _, setup, cells in pictures():
+        for i, setup, cells in pictures():
             places.setdefault(setup, _Places(size[:2])).add(_luma(cells), boxes.get(i))
         found_windows = {setup: p.windows() for setup, p in places.items()}
         clipped = {}
@@ -408,8 +409,12 @@ def _reference(values: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, str
     if alternatives:
         best = max(alternatives)
         reason = "less clipping than the dominant look"
-    # Closer than what counts as one look above, or the middle between two looks would lead, which nobody recorded.
-    near = (np.max(abs(bins - bins[best[1]]), axis=1) <= 1)[inverse.ravel()]
+    # Closer than what counts as one look above, and the longest of them, or the middle between two looks or a moment of
+    # a fade would lead, which nobody held.
+    around = np.flatnonzero(np.max(abs(bins - bins[best[1]]), axis=1) <= 2)
+    close = {int(k): np.max(abs(bins - bins[k]), axis=1) <= 1 for k in around}
+    centre = max(around, key=lambda k: (duration[close[int(k)]].sum(), duration[k]))
+    near = close[int(centre)][inverse.ravel()]
     return np.median(values[near], axis=0), reason
 
 
@@ -883,7 +888,7 @@ def _plan_setup(
     # differences beyond the dead band can switch auto into matching.
     groups = [[0]]
     for i in knots[1:]:
-        if np.max(abs(trace[i] - trace[groups[-1][0]])[:4] / TOLERANCE) > 1 or i in sharp:
+        if np.max(abs(trace[i] - trace[groups[-1][0]])[:4] / (TOLERANCE * STEADY)) > 1 or i in sharp:
             groups.append([])
         groups[-1].append(i)
     room = smooth[:, FIELDS.index("headroom")]
@@ -903,14 +908,21 @@ def _plan_setup(
             undone = _undim(row, ref, strength, limit)
             if not undone and _person_apart(row, ref):  # the room alone says what the light did
                 other = _someone_else(row, ref)
+                opposite = (ref[0] - row[0]) * (ref[1] - row[1]) < 0
                 undone = _undim(row, ref, strength, limit, by_room=True)
-                if undone and _person_same(row, ref) and not _window_follows(row, ref, undone):
-                    undone = None  # the same person in the same light: only the light of the room is another one
+                if undone and not other:
+                    # Perhaps the same person, with a lamp of their own: then the room must not take them further away,
+                    # unless they look the same by chance, which the window can tell. (Where the two went opposite ways it
+                    # is somebody else: no light does that to one person.)
+                    away = not opposite and abs(_level(float(row[0]), undone) - ref[0]) > abs(row[0] - ref[0])
+                    same = _person_same(row, ref)
+                    if (away or same) and not (same and _window_follows(row, ref, undone)):
+                        undone = None
                 if other or _person_alone(row, ref):  # nothing but a tint can be told from this
                     toward = np.r_[row[:2], ref[2:]]
                     match = np.max(delta[2:]) > SMALL
-                elif _person_same(row, ref) and (ref[0] - row[0]) * (ref[1] - row[1]) < 0:
-                    toward = np.r_[row[0], ref[1:]]  # a hair on the person must not take the room further away
+                elif opposite:
+                    toward = np.r_[row[0], ref[1:]]  # following the person would take the room further away
         correction = _correction(row, toward, strength, limit) if match and toward is not None else IDENTITY
         corrections.append(undone or _within(correction, float(room[group[0] : group[-1] + 1].min())))
     # A ramp passes through light of its own: hold back both of its ends until every sample on it keeps its highlights.
