@@ -24,6 +24,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from .broll_room import Clips, on_features
 from .caption_colour import covered
@@ -49,7 +50,9 @@ SURE_CONFIDENCE = 75.0  # a token with no other token on its row needs this much
 TEXT_H = (0.008, 0.06)  # a token's height as a share of the frame: smaller is speckle, taller is a shape or a headline
 HEADLINE_H = 0.35  # type up to this tall is read for the captions (`text_in_frame`, ``tallest``)
 HEADROOM = 0.12  # headlines are looked for this much higher than ``region``: one that is cut in half cannot be read
-_HEADLINE = re.compile(r"\w{3}|\d\d")  # a tall token alone on its row must be more than two letters: a pole reads as "tf"
+COARSE = 3  # headlines are read at a third of the size as well: the reader misses some of them when they are large
+# a tall token alone on its row is a figure ("7", "2.4", "+3") or more than two letters: a pole reads as "tf", "1" or "0"
+_HEADLINE = re.compile(r"\w\W*\w\W*\w|\d\W*\d|[2-9]")
 
 
 def lowest_unread(cfg: dict) -> float:
@@ -72,13 +75,24 @@ def sample_offsets(duration: float) -> list[float]:
     return [round(edge + k * (duration - 2 * edge) / (n - 1), 3) for k in range(n)]
 
 
-def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION, tallest: float = TEXT_H[1]) -> list[Box]:  # noqa: ANN001
+def text_in_frame(
+    img, ocr: Callable, region: float = TEXT_REGION, tallest: float = TEXT_H[1], coarse: Callable | None = None
+) -> list[Box]:  # noqa: ANN001
     """Normalised boxes of the text tokens in the lower part of ``img`` (a PIL image; below ``region`` of its height),
     read by ``ocr(img) -> (boxes, engine)`` (``rushes.screen.ocr_boxes``: pixel boxes ``[x, y, w, h]`` with their
-    ``text``). ``tallest``: the tallest type that counts (``HEADLINE_H``: headlines too, which must read clearly)."""
+    ``text``). ``tallest``: the tallest type that counts (``HEADLINE_H``: headlines too, which must read clearly;
+    ``coarse`` reads the smaller picture they are looked for in, or ``ocr``)."""
     W, H = img.size
     top = int(H * max(0.0, min(1.0, region - (HEADROOM if tallest > TEXT_H[1] else 0.0))))
-    boxes, _engine = ocr(img.crop((0, top, W, H)))
+    part = img.crop((0, top, W, H))
+    boxes, _engine = ocr(part)
+    if tallest > TEXT_H[1]:
+        small = part.resize((max(1, part.width // COARSE), max(1, part.height // COARSE)), Image.Resampling.LANCZOS)
+        sx, sy = part.width / small.width, part.height / small.height
+        for b in (coarse or ocr)(small)[0]:
+            x, y, w, h = b["box"]
+            if h * sy > TEXT_H[1] * H:
+                boxes = [*boxes, b | {"box": [x * sx, y * sy, w * sx, h * sy]}]
     cand = []
     for b in boxes:
         x, y, w, h = (float(v) for v in b["box"])
@@ -92,7 +106,8 @@ def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION, tallest: floa
     # type comes in rows (axis values, a timeline, a legend); one token alone on its row must read clearly, since a
     # texture (a cloud, a coastline) sometimes reads as a short word at middling confidence
     row = lambda a, b: a[1] < b[1] + b[3] and b[1] < a[1] + a[3]  # noqa: E731
-    return [bx for bx, alone in cand if alone or any(o is not bx and row(bx, o) for o, _ in cand)]
+    beside = lambda a, b: row(a, b) and intersection(a, b) <= EPS  # noqa: E731  (not the same token read twice)
+    return [bx for bx, alone in cand if alone or any(beside(bx, o) for o, _ in cand)]
 
 
 def text_rows(boxes: Sequence[dict]) -> list[str]:
@@ -115,6 +130,7 @@ def span_text(
     ocr: Callable,
     region: float = TEXT_REGION,
     tallest: float = TEXT_H[1],
+    coarse: Callable | None = None,
 ) -> dict[int, list[Box]]:
     """``{span index: text boxes}`` for every B-roll span with a rendered ``clip``: the union of the text found in its
     sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``) below ``region`` of the frame, up to
@@ -126,7 +142,7 @@ def span_text(
             continue
         found: list[Box] = []
         for img in read(clip, sample_offsets(float(s["out1"]) - float(s["out0"]))):
-            found += text_in_frame(img, ocr, region, tallest)
+            found += text_in_frame(img, ocr, region, tallest, coarse)
         out[k] = found
     return out
 
@@ -154,8 +170,9 @@ def lift_for_text(
 
     1. ``bottom``: where they are, when no text of the clip is under them;
     2. ``lifted``: one baseline per span, the highest the span's cues need to keep ``TEXT_MARGIN`` above the text in
-       their columns, at most ``MAX_LIFT`` up, inside the frame, clear of every ``overlays(t0, t1)`` box and off the
-       faces in the clip (``clips.faces``, where a face finder runs). A cue over two spans takes a place clear of the
+       their columns, at most ``MAX_LIFT`` up, inside the frame, clear of every ``overlays(t0, t1)`` box, of a
+       headline nobody could read on a plain ground (``clips.drawn_on``) and of the faces in the clip (``clips.faces``,
+       where a face finder runs). A cue over two spans takes a place clear of the
        text of both;
     3. ``top``: the span's cues together at the top of the frame, clear of the clip's text there (``whole(k)``: all of it,
        read only now), of the overlays, of a busy picture and of faces (``clips.closed``: also where nobody can tell).
@@ -180,11 +197,16 @@ def lift_for_text(
     def off_faces(p: dict, box: Box) -> bool:
         return clips is None or not any(on_features(box, f) for k in text if over(p, spans[k]) for f in clips.faces(k) or [])
 
+    def free_ground(p: dict, box: Box) -> bool:  # a chart's drawing is looked for with ``drawn``
+        ks = [k for k in text if over(p, spans[k]) and (drawn is None or drawn(k) is None)]
+        return clips is None or not any(clips.drawn_on(k, *times(p), box) for k in ks)
+
     def room(p: dict, base: float) -> bool:
         above = 0.5 - at(p, 0.5)[1]  # from the baseline to the top of the box: ``cue_box`` cuts a box at the frame's edge
         if default - base > MAX_LIFT + EPS or base - above < EDGE_ROOM:
             return False
-        return clear(p, at(p, base)) and off_faces(p, at(p, base))
+        box = at(p, base)
+        return clear(p, box) and free_ground(p, box) and off_faces(p, box)
 
     def within(p: dict, s: dict) -> bool:  # over the speaker a face may be up there
         return float(s["out0"]) - SPAN_SLACK <= float(p["t0"]) and float(p["t1"]) <= float(s["out1"]) + SPAN_SLACK
@@ -392,8 +414,6 @@ def clear_window(t0: float, t1: float, busy: Sequence[tuple[float, float]], min_
 
 def frame_reader(width: int = OCR_WIDTH) -> Callable[[Path, list[float]], list]:
     """``read(clip, seconds) -> [PIL images]``: the clip's frames nearest those seconds, at ``width``, in gray."""
-    from PIL import Image  # noqa: PLC0415
-
     from .caption_scrim import CLIP_FPS, _decode  # noqa: PLC0415
 
     def read(clip: Path, seconds: list[float]) -> list:

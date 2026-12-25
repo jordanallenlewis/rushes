@@ -179,6 +179,17 @@ def test_a_real_voice_that_holds_a_word_is_heard_as_one_sound(tmp_path, after):
     assert align._held(timbre, np.ones(len(timbre), bool), 0) + start == pytest.approx(end, abs=2)
 
 
+@pytest.mark.parametrize("sure", [True, False], ids=["heard", "guessed"])
+@pytest.mark.parametrize("held", [0.0, -0.01, -0.02])
+@pytest.mark.parametrize("joined", [False, True], ids=["apart", "joined"])
+def test_a_long_mumbled_start_is_not_taken_for_a_short_word_before_it(held, joined, sure):
+    """A clipped "a" ends within two frames of its letter: what sounds then is the false start, however long."""
+    for broken_s in (0.3, 0.6):
+        x, lp, at = recording("fi", letters=False, broken_s=broken_s, held_s=held, joined=joined, sure=sure)
+        words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x, lp=lp: lp)
+        assert not any(w.get("unheard") for w in words)
+
+
 def test_a_fragment_in_the_very_sound_of_the_word_before_stays():
     """ "a a- apple": the long "a" may be both, so all of it counts."""
     x, lp, at = recording(held_s=0.3)

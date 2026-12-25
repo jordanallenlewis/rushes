@@ -2529,7 +2529,7 @@ def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[dict | 
         rows.extend(text_rows(boxes))
         return boxes, engine
 
-    text = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}), HEADLINE_H)
+    text = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}), HEADLINE_H, ocr_boxes)
     return text, unique(n for row in rows for n in names_in(row))
 
 

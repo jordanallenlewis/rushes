@@ -73,7 +73,6 @@ BROKEN = re.compile(r"\W*[^\W\d_]+[-‐‑–—]+[,.…]*")  # "fi-": the recog
 FRAGMENT_ROOM_S = 0.12  # voiced time between the letters of the words around it that a broken-off word needs at least
 SLACK_WORD_S = 0.12  # more, when the short word before it ("a") was itself not heard surely and its place is a guess
 HELD_DB = 5.0  # a frame's bands lie this near (rms) to those of a sound that is held; the next sound is 7 dB away or more
-HELD_FRAMES = 3  # a sound that stays the same this long is held
 VOICED_SHARE = 0.03  # a frame under this share of the take's loud frames (30 dB below) holds no word
 MIN_ROOM_S = 0.02  # an unaligned word needs at least this much room between the aligned words around it
 MIN_ANCHOR_S = 0.001  # a contained unheard anchor still has a positive interval
@@ -418,20 +417,20 @@ def _bands() -> np.ndarray:
 def _timbre(samples: np.ndarray) -> np.ndarray:
     """The sound of every frame: its level per band in dB against the frame's own mean, so loudness is left out."""
     n = len(samples) // HOP
-    x = np.pad(np.asarray(samples, dtype=np.float64), (HOP // 2, HOP))
-    rows = np.stack([x[k * HOP : (k + 2) * HOP] for k in range(n)])
-    db = 10 * np.log10(np.abs(np.fft.rfft(rows * np.hanning(2 * HOP), 1024)) ** 2 @ _bands().T + ENERGY_EPS)
+    rows = np.asarray(samples[: n * HOP], dtype=np.float64).reshape(n, HOP)  # no overlap: the next sound stays out
+    db = 10 * np.log10(np.abs(np.fft.rfft(rows * np.hanning(HOP), 1024)) ** 2 @ _bands().T + ENERGY_EPS)
     db = np.maximum(db, db.max(axis=1, keepdims=True) - 40)
     return db - db.mean(axis=1, keepdims=True)
 
 
 def _held(timbre: np.ndarray, voiced: np.ndarray, start: int) -> int:
-    """The frame after the last one that still sounds like ``start`` (or like one of the two after it: a letter is found
-    where its sound sets in), without a silence between."""
+    """The frame after the last one that still sounds like ``start``, without a silence between. A letter is found where
+    its sound sets in, so the two frames after it are asked too, if they sound like it themselves: else they are the
+    next sound."""
     best = start + 1
     for a in range(start, min(start + 3, len(timbre))):
         away = (np.sqrt(((timbre[a:] - timbre[a]) ** 2).mean(axis=1)) > HELD_DB) | ~voiced[a : len(timbre)]
-        if not voiced[start : a + 1].all():
+        if not voiced[start : a + 1].all() or a >= best:
             break
         best = max(best, a + (int(np.argmax(away)) if away.any() else len(away)))
     return best
@@ -451,11 +450,9 @@ def _room(words: list[dict], prev: int, gone: list[int], voiced: np.ndarray, sam
         own = 1 if alike(prev) else _held(timbre, voiced, 0)
         count -= float(voiced[1:own].sum())
         if guess and not alike(gone[0] - 1):
-            run = next(
-                ((f, e) for f in range(own, len(voiced)) if voiced[f] and (e := _held(timbre, voiced, f)) - f >= HELD_FRAMES),
-                None,
-            )
-            count -= max(0.0, float(voiced[slice(*run)].sum()) - SLACK_WORD_S * RATE / HOP) if run else 0.0
+            f = next((f for f in range(own, len(timbre)) if voiced[f]), len(timbre))
+            held = _held(timbre, voiced, f) - f if f < len(timbre) else 0  # what sounds first is that word
+            count -= max(0.0, held - SLACK_WORD_S * RATE / HOP)
     return count * HOP / RATE
 
 

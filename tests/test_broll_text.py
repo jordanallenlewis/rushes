@@ -40,9 +40,10 @@ def ocr_of(tokens):
 
     def ocr(img):
         w, h = img.size
-        top = H - h
+        full = H * w / W  # the frame's height in this picture's pixels
         return [
-            {"text": t, "box": [x * w, y * H - top, bw * w, bh * H], "confidence": c} for t, (x, y, bw, bh), c in tokens
+            {"text": t, "box": [x * w, y * full - (full - h), bw * w, bh * full], "confidence": c}
+            for t, (x, y, bw, bh), c in tokens
         ], "fake"
 
     return ocr
@@ -76,10 +77,10 @@ def test_a_headline_is_type_for_the_captions_and_a_tall_shape_is_not():
         ("OCEAN", (0.7, 0.2, 0.2, 0.4), 95),  # taller than any headline
     ]
     got = text_in_frame(img, ocr_of(tokens), 0.0, HEADLINE_H)
-    assert [b[1] for b in got] == [0.8, 0.6]
+    assert {round(b[1], 2) for b in got} == {0.8, 0.6}
     assert text_in_frame(img, ocr_of(tokens), 0.0) == []  # the cards of other steps keep their measure
     half = [("HEAT", (0.4, 0.55, 0.2, 0.1), 90), ("ABOVE", (0.4, 0.49, 0.2, 0.08), 90)]
-    assert [b[1] for b in text_in_frame(img, ocr_of(half), 0.6, HEADLINE_H)] == [0.55]  # also when the limit cuts it
+    assert {round(b[1], 2) for b in text_in_frame(img, ocr_of(half), 0.6, HEADLINE_H)} == {0.55}  # also when the limit cuts it
 
 
 def test_span_text_reads_each_clip(tmp_path):
@@ -343,6 +344,33 @@ def test_a_headline_low_in_the_clip_is_text_like_any_other(tmp_path, at, slot):
     span = drawn_clip(tmp_path / "clip.mp4", small, title=("OCEAN HEAT RISES", 140, at), on=wall())
     c = put_over(span, _Finder(tmp_path, []))  # on a wall: over one flat colour the headline would count as drawn
     assert c["slot"] == slot and c["lifted"] == "broll_text" and c["text_overlap"] == 0 and "warning" not in c
+
+
+@needs_ocr
+@pytest.mark.parametrize("text", ["7", "NO", "2.4 m"])
+def test_a_single_huge_figure_is_no_free_place(tmp_path, text):
+    """At the top, with and without a face finder, and lower down, where a caption rises off the small line."""
+    span = drawn_clip(tmp_path / "top.mp4", ROWS, title=(text, 300, 0.14))
+    assert put_over(span)["slot"] == put_over(span, _Finder(tmp_path, []))["slot"] == "bottom"
+    c = put_over(drawn_clip(tmp_path / "low.mp4", (0.92,), title=(text, 240, 0.76)))
+    assert c["slot"] == "top" and "warning" not in c
+
+
+@needs_ocr
+def test_a_headline_that_comes_and_goes_between_two_readings_is_seen(tmp_path):
+    parts = [drawn_clip(tmp_path / f"{k}.mp4", (0.92,), title=t) for k, t in enumerate((None, ("OCEAN HEAT", 190, 0.76), None))]
+    (tmp_path / "list.txt").write_text("".join(f"file '{Path(p['clip']).name}'\n" * n for p, n in zip(parts, (2, 1, 5))))
+    clip = tmp_path / "long.mp4"  # 24 s, read every 4.7 s; the headline shows from 6 to 9 s
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", str(tmp_path / "list.txt"), "-c", "copy", str(clip)], check=True
+    )
+    from rushes.stages.captions import _lift_for_broll_text
+
+    late = placed(16.4, 17.8, ("Most heat went into oceans.",))
+    offs = sample_offsets(24.0)
+    assert not any(6 <= t < 9 for t in offs), offs
+    _lift_for_broll_text([late], [{"out0": 10.0, "out1": 34.0, "clip": str(clip)}], [], None, CFG, W, H)
+    assert late["slot"] == "top"
 
 
 @needs_ocr
