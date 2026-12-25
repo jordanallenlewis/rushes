@@ -51,6 +51,31 @@ def _import_every_stage() -> None:
 _import_every_stage()
 
 
+def _import_every_engine() -> None:
+    """Every engine of Rushes is registered before any test runs. One that is registered for the first time inside a test
+    would go again with that test's stand-ins (``_engines_as_before``) and never come back."""
+    from rushes.engines import builtin_ports
+
+    builtin_ports()
+
+
+_import_every_engine()
+
+
+@pytest.fixture(autouse=True)
+def _engines_as_before():
+    """The engines a test registers go when it ends. Where no real person finder can run, ``auto`` takes any engine that is
+    registered: a stand-in that one test left behind once cut the subject out of another file's thumbnails."""
+    from rushes.engines import PORTS
+
+    before = {family: dict(port._engines) for family, port in PORTS.items()}  # noqa: SLF001
+    yield
+    for family, port in PORTS.items():
+        if family in before and port._engines != before[family]:  # noqa: SLF001
+            port._engines.clear()  # noqa: SLF001
+            port._engines.update(before[family])  # noqa: SLF001
+
+
 @pytest.fixture
 def sample_take(tmp_path: Path) -> Path:
     d = tmp_path / "take"
