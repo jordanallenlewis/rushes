@@ -41,6 +41,19 @@ def test_upright_the_dark_falls_off_and_shows_no_border():
     assert np.abs(np.diff(dark)).max() < 0.02  # a slope at every row, nowhere a step
 
 
+@pytest.mark.parametrize("side", [-1, 1])
+def test_beside_the_speaker_the_border_is_no_line(side):
+    """The recording ends inside the shade. The light left there runs out slowly: no upright line, as of a panel."""
+    face = (0.2, 0.13, 0.14, 0.33) if side > 0 else (0.66, 0.13, 0.14, 0.33)
+    v = P.View(0.24 if side > 0 else -0.153, 0.0, 1.096)
+    dark = P.both(0.78 * P.slope(320, 180, face, side, False, v, True), P.border(320, 180, face, v))[90]
+    light = (1 - dark)[::side]
+    end = int(((1 - v.x) * v.s if side > 0 else 1 + v.x * v.s) * 320)
+    assert light[end + 1 :].max() < 0.005  # nothing past the border
+    before = light[: end + 1][-int(0.22 * 320) :]
+    assert np.max(before[:-8] - before[8:]) < 0.055  # over a fortieth of the width
+
+
 def test_the_speaker_looks_into_the_words():
     centre = (0.43, 0.2, 0.14, 0.3)
     assert P.side_for(centre, -0.3) == -1 and P.side_for(centre, 0.3) == 1

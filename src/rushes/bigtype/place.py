@@ -87,7 +87,13 @@ def falloff(w: int, h: int, face: Sequence[float] | None, side: int, tall: bool,
     """The slope of light beside a speaker and the picture's own border, together (`slope`, `border`)."""
     if face is None:
         return np.zeros((h, w), np.float32)
-    return np.maximum(slope(w, h, face, side, tall, view, soft), border(w, h, face, view))
+    return both(slope(w, h, face, side, tall, view, soft), border(w, h, face, view))
+
+
+def both(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """One shade seen through another: what light the first leaves, the second takes its share of. The darker of the two
+    alone would show a line where one takes over from the other."""
+    return 1 - (1 - a) * (1 - b)
 
 
 def slope(w: int, h: int, face: Sequence[float], side: int, tall: bool, view: View, soft: bool) -> np.ndarray:
@@ -121,7 +127,7 @@ def border(w: int, h: int, face: Sequence[float], view: View) -> np.ndarray:
     x0, x1, y0, y1 = view.x + fx / view.s, view.x + (fx + fw) / view.s, view.y + fy / view.s, view.y + (fy + fh) / view.s
     for past, room, axis in ((px, x0, 1), (1 - px, 1 - x1, 1), (py, y0, 0), (1 - py, 1 - y1, 0)):
         if float(past.min()) < -1e-4:
-            gone = fall(1 - past / min(0.14, max(0.01, room)))
+            gone = fall(1 - past / min(0.2, max(0.01, room)))
             out = np.maximum(out, gone[None, :] if axis else gone[:, None])
     return out.astype(np.float32)
 

@@ -1314,7 +1314,7 @@ def darkness(
             face = s.view.box(s.face)  # type: ignore[arg-type]
             memo[key] = P.slope(*size, face, s.side, tall, s.view, soft), P.border(*size, face, s.view)
         beside, edge = memo[key]  # the picture's own border stays hidden whatever the light does
-        out = (1 - share) * np.maximum(now_deep * deep.side * beside, edge)
+        out = (1 - share) * P.both(now_deep * deep.side * beside, edge)
     else:
         share = 1.0
     if share <= 0 or not rows:
