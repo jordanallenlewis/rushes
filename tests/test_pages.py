@@ -236,7 +236,7 @@ def test_every_choice_stays_sharp_and_its_line_clear(tmp_path, size, monkeypatch
     import random
 
     seen = []
-    monkeypatch.setattr(P, "_again", lambda doc, folder, image, scale, clip: _blank(image, scale, clip, seen))
+    monkeypatch.setattr(P, "_again", lambda doc, folder, image, scale, clip, line: _blank(image, scale, clip, seen))
     rng = random.Random(4)
     for k in range(60):
         w, h = P.window_of(size)[0], rng.choice([P.window_of(size)[1], 2400, 9000])
@@ -978,3 +978,96 @@ def test_a_page_that_leads_on_later_stays_the_page(tmp_path):
 
     assert _said(P.look(tmp_path, ARTICLE, fetcher=slow, resolver=resolver)) == ["Harbour lamps"]
     assert "https://notes.example.org/other" not in site.asked
+
+
+# ------------------------------------------------------------------------------ faults found by trying to break the repair
+@browser
+def test_the_shot_shows_the_pictures_and_lines_of_the_first_look(tmp_path):
+    """A denser screen would ask for other pictures than those that were kept: they went missing and the lines moved."""
+
+    def png(colour):
+        Image.new("RGB", (300, 200), colour).save(out := io.BytesIO(), "PNG")
+        return 200, {"content-type": "image/png"}, out.getvalue()
+
+    rows = "".join(f"<p>Paragraph {k} of the story.</p>" for k in range(1, 6))
+    body = f"<style>@media(min-resolution:3dppx){{h1{{height:300px}}}}</style><body><h1>Tide</h1><img srcset='/s.png 1x, /m.png 2x, /l.png 5x'>{rows}</body>"
+    site = _site(body=body.encode())
+    for name, colour in (("s", "red"), ("m", "green"), ("l", "blue")):
+        site.pages[f"https://notes.example.org/{name}.png"] = png(colour)
+    doc = P.look(tmp_path, ARTICLE, look="light", fetcher=site, resolver=resolver)
+    line = P.find_line(doc, "Paragraph 3 of the story")
+    shot = P.take_shot(tmp_path, doc["id"], (3840, 2160), line=line, area=[0, 0, 640, 360])
+    with Image.open(tmp_path / P.FOLDER / shot["file"]) as im, Image.open(tmp_path / P.KEPT / doc["id"] / "page.jpg") as first:
+        assert im.getpixel((shot["width"] // 64, shot["width"] * 90 // 1280))[1] > 100  # green, as in the first look
+        same = first.crop((0, 0, first.width, round(first.width * im.height / im.width)))
+        a, b = (x.convert("L").resize((320, 180), Image.Resampling.BOX) for x in (im, same))
+        assert ImageChops.difference(a, b).getextrema()[1] < 60  # every line where it was
+
+
+@browser
+@pytest.mark.parametrize(
+    "part",
+    [
+        "<section class='consent-form'><h2>Taking part in the study</h2><p>You give your consent to take part.</p><button>I agree to take part</button></section>",
+        "<div id='informed-consent'><p>Everybody signs a consent form before the trip.</p><button>Continue</button></div>",
+        "<div role='dialog'><p>Parents give consent for the boat trip here.</p><button>Accept</button></div>",
+        "<div class='cmp-teaser'><h3>Privacy settings in the new app</h3><button>Continue</button></div>",
+        "<header style='position:fixed;top:0'><a>Our cookies</a> <a>Cakes</a><button aria-label='Close' style='display:none'></button></header>",
+        "<div style='position:sticky;top:0'>Our cookies, box of twelve 9.00 <button>Continue</button></div>",
+        "<div style='position:sticky;top:0'>We bake cookies every day <button>Continue</button></div>",
+    ],
+)
+def test_a_part_that_only_sounds_like_a_notice_stays(tmp_path, part):
+    doc = _look(tmp_path, f"<h1>Harbour school</h1><p>What we do all year round.</p>{part}")
+    assert doc["notices"] == 0
+
+
+@browser
+@pytest.mark.parametrize(
+    "bar",
+    [
+        "We use cookies to improve this site. <a href=#>Got it!</a>",
+        "By using this site you agree to our use of cookies.",
+        "We use cookies to improve this site. <span class=btn>Accept</span>",
+        "<nav><a>Purpose</a></nav>We use cookies to improve this site. <button>Accept</button>",
+        "We use cookies to improve this site. " + "Harbour partner number one. " * 180 + "<button>Accept</button>",
+        "We and our partners store and access information on your device. <button>Accept all</button>",
+        "אנו משתמשים בעוגיות כדי לשפר את האתר ואת החוויה שלך <button>אישור</button>",
+        "Koristimo kolačiće za bolje iskustvo na ovoj stranici. <button>Prihvaćam</button>",
+    ],
+)
+def test_a_bar_that_is_not_taken_off_is_said(tmp_path, bar):
+    doc = _look(tmp_path, f"<h1>Tide</h1><p>The page.</p><div style='position:fixed;bottom:0'>{bar}</div>")
+    assert doc["notice_left"] or doc["notices"]
+
+
+def test_taking_the_tracking_off_leaves_the_rest_as_it_was():
+    track = "utm" + "_source=x"
+    for query in ("q=caf%E9", "topic/12", "a=1&a=&b", "q=a+b%20c"):
+        assert P.address_of(f"https://example.org/f?{query}&{track}") == f"https://example.org/f?{query}"
+    assert P.address_of(f"https://example.org/f?{track}") == "https://example.org/f"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"line": {"text": "x", "box": [0, -1e6, 5, 5]}},
+        {"area": [0, 0, 0, 0]},
+        {"area": [0, 0, 1e5, 10]},
+        {"width": 10, "height": 10, "area": [0, 0, 10, 10]},
+    ],
+)
+def test_a_shot_whose_boxes_are_not_on_it_is_left_alone(tmp_path, change):
+    shot = P.take_shot(tmp_path, P.own(tmp_path, _screenshot())["id"], (1280, 720))
+    beside = tmp_path / P.FOLDER / (shot["file"] + ".json")
+    beside.write_text(json.dumps(json.loads(beside.read_text()) | change))
+    assert P.shots(tmp_path) == {}
+
+
+@browser
+def test_a_search_box_makes_no_sign_in(tmp_path):
+    body = "<h1>How to sign in at the pier</h1><form><input name=q></form><p>Ask the harbour master.</p>"
+    assert len(_said(_look(tmp_path, body))) == 2
+    law = f"<h1>Bay Notes</h1><h2>Sign in</h2><form><input type=email><input type=password></form><p>{LAW}</p>"
+    with pytest.raises(P.PageError, match="sign-in"):
+        _look(tmp_path, law, fresh=True)

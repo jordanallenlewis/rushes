@@ -264,13 +264,14 @@ _NOTICE_JS = r"""
 () => {
   const cookie = 'cookie|kaker|kakor|kapsler|ciastecz|eväste|çerez|süti|クッキー|쿠키|куки|печив';
   const agreed = 'consent|gdpr|dsgvo|einwillig|rgpd';
-  const says = new RegExp(`${cookie}|${agreed}|privacy (choices|settings|preferences)`, 'i');
+  // consent alone is no cookie notice: a study, a boat trip and a form for parents ask for it too
+  const says = new RegExp(`${cookie}|(${agreed})[^]*(tracking|partner|advertis|personal data|personenbezogen|données)|(tracking|partner|advertis|personal data|personenbezogen|données)[^]*(${agreed})`, 'i');
   const about = new RegExp(`${cookie}|consent|privacy|datenschutz|gdpr|partner|personal data`, 'i');
   const names = /cookie|consent|gdpr|cmp-|privacy-(banner|notice)/i;
   // "has-cookie-banner" on a page says that there is one, not that this is it
   const named = e => names.test((e.id + ' ' + (e.getAttribute('class') || '')).replace(/(^|\s)(has|with|show|no|is)-\S+/gi, ' '));
   // it has to speak of using them: a shop and a list of recipes name cookies too
-  const plain = /(we|site|website|page|us(e|es|ing)|our|store|set|policy|settings|preferences|third.party|verwende\w*|nutze\w*|utilis\w*|utiliz\w*|usa\w*|usiamo)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
+  const plain = /(us(e|es|ed|ing)|stor(e|es|ing)|sets?|plac(e|es|ing)|policy|third.party|necessary|essential|non-essential|verwende\w*|nutze\w*|utilis\w*|utiliz\w*|usa\w*|usiamo)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|help us|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
   const uses = 'gebruik|plaats|bruker|benytter|bruger|anvend|använd|używa|korzyst|stosuj|käytä|käyttä|použív|utiliz|usamos|usiamo|kullan|haszn|folosi|использ|использу|використ|使用|利用|사용';
   const other = new RegExp(`(${uses})[^.!?。]{0,60}(${cookie})|(${cookie})[^.!?。]{0,60}(${uses})`, 'i');
   const strong = new RegExp('\\b(accept|agree|allow|reject|decline|refuse|deny|consent)\\b|akzeptier|annehm|zustimm|ablehn|accepter|refuser|aceptar|rechazar|accetta|rifiuta'
@@ -280,6 +281,7 @@ _NOTICE_JS = r"""
   const weak = /\b(understand|got it|necessary|essential)\b|^\W*(ok|okay|close|dismiss|continue)\W*$/i;  // on a button, not on a link
   const all = [...document.body.querySelectorAll('*')].slice(0, 60000);
   const shown = e => e.checkVisibility({visibilityProperty: true, opacityProperty: true});
+  const seen = b => { const r = b.getBoundingClientRect(); return shown(b) && r.width > 1 && r.height > 1; };
   const over = e => getComputedStyle(e).position === 'fixed'
     || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
   const edge = e => getComputedStyle(e).position === 'sticky';
@@ -289,20 +291,21 @@ _NOTICE_JS = r"""
     if (!e.checkVisibility() || e.matches(own) || e.querySelector('main, article, nav')) return false;
     const text = e.innerText || '';
     if (!text.trim() || text.length > 4000 || !says.test(text) || !(plain.test(text) || other.test(text))) return false;
-    return [...e.querySelectorAll(`a, ${press}`)]
+    return [...e.querySelectorAll(`a, ${press}`)].filter(seen)
       .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && (strong.test(t) || weak.test(t)) && (b.tagName !== 'A' || b.getAttribute('role') === 'button' || (over(e) && strong.test(t))); });
   };
   // the page beside a box: how much text there is outside its head and foot, and whether there is a picture
-  const beside = e => {
+  const written = e => {
     let much = 0;
-    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
     for (let n; (n = walk.nextNode());) {
       const p = n.parentElement;
-      if (e.contains(p) || p.closest('header, footer, nav, script, style, template, noscript') || !shown(p)) continue;
-      much += n.nodeValue.trim().length;
+      if (n.nodeValue.trim() && !p.closest('header, footer, nav, script, style, template, noscript') && shown(p)) much += n.nodeValue.trim().length;
     }
     return much;
   };
+  let everything = null;
+  const beside = e => (everything ??= written(document.body)) - written(e);
   const picture = e => [...document.querySelectorAll('img, video, svg, canvas')]
     .some(p => { const r = p.getBoundingClientRect(); return !e.contains(p) && !p.closest('header, footer, nav') && r.width > 120 && r.height > 80; });
   const heads = [...document.querySelectorAll('h1')].filter(shown);
@@ -347,22 +350,29 @@ _NOTICE_JS = r"""
     }
     for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important');
   }
-  // what is left and may be one, in any language: a box over the page, at an edge or named like it that speaks of cookies or
-  // of privacy and has a button; a box in the page that would be one but for its place; a frame of another site
-  const word = new RegExp(`${says.source}|privacy|datenschutz|privacidad|privacidade|confidentialité|personvern|prywatno|integritet|プライバシー|隐私|隱私|개인정보|конфиденц`, 'i');
+  // what is left and may be one, in any language: a box over the page, at an edge or named like it that speaks of using
+  // cookies, or of cookies or privacy with something to press; a box in the page that would be one but for its place; a frame
+  const more = 'עוגיות|ملفات تعريف|كوكيز|คุกกี้|kolačić|slapuk|sīkdat|küpsis|piškot|бисквит|колачић';
+  const word = new RegExp(`${says.source}|${cookie}|${agreed}|${more}|privacy|datenschutz|privacidad|privacidade|confidentialité|personvern|prywatno|integritet|プライバシー|隐私|隱私|개인정보|конфиденц|information on (your|a) device`, 'i');
   const roots = all.filter(e => e.shadowRoot && shown(e));
   const words = e => (e.innerText || '') + (e.shadowRoot ? ' ' + [...e.shadowRoot.childNodes].filter(c => !['STYLE', 'SCRIPT'].includes(c.nodeName)).map(c => c.textContent).join(' ') : '');
+  const tap = `${press}, a, label, [onclick], [class*=btn], [class*=button]`;
   const left = all.some(e => {
-    if (!shown(e) || e.matches('body, main, article, nav, footer') || e.closest('footer')) return false;
-    if (e.tagName === 'IFRAME') return names.test([e.id, e.className, e.title, e.name, e.src].join(' ')) && e.getBoundingClientRect().height > 40;
+    if (!shown(e) || e.matches('body, main')) return false;
+    const box = e.getBoundingClientRect(), placed = over(e) || edge(e) || named(e);
+    if (e.tagName === 'IFRAME') return names.test([e.id, e.className, e.title, e.name, e.src].join(' ')) && box.height > 40;
+    // a closed part of the page that nobody can read: said when it is called so, or is a component over the page
+    if (!e.shadowRoot && !e.childNodes.length && box.width > 100 && box.height > 30 && (named(e) || (over(e) && e.tagName.includes('-')))) return true;
     const inside = roots.filter(r => e.contains(r));
-    if (!inside.length && !e.querySelector(press)) return false;
-    if (e.querySelector('main, article, nav')) return false;
-    const text = [words(e), ...inside.filter(r => r !== e).map(words)].join(' ');
-    if (text.length > 4000 || !word.test(text)) return false;
+    if (!placed && !inside.length && !e.querySelector(press)) return false;
+    if (e.querySelector('main') || (!over(e) && !edge(e) && e.closest('footer'))) return false;
+    const text = [words(e), ...inside.filter(r => r !== e).map(words)].join(' ').trim();
+    if (!word.test(text)) return false;
     if (notice(e)) return true;
-    const pressed = e.querySelector(press) || inside.some(r => r.shadowRoot.querySelector(press));
-    return !!pressed && (text.trim().length > 40 || plain.test(text) || other.test(text)) && (over(e) || edge(e) || named(e) || inside.includes(e));
+    if (!placed && !inside.includes(e)) return false;
+    const speaks = (plain.test(text) || other.test(text)) && (text.length > 40 || !!e.querySelector(press) || inside.length > 0);
+    const pressed = [...e.querySelectorAll(tap)].some(seen) || inside.some(r => r.shadowRoot.querySelector(tap));
+    return speaks || (pressed && text.length > 40);
   });
   return {gone: go.length, left};
 }
@@ -441,18 +451,22 @@ _SIGN_IN_JS = r"""
     + '|identifiez-vous|accedi|accesso|iniciar sess[aã]o|entrar|fazer login|logga in|logg inn|log ind|zaloguj|logowanie|kirjaudu|přihlá(sit|šení)|bejelentkezés|autentificare'
     + '|giriş yap|oturum aç|войти|вход|увійти|ログイン|サインイン|登录|登錄|登入|로그인';
   const says = new RegExp(`(?<![\\p{L}\\p{N}])(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])`, 'iu');
-  const title = document.title, head = document.querySelector('h1, h2')?.innerText || '';
+  const title = document.title, head = [...document.querySelectorAll('h1, h2')].map(h => (h.innerText || '').trim()).find(t => says.test(t)) || '';
   const there = [...document.querySelectorAll('input')].filter(e => e.checkVisibility());
   const secret = there.some(e => e.type === 'password');
-  const asks = there.some(e => e.form && ['email', 'text', 'tel'].includes(e.type));
+  const finds = e => e.type === 'search' || [e.name, e.id].some(n => /search|query|^q$/i.test(n)) || !!e.closest('[role=search]');
+  const asks = there.some(e => e.form && ['email', 'text', 'tel'].includes(e.type) && !finds(e));
   if (!says.test(title + ' ' + head)) return secret ? 'also' : '';
   // called that and little more: "Sign in", "Sign in to Bay Notes", not "How to sign in without a password"
-  const called = new RegExp(`^\\W*(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])(\\s+(to|with|bei|zu|op|en|à|a|på|til|do)\\s.*|\\s*[|·:–-].*|\\W*)$`, 'iu');
+  const called = new RegExp(`^\\W*(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])(\\s+(to|with|bei|op|en|à|a|på|til|do)\\s.*|\\s*[|·:–-].*|\\W*)$`, 'iu');
   const name = there.some(e => e.form && (/username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
-  const only = (called.test(head.trim()) || called.test(title.trim())) && head.length < 80 && !document.querySelector('article');
+  const only = (called.test(head.trim()) || called.test(title.trim())) && head.length < 80 && (secret || !document.querySelector('article'));
   return only && (secret || name) ? 'only' : secret || asks ? 'also' : '';
 }
 """
+
+
+PAGE_DENSITY = 2  # of the screen a page is laid out for, whenever it is drawn
 
 
 def _page(request: dict) -> dict:
@@ -467,7 +481,7 @@ def _page(request: dict) -> dict:
         pw = manager.start()
         browser = pw.chromium.launch(**_chromium_launch_options(timeout_ms, 9))
         context = browser.new_context(
-            viewport={"width": width, "height": height}, device_scale_factor=float(request["scale"]),
+            viewport={"width": width, "height": height}, device_scale_factor=PAGE_DENSITY,
             color_scheme="light" if request["look"] == "light" else "dark", reduced_motion="reduce", locale="en-US",
             java_script_enabled=False, storage_state=None, service_workers="block",
         )  # fmt: skip
@@ -484,7 +498,17 @@ def _page(request: dict) -> dict:
         whole = page.evaluate("() => Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))")
         full = max(height, min(int(whole), int(request["most"])))
         clip = request.get("clip") or {"x": 0, "y": 0, "width": width, "height": full}
-        page.screenshot(path=str(request["image"]), full_page=True, clip=clip, animations="disabled", timeout=timeout_ms)
+        page.evaluate("() => document.getAnimations().forEach(a => { try { a.finish(); } catch { a.cancel(); } })")
+        # drawn larger by the camera, not by a denser screen: that would ask for other pictures than the ones that were kept,
+        # and move the lines
+        ask = {"format": "png", "captureBeyondViewport": True, "clip": {**clip, "scale": float(request["scale"])}}
+        shot = context.new_cdp_session(page).send("Page.captureScreenshot", ask)
+        Path(request["image"]).write_bytes(base64.b64decode(shot["data"]))
+        if line := request.get("line"):
+            now = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
+            if not any(x["text"].split() and " ".join(x["text"].split()) == line["text"] and abs(x["x"] - line["box"][0]) < 3
+                       and abs(x["y"] - line["box"][1]) < 3 for x in now):  # fmt: skip
+                raise RuntimeError("the page is drawn another way than before")
         out = {"notices": notices["gone"], "notice_left": notices["left"], "height": full, "cut_off": int(whole) > full}
         if not request.get("clip"):
             out["lines"] = page.evaluate(_LINES_JS, {"most": 2000, "height": full})

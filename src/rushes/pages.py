@@ -32,7 +32,7 @@ from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote_plus, urljoin, urlsplit, urlunsplit
 
 from PIL import Image, ImageDraw, ImageOps
 
@@ -73,7 +73,7 @@ _TRACKING = re.compile(
     r"(utm.(source|medium|campaign|term|content|id).*|gclid|fbclid|msclkid|dclid|mc_[ce]id|igshid|ref_src)", re.IGNORECASE
 )
 _SECRET = re.compile(
-    r".*(token|secret|passw|pwd|session|signature|credential|apikey|accesskey|privatekey|subscriptionkey|jwt|oauth).*"
+    r".*(token|secret|passw|pwd|session|signature|credential|apikey|accesskey|privatekey|subscriptionkey|authkey|resourcekey|jwt|oauth).*"
     r"|auth|key|sig|sid|code|pass|ticket|xamz.*"
 )
 
@@ -120,10 +120,12 @@ def address_of(raw: str) -> str:
         raise PageError("This address is in a private network. Rushes opens public pages only.")
     parts = urlsplit(url)
     query = parse_qsl(parts.query, keep_blank_values=True)
+    pieces = [
+        x for x in parts.query.split("&") if not _TRACKING.fullmatch(unquote_plus(x.partition("=")[0]))
+    ]  # the rest as written
     if any(_is_secret(k) for k in [k for k, _ in query] + [x.partition("=")[0] for x in parts.path.split(";")[1:]]):
         raise PageError("This address carries a sign-in or a key. Rushes does not open those.")
-    kept = [(k, v) for k, v in query if not _TRACKING.fullmatch(k)]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept) if len(kept) != len(query) else parts.query, ""))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(pieces), ""))
 
 
 def host_of(address: str) -> str:
@@ -427,7 +429,10 @@ def kept(take: Path, key: str) -> dict | None:
             and _numbers([doc["width"], doc["height"]], 2, above=0)
             and _numbers(doc["window"], 2, above=0)
         )
-        whole = whole and all(_numbers(x["box"], 4) and isinstance(x["text"], str) and x["text"] for x in doc["lines"])
+        whole = whole and all(
+            _inside(x["box"], doc["width"] + 2, doc["height"] + 2) and isinstance(x["text"], str) and x["text"]
+            for x in doc["lines"]
+        )
         there = ["page.jpg", "own.png"] if doc["kind"] == "screenshot" else ["page.jpg", "sent.json"]
         whole = whole and min(doc["notices"], doc["missing"]) >= 0
         if doc["kind"] == "page":
@@ -455,6 +460,11 @@ def _numbers(row: Any, many: int, *, above: float = -math.inf) -> bool:
         and len(row) == many
         and all(type(v) in (int, float) and above < v <= AREA_MOST for v in row)
     )
+
+
+def _inside(box: Any, width: float, height: float) -> bool:
+    """Whether this is a box with a size, on a picture of this size."""
+    return _numbers(box, 4, above=-2) and min(box[2:]) > 0 and box[0] + box[2] <= width + 2 and box[1] + box[3] <= height + 2
 
 
 def need(take: Path, key: str) -> dict:
@@ -600,11 +610,13 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
     out.mkdir(exist_ok=True)
     with atomic_write(out / name) as tmp:
         if doc["kind"] == "page":
-            _again(doc, folder, tmp, scale, clip)
+            _again(doc, folder, tmp, scale, clip, doc["lines"][line] if line is not None else None)
             with Image.open(tmp) as im:
                 got = im.size
         else:
             with Image.open(folder / "own.png") as im:
+                if im.size != (doc["width"], doc["height"]):
+                    raise PageError("This page is not kept any more.", "Add the screenshot again.")
                 im.crop((x, y, x + wide, y + high)).save(tmp, format="PNG")
             got = (wide, high)
         k = got[0] / wide
@@ -613,7 +625,7 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
             "schema": "rushes.page/1", "file": name, "kind": doc["kind"], "address": doc["address"], "day": doc["day"],
             "title": doc["title"], "look": doc["look"], "width": got[0], "height": got[1], "area": rel(part),
             "line": {"text": doc["lines"][line]["text"], "box": rel(box)} if box else None, "notices": doc["notices"],
-            "sharp": bool(part[2] * k >= size[0] * 0.98), "from": {"id": key, "area": part, "line": line},
+            "sharp": bool(part[2] * k >= size[0] * 0.98), "from": {"id": key, "area": part, "line": line, "sent": doc.get("sent", "")},
         }  # fmt: skip
         with atomic_write(out / f"{name}.json") as beside:
             beside.write_text(json.dumps(side, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -624,14 +636,14 @@ def _slug(doc: dict) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (host_of(doc["address"]) or "screenshot").casefold()).strip("-")[:60] or "page"
 
 
-def _again(doc: dict, folder: Path, image: Path, scale: float, clip: dict) -> None:
+def _again(doc: dict, folder: Path, image: Path, scale: float, clip: dict, line: dict | None) -> None:
     """Draw a part of the kept page, sharper; the browser gets what was kept and nothing else."""
     until = int(C.MAX_CARD_SECONDS * 1000)
     drawn = image.with_name(image.name + ".png")
     ask = {"operation": "page", "url": doc["landed"], "look": doc["look"], "width": doc["window"][0], "height": doc["window"][1]}
     try:
         C._run_browser(
-            {**ask, "timeout_ms": until, "image": str(drawn), "scale": scale, "clip": clip, "most": PAGE_MOST}, until,
+            {**ask, "timeout_ms": until, "image": str(drawn), "scale": scale, "clip": clip, "line": line, "most": PAGE_MOST}, until,
             serve=_Archive(folder, only=True),
         )  # fmt: skip
         drawn.replace(image)
@@ -649,14 +661,17 @@ def shot_of(path: Path) -> dict | None:
     try:
         got = _read_whole(beside)
         texts = all(isinstance(got[k], str) for k in ("address", "day", "title", "look", "kind"))
-        fine = got["schema"] == "rushes.page/1" and texts and _numbers(got["area"], 4)
+        fine = got["schema"] == "rushes.page/1" and texts and _inside(got["area"], got["width"], got["height"])
         fine = (
             fine and _numbers([got["width"], got["height"]], 2, above=0) and "sharp" in got and isinstance(got["from"]["id"], str)
         )
         if fine and got["line"] is not None:
-            fine = isinstance(got["line"]["text"], str) and _numbers(got["line"]["box"], 4)
-        return {**got, "file": path.name} if fine and path.is_file() else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            fine = isinstance(got["line"]["text"], str) and _inside(got["line"]["box"], got["width"], got["height"])
+        if not fine or not path.is_file():
+            return None
+        with Image.open(path) as im:  # only its head is read
+            return {**got, "file": path.name} if im.size == (got["width"], got["height"]) else None
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 

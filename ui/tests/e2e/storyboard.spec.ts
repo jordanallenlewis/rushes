@@ -883,3 +883,20 @@ test('a title with an emoji where it is cut is saved whole', async ({ page }) =>
   expect(JSON.stringify(s.ops)).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i); // JSON writes half a character as an escape, a whole one as itself
   expect(JSON.stringify(s.ops)).toContain('😀');
 });
+
+test('a page that was opened again since is not marked on its old line', async ({ page }) => {
+  const b = structuredClone(data.board);
+  b.beats[0].seen = { kind: 'still', file: 'page-a.png', from: 0, hold: 2, start: { word: said[0][0], t: said[0][1] }, otherwise: { kind: 'speaker' } };
+  const from = { id: 'eae8022619177ffe', area: [0, 0, 640, 360], line: 7, sent: 'old' };
+  const { sheet, box } = await (async () => {
+    const s = await open(page, { board: b, doc: { sent: 'new' }, pages: { ...CAN, shots: { 'page-a.png': { file: 'page-a.png', kind: 'page', address: 'https://notes.example.org/tides', title: 'Tides', day: '2026-01-01', look: 'dark', sharp: true, from } } } });
+    await site(page, s);
+    await part(page, TITLES[0]).click();
+    await page.getByTestId('pictures').locator('.row').click();
+    await page.getByRole('button', { name: 'Change the part of the page' }).click();
+    const box = page.getByRole('dialog', { name: 'Show a page' });
+    return { box, sheet: box.getByRole('img', { name: /^The page/ }) };
+  })();
+  await expect(sheet).toBeVisible();
+  await expect(box.getByTestId('page-mark')).toHaveCount(0);
+});

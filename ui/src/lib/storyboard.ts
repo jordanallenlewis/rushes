@@ -60,7 +60,8 @@ export interface BoardAnswer {
 export interface PageOffer { id: string; address: string; name: string; part: string; word: string; t: number; why: string; heard: boolean; seconds: number }
 export interface PageLine { text: string; box: number[]; area: number[] }
 export interface WebPage {
-  id: string; kind: 'page' | 'screenshot'; address: string; title: string; day: string; look: 'dark' | 'light';
+  /** `sent`: what the page sent; the same page opened again may have other lines. */
+  id: string; sent?: string; kind: 'page' | 'screenshot'; address: string; title: string; day: string; look: 'dark' | 'light';
   width: number; height: number; lines: PageLine[]; notices: number; missing: number;
   /** A cookie notice may still be in the picture; the page went on below what is kept; what became of an address that was refused. */
   notice_left?: boolean; cut_off?: boolean; note?: string;
@@ -69,7 +70,7 @@ export interface WebPage {
   /** The video, in pixels. */
   size: [number, number];
 }
-export interface PageShot { file: string; address: string; title: string; day: string; look: 'dark' | 'light'; kind: 'page' | 'screenshot'; from: { id: string; area: number[]; line: number | null }; sharp: boolean }
+export interface PageShot { file: string; address: string; title: string; day: string; look: 'dark' | 'light'; kind: 'page' | 'screenshot'; from: { id: string; area: number[]; line: number | null; sent?: string }; sharp: boolean }
 export interface PagesAnswer { offers: PageOffer[]; can: { ok: boolean; why: string; fix: string }; shots: Record<string, PageShot> }
 export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string }
 export interface Offer {

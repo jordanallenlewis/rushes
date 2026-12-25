@@ -63,7 +63,7 @@
       page = next;
       look = next.look;
       find = '';
-      const same = shot && shot.from.id === next.id ? shot.from : null;
+      const same = shot && shot.from.id === next.id && (shot.from.sent ?? '') === (next.sent ?? '') ? shot.from : null;
       line = same?.line ?? null;
       area = same?.area ?? next.area;
       await tick();
