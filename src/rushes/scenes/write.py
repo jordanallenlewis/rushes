@@ -24,10 +24,11 @@ SECONDS = 90.0  # for one scene, every service included
 SYSTEM = (
     "You plan one short animated drawing for a video, shown while the numbered words are spoken. Reply with JSON only: "
     '{"objects": {"id": {"icon": "name"}}, "steps": [{"word": n, "do": "...", "of": "id", ...}]}. '
-    "Rules: one idea, at most three pictures side by side; every picture after the first comes out of one that is there. "
+    "Rules: one idea, at most two pictures side by side. "
     "A step happens on the word with its number, in rising order, never before the word that names it. "
-    'do: "show" the first picture; "next" another beside it and "become" one in its place, both with "from": the id it '
-    'comes out of; "count" as many as a number says; "share" some of a counted group ("nine out of ten"), after its '
+    'do: "show" the first picture; "next" another beside it with an arrow and "become" one in its place, both with "from": '
+    "the id it comes out of, and only when the words themselves say that one gives, makes, becomes or holds the other; "
+    '"beside" another one beside it with no arrow; "fresh" a new one on a cleared stage; "count" as many as a number says; "share" some of a counted group ("nine out of ten"), after its '
     'count; "number" a number that does not count the picture; "label" words for it. For places use an object with '
     '"kind": "map" and "do": "map" for the first place, "place" for the others; for values of one kind over years an '
     'object with "kind": "chart" and "do": "bar" for each. "number", "label" and "place" are [first word, last word] of '

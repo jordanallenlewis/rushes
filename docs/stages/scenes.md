@@ -6,7 +6,17 @@
 
 While something is explained, Rushes draws it. The picture is one drawing over the whole frame that keeps changing: a
 thing is drawn, turns into the next, multiplies into a crowd, is counted, shared out, joined by an arrow, placed on a
-map or measured in a chart. Every change starts on its word, and each new thing comes out of one that is already there.
+map or measured in a chart. Every change starts on its word.
+
+The drawing claims only what the words say:
+
+- One thing turns into the next, or gets an arrow to it, only where the words say that it gives, makes, becomes or holds
+  it. Otherwise the two stand side by side, or the stage is cleared.
+- A crowd has as many copies as its number says. When they would be too many to see (over 2,500, or over 120 beside
+  another picture), one picture stands there with the number.
+- A ship follows a way over the sea, found on the map. A train or a car goes only where there is land. Where a vehicle
+  cannot go, a plain line joins the places.
+- A country lights up when it is named itself. A city in it is only a spot.
 
 It works from the words alone, by rule and with no AI service. Stretches that name things, numbers or places get a
 scene, up to `most` in a video. Plain talk gets none. A scene never lies over a card, a graphic or a clip, and it leaves
@@ -21,6 +31,8 @@ Each scene is drawn from a small plan, and every one of its frames is checked be
 
 - a change starts within 3 frames of its word, and no word of a label shows before it is said;
 - no text lies over another text, leaves the frame or is smaller than `qa.min_text_px`;
+- the copies beside a number are as many as it says, or a single one;
+- no ship is over land, no route runs through a name, and every name is nearest to its own place;
 - the text's contrast is at least 4.5 : 1;
 - nothing is suddenly there or gone, and whatever moves fast has motion blur.
 
@@ -54,8 +66,10 @@ part. The browser paints them without motion blur; the render adds it.
 | `do` | What happens |
 |---|---|
 | `show` | the first picture is drawn |
-| `next` | another one beside it, out of `from` |
-| `become` | one in its place, out of `from` |
+| `next` | another one beside it with an arrow, out of `from`; the words have to say so |
+| `become` | one in its place, out of `from`; the words have to say so |
+| `beside` | another one beside it, with no arrow |
+| `fresh` | the stage is cleared and a new one drawn |
 | `count` | as many of them as the number says |
 | `share` | "nine out of ten" of them stay, the rest step back |
 | `number` | a number that does not count the picture |
@@ -77,7 +91,7 @@ llm = false         # let the AI service of [llm] improve each scene; its answer
 paper = "#f4efe4"
 ink = "#1b1813"
 accent = ""         # empty: brand_values.accent_color, else a gold
-fonts = "contrast"  # editorial, contrast, clean, poster
+fonts = "clean"     # or poster
 ```
 
 ## Limits

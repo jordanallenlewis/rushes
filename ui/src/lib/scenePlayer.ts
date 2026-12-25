@@ -12,7 +12,7 @@ interface Form { p: number[]; at?: number; dur?: number; ease?: string; wait?: n
 interface Node {
   id: string; kind: 'shape' | 'many' | 'turn' | 'line' | 'number'; on: [number, number];
   mix?: [string, Track][]; clip?: Track[]; cover?: [Track, Track, number, number];
-  x: Track; y: Track; s: Track; shape: string; forms: Form[]; live?: number; beat?: number;
+  x: Track; y: Track; s: Track; shape: string; forms: Form[]; live?: number; beat?: number; crisp?: boolean;
   points: number[]; moves?: { at: number; dur: number; p: number[] }[]; a: Track; b: Track; head?: Track; width: number; colour: string;
   pairs: [number[], number[]][]; u: Track; fill: string; line: string;
   value: Track; format: Format; letters: Record<string, [string, number, number]>; tracking: number; align: number;
@@ -165,11 +165,11 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
   c.fillRect(0, 0, canvas.width, canvas.height);
   c.setTransform(k, 0, 0, k, canvas.width / 2 - (score.w / 2 + value(x, f)) * k, canvas.height / 2 - (score.h / 2 + value(y, f)) * k);
   c.lineCap = c.lineJoin = 'round';
-  const put = (key: string, px: number, py: number, s: number, mix: [string, number][]) => {
+  const put = (key: string, px: number, py: number, s: number, mix: [string, number][], flat = false) => {
     if (s <= 0) return;
     c.save();
     c.transform(s, 0, 0, s, px, py);
-    for (const [role, path] of shape(score, key)) {
+    for (const [role, path] of flat ? shape(score, key).slice(0, 1) : shape(score, key)) {
       c.fillStyle = colour(role, mix);
       c.fill(path, 'evenodd');
     }
@@ -189,9 +189,9 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
       for (let i = 0; i < op.at.length; i += 4) {
         const [px, py, s, back] = op.at.slice(i, i + 4);
         if (s <= 0 || px < -s || py < -s || px > score.w + s || py > score.h + s) continue;
-        const mix: [string, number][] = [...op.mix, ['deep', unit((FINE[0] - s) / (FINE[0] - FINE[1]))]];
+        const mix: [string, number][] = n.crisp ? [...op.mix] : [...op.mix, ['deep', unit((FINE[0] - s) / (FINE[0] - FINE[1]))]];
         if (back > 0) mix.push(['paper', back * PALE]);
-        put(n.shape, px, py, s, mix);
+        put(n.shape, px, py, s, mix, !n.crisp && s <= FINE[1]); // a small one is one colour: its silhouette alone
       }
     } else if (n.kind === 'turn') {
       const rings = n.pairs.map(([a, b]) => a.map((v, i) => v * (1 - op.u) + b[i] * op.u));

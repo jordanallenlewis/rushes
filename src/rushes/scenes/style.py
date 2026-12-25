@@ -10,8 +10,6 @@ FONTS = Path(__file__).resolve().parents[1] / "data" / "fonts"
 
 # The pairs of the large spoken type, by the same names: the words' face and the figures'.
 FACES = {
-    "editorial": ("instrument-serif/InstrumentSerif-Regular.ttf", "instrument-serif/InstrumentSerif-Regular.ttf"),
-    "contrast": ("inter/Inter-500.ttf", "instrument-serif/InstrumentSerif-Regular.ttf"),
     "clean": ("inter/Inter-500.ttf", "inter/Inter-700.ttf"),
     "poster": ("inter/Inter-500.ttf", "Anton-Regular.ttf"),
 }
@@ -21,13 +19,12 @@ FACES = {
 class Style:
     palette: dict[str, str] = field(default_factory=dict)
     small: str = str(FONTS / "inter" / "Inter-500.ttf")
-    big: str = str(FONTS / "instrument-serif" / "InstrumentSerif-Regular.ttf")
+    big: str = str(FONTS / "inter" / "Inter-700.ttf")
     number: float = 400.0  # the largest a number gets
-    label: float = 84.0
+    label: float = 92.0
     line: float = 9.0
     tracking: float = -0.02
-    push: float = 0.035  # how far the camera goes in over the scene
-    row: int = 3  # pictures side by side at most
+    push: float = 0.08  # how far the camera goes in over the scene
     wrap: int = 20
 
 

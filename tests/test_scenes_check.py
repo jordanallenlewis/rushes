@@ -66,3 +66,21 @@ def test_a_name_beside_another_place_is_found():
     a, b = [n for n in score["nodes"] if n.get("_text") in ("Miami", "Havana")]
     a["_place"], b["_place"] = b["_place"], a["_place"]
     assert any("nearer to another place" in p for p in check.problems(score, d, on))
+
+
+def test_a_wrong_count_beside_a_number_is_refused():
+    score, d, on = parts("coffee")
+    crowd = next(n for n in score["nodes"] if n.get("_says"))
+    crowd["_says"] = [[f, n + 7] for f, n in crowd["_says"]]
+    assert any("copies of" in p for p in check.problems(score, d, on))
+
+
+def test_a_ship_over_land_is_refused():
+    score, d, on = parts("ship")
+    ship = next(n for n in score["nodes"] if "_afloat" in n)
+    w, h, (x0, y0, x1, y1) = score["w"], score["h"], score["map"]["view"]
+    from rushes.scenes import shapes
+
+    x, y = shapes.flat_map(100.0, 50.0, score["map"]["middle"])  # Siberia
+    ship["forms"][-1]["_p"][:, :2] = ((x - x0) / (x1 - x0) * w, (y - y0) / (y1 - y0) * h)
+    assert any("over land" in p for p in check.problems(score, d, on))

@@ -33,3 +33,20 @@ def test_what_is_not_a_number(text):
 
 def test_a_verb_is_not_a_thing():
     assert [x.icon for x in say.found(timed("The heart pumps it round.")) if isinstance(x, say.Thing)] == ["heart"]
+
+
+def test_a_label_is_the_speakers_noun_phrase():
+    words = timed("It makes up only two percent of your weight.")
+    a = next(x for x in say.found(words) if isinstance(x, say.Amount))
+    assert [w.text for w in words[a.label[0] : a.label[1] + 1]] == ["of", "your", "weight."]
+    words = timed("The coffee tree stands where three adults sleep.")
+    tree, bed = (
+        [x for x in say.found(words) if isinstance(x, say.Thing)][0],
+        next(t for i in range(len(words)) if (t := say.thing(words, i)) and t.icon == "bed"),
+    )
+    assert say.phrase(words, tree) == (1, 2) and say.phrase(words, bed) is None
+
+
+def test_a_counted_thing_keeps_both_its_words():
+    (a,) = amounts("About a hundred lightning bolts strike every second.")
+    assert a.label and a.label[1] - a.label[0] == 1

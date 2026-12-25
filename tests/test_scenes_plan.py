@@ -19,6 +19,12 @@ def test_a_planned_scene_is_sound(name):
         assert s.t0 < s.t1
 
 
+def test_a_number_stays_with_what_it_is_said_of():
+    words = timed("The rest jump from cloud to cloud, and each bolt is five times hotter than the sun.")
+    got = plan.scene_for(words)
+    assert got is None or not any(s["do"] == "number" for s in got[0]["steps"])
+
+
 def test_planned_scenes_keep_clear_and_apart():
     words = timed(" ".join(TEXTS.values()))
     first = plan.choose(words, most=5, apart=1.0)

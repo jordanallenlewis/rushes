@@ -15,9 +15,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import say as Y
-from .doc import MANY
+from .doc import MANY, ROW
 
 BETWEEN_S = 0.26  # two changes are at least this far apart
+ROOM_S = 0.7  # and this far when a picture has to leave for the next one
 MIN_S, MAX_S = 4.0, 24.0
 QUIET_S = 4.5  # a longer time without a change is dull
 LEAD_S = 0.12  # the scene opens this much before its first change
@@ -75,28 +76,37 @@ class _Chain:
             return self.stage[-1][0]
         if (at := self.later(word, 2)) is None:
             return None
-        before = {Y.bare(w.text) for w in self.words[max(0, word - 5) : word]}
+        if len(self.stage) >= ROW and self.t(at) - self.t(self.steps[-1]["word"]) < ROOM_S:
+            return None
         ref = list(label) if label else None
         if not self.stage:
             id_ = self.name(icon)
             self.step(at, "show", id_, 0.8, label=ref)
             self.stage = [(id_, icon)]
             return id_
-        last = self.stage[-1][0]
+        last, old = self.stage[-1]
         id_ = self.name(icon)
-        if alone or before & INTO:
-            self.step(at, "become", id_, 1.0, label=ref, **{"from": last})
-            self.stage[-1] = (id_, icon)
+        here = not any(Y.stops(w.text) for w in self.words[self.steps[-1]["word"] : at])
+        if Y.linked(self.words, at, old):  # the words say one leads to the other
+            if alone or {Y.bare(w.text) for w in self.words[max(0, at - 5) : at]} & INTO:
+                self.step(at, "become", id_, 1.0, label=ref, **{"from": last})
+                self.stage[-1] = (id_, icon)
+            else:
+                self.step(at, "next", id_, 0.9, label=ref, **{"from": last})
+                self.stage = [*self.stage, (id_, icon)][-ROW:]
+        elif here and not alone:
+            self.step(at, "beside", id_, 0.8, label=ref)
+            self.stage = [*self.stage, (id_, icon)][-ROW:]
         else:
-            self.step(at, "next", id_, 0.9, label=ref, **{"from": last})
-            self.stage = [*self.stage, (id_, icon)][-3:]
+            self.step(at, "fresh", id_, 0.8, label=ref)
+            self.stage = [(id_, icon)]
         return id_
 
     # -- one thing that was said
     def thing(self, x: Y.Thing) -> None:
         if any(icon == x.icon for _, icon in self.stage):
             return
-        self.bring(x.icon, x.i, (x.i, x.j))
+        self.bring(x.icon, x.i, Y.phrase(self.words, x))
 
     def amount(self, x: Y.Amount) -> None:
         number, label = [x.i0, x.i1], list(x.label) if x.label else None
@@ -108,7 +118,14 @@ class _Chain:
                 self.stage = [(id_, x.icon)]
             self.crowd[id_] = int(x.size)
             self.step(at, "count", id_, 1.4, number=number, label=label)
-        elif self.stage and self.about(x) and (at := self.later(x.i0)) is not None:
+        elif x.format["after"].startswith("%") and not x.label:
+            return  # a share of what?
+        elif (
+            self.stage
+            and Y.speaks_of(self.words, x.i0, self.stage[-1][1])
+            and self.about(x)
+            and (at := self.later(x.i0)) is not None
+        ):
             self.number(x, self.stage[-1][0], at, label)
         return None
 

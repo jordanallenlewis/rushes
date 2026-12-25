@@ -18,7 +18,7 @@ from .style import FACES, FONTS, Style, palette
 
 BY_HAND = "by hand"
 ACCENT = "#e3b341"
-AIR = 0.02  # of the height, between the drawing and the captions' strip
+AIR = 0.035  # of the height, between the drawing and the captions' strip
 
 
 class Refused(Exception):
@@ -37,7 +37,7 @@ class Made:
 
 def style_of(cfg: dict, accent: str = "") -> Style:
     """The look of the profile's ``[scenes]``; the accent is the brand's unless the profile sets its own."""
-    small, big = FACES[str(cfg.get("fonts") or "contrast")]
+    small, big = FACES[str(cfg.get("fonts") or "clean")]
     colours = palette(
         str(cfg.get("paper") or "#f4efe4"), str(cfg.get("ink") or "#1b1813"), str(cfg.get("accent") or accent or ACCENT)
     )
@@ -107,7 +107,7 @@ def _made(
     tall = size[1] > size[0]
     w = 1080.0 if tall else 1920.0
     h = w * size[1] / size[0]
-    mx, my = (0.075 * w, 0.07 * h) if tall else (0.07 * w, 0.095 * h)
+    mx, my = (0.075 * w, 0.07 * h) if tall else (0.06 * w, 0.08 * h)
     foot = h - my if floor is None else min(h - my, (floor - AIR) * h)
     score = build.build(doc, build.Say(on, off, [w.text for w in part]), f1 - f0, fps, style, size, (mx, my, w - mx, foot))
     if wrong := check.problems(score, doc, on, text_px):

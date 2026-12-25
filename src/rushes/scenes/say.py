@@ -110,6 +110,7 @@ class Thing:
     i: int
     j: int
     icon: str
+    noun: bool = True  # False: what somebody does ("adults sleep"), which makes a picture and no label
 
 
 @dataclass(frozen=True)
@@ -187,6 +188,10 @@ def thing(words: Sequence[Word], i: int) -> Thing | None:
         p = bare(words[i - 1].text)
         if single(p) == p and p in names and not is_function(p):
             return None  # "a tree gives": what a thing does
+    if i and not ends(words[i - 1].text):
+        p = bare(words[i - 1].text)
+        if single(p) != p and not is_function(p) and p not in _LEAD:
+            return Thing(i, i, names[one], False)  # "three adults sleep"
     # a noun: after an article, a preposition, a number, or an adjective that follows one; or a plural
     k, near = i - 1, 0
     while k >= 0 and near < 3 and not ends(words[k].text):
@@ -199,6 +204,74 @@ def thing(words: Sequence[Word], i: int) -> Thing | None:
     if b != one and (i == 0 or ends(words[i - 1].text) or near == 0):
         return Thing(i, i, names[one])
     return None
+
+
+def phrase(words: Sequence[Word], t: Thing) -> tuple[int, int] | None:
+    """The speaker's own words for a thing: "coffee tree", "cup of coffee"; None for what is done."""
+    if not t.noun:
+        return None
+    k = t.i
+    while k and t.i - k < 2 and not ends(words[k - 1].text):
+        b = bare(words[k - 1].text)
+        if b in _LEAD or b in _ONES or b in _TENS or is_function(b) or not _PLAIN.match(b) or b.endswith("ly"):
+            break
+        k -= 1
+    first = k if k < t.i and k and bare(words[k - 1].text) in _LEAD | _ONES.keys() and not ends(words[k - 1].text) else t.i
+    last = t.j
+    if last + 2 < len(words) and not ends(words[last].text) and bare(words[last + 1].text) == "of":
+        b = bare(words[last + 2].text)
+        if _PLAIN.match(b) and not is_function(b) and b not in _LEAD:
+            last += 2
+    return first, last
+
+
+_LINKS = frozenset(
+    "into becomes become became becoming gives give gave makes make produces produce produced yields yield creates create created "
+    "causes cause caused leads lead led feeds holds hold contains contain powers forms builds".split()
+)
+_IT = frozenset("it they this these that those each which".split())
+_NOBODY = frozenset("takes took is was costs needs".split())  # "it" before these is often nobody
+_BREAK = frozenset("and but while or than if because whereas though although so yet".split())
+_ONE_OF = frozenset("each every a an one single".split())
+
+
+def speaks_of(words: Sequence[Word], at: int, icon: str) -> bool:
+    """Whether the clause that word ``at`` is in names ``icon``, or goes on about it ("it", "she", "they")."""
+    names = _names()
+    start = next((k + 1 for k in range(at - 1, -1, -1) if ends(words[k].text) or bare(words[k].text) in _BREAK - {"than"}), 0)
+    for k in range(start, at):
+        b = bare(words[k].text)
+        if icon in (names.get(b), names.get(single(b))) or (icon == "users-three" and b == "people"):
+            return True
+        if b in ("it", "he", "she", "they") and bare(words[k + 1].text) not in _NOBODY:
+            return True
+    return False
+
+
+def linked(words: Sequence[Word], to: int, icon: str) -> str:
+    """Whether the words say that ``icon`` leads to, becomes or holds what is named at word ``to``: "" when they do not,
+    "each" when they say it of a single one ("each cherry holds two beans"), else "yes". Only this earns an arrow."""
+    names = _names()
+    start = next((k + 1 for k in range(to - 1, -1, -1) if stops(words[k].text)), 0)
+    for v in range(to - 1, max(start, to - 6) - 1, -1):
+        b = bare(words[v].text)
+        if ends(words[v].text) or b in _NOT or b in _BREAK:
+            return ""
+        if b not in _LINKS:
+            continue
+        for k in range(v - 1, max(start, v - 7) - 1, -1):
+            b = bare(words[k].text)
+            if ends(words[k].text) or b in _NOT:
+                return ""
+            if names.get(single(b)) == icon or names.get(b) == icon:
+                near = {bare(w.text) for w in words[max(start, k - 2) : k]}
+                return "each" if near & _ONE_OF else "yes"
+            if b == "it" and bare(words[k + 1].text) in _NOBODY:
+                return ""  # "it takes ten eggs to make a cake"
+            if b in _IT:
+                return "each" if b == "each" else "yes"
+        return ""
+    return ""
 
 
 def _figure(words: Sequence[Word], i: int) -> tuple[int, float, float, str, str, int] | None:
@@ -304,6 +377,10 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
             k = t.j  # "swimming pools"
         if b == "a" or b == "per":
             noun = False
+        if noun and single(b) == b and b not in UNITS and k + 1 < n and not ends(words[k].text):
+            nxt = bare(words[k + 1].text)
+            if single(nxt) != nxt and _PLAIN.match(nxt) and not is_function(nxt):
+                k += 1  # "a hundred lightning bolts"
         if noun or ends(words[k].text):
             break
         k += 1
@@ -443,21 +520,6 @@ def place(words: Sequence[Word], i: int) -> Place | None:
     return None
 
 
-def country_of(p: Place) -> str:
-    """The country a city lies in, by the map."""
-    if p.land:
-        return p.land
-    import cv2  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
-
-    best = (-0.6, "")
-    for land in S.world()["lands"]:
-        for ring in land["rings"]:
-            q = (np.asarray(ring, np.float32) / 10).reshape(-1, 1, 2)
-            best = max(best, (float(cv2.pointPolygonTest(q, (p.lon, p.lat), True)), land["names"][0]))
-    return best[1]
-
-
 def _one(t: Thing | None) -> Thing | None:
     """The picture of a single one: counted people are drawn one by one, not as groups."""
     return Thing(t.i, t.j, "person") if t and t.icon == "users-three" else t
@@ -488,6 +550,8 @@ def amount(words: Sequence[Word], i: int) -> Amount | None:
     group = value >= 1000
     fmt = {"before": before, "after": after, "decimals": decimals, "group": group}
     label = _label(words, k)
+    if "%" in after:  # a share of something: "of your weight", or it says nothing
+        label = (k + 1, label[1]) if label and bare(words[k + 1].text) == "of" and label[1] - k <= 5 else None
     icon, noun = "", -1
     if label and not money and not percent and "%" not in after:
         said = [bare(w.text) for w in words[label[0] : label[1] + 1]]

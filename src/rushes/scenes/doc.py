@@ -15,7 +15,9 @@ source is then written into the scene.
 What a step can ``do``:
 
 - ``show``: the first picture;
-- ``next``: another one beside the last, which it comes ``from``; ``become``: one in its place;
+- ``next``: another one beside the last, which it comes ``from``, with an arrow; ``become``: one in its place. Both claim
+  that one leads to, becomes or holds the other, so the words have to say it;
+- ``beside``: another one beside the last, and nothing is claimed; ``fresh``: the stage is cleared for it;
 - ``count``: as many of them as the number says; ``share``: "nine out of ten" of them stay, the rest step back;
 - ``number``: a number that is not a count of the picture; ``label``: words for it;
 - ``map`` / ``place``: a map with the first place, and every next one; ``bar``: one more value of a chart.
@@ -24,6 +26,7 @@ What a step can ``do``:
 
 Invariants:
 - A number or a name that was not said is refused, and so is one shown before it is said. Test: tests/test_scenes_doc.py::test_nothing_that_was_not_said
+- An arrow stands only where the words say one thing leads to the next. Test: tests/test_scenes_doc.py::test_an_arrow_needs_the_words
 - Every picture but the first comes out of one that is on the stage. Test: tests/test_scenes_doc.py::test_nothing_comes_from_nowhere
 """
 
@@ -39,7 +42,8 @@ from . import shapes as S
 LABEL_WORDS = 5
 STEPS = 14
 MANY = 30  # a crowd from here on stands alone on the stage
-ACTS = ("show", "next", "become", "count", "share", "number", "label", "map", "place", "bar")
+ROW = 2  # pictures side by side
+ACTS = ("show", "next", "become", "beside", "fresh", "count", "share", "number", "label", "map", "place", "bar")
 _SPAN = {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}
 _ID = "^[a-z][a-z0-9_]{0,23}$"
 SCHEMA: dict[str, Any] = {
@@ -173,7 +177,12 @@ def problems(doc: Any, words: Sequence[Y.Word]) -> list[str]:
         elif do in ("next", "become"):
             if s.get("from") not in there:
                 found.append(f"{at}: {of} comes from {s.get('from')!r}, which is not on the stage")
+            elif not Y.linked(words, w, objects[s["from"]].get("icon", "")):
+                found.append(f"{at}: the words do not say that {s['from']} leads to, becomes or holds {of} (use beside or fresh)")
             if of in there or kind != "icon":
+                found.append(f"{at}: {of} cannot come in here")
+        elif do in ("beside", "fresh"):
+            if of in there or kind != "icon" or not there:
                 found.append(f"{at}: {of} cannot come in here")
         elif do == "map":
             if kind != "map" or of in there:
@@ -215,7 +224,7 @@ def problems(doc: Any, words: Sequence[Y.Word]) -> list[str]:
         # what is on the stage after it
         if do == "become" and s.get("from") in there:
             there[there.index(s["from"])] = of
-        elif do in ("map", "bar") and of not in there:
+        elif do == "fresh" or (do in ("map", "bar") and of not in there):
             there = [of]
         elif (
             do == "count"
@@ -224,8 +233,8 @@ def problems(doc: Any, words: Sequence[Y.Word]) -> list[str]:
             and getattr(got, "size", 0) >= MANY
         ):
             there = [of]  # a crowd takes the whole stage
-        elif do in ("show", "next") and of not in there:
-            there = [*there, of][-3:]
+        elif do in ("show", "next", "beside") and of not in there:
+            there = [*there, of][-ROW:]
     return found[:8]
 
 
@@ -236,6 +245,7 @@ def resolve(doc: dict, words: Sequence[Y.Word]) -> dict:
         out: dict[str, Any] = {"word": s["word"], "do": {"next": "flow"}.get(s["do"], s["do"]), "of": s["of"]}
         if "from" in s:
             out["from"] = s["from"]
+            out["each"] = Y.linked(words, s["word"], doc["objects"][s["from"]].get("icon", "")) == "each"
         ref = s.get("number")
         if isinstance(ref, dict):
             v = float(ref["value"])
@@ -272,7 +282,7 @@ def resolve(doc: dict, words: Sequence[Y.Word]) -> dict:
         if "place" in s:
             p = Y.place(words, s["place"][0])
             assert p is not None
-            out["place"] = {"lon": p.lon, "lat": p.lat, "land": Y.country_of(p)}
+            out["place"] = {"lon": p.lon, "lat": p.lat, "land": p.land}  # a country lights up when it is named itself
             out.setdefault("label", {"words": text_of(words, p.i, p.j), "on": list(range(p.i, p.j + 1))})
         steps.append(out)
     return {

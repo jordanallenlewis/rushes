@@ -10,7 +10,8 @@ Every changing value is a track, ``[[frame, value, ease], ...]``: it rests at th
 one key to the next with the later key's ease, and stays at the last. A node lives on frames ``on = [f0, f1)`` and is one of
 
 - ``shape``: a shape at ``x, y`` with size ``s``;
-- ``many``: copies of a shape, moved from one formation to the next (`formation`);
+- ``many``: copies of a shape, moved from one formation to the next (`formation`); small ones are one flat colour unless
+  ``crisp``;
 - ``turn``: an outline on its way to another (``pairs`` from `shapes.pairs`, ``u`` 0..1), filled and lined;
 - ``line``: a line that draws itself from ``a`` to ``b`` (shares of its length), with an arrow head if ``head``;
 - ``number``: a running number in the letters of ``digits``.
@@ -131,7 +132,7 @@ def moment(score: dict, f: float, still: float | None = None) -> list[dict]:
             op["clip"] = [x + value(left, f) * s, y + up * s, x + value(right, f) * s, y + down * s]
         kind = n["kind"]
         if kind == "many":
-            op |= {"shape": n["shape"], "at": formation(n, f)}
+            op |= {"shape": n["shape"], "at": formation(n, f), "crisp": n.get("crisp", False)}
         elif kind == "line":
             op |= {"points": cut(way(n, f), value(n["a"], f), value(n["b"], f)), "width": n["width"], "colour": n["colour"]}
             op["head"] = value(n["head"], f) if n.get("head") else 0.0

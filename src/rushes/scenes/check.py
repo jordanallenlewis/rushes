@@ -19,7 +19,7 @@ from collections.abc import Iterator
 
 import numpy as np
 
-from . import draw, play
+from . import draw, play, sea
 from . import shapes as S
 
 LATE = 3  # frames a change may start after its word
@@ -65,9 +65,9 @@ def _box(score: dict, op: dict) -> Rect | None:
         p = np.concatenate([r for r, _ in play.rings(op["pairs"], op["u"])]) * s + (x, y)
         return (*p.min(0).tolist(), *p.max(0).tolist())  # type: ignore[return-value]
     if kind == "number":
-        *letters, (_, wide) = op["line"]
-        real = [play.bounds(score, g) for g, _ in letters if g]
-        return x, y + min(b[1] for b in real) * s, x + wide * s, y + max(b[3] for b in real) * s
+        real = [(at, play.bounds(score, g)) for g, at in op["line"][:-1] if g]  # the ink, not the room round it
+        left, right = min(at + b[0] for at, b in real), max(at + b[2] for at, b in real)
+        return x + left * s, y + min(b[1] for _, b in real) * s, x + right * s, y + max(b[3] for _, b in real) * s
     a, b, c, d = play.bounds(score, op["shape"])
     return x + a * s, y + b * s, x + c * s, y + d * s
 
@@ -136,8 +136,22 @@ def problems(score: dict, doc: dict, on: list[int], text_px: float = 30.0) -> li
     pal = score["palette"]
     if (c := contrast(pal["ink"], pal["paper"])) < CONTRAST:
         found.append(f"the text's contrast is {c:.1f}, less than {CONTRAST}")
+    found += [f"a ship is over land on frame {f}" for f in aground(score)[:1]]
     found += _frames(score, text_px)
     return list(dict.fromkeys(found))[:8]
+
+
+def aground(score: dict) -> list[int]:
+    """The frames on which a ship's middle is not on the water (in a harbour apart)."""
+    view, out = score.get("map"), []
+    for n in score["nodes"] if view else ():
+        for f in range(int(n["_afloat"]), min(int(n["on"][1]), score["frames"])) if "_afloat" in n else ():
+            at = play.formation(n, f)
+            lon, lat = S.from_map(view, score["w"], score["h"], *at[int(np.argmax(at[:, 2])), :2])
+            harbour = any(math.hypot((lon - a + 540) % 360 - 180, lat - b) <= sea.HARBOUR for a, b in view["ports"])
+            if not harbour and not any(sea.wet(lon + dx, lat + dy) for dx in (-0.5, 0, 0.5) for dy in (-0.5, 0, 0.5)):
+                out.append(f)
+    return out
 
 
 def smallest(score: dict) -> float:
@@ -153,12 +167,18 @@ def _frames(score: dict, text_px: float) -> list[str]:
     rows = [boxes(score, f) for f in range(score["frames"])]
     for f, row in enumerate(rows):
         texts = [(n, op, r) for n, op, r in row if _is_text(n)]
+        cx, cy, z = play.camera(score, f)
         for n, op, r in texts:
             name = n.get("_text") or "the number"
             if op["s"] < text_px and "Source:" not in name:
                 found.append(f"{name!r} is {op['s']:.0f} px, smaller than {text_px:.0f}")
+            r = tuple(  # as the camera sees it
+                (v - c - m) * z + m for v, c, m in zip(r, (cx, cy) * 2, (w / 2, h / 2) * 2)
+            )
             if r[0] < edge[0] - 1 or r[1] < edge[1] - 1 or r[2] > edge[2] + 1 or r[3] > edge[3] + 1:
                 found.append(f"{name!r} runs out of the frame")
+            if r[3] > score["area"][3] + 0.03 * h and "Source:" not in name:
+                found.append(f"{name!r} runs into the captions")
         for k, (n, _, a) in enumerate(texts):
             for m, _, b in texts[k + 1 :]:
                 if _hits(a, b) > 0.04:
@@ -173,6 +193,11 @@ def _frames(score: dict, text_px: float) -> list[str]:
     for f, after in zip([*steps[1:], score["frames"]], steps):
         if f - after < 0.8 * score["fps"]:
             continue
+        for n, op, _ in rows[f - 1]:
+            said = [v for at, v in n.get("_says", ()) if at < f]
+            drawn = int((op["at"][:, 2] > 0.5).sum()) if said else 0
+            if said and drawn not in (1, said[-1]):
+                found.append(f"{drawn} copies of {n['shape']} are drawn for the number {said[-1]} on frame {f - 1}")
         spots = [(op["x"], op["y"]) for m, op, _ in rows[f - 1] if m.get("shape") == "spot"]
         for n, _, a in [x for x in rows[f - 1] if _is_text(x[0])]:
             if at := n.get("_place"):

@@ -47,6 +47,15 @@ class Painter:
         self.shapes = {
             k: [(c, [np.asarray(p, float).reshape(-1, 2) for p in polys]) for c, polys in v] for k, v in score["shapes"].items()
         }
+        # a small copy is one flat colour: its silhouette alone is drawn, with the points that can be seen
+        self.flat = {
+            n["shape"]: [
+                cv2.approxPolyDP(p.astype(np.float32).reshape(-1, 1, 2), 0.006, True).reshape(-1, 2).astype(float)
+                for p in self.shapes[n["shape"]][0][1]
+            ]
+            for n in score["nodes"]
+            if n["kind"] == "many"
+        }
 
     def frame(self, f: int) -> np.ndarray:
         """Frame ``f`` as RGB."""
@@ -103,7 +112,11 @@ class Painter:
             px, py, ps = x * k + ox, y * k + oy, s * k
             if s <= 0 or not (-ps < px < w + ps and -ps < py < h + ps):
                 continue
-            mix = [*op["mix"], ("deep", float(play.plain(s)))]
+            mix = op["mix"] if op["crisp"] else [*op["mix"], ("deep", float(play.plain(s)))]
+            if s <= play.FINE[1] and not op["crisp"]:
+                colour = self._colour("accent", [*mix, ("paper", back * play.PALE)] if back > 0 else mix)
+                cv2.fillPoly(img, [fixed(p * ps + (px, py)) for p in self.flat[op["shape"]]], colour, cv2.LINE_AA, _BITS)
+                continue
             self._put(img, op["shape"], px, py, ps, [*mix, ("paper", back * play.PALE)] if back > 0 else mix)
 
     def _turn(self, img: np.ndarray, op: dict, k: float, ox: float, oy: float) -> None:

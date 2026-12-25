@@ -207,6 +207,17 @@ def _mercator(lat: np.ndarray | float) -> np.ndarray:
     return np.log(np.tan(np.pi / 4 + a / 2)) * 180 / np.pi
 
 
+def latitude(y: float) -> float:
+    """The latitude of a height on the flat map (north is positive)."""
+    return math.degrees(2 * math.atan(math.exp(math.radians(y))) - math.pi / 2)
+
+
+def from_map(view: dict, w: float, h: float, x: float, y: float) -> tuple[float, float]:
+    """Longitude and latitude of a point of a ``w`` x ``h`` frame that shows ``view["view"]`` round ``view["middle"]``."""
+    x0, y0, x1, y1 = view["view"]
+    return (x0 + x / w * (x1 - x0) + view["middle"] + 540) % 360 - 180, latitude(-(y0 + y / h * (y1 - y0)))
+
+
 def flat_map(lon: float, lat: float, middle: float = 0.0) -> tuple[float, float]:
     """Mercator, in degrees of longitude, y down, with ``middle`` as the central longitude."""
     return (lon - middle + 540) % 360 - 180, float(-_mercator(lat))

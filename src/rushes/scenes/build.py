@@ -8,6 +8,7 @@ How a new thing comes in:
 
 - the first one draws its own outline and fills up;
 - more of the same are dealt out of the one that is there; fewer gather back;
+- *beside*: another one draws itself next to it, with no arrow; *fresh*: the stage is cleared for it first;
 - *flow*: a copy slides out of the last thing and turns into the new one on the way, a line behind it;
 - *become*: the last thing's outline turns into the new one's; a crowd streams into the new outline instead;
 - a number or a label is uncovered by the edge of its picture as that moves aside, or written from left to right;
@@ -16,6 +17,8 @@ How a new thing comes in:
 Invariants:
 - Nothing changes before its word. Test: tests/test_scenes_build.py::test_every_change_starts_on_its_word
 - Text never overlaps text and never leaves the area. Test: tests/test_scenes_build.py::test_texts_keep_apart
+- As many copies stand beside a number as it says, or a single one. Test: tests/test_scenes_build.py::test_a_crowd_is_as_many_as_its_number
+- A ship is never over land. Test: tests/test_scenes_build.py::test_a_ship_keeps_to_the_water
 - The same document gives the same score. Test: tests/test_scenes_build.py::test_the_same_document_gives_the_same_score
 """
 
@@ -28,22 +31,24 @@ from typing import Any
 
 import numpy as np
 
-from . import play
+from . import play, sea
 from . import shapes as S
-from .doc import MANY
+from .doc import MANY, ROW
 from .style import Style
 
 MOVE_S = 0.62  # how long things take to their new places
 DEAL_S = 0.34  # the last copy starts this much after the first
 TURN_S = 0.46
-DRAW_S = 0.40
+DRAW_S = 0.50
 WRITE_S = 0.30
 GONE_S = 0.20
-MOST = 460  # copies drawn of a crowd; a larger one runs off the frame
+MOST = 2500  # copies drawn of a crowd, as many as were said; a larger one is a single picture beside its number
+PAIR = 0.58  # a number's size beside another picture
+CROWD = 120  # the most beside another picture
+MARK = 8.0  # the smallest a copy may get
 LAND = 0.72  # how far a map's land steps back
-ROW = 60  # and beside other pictures
 OPEN = 99.0  # a cover this far away hides nothing
-BIG = 0.74  # an only picture's size, a share of the area's height
+BIG = 0.82  # an only picture's size, a share of the area's height
 
 
 @dataclass
@@ -98,7 +103,7 @@ class Stage:
         self.tall = size[1] > size[0]
         self.w = 1080.0 if self.tall else 1920.0
         self.h = round(self.w * size[1] / size[0], 3)
-        mx, my = (0.075 * self.w, 0.07 * self.h) if self.tall else (0.07 * self.w, 0.095 * self.h)
+        mx, my = (0.075 * self.w, 0.07 * self.h) if self.tall else (0.06 * self.w, 0.08 * self.h)
         self.area: Box = area or (mx, my, self.w - mx, self.h - my)
         self.nodes: list[dict] = []
         self.shapes: dict[str, Any] = {}
@@ -106,6 +111,8 @@ class Stage:
         self.joins: list[dict] = []
         self.facts: list[dict] = []  # what changed on which word: read by the checks
         self.k = 0
+        self.hold = 0.0
+        self.map: dict | None = None  # which part of the world is shown, for the checks
 
     # ------------------------------------------------------------------------------------------------ small helpers
     def fr(self, seconds: float) -> float:
@@ -152,9 +159,9 @@ class Stage:
             if p.number is None and p.label is None:
                 return [(self.area, (x0, y1, w, "left"))]
             if p.number is None:
-                return [((x0, y0, x1, y1 - 0.19 * h), ((x0 + x1) / 2, y1 - 0.13 * h, w, "middle"))]
+                return [((x0, y0, x1, y1 - 0.17 * h), ((x0 + x1) / 2, y1 - 0.115 * h, w, "middle"))]
             if self.tall:
-                return [((x0, y0 + 0.36 * h, x1, y1), (x0, y0 + 0.02 * h, w, "left"))]
+                return [((x0, y0 + 0.33 * h, x1, y1), (x0, y0 + 0.02 * h, w, "left"))]
             col = 0.40 * w
             return [((x0 + col + 0.045 * w, y0, x1, y1), (x0, (y0 + y1) / 2, col, "left"))]
         out = []
@@ -166,33 +173,31 @@ class Stage:
             return out
         gap = 0.10 * w if n == 2 else 0.07 * w
         each = (w - gap * (n - 1)) / n
-        texts = any(p.number or p.label for p in self.pics)
+        texts = 0.0  # the height the words below the pictures take
+        if any(p.number for p in self.pics):
+            texts += 0.72 * PAIR * self.style.number
+        if any(p.label for p in self.pics):
+            texts += 1.80 * 0.86 * self.style.label
         for k in range(n):
             left = x0 + k * (each + gap)
-            deep = 0.60 * h if texts else h
-            top = y0 + (0.04 * h if texts else 0)
-            out.append(((left, top, left + each, top + deep), (left + each / 2, top + deep + 0.05 * h, each, "middle")))
+            deep = h - texts - 0.045 * h if texts else h
+            top = y0
+            out.append(((left, top, left + each, top + deep), (left + each / 2, top + deep + 0.045 * h, each, "middle")))
         return out
 
-    def grid(self, n: int, box: Box, icon: str, bleed: bool) -> np.ndarray:
+    def grid(self, n: int, box: Box, icon: str) -> np.ndarray:
         """Places and sizes of ``n`` copies in ``box``, row by row."""
         x0, y0, x1, y1 = box
         ew, eh = S.extent(icon)
         if n == 1:
             s = min(
                 BIG * (self.area[3] - self.area[1]),
-                (0.92 if len(self.pics) == 1 else 0.80) * (x1 - x0) / ew,
-                0.92 * (y1 - y0) / eh,
+                (0.92 if len(self.pics) == 1 else 0.88) * (x1 - x0) / ew,
+                0.94 * (y1 - y0) / eh,
             )
             if self.tall:
                 s = min(s, 0.72 * self.w)
             return np.array([[(x0 + x1) / 2, (y0 + y1) / 2, s, 0.0]])
-        if bleed:  # the field runs off the frame on every side but the text's
-            x1, y1 = self.w + 10, self.h + 10
-            if self.tall:
-                x0 = -10.0
-            else:
-                y0 = -10.0
         w, h = x1 - x0, y1 - y0
         best = None
         for cols in range(1, n + 1):
@@ -207,36 +212,35 @@ class Stage:
             if best is None or cost < best[0]:
                 best = (cost, cols, rows, cell)
         _, cols, rows, cell = best  # type: ignore[misc]
-        cell = min(cell, 0.30 * (self.area[3] - self.area[1])) if n > 3 else min(cell, 0.42 * (self.area[3] - self.area[1]))
+        cell = min(cell, (0.40 if n > 3 else 0.66) * (self.area[3] - self.area[1]))
         cw, ch = cell * max(0.86, ew), cell * max(0.86, eh)
-        if bleed:
-            cw, ch = w / cols, h / rows
-        else:  # let the rows breathe where there is room
-            cw, ch = min(w / cols, cw * 1.12), min(h / rows, ch * 1.12)
-        s = 0.72 * min(cw / max(ew, 1e-6), ch / max(eh, 1e-6))
-        s = min(s, 0.74 * cell)
+        cw, ch = min(w / cols, cw * 1.12), min(h / rows, ch * 1.12)  # the rows breathe where there is room
+        s = 0.80 * min(cw / max(ew, 1e-6), ch / max(eh, 1e-6))
+        s = min(s, 0.82 * cell)
         out = []
         for k in range(n):
             r, c = divmod(k, cols)
             last = n - r * cols
-            shift = (cols - last) * cw / 2 if last < cols and not bleed and rows > 1 else 0.0
-            left = (x0 + x1) / 2 - cols * cw / 2 + shift if not bleed else x0
+            shift = (cols - last) * cw / 2 if last < cols and rows > 1 else 0.0
+            left = (x0 + x1) / 2 - cols * cw / 2 + shift
             top = (y0 + y1) / 2 - rows * ch / 2
             out.append([left + (c + 0.5) * cw, top + (r + 0.5) * ch, s, 0.0])
-        p = np.asarray(out)
-        if bleed and not self.tall:  # it thins out towards the text
-            u = np.clip((p[:, 0] - x0) / (0.42 * w), 0, 1)
-            p[:, 2] *= 0.22 + 0.78 * u
-        return p
+        return np.asarray(out)
+
+    def fits(self, n: int, box: Box, icon: str) -> int:
+        """How many copies are drawn for ``n``: all of them, or one when they would be too many or too small to see."""
+        most = MOST if len(self.pics) == 1 else CROWD
+        return n if n <= most and float(self.grid(n, box, icon)[0, 2]) >= MARK else 1
 
     # ------------------------------------------------------------------------------------------------ settling
     def settle(self, f: float, first: Sequence[str] = ()) -> None:
         """Everything on the stage goes to its place, starting at frame ``f``. Pictures in ``first`` are new and were
         placed by whoever made them."""
         d = self.fr(MOVE_S)
-        if len(self.pics) > 1:
-            for p in self.pics:
-                p.shown = min(p.shown, ROW)
+        for p, (box, _) in zip(self.pics, self.boxes()):
+            if p.shown > 1 and p.id not in first:
+                p.shown = self.fits(p.count, box, p.icon)
+        late, self.hold = self.hold, 0.0
         base = max((self.figure(p, w[2]) for p, (_, w) in zip(self.pics, self.boxes()) if p.number), default=0.0)
         for p, (box, words) in zip(self.pics, self.boxes()):
             moved = box != p.box
@@ -254,7 +258,9 @@ class Stage:
                     self.words_at(p, words, f, 0.4 * d, base)
                     continue
                 self.form(p, f, at, d, "out")
-            self.words_at(p, words, f, d, base)
+            self.words_at(p, words, f if p.id in first else f + late, d, base)
+            if late and p.id not in first:
+                p.extra["moved"] = f
         for j in self.joins:
             a, b = (next((p for p in self.pics if p.id == q), None) for q in j["_ends"])
             if a and b and j["on"][0] < f:
@@ -284,11 +290,11 @@ class Stage:
 
     def figure(self, p: Pic, wide: float) -> float:
         """How large a picture's number is set."""
-        return min(self.style.number * (1.0 if len(self.pics) == 1 else 0.56), wide / max(0.2, p.number.wide))  # type: ignore[union-attr]
+        return min(self.style.number * (1.0 if len(self.pics) == 1 else PAIR), wide / max(0.2, p.number.wide))  # type: ignore[union-attr]
 
     def places(self, p: Pic) -> np.ndarray:
-        at = self.grid(p.shown, p.box, p.icon, p.count > p.shown and len(self.pics) == 1)
-        if p.part is not None:
+        at = self.grid(p.shown, p.box, p.icon)
+        if p.part is not None and p.shown > 1:
             rest = np.arange(len(at)) >= p.part
             at[rest, 3] = 1.0
             at[rest, 2] *= 0.86
@@ -337,39 +343,36 @@ class Stage:
     def room(self, p: Pic, f: float) -> None:
         """The land makes room for a number: as large as it fits where it covers no name, place or route."""
         x0, y0, x1, y1 = self.area
-        at = np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4).copy()
-        if (before := p.extra.get("cleared")) is not None:  # the land comes back where the last number stood
-            at[before, 2] = p.extra["land_size"]
+        at = p.extra["full"]
         ways = np.asarray(p.extra["ways"], float).reshape(-1, 2)
         taken = list(p.extra.get("names", []))
         if (rider := p.extra.get("rider")) is not None:
             x, y, s, _ = np.asarray(rider.node["forms"][-1]["p"], float).reshape(-1, 4)[0]
             taken.append((x - s / 2, y - s / 2, x + s / 2, y + s / 2))
         best = None
-        for share in (0.62, 0.52, 0.42):
+        for share in (0.62, 0.52, 0.42, 0.34):
             size = min(self.style.number * share, 0.8 * (x1 - x0) / max(0.2, p.number.wide))  # type: ignore[union-attr]
             small = self.style.label * (1.0 if share > 0.5 else 0.8)
             wide = max(p.number.wide * size, *(w * small for w in (p.label.wide if p.label else [0])))  # type: ignore[union-attr]
-            tall = 0.72 * size + ((1.54 + 1.22 * (len(p.label.lines) - 1)) * small if p.label else 0.0)
+            tall = 0.72 * size + ((1.80 + 1.22 * (len(p.label.lines) - 1)) * small if p.label else 0.0)
             for left in np.linspace(x0, max(x0, x1 - wide), 13):
                 for top in np.linspace(y0, max(y0, y1 - tall), 9):
                     a, b, c, d = left - 36, top - 36, left + wide + 36, top + tall + 36
                     if any(q[0] < c and a < q[2] and q[1] < d and b < q[3] for q in taken):
                         continue
                     hits = int(((ways[:, 0] > a) & (ways[:, 0] < c) & (ways[:, 1] > b) & (ways[:, 1] < d)).sum())
-                    mine = (at[:, 0] > a) & (at[:, 0] < c) & (at[:, 1] > b) & (at[:, 1] < d) & (at[:, 2] > 0)
+                    mine = (at[:, 0] > a) & (at[:, 0] < c) & (at[:, 1] > b) & (at[:, 1] < d)
                     cost = 1000 * hits + int(mine.sum()) + 60 * int((mine & (at[:, 3] < 0.1)).sum())
                     edge = min(left - x0, max(x0, x1 - wide) - left) / self.w + min(top - y0, max(y0, y1 - tall) - top) / self.h
                     if best is None or cost + 40 * edge < best[0]:
-                        best = (cost + 40 * edge, left, top, mine, size, small)
+                        best = (cost + 40 * edge, left, top, (a + 36, b + 36, c - 36, d - 36), size, small)
             if best is not None and best[0] < 900:
                 break
         if best is None:
             raise ValueError("the map has no room for the number")
-        _, left, top, mine, size, small = best
-        p.extra["cleared"] = mine
-        at[mine, 2] = 0
-        self.form(p, f, at, self.fr(0.3), "out")
+        _, left, top, spot, size, small = best
+        p.extra["cleared"] = self.soft(p, spot, 1.4 * small)
+        self.lay(p, f)
         p.extra["room"] = (float(left), float(top), size, small)
 
     def words_at(self, p: Pic, place: tuple[float, float, float, str], f: float, d: float, base: float = 0.0) -> None:
@@ -441,7 +444,7 @@ class Stage:
             return
         from .play import value  # noqa: PLC0415
 
-        d, wide = self.fr(GONE_S), n.get("_wide", 1.0)
+        d, wide = self.fr(0.1 if back else GONE_S), n.get("_wide", 1.0)
         left, right, up, down = n.get("cover") or [[[0, -OPEN, "lin"]], [[0, OPEN, "lin"]], -1.3, 0.5]
         now = min(value(right, f), wide + 0.2)
         if back:
@@ -538,6 +541,7 @@ class Stage:
 
     # ------------------------------------------------------------------------------------------------ steps
     def score(self) -> dict:
+        self.plan = [{"f": float(self.say.on[step["word"]]), "do": step["do"]} for step in self.doc["steps"]]
         for step in self.doc["steps"]:
             f = float(self.say.on[step["word"]])
             before = len(self.nodes)
@@ -551,13 +555,15 @@ class Stage:
             id_, _ = self.line(["Source:", *", ".join(self.doc["sources"]).split()], f)
             self.go(next(n for n in self.nodes if n["id"] == id_), f, 0, self.area[0], self.h - 0.035 * self.h, size)
             self.write(next(n for n in self.nodes if n["id"] == id_), f, self.fr(WRITE_S), 9)
-        z = self.style.push
+        # a slow push all the way: nothing stands quite still. A map fills the frame from the start
+        z0, z1 = (1.0, 1.0 + 0.6 * self.style.push) if any(o["kind"] == "map" for o in self.doc["objects"].values()) else (
+            1.0 - self.style.push / 2, 1.0 + self.style.push / 2)  # fmt: skip
         for n in self.nodes:
             n.pop("_new", None)
         return {
             "w": self.w, "h": self.h, "fps": self.fps, "frames": self.frames, "palette": self.style.palette,
-            "camera": {"x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "z": [[0, 1.0, "lin"], [self.frames, 1.0 + z, "lin"]]},
-            "shapes": self.shapes, "nodes": self.nodes, "facts": self.facts, "area": list(self.area),
+            "camera": {"x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "z": [[0, round(z0, 4), "lin"], [self.frames, round(z1, 4), "lin"]]},
+            "shapes": self.shapes, "nodes": self.nodes, "facts": self.facts, "area": list(self.area), "map": self.map,
         }  # fmt: skip
 
     def pic(self, id_: str) -> Pic:
@@ -570,8 +576,6 @@ class Stage:
             "kind": "many",
             "shape": self.icon(icon),
             "on": [int(f), self.frames],
-            "live": 0.02,
-            "beat": round(2.1 / self.fps, 5),
         }
         p.node["forms"] = [{"at": f, "dur": 1, "ease": "lin", "p": [round(float(v), 2) for v in at.reshape(-1)]}]
         return p
@@ -583,14 +587,42 @@ class Stage:
         self.pics.append(p)
         if step.get("label"):
             self.make_label(p, step["label"], f)
+            p.extra["again"] = step["do"] != "show"  # after the words that make way for it
         p.box = self.boxes()[-1][0]
-        at = self.grid(1, p.box, p.icon, False)
+        at = self.grid(1, p.box, p.icon)
         node = self._crowd(p.id, p.icon, at, f)
         p.node = self.add(node.node)
         self.rise(p, at[0], f)
+        self.settle(f, [p.id])
         if step.get("label"):
-            self.settle(f, [p.id])
             self._write_label(p, step["label"], f)
+
+    def do_fresh(self, step: dict, f: float) -> None:
+        """The stage is cleared, and the new picture draws itself there."""
+        for q in list(self.pics):
+            self.clear(q, f)
+        self.do_show(step, f)
+
+    def do_beside(self, step: dict, f: float) -> None:
+        """Another picture draws itself next to the last one; nothing says that one leads to the other."""
+        if len(self.pics) >= ROW:
+            self.clear(self.pics[0], f, back=True)
+        self.do_show(step, f)
+
+    def clear(self, p: Pic, f: float, back: bool = False) -> None:
+        """A picture shrinks where it stands, its words are wiped (``back``: away from what comes over from the right)."""
+        self.hurry(p, f)
+        self.pics.remove(p)
+        self.hold = 3.0 if back else 0.0  # what comes over waits until these words are gone
+        for id_ in [*(p.label.ids if p.label else []), *([p.number.id] if p.number else [])]:
+            self.wipe(id_, f, back)
+        for j in [j for j in self.joins if p.id in j["_ends"]]:
+            self.unjoin(j, f)
+            self.joins.remove(j)
+        at = np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4).copy()
+        at[:, 2] = 0
+        self.form(p, f, at, self.fr(0.24), "io")
+        p.node["on"][1] = int(f + self.fr(0.24))
 
     def rise(self, p: Pic, at: np.ndarray, f: float, late: float = 0.35) -> None:
         """Draw the outline of ``p`` at ``at`` and let the colour rise in it."""
@@ -646,16 +678,28 @@ class Stage:
         n = int(step["n"])
         if n >= MANY:
             for q in [q for q in self.pics if q is not p]:
-                self.leave(q, f, p)
+                self.clear(q, f)
                 p.extra["again"] = True
         old = np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4)[: p.shown]
-        p.count, p.shown, p.part = n, min(n, MOST), None
+        p.count, p.part = n, None
         if step.get("value") is not None:
             self._figures(p, step, f)
-        elif step.get("label"):
-            self.make_label(p, step["label"], f)
+        else:  # another count than the number that stands there
+            for id_ in [*(p.label.ids if p.label else []), *([p.number.id] if p.number else [])]:
+                self.wipe(id_, f)
+                p.extra["again"] = True
+            p.number = p.label = None
+            if step.get("label"):
+                self.make_label(p, step["label"], f)
         p.box = self.boxes()[self.pics.index(p)][0]
+        p.shown = self.fits(n, p.box, p.icon)
+        p.node.setdefault("_says", []).append([f, n])
         at = self.places(p)
+        if len(at) < len(old):  # a single one stands for more than can be drawn
+            self.form(p, f, at, self.fr(MOVE_S), "out")
+            self.settle(f, [p.id])
+            self._uncover(p, step, f)
+            return
         # every new copy starts from the nearest one that is there; who is there takes the nearest new place
         at = nearest_first(at, old)
         if len(at) > len(old):
@@ -730,6 +774,7 @@ class Stage:
     def _write_label(self, p: Pic, label: dict, f: float) -> None:
         # a label that replaces another, or that others move aside for, comes a moment after them
         late = 3.0 if p.extra.pop("again", False) or (len(self.pics) > 1 and self.pics[-1] is p) else 0.0
+        late += 4.0 if any(q.extra.get("moved") == f for q in self.pics) else 0.0
         on = [max(f + late, float(self.say.on[k])) for k in label["on"]]
         for id_, line in zip(p.label.ids, p.label.lines):  # type: ignore[union-attr]
             self.spell(next(n for n in self.nodes if n["id"] == id_), on[: len(line)])
@@ -765,12 +810,18 @@ class Stage:
         icon = self.doc["objects"][step["of"]]["icon"]
         p = Pic(step["of"], "icon", icon)
         self.pics.insert(self.pics.index(a) + 1, p)
-        if len(self.pics) > self.style.row:
-            self.leave(self.pics[0], f)
+        if step.get("each") and a.count > 1:  # it is said of a single one: the crowd's number goes
+            for id_ in [*(a.label.ids if a.label else []), *([a.number.id] if a.number else [])]:
+                self.wipe(id_, f)
+            a.count, a.part, a.number, a.label = 1, None, None, None
+            a.shown = 1
+            a.node.setdefault("_says", []).append([f, 1])
+        if len(self.pics) > ROW:
+            self.clear(self.pics[0], f, back=True)
         if step.get("label"):
             self.make_label(p, step["label"], f)
         p.box = self.boxes()[self.pics.index(p)][0]
-        goal = self.grid(1, p.box, icon, False)[0]
+        goal = self.grid(1, p.box, icon)[0]
         start = src[np.argmax(src[:, 0])]
         self.settle(f, [p.id])
         if step.get("label"):
@@ -862,7 +913,7 @@ class Stage:
         elif step.get("label"):
             self.make_label(p, step["label"], f)
         p.box = self.boxes()[at][0]
-        goal = self.grid(1, p.box, icon, False)[0]
+        goal = self.grid(1, p.box, icon)[0]
         node = self._crowd(p.id, icon, goal[None], f)
         p.node = self.add(node.node)
         a.node["on"][1] = self.frames
@@ -940,87 +991,106 @@ class Stage:
         a.node["on"][1] = end + int(self.fr(0.12))
         self.rise(p, goal, f + 0.4 * d, late=1.0)
 
-    def leave(self, p: Pic, f: float, to: Pic | None = None) -> None:
-        """A picture goes into the next one of its row, its words are wiped."""
-        k = self.pics.index(p)
-        to = to or (self.pics[k + 1] if k + 1 < len(self.pics) else self.pics[k - 1])
-        self.pics.remove(p)
-        for id_ in [*(p.label.ids if p.label else []), *([p.number.id] if p.number else [])]:
-            self.wipe(id_, f, back=k == 0)
-        for j in [j for j in self.joins if p.id in j["_ends"]]:
-            self.unjoin(j, f)
-            self.joins.remove(j)
-        d = self.fr(0.4)
-        mid = np.asarray(to.node["forms"][-1]["p"], float).reshape(-1, 4)[0, :2]
-        at = np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4).copy()
-        at[:, :2], at[:, 2] = mid, 0
-        self.form(p, f, at, d, "io")
-        p.node["on"][1] = int(f + d)
-
     # ------------------------------------------------------------------------------------------------ the map
     def do_map(self, step: dict, f: float) -> None:
-        """The land spreads out from the last picture (or from the first place), which stays as the traveller."""
-        o = self.doc["objects"][step["of"]]
+        """The land spreads out from the last picture (or from the first place), which stays as the traveller if it can
+        go the whole way: a ship by sea, a train or a car over land. Otherwise only a line joins the places."""
         p = Pic(step["of"], "map")
         a = self.pics[-1] if self.pics else None
-        places = [(s["place"]["lon"], s["place"]["lat"]) for s in self.doc["steps"] if s["of"] == step["of"] and s.get("place")]
-        view, middle = self.view(places)
+        places = [
+            (float(s["place"]["lon"]), float(s["place"]["lat"]))
+            for s in self.doc["steps"]
+            if s["of"] == step["of"] and s.get("place")
+        ]
+        ways, goes = travel(a.icon if a else "", places)
+        view, middle = self.view(places, [q for way in ways or () for q in way])
         cell = self.w / (46 if self.tall else 78)
         cols, rows = math.ceil(self.w / cell), math.ceil(self.h / cell)
-        land = S.land_mask(view, middle, cols, rows)
-        r, c = np.nonzero(land)
+        r, c = np.nonzero(S.land_mask(view, middle, cols, rows))
         at = np.stack(
             [(c + 0.5) * self.w / cols, (r + 0.5) * self.h / rows, np.full(len(r), 0.62 * cell), np.full(len(r), LAND)], 1
         )
         p.extra = {
-            "land_size": 0.62 * cell,
             "view": view,
             "middle": middle,
             "land": (r, c),
             "grid": (cols, rows),
-            "places": {},
-            "last": None,
+            "full": at,  # the land where nothing is written on it
+            "veil": np.ones(len(at)),  # how much of each dot the names leave
+            "k": -1,
         }
         self.shapes.setdefault("dot", [["accent", [disc(28)]]])
         self.shapes.setdefault("spot", [["ink", [disc(48)]], ["paper", [[v * 0.42 for v in disc(48)]]]])
-        first = self.spot(p, places[0])
         spots = [self.spot(p, q) for q in places]
-        p.extra["all"] = spots
+        legs = []
+        for k, (one, two) in enumerate(zip(spots, spots[1:])):
+            if ways:
+                q = np.array([self.spot(p, v) for v in ways[k]])
+                legs.append(evenly(np.vstack([one, q, two]), 240))
+            else:
+                legs.append(evenly(self.arc(one, two), 60))
+        p.extra |= {"all": spots, "legs": legs}
         p.extra["words"] = [s["label"]["words"] for s in self.doc["steps"] if s["of"] == step["of"] and s.get("place")]
-        p.extra["ways"] = [*spots, *(tuple(q) for one, two in zip(spots, spots[1:]) for q in self.arc(one, two)[2:-2])]
+        p.extra["ways"] = [tuple(q) for leg in legs for q in leg[2 : -2 : 1 + len(leg) // 200]]
+        from_ = np.asarray(spots[0])
         if a is not None:
-            src = np.asarray(a.node["forms"][-1]["p"], float).reshape(-1, 4)[0]
-            from_ = src[:2]
-        else:
-            from_ = np.asarray(first)
+            from_ = np.asarray(a.node["forms"][-1]["p"], float).reshape(-1, 4)[0, :2]
         start = np.tile([from_[0], from_[1], 0.0, LAND], (len(at), 1))
         far = np.hypot(*(at[:, :2] - from_).T)
         p.node = {"id": p.id, "kind": "many", "shape": "dot", "on": [int(f), self.frames]}
         p.node["forms"] = [{"at": f, "dur": 1, "ease": "lin", "p": start.round(1).reshape(-1).tolist()}]
         self.nodes.insert(0, p.node)
         self.form(p, f, at, self.fr(0.7), "out", far / max(1.0, far.max()) * self.fr(0.45))
+        for q in self.pics[:] if not goes else self.pics[:-1]:
+            self.clear(q, f)
         self.pics = [p]
         p.box = self.area
-        if a is not None:
+        if a is not None and goes:
             for id_ in [*(a.label.ids if a.label else []), *([a.number.id] if a.number else [])]:
                 self.wipe(id_, f)
             for j in self.joins:
                 j["on"][1] = int(f)
-            size = 0.12 * self.w if self.tall else 0.07 * self.w
-            last = np.asarray(a.node["forms"][-1]["p"], float).reshape(-1, 4).copy()
+            afloat = a.icon in sea.SHIPS
+            size = (0.055 if self.tall else 0.03) * self.w if afloat else (0.12 if self.tall else 0.07) * self.w
             ew, eh = S.extent(a.icon)
-            last[:, 0], last[:, 1], last[:, 2] = first[0], first[1] - 0.5 * eh * size - 34, 0
+            lift = 0.0 if afloat else 0.5 * eh * size + 34
+            p.extra |= {"rider": a, "ride": size, "lift": lift}
+            p.extra["rests"] = self.rests(p, ways if afloat else None, size)
+            stop = p.extra["rests"][0]
+            last = np.asarray(a.node["forms"][-1]["p"], float).reshape(-1, 4).copy()
+            last[:, 0], last[:, 1], last[:, 2] = stop[2][0], stop[2][1], 0
             last[0, 2] = size
             self.form(a, f, last, self.fr(MOVE_S), "out")
+            a.node["crisp"] = True
+            if afloat:
+                a.node["_afloat"] = int(f + self.fr(MOVE_S))
+                self.map = {"view": list(view), "middle": middle, "ports": [list(q) for q in places]}
             self.nodes.remove(a.node)
             self.nodes.append(a.node)
-            p.extra |= {"rider": a, "ride": size, "lift": 0.5 * eh * size + 34}
-        if step.get("place"):
-            self.arrive(p, step, f)
-        del o
+        self.arrive(p, step, f)
 
-    def view(self, places: list[tuple[float, float]]) -> tuple[Box, float]:
-        """The part of the flat map that shows the places large, with room round them."""
+    def rests(self, p: Pic, ways: Any, size: float) -> list[tuple[int, int, tuple[float, float]]]:
+        """Where the traveller stands at each place: (leg, point of it, x and y). It hovers over the place; a ship lies
+        off it, on its way, where there is most water round it."""
+        legs, lift = p.extra["legs"], p.extra["lift"]
+        out = []
+        for k, spot in enumerate(p.extra["all"]):
+            leg, end = (0, 0) if k == 0 else (k - 1, len(legs[k - 1]) - 1)
+            if ways is None:
+                out.append((leg, end, (float(spot[0]), float(spot[1]) - lift)))
+                continue
+            far = np.hypot(*(legs[leg] - spot).T)
+            half = len(far) // 2  # the first one waits in the first half of its way, the others in the second
+            part = range(1, half) if k == 0 else range(half, len(far) - 1)
+            near = [i for i in part if 0.8 * size < far[i] < 3.0 * size] or [half - 1 if k == 0 else half]
+            deep = {i: min(3.0, sea.room(*S.from_map(p.extra, self.w, self.h, *legs[leg][i]))) for i in near}
+            i = max(near, key=lambda i, deep=deep, far=far: deep[i] - 0.5 * far[i] / size)
+            out.append((leg, i, (float(legs[leg][i][0]), float(legs[leg][i][1]))))
+        return out
+
+    def view(self, places: list[tuple[float, float]], ways: Sequence[tuple[float, float]] = ()) -> tuple[Box, float]:
+        """The part of the flat map that shows the places and the ways between them large, with room round them."""
+        places = [*places, *ways]
         lons = np.array([q[0] for q in places])
         # the middle that needs the least width
         middle = min(
@@ -1032,7 +1102,7 @@ class Stage:
         left, top, right, foot_ = self.area
         # a number that is still to come gets a column (upright: a strip) of its own
         free = any(s["do"] == "number" for s in self.doc["steps"])
-        side, foot = (0.40 if free and not self.tall else 0.0), (0.24 if free and self.tall else 0.0)
+        side, foot = (0.24 if free and not self.tall else 0.0), (0.24 if free and self.tall else 0.0)
         inner = ((right - left) * ((0.44 if self.tall else 0.78) - 1.1 * side) / self.w, (foot_ - top) * (0.62 - foot) / self.h)
         wide = max((x1 - x0) / inner[0], (y1 - y0) / inner[1] * self.w / self.h, 46.0)
         wide = min(wide, 360.0)
@@ -1050,37 +1120,35 @@ class Stage:
         self.arrive(self.pic(step["of"]), step, f)
 
     def arrive(self, p: Pic, step: dict, f: float) -> None:
-        """A place is named: the line runs there, the traveller with it, its country lights up, its name is written."""
+        """A place is named: the line runs there, the traveller with it, a country lights up, its name is written."""
         place, ex = step["place"], p.extra
-        x, y = self.spot(p, (place["lon"], place["lat"]))
-        d = self.fr(0.7 if ex["last"] else 0.2)
+        ex["k"] = k = ex["k"] + 1
+        x, y = ex["all"][k]
         rider = ex.get("rider")
-        if ex["last"]:
-            x0, y0 = ex["last"]
-            pts = self.arc((x0, y0), (x, y))
-            u, xs, ys = np.linspace(0, 1, len(pts)), pts[:, 0], pts[:, 1]
+        if k:
+            pts = ex["legs"][k - 1]
+            nxt = min((v["f"] for v in self.plan if v["f"] > f), default=self.frames)
+            d = min(self.fr(1.1 if len(pts) > 100 else 0.7), max(self.fr(0.4), nxt - f - 1))
             self.add(
                 {
-                    "id": self.new("route"), "kind": "line", "points": pts.reshape(-1).tolist(), "width": self.style.line, "colour": "ink",
+                    "id": self.new("route"), "kind": "line", "points": pts.round(2).reshape(-1).tolist(), "width": self.style.line, "colour": "ink",
                     "a": [[0, 0.0, "lin"]], "b": [[f, 0.0, "lin"], [f + d, 1.0, "io"]], "on": [int(f), self.frames],
                 },
                 below=ex["spots"][0],
             )  # fmt: skip
             if rider is not None:
+                (leg0, i0, _), (leg1, i1, _) = ex["rests"][k - 1], ex["rests"][k]
+                lift = np.array([0.0, ex["lift"]])
+                run = ex["legs"][leg1][: i1 + 1] if leg0 != leg1 else ex["legs"][leg1][i0 : i1 + 1]
+                if leg0 != leg1:
+                    run = np.vstack([ex["legs"][leg0][i0:], run])
+                run = evenly(run - lift, 500)
                 last = np.asarray(rider.node["forms"][-1]["p"], float).reshape(-1, 4)
-                lift = float(last[0, 1]) - y0
-                n = 10
-                for k in range(1, n + 1):
-                    from .play import ease  # noqa: PLC0415
-
-                    v = float(ease("io", k / n))
+                n = max(4, int(d))  # a form for every frame: straight lines between them would cut the corners
+                for i in range(1, n + 1):
                     at = last.copy()
-                    at[:, 0] = np.interp(v, u, xs)
-                    at[:, 1] = np.interp(v, u, ys) + lift
-                    self.form(rider, f + (k - 1) * d / n, at, d / n, "lin")
-            on = f
-        else:
-            on = f
+                    at[:, :2] = run[round(float(play.ease("io", i / n)) * (len(run) - 1))]
+                    self.form(rider, f + (i - 1) * d / n, at, d / n, "lin")
         spot = {
             "id": self.new("spot"),
             "kind": "shape",
@@ -1088,22 +1156,38 @@ class Stage:
             "x": [[0, round(x, 2), "lin"]],
             "y": [[0, round(y, 2), "lin"]],
         }
-        spot["s"] = [[on, 0.0, "lin"], [on + self.fr(0.3), 46.0, "back"]]
-        self.add(spot | {"on": [int(on), self.frames]}, below=rider.id if rider is not None else None)
+        spot["s"] = [[f, 0.0, "lin"], [f + self.fr(0.3), 40.0, "back"]]
+        self.add(spot | {"on": [int(f), self.frames]}, below=rider.id if rider is not None else None)
         ex.setdefault("spots", []).append(spot["id"])
+        self.name(p, step["label"], x, y, f)
+        wait = None
         if place.get("land"):
             cols, rows = ex["grid"]
             mine = S.land_mask(ex["view"], ex["middle"], cols, rows, {place["land"]})[ex["land"]]
-            at = np.asarray(p.node["forms"][-1]["p"], float).reshape(-1, 4).copy()
-            at[mine, 3] = 0.0
-            at[mine, 2] = 0.62 * self.w / cols * 1.18
-            far = np.hypot(*(at[:, :2] - (x, y)).T)
-            wait = np.zeros(len(at))
+            ex["full"][mine, 3] = 0.0
+            ex["full"][mine, 2] *= 1.18
+            far = np.hypot(*(ex["full"][:, :2] - (x, y)).T)
+            wait = np.zeros(len(far))
             if mine.any():
                 wait[mine] = far[mine] / max(1.0, far[mine].max()) * self.fr(0.25)
-            self.form(p, f + (0.8 * d if ex["last"] else self.fr(0.5)), at, self.fr(0.3), "out", wait)
-        self.name(p, step["label"], x, y, f)
-        ex["last"] = (x, y)
+        self.lay(p, f, wait)
+
+    def lay(self, p: Pic, f: float, wait: np.ndarray | None = None) -> None:
+        """The land as it is now: it fades away softly round what is written on it."""
+        at = p.extra["full"].copy()
+        at[:, 2] *= p.extra["veil"] * p.extra.get("cleared", 1.0)
+        self.form(p, f, at, self.fr(0.35), "io", wait)
+
+    @staticmethod
+    def soft(p: Pic, box_: Box, wide: float) -> np.ndarray:
+        """How much of each dot of the land is left beside a text: nothing at the letters, all of it ``wide`` away."""
+        at = p.extra["full"]
+        half = (box_[3] - box_[1]) / 2  # round ends: the distance to the line through the middle of the text
+        mid = np.clip(at[:, 0], box_[0] + half, max(box_[0] + half, box_[2] - half))
+        far = np.hypot(at[:, 0] - mid, at[:, 1] - (box_[1] + box_[3]) / 2) - half
+        u = np.clip(far / wide, 0, 1)
+        u = np.where(u < 0.3, 0, u)  # no crumbs
+        return u * (2 - u)
 
     def names(self, p: Pic, size: float) -> list[tuple[float, float, Box]]:
         """Where the names of a map stand, chosen together: left, baseline and box for each place in the order it is said.
@@ -1112,7 +1196,7 @@ class Stage:
         other (it would be read as that one's)."""
         ex = p.extra
         half, lift = 0.5 * ex.get("ride", 0.0), ex.get("lift", 0.0)
-        edge = 0.035 * self.w  # a name may stand nearer to the side than the rest of a scene
+        edge = 0.06 * self.w
         rows: list[tuple[float, list[tuple[float, float, Box]]]] = [(0.0, [])]
         for k, ((x, y), words) in enumerate(zip(ex["all"], ex["words"])):
             w = S.text(self.style.small, " ".join(words))[1] * size
@@ -1129,10 +1213,14 @@ class Stage:
                 left = min(max(left, edge), self.w - edge - w)
                 box_ = (left - 0.3 * size, base - 0.95 * size, left + w + 0.3 * size, base + 0.35 * size)
                 out = max(0.0, box_[3] - self.area[3]) + max(0.0, self.area[1] - box_[1])
-                hits = 2.0 * sum(1 for q in ex["ways"] if box_[0] < q[0] < box_[2] and box_[1] < q[1] < box_[3])
-                for i, (a, b) in enumerate(ex["ways"] if half else []):  # where the traveller stops, or passes
+                hits = 1.0 * sum(1 for q in ex["ways"] if box_[0] < q[0] < box_[2] and box_[1] < q[1] < box_[3])
+                for a, b in ex["ways"] if half else []:  # where the traveller passes, or stops
                     if box_[0] < a + half and a - half < box_[2] and box_[1] < b - lift + half and b - lift - half < box_[3]:
-                        hits += 0.25 if i >= len(ex["all"]) else 6.0 if i >= k else 0.0
+                        hits += 0.04
+                for _, _, (a, b) in ex["rests"][k:] if half else []:
+                    if box_[0] < a + half and a - half < box_[2] and box_[1] < b + half and b - half < box_[3]:
+                        hits += 8.0
+                hits += 3.0 * sum(1 for q in ex["all"] if box_[0] < q[0] < box_[2] and box_[1] < q[1] < box_[3])
                 own = S.gap(box_, (x, y))
                 wrong = sum(1 for q in ex["all"] if math.dist(q, (x, y)) > 1 and S.gap(box_, q) < 1.25 * own)
                 cost = 6.0 * out + 30 * hits + 700 * wrong + 120 * own / size + 4 * min(n, 6)
@@ -1154,23 +1242,10 @@ class Stage:
         n = next(n for n in self.nodes if n["id"] == id_)
         left, base, spot = p.extra["stand"][len(p.extra.setdefault("names", []))]
         p.extra["names"].append(spot)
-        r = 0.5 * (spot[3] - spot[1])
-        plate = self.new("plate")
-        self.shapes[plate] = [["paper", [box(0, 0, (spot[2] - spot[0]) / size, (spot[3] - spot[1]) / size, 0.9 * r / size)]]]
         n["_place"] = [round(x, 2), round(y, 2)]
         self.go(n, f, 0, left, base, size)
         self.spell(n, [max(f, float(self.say.on[k])) for k in label["on"]])
-        under = {
-            "id": plate,
-            "kind": "shape",
-            "shape": plate,
-            "x": [[f, spot[0], "lin"]],
-            "y": [[f, spot[1], "lin"]],
-            "s": [[f, size, "lin"]],
-        }
-        far, edge = n["cover"][:2]
-        under |= {"on": list(n["on"]), "cover": [far, [[k[0], k[1] + 0.3, k[2]] for k in edge], -0.2, 1.6]}
-        self.nodes.insert(self.nodes.index(p.node) + 1, under)
+        p.extra["veil"] = p.extra["veil"] * self.soft(p, spot, 1.7 * size)
 
     def arc(self, a: tuple[float, float], b: tuple[float, float]) -> np.ndarray:
         """The way from one place to the next."""
@@ -1263,6 +1338,25 @@ def box(x0: float, y0: float, x1: float, y1: float, r: float) -> list[float]:
         for a in np.radians(turn + np.linspace(0, 90, 8)):
             out += [round(float(cx + r * np.cos(a)), 4), round(float(cy + r * np.sin(a)), 4)]
     return out
+
+
+def travel(icon: str, places: list[tuple[float, float]]) -> tuple[list[Any] | None, bool]:
+    """The ways between the places when they are known (by sea), and whether ``icon`` can go them at all."""
+    legs = list(zip(places, places[1:]))
+    if icon in sea.SHIPS:
+        ways = [sea.way(a, b) for a, b in legs]
+        return (ways, True) if all(ways) else (None, False)
+    if icon in sea.ROAD:
+        return None, all(sea.dry(a, b) for a, b in legs)
+    return None, bool(icon)
+
+
+def evenly(p: np.ndarray, n: int) -> np.ndarray:
+    """``n`` points at even steps along a line."""
+    p = np.asarray(p, float)
+    d = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+    at = np.linspace(0, d[-1], n)
+    return np.stack([np.interp(at, d, p[:, 0]), np.interp(at, d, p[:, 1])], 1)
 
 
 def wrap(ws: list[str], style: Style) -> list[list[str]]:
