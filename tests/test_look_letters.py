@@ -108,3 +108,13 @@ def test_the_ground_shut_in_by_an_outline_is_no_letter(ground):
 def test_letters_in_a_box_as_light_as_the_picture_around_it_stay(ground):
     (row,) = [r for r in L.rows(_outlined(ground, box=True)) if r.light]
     assert sum(min(c.rgb) > 200 for c in row.letters) >= 15
+
+
+def test_white_words_over_a_sky_that_is_white_in_places():
+    f, sky = ImageFont.truetype(str(C.SERIF), 64), Image.new("RGB", (1100, 400), "#fbfdff")
+    d = ImageDraw.Draw(sky)
+    for x in range(150, 1100, 260):
+        d.rectangle((x, 0, x + 120, 400), fill="#78b4e0")
+    d.text((60, 240), "nobody had moved the boats", font=f, fill="#ffffff", anchor="ls", stroke_width=5, stroke_fill="#0a0a0a")
+    best = max(L.rows(np.asarray(sky)), key=L.worth)
+    assert best.light and len(best.letters) >= 19 and min(np.median([c.rgb for c in best.letters], axis=0)) > 245

@@ -13,7 +13,7 @@ Invariants:
 from __future__ import annotations
 
 import functools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -196,7 +196,7 @@ def _shut_in(rgb: np.ndarray, a: Row, b: Row) -> float:
 def _rows_of(rgb: np.ndarray, found: list[Letter], light: bool, least: int) -> list[Row]:
     real, bare = [], []
     for ln in _lines(found):
-        if len(ln) < least:
+        if len(ln) < least or not _level(ln):
             continue
         for c in ln:
             _drawn(c)
@@ -213,7 +213,7 @@ def _fits(r: Row) -> float:
     """How well shapes make a line of writing: on one foot, at two heights, side by side, over a long way."""
     low = np.array([c.y + c.h for c in r.letters]) - r.base
     good = [abs(d) <= 0.1 * r.cap + 1 or (0.1 < d / r.cap < 0.4 and c.h > 0.6 * r.cap) for d, c in zip(low, r.letters)]
-    tall = [0.55 * r.cap <= c.h <= 1.45 * r.cap for c in r.letters]
+    tall = [0.55 * r.cap <= c.h <= 1.45 * r.cap and c.w <= 1.6 * r.cap for c in r.letters]
     share = sum(a and b for a, b in zip(good, tall)) / len(r.letters)
     return share * share * sum(min(c.w, 0.9 * r.cap) for c, a, b in zip(r.letters, good, tall) if a and b)
 
@@ -227,6 +227,19 @@ def _over(a: Row, b: Row) -> bool:
     """Whether two rows lie on one place."""
     both = min(a.x1, b.x1) - max(a.x0, b.x0)
     return abs(a.base - b.base) < 0.5 * max(a.cap, b.cap) and both > 0.4 * min(a.x1 - a.x0, b.x1 - b.x0)
+
+
+def moved(r: Row, down: int) -> Row:
+    """The same row in a strip of the picture that starts ``down`` lines lower."""
+    return Row([replace(c, y=c.y - down) for c in r.letters], r.light, r.same)
+
+
+def _level(line: list[Letter]) -> bool:
+    """Whether shapes could be a line of writing by where they stand alone: most on one foot, of a few nearly all."""
+    base = float(np.median([c.y + c.h for c in line]))
+    tall = max(4.0, float(np.percentile([base - c.y for c in line], 88)))
+    share = 1.0 if len(line) < 4 else 0.75 if len(line) < 7 else 0.5
+    return sum(abs(c.y + c.h - base) <= 0.14 * tall + 1 for c in line) >= share * len(line)
 
 
 def _lines(found: list[Letter]) -> list[list[Letter]]:
@@ -263,27 +276,36 @@ def _foots(c: Letter, line: list[Letter]) -> bool:
     return abs(c.y + c.h - np.median([o.y + o.h for o in line])) <= 0.4 * max(o.h for o in line)
 
 
+def grounds(rgb: np.ndarray, line: list[Letter]) -> list[list[np.ndarray]]:
+    """For each letter the colours just over and just under it, clear of the letter and of an edge round it."""
+    base = float(np.median([c.y + c.h for c in line]))
+    cap = max(4.0, float(np.percentile([base - c.y for c in line], 88)))
+    height, width = rgb.shape[:2]
+    out = []
+    for c in line:
+        x0, x1 = max(0, int(c.x - 0.5 * cap)), min(width, int(c.x + c.w + 0.5 * cap))
+        got = []
+        for a, b in ((base - 1.62 * cap, base - 1.3 * cap), (base + 0.42 * cap, base + 0.72 * cap)):
+            part = rgb[max(0, int(a)) : min(height, max(int(b), int(a) + 1)), x0:x1]
+            if part.size:
+                got.append(np.median(part.reshape(-1, 3), axis=0))
+        out.append(got)
+    return out
+
+
 def _without_ground(rgb: np.ndarray, line: list[Letter]) -> list[Letter]:
     """The line without patches of the picture that lie in and between its letters, shut in by an edge round them.
 
     Such a patch has the colour of what lies just over or just under it. Letters in a box do not: there the box does.
     """
-    base = float(np.median([c.y + c.h for c in line]))
-    cap = float(np.percentile([base - c.y for c in line], 88))
-    if cap < 4:
-        return line
-    height, width = rgb.shape[:2]
-    bands = [(base - 1.62 * cap, base - 1.3 * cap), (base + 0.42 * cap, base + 0.72 * cap)]
-    left = []
-    for c in line:
-        x0, x1 = max(0, int(c.x - 0.5 * cap)), min(width, int(c.x + c.w + 0.5 * cap))
-        like = False
-        for a, b in bands:
-            part = rgb[max(0, int(a)) : min(height, max(int(b), int(a) + 1)), x0:x1]
-            if part.size:
-                like |= float(np.abs(np.median(part.reshape(-1, 3), axis=0) - c.rgb).max()) <= ALIKE
-        if not like:
-            left.append(c)
+    left, bare = [], []
+    for c, near in zip(line, grounds(rgb, line)):
+        (bare if any(float(np.abs(g - c.rgb).max()) <= ALIKE for g in near) else left).append(c)
+    if bare and len(left) >= LEAST:  # white words over a sky that is white in places: what has the ink's colour is a letter
+        ink = np.median([c.rgb for c in left], axis=0)
+        alike = [c for c in left if float(np.abs(ink - c.rgb).max()) <= ALIKE]
+        if len(alike) >= 0.5 * len(left):
+            left = sorted(left + [c for c in bare if float(np.abs(ink - c.rgb).max()) <= ALIKE], key=lambda c: c.x)
     return left
 
 

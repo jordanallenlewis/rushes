@@ -5,7 +5,7 @@ public-domain footage (`tests/fixtures/real`); some copies are soft. One half (`
 other (``HELD``) has other fonts, colours, texts and footage, and is only for judging it.
 
     uv run python -m tests.look_set            # both halves, as a table: how often right, how often sure, how often both
-    uv run python -m tests.look_set held -v    # one half, with every reading that is wrong
+    uv run python -m tests.look_set held -v    # one half, with every reading that is wrong and said to be sure
 """
 
 from __future__ import annotations
@@ -359,6 +359,11 @@ def judge(c: Clip, v: dict) -> dict[str, tuple[bool, float, object, object]]:
     def colour(truth: str):
         return lambda x: bool(x) == bool(truth) and (not truth or R.apart(R.rgb_of(x), R.rgb_of(truth)) < 14)
 
+    # nothing here ever changes but the words, and words are no change of the picture
+    is_("rhythm.cuts_per_min", lambda x: x == 0, 0)
+    is_("rhythm.zooms_per_min", lambda x: x == 0, 0)
+    is_("frame.bars", lambda x: x == 0, 0)
+    is_("frame.split", lambda x: x == "", "")
     is_("text.kind", lambda x: x == "captions", "captions")
     if v["text.kind"]["value"] == "none":
         return out
@@ -386,16 +391,20 @@ def folder() -> Path:
     return Path(os.environ.get("RUSHES_LOOK_SET") or Path(tempfile.gettempdir()) / "rushes-look-set")
 
 
-def _one(c: Clip) -> tuple[Clip, dict]:
+def _one(c):
     import cv2
 
     from rushes.look import read as R
 
+    from . import look_scenes as Q
+
     cv2.setNumThreads(1)
+    if isinstance(c, Q.Scene):
+        return c, Q.judge(c, R.read(Q.make(c))["values"])
     return c, judge(c, R.read(make(c, folder()))["values"])
 
 
-def measure(clips: list[Clip], workers: int = 4) -> list[tuple[Clip, dict]]:
+def measure(clips: list, workers: int = 4) -> list[tuple]:
     from concurrent.futures import ProcessPoolExecutor
 
     # fresh workers: a copy of a process that has used cv2's threads can wait for them for ever
@@ -423,15 +432,19 @@ def text(t: dict[str, tuple[int, int, int, int]]) -> str:
 
 
 def main(argv: list[str]) -> None:
-    halves = {"tune": TUNE, "held": HELD}
+    from . import look_scenes as Q
+
+    halves = {"tune": TUNE, "held": HELD, "scenes": Q.TUNE, "held-scenes": Q.JUDGE}
+    some = [a for a in argv if a not in halves and not a.startswith("-")]  # only clips whose names hold one of these
     for name in [a for a in argv if a in halves] or list(halves):
-        got = measure(halves[name])
+        got = measure([c for c in halves[name] if not some or any(a in c.name for a in some)])
         print(f"\n{name}: {len(got)} clips\n{text(table(got))}")
         if "-v" in argv:
             for c, r in got:
                 bad = [f"{k}={x[2]!r} ({x[3]!r}, {round(100 * x[1])} %)" for k, x in r.items() if not x[0] and x[1] >= SURE]
                 if bad:
-                    print(f"  {c.name} {c.font.file.stem} {c.ground} soft={c.soft} {c.size[0]}x{c.size[1]}: {'; '.join(bad)}")
+                    of = f" {c.font.file.stem} {c.ground} soft={c.soft}" if isinstance(c, Clip) else ""
+                    print(f"  {c.name}{of} {c.size[0]}x{c.size[1]}: {'; '.join(bad)}")
 
 
 if __name__ == "__main__":

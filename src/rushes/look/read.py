@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import collections
 import statistics
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,21 +23,20 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .. import style_reference as rhythm
 from . import letters as L
-from . import sound
+from . import picture, shots, sound
 from .frames import CLOSE, SIDE, STEP_FPS, Video
 
 SCHEMA = "rushes.look/1"
 SURE = 0.7  # under this a value is asked
 CLOSER = 14  # phrases looked at closely
+SAME = 10  # levels: two looks with no point further apart are one picture
 WORDS = 5.0  # good letters that make a row writing by itself
 MARK = 0.5  # text in one place for this share of the looks belongs to the footage or is a mark
 STEADY = 0.035  # captions stand on one line: their baselines differ by less, share of the height
 NEAR = 26.0  # two colours closer than this (CIE76) are one
 BOLD_FROM = 0.16  # an upright stroke, share of a capital's height
 NARROW = 0.56  # letters no wider than this share of a capital's height: a condensed poster face
-DRAWN = 0.62  # this much of a picture in one flat colour: drawn, not filmed
 
 Rgb = tuple[float, float, float]
 
@@ -68,6 +68,7 @@ class Phrase:
     tracks: list[Track]
     shapes: list[tuple[L.Row, L.Shape]] = field(default_factory=list)
     colours: list[tuple[Rgb, bool]] = field(default_factory=list)  # each letter's colour, and whether its row is a large one
+    bare: list[bool] = field(default_factory=list)  # for each of them: it has the colour of the picture right over or under it
     around: list[dict] = field(default_factory=list)
     solid: list[float] = field(default_factory=list)  # the pen of each row, in widths of its letters' edge
     caps: list[float] = field(default_factory=list)  # heights of its rows, share of the picture's
@@ -155,6 +156,8 @@ def without_marks(tracks: list[Track], looks: int, side: int) -> tuple[list[Trac
         ends = [k.row.x1 for k in near]
         if long and looks >= 6 * STEP_FPS and max(ends) - min(ends) <= 0.08 * side:
             marks.append(near)
+        elif looks >= 6 * STEP_FPS and any(k.t1 - k.t0 >= MARK * looks / STEP_FPS for k in near):  # no caption stands this long
+            marks.append(near)
     gone = {id(k) for near in marks for k in near}
     return [k for k in tracks if id(k) not in gone], len(marks)
 
@@ -202,7 +205,8 @@ def written(tracks: list[Track]) -> list[Track]:
         best = max(best, like, key=len)
     apart_in_time = sorted(best, key=lambda k: k.t0)
     turns = sum(1 for a, b in zip(apart_in_time, apart_in_time[1:]) if b.t0 >= a.t1 - 0.01)
-    return best if turns >= 3 and turns >= 0.6 * (len(best) - 1) else []
+    lengths = len({round(2 * (k.row.x1 - k.row.x0) / k.row.cap) for k in best})  # one shape that comes back is no word
+    return best if lengths >= 3 and turns >= 3 and turns >= 0.6 * (len(best) - 1) else []
 
 
 def phrases_of(tracks: list[Track]) -> list[Phrase]:
@@ -228,6 +232,10 @@ def lab(c: Rgb) -> np.ndarray:
 
 def apart(a: Rgb, b: Rgb) -> float:
     return float(np.linalg.norm(lab(a) - lab(b)))
+
+
+def _rgb(a: np.ndarray) -> Rgb:
+    return float(a[0]), float(a[1]), float(a[2])
 
 
 def hexed(c: Rgb) -> str:
@@ -342,20 +350,20 @@ def box_of(ps: list[dict]) -> tuple[float, float, int]:
 # ------------------------------------------------------------------------------------------------ how text comes in
 def entrance_of(v: Video, p: Phrase, size: tuple[int, int]) -> str | None:
     """none, fade, pop, rise or words; None when it cannot be seen (a cut, or the words were there before)."""
-    rows = p.rows
     start = p.t0 - 1.6 / STEP_FPS
     if start < 0:
         return None
-    pics = v.frames(start, min(p.t1, p.t0 + 2.2), None, size)
+    y0, y1 = band_of(p.rows, size[1])
+    fps = min(30.0, v.fps)
+    pics = v.frames(start, min(p.t1, p.t0 + 2.2), fps if v.fps > 30 else None, size, (y0, y1))
     if len(pics) < 8:
         return None
+    rows = [L.moved(r, y0) for r in p.rows]
     # in the strongest (weakest) channel, so that a word does not seem to leave when it takes the second colour
-    levels = {q: [(f.max(axis=2) if q else f.min(axis=2)).astype(np.float32) for f in pics] for q in {r.light for r in rows}}
-    marks = [(q, c, *_core_and_ring(c, r, size)) for q, r in enumerate(rows) for c in r.letters]
-    here = np.array(
-        [[_stands(g, c, core, ring) for g in levels[rows[q].light]] for q, c, core, ring in marks]
-    )  # letters x frames
-    sign = np.array([1.0 if rows[q].light else -1.0 for q, *_ in marks])
+    levels = {q: (pics.max(axis=3) if q else pics.min(axis=3)).reshape(len(pics), -1) for q in {r.light for r in rows}}
+    marks = [(q, c) for q, r in enumerate(rows) for c in r.letters]
+    here = np.array([_stands(levels[rows[q].light], c, rows[q], pics.shape[1:3]) for q, c in marks])  # letters x frames
+    sign = np.array([1.0 if rows[q].light else -1.0 for q, _ in marks])
     here *= sign[:, None]
     end = np.median(here[:, -max(3, len(pics) // 6) :], axis=1)
     ok = end > 25
@@ -368,32 +376,39 @@ def entrance_of(v: Video, p: Phrase, size: tuple[int, int]) -> str | None:
         return None
     on = np.array([_onset(row) for row in here])
     n = len(on)
-    spread = (np.percentile(on, 88) - np.percentile(on, 12)) / v.fps
+    spread = (np.percentile(on, 88) - np.percentile(on, 12)) / fps
     if spread >= 0.22 and n >= 6 and float(np.corrcoef(np.argsort(np.argsort(on, kind="stable")), np.arange(n))[0, 1]) > 0.75:
         return "words"
     whole = np.median(here, axis=0)
     first = int(np.argmax(whole > 0.12))
     last = int(np.argmax(whole > 0.85))
-    if last - first <= 1 and not _elsewhere(pics, max(0, first - 3), last, rows, v.fps):
+    if last - first <= 1 and not _elsewhere(pics, max(0, first - 3), last, rows, min(size)):
         return "none"
-    return _elsewhere(pics, max(0, first - round(0.25 * v.fps)), last, rows, v.fps) or "fade"
+    return _elsewhere(pics, max(0, first - round(0.25 * fps)), last, rows, min(size)) or "fade"
 
 
-def _core_and_ring(c: L.Letter, r: L.Row, size: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+def band_of(rows: list[L.Row], height: int) -> tuple[int, int]:
+    """The lines of the picture round a phrase, with room for what it comes from."""
+    cap = max(r.cap for r in rows)
+    y0 = max(0, int(min(r.base - r.cap for r in rows) - 1.6 * cap)) // 2 * 2
+    return y0, min(height, max(y0 + 16, int(max(r.base for r in rows) + 2.4 * cap)) // 2 * 2)
+
+
+def _stands(level: np.ndarray, c: L.Letter, r: L.Row, size: tuple[int, int]) -> np.ndarray:
+    """How far the middle of a letter's strokes stands out from its rim, in each picture."""
     pad = max(2, round(0.16 * r.cap))
     m = np.pad(c.mask, pad).astype(np.uint8)
     deep = cv2.distanceTransform(m, cv2.DIST_L2, 3)
     away = cv2.distanceTransform(1 - m, cv2.DIST_L2, 3)
-    return deep >= 0.6 * deep.max(), (away > 0.35 * pad) & (away <= pad)
-
-
-def _stands(g: np.ndarray, c: L.Letter, core: np.ndarray, ring: np.ndarray) -> float:
-    pad = (core.shape[0] - c.h) // 2
-    y, x = c.y - pad, c.x - pad
-    a, b = max(0, -y), max(0, -x)
-    part = g[max(0, y) : y + core.shape[0], max(0, x) : x + core.shape[1]]
-    k, m = core[a : a + part.shape[0], b : b + part.shape[1]], ring[a : a + part.shape[0], b : b + part.shape[1]]
-    return float(np.median(part[k])) - float(np.median(part[m])) if k.any() and m.any() else 0.0
+    got = []
+    for spot in (deep >= 0.6 * float(deep.max()), (away > 0.35 * pad) & (away <= pad)):
+        ys, xs = np.nonzero(spot)
+        ys, xs = ys + c.y - pad, xs + c.x - pad
+        there = (ys >= 0) & (ys < size[0]) & (xs >= 0) & (xs < size[1])
+        if not there.any():
+            return np.zeros(len(level))
+        got.append(np.median(level[:, ys[there] * size[1] + xs[there]], axis=1))
+    return got[0] - got[1]
 
 
 def _onset(row: np.ndarray) -> int:
@@ -402,12 +417,12 @@ def _onset(row: np.ndarray) -> int:
     return int(low[-1]) + 1 if len(low) else 0
 
 
-def _elsewhere(pics: np.ndarray, a: int, b: int, rows: list[L.Row], fps: float) -> str | None:
+def _elsewhere(pics: np.ndarray, a: int, b: int, rows: list[L.Row], side: int) -> str | None:
     """While it comes in: is the text smaller (pop) or lower (rise) than where it ends?"""
     r = max(rows, key=lambda r: len(r.letters))
     votes = []
     for f in range(a, min(b + 1, len(pics))):
-        for q in L.rows(pics[f]):
+        for q in L.rows(pics[f], side=side):
             over = min(q.x1, r.x1) - max(q.x0, r.x0)
             if over < 0.5 * (q.x1 - q.x0) or abs(q.base - r.base) > 1.6 * r.cap or not 0.35 <= q.cap / r.cap <= 1.3:
                 continue
@@ -423,50 +438,6 @@ def _elsewhere(pics: np.ndarray, a: int, b: int, rows: list[L.Row], fps: float) 
             elif q.base - r.base > 0.1 * r.cap and wide > 0.75:
                 votes.append("rise")
     return max(set(votes), key=votes.count) if votes else None
-
-
-# ------------------------------------------------------------------------------------------------ frame and pictures
-def bars_of(pics: list[np.ndarray]) -> tuple[float, float]:
-    """Black at the top and bottom, and at the sides, in every look: shares of the height and width, per edge."""
-    top = np.max([p.max(axis=2) for p in pics], axis=0)
-
-    def edge(lines: np.ndarray) -> int:
-        dark = np.percentile(lines, 98, axis=1) < 26
-        return int(np.argmin(dark)) if not dark.all() else 0
-
-    h, w = top.shape
-    across, down = min(edge(top), edge(top[::-1])) / h, min(edge(top.T), edge(top.T[::-1])) / w
-    return tuple(round(v, 3) if v >= 0.02 else 0.0 for v in (across, down))  # type: ignore[return-value]
-
-
-def flat_colour(pic: np.ndarray) -> Rgb | None:
-    """The one colour most of a drawn picture is in; None for a filmed one."""
-    small = cv2.resize(pic, (96, 54), interpolation=cv2.INTER_AREA).reshape(-1, 3)
-    keys = (small // 12).astype(np.int32)
-    code = keys[:, 0] * 10000 + keys[:, 1] * 100 + keys[:, 2]
-    top = np.bincount(code).argmax()
-    colour = np.median(small[code == top], axis=0)
-    near = np.abs(small.astype(np.int16) - colour).max(axis=1) <= 9
-    if near.mean() < DRAWN or colour.max() < 6:
-        return None
-    return float(colour[0]), float(colour[1]), float(colour[2])
-
-
-def pushes_of(v: Video, changes: list[float]) -> int:
-    """Shots the camera slowly goes in or out of."""
-    edges = [0.0, *changes, v.seconds]
-    shots = [(a, b) for a, b in zip(edges, edges[1:]) if b - a >= 1.5]
-    n = 0
-    for a, b in shots[:: max(1, len(shots) // 12)]:
-        x, y = (
-            v.still(a + 0.3, (480, round(480 * v.size[1] / v.size[0] / 2) * 2)),
-            v.still(b - 0.4, (480, round(480 * v.size[1] / v.size[0] / 2) * 2)),
-        )
-        if x is None or y is None:
-            continue
-        s = rhythm.zoom_scale(cv2.cvtColor(x, cv2.COLOR_RGB2GRAY), cv2.cvtColor(y, cv2.COLOR_RGB2GRAY))
-        n += s is not None and 1.025 <= max(s, 1 / s) <= 1.8
-    return round(n * max(1, len(shots) // 12))
 
 
 # ------------------------------------------------------------------------------------------------ all of it
@@ -488,38 +459,40 @@ def _put(out: dict, name: str, value: Any, sure: float, at: list[float] | None =
     }
 
 
-def read(path: str | Path) -> dict:
-    """The reading of one video: ``{schema, seconds, size, phrases, values}``."""
-    v = Video.open(Path(path))
+def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
+    """The reading of one video: ``{schema, seconds, size, phrases, values}``. ``stop`` is asked at every picture; when it says
+    so, the reading ends with `frames.Stopped`."""
+    v = Video.open(Path(path), stop)
     size = v.scaled(SIDE)
-    side = min(size)
     looks: list[tuple[float, list[L.Row]]] = []
-    pics: list[np.ndarray] = []
-    flats: list[tuple[float, Rgb | None]] = []
-    pool = ThreadPoolExecutor(4)
-    more: dict[str, dict] = {}
-    moving = pool.submit(_moves, more, v)
-    for a, b in v.windows():
-        got = v.frames(a, b, STEP_FPS, size)
-        for k, (pic, rows) in enumerate(zip(got, pool.map(L.rows, got))):
-            t = a + k / STEP_FPS
-            looks.append((t, rows))
-            if k % round(STEP_FPS) == 0:
-                pics.append(pic)
-                flats.append((t, flat_colour(pic)))
-    if not pics:
-        from ..contract import RushesError  # noqa: PLC0415
+    pics: list[tuple[float, np.ndarray]] = []
+    sharp: list[float] = []
+    # the threads end with the reading, also with one that is stopped
+    with ThreadPoolExecutor(3) as pool:
+        moving = pool.submit(shots.read, v)
+        for a, b in v.windows():
+            for k, (pic, rows) in enumerate(_rows_in(v.each(a, b, STEP_FPS, size), pool)):
+                looks.append((a + k / STEP_FPS, rows))
+                if k % round(STEP_FPS) == 0:
+                    pics.append((a + k / STEP_FPS, picture.small(pic)))
+                    if (edge := picture.soft(pic)) is not None:
+                        sharp.append(edge)
+        if not pics:
+            from ..contract import RushesError  # noqa: PLC0415
 
-        raise RushesError("usage", "no picture of this video can be read", fix="save it as an MP4 and try again")
-    looks, clocks = without_clock(looks, side)
-    tracks, marks = without_marks(tracks_of(looks), len(looks), side)
-    found = phrases_of(written(tracks))
-    out: dict[str, dict] = {}
-    _frame(out, v, pics, flats)
-    _text(out, v, found, size, len(looks), pool)
-    moving.result()
-    out |= more
-    pool.shutdown()
+            raise RushesError("usage", "no picture of this video can be read", fix="save it as an MP4 and try again")
+        looks, clocks = without_clock(looks, min(size))
+        tracks, marks = without_marks(tracks_of(looks), len(looks), min(size))
+        found = phrases_of(written(tracks))
+        out: dict[str, dict] = {}
+        _frame(out, v, pics)
+        _text(out, v, found, size, len(looks), pool)
+        if not found:
+            _nothing(out, tracks, sharp, v)
+        _moves(out, v, moving.result())
+    if out["frame.split"]["value"] and not out["rhythm.cuts_per_min"]["changes"]:
+        # a wall or a horizon that never moves looks the same: only a line that stays through a change is surely a frame
+        out["frame.split"]["sure"] = min(0.6, out["frame.split"]["sure"])
     _soften(out)
     for name, (value, sure, seen) in sound.read(v, out).items():
         _put(out, name, value, sure, [], seen)
@@ -533,10 +506,45 @@ def read(path: str | Path) -> dict:
     }
 
 
+def _rows_in(pics: Iterator[np.ndarray], pool: ThreadPoolExecutor) -> Iterator[tuple[np.ndarray, list[L.Row]]]:
+    """Each picture with its rows of letters, in order, a few at a time. A picture like the one before has the same rows."""
+    waiting: collections.deque[tuple[np.ndarray, Future]] = collections.deque()
+    for pic in pics:
+        if waiting and float(cv2.norm(pic, waiting[-1][0], cv2.NORM_INF)) <= SAME:
+            waiting.append((pic, waiting[-1][1]))
+        else:
+            waiting.append((pic, pool.submit(L.rows, pic)))
+        if len(waiting) > 6:
+            pic, rows = waiting.popleft()
+            yield pic, rows.result()
+    while waiting:
+        pic, rows = waiting.popleft()
+        yield pic, rows.result()
+
+
+def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video) -> None:
+    """No words were found: how sure that is depends on whether words could have been seen."""
+    sure, seen = out["text.kind"]["sure"], "no text was found"
+    if sharp:
+        edge = float(np.percentile(sharp, 10)) * SIDE / min(SIDE, *v.size)
+        if edge > 1.0:
+            sure *= max(0.2, 1 - 0.9 * (edge - 1.0))
+            seen = "the picture is too soft to be sure that there are no words"
+    # rows of a few letters that come and go on one line: perhaps words the reader could not make out
+    some = [k for k in tracks if L.worth(k.row) >= 1.5 and k.t1 - k.t0 < 5]
+    turns = max(
+        (len({round(o.row.x0 / o.row.cap) for o in some if abs(o.row.base - k.row.base) <= 0.3 * k.row.cap}) for k in some),
+        default=0,
+    )
+    if turns >= 3:
+        sure, seen = min(sure, 0.55), "something on one line could be words"
+    _put(out, "text.kind", "none", sure, [], seen)
+
+
 # how thick strokes have to be, in widths of their own edge, to be half and fully sure of a value
 NEEDS = {
-    "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (0.8, 1.6), "text.outline": (1.4, 2.6),
-    "colour.ink": (1.5, 2.5), "colour.accent": (1.5, 2.5), "colour.job": (1.0, 2.0), "text.entrance": (0.8, 1.8),
+    "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (0.8, 1.6), "text.outline": (2.0, 3.4),
+    "colour.ink": (1.5, 2.5), "colour.accent": (1.5, 2.5), "colour.job": (1.0, 2.0), "text.entrance": (1.2, 2.4),
 }  # fmt: skip
 
 
@@ -550,21 +558,31 @@ def _soften(out: dict) -> None:
             out[name]["sure"] = round(out[name]["sure"] * min(1.0, max(0.2, 0.5 + 0.5 * (solid - half) / (full - half))), 2)
 
 
-def _frame(out: dict, v: Video, pics: list[np.ndarray], flats: list[tuple[float, Rgb | None]]) -> None:
+def _frame(out: dict, v: Video, looks: list[tuple[float, np.ndarray]]) -> None:
     w, h = v.size
+    pics = [p for _, p in looks]
     _put(out, "frame.shape", round(w / h, 3), 1.0, [], f"{w} x {h}")
-    across, down = bars_of(pics)
-    dark = [c for _, c in flats if c is not None and max(c) < 40]
-    if len(dark) > 0.3 * len(flats):  # on a dark drawn ground nobody can tell a bar
-        across = down = 0.0
+    frame = picture.frame_of(pics)
+    sure = _enough(len(pics), 5) if frame["told"] else 0.5
+    dark = max(frame["colour"]) < 32
+    across, down = frame["across"], frame["down"]
+    seen = "in every picture" if across or down else ""
+    _put(out, "frame.bars", max(across, down) if dark else 0.0, sure, [0.0] if dark and seen else [], seen if dark else "")
+    if across or down:
+        where = "all round" if across and down else "at top and bottom" if across else "at the sides"
+        _put(out, "frame.where", where, sure, [0.0], seen)
+        if not dark:
+            _put(out, "frame.border", hexed(frame["colour"]), sure, [0.0], seen)
+    how, share = picture.split_of(pics, frame)
     _put(
         out,
-        "frame.bars",
-        across or down,
-        _enough(len(pics), 5),
-        [0.0] if across or down else [],
-        "in every picture" if across or down else "",
+        "frame.split",
+        how,
+        (0.5 + 0.4 * share if how else 0.9) * _enough(len(pics), 5),
+        [0.0] if how else [],
+        "in most pictures" if how else "",
     )
+    flats = [(t, picture.flat_colour(p)) for t, p in looks]
     drawn = [(t, c) for t, c in flats if c is not None]
     share = len(drawn) / len(flats)
     _put(
@@ -575,14 +593,25 @@ def _frame(out: dict, v: Video, pics: list[np.ndarray], flats: list[tuple[float,
         [t for t, _ in drawn],
         f"{round(100 * share)} % of the video",
     )
+    if picture.looked(v):
+        parts = picture.parts_of([(t, "filmed" if c is None else "drawn") for t, c in flats], v.seconds)
+        _put(
+            out,
+            "order.parts",
+            parts,
+            _enough(len(flats), 8),
+            [p["from"] for p in parts],
+            f"{len(parts)} part{'s' if len(parts) > 1 else ''}",
+        )
     if drawn:
         groups = clusters([c for _, c in drawn])
         mine = [drawn[i] for i in groups[0]]
+        sure = len(mine) / len(drawn) * _enough(len(mine), 3)
         _put(
             out,
             "colour.paper",
             hexed(mean_colour([c for _, c in mine])),
-            len(mine) / len(drawn) * _enough(len(mine), 3),
+            sure,
             [t for t, _ in mine],
             f"behind {len(mine)} of {len(drawn)} drawn pictures",
         )
@@ -618,16 +647,18 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
             pic = v.still(t, close)
             if pic is None:
                 continue
+            y0, y1 = (round(y * up) for y in band_of(p.rows, size[1]))
+            pic = pic[y0:y1]
             gray = cv2.cvtColor(pic, cv2.COLOR_RGB2GRAY)
             top = max(r.cap for r in p.rows)
-            for r in L.rows(pic):
+            for r in L.rows(pic, side=min(close)):
                 own = [c for c in r.letters if any(o.x0 - o.cap <= c.x / up <= o.x1 + o.cap for o in p.rows)]
                 if len(own) < L.LEAST:
                     continue
                 r = L.Row(own, r.light) if len(own) < len(r.letters) else r
                 if not any(
                     r.light == o.light
-                    and abs(r.base / up - o.base) <= 0.3 * o.cap
+                    and abs((r.base + y0) / up - o.base) <= 0.3 * o.cap
                     and 0.75 <= r.cap / up / o.cap <= 1.3
                     and min(r.x1 / up, o.x1) > max(r.x0 / up, o.x0)
                     for o in p.rows
@@ -636,6 +667,9 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                 big = r.cap / up >= 0.8 * top and len(p.rows) > 1 and top >= 1.45 * min(o.cap for o in p.rows)
                 p.caps.append(r.cap / close[1])
                 p.colours += [(c.rgb, big) for c in r.letters]
+                p.bare += [
+                    any(apart(c.rgb, _rgb(g)) <= NEAR for g in near) for c, near in zip(r.letters, L.grounds(pic, r.letters))
+                ]
                 p.around.append(_around(pic, r))
                 p.solid.append(L.solid(pic, r))
                 if t == p.full and (s := L.shape(gray, r)):
@@ -653,7 +687,7 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
             out,
             "text.entrance",
             how,
-            agree * _enough(len(came), 3),
+            agree * _enough(len(came)),
             [t for t, e in came if e == how],
             f"{round(agree * len(came))} of {len(came)} phrases",
         )
@@ -719,6 +753,7 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
     if not all_:
         _put(out, "colour.ink", "#ffffff", 0.2, [], "the letters are too small to tell")
         return
+    bare = [b for p in picked for b in p.bare]
     groups = clusters([c for c, _, _ in all_])
     if large and any(not big for _, big, _ in all_):  # the running words say what the ink is, however long the large word
         groups.sort(key=lambda g: -sum(not all_[i][1] for i in g))
@@ -739,6 +774,8 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
     for g in groups[1:]:
         if back is not None and _faded(mean_colour([all_[i][0] for i in g]), ink, back):
             continue
+        if sum(bare[i] for i in g) > 0.5 * len(g):
+            continue  # pieces of the picture that were taken for letters
         where = {all_[i][2] for i in g}
         if len(g) >= 0.04 * len(all_) and len(where) >= max(2, 0.25 * len(picked)):
             second = (g, where)
@@ -824,7 +861,7 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
         out,
         "text.side",
         side if agree >= 0.75 else "both",
-        max(agree, 1 - agree) * enough if agree >= 0.75 else 0.8 * enough,
+        agree * enough if agree >= 0.75 else (0.8 if large else 0.5) * enough,  # captions that change sides are rare
         at,
         "",
     )
@@ -847,13 +884,46 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
         _put(out, "text.single", single, agree * enough, at, "")
 
 
-def _moves(out: dict, v: Video) -> None:
-    changes = [t for t in rhythm.shot_changes(v.path) if 0 < t < v.seconds]
-    m = {**rhythm.rhythm(changes, v.seconds), "zooms_per_min": round(rhythm.zooms(v.path, changes) * 60 / v.seconds, 3)}
-    whole = _enough(int(v.seconds), 15)
-    seen = f"{len(changes) + 1} shot{'s' if changes else ''}"
-    for name in ("cuts_per_min", "mean_piece_s", "zooms_per_min"):
-        _put(out, f"rhythm.{name}", m[name] or 0.0, whole, changes, seen)
-    pushes = pushes_of(v, changes)
-    _put(out, "rhythm.pushes_per_min", round(pushes * 60 / v.seconds, 1), 0.8 * whole, [], f"{pushes} slow moves in or out")
-    out["rhythm.cuts_per_min"]["changes"] = [round(t, 2) for t in changes]
+def _moves(out: dict, v: Video, got: shots.Shots) -> None:
+    looked = max(0.1, got.seconds)
+    whole = _enough(int(looked), 15)
+    n = len(got.changes)
+    seen = f"{n + 1} shot{'s' if n else ''}"
+    _put(out, "rhythm.cuts_per_min", round(n * 60 / looked, 3), whole, got.changes, seen)
+    _put(out, "rhythm.mean_piece_s", round(looked / (n + 1), 3), whole, got.changes, seen)
+    # a step of the camera is only seen where both sides of a cut could be matched, a slow move where the shot could be followed
+    camera = whole * min(1.0, 0.35 + 0.75 * got.followed) * (1 - min(0.5, got.unclear / (len(got.cuts) + 1)))
+    _put(
+        out,
+        "rhythm.zooms_per_min",
+        round(len(got.steps) * 60 / looked, 3),
+        camera,
+        [t for t, _ in got.steps],
+        f"{len(got.steps)} steps closer or back",
+    )
+    pushes = len(got.pushes)
+    _put(
+        out,
+        "rhythm.pushes_per_min",
+        round(pushes * 60 / looked, 1),
+        camera,
+        [a for a, _, _ in got.pushes],
+        f"{pushes} slow moves in or out",
+    )
+    how = collections.Counter(h for _, _, h in got.soft)
+    kind = how.most_common(1)[0][0] if len(got.soft) >= 0.3 * max(1, n) and how else "cut"
+    share = len(got.soft) / n if n else 0.0
+    clear = max(share, 1 - share) if kind == "cut" else share * how[kind] / len(got.soft)
+    at = [a for a, _, h in got.soft if h == kind] if kind != "cut" else got.cuts
+    told = (
+        f"{how[kind]} of {n} changes"
+        if kind != "cut"
+        else f"{len(got.cuts)} of {n} changes are hard cuts"
+        if n
+        else "the picture never changes"
+    )
+    _put(out, "change.kind", kind, clear * _enough(n, 2) if n else 0.3, at, told)
+    if kind != "cut":
+        lasts = float(np.median([b - a for a, b, h in got.soft if h == kind]))
+        _put(out, "change.seconds", round(lasts, 2), out["change.kind"]["sure"], at, "")
+    out["rhythm.cuts_per_min"]["changes"] = [round(t, 2) for t in got.changes]
