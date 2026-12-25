@@ -39,11 +39,11 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
 
 ## Good to know
 
-- Use a finished video with words on screen and at least four phrases, and a sharp copy. A small or blurry copy leads to more
+- Use a finished video with words on screen and at least four phrases, and a sharp copy in ordinary colours (SDR, not HDR). A small or blurry copy leads to more
   questions, also when Rushes finds no words in it.
 - The letters are matched to a free face that comes with Rushes: Inter, Instrument Serif, Anton or Abril Fatface.
-- What Rushes has no setting for yet, such as black bars or two pictures side by side, is listed with what happens instead.
-- A video of over two minutes is read in pieces from start to end. An hour took 76 seconds on a computer with 4 cores.
+- What Rushes has no setting for yet, such as black bars, leaning letters or a box behind the word being said, is listed with what happens instead.
+- A video of over two minutes is read in pieces from start to end. An hour takes a minute or two on a computer with 4 cores.
 - **The comparison** counts only what could be read. A question you left open is shown as "could not be told", and where little is
   left to compare there is no score. A setting you change later in the profile is named and not counted.
 - `<name>.look.json` beside the profile holds the numbers that were read, for the comparison. It stays on your computer when you

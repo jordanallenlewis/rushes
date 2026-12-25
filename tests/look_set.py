@@ -6,6 +6,7 @@ public-domain footage (`tests/fixtures/real`); some copies are soft. ``TUNE`` is
 ``fresh-sounds``.
 
     uv run python -m tests.look_set            # all of them, as tables: how often right, how often sure, how often right when sure
+    uv run python -m tests.look_set strangers  # the scores of clips that have nothing to do with each other
     uv run python -m tests.look_set held -v    # one half, with every reading that is wrong and said to be sure
 """
 
@@ -667,7 +668,34 @@ def text(t: dict[str, tuple[int, int, int, int]]) -> str:
     return "\n".join(rows)
 
 
+def _reading(c: Clip) -> tuple[str, dict]:
+    from rushes.look import read as R
+
+    return c.name, R.read(make(c, folder()))
+
+
+def strangers(clips: list[Clip], workers: int = 4) -> str:
+    """How the readings of clips that have nothing to do with each other score against each other, and against themselves."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from rushes.look import match
+
+    with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+        got = dict(pool.map(_reading, clips))
+    own = [match.compare(d, d)["score"] for d in got.values()]
+    all_ = [match.compare(got[a], got[b])["score"] for a in got for b in got if a != b]
+    told = sorted(x for x in all_ if x is not None)
+    n = len(told)
+    return (
+        f"{len(got)} clips: against themselves at least {min(x for x in own if x is not None)}; {n} pairs: {told[n // 2]} in the middle, "
+        f"{100 * sum(x < 40 for x in told) / n:.0f} % under 40, the highest {told[-1]}; {len(all_) - n} pairs without a score"
+    )
+
+
 def main(argv: list[str]) -> None:
+    if "strangers" in argv:
+        print(strangers([c for c in FRESH if not c.large and c.soft == 1][::2]))
+        return
     from . import look_scenes as Q
     from . import look_sounds as W
 

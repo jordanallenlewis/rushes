@@ -9,8 +9,8 @@ their computer, asks about what it cannot read well, and writes a normal profile
 1. **A manner, never material.** The reading holds numbers and words. No picture, sound, text, font or file name of the video is
    stored. The letters are matched to a free face that comes with Rushes, and that face is named.
 2. **By rules, on this computer.** Nothing is sent. What the text says is never read: letters are found by their shape.
-3. **Unsure is a question.** Every value has a confidence. Under 0.7 it is asked and stays out of the profile until answered. How
-   sure a value may be is set from [the table below](#how-often-it-is-right), not from how clean the measure looks.
+3. **Unsure is a question.** Every value has a confidence. Under 0.7 it is asked and stays out of the profile until answered. The
+   rules that lower a confidence were set by hand until [the table below](#how-often-it-is-right) held: what is said to be sure is right.
 4. **The result is a profile.** No new settings and no second path through the edit. It can be changed, shared and undone like any other.
 5. **The edit is judged from its finished picture.** The same reader reads the edit; settings that were written prove nothing.
 
@@ -18,7 +18,8 @@ their computer, asks about what it cannot read well, and writes a normal profile
 
 The words of a video up to 2 minutes are read whole, of a longer one in 8 pieces of 15 s from start to end: 5 looks a second at 540
 lines, then up to 14 phrases again at up to 1080 lines. Its shots and camera are followed for up to 8 minutes, at its own rate and in
-small pictures. Pictures come one at a time, so the memory does not grow with the video: an hour took 76 s and 450 MB on 4 cores.
+small pictures. Pictures come one at a time, so the memory does not grow with the video. Read once by
+hand on 4 cores, an hour of 720p took 76 s and 450 MB.
 
 | Part | How | Sure when | Settings |
 |---|---|---|---|
@@ -28,7 +29,8 @@ small pictures. Pictures come one at a time, so the memory does not grow with th
 | Size, place, lines | height of a capital between the half-strength points of its edges, baseline, letters in a line | little spread, sharp edges | `captions.size`, `.position`, `.lines`, `.max_chars`, `.show`; `graphics.type.size`, `.side` |
 | Colours and their job | colours in the middle of the strokes, grouped as an eye would. What an edge shuts in between the letters has the colour of the picture over and under it and is left out. The second colour has the job "word being said" when it moves along a standing line | in most phrases; strokes thick enough to hold a colour of their own | `brand_values.text_color`, `.accent_color`, `captions.highlight` |
 | Ground and paper | what lies behind the words; pictures mostly in one flat colour | most pictures agree | `graphics.type.dark`, `scenes.paper`, `brand_values.card_color` |
-| Outline and box | brightness from the letter outwards | only where the picture behind is light enough to show it; a faint box is asked | `captions.outline`, `captions.box` |
+| Outline and box, with their colour | colours from the letter outwards: an edge has one colour and an end, a shadow fades | where the picture behind can show it; a faint box and a shadow are asked | `captions.outline`, `captions.box`, `brand_values.outline_color` |
+| Box behind one word | one even colour behind a few letters, in another place each time | the same colour in most phrases | the colour goes to the word: `brand_values.accent_color`, `captions.highlight` |
 | How words come in | each letter's strength per frame, and where the row stood before | most of 8 phrases agree | `captions.animate`, `graphics.type.entrance` |
 | Shape, bars, frame, split | size; edges of one colour in every picture; one line from edge to edge between two pictures | a frame of another colour than the picture; a split that stays through a change | `render.width`, `render.height` |
 | Changes | a jump of the picture; a dissolve is halfway the mean of both sides; a dip has a moment of one colour | most changes agree | `transitions.broll_in`, `.broll_out`, `.layout` |
@@ -36,27 +38,74 @@ small pictures. Pictures come one at a time, so the memory does not grow with th
 | Order | filmed and drawn parts one after the other, for a video of up to 2 minutes | told, not set | none |
 | Music, hits | tones against noise in the pauses of the voice; how a change of the picture sounds against all other moments | clear tones or a steady room; 3 changes or more | `sound.music`, `.music_under_db`, `.sfx*` |
 
-Text that is there all the time (a camera's clock, a name in a corner) is left out: the same letters in the same place.
+Text that is there all the time (a camera's clock, a name in a corner) is left out: the same letters in the same place. The colours of an
+HDR video are always asked, because its brightness is coded in another way.
 
 ## How often it is right
 
 `python -m tests.look_set` makes videos with known values and reads them. Two programs draw the words (Pillow, and libass through
 ffmpeg), two make the scenes, and the sounds come from two voices and two makers of music. The grounds are flat colours from black to
-white, busy drawings and public-domain footage; some copies are small or blurred; wide and upright. The reader was made with four sets.
-The table is of a fifth, with other colours, grounds and texts, read once after the last change to the reader.
+white, busy drawings and public-domain footage; some copies are small or blurred; wide and upright. Captions stand in the middle or
+flush left, in one line or two, word by word or one word at a time, with an edge, a shadow, a dark or a coloured box, or as large type.
+The reader was made with four sets. The table is of a fifth, read once after the last change to the reader. Its texts, two of its
+fonts, its colours, flat grounds and drawings are new; its footage is the same few files, for there is no other in this repository.
 
-<!-- table -->
+| Reading | Clips | Right | Said to be sure | Right when sure |
+|---|---|---|---|---|
+| Captions, large words or none | 84 | 100 % | 100 % | 100 % |
+| Serifs | 84 | 99 % | 90 % | 99 % |
+| Bold | 83 | 87 % | 81 % | 100 % |
+| Narrow poster letters | 83 | 100 % | 87 % | 100 % |
+| Capitals | 82 | 99 % | 96 % | 100 % |
+| Size | 84 | 99 % | 89 % | 100 % |
+| Height in the picture | 72 | 99 % | 100 % | 99 % |
+| Side | 84 | 99 % | 100 % | 99 % |
+| Lines | 72 | 100 % | 99 % | 100 % |
+| One word at a time | 72 | 100 % | 100 % | 100 % |
+| Longest line | 68 | 100 % | 74 % | 100 % |
+| How they come in | 84 | 99 % | 86 % | 100 % |
+| Outline | 72 | 86 % | 53 % | 100 % |
+| Box | 72 | 94 % | 83 % | 100 % |
+| Colour of the words | 84 | 98 % | 89 % | 99 % |
+| Second colour | 84 | 99 % | 88 % | 100 % |
+| Its job | 72 | 99 % | 92 % | 100 % |
+| Ground | 32 | 100 % | 100 % | 100 % |
+| Large word: serifs | 12 | 100 % | 100 % | 100 % |
+| Large word: narrow | 12 | 92 % | 83 % | 100 % |
+| Colour of the box | 4 | 100 % | 100 % | 100 % |
+| Pace | 40 | 98 % | 70 % | 100 % |
+| Steps closer | 40 | 100 % | 70 % | 100 % |
+| Slow pushes | 40 | 100 % | 70 % | 100 % |
+| Hard, melting or through black | 38 | 100 % | 95 % | 100 % |
+| Bars | 40 | 100 % | 88 % | 100 % |
+| Two pictures | 40 | 100 % | 95 % | 100 % |
+| Frame in a colour | 40 | 100 % | 88 % | 100 % |
+| Length of a soft change | 8 | 100 % | 100 % | 100 % |
+| Music under the voice | 30 | 90 % | 83 % | 100 % |
+| Sounds on changes | 30 | 100 % | 100 % | 100 % |
+| How far under | 15 | 100 % | 100 % | 100 % |
 
-Pace, steps and pushes are never sure in the clips with words, because those last under 10 s; the scenes judge them.
+Wrong and sure were 4 of about 1,350 values in the clips with words, in 3 clips: a mint highlight taken for the colour of the words, serifs on a
+bold plain face over footage, and the height and side of single words over a rocket engine. Nothing was wrong and sure in the scenes and sounds.
 
-"Right" means: colours no further than an eye would call the same (14 in CIE76), sizes within 15 %, places within 2 % of the height,
-levels within 4 dB, everything else exactly. The unit tests read a few of these clips, the end-to-end tests a third.
+Pace, steps and pushes are never sure in the clips with words, because those last under 10 s; the scenes judge them. The fast tests read
+a few made clips and check the rules one by one; the end-to-end tests read a third of the judging sets.
 
-What it does not show: these videos are made, not published ones; the footage is without people; all words are English.
+"Right" means: a colour that has the same name (at most 14 apart in CIE76, where 2 can just be seen); a size within 15 %, a place within
+2 % of the height, the longest line within 5 letters, a level within 4 dB, a box within 0.2 of its opacity, bars within 2 %, the length
+of a soft change within 35 %, camera steps within a fifth and slow pushes within a third of their number; an outline only as there or
+not there. Everything else exactly.
+
+A third program, a browser, drew 33 more clips for an independent check, among them boxes behind the spoken word, coloured edges and
+glows. It found 8 readings that were sure and wrong; after the repair there were none among 203, but those clips have then been used to
+make the reader and prove less than the table.
+
+What it does not show: these videos are made, not published ones; the footage is without people; all words are English. Lean of the
+letters, colour of drawn paper, share and order of drawn parts are read, but judged in no table.
 
 ## The match
 
-`rushes style-match <take> --look` reads the finished edit and compares 14 parts. A trait that nearly every video has counts a
+`rushes style-match <take> --look` reads the finished edit and compares 14 parts, only those that are sure in both. A trait that nearly every video has counts a
 quarter when both have it. From the whole, 30 % is taken off for what unrelated videos agree on by chance. A part that could not be told
 in one of the two is shown and not counted, and so is a question nobody answered. What the person chose differently or changed later in
 the profile, and what Rushes has no setting for, is named with the reason and not counted. With less than half of the look left to
@@ -74,7 +123,8 @@ Said to the person as "not possible yet", with what happens instead:
 - large words smaller than the usual size: they are set a little larger, so that every word can be read;
 - large words that are there at once or move into place: they sharpen where they stand;
 - a second colour for the big word of a large block; large words in capitals;
-- captions that build up word by word, or stand beside the middle;
+- captions that build up word by word, stand beside the middle, or lean;
+- a box behind the word being said: the word itself takes its colour;
 - bars, a frame round the picture, two pictures beside or over each other;
 - the order of filmed and drawn parts: a recording keeps its own.
 
@@ -84,5 +134,6 @@ Said to the person as "not possible yet", with what happens instead:
   download, and there are no freely licensed clips of faces here to measure how often it would be right.
 - **A connected AI service that looks at pictures** and names what the measures cannot. It would need the person's yes for each video,
   and would only fill in rows, with a confidence of its own, measured like the others.
+- **Shadows.** One is noticed where it makes the picture darker beside the letters, and then their edge is asked; how strong it is, is not read.
 - **Wipes, slides and other changes with a movement of their own** count as cuts or not at all.
 - **Music as loud as the voice, or drums alone,** is asked about.
