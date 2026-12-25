@@ -142,3 +142,32 @@ def test_stopped_names_the_wait_that_is_on(tmp_path):
     assert stopped({"plan": board}, tmp_path)["stage"] == "plan"
     (tmp_path / "storyboard.json").write_text("{}")
     assert stopped({"plan": board}, tmp_path) is None, "approved since"
+
+
+def test_show_says_that_the_build_can_go_on(tmp_path, capsys):
+    from rushes.pipeline import STATE_SCHEMA
+
+    take = tmp_path / "take"
+    run = take / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (take / "a.mp4").write_bytes(b"x")
+    (run / "out/master.mp4").write_bytes(b"x")  # the video of an earlier build
+    held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "The storyboard is waiting for your approval."}
+    failed = {"status": "failed", "at": "2026-01-01T09:00:00Z", "error": "pauses"}
+    (run / "state.json").write_text(json.dumps({"schema": STATE_SCHEMA, "stages": {"plan": held, "qa": failed}}))
+    (run / "storyboard.json").write_text("{}")
+    got = _run(capsys, "project", "show", str(take), "-p", "talking-head")["data"]
+    assert got["ready"] == "storyboard" and got["next"] == "The storyboard is approved. Run it."
+
+
+def test_a_damaged_storyboard_does_not_take_the_list_away(tmp_path):
+    from rushes.project_desk import waits_for
+
+    run = tmp_path / "take" / "_rushes" / "talking-head"
+    (run / "work/storyboard").mkdir(parents=True)
+    held = {"plan": {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "waiting for your approval"}}
+    for proposal in ("null", "[]", "{", '"x"'):
+        for approved in ("[]", "null", "{}"):
+            (run / "work/storyboard/proposal.json").write_text(proposal)
+            (run / "storyboard.json").write_text(approved)
+            assert waits_for(held, run) in (None, "storyboard")

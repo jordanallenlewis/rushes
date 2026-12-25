@@ -131,7 +131,8 @@ def _approved_since(run: Path, at: str) -> bool:
         return False
     from .storyboard import approve  # noqa: PLC0415
 
-    with contextlib.suppress(OSError, ValueError, KeyError, RushesError):
+    # one damaged file must not take the whole project list away
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RushesError):
         got = approve.current(run.parent.parent, run, run.name) if run.parent.name == "_rushes" else None
         return got is None or approve.state(run, got[0], got[2], got[3])["state"] == "approved"
     return True
@@ -155,9 +156,15 @@ def waits_for(stages: dict[str, Any], run: Path | None = None) -> str | None:
     return None if run is not None and _approved_since(run, at) else "storyboard"
 
 
+def ready(stages: dict[str, Any], run: Path) -> str | None:
+    """What the last build waited for that a person has done since (``storyboard`` or ``signoff``): it can go on now."""
+    waited = waits_for(stages)
+    return waited if waited and waits_for(stages, run) is None else None
+
+
 def board_approved(stages: dict[str, Any], run: Path) -> bool:
     """The last build stopped for the storyboard, and it was approved since: the video can be made."""
-    return waits_for(stages) == "storyboard" and waits_for(stages, run) is None
+    return ready(stages, run) == "storyboard"
 
 
 def stopped(stages: dict[str, Any], run: Path | None = None) -> dict | None:
@@ -218,7 +225,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out: dict[str, Any] = {
         "take": take.name, "profile": prof.name, "sources": sources(take), "running": run.is_dir() and projects._live(run),  # noqa: SLF001
         "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
-        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages, run), "outputs": [],
+        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages, run),
+        "ready": ready(stages, run), "outputs": [],
         # null before the work starts: only then is it known whose project it is
         "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run))
         if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"
@@ -257,6 +265,8 @@ def _next(d: dict) -> str:
         return "Look at the storyboard, change it, then approve it."
     if board == "changed":
         return "The storyboard changed after it was approved. Approve it again."
+    if d["ready"]:
+        return "The storyboard is approved. Run it." if d["ready"] == "storyboard" else "All three are signed. Run it."
     if d["stopped"] and d["stopped"]["state"] == "failed" and d["stopped"]["stage"] != "render":
         return f"The step {d['stopped']['stage']} failed. Read why, fix it and run again."
     if d["stopped"] or not video:
