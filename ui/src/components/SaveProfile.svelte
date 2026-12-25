@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
-  import { nameProblem, profileSlug, type ProfileDraft } from '../lib/profileStyle';
+  import { nameProblem, profileSlug, takenBack, type ProfileDraft } from '../lib/profileStyle';
   import Icon from './Icon.svelte';
 
   // `was`: the saved profile this draft goes on from. Under its own name, the file keeps what a draft cannot show
@@ -31,7 +31,7 @@
     saving = true; said = '';
     const next: ProfileDraft = { answers: { ...draft.answers, name: name.trim() }, set: draft.set };
     try {
-      const cleared = replaces && was && was.name === slug ? Object.keys(was.draft.set).filter((k) => !(k in next.set)) : undefined;
+      const cleared = replaces && was && was.name === slug ? [...Object.keys(was.draft.set).filter((k) => !(k in next.set)), ...takenBack(was.draft, next)] : undefined;
       const r = await app.client.profileSave(next.answers, replaces, next.set, app.caps.style_rules ? cleared : undefined);
       onsaved(r.name, next);
     } catch (err) {

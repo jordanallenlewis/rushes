@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PROFILE_QUESTIONS, profileDraft } from '../../mock/profile-builder.mjs';
-import { defaultAnswers, duplicateOf, keysOf, macroKeys, MACROS, moveTo, nameProblem, profileSlug, sameDraft, setKey, saysOf, shownValue, stopOf, synced, tomlKeys, withWritten, wordOf, type ProfileDraft } from '../../src/lib/profileStyle';
+import { defaultAnswers, duplicateOf, keysOf, macroKeys, MACROS, moveTo, nameProblem, profileSlug, sameDraft, setKey, saysOf, shownValue, stopOf, synced, takenBack, tomlKeys, withWritten, wordOf, type ProfileDraft } from '../../src/lib/profileStyle';
 import type { ProfileQuestion } from '../../src/lib/types';
 
 // mock/profile-builder.mjs is the profile builder of `rushes profile new --ask` (kept equal to it by the repo's tests):
@@ -16,6 +16,16 @@ const written = (draft: ProfileDraft) => {
   expect(got.errors).toEqual([]);
   return tomlKeys(got.toml!);
 };
+
+describe('saving a profile further', () => {
+  it('names the answers that were emptied or left out, and no others', () => {
+    const draft = (answers: ProfileDraft['answers'], set: ProfileDraft['set'] = {}): ProfileDraft => ({ answers, set });
+    const was = draft({ render_fps: 50, brand_font_family: 'Inter', render_width: 1280, accent_colour: '' });
+    expect(takenBack(was, draft({ brand_font_family: '', render_width: 1280 })).sort()).toEqual(['brand_values.font', 'render.fps']);
+    expect(takenBack(was, was)).toEqual([]);
+    expect(takenBack(was, draft({ ...was.answers, render_fps: null as never }, { 'render.fps': 25 }))).toEqual([]);
+  });
+});
 
 describe('the sliders', () => {
   it('are the six of the style, each with its two end words and a word per stop', () => {

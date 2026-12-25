@@ -1,7 +1,8 @@
 // The style panel (#397): your house style most-important-first. Pure helpers here; the panel is
 // components/StylePanel.svelte. Everything it shows comes from the CLI's own answers (style-match, profile explain,
 // profile notes, profile learn, profile history), so the panel and `rushes` never disagree.
-import type { ExplainRow, NoteRow, RuleEdit, StyleNotes, StyleTarget } from './types';
+import { JOIN_LOOK } from './joins';
+import type { ExplainRow, JoinStyle, NoteRow, RuleEdit, StyleNotes, StyleTarget } from './types';
 
 export type TargetStatus = 'ok' | 'high' | 'low' | 'unmeasured';
 
@@ -95,12 +96,21 @@ export function shown(v: unknown, max = 48): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+/** How a kind of transition looks is the only setting whose value is an object of its own: {style, duration_s}, or {}. */
+const isLook = (v: unknown): v is { style?: JoinStyle; duration_s?: number } =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).every((k) => k === 'style' || k === 'duration_s');
+
 /** A value in plain words, for a person who never opens the profile file: on / off, no quotes, no 1.10000001. */
 export function plainValue(v: unknown): string {
   if (typeof v === 'boolean') return v ? 'on' : 'off';
   if (typeof v === 'number') return String(Math.round(v * 1000) / 1000);
   if (typeof v === 'string') return v ? v.replace(/_/g, ' ') : 'none';
   if (v === null || v === undefined) return 'not set';
+  if (isLook(v)) {
+    const look = v.style ? (JOIN_LOOK[v.style] ?? v.style).toLowerCase() : '';
+    const long = v.duration_s && v.style !== 'none' ? `${Math.round(v.duration_s * 100) / 100} s` : '';
+    return [look, long].filter(Boolean).join(', ') || 'left to Rushes';
+  }
   return shown(v);
 }
 

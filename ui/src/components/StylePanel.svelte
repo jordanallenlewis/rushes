@@ -335,7 +335,7 @@
         <div class="notset">
           <h3 id="sp-same">Left as it is</h3>
           <ul aria-labelledby="sp-same">
-            {#each mapped.unchanged as r, i (i)}<li>{r.phrase}<small>{nameOf(r.key, r.label)} is already {plainValue(r.current)}</small></li>{/each}
+            {#each mapped.unchanged as r, i (i)}<li>{r.phrase}<small>{r.says ? `Already so. ${r.says}` : `${nameOf(r.key, r.label)} is already ${plainValue(r.current)}`}</small></li>{/each}
             {#each mapped.conflicts as r, i (i)}<li>{r.phrase}<small>“{r.kept}” already sets {nameOf(r.key, r.label)}</small></li>{/each}
             {#each mapped.blocked_by_lock as r (r.key)}<li>{r.phrase}<small><Icon name="lock" size={12} />{nameOf(r.key, r.label)} is locked</small></li>{/each}
           </ul>

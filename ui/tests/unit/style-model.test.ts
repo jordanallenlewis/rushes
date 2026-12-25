@@ -54,6 +54,10 @@ describe('proposal rows', () => {
   it('show values in plain words', () => {
     expect([plainValue(true), plainValue('after_hook'), plainValue(0.30000001), plainValue(null)]).toEqual(['on', 'after hook', '0.3', 'not set']);
   });
+  it('say how a transition looks, never its code', () => {
+    const said = [{ style: 'none' }, { style: 'dissolve', duration_s: 0.4000001 }, { style: 'dip' }, { duration_s: 0.3 }, {}].map(plainValue);
+    expect(said).toEqual(['straight cut', 'dissolve, 0.4 s', 'dip to black', '0.3 s', 'left to Rushes']);
+  });
   it('show values as the profile file writes them, cut short', () => {
     expect(shown('none')).toBe('"none"');
     expect(shown(0.5)).toBe('0.5');

@@ -94,6 +94,21 @@ describe('StylePanel', () => {
     expect(same).toHaveTextContent('“tight cuts” already sets Longest pause kept (s)');
   });
 
+  it('says how a transition looks in the notes, never its code', async () => {
+    const row = { ...notes.rows[0], key: 'transitions.cut', label: 'At cuts', phrase: 'hard cuts', current: { style: 'none' }, proposed: { style: 'none' }, says: undefined };
+    const c = client({
+      profileNotes: vi.fn(async (_p: string, b: NotesBody) => (b.write ? { ...notes, rows: [], saved: { 'transitions.broll_in': { style: 'whip', duration_s: 0.2 } } }
+        : { ...notes, rows: [{ ...row, key: 'transitions.broll_in', label: 'Into extra clips', current: {}, proposed: { style: 'whip', duration_s: 0.2 } }], unchanged: [row, { ...row, phrase: 'straight cuts', says: 'At cuts: a straight cut' }], ai: { state: 'unused' as const, message: '' } })),
+    });
+    render(StylePanel, { profile: 'mine', own: true, client: c });
+    await type('hard cuts, a whip into b-roll');
+    expect(await screen.findByRole('list', { name: 'Left as it is' })).toHaveTextContent('At cuts is already straight cut');
+    expect(screen.getByRole('list', { name: 'Left as it is' })).toHaveTextContent('Already so. At cuts: a straight cut');
+    expect(screen.getByTestId('style-panel').textContent).not.toMatch(/[{}]|duration_s/);
+    await fireEvent.click(screen.getByRole('button', { name: 'Write the checked settings' }));
+    await waitFor(() => expect(screen.getByTestId('notes-status')).toHaveTextContent('Into extra clips: whip, 0.2 s'));
+  });
+
   it('shows that it works and for how long, and Cancel ends the wait at once', async () => {
     let signal: AbortSignal | undefined;
     const c = client({ profileNotes: vi.fn((_p: string, _b: NotesBody, s?: AbortSignal) => new Promise<never>((_ok, no) => { signal = s; s?.addEventListener('abort', () => no(new ApiError(0, null))); })) });

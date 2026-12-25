@@ -181,6 +181,12 @@ export function synced(draft: ProfileDraft, own: Record<string, unknown>, all: R
   return withWritten({ answers: draft.answers, set: {} }, more);
 }
 
+/** The keys of the answers `was` gave and `next` no longer does: saving further must not bring them back from the file. */
+export const takenBack = (was: ProfileDraft, next: ProfileDraft): string[] => {
+  const blank = (v: unknown) => v === undefined || v === null || v === '';
+  return Object.entries(ANSWER_OF).filter(([key, id]) => !(key in next.set) && !blank(was.answers[id]) && blank(next.answers[id])).map(([key]) => key);
+};
+
 /** How a value stands in a profile file: text in quotes, numbers and true / false bare. */
 export const shownValue = (v: KeyValue): string => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 
