@@ -11,6 +11,7 @@ import soundfile as sf
 
 from rushes import transcript_fit as fit
 from rushes.stages import cut, qa, transcribe
+from rushes.storyboard import pins
 
 
 def word(a, b, text="word"):
@@ -57,6 +58,50 @@ def test_bad_retry_is_bounded_and_cannot_replace_a_better_transcript():
     assert result is words and issues
     assert len(calls) == fit.MAX_RETRIES
     assert all(b - a <= fit.WINDOW_S + 1e-6 for a, b in calls)
+
+
+def test_a_long_recording_has_one_retry_for_every_minute():
+    speech = [(300.0 * k + 5, 300.0 * k + 8) for k in range(12)]  # an hour with twelve lines missed
+    calls = []
+    said = [word(300.0 * k, 300.0 * k + 0.5) for k in range(12)]
+    fit.repair(said, speech, 3600, lambda a, b: calls.append((a, b)) or [])
+    assert len(calls) == 12
+
+
+def test_a_missed_line_is_worth_an_uh_but_a_better_time_is_not():
+    lines = [word(9.4, 9.9, "we"), word(9.9, 10.8, "measured"), word(10.8, 11.8, "it")]
+    said = [word(5, 6, "then"), word(8.9, 9.2, "uh,"), word(12, 12.5, "again")]
+    again = [said[0], *lines, said[2]]
+    inside = lambda a, b: [w for w in again if a <= w["t0"] and w["t1"] <= b]  # noqa: E731
+    found, issues = fit.repair(said, [(5, 6.1), (8.9, 12.5)], 20, inside)
+    assert not issues and [w["w"] for w in found] == ["then", "we", "measured", "it", "again"]
+    slow = [word(5, 6, "then"), word(6.1, 6.3, "uh,"), word(6.5, 9, "slowly")]
+    new = [word(5, 6, "then"), word(6.5, 7.5, "slowly")]
+    assert fit.repair(slow, [(5, 7.6)], 20, lambda a, b: new)[0] is slow
+
+
+@pytest.mark.parametrize("helpful", [1, 2])
+def test_a_missed_line_is_heard_with_the_sound_around_it_then_on_its_own(ctx_factory, monkeypatch, helpful):
+    ctx = ctx_factory()
+    wav = ctx.w("voice16.wav")
+    sf.write(wav, np.zeros(16000 * 14), 16000)
+    monkeypatch.setattr(fit, "speech_spans", lambda _: [(1, 1.3), (9, 10.5)])
+    asked, lengths = [], []
+
+    def fake(_ctx, clip, context):
+        asked.append(context)
+        lengths.append(sf.info(clip).duration)
+        if len(asked) < helpful:
+            return []
+        lead = 2.5 if len(asked) == 1 else 0.0  # what it hears before the stretch is not asked for
+        before = [word(0.2, 0.6, "before")] if lead else []
+        return [*before, word(lead + 0.4, lead + 1.1, "hello"), word(lead + 1.1, lead + 1.9, "world")]
+
+    monkeypatch.setattr(transcribe, "faster_whisper", fake)
+    found, gaps = transcribe._check_transcript(ctx, wav, [word(1, 1.3)], "faster-whisper", False, [], transcribe.TRIES)
+    assert not gaps and [w["w"] for w in found] == ["word", "hello", "world"] and found[1]["t0"] == pytest.approx(9)
+    assert asked == [transcribe.STYLE_PROMPTS["en"]] * helpful  # never the prompt that asks for every "uh"
+    assert helpful == 1 or lengths[0] == pytest.approx(lengths[1] + 4, abs=0.01)
 
 
 def test_silence_and_isolated_short_words_do_not_trigger_a_retry():
@@ -142,6 +187,16 @@ def test_missing_speech_stops_only_a_cut_that_would_lose_it():
         cut.check_missing_speech(gaps, [first, last], words)
     with pytest.raises(transcribe.StageFailed, match="2.00–7.00"):
         cut.check_missing_speech(gaps, [first], words[:1])
+
+
+@pytest.mark.parametrize(("by", "seen"), [("person", True), ("profile", False), (None, False)])
+def test_only_somebody_can_leave_out_speech_nobody_understood(ctx_factory, monkeypatch, by, seen):
+    ctx = ctx_factory()
+    if by:
+        pins.run_folder(ctx).mkdir(parents=True, exist_ok=True)
+        (pins.run_folder(ctx) / pins.FILE).write_text("{}")
+    monkeypatch.setattr(pins, "read_artifact", lambda path, name: {"by": by})
+    assert pins.approved_by_somebody(ctx) is seen
 
 
 def test_retry_cannot_drop_reliable_negation():

@@ -23,6 +23,19 @@ if TYPE_CHECKING:
 
 DIR, DONE = "pins", "followed"
 STATES = ("followed", "adjusted", "not_possible")
+FILE = "storyboard.json"  # the approved storyboard, in the run folder
+
+
+def run_folder(ctx: Ctx) -> Path:
+    """The run folder; for the draft, which works in a folder of its own inside it, the run it is a draft of."""
+    out = Path(ctx.outdir)
+    return out.parent.parent if (out.name, out.parent.name) == ("draft", "work") else out
+
+
+def approved_by_somebody(ctx: Ctx) -> bool:
+    """Somebody looked at the approved storyboard: it was not only the profile."""
+    p = run_folder(ctx) / FILE
+    return p.is_file() and read_artifact(p, "storyboard_approved").get("by") not in (None, "profile")
 
 
 def path(work: Path, step: str) -> Path:

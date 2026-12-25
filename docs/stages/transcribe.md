@@ -45,6 +45,31 @@ Alternatives:
 
 Whisper models tend to drop fillers and repeats, so filler handling does not rely on the text alone. See [retakes](retakes.md).
 
+## One transcript for the storyboard and the edit
+
+The storyboard and this stage listen with the same function (`rushes.stages.transcribe.hear`): the same recogniser, model,
+prompt, alignment and checks. Before that, the storyboard used a smaller model and one guess per window; its random second
+tries gave other words each time, and whole lines were missing. The storyboard keeps what it heard in
+`<take>/_rushes/.look/<file>/words-<key>.json`. This stage takes that transcript when the sound and the settings are the
+same (`transcribe.json` `from: "storyboard"`), also for several clips joined into one take. Otherwise it listens itself,
+and names the words the storyboard does not have in a notice and in `transcribe.json` `heard_more`.
+
+Random second tries start from a fixed seed, and the number of processor threads does not change the words.
+
+Speech without words is listened to again in short pieces, always with the clean prompt: first with a few seconds of
+sound around the piece, then, where that did not help, the piece on its own. A piece that brings back missed speech is
+taken even if an "uh" in it is lost. There are at least four tries of each kind, and one per minute of a longer recording. What is still not
+understood is in `transcribe.json` `speech_gaps`. The storyboard shows it among the parts it leaves out ("Speech not
+understood"), where it can be brought back.
+
+| Heard (small.en, CPU) | Storyboard before | Storyboard now | Full transcript now |
+|---|---|---|---|
+| Sample take (script of 107 words) | 101 | 107 | 107 |
+| NASA interview, 5:00 to 6:04 (176 words) | 127 | 176 | 176 |
+
+On the whole NASA interview (10 min 31 s) listening again brought back 14 s that the full transcript had missed too: the
+retry had heard them, and was refused because an "uh" was gone.
+
 ## Profile keys it reads
 
 `[transcribe]`, `hardware.accel`, and `lint.proper`.

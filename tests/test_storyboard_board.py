@@ -33,6 +33,21 @@ def test_the_document_fits_its_schema(tmp_path, monkeypatch):
         assert read_artifact(tmp_path / f"{k}.json", "storyboard")["beats"]
 
 
+def test_speech_nobody_understood_comes_back_in_its_place():
+    look = spoken(["We measured it in the morning", "and the numbers were right."])
+    words = look["files"][0]["words"]
+    for w in words[6:]:
+        w["t0"], w["t1"] = w["t0"] + 4, w["t1"] + 4
+    a, b = words[5]["t1"], words[6]["t0"]
+    look["files"][0] |= {"unclear": [[a, b]], "duration": 20.0}
+    units, doc = _laid(look, **{"transcribe.sentence_gap": 20.0})
+    assert [u["flag"] for u in units] == [None, "unclear", None]
+    before, after = doc["beats"]
+    (out,) = doc["left_out"]
+    assert before["at"]["t1"] <= out["at"]["t0"] < out["at"]["t1"] <= after["at"]["t0"]
+    assert before["rank"] < out["rank"] < after["rank"]
+
+
 @settings(max_examples=40, deadline=None)
 @given(st.lists(st.sampled_from(TEXT), min_size=1, max_size=14), st.floats(0.15, 0.7))
 def test_no_beat_over_twelve_seconds_without_a_reason(texts, step):

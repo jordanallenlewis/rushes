@@ -31,12 +31,12 @@ from ..decision_id import rev_of
 from ..util import jsonable, log, now
 from . import bind, edits, pins, strategy
 from .board import spell
+from .pins import FILE, run_folder
 
 if TYPE_CHECKING:
     from ..pipeline import Ctx
 
 LIGHT = ("ingest", "analyze", "transcribe", "retakes")  # what the storyboard is checked against; everything else waits
-FILE = "storyboard.json"
 MODES_FILE = "storyboard-modes.json"  # <take>/_rushes: per profile what was last asked for
 _LOCK = threading.RLock()
 
@@ -297,12 +297,6 @@ def mode_of(ctx: Ctx) -> str:
     if value != "off" or (source and Path(source).name != "base.toml"):
         return value
     return _modes(ctx.take).get(ctx.profile.name, "off")
-
-
-def run_folder(ctx: Ctx) -> Path:
-    """The run folder; for the draft, which works in a folder of its own inside it, the run it is a draft of."""
-    out = Path(ctx.outdir)
-    return out.parent.parent if (out.name, out.parent.name) == ("draft", "work") else out
 
 
 def asked(ctx: Ctx) -> dict[str, list]:

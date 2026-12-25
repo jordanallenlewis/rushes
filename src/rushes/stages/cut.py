@@ -2365,7 +2365,9 @@ def build_edl(
                 )
         if ctx.w("transcribe.json").exists():
             record = read_artifact(ctx.w("transcribe.json"), "transcribe")
-            check_missing_speech(record.get("speech_gaps", []), pieces, words)
+            # The storyboard shows speech nobody understood: whoever approved it without that part left it out knowingly.
+            if not (board is not None and record.get("from") == "storyboard" and pins.approved_by_somebody(ctx)):
+                check_missing_speech(record.get("speech_gaps", []), pieces, words)
     else:
         rej, warn = [], []
         for p in pieces:

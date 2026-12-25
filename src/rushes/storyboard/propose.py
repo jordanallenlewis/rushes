@@ -341,7 +341,7 @@ class Story:
         self.cards = cards_asked(self.prof, self.maker_words)
         self.by_n = {u["n"]: u for u in units}
         self.refused: list[str] = []
-        self.spelling: dict[str, str] = {}  # what the quick recogniser got wrong: as heard -> as written
+        self.spelling: dict[str, str] = {}  # what the recogniser got wrong: as heard -> as written
         self.who: str | None = None  # the model that answered
         self.why_not = ""  # why no model answered
         self.no_room = False  # the last question left no room for the editing skills
@@ -467,7 +467,11 @@ class Story:
                 s = self.shot(shot)
                 rows.append(f"  (picture: {self.shot_text(s) if s else 'none'})")
             mark = f" [rules leave it out: {board.FLAG_WHY.get(u['flag'], u['flag'])}]" if u["flag"] else ""
-            said = f'"{board.spell(u["text"], self.spelling)}"' if u["text"] else f"{u['file']} from {u['t0']:.1f} s, no speech"
+            said = (
+                f'"{board.spell(u["text"], self.spelling)}"'
+                if u["text"]
+                else f"{u['file']} from {u['t0']:.1f} s, no {'words' if u['flag'] == 'unclear' else 'speech'}"
+            )
             said += f", {loud_moments.WHY}" if self.loud(u["n"]) else ""
             rows.append(f"{u['n']}. ({u['s']:.1f} s) {said}{mark}")
         return "\n".join(rows)
@@ -739,7 +743,7 @@ class Story:
                 self._misheard(row["heard"].strip(" .,?!"), row["write"].strip(" .,?!"))
 
     def _misheard(self, heard: str, write: str) -> None:
-        """A plain word the quick recogniser took for one that sounds like it. A name, a number or a "not" never changes."""
+        """A plain word the recogniser took for one that sounds like it. A name, a number or a "not" never changes."""
         import difflib  # noqa: PLC0415
 
         said = [w["w"].strip('.,!?;:"') for r in self.look["files"] for w in r["words"]]
@@ -1178,7 +1182,7 @@ NAMES_TASK = """
 - names: only when a sign or title in a picture shows how a name is written that the words spell differently: heard = as \
 written in the words, write = as on the sign. Usually empty."""
 
-MISHEARD_TASK = """This was written down by a quick speech recogniser. Now and then it took one word for another that sounds \
+MISHEARD_TASK = """This was written down by a speech recogniser. Now and then it took one word for another that sounds \
 like it, for example "we painted the whole of the boat" for "we painted the hull of the boat". Find the words that make no \
 sense where they stand.
 

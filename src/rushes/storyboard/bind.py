@@ -1,8 +1,9 @@
 """The approved storyboard on the full words of the run (#849).
 
-The storyboard was made from quick words; the edit works on the full ones. Both hear the same recording, so every quick
-word is matched with the full word that says the same at the same moment, across the whole recording at once: a word that
-was left out next to a kept one is recognised by itself, not by a time that may be off by a few tenths.
+The edit takes the storyboard's words when nothing changed since (``rushes.hearing``); after another setting or another
+recogniser the full ones differ from those, the "quick" ones here. Both hear the same recording, so every quick word is
+matched with the full word that says the same at the same moment, across the whole recording at once: a word that was left
+out next to a kept one is recognised by itself, not by a time that may be off by a few tenths.
 
 ``fit`` gives per part the full words it plays and its stretches in take time, or says why the full words do not support
 it. ``pins_of`` turns that into what each step is asked (``pins``).

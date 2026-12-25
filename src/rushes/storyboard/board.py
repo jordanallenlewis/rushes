@@ -145,7 +145,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             flag = (flags.get(s["id"]) or [None])[0]
             if s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
-            parts = [idx] if flag else _split(words, idx, edges, max_pause)
+            whole = _apart(words, idx, r.get("unclear") or [])
+            parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
             for n, part in enumerate(parts):
                 played, trimmed = _played(words, part, max_pause)
                 a, b = words[part[0]]["t0"], words[part[-1]]["t1"]
@@ -158,6 +159,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                     }
                 )  # fmt: skip
         out += _loud(r, [u for u in out if u["file"] == r["name"]])
+        out += _unclear(r)
     if speaks(out):
         out.sort(key=lambda u: u["rank"])
     else:
@@ -190,6 +192,38 @@ def _loud(r: dict, said: list[dict]) -> list[dict]:
                 }
             )  # fmt: skip
     return out
+
+
+def _apart(words: list[dict], idx: list[int], unclear: list[list[float]]) -> list[list[int]]:
+    """The words of a sentence before and after each stretch nobody understood: it is a part between them, in its place."""
+    middles = [(a + b) / 2 for a, b in unclear]
+    out: list[list[int]] = [[]]
+    for i in idx:
+        if out[-1] and any(words[out[-1][-1]]["t0"] < m < words[i]["t1"] for m in middles):
+            out.append([])
+        out[-1].append(i)
+    return out
+
+
+def _unclear(r: dict) -> list[dict]:
+    """Where somebody speaks and no words were understood: a part of its own, left out with the reason, so that it can be
+    listened to and brought back. Nothing where the same sound is a loud moment already."""
+    loud = [m["kept"] for m in r.get("loud") or []]
+    return [
+        {
+            "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": round(b - a, 2), "idx": [], "trims": [], "text": "",
+            "sentence": None, "first": True, "last": True, "pause": 0.0, "flag": "unclear", "rank": round(r["start"] + a, 3),
+        }
+        for a, b in r.get("unclear") or []
+        if not any(x < b and a < y for x, y in loud)
+    ]  # fmt: skip
+
+
+def not_understood(r: dict, most: int = 3) -> str:
+    """Where in a recording speech was not understood, in words, or nothing."""
+    at = [clock_text(a) for a, _ in r.get("unclear") or []]
+    more = f" and {len(at) - most} more" if len(at) > most else ""
+    return f"Somebody speaks in {r['name']} at {', '.join(at[:most])}{more}, but the words were not understood." if at else ""
 
 
 def _looks(look: dict, prof: Any) -> list[dict]:
@@ -280,7 +314,7 @@ def group(units: dict[int, dict], plan: Plan) -> list[list[int]]:
     if plan.fixed:
         out: list[list[int]] = []
         for n in row:
-            if not out or n in plan.starts or _alone(units[n]) or _alone(units[out[-1][-1]]):
+            if not out or n in plan.starts or _alone(units[n]) or _alone(units[out[-1][-1]]) or _parted(units, out[-1][-1], n):
                 out.append([n])
             else:
                 out[-1].append(n)
@@ -291,6 +325,11 @@ def group(units: dict[int, dict], plan: Plan) -> list[list[int]]:
 def _alone(u: dict) -> bool:
     """Without words every part is a beat of its own."""
     return not u["text"]
+
+
+def _parted(units: dict[int, dict], a: int, b: int) -> bool:
+    """Speech that nobody understood lies between two parts: they stay two beats, so that it can come back in its place."""
+    return any(units[n]["flag"] == "unclear" for n in range(a + 1, b) if n in units)
 
 
 def _length(units: dict[int, dict], part: list[int], pause: float = 0.35) -> float:
@@ -314,7 +353,7 @@ def _best(units: dict[int, dict], row: list[int], starts: set[int]) -> list[list
                 break
             if len(part) > 1 and (_alone(units[part[0]]) or _alone(units[part[1]])):
                 break
-            if any(units[b]["file"] != units[a]["file"] or b < a for a, b in zip(part, part[1:])):
+            if any(units[b]["file"] != units[a]["file"] or b < a or _parted(units, a, b) for a, b in zip(part, part[1:])):
                 break
             c = cost[i] + max(0.0, BEAT_MIN_S - s) * 0.9 + max(0.0, s - BEAT_LONG_S) * 0.5
             if i:
@@ -492,7 +531,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
-        "problems": [r["problem"] for r in look["files"] if r["problem"]],
+        "problems": [m for r in look["files"] for m in (r["problem"], not_understood(r)) if m],
         "questions": [],
         "review": [],
         "made": {"by": plan.by},
@@ -625,11 +664,13 @@ FLAG_WHY = {
     "cut_off": "the recording stops in the middle of it",
     "empty": "a black or empty picture",
     "short": "over before anyone can see what it is",
+    "unclear": "somebody speaks here, but the words were not understood",
     "around": loud_moments.AROUND_OUT,
     "more": loud_moments.MORE,
     "black": loud_moments.BLACK,
 }
 LOUD_TITLE = "The loud moment"
+UNCLEAR_TITLE = "Speech not understood"
 
 
 def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict]:
@@ -651,6 +692,7 @@ def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict
                 "at": {"file": u["file"], "t0": round(u["t0"], 2), "t1": round(u["t1"], 2)}, "rank": u["rank"],
                 "heard": {"text": spell(u["text"], plan.spelling), "trims": []}, "s": u["s"], "why": why,
                 **({"title": LOUD_TITLE} if u.get("loud") and speaks(units) else {}),
+                **({"title": UNCLEAR_TITLE} if u["flag"] == "unclear" else {}),
             }
         )  # fmt: skip
     return out

@@ -1,7 +1,6 @@
 """The light read (rushes.storyboard.read): order of partial results, damage, cache, sound without speech."""
 
 import json
-import shutil
 import subprocess
 
 import numpy as np
@@ -9,7 +8,8 @@ import pytest
 
 from rushes.engines import asr
 from rushes.storyboard import read
-from rushes.storyboard.read import Reader, copy_fps, give_roles, material, model_name, pieces_of, shots_of
+from rushes.storyboard.propose import rules_plan
+from rushes.storyboard.read import Reader, copy_fps, give_roles, material, pieces_of, shots_of
 from tests.test_plan_package_text import _ctx
 
 SENTENCE = "The bridge was closed for nine years and nobody could say why .".split()
@@ -39,6 +39,8 @@ def heard(monkeypatch):
 
     monkeypatch.setattr(voice_activity, "speech_spans", lambda wav: [(0.0, 3.0)])
     monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "aligned"))
+    monkeypatch.setattr("rushes.stages.transcribe.align_mode", lambda ctx, engine: ("none", "not in this test"))
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [])
     monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: Fake(), raising=False)
     return calls
 
@@ -94,7 +96,7 @@ def test_a_second_read_is_a_cache_hit(tmp_path, monkeypatch, heard):
     ctx = _ctx(tmp_path)
     _clip(ctx.take / "a.mp4")
     first = _reader(ctx, monkeypatch)[0].read()
-    assert len(heard) == 1 and heard[0].quick
+    assert len(heard) == 1 and heard[0].all_threads
     ran = []
     monkeypatch.setattr(read, "run", lambda *a, **k: ran.append(a))
     second = _reader(ctx, monkeypatch)[0].read()
@@ -112,24 +114,56 @@ def test_no_words_without_a_voice(tmp_path, monkeypatch, heard):
     assert row["words"] == [] and row["timing"] == "none" and not heard and row["role"] == "footage"
 
 
-def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path):
-    import soundfile as sf
-
-    wav = tmp_path / "v.wav"
-    sf.write(wav, np.zeros(16000 * 12, "float32"), 16000)
-    words = [{"w": "The", "t0": 1.0, "t1": 1.2}, {"w": "red", "t0": 1.3, "t1": 4.0}, {"w": "end.", "t0": 8.0, "t1": 8.4}]
-    spans = [(0.9, 7.5), (7.9, 8.5)]
-    assert read.holes_of(words, spans) == [(1.2, 7.5)]
+def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path, monkeypatch, heard):
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4", seconds=20)
+    late = [{"w": w, "t0": 4.2 + k, "t1": 4.8 + k} for k, w in enumerate("nobody saw the red boats".split())]
     asked = []
 
-    def hear(part):
-        asked.append(sf.info(part).duration)
-        return [{"w": "The", "t0": 1.0, "t1": 1.2}, {"w": "boats", "t0": 2.0, "t1": 2.4}, {"w": "were", "t0": 5.0, "t1": 5.3}]
+    class Drops:
+        def run(self, req, ctx):
+            asked.append(read.probe(req.audio)["format"]["duration"])
+            first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
+            return asr.AsrRes(late if len(asked) > 1 else first, "en")
 
-    got = read._refilled(words, spans, wav, hear)
-    assert [w["w"] for w in got] == ["The", "boats", "were", "end."] and len(asked) == 1
-    assert read._refilled(got[:1], [(0.9, 1.3)], wav, hear) == got[:1] and len(asked) == 1
-    assert [p.name for p in tmp_path.iterdir()] == ["v.wav"]
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.4)])
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.4)])
+    monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: Drops(), raising=False)
+    row = _reader(ctx, monkeypatch)[0].read()["files"][0]
+    assert [w["w"] for w in row["words"]] == [*SENTENCE, "nobody", "saw", "the", "red", "boats"]
+    assert len(asked) == 2 and float(asked[1]) < 11 and row["unclear"] == []
+
+
+def test_speech_nobody_understood_is_told(tmp_path, monkeypatch, heard):
+    from rushes.storyboard import board
+
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4", seconds=12)
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.0)])
+    first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
+    monkeypatch.setattr(
+        "rushes.stages.transcribe.faster_whisper", lambda ctx, wav, *a, **k: first if wav.stem == "voice16" else []
+    )
+    reader, told = _reader(ctx, monkeypatch)
+    look = reader.read()
+    assert look["files"][0]["unclear"] == [[6.0, 10.0]]
+    assert [d["message"] for k, d in told if k == "problem" and "understood" in d["message"]] == [
+        "Somebody speaks in a.mp4 at 0:06, but the words were not understood."
+    ]
+    board.number_shots(look)
+    units = board.units_of(look, ctx.profile)
+    doc = board.lay_out(look, units, rules_plan(look, units, ctx.profile), ctx.profile)
+    out = next(b for b in doc["left_out"] if b.get("title") == "Speech not understood")
+    assert (out["at"]["t0"], out["at"]["t1"], out["keep"]) == (6.0, 10.0, False)
+    assert out["why"] == "somebody speaks here, but the words were not understood"
+    assert "words were not understood" in " ".join(board.show(doc).split())
+
+
+def test_a_drawn_out_uh_is_no_speech_that_was_not_understood():
+    uh = [{"w": "back,", "t0": 1.0, "t1": 1.4}, {"w": "uh,", "t0": 2.5, "t1": 2.52}, {"w": "then", "t0": 2.9, "t1": 3.1}]
+    assert read.unclear([{"t0": 1.4, "t1": 2.5, "speech_s": 1.1}], uh) == []
+    assert read.unclear([{"t0": 1.4, "t1": 4.5, "speech_s": 3.0}], uh) == [[1.4, 4.5]]
+    assert read.unclear([{"t0": 1.4, "t1": 2.5, "speech_s": 1.1}], uh[::2]) == [[1.4, 2.5]]
 
 
 def test_the_originals_are_never_written_to(tmp_path, monkeypatch, heard):
@@ -180,12 +214,6 @@ def test_a_slow_blend_is_a_new_shot_and_a_pan_is_not():
     assert read.blends_of(pan) == []
 
 
-def test_the_smaller_recogniser_reads_long_files_and_small_computers():
-    prof = type("P", (), {"get": lambda self, k, d=None: "en" if k == "transcribe.language" else d})()
-    assert model_name(prof, 8, 60.0) == "small.en"
-    assert model_name(prof, 4, 60.0) == "base.en" == model_name(prof, 8, 3600.0)
-
-
 def test_a_silent_picture_is_footage_and_a_voice_is_talk():
     base = {"shots": [], "problem": None, "sound": True, "duration": 9.0}
     rows = [
@@ -197,7 +225,29 @@ def test_a_silent_picture_is_footage_and_a_voice_is_talk():
     assert [r["role"] for r in rows] == ["talk", "footage", "still"]
 
 
-def test_quick_words_ask_for_one_guess(tmp_path, monkeypatch):
-    """``AsrReq.quick`` is the light read's: one beam, every thread it is given; the full run stays as it was."""
-    assert asr.AsrReq(tmp_path / "a.wav", "small.en", "en").quick is False
-    assert shutil.which("ffmpeg")
+def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
+    """The storyboard takes every thread it is given; the recogniser is asked for the same search as in the full run."""
+    import sys
+    import types
+
+    import soundfile as sf
+
+    from rushes.engines.ports import EngineCtx
+
+    seen = []
+
+    class Model:
+        def __init__(self, *a, **k):
+            seen.append(k)
+
+        def transcribe(self, audio, **k):
+            seen.append(k)
+            return iter([]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(16000, "float32"), 16000)
+    for every in (False, True):
+        asr.faster_whisper.fn(asr.AsrReq(wav, "small.en", all_threads=every), EngineCtx("cpu", tmp_path, {}, lambda m: None))
+    (load, ask), (load_all, ask_all) = seen[:2], seen[2:]
+    assert ask == ask_all and load_all == load | {"cpu_threads": 1}

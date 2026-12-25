@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .trims import is_filler
+
 Span = tuple[float, float]
-MAX_RETRIES = 4
+MAX_RETRIES = 4  # and one for every minute of a longer recording: a hole late in it is as bad as an early one
 WINDOW_S = 25.0
 
 
@@ -52,7 +55,8 @@ def problems(words: list[dict], speech: list[Span]) -> list[Problem]:
         missing = sum(b - a for a, b in gaps)
         if missing >= 0.9:
             reason = "speech continues after the last word" if i == len(heard) and heard else "speech has no matching words"
-            found.append(Problem(gaps[0][0], gaps[-1][1], reason, missing, missing=True))
+            long = [g for g in gaps if g[1] - g[0] >= 0.1] or gaps  # the last breath of a word is not where the hole starts
+            found.append(Problem(long[0][0], long[-1][1], reason, missing, missing=True))
         if i == len(heard):
             break
         a, b = heard[i]["t0"], heard[i]["t1"]
@@ -88,8 +92,9 @@ def windows(words: list[dict], speech: list[Span], issues: list[Problem], durati
             a, b = left, max(b, right)
         spans.append((a, b))
     result = []
+    most = max(MAX_RETRIES, math.ceil(duration / 60))
     for a, b in spans:
-        while a < b and len(result) < MAX_RETRIES:
+        while a < b and len(result) < most:
             end = min(a + WINDOW_S, b)
             if end < b:
                 end = max((t for t in breaks if end - 4 < t <= end), default=end)
@@ -98,15 +103,18 @@ def windows(words: list[dict], speech: list[Span], issues: list[Problem], durati
     return result
 
 
-def _keeps_neighbours(words: list[dict], new: list[dict], issues: list[Problem], a: float, b: float) -> bool:
-    """Reliable words must still occur in order, allowing punctuation changes and insertions."""
+def _keeps_neighbours(
+    words: list[dict], new: list[dict], issues: list[Problem], a: float, b: float, fillers: bool = True
+) -> bool:
+    """Reliable words must still occur in order, allowing punctuation changes and insertions. ``fillers`` off: an "uh"
+    may go, which a recogniser that was not asked for them leaves out."""
 
     def token(w: dict) -> str:
         return "".join(c for c in w["w"].casefold() if c.isalnum())
 
     retry = (token(w) for w in new if not w.get("unheard"))
     for w in words:
-        if w.get("unheard") or w["t0"] < a or w["t1"] > b:
+        if w.get("unheard") or w["t0"] < a or w["t1"] > b or (not fillers and is_filler(w["w"])):
             continue
         if any(not p.missing and p.start < w["t1"] and w["t0"] < p.end for p in issues):
             continue
@@ -133,12 +141,12 @@ def repair(
             continue
         if any(x["t0"] > y["t0"] for x, y in zip(new, new[1:])):
             continue
-        if not _keeps_neighbours(words, new, issues, a, b):
-            continue
         candidate = [w for w in words if w["t1"] <= a and w["t0"] < a] + new + [w for w in words if w["t0"] >= b and w["t1"] > b]
         remaining = problems(candidate, speech)
         # Never trade a timing glitch for lost speech, or reward one long word for filling a hole.
-        if sum(p.seconds for p in remaining if p.missing) > sum(p.seconds for p in issues if p.missing):
+        lost, was_lost = (sum(p.seconds for p in ps if p.missing) for ps in (remaining, issues))
+        # Whole lines that were missed are worth an "uh"; a better time for one word is not.
+        if lost > was_lost or not _keeps_neighbours(words, new, issues, a, b, fillers=lost >= was_lost):
             continue
         if sum(p.seconds for p in remaining if not p.missing) > sum(p.seconds for p in issues if not p.missing):
             continue
