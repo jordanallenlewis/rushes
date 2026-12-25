@@ -227,11 +227,14 @@ def test_the_profile_never_trims_an_approved_word(tmp_path):
 BROKEN = ["Hello there everyone.", "It rose a lot a fi- It's the fifth of an ice age.", "And then it worked."]
 
 
-def _heard_again(tmp_path, shown, *, trims="keep", voice=True, keep=None, back=None, **values):
+WHOLE = ["Hello there everyone.", "I went in the scho- in the school that day.", "And then it worked."]
+
+
+def _heard_again(tmp_path, shown, *, trims="keep", voice=True, keep=None, back=None, lines=BROKEN, **values):
     """The storyboard was made from quick words without the broken-off start (the words ``shown``); the full read hears it.
     ``keep``: the first and the last word a person keeps (edits.json ``keep_trims``); ``back``: a line that is not in the
     storyboard and that a person brought back."""
-    spec, at = script(BROKEN)
+    spec, at = script(lines)
     quick = [w for k, w in enumerate(spec) if k not in shown]
     edits = {"keep_trims": [trimlib.anchor("main", spec[keep[0]][1], spec[keep[1]][2])]} if keep else None
     edits = {"keep": [back]} if back is not None else edits
@@ -288,6 +291,20 @@ def test_a_sentence_a_person_brings_back_follows_the_style(tmp_path, trims, left
     """The storyboard never held that sentence, so what it did not show there says nothing."""
     _, said, captions = _heard_again(tmp_path, set(), trims=trims, back=1)
     assert said == captions == left
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_piece_that_could_be_a_word_goes_only_where_the_storyboard_did_not_show_it(tmp_path, trims):
+    for name, hidden in (("shown", set()), ("hidden", {5, 6, 7})):
+        (folder := tmp_path / name).mkdir()
+        shown, said, captions = _heard_again(folder, hidden, trims=trims, lines=WHOLE)
+        assert said == captions == shown
+
+
+def test_a_word_kept_before_the_cut_took_the_words_in_front_of_it_stays(tmp_path):
+    """An older entry names "fi-" alone."""
+    _, said, captions = _heard_again(tmp_path, {7, 8}, trims="remove", keep=(8, 8))
+    assert said == captions == " ".join(BROKEN)
 
 
 def test_a_broken_word_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path):

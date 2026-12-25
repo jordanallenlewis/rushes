@@ -70,7 +70,7 @@ _WHOLE_FRONTS = frozenset(  # prefixes, and first halves that stand before a hyp
     """anti auto bi bio co contra counter cyber de dis e eco electro ex extra hyper infra inter intra macro mega meta micro
     mid mini mis mono multi neo non para per poly post pre pro pseudo quasi re retro self semi socio sub super tele trans tri
     ultra il im in ir un uni vice all cross ever far full half high ill light long low much near open part short so well
-    jean anne anna marie mary hans karl klaus pierre mother father brother sister son daughter grand great left right north south east west
+    al wi sci hi jean anne anna marie mary hans karl klaus pierre mother father brother sister son daughter grand great left right north south east west
     ab an auf aus be bei durch ein ent er fort ge gegen haupt her hin hinter innen miss mit nach neben nicht ober quer
     rück selbst teil über um unter ver vor weg wieder zer zu zurück zwischen halb viel voll hoch
     après arrière avant demi mi sous sur grands petit petits belle beau
@@ -80,7 +80,7 @@ _WHOLE_FRONTS = frozenset(  # prefixes, and first halves that stand before a hyp
 )
 # The ones that also stand before a word that begins like them ("re- record", "co- counsel"). After the others such a word is
 # the same one said whole ("in- interesting").
-_DOUBLED_FRONTS = frozenset("anti co de ex meta micro non post pre pro re sub super".split())
+_DOUBLED_FRONTS = frozenset("anti co de ex meta micro no non post pre pro re sub super".split())
 _NUMBER_WORDS = frozenset(
     """zero one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty ninety
     hundred thousand first second third
@@ -127,7 +127,20 @@ _STARTERS = {
     "nl": "het hij zij ze we wij dit dat de een er hier",
     "sv": "det den han hon vi de detta här en ett",
 }
+# Words of two letters. Any other piece that short, and one without a vowel ("fi-", "th-", "str-"), is no word at all.
+_SHORT_WORDS = {
+    "en": "ad ah am an as at ax be by do go ha he hi id if in is it la ma me mr ms my no of oh ok on or ox pa pi so to tv uk up us we",
+    "de": "ab am an da du ei er es im in ja je na ob so um wo zu",
+    "fr": "ai as au ce ci de du en es et eu il je la le lu ma me mi ne ni nu on os ou où pu sa se si su ta te tu un va vu",
+    "es": "al da de di el en es fe ha he ir la le lo me mi ni no os se si sí su te tu tú un va ve vi ya yo",
+    "it": "ad ai al ci da di ed fa fu ha ho il in io la le lo ma me mi ne no se si sì su te ti tu un va vi",
+    "pt": "ao as da de do em eu há ir já lá má me na no os ou pé pó se só tu um vi",
+    "nl": "af al de en er ga ik in is ja je na nu of om op te uw we ze zo",
+    "sv": "av bo de du då en er ge gå in ja ni nu ny på se så ta ut vi år åt",
+}
+_COMPOUND_LINKS = frozenset("to by in for and after".split())  # "day- to- day", "step- by- step"
 _BROKEN_REACH = 4  # words after a broken-off one in which it has to be said whole
+_AGAIN_REACH = 6  # the same when every word before it is said again as well
 BREAK_PAUSE = 0.15  # s: a pause this long before a restart counts as a break
 TAIL = 0.08  # s kept after a kept word's last letter onset (CTC spike), at least
 HEAD = 0.03  # s kept before a kept word's first letter onset, at least
@@ -168,6 +181,13 @@ def heard_by_both(found: list[dict], words: list[dict], approved: set[int]) -> N
             t.update(_cand(words, t["reason"], shown[-1] + 1, t["w1"]), restart_t0=t["t0"])
 
 
+def unseen(found: list[dict], words: list[dict], shown: set[int], lang: str, extra: list[str] | None) -> list[dict]:
+    """``found`` (``detect`` with ``unsure``) without the broken-off starts that could be whole words, where the storyboard
+    shows the word or a person brought its sentence back (``shown``)."""
+    sure = broken_words(words, lang, extra or ())
+    return [t for t in found if not t.get("broken") or t["w1"] in sure or t["w1"] not in shown]
+
+
 def is_filler(word: str, lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> bool:
     n = norm(word)
     if not n:
@@ -188,6 +208,7 @@ def detect(
     max_fs_words: int = 5,
     max_restart_words: int = 8,
     sent_of: dict[int, int] | None = None,
+    unsure: bool = False,
 ) -> list[dict]:
     """Candidates in word order: ``{reason, w0, w1, t0, t1, words}`` (word indices are positions in ``words``).
 
@@ -208,7 +229,7 @@ def detect(
     list with different content ("we saw heat, we saw rain", reported only with ``include_lists``), and
     "the year before, and the year before that" (``_parallel``). A word the speaker broke off ("New- uh, Washington",
     "cli- climate") is a false start of its own, and so is a broken-off start with the words that led into it ("a fi- It's
-    the fifth", ``broken_words``; ``broken`` is set on it).
+    the fifth", ``broken_words``; ``broken`` is set on it). ``unsure``: also where the piece could be a whole word ("the car- It carries").
     """
     lng = (lang or "en").split("-")[0].lower()
     fil = [is_filler(w["w"], lang, extra_fillers) for w in words]
@@ -252,6 +273,8 @@ def detect(
                         _marker_stutter(nw, content, j, lng, same_sent) or _auxiliary_stutter(words, content, j, lng, same_sent)
                     ):
                         continue
+                if L == 2 and k == 1 and said[1] in _COMPOUND_LINKS and words[ia]["w"].endswith("-"):
+                    continue  # "day- to- day"
                 if L == k:  # the same word(s) twice in a row
                     if L > max_fs_words:
                         continue
@@ -287,11 +310,11 @@ def detect(
             continue
         a = on
     if false_starts:
-        for w0, w1 in _broken_starts(words, nw, covered, same_sent, max_fs_words, lang, extra_fillers):
+        for w0, w1 in _broken_starts(words, nw, covered, same_sent, max_fs_words, lang, extra_fillers, unsure):
             found.append({**_cand(words, "false_start", w0, w1), "broken": True})
             covered.update(range(w0, w1 + 1))
         for k, nxt in zip(content, content[1:]):
-            if k not in covered and same_sent(k, nxt) and _broken_off(words, nw, k, nxt):
+            if k not in covered and same_sent(k, nxt) and _broken_off(words, nw, k, nxt, lang):
                 found.append(_cand(words, "false_start", k, k))
                 covered.add(k)
         for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, run_on):
@@ -394,16 +417,31 @@ def _half_a_word(words: list[dict], nw: list[str], k: int, *, whole_next: bool =
         return nw[k] not in (_DOUBLED_FRONTS if whole_next else _WHOLE_FRONTS) | _NUMBER_WORDS
     if nw[k] in _LETTER_WORDS:
         return nw[k] == "t" and nw[k + 1 : k + 2] != [] and nw[k + 1].startswith("th")  # "t- the"
-    return words[k]["w"].islower() or k == 0 or bool(re.search(r"[.?!]\W*$", words[k - 1]["w"]))  # "W- We went"
+    if words[k]["w"].islower():
+        return True
+    return (
+        nw[k + 1 : k + 2] != [] and nw[k + 1] in FUNCTION_WORDS and (k == 0 or bool(re.search(r"[.?!]\W*$", words[k - 1]["w"])))
+    )  # "W- We went"
 
 
-def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
+def _no_word(word: str, lang: str) -> bool:
+    """A piece that is no word of the language or of English, so it can only be half of one."""
+    if not re.search(r"[aeiouyàáâãäåæèéêëìíîïòóôõöøùúûü]", word):
+        return True
+    own = (lang or "en").split("-")[0].lower()
+    return len(word) <= 2 and own in _SHORT_WORDS and word not in _words(_SHORT_WORDS, own) | _words(_SHORT_WORDS, "en")
+
+
+def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int, lang: str) -> bool:
     """Word ``k`` is marked as broken off ("New-") and the speaker went on with something else: after a filler, or with
     the whole word ("cli- climate"). "pre- and post-war" is neither, nor is a real word with a hyphen (``_half_a_word``)."""
     whole = nw[nxt].startswith(nw[k]) and len(nw[nxt]) > len(nw[k])
     if not _half_a_word(words, nw, k, whole_next=whole) or nw[nxt] in _JOINERS:
         return False
-    return whole or (nxt > k + 1 and not (nw[k] == "new" and nw[nxt] in _NEW_NAMES))
+    if whole or nxt == k + 1:
+        return whole
+    names = words[k]["w"][:1].isupper() and words[nxt]["w"][:1].isupper()  # one name taken back for another
+    return _no_word(nw[k], lang) or (names and not (nw[k] == "new" and nw[nxt] in _NEW_NAMES))
 
 
 def _clause_front(words: list[dict], nw: list[str], first: int, a: int) -> bool:
@@ -427,10 +465,11 @@ def _broken_starts(
     most: int,
     lang: str,
     extra: tuple[str, ...] | list[str],
+    unsure: bool,
 ) -> list[tuple[int, int]]:
     """The runs of ``broken_words`` inside one sentence. When a new sentence begins right after the run ("This is a fi-
     It's the fifth"), a front of at most ``most`` words that says nothing alone goes with it (``_clause_front``)."""
-    broken = sorted(broken_words(words, lang, extra) - covered)
+    broken = sorted(broken_words(words, lang, extra, unsure=unsure) - covered)
     out: list[tuple[int, int]] = []
     for k in broken:
         if out and k == out[-1][1] + 1:
@@ -596,7 +635,9 @@ def _words(table: dict[str, str], lang: str) -> set[str]:
     return set(table.get((lang or "en").split("-")[0].lower(), table.get("en", "")).split())
 
 
-def broken_words(words: list[dict], lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> set[int]:
+def broken_words(
+    words: list[dict], lang: str = "en", extra: tuple[str, ...] | list[str] = (), *, unsure: bool = False
+) -> set[int]:
     """Words broken off and said again whole, with what the speaker said again with them. Captions leave them out, so no
     cue shows half a word. A similar word later on proves nothing ("a C- in chemistry", "Vor- und Nachteile von
     Vorschlägen"): the whole word has to follow at once (fillers aside: "fi- fifth"), or the speaker has to go back first:
@@ -604,6 +645,10 @@ def broken_words(words: list[dict], lang: str = "en", extra: tuple[str, ...] | l
     * to a word before the broken one ("in the ho- in the house", "a fi- a fifth"): all from that word on goes, when each
       word of it is said again, or is an article or a form of "be";
     * to a new sentence ("a fi- It's the fifth"): the broken word goes, with an article right before it.
+
+    Going back counts only for a piece that is no word at all (``_no_word``): a recogniser writes the same hyphen for a
+    dash, and "I love my car- It carries five" has no broken word. ``unsure`` takes the others too, for a caller that
+    has a second witness (the approved storyboard never showed them).
 
     Between the new start and the whole word there are only small words or the ones said before. In doubt the words stay:
     a stumble that is heard is a blemish, a word that is lost is a fault."""
@@ -615,30 +660,32 @@ def broken_words(words: list[dict], lang: str = "en", extra: tuple[str, ...] | l
     for k in range(len(words)):
         if not _CUT_OFF.fullmatch(words[k]["w"]):
             continue
-        after = [j for j in range(k + 1, min(k + 1 + 2 * _BROKEN_REACH, len(words))) if not is_filler(words[j]["w"], lang, extra)]
-        after = after[:_BROKEN_REACH]
+        after = [j for j in range(k + 1, min(k + 1 + 2 * _AGAIN_REACH, len(words))) if not is_filler(words[j]["w"], lang, extra)]
+        after = after[:_AGAIN_REACH]
         if not after or nw[after[0]] in joiners:
             continue
         n = next((n for n, j in enumerate(after) if nw[j].startswith(nw[k]) and nw[j] != nw[k]), None)
         if n is None:
             continue
         if n == 0:
-            if _broken_off(words, nw, k, after[0]):
+            if _broken_off(words, nw, k, after[0], lang):
                 out.add(k)
             continue
-        half, between = _half_a_word(words, nw, k), [nw[j] for j in after[:n]]
-        # "the pre- the president": a prefix is half a word only when everything before it is said again just the same
-        light = articles | _BEGUN if half else set()
-        back = _goes_back(words, nw, k, between, light, small) if len(nw[k]) > 1 or half else None
-        if back is not None and nw[k] not in _NUMBER_WORDS:
+        if not _half_a_word(words, nw, k) or not (unsure or len(nw[k]) == 1 or _no_word(nw[k], lang)):
+            continue
+        between = [nw[j] for j in after[:n]]
+        back = _goes_back(words, nw, k, between, articles | _BEGUN, small)
+        if back is not None:
             out.update(range(back, k + 1))
+            continue
+        if n >= _BROKEN_REACH:
             continue
         article = k > 0 and nw[k - 1] in articles and not re.search(r"\W$", words[k - 1]["w"])
         new = _new_sentence(words[after[0]]["w"], lang)
         if not new and article and words[k]["w"].islower():  # the recogniser wrote no capital: "a fi- it's the fifth"
             subject, _, be = between[0].partition("'")
             new = subject in _SUBJECTS and (be or (between[1:] or [""])[0]) in {"s", "re", "is", "are", "was", "were"}
-        if half and new and all(x in small or x.split("'")[0] in small for x in between):
+        if new and all(x in small or x.split("'")[0] in small for x in between):
             out.update(range(k - article, k + 1))
     return out
 
@@ -651,7 +698,7 @@ def _new_sentence(word: str, lang: str) -> bool:
 def _goes_back(words: list[dict], nw: list[str], k: int, between: list[str], light: set[str], small: set[str]) -> int | None:
     """The word before the broken-off word ``k`` that the speaker starts again from, None when that would lose a word:
     each word from there on is said again in ``between`` (all up to the whole word) or is a ``light`` one."""
-    for p in range(k - 1, max(-1, k - 1 - _BROKEN_REACH), -1):
+    for p in range(k - 1, max(-1, k - 1 - _AGAIN_REACH), -1):
         if re.search(r"\W$", words[p]["w"]):
             return None  # a comma or a full stop: what is before it was finished
         if nw[p] == between[0]:
@@ -844,12 +891,23 @@ def annotate(
                 for p in previous or []
                 if p.get("vetoed_by") == ref or _matches(ref, str(p.get("rush", rush)), float(p["t0"]), float(p["t1"]))
             ]
+            # it named the broken-off word alone, which goes with the words before it now
+            spans = [(float(p["t0"]), float(p["t1"])) for p in old]
+            if (m := re.fullmatch(r"trim:([^:]+):(\d+)-(\d+)", ref)) and m.group(1) == rush:
+                spans.append((int(m.group(2)) / 1000, int(m.group(3)) / 1000))
+            slack = VETO_SLACK + 1e-9
+            hits = [
+                t
+                for t in found
+                if t.get("broken") and any(t["t0"] - slack <= a and b <= t["t1"] + slack and b > t["t0"] for a, b in spans)
+            ]
             for p in old:
                 theirs = {norm(w) for w in p.get("words") or []}
                 hits += [
                     t
                     for t in found
-                    if t["reason"] == p.get("reason")
+                    if t not in hits
+                    and t["reason"] == p.get("reason")
                     and theirs & {norm(w) for w in t["words"]}
                     and _near(t, float(p["t0"]), float(p["t1"]))
                 ]

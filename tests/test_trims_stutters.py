@@ -161,6 +161,19 @@ WORDS_WITH_A_HYPHEN = [
     "She is very pro- She protests a lot.",
     "I like the car- they carried it here.",
     "We asked Rob- he robbed nobody.",
+    "I love my car- It carries five people.",
+    "This is a car- It carries five people.",
+    "That was the end- It was the ending we wanted.",
+    "We bought the house- the household was happy.",
+    "She was in the play- in the playground.",
+    "He is old- he is older than me.",
+    "Das ist gut- das ist gute Arbeit.",
+    "Es la casa- La casada vino.",
+    "It was a no- nonsense approach.",
+    "It is a day- to- day job in daylight.",
+    "It is user- uh, friendly.",
+    "Turn on the Wi- uh, Fi.",
+    "The S- Series phones are new.",
     "We had to re- record it.",
     "The pre- press work is done.",
     "The ex- the only one, was an expert.",
@@ -227,17 +240,18 @@ def test_a_word_with_a_hyphen_is_heard_and_written(tmp_path, said):
         ("It's a fi- it's the fifth of them.", "it's the fifth of them.", "en"),
         ("He lives in the ho- in the house.", "He lives in the house.", "en"),
         ("He gave it a fi- uh, a fifth time.", "He gave it a fifth time.", "en"),
-        ("We saw the pre- the president there.", "We saw the president there.", "en"),
+        ("We went to the st- we went to the store.", "we went to the store.", "en"),
+        ("They had a re- so this is it.", "They had a re- so this is it.", "en"),
         ("I love th- the sea.", "I love the sea.", "en"),
         ("I w- want to go.", "I want to go.", "en"),
         ("W- We went home.", "We went home.", "en"),
         ("It fell a fi- So it's the fifth time.", "It fell So it's the fifth time.", "en"),
-        ("Er wohnt in der Schu- in der Schule.", "Er wohnt in der Schule.", "de"),
-        ("Das ist ein fün- Es ist der fünfte Tag.", "Das ist Es ist der fünfte Tag.", "de"),
-        ("Das ist das kleine Hau- das kleine Haus.", "Das ist das kleine Haus.", "de"),
-        ("On va à la mai- à la maison.", "On va à la maison.", "fr"),
+        ("Er wohnt in der Sch- in der Schule.", "Er wohnt in der Schule.", "de"),
+        ("Das ist ein fü- Es ist der fünfte Tag.", "Das ist Es ist der fünfte Tag.", "de"),
+        ("Das ist die kleine Kü- die kleine Küche.", "Das ist die kleine Küche.", "de"),
+        ("On va à la m- à la maison.", "On va à la maison.", "fr"),
         ("Vamos en la ca- en la casa.", "Vamos en la casa.", "es"),
-        ("Hij zit in de scho- in de school.", "Hij zit in de school.", "nl"),
+        ("Hij zit in de sch- in de school.", "Hij zit in de school.", "nl"),
         # nothing is lost with it: what was said once stays
         ("What do I live for a fi- It's the fifth.", "What do I live for It's the fifth.", "en"),
         ("This is for you a fi- It's the fifth of them.", "This is for you It's the fifth of them.", "en"),
@@ -254,6 +268,13 @@ def test_a_broken_start_goes_and_nothing_else(said, kept, lang):
     sent_of = {k: s["id"] for s in sentences_from_words(words) for k in range(s["w0"], s["w1"] + 1)}
     gone = {k for t in trims.detect(words, lang, sent_of=sent_of) for k in range(t["w0"], t["w1"] + 1)}
     assert " ".join(w["w"] for k, w in enumerate(words) if k not in gone) == kept
+
+
+def test_a_piece_that_could_be_a_word_goes_only_with_a_second_witness():
+    """Nothing in the words tells "the scho- the school" from "my car- It carries five": the approved storyboard does."""
+    for said, gone in (("He is in the scho- in the school.", "in the scho-"), ("I love my car- It carries five.", "my car-")):
+        assert found_in(said) == []
+        assert found_in(said, unsure=True) == [("false_start", gone)]
 
 
 def test_a_stutter_inside_a_list_is_still_found():

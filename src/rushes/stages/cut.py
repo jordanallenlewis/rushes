@@ -1438,10 +1438,12 @@ def word_trims(
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
         max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
+        unsure=approved is not None,
     )
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
     if approved is not None:
         trimlib.heard_by_both(found, words, approved)
+        found = trimlib.unseen(found, words, approved | back, str(ctx.p("transcribe.language", "en")), ctx.p("cut.filler_words"))
     previous = []
     if ctx.w("trims.json").exists():  # the last run's trims: resolves vetoes whose words moved since (annotate)
         try:
@@ -2601,6 +2603,7 @@ def build_edl(
     if clean:
         dropped |= half
     if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
+        half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or []), unsure=True) - protected - veto
         dropped |= (half & board.kept_words) - board.sure
     dropped.difference_update(removed)
     if dropped:
