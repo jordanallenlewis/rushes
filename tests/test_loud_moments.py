@@ -120,6 +120,19 @@ def test_a_long_moment_is_held_to_its_limit_and_the_rest_is_listed(tmp_path):
     assert _silent(short)[0]["src1"] - 13.0 <= 3.1
 
 
+def test_words_made_up_over_the_noise_do_not_hide_it(tmp_path, monkeypatch):
+    """A recogniser writes words over an engine: they are neither the voice's level nor the end of the moment."""
+    import soundfile as sf
+
+    spec = [*COUNT[:3], *((w, 20.0 + 0.5 * k, 20.02 + 0.5 * k) for k, w in enumerate(["we", "use", "the", "data."] * 4))]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in COUNT[:3]])
+    ctx = _cut_ctx(tmp_path, spec, [], 34.0)
+    sf.write(ctx.w("voice.wav"), _noise([(14.0, 33.0)], 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
+    edl = build_edl(ctx)
+    first = next(p for p in edl["pieces"] if p.get("loud"))
+    assert first["src0"] == pytest.approx(13.7, abs=0.1)
+
+
 def test_the_setting_switches_it_off(tmp_path):
     _, edl = _cut(tmp_path, [(18.0, 23.0)], **{"cut.loud_moments": False})
     assert not _silent(edl) and not any("without words" in w for w in edl["warnings"])

@@ -73,7 +73,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import voice_envelope
+from ..voice_activity import speech_spans, voice_envelope, voiced
 
 CUT_REPAIR = "Cut repair: "
 PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
@@ -2176,11 +2176,14 @@ def build_edl(
             snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
             pieces = privacy.without_spans(pieces, frame_drops)
     loud_out: list[dict] = []
+    hear_loud = eng == "words" and bool(words) and voice is not None and ctx.p("cut.loud_moments", True)
+    # words made up over an engine or a crowd would hide the loud moment they lie on
+    heard_words = (voiced(words, speech_spans(ctx.w("voice.wav"))) or words) if hear_loud else []
     if board is None and eng == "words" and pieces:
         fps = float(ing["fps"])
-        if voice is not None and ctx.p("cut.loud_moments", True):
+        if hear_loud:
             pieces, loud_out, notes = add_loud_moments(
-                pieces, voice, words, lambda w: sent_of.get(w["i"]) in kept, frame_drops, avoid, fps,
+                pieces, voice, heard_words, lambda w: sent_of.get(w["i"]) in kept, frame_drops, avoid, fps,
                 float(ctx.p("cut.loud_max_s", 8.0)), lambda a, b: black_picture(ctx, ing, a, b),
             )  # fmt: skip
             warn_edges += notes
@@ -2190,8 +2193,7 @@ def build_edl(
                 p["src1"] = min(p["src1"], float(ing["duration"]))
             warn_edges += notes
     # where it is loud without words, whoever chose the parts: the sound fades there, and none of it is a wait or room tone
-    heard_loud = eng == "words" and voice is not None and ctx.p("cut.loud_moments", True)
-    loud_at = [span for span, _ in loud_moments.find(*voice, words)] if heard_loud else []
+    loud_at = [span for span, _ in loud_moments.find(*voice, heard_words)] if hear_loud else []
     if board is not None and board.silent:
         ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
         shy = [m for m in loud_at if any(near_private(m, d) for d in frame_drops)]
