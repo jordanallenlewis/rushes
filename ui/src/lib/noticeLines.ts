@@ -25,7 +25,7 @@ const JOBS: Record<string, [what: string, look: string, none: string]> = {
   'sound effects': ['the sound effects', 'Check how they sound.', 'I couldn’t add the sound effects.'],
   'voice clean-up': ['cleaning up your voice', 'Check how it sounds.', 'I couldn’t clean up your voice.'],
   loudness: ['setting the volume', 'Check how loud the video is.', 'I couldn’t set the volume with the best tool. Check how loud the video is.'],
-  'background blur': ['blurring the background', 'Check the edges around you.', 'I couldn’t blur the background, or only in part of the video.'],
+  'background blur': ['blurring the background', 'Check the edges around you.', 'The background blur is missing in some or all of the video.'],
   'generated B-roll': ['making supporting clips', 'Check those clips.', 'I couldn’t make all the supporting clips you asked for.'],
   thumbnails: ['the thumbnails', 'Check how they look.', 'I couldn’t make a new scene for the thumbnails.'],
 };
