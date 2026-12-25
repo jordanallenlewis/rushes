@@ -301,6 +301,11 @@ describe('a question answered elsewhere', () => {
     expect(say('cut', early(signoff(['unsigned', 'unsigned', 'unsigned'])))).toMatchObject({ group: 'cut' });
     expect(say('cut', early(signoff(['stale', 'unsigned', 'unsigned'])))).toMatchObject({ group: 'cut' });
   });
+  it('offers nothing that cannot be signed', () => {
+    const status = signoff(['signed', 'unsigned', 'unsigned']);
+    status.groups[1] = { ...status.groups[1], missing: ['audio'], can_sign: false };
+    expect(say('look', status)).toMatchObject({ group: null, answered: true, title: 'The look is not ready to sign off' });
+  });
   it('asks for the next one when that can be signed, and for none when all are', () => {
     expect(say('look', signoff(['signed', 'signed', 'unsigned']))).toMatchObject({ group: 'package' });
     expect(say('look', signoff(['signed', 'signed', 'signed']))).toMatchObject({ group: null, answered: true });

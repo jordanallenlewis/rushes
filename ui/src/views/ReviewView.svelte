@@ -173,7 +173,7 @@
   const asks = $derived(s.run.ended && s.run.waitsFor && s.run.waitsFor !== 'storyboard' ? s.run.waitsFor : null);
   const asksAgain = $derived(asks || (autonomy.level === 'hands-on' && app.caps.signoff) ? { signoff: true as const } : {});
   // signed in the menu already: the next one that can be signed, or none, and then only the run is left to go on
-  const toSign = $derived(!asks || isAnswered(asks, signoff) ? null : nextToSign(signoff?.groups ?? [])?.group ?? asks);
+  const toSign = $derived(!asks || isAnswered(signoff) ? null : nextToSign(signoff?.groups ?? [])?.group ?? asks);
   let signing = $state(false);
   async function signAndGoOn() {
     if (!asks || signing) return;

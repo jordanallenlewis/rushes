@@ -108,7 +108,7 @@ export interface NeedsYou {
   covers: string;
   /** null: the storyboard waits for the person, not a sign-off, or the question is answered. */
   group: SignoffGroupName | null;
-  /** What the run asked for is signed already, in Review or elsewhere: nothing is left but to go on. */
+  /** What the run asked for is signed already, in Review or elsewhere, or cannot be signed yet: nothing is left but to go on. */
   answered?: true;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
@@ -176,10 +176,16 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
   };
 }
 
-/** Whether the group a run asked for is signed, and none after it can be signed before the run goes on. */
-export const isAnswered = (group: SignoffGroupName, signoff: SignoffStatus | null): boolean =>
-  !!signoff && signoff.groups.some((g) => g.group === group && g.state === 'signed') && !nextToSign(signoff.groups);
-const answered = (group: SignoffGroupName): NeedsYou => ({ title: `The ${group} is signed off`, covers: 'Nothing is left to answer here. Continue, and the edit goes on.', group: null, answered: true, steps: [] });
+/** Whether nothing can be signed before the run goes on: the group it asked for is signed, or a step in it has not run. */
+export const isAnswered = (signoff: SignoffStatus | null): boolean => !!signoff && !nextToSign(signoff.groups);
+function answered(group: SignoffGroupName, signoff: SignoffStatus | null): NeedsYou {
+  const signed = signoff?.groups.some((g) => g.group === group && g.state === 'signed');
+  return {
+    title: signed ? `The ${group} is signed off` : `The ${group} is not ready to sign off`,
+    covers: signed ? 'Nothing is left to answer here. Continue, and the edit goes on.' : 'Some steps before it have not run yet. Continue, and Rushes asks you again.',
+    group: null, answered: true, steps: [],
+  };
+}
 
 /** What the run asks, before the sign-offs themselves are read. */
 const asked = (group: SignoffGroupName): NeedsYou => ({ title: `Waiting for you to sign off the ${group}`, covers: GROUP_COVERS[group], group, steps: [] });
@@ -314,7 +320,7 @@ function capitalize(text: string): string {
 // Only a held render or an explicit sign-off error proves the gate actually stopped this run.
 function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): NeedsYou | null {
   if (r.waitsFor === 'storyboard') return null;
-  if (r.waitsFor) return isAnswered(r.waitsFor, signoff) ? answered(r.waitsFor) : signoffNeed(signoff) ?? asked(r.waitsFor);
+  if (r.waitsFor) return isAnswered(signoff) ? answered(r.waitsFor, signoff) : signoffNeed(signoff) ?? asked(r.waitsFor);
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
   const gate = [r.endError, r.stages.render?.error].some(e =>
     e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message)));
