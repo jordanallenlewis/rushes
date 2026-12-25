@@ -463,7 +463,11 @@ export class Session {
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
     void this.edits.refresh();
-    if (w.kind === 'chat') await this.loadFeedback();
+    if (w.kind === 'chat') {
+      const done = w.result as import('./types').ThreadSaid | null;
+      if (done?.reply) this.live.keepSaid(done.shows, done.reply.id);
+      await this.loadFeedback();
+    }
   }
 
   /** #352: the run's profile is not installed here, so the run is read-only (it shows; it does not re-run). */

@@ -42,7 +42,8 @@
   import FirstPicture from '../components/FirstPicture.svelte';
   import LivePlayer, { type Playable } from '../components/LivePlayer.svelte';
   import { changed, lands, notShown } from '../lib/livePlan';
-  import { notApplied } from '../lib/live.svelte';
+  import { clearVideoPlays, STILLS_SAY, withStills } from '../lib/clearVideo';
+  import { layered, notApplied } from '../lib/live.svelte';
   import { holds, placeNow, timed, trackOf, TRACKS } from '../lib/tracks';
   import { whileVisible } from '../lib/whileVisible';
   import SourcePicture from '../components/SourcePicture.svelte';
@@ -123,6 +124,8 @@
   let skimming = $state(false);
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
 
+  /** Every change that is on the picture: sent and not made yet, asked for in the chat, and the ones in the list. */
+  const laid = $derived(layered(s.live.held, s.changes));
   const list = $derived(pack ? decisions(pack) : []);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
@@ -135,7 +138,7 @@
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
   const markers = $derived<Marker[]>(shownList.map((d) => ({
-    id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
+    id: d.id, ...placeNow(d, laid), track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
@@ -162,7 +165,7 @@
   // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
   const activeBoxes = $derived(boxes.filter((b) => {
     if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
-    const at = placeNow(b, s.changes);
+    const at = placeNow(b, laid);
     return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
   }));
 
@@ -171,11 +174,14 @@
   const activeId = $derived(s.active?.run_id);
   // ---- the planned edit (#1050): it plays from the plan, and shows a change at once, also while a run works
   const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
-  const plan = $derived(app.caps.live_edit ? s.live.plan : null);
-  const planNow = $derived(plan && changed(plan, pack, [...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes], s.fb.votes));
+  let clearPlays = $state(true);
+  const seeThrough = $derived(!!s.live.plan?.layers.some((l) => l.clear !== undefined));
+  $effect(() => { if (seeThrough) void clearVideoPlays().then((plays) => (clearPlays = plays)); });
+  const plan = $derived(app.caps.live_edit ? s.live.plan && (clearPlays ? s.live.plan : withStills(s.live.plan)) : null);
+  const planNow = $derived(plan && changed(plan, pack, laid, s.fb.votes));
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
   const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], s.fb.votes));
-  const missing = $derived((plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say));
+  const missing = $derived([...(plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say), ...(seeThrough && !clearPlays ? [STILLS_SAY] : [])]);
   $effect(() => {
     if (!app.caps.live_edit) return;
     void s.edl; void activeId; void ended; void s.edits.view;
@@ -188,7 +194,11 @@
   let ran = false; // a run that ended has everything that was applied: what is kept on top goes
   $effect(() => {
     if (activeId) ran = true;
-    else if (ran) { ran = false; void s.live.refresh().then(() => s.live.forget()); }
+    else if (ran) {
+      ran = false;
+      // not when a run stops only to go on with a change: that one is on the picture and not made yet
+      void Promise.all([s.live.refresh(), s.refreshRun()]).then(() => { if (!s.active && !s.live.waits) s.live.forget(); });
+    }
   });
   // It is the first picture while there is no finished one, and the one that shows a change that is not rendered.
   $effect(() => {
@@ -197,7 +207,7 @@
   });
   let had = 0;
   $effect(() => {
-    const n = pending;
+    const n = pending + s.live.held.length; // also what was asked for in the chat
     if (n > had && app.caps.live_edit && !s.live.known) return; // asked again once there is a plan
     if (n > had && plan && source !== 'ba') untrack(() => show('live'));
     had = n;
@@ -1117,7 +1127,7 @@
 
   {#if pack || !packError}<Timeline
     {duration}
-    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
+    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; toPlayhead(); /* at once: the player says its own time all the while */ }}
     bind:into
     bind:span
     peaks={s.peaks}

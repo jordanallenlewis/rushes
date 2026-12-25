@@ -228,6 +228,25 @@ def test_a_still_from_the_light_copy(client, take):
     assert client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.0").content == r.content  # kept
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_still_comes_from_the_recording_until_there_is_a_light_copy(client, take):
+    import io
+    import subprocess
+
+    from PIL import Image
+
+    key = key_of(client)
+    cut = "color=red:s=320x180:d=1[a];color=blue:s=320x180:d=1[b];[a][b]concat"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", cut, "-c:v", "libx264", take / "harbour.mov"], check=True)
+    look = take / "_rushes" / read.LOOK_DIR / key
+    (look / "light/000.mp4").unlink()
+    for at, colour in ((0.4, 0), (1.5, 2)):
+        r = client.get(f"/media/harbour/@light/{key}/still.jpg?at={at}")
+        assert r.status_code == 200
+        rgb = Image.open(io.BytesIO(r.content)).convert("RGB").getpixel((100, 60))
+        assert rgb[colour] > 200 and rgb[2 - colour] < 60
+
+
 # ------------------------------------------------------------------------------------------------------------ making
 MAKER = """
 import json, sys, time

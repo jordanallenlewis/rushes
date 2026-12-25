@@ -55,6 +55,7 @@ SILENT = 1e-4  # peak of a bus nothing was put on
 RAMP = 17  # grey steps the colour of the plan is read on
 PATCH = 16
 COLOURS = ((180, 90, 90), (90, 160, 90), (90, 100, 180), (190, 150, 110))
+STILL = "picture.png"  # beside the copy of a see-through clip: one picture of it
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
@@ -111,7 +112,40 @@ def clip_copy(src: Path, folder: Path, side: int) -> dict:
     """What the browser plays of an overlay clip or a finished piece: ``{file, alpha}`` (made by ``make_clip``)."""
     vs = video_stream(probe(src)) or {}
     alpha = re.match(r"yuva|rgba|bgra|argb|abgr|gbrap|ya", str(vs.get("pix_fmt", ""))) is not None
-    return {"file": folder / "light" / ("000.webm" if alpha else "000.mp4"), "alpha": alpha, "side": side}
+    return {
+        "file": folder / "light" / ("000.webm" if alpha else "000.mp4"), "alpha": alpha, "side": side,
+        "still": folder / STILL if alpha else None,
+    }  # fmt: skip
+
+
+def make_still(src: Path, what: dict) -> None:
+    """The middle of a see-through clip as one picture, for a browser that does not play one (Safari has no alpha in VP9)."""
+    from ..cache import atomic_write  # noqa: PLC0415
+
+    side, dst = what["side"], what["still"]
+    fit = f"scale='min({side},iw)':'min({side},ih)':force_original_aspect_ratio=decrease"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_write(dst) as tmp:
+        for at in (float(probe(src).get("format", {}).get("duration") or 0) / 2, 0.0):  # a clip whose length is wrong: its start
+            cmd = [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-ss",
+                f"{at:.3f}",
+                "-i",
+                str(src),
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+            ]
+            r = read.in_the_background([*cmd, "-vf", f"{fit},format=rgba", "-c:v", "png", "-f", "image2pipe", str(tmp)])
+            if not r.returncode and tmp.is_file() and tmp.stat().st_size:
+                return
+        raise OSError(r.stderr.decode(errors="replace")[-200:])
 
 
 def make_clip(src: Path, what: dict) -> None:
@@ -395,7 +429,7 @@ class Plans:
             return
         jobs = _jobs(row, read.pieces_of(row)) if row["kind"] == "video" else []
         if voice["file"] is not None and not voice["file"].is_file():
-            self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"]))])
+            self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"], quiet=True))])
         self.copies.want(f"{run}|plan", jobs)  # the plan takes its place, with what the edit shows first
 
     def build(self, ctx: Ctx) -> dict:
@@ -565,6 +599,10 @@ class Plans:
                 side = max(320, round(CLIP_SIDE * max(box["w"], box["h"] * height / width)))
                 what = clip_copy(clip, folder, side)
                 item |= {"key": key, "file": what["file"].name, "ready": what["file"].is_file()}
+                if what["still"] is not None:  # for a browser that shows a see-through clip on black, or not at all
+                    item |= {"clear": what["still"].name if what["still"].is_file() else ""}
+                    if not item["clear"]:
+                        jobs.append((what["still"], lambda c=clip, w=what: make_still(c, w)))
                 if not item["ready"]:
                     jobs.insert(min(1, len(jobs)), (what["file"], lambda c=clip, w=what: make_clip(c, w)))
             layers.append(item)
@@ -591,7 +629,7 @@ class Plans:
         spoken = voice["file"] is None or voice["file"].is_file()
         speaking = 0 if spoken or self.voices.failed(voice["file"]) else 1  # it is being made
         if not spoken:
-            self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"]))])
+            self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"], quiet=True))])
         if not looks["sound"]:
             stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
 

@@ -222,6 +222,51 @@ def test_a_message_during_a_run_is_picked_up(root):
     assert said["waiting"][0]["state"] == "applied"
 
 
+def test_a_message_is_on_the_picture_before_the_run_has_it(root):
+    box = Box(root, [["matte"], []])
+    box.start()
+    g = box.graphic()["id"]
+    body = {"mode": "change", "text": "remove this", "id": g, "during": True}
+    r = box.c.post("/api/takes/take1/thread", json=body).json()["data"]["waiting"]
+    assert r["state"] == "waiting" and [(c["decision"]["id"], c["decision"]["action"]) for c in r["changes"]] == [(g, "reject")]
+    assert box.waiting()[0]["changes"] == r["changes"] and not box.edits()  # shown, not written
+    box.finish("matte")
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    done = box.waiting()[0]["result"]
+    assert done["shows"] == r["changes"] and done["reply"]["id"]
+
+
+def test_a_message_only_a_model_can_read_is_read_while_the_run_works(root, monkeypatch):
+    from rushes import directions
+
+    box = Box(root, [["render"], []])
+    box.start()
+    g = box.graphic()
+    asked, plain = [], directions.parse_to_run
+
+    def parse(ctx, base, text, *, llm=False, **k):
+        if not llm:
+            return plain(ctx, base, text, **k)
+        asked.append(text)
+        change = {
+            "decision": {"id": g["id"], "rev": g["rev"], "action": "reject"},
+            "say": "Remove the card",
+            "stage": "graphics",
+            "t": 1.0,
+        }
+        return {"understood": True, "changes": [change], "message": "Remove the card", "via": "model", "text": text}
+
+    monkeypatch.setattr(directions, "parse_to_run", parse)
+    body = {"mode": "change", "text": "that thing in the corner bothers me", "at": 1.0, "during": True}
+    first = box.c.post("/api/takes/take1/thread", json=body).json()["data"]["waiting"]
+    assert first["changes"] == []
+    box.until(lambda: box.waiting()[0]["changes"])  # it was read, without waiting for the run
+    box.until(lambda: len(box.starts()) == 2)  # and the step it makes again stopped for it
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    assert asked == [body["text"]]  # once, not again when it was written
+    assert box.edits()["graphics"][0]["hide"] is True
+
+
 @pytest.mark.parametrize(
     ("argv", "to"),
     [

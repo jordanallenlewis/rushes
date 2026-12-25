@@ -85,6 +85,7 @@ Invariants:
 
 from __future__ import annotations
 
+import bisect
 import collections
 import functools
 import importlib
@@ -1641,9 +1642,25 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     return "", None
 
 
-def caption_alignment_errors(subs, words: list, active: str, single: bool, aside: list | tuple = ()) -> list[str]:
+def without_moved(events: list, words: list, latest: list, cues: list[dict]) -> tuple[list, list, list]:
+    """The burned events, the words and the latest end of each without the cues a person put at another time (flag
+    ``moved`` in captions.json): those stand beside the voice because somebody wanted that, and are no fault."""
+    order = sorted(cues, key=lambda c: float(c["word_t0"]))
+    by_hand = ["moved" in (c.get("flags") or []) for c in order]
+    spans = [(float(c["t0"]), float(c["t1"])) for c, m in zip(order, by_hand) if m]
+    starts = [float(c["word_t0"]) for c in order]
+    own = [bisect.bisect_right(starts, float(w[0]) + 1e-3) - 1 for w in words]
+    kept = [k for k, n in enumerate(own) if n < 0 or not by_hand[n]]
+    burned = [ev for ev in events if not any(a <= (ev.start + ev.end) / 2000 < b for a, b in spans)]
+    return burned, [words[k] for k in kept], [latest[k] for k in kept]
+
+
+def caption_alignment_errors(
+    subs, words: list, active: str, single: bool, aside: list | tuple = (), cues: list | tuple = ()
+) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words. ``aside``: times
-    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``)."""
+    ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``). ``cues``: the
+    cue records; those a person moved are left out (``without_moved``)."""
     from .captions import ONSET_BACK_S  # noqa: PLC0415
 
     colour = active.lstrip("#")
@@ -1659,6 +1676,8 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool, aside
         cut = lambda k: min((a for a, _ in aside if words[k][0] < a), default=math.inf)  # noqa: E731
         latest = [min(latest[k], cut(k)) for k in burned]
         words = [(words[k][0], min(words[k][1], cut(k)), words[k][2]) for k in burned]
+    if any("moved" in (c.get("flags") or []) for c in cues) and all("word_t0" in c for c in cues):
+        subs, words, latest = without_moved(list(subs), list(words), latest, list(cues))
     lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:
         if ev.layer != 1:
@@ -1764,7 +1783,12 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
     if path.exists():
         errors.extend(
             caption_alignment_errors(
-                pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single, cj.get("aside") or ()
+                pysubs2.load(str(path)),
+                cj.get("display_words", r.words_out),
+                active,
+                single,
+                cj.get("aside") or (),
+                cj.get("cues") or (),
             )
         )
     else:

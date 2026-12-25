@@ -15,7 +15,7 @@
   // are the plan's, as on the timeline, also while a change makes the edit longer or shorter (`clock`).
   import { onMount, untrack } from 'svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
-  import { clock, liveBoard, playsAt, rate, recordedAt, type LivePlan, type LiveUrls } from '../lib/livePlan';
+  import { broughtIn, clock, liveBoard, playsAt, rate, recordedAt, type LivePlan, type LiveUrls } from '../lib/livePlan';
 
   let { plan, now, urls, start = 0, player = $bindable(null), ontimeupdate, onplay, onpause, onclick }: {
     /** The edit as planned, and with the person's changes on top. */
@@ -99,6 +99,12 @@
         // on its frames, a running video is where it was between two of them
         return play + (made.playing ? was - frame : 0);
       }
+    }
+    // a part that opened where somebody stands is what comes next
+    const back = !made.playing && old ? broughtIn(from, next).find((b) => Math.abs(b.at - t * rate(from)) < 1.5) : undefined;
+    if (back && !broughtIn(from, old!).some((b) => b.at === back.at && b.n >= back.n)) {
+      asked = null;
+      return back.from / rate(next);
     }
     const play = made.playing ? time.toPlay(t) : frameOf(t); // a running video is not put on a frame
     asked = { plan: t, play };

@@ -1887,7 +1887,11 @@ paths:
         /media/{take}/{profile}/@sound/{name}.wav), ready per part, stand_ins [{id, say, ready}] (what the finished
         picture has and this one has not), making (files still being made) and rev. With ?rev= of the last answer an
         unchanged plan is {state: ready, same: true, rev, making}. waiting: [{id, kind: review|chat, say, state:
-        waiting|applied|refused, why, result, at}], the changes sent while a run worked.
+        waiting|applied|refused, why, result, at, changes}], the changes sent while a run worked. changes: what a message was
+        read as (the changes of feedback parse), there as soon as it is read, so a player shows it before the run has it. A
+        layer with clear is a see-through clip (VP9 with alpha): clear names one picture of it beside the file, for a
+        browser that does not play one ('' while it is made). captions.gap and captions.flash: the frames between two
+        captions and the fewest one is shown, for placing one that is moved.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1955,7 +1959,8 @@ paths:
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
-        and GET .../thread lists it under `waiting` until then. Questions can read the latest snapshots during a run.
+        and GET .../thread lists it under `waiting` until then; waiting.changes is what it was read as (see GET .../live).
+        shows: what an applied change did, in the form of feedback parse's changes. Questions can read the latest snapshots during a run.
         For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:

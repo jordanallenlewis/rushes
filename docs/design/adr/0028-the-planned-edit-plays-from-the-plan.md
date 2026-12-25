@@ -30,6 +30,17 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
 |---|---|
 | Cuts, held frames, dissolves, camera, colours, captions, cards, extra footage, music and effects | Cut-out, skin, background blur, soft sides |
 
+**Added by [#1069](https://github.com/jordanallenlewis/rushes/issues/1069)**
+- What a change brings back has no time in the plan. It plays at the join it opened, with a count of its own beside the
+  plan's time, and that join is its first moment.
+- A person's timing of captions and camera moves is worked out twice, in Python and in the browser, on the same cases
+  (`tests/fixtures/put_cues.json`, `put_moves.json`, `moved_in_review.json`).
+- A message is read when it is sent, and what it was read as is laid on the picture like a change made by hand. When only
+  a language model can read it, that happens while the run works, and the run writes what was read.
+- Every run makes the light copies while it plans (`rushes.play_copies`), not only one the studio started. Until there is
+  a copy, the first picture is a still from the recording.
+- A browser that does not play VP9 with alpha gets one picture of each see-through clip, and says so.
+
 ## Alternatives
 - A quick low-resolution render after each change: seconds instead of milliseconds, and a second path to keep equal.
 - Writing changes into `edits.json` while the run reads it: two steps of one run could follow different edits.

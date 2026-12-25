@@ -347,7 +347,8 @@ def _operation(x: Any) -> dict:
 
 # --------------------------------------------------------------------------------------------------------------- media
 def still(take: Path, key: str, at: float) -> bytes:
-    """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it."""
+    """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it.
+    Until the copy is made it comes from the recording: that is the first picture of an edit nothing was made for yet."""
     rel = f"_rushes/{read.LOOK_DIR}/{key}"
     at = round(at, 1)
     dst = take / rel / "stills" / f"at-{round(at * 1000):09d}.jpg"
@@ -359,15 +360,16 @@ def still(take: Path, key: str, at: float) -> bytes:
     with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
         row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
-    if row["kind"] == "still":
+    n = int(at // read.PIECE_S)
+    light = f"{rel}/light/{n:03d}.mp4"
+    if row["kind"] != "still" and os.path.lexists(take / light):
+        os.close(guard.open_beneath(take, light))  # Refused: a link
+        cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / light)]
+    else:
         src = next((p for p in read.material(take) if p.name == row["name"]), None)
         if src is None or src.is_symlink():
             raise guard.Refused(key)
-        cmd = ["-i", str(src)]
-    else:
-        n = int(at // read.PIECE_S)
-        os.close(guard.open_beneath(take, f"{rel}/light/{n:03d}.mp4"))
-        cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / rel / "light" / f"{n:03d}.mp4")]
+        cmd = [*([] if row["kind"] == "still" else ["-ss", f"{at:.3f}"]), "-i", str(src)]
     dst.parent.mkdir(exist_ok=True)
     with atomic_write(dst) as tmp:
         scale = f"scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"

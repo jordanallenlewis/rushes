@@ -277,10 +277,11 @@
   const tAt = (clientX: number) => clampT(toEdit(open, viewAt(clientX)));
   /** The playhead goes to a place on the strip, also into what was brought back there. */
   function goTo(view: number) {
-    time = clampT(toEdit(open, view));
-    const here = open.filter((o) => o.at === time && o.len > 0);
+    const t = clampT(toEdit(open, view));
+    const here = open.filter((o) => o.at === t && o.len > 0);
     const far = here.length ? view - here[0].at - here[0].before : -1;
-    into = far >= 0 && far < here.reduce((n, o) => n + o.len, 0) ? far : null;
+    into = far >= 0 && far < here.reduce((n, o) => n + o.len, 0) ? far : null; // before the time: setting that seeks
+    time = t;
   }
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('[data-cut], .mark, .pin')) return;
@@ -301,7 +302,7 @@
   function up(e?: PointerEvent) {
     if (dragging?.kind === 'cut') {
       if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
-      else if (e?.type === 'pointerup') { time = dragging.at; into = null; } // a click on a handle seeks, as on the rest of the strip
+      else if (e?.type === 'pointerup') { into = null; time = dragging.at; } // a click on a handle seeks, as on the rest of the strip
     }
     if (dragging?.kind === 'layer' && dragging.moved) {
       if (e?.type === 'pointerup') onlayer?.(dragging.id, dragging.to, dragging.mode);
@@ -346,10 +347,9 @@
   }
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 5 : 1;
-    if (e.key === 'ArrowLeft') time = Math.max(0, time - step);
-    else if (e.key === 'ArrowRight') time = Math.min(dur, time + step);
-    else return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     into = null;
+    time = e.key === 'ArrowLeft' ? Math.max(0, time - step) : Math.min(dur, time + step);
     e.preventDefault();
     e.stopPropagation();
   }
@@ -358,7 +358,7 @@
     if (!over) return;
     const r = over.getBoundingClientRect();
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    if (inSrc && source) { time = Math.min(dur, sourceToEdit(source, f * source.duration)); into = null; }
+    if (inSrc && source) { into = null; time = Math.min(dur, sourceToEdit(source, f * source.duration)); }
     else goTo(f * viewDur);
   }
   // A left-out part in source time answers a press: why it is out, and a way back. The playhead goes to its join.

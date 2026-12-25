@@ -198,6 +198,11 @@ are part of the program: no setting counts these words as a bar.
   of its size, inside the content rect when it was inside it) to the nearest position where its edges lie in empty
   gutters; a view already clean is kept exactly. qa notices a hold of 8 s or more on a view under 5% fill
   (`info.moves.sparse_screen_holds`): `moves: sparse screen view at 12.40 s: held 9.0 s with 3% of it holding content`.
+- A person can move a push-in, a punch-in or a region punch-in in time (`edits.json` `moves` `time`, in take seconds, and
+  `hold`; the studio's camera track writes them). The move keeps its id. It stays clear of the other moves and of screen
+  pieces, and the flow it lands on gives way. A move that ends zoomed in inside a shot stays there until the next cut or
+  move (`hold_to`). `least` in `work/moves.json` marks the moves this can be done to, with the fewest frames they take: a
+  cut cover, a dissolve, a close-up, the flow and screen reframes keep their time.
 - Review decisions apply to screen reframes too (#469). Each hold and pan is a `move:` id of kind `screen-reframe` in
   the review pack; an edits.json `moves` veto (`rushes feedback apply` of a reject) leaves the view that move shows
   out (the source shows as recorded; a pan into it or out of it still eases), and a framing (`centre`, `scale`) gives

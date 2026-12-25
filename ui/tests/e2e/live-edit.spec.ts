@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, resetFeedback } from './util';
+import { applyButton, resetFeedback, seekOverview } from './util';
 
 const LIMIT = process.env.CI ? 800 : 200; // ms from the key to the picture; a shared runner without a graphics card stalls
 const read = (p: string) => JSON.parse(readFileSync(join(process.cwd(), 'mock/fixtures/root/sample-take/_rushes/talking-head/work', p), 'utf8'));
@@ -234,6 +234,151 @@ test('a light copy that did not load is asked for again, without a reload', asyn
   const ready = () => page.getByTestId('live-player').locator('video').evaluateAll((all) => all.some((v) => (v as HTMLVideoElement).readyState > 1 && v.parentElement!.style.opacity === '1'));
   await expect.poll(ready, { timeout: 12_000 }).toBe(true);
   expect(refused).toBeGreaterThan(1);
+});
+
+// #1069: captions and camera moves at another time. The example has no camera move, so one is put into its review.
+const MOVE = { id: 'move:0123456789', rev: '01234567', n: 1, anchor: 'take', key: ['push-in', 'main', 3600], stale: false, kind: 'push-in', out0: 2.4, out1: 4.4, src: 3.6, scale0: 1, scale1: 1.2, ease: 'ease-in-out', reason: '', ref: 'move:0123456789', least: 0.5, centre: [[0.5, 0.5], [0.5, 0.5]] };
+async function timedReview(page: Page) {
+  await page.route('**/review-pack*', async (route) => {
+    const got = await (await route.fetch()).json();
+    got.data.captions = got.data.captions.map((c: { t0: number }) => ({ ...c, word_t0: c.t0 }));
+    got.data.moves = [MOVE];
+    await route.fulfill({ json: got });
+  });
+  await page.route('**/api/takes/sample-take/live*', (route) => route.fulfill({ json: { ok: true, command: 'live', data: { ...plan({ waiting: [] }), moves: [{ f0: 72, f1: 132, s0: 1, s1: 1.2, c0: [0.5, 0.5], c1: [0.5, 0.5], ease: 'ease-in-out' }] } } }));
+}
+const drag = async (page: Page, id: string, by: number) => {
+  await mark(page, id).click();
+  await page.waitForTimeout(300); // the timeline has scrolled to it
+  const box = (await mark(page, id).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + by, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+};
+const zoom = (page: Page) => page.getByTestId('live-player').locator('video').evaluateAll((all) => {
+  const on = all.find((v) => v.parentElement!.style.opacity === '1');
+  return Number(/scale\(([\d.]+)\)/.exec((on as HTMLElement)?.style.transform ?? '')?.[1] ?? 1);
+});
+
+test('a caption is moved in time by dragging and by one frame, and the picture shows it at once', async ({ page }) => {
+  await live(page);
+  await timedReview(page);
+  await open(page);
+  const c = pack.captions[3]; // “a finished video.”, 6.41 to 7.47 s, with room after it
+  await drag(page, c.id, 60);
+  const row = page.getByText(/^Caption starts at 0:0[67]\.\d\d/).first();
+  await expect(row).toBeVisible();
+  const starts = Number(/0:0(\d\.\d\d)/.exec(await row.innerText())![1]);
+  expect(starts).toBeGreaterThan(c.t0 + 0.1);
+  await seekOverview(page, c.t0 + 0.03);
+  await expect(page.locator('[data-letters]')).not.toHaveText(c.text);
+  await mark(page, c.id).click();
+  await page.getByRole('button', { name: 'Caption one frame later' }).click();
+  await expect(page.locator('[data-letters]')).toHaveText(c.text);
+  const later = Number(/0:0(\d\.\d\d)/.exec(await row.innerText())![1]) - starts;
+  expect(later).toBeGreaterThan(0.02);
+  expect(later).toBeLessThan(0.05);
+  // with new words it stays one change, and both are saved
+  await page.getByRole('textbox', { name: 'Caption' }).fill('a film.');
+  await page.getByRole('textbox', { name: 'Caption' }).press('Enter');
+  await expect(page.locator('[data-letters]')).toHaveText('a film.');
+  await expect(applyButton(page)).toHaveText('Apply 1 change');
+  const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/feedback'));
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  const doc = (await saved).request().postDataJSON() as { decisions: { id: string; time: number; text: string }[] };
+  expect(doc.decisions).toMatchObject([{ id: c.id, action: 'change', text: 'a film.', time: expect.any(Number) }]);
+});
+
+test('a camera move is dragged to another time, and the picture zooms there at once', async ({ page }) => {
+  await live(page);
+  await timedReview(page);
+  await open(page);
+  await seekOverview(page, 4.3);
+  await expect.poll(() => zoom(page)).toBeGreaterThan(1.15);
+  await drag(page, MOVE.id, 150);
+  const row = page.getByText(/^Camera zoom starts at 0:0\d\.\d\d/).first();
+  await expect(row).toBeVisible();
+  const starts = Number(/0:0(\d\.\d\d)/.exec(await row.innerText())![1]);
+  await seekOverview(page, starts - 0.2);
+  await expect.poll(() => zoom(page)).toBe(1);
+  await seekOverview(page, starts + 1.9);
+  await expect.poll(() => zoom(page)).toBeGreaterThan(1.15);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => zoom(page)).toBe(1); // it is where it was
+});
+
+test('a change asked for in the chat while a run works is on the picture before the run has it', async ({ page }) => {
+  const now = await live(page);
+  await page.route('**/api/runs', (route) => route.fulfill({ json: { ok: true, command: 'runs', data: [{ run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [], started: 1 }] } }));
+  const g = { id: 'graphic:lower-third:4a7c19e2b0', rev: '01234567', out0: 0.5 };
+  const item = { id: 'c1', kind: 'chat', say: 'remove this', state: 'waiting', why: null, result: null, changes: [{ decision: { id: g.id, rev: g.rev, action: 'reject' }, say: 'Remove the lower third', stage: 'graphics', t: g.out0 }] };
+  const sent: Record<string, unknown>[] = [];
+  await page.route('**/api/takes/sample-take/thread*', async (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { ok: true, command: 'thread show', data: { messages: [], waiting: [] } } });
+    sent.push(route.request().postDataJSON());
+    now.waiting = [item];
+    return route.fulfill({ status: 202, json: { ok: true, command: 'thread say', data: { message: null, reply: null, rerun_from: null, next: null, run: null, waiting: item } } });
+  });
+  await open(page);
+  await mark(page, g.id).click();
+  await expect(card(page)).toHaveCSS('opacity', '1');
+  await page.keyboard.press('d');
+  await page.getByLabel('Message to Rushes').fill('remove this');
+  await page.keyboard.press('Enter');
+  await expect(card(page)).toHaveCount(0); // the run still works on something else
+  await expect(page.getByText('The run picks this up')).toBeVisible();
+  expect(sent).toEqual([expect.objectContaining({ mode: 'change', during: true, id: g.id })]);
+  // the run took it: it stays off until its step has made the edit without it
+  now.waiting = [{ ...item, state: 'applied', result: { shows: item.changes, message: { id: 'm1' }, reply: { id: 'm2', from: 'rushes', status: 'applied', text: 'Done.' } } }];
+  await page.waitForTimeout(2500);
+  await expect(card(page)).toHaveCount(0);
+  now.waiting = [{ ...item, state: 'refused', changes: [], why: 'That card is no longer in the edit.', result: null }];
+});
+
+test('a browser that cannot play see-through video shows a still of it and says so', async ({ page }) => {
+  const now: Turn = { waiting: [] };
+  // as Safari does: the tiny clear clip comes out opaque
+  await page.addInitScript(() => {
+    const plain = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (...a) {
+      const got = plain.apply(this, a as Parameters<typeof plain>);
+      if (this.canvas.width === 16 && this.canvas.height === 16) got.data[3] = 255;
+      return got;
+    };
+  });
+  await live(page);
+  await page.route('**/@light/c/picture.png', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="14"><rect width="36" height="14" fill="#fff"/></svg>' }));
+  await page.route('**/api/takes/sample-take/live*', (route) => {
+    const doc = plan(now);
+    const layers = doc.layers.map(({ still: _s, ...l }) => ({ ...l, file: '000.webm', ready: true, clear: 'picture.png' }));
+    return route.fulfill({ json: { ok: true, command: 'live', data: { ...doc, layers } } });
+  });
+  await open(page);
+  await expect(page.getByTestId('stand-ins')).toContainText('Moving graphics stand still in this browser.');
+  await mark(page, 'graphic:lower-third:4a7c19e2b0').click();
+  await expect(page.getByTestId('live-player').locator('[data-layer]:has(img[src*="picture.png"])')).toHaveCSS('opacity', '1');
+});
+
+test('this browser plays see-through video, so nothing stands still', async ({ page }) => {
+  await live(page);
+  await page.route('**/api/takes/sample-take/live*', (route) => {
+    const doc = plan({ waiting: [] });
+    return route.fulfill({ json: { ok: true, command: 'live', data: { ...doc, layers: doc.layers.map((l) => ({ ...l, clear: 'picture.png' })) } } });
+  });
+  await open(page);
+  await page.waitForTimeout(1000);
+  await expect(page.getByTestId('stand-ins')).not.toContainText('stand still');
+});
+
+test('a click on the timeline while it plays goes there', async ({ page }) => {
+  await live(page);
+  await open(page);
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Pause' }).first()).toBeVisible();
+  await seekOverview(page, 20);
+  await expect(page.getByTestId('timecode')).toContainText(/^0:2\d/);
+  await page.keyboard.press('Space');
 });
 
 // #1061: one word out of the edit, or back. #1025: the words of a caption.

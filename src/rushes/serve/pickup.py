@@ -10,6 +10,7 @@ Invariants:
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
+- A change asked for in words is told to the page as soon as it is read, before the run has it. Test: tests/test_serve_pickup.py::test_a_message_is_on_the_picture_before_the_run_has_it
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
 """
 
@@ -67,13 +68,16 @@ class PickUp:
     def view(self, take: str, profile: str) -> list[dict]:
         with self._lock:
             rows = [c for c in self._all.get(take, []) if c["profile"] == profile]
-        return [{k: c.get(k) for k in ("id", "kind", "say", "state", "why", "result", "at")} for c in rows]
+        return [{k: c.get(k) for k in ("id", "kind", "say", "state", "why", "result", "at", "changes")} for c in rows]
 
-    def add(self, run: Run, kind: str, say: str, touches: set[str], apply: Callable[[], dict]) -> dict:
-        """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed)."""
+    def add(
+        self, run: Run, kind: str, say: str, touches: set[str], apply: Callable[[], dict], changes: list[dict] | None = None
+    ) -> dict:
+        """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed). ``changes``:
+        what a message was read as (``directions.parse``), for the page to show at once."""
         item: dict[str, Any] = {
             "id": uuid.uuid4().hex[:10], "take": run.take, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
-            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": apply,
+            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": apply, "changes": changes or [],
         }  # fmt: skip
         with self._lock:
             rows = self._all.setdefault(run.take, [])
@@ -85,7 +89,14 @@ class PickUp:
             self._working.add(run.take)
         if start:
             threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
-        return {k: item[k] for k in ("id", "kind", "say", "state")}
+        return {k: item[k] for k in ("id", "kind", "say", "state", "changes")}
+
+    def learn(self, take: str, item: str, changes: list[dict], touches: set[str]) -> None:
+        """A message that took longer to read: what it changes, and the steps that makes again."""
+        with self._lock:
+            for c in self._all.get(take, []):
+                if c["id"] == item and c["state"] == "waiting":
+                    c.update(changes=changes, touches=set(touches))
 
     def _waiting(self, take: str) -> list[dict]:
         with self._lock:

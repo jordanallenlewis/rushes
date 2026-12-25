@@ -128,14 +128,24 @@ of these appears as soon as it is made. **Master** plays the finished video.
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
 - Click a part to select it and go to it. **Reject** (`R`) turns it off.
-- Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
-  and beats of the music. Hold `Alt` to place it freely.
+- Drag a card, extra footage, a caption or a camera move to another time, or drag its end to make it longer or shorter.
+  It holds on to words, cuts and beats of the music. Hold `Alt` to place it freely. A caption stays between the ones
+  beside it, which give way. A camera move stops at the next one. A move that covers a cut, or that belongs to a screen
+  recording or a close-up, keeps its time.
+- **−1 frame** and **+1 frame** beside a caption or a camera move place it exactly.
 - **Edit cuts** moves the start and end of a piece.
 - The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
 
-A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
+**Bring it back** (in **Source time**) puts a part back that the cut left out. **Play** then starts with that part, the
+playhead runs through it on the timeline, and the time counts on beside the join, as in `0:13.80 +3.4 s`.
+
+A change shows at once, also one you ask for in the chat. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
 of the old one until the update is there, and the studio says so.
+
+An edit you plan on the command line or with an agent plays here too, as fast as one planned in the studio. Safari does
+not play clips you can see through, such as cards: there they stand still, and the line under the picture says so. The
+finished video is the same everywhere.
 
 ## Arrange the picture by hand
 

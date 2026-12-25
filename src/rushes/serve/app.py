@@ -827,7 +827,8 @@ def build_app(cfg: Config) -> Starlette:
         return _ok("thread show", await anyio.to_thread.run_sync(history, t) | {"waiting": waiting})
 
     async def _say_during(t: Path, run: Path, prof: str, live: Any, body: dict) -> Response:
-        """A change asked for in the conversation while a run works: the run picks it up."""
+        """A change asked for in the conversation while a run works: the run picks it up. What it was read as goes back at
+        once, so the player shows it; a message only a language model can read is read meanwhile (GET .../live has it)."""
         from ..conversation import turn  # noqa: PLC0415
         from ..directions import MAX_TEXT, parse_to_run  # noqa: PLC0415
 
@@ -836,22 +837,50 @@ def build_app(cfg: Config) -> Starlette:
         said = [body.get(k) for k in ("text", "at", "id", "undo", "words")]
         text, at, about, undo, words = said
 
-        def look() -> set:
-            ctx, base = history_mod.context(t, run, prof, profile_dirs())
-            stages = []
-            if body["mode"] == "change":
-                stages = [c.get("stage") for c in parse_to_run(ctx, base, text, at=at, selected=about).get("changes") or []]
-                if not stages:  # not understood without help: it is read, and answered, when this run ends
-                    return set()
+        def steps(ctx: Any, stages: list) -> set:
             graph = pickup_mod.graph_of(ctx.profile)
-            return set().union(*(pickup_mod.touched(graph, s) for s in stages or [None]))
+            return set().union(*(pickup_mod.touched(graph, s) for s in stages))
+
+        def look() -> tuple[set, dict | None]:
+            ctx, base = history_mod.context(t, run, prof, profile_dirs())
+            if body["mode"] != "change":
+                return steps(ctx, [None]), None
+            got = parse_to_run(ctx, base, text, at=at, selected=about)
+            # not understood without help: no step stops for it until it is read
+            return steps(ctx, [c.get("stage") for c in got["changes"]]), got
+
+        read: dict = {}
+
+        def read_on(item: str) -> None:
+            """With the language model, as ``turn`` would: it then writes what is read here."""
+            try:
+                ctx, base = history_mod.context(t, run, prof, profile_dirs())
+                log_so_far = thread_mod.load(t)["messages"]
+                got = parse_to_run(ctx, base, text, at=at, selected=about, llm=True, structure_only=True, messages=log_so_far)
+                if got["understood"]:
+                    read["parsed"] = got
+                    pickup.learn(live.take, item, got["changes"], steps(ctx, [c.get("stage") for c in got["changes"]]))
+            except Exception as e:  # noqa: BLE001 - it is read again when the run picks it up, and answered then
+                log(f"serve: a message was not read ahead ({type(e).__name__}: {e})")
 
         def write() -> dict:
+            if "reading" in read:
+                read["reading"].join()
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words)
+            return turn(ctx, body["mode"], text, at, about, undo, words, parsed=read.get("parsed"))
 
-        touches = await anyio.to_thread.run_sync(look)
-        item = pickup.add(live, "chat", str(words or text), touches, write)
+        from .. import thread as thread_mod  # noqa: PLC0415
+
+        touches, got = await anyio.to_thread.run_sync(look)
+        unread = got is not None and not got["understood"] and not got.get("refused")
+        begin = threading.Event()  # its item is there before it is read
+        mine: dict = {}
+        if unread:
+            read["reading"] = threading.Thread(target=lambda: (begin.wait(), read_on(mine["id"])), daemon=True)
+            read["reading"].start()
+        item = pickup.add(live, "chat", str(words or text), touches, write, (got or {}).get("changes"))
+        mine.update(item)
+        begin.set()
         return _ok(
             "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
         )

@@ -220,6 +220,25 @@ def test_an_overlay_clip_keeps_its_transparency(tmp_path):
     assert 100 < out[4 * (64 * 18 + 32) + 3] < 155
 
 
+def test_a_see_through_clip_has_a_picture_for_a_browser_that_cannot_play_it(sample_run):
+    from rushes import overlays
+
+    ctx = ctx_of(sample_run, **{"scenes.enabled": True})
+    clip = ctx.w("scenes") / "card.mov"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    draw = "color=red@0.5:s=64x36:r=30:d=0.6,format=rgba"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", draw, "-c:v", "qtrle", str(clip)], check=True)
+    ctx.stage = "scenes"
+    overlays.register(ctx, "scene-01", "drawn-scene", 0.5, 1.1, (0, 0, 1, 1), clip, 20)
+    layer = next(x for x in built(ctx)["layers"] if x["owner"] == "scenes")
+    assert layer["file"] == "000.webm" and layer["ready"] and layer["clear"] == "picture.png"
+    still = sample_run.take / "_rushes" / live_plan.read.LOOK_DIR / layer["key"] / "picture.png"
+    from PIL import Image
+
+    red, *_, alpha = Image.open(still).getpixel((32, 18))
+    assert red > 200 and 100 < alpha < 155  # in its own size, and still see-through
+
+
 def test_copies_nobody_used_for_a_week_go(tmp_path):
     for name, age in (("used", 9), ("new", 0), ("old", 9)):
         d = tmp_path / name
@@ -281,7 +300,7 @@ def test_the_first_picture_never_waits_for_the_voice_of_the_whole_recording(tmp_
     monkeypatch.setattr(live_plan, "_voice", lambda *_a: {"file": voice, "row": {}})
     monkeypatch.setattr(live_plan.read, "pieces_of", lambda _row: [])
     monkeypatch.setattr(live_plan, "_jobs", lambda *_a: [(tmp_path / "000.json", pictured.set)])
-    monkeypatch.setattr(live_plan.read, "voice_files", lambda _row: go.wait(20))
+    monkeypatch.setattr(live_plan.read, "voice_files", lambda _row, **_k: go.wait(20))
     try:
         live_plan.Plans().prepare(tmp_path, run)
         assert pictured.wait(10)  # while the voice is still being read
@@ -331,3 +350,33 @@ def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
     doc = built(ctx)
     assert "scenes" not in [s["id"] for s in doc["stand_ins"]]
     assert [(x["out0"], x["out1"], x["ready"]) for x in doc["layers"] if x["owner"] == "scenes"] == [(0.5, 1.5, True)]
+
+
+def test_a_scene_the_step_drew_plays_on_its_own_frames(sample_run):
+    """Not a stand-in: the step draws it, and the copy the player shows is that drawing, on the frames the film has it."""
+    import numpy as np
+
+    from rushes.pipeline import load_stages
+
+    ctx = ctx_of(sample_run, **{"scenes.enabled": True})
+    by_hand = {"objects": {"cam": {"icon": "camera"}}, "steps": [{"word": 4, "do": "show", "of": "cam"}]}
+    edits = {"schema": "rushes.edits/2", "scenes": [{"t": 3.88, "words": 14, "scene": by_hand}]}
+    (sample_run.take / "edits.json").write_text(json.dumps(edits))
+    ctx.stage = "scenes"
+    load_stages()["scenes"].fn(ctx)
+    (scene,) = json.loads(ctx.w("scenes.json").read_text())["scenes"]
+    doc = built(ctx)
+    (layer,) = [x for x in doc["layers"] if x["owner"] == "scenes"]
+    fps = doc["fps"][0] / doc["fps"][1]
+    assert (round(layer["out0"] * fps), round(layer["out1"] * fps)) == (scene["f0"], scene["f1"])
+    assert layer["ready"] and layer["file"] == "000.mp4" and "clear" not in layer  # it fills the picture: nothing to see through
+
+    def frames(path):
+        cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=160:90", "-pix_fmt", "gray", "-f", "rawvideo", "-"]
+        raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(-1, 90, 160).astype(int)
+
+    film = frames(ctx.outdir / scene["clip"])
+    copy = frames(sample_run.take / "_rushes" / live_plan.read.LOOK_DIR / layer["key"] / "light" / layer["file"])
+    assert len(copy) == len(film) == scene["f1"] - scene["f0"]
+    assert abs(copy - film).mean() < 3 and abs(film[-1] - film[0]).mean() > 1  # the same drawing, and it moves

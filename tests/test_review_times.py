@@ -72,6 +72,20 @@ def test_the_lit_word_of_a_moved_caption_still_follows_the_voice():
     assert [(a, b) for a, b, _ in after] == [(frame_ms(120, 30), frame_ms(160, 30))]
 
 
+def test_the_final_check_accepts_a_moved_caption_and_still_finds_a_wrong_light_in_the_others():
+    from rushes.stages.captions import active_colour
+    from rushes.stages.qa import caption_alignment_errors
+
+    rules = Reading(fps=30, moved=((1, 24, None),))
+    subs = build_subs(CHUNKS, style(), 1920, 1080, rules=rules, runtime=8.0)
+    cues, words = cue_records(CHUNKS, [], 40, 1, rules, 8.0), [w for c in CHUNKS for w in c]
+    colour = active_colour(style()["brand"])
+    assert caption_alignment_errors(subs, words, colour, True)  # it stands beside the voice
+    assert not caption_alignment_errors(subs, words, colour, True, (), cues)
+    late = [[a + 0.3, b + 0.3, w] if w == "eight" else [a, b, w] for a, b, w in words]
+    assert caption_alignment_errors(subs, late, colour, True, (), cues)
+
+
 def caption_pack(edits=None):
     pieces = [{"rush": "main", "src0": 10.0, "src1": 18.0, "out0": 0.0, "out1": 8.0, "f0": 0, "f1": 240, "sids": [0]}]
     words = [{"i": i, "w": w[2], "t0": 10 + w[0], "t1": 10 + w[1]} for i, w in enumerate(w for c in CHUNKS for w in c)]
@@ -192,3 +206,49 @@ def test_a_move_that_belongs_to_a_cut_says_so():
     r = fb.apply(p, change(e, time=1.0), {})
     assert not r["edits_changed"] if "edits_changed" in r else not r["edits"].get("moves")
     assert "belongs to its cut" in json.dumps(r["for_agent"]["unmapped"])
+
+
+# ----------------------------------------------------------------------------------------------- the player and the film
+MOVED = Path(__file__).parent / "fixtures/moved_in_review.json"
+
+
+def segments_of(moves):
+    return [
+        {"f0": s.f0, "f1": s.f1, "s0": s.s0, "s1": s.s1, "c0": list(s.c0), "c1": list(s.c1), "ease": s.ease}
+        for s in move_segments(moves)
+    ]
+
+
+def moved_cases() -> list[dict]:
+    """Edits before and after a move or a caption was put at another time, as the steps make them: the player lays the
+    change on the first and must show the second (ui/tests/unit/live-plan.test.ts)."""
+    out = []
+    pieces = make_pieces([12.0, 6.0, 9.0])
+    before = run(pieces)
+    review = moves_pack(pieces, before)
+    for e in [x for x in review["moves"] if x.get("least")][:3]:
+        long = e["out1"] - e["out0"]
+        for fields in (
+            {"time": round(e["out0"] + 1.0, 3)},
+            {"hold": round(max(e["least"], long / 2), 3)},
+            {"time": 0.5, "hold": 2.0},
+        ):
+            edits = fb.apply(review, change(e, **fields), {})["edits"]["moves"]
+            after = run(pieces, vetoes=edits)
+            if [m["id"] for m in after.moves if m["id"] != e["id"]] != [m["id"] for m in before.moves if m["id"] != e["id"]]:
+                continue  # the plan closed a gap it left: only the update does that
+            out.append({"id": e["id"], "fields": fields, "frames": int(pieces[-1]["f1"]),
+                        "pieces": [[int(p["f0"]), int(p["f1"])] for p in pieces],
+                        "review": [{k: m.get(k) for k in ("id", "kind", "out0", "out1", "least", "flow")} for m in review["moves"]],
+                        "before": segments_of(before.moves), "after": segments_of(after.moves)})  # fmt: skip
+    return out
+
+
+def test_the_player_shows_what_the_step_makes():
+    import os
+
+    now = json.loads(json.dumps({"cases": moved_cases()}))
+    assert len(now["cases"]) >= 4
+    if os.environ.get("RUSHES_WRITE_MOVED"):
+        MOVED.write_text(json.dumps(now, separators=(",", ":")) + "\n", encoding="utf-8")
+    assert json.loads(MOVED.read_text(encoding="utf-8")) == now, "RUSHES_WRITE_MOVED=1 pytest writes it again"

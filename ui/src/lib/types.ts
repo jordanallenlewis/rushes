@@ -826,7 +826,9 @@ export interface ThreadSaid {
   message: ThreadMessage;
   reply: ThreadMessage;
   /** Said while a run works: the run picks it up, and the message and its answer come then. */
-  waiting?: { id: string } | null;
+  waiting?: import('./livePlan').Waiting | null;
+  /** What was changed, for the player to show at once. */
+  shows?: DirectionAnswer['changes'];
   rerun_from: string | null;
   next: string | null;
   run: Run | null;

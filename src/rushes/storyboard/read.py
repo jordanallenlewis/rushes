@@ -153,8 +153,8 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------- sound
-def voice_files(row: dict) -> tuple[Path, Path]:
-    """(24 kHz mono for playing, 16 kHz mono for the recogniser)."""
+def voice_files(row: dict, quiet: bool = False) -> tuple[Path, Path]:
+    """(24 kHz mono for playing, 16 kHz mono for the recogniser). ``quiet``: behind other work, such as the first picture."""
     folder = Path(row["dir"])
     play, hear = folder / "voice24.wav", folder / "voice16.wav"
     if play.is_file() and hear.is_file():
@@ -165,12 +165,8 @@ def voice_files(row: dict) -> tuple[Path, Path]:
         with atomic_write(play) as a, atomic_write(hear) as b:
             one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
             # a broken stream still gives its good part; -xerror would throw that away
-            r = subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
-                + [*one, "-ar", "16000", str(b)],
-                capture_output=True,
-                check=False,
-            )
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
+            r = in_the_background([*cmd, *one, "-ar", "16000", str(b)], hurry=not quiet)
             if a.stat().st_size <= 44 if a.is_file() else True:
                 raise OSError(r.stderr.decode(errors="replace")[-300:] or "no sound came out")
     return play, hear

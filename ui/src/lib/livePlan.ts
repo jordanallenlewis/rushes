@@ -10,7 +10,7 @@ import type { Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
 import { mountLetters, putCues, putEvents, retext, type Letters } from './letters';
 import { captionWithout, stretches } from './words';
-import type { Box, CutEntry, ReviewPack } from './types';
+import type { Box, CutEntry, DirectionAnswer, ReviewPack } from './types';
 
 export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string; /** Set by `changed`: the move of the review it is part of. */ of?: string }
 export interface Colour { curves?: number[][]; colour?: number }
@@ -26,6 +26,8 @@ export interface LiveLayer {
   id: string; owner: string; kind?: string; out0: number; out1: number; box: [number, number, number, number]; z: number; base?: boolean;
   fade?: { in: number; out: number; ease?: string } | null; plate?: { blur: number; dim: number } | null; plain?: boolean;
   key: string; file?: string; still?: string; ready?: boolean;
+  /** Set on a see-through clip: one picture of it ('' while it is made), for a browser that cannot play it. */
+  clear?: string;
 }
 /** Frames [f0, f1) of a scene of large words show the picture from (x, y) on, 1/s of it: `Framing` of render/aside.py. */
 export interface LiveFraming { f0: number; f1: number; scene0: number; scene1: number; lead: number; tail: number; x: number; y: number; s: number }
@@ -40,7 +42,11 @@ export interface LivePlan {
   beats?: number[];
   stamps: Record<string, string>; ready: Record<string, boolean>; stand_ins: { id: string; say: string; ready: boolean }[]; making: number;
 }
-export interface Waiting { id: string; kind: 'review' | 'chat'; say: string; state: 'waiting' | 'applied' | 'refused'; why: string | null; result: unknown }
+export interface Waiting {
+  id: string; kind: 'review' | 'chat'; say: string; state: 'waiting' | 'applied' | 'refused'; why: string | null; result: unknown;
+  /** chat: what the message was read as. */
+  changes?: DirectionAnswer['changes'];
+}
 export type LiveAnswer = ({ state: 'none' } | { state: 'ready'; same: true; rev: string; making: number } | (LivePlan & { same?: undefined })) & { waiting: Waiting[] };
 export interface LiveUrls { light(key: string, path: string): string; still(key: string, at: number): string; sound(name: string, stamp: string): string; font(key: string): string }
 
@@ -165,7 +171,7 @@ export function fitSpan(at: number, long: number, taken: [number, number][], fra
 }
 
 /** Where a caption or a camera move lands when it is dragged there: between the captions beside it, or clear of the other
- * moves. Seconds of the plan; `keeps`: all of it moves, so it stops at a neighbour instead of getting shorter. */
+ * moves. Seconds of the plan; `keeps`: all of it moves, so it stops at a neighbour instead of getting shorter, where there is room. */
 export function lands(pack: ReviewPack, plan: LivePlan | null, id: string, to: { t0: number; t1: number }, keeps: boolean, changes: Change[]): { t0: number; t1: number } {
   const fps = pack.out_fps;
   const f = (t: number) => Math.round(t * fps);
@@ -191,7 +197,8 @@ export function lands(pack: ReviewPack, plan: LivePlan | null, id: string, to: {
     const taken = (pack.moves ?? []).filter((x) => x.id !== id && !x.flow && x.kind !== 'dissolve').map((x) => now(x, x.out0, x.out1));
     const least = Math.round(m.least * fps);
     got = fitSpan(f(to.t0), long, taken, end, least);
-    if (got && keeps && got[1] - got[0] < long) got = fitSpan(got[1] - long, long, taken, end, long) ?? got;
+    const whole = got && keeps && got[1] - got[0] < long ? fitSpan(got[1] - long, long, taken, end, long) : null;
+    if (whole && whole[0] !== f(m.out0)) got = whole; // between two moves that touch it, it starts later and gets shorter
   }
   return got ? { t0: got[0] / fps, t1: got[1] / fps } : { t0: 0, t1: 0 };
 }
@@ -428,6 +435,7 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
   const some = (list: { id: string }[]) => list.some((x) => gone(x.id)) && !list.every((x) => gone(x.id));
   const sound = pack.sound ?? [];
   if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) return 'You hear this change after the update.';
+  if (changes.some((c) => Object.keys(c.profile ?? {}).some((k) => k !== 'captions.position'))) return 'This change shows after the update.';
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) return 'The new words of the card are drawn with the update.';
   const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
   if (changes.some((c) => c.fb?.words?.back)) return 'The word that comes back is in the captions after the update.';

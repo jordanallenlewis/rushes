@@ -1345,7 +1345,7 @@ def picture_tails(
     r: Reading,
     runtime: float | None,
     pictures: Sequence[float],
-    frs: Sequence[Sequence[int]],
+    frs: Sequence[tuple[int, int, list[str]]],
 ) -> dict[int, tuple[int, int]]:
     """``{cue: (f0, f1)}``: the frames after a picture change that ``align_to_pictures`` cut a cue short at while its
     last word was still being said. The caption does not blank there: the same line goes on over the new picture

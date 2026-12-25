@@ -61,7 +61,7 @@ class PlayCopies:
             self._opens_on = self._jobs[0][0]
             self._start(self._pictures, "rushes-play-copies")
         if voice["file"] is not None and not voice["file"].is_file():
-            self._start(lambda: read.voice_files(voice["row"]), "rushes-play-voice")
+            self._start(lambda: read.voice_files(voice["row"], quiet=True), "rushes-play-voice")
 
     def _order(self) -> None:
         """What the edit shows first is made first."""

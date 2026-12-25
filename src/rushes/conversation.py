@@ -205,9 +205,19 @@ def _undo(ctx: Any, reply: dict) -> None:
 
 
 def turn(
-    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+    ctx: Any,
+    mode: str,
+    text: str,
+    at: float | None,
+    selected: str | None,
+    undo: str | None,
+    words: str | None = None,
+    parsed: dict | None = None,
 ) -> dict:
-    text = text.strip()
+    """One turn. ``parsed``: what a language model read in ``text`` already (``directions.parse_to_run``), so that it is
+    not asked twice; it is checked against the edit as it is now like every decision. The answer's ``shows`` is what was
+    changed, for the player."""
+    text, read, shows = text.strip(), parsed, []
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
     if words is not None and (
@@ -255,6 +265,8 @@ def turn(
             refused = bool(parsed.get("refused"))
             if refused:  # understood, and it would spoil the picture: the answer says what works instead
                 reply.update(status="unchanged", text=parsed["message"])
+            if not parsed["understood"] and not refused and read is not None:
+                parsed = read
             if not parsed["understood"] and not refused:
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
@@ -290,6 +302,7 @@ def turn(
                     decisions=sorted({c["source"] for c in result["changes"] if ":" in str(c.get("source", ""))}),
                 )
                 next_run = result["next"]
+                shows = parsed["changes"] if status == "applied" and not pick else []
                 if result["edits_changed"]:
                     diff = {k: delta for k, p in files.items() if (delta := _delta(before[k], _read(p, k)))}
                     receipt = _receipt(take, reply)
@@ -298,4 +311,11 @@ def turn(
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
         if next_run:
             reply["undoable"] = True
-        return {"message": mine, "reply": reply, "rerun_from": reply.get("rerun_from"), "next": next_run, "run": None}
+        return {
+            "message": mine,
+            "reply": reply,
+            "rerun_from": reply.get("rerun_from"),
+            "next": next_run,
+            "run": None,
+            "shows": shows,
+        }

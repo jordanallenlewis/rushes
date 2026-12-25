@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameAt, frameMs, measure, mountLetters, onFrame, putCues, putEvents, type Letter, type Letters } from '../../src/lib/letters';
-import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
+import { withStills } from '../../src/lib/clearVideo';
+import { layered, LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, timed, trackOf } from '../../src/lib/tracks';
 import { changesFrom, withChanges, withPart, type Change } from '../../src/lib/changes';
 import { toFeedback, emptyFeedback } from '../../src/lib/reviewModel';
@@ -167,6 +168,14 @@ describe('a caption or a camera move at another time', () => {
     }
     for (const c of cases('put_moves')) expect(fitSpan(c.at, c.long, c.taken, c.frames, c.least), JSON.stringify(c)).toEqual(c.to);
   });
+  it('looks as the camera step then makes it, on edits the step planned', () => {
+    const near = (rows: LiveMove[]) => rows.map((x) => [x.f0, x.f1, x.s0, x.s1, ...x.c0, ...x.c1].map((v) => +v.toFixed(4)).concat(['linear', 'hold', 'ease-in-out', 'ease-in', 'ease-out'].indexOf(x.ease)));
+    for (const c of cases('moved_in_review')) {
+      const edit = { ...plan, frames: c.frames, moves: c.before, dissolves: [], layers: [], captions: null, pieces: c.pieces.map(([a, b]: [number, number]) => ({ ...piece(a, a / 30), frames: b - a })) } as LivePlan;
+      const review = { ...pack, runtime: c.frames / 30, out_fps: 30, cuts: [], removed: [], captions: [], graphics: [], sound: [], moves: c.review.map((m: object) => ({ rev: '1', ...m })) } as unknown as ReviewPack;
+      expect(near(changed(edit, review, [change(c.id, c.fields)], {}).moves), JSON.stringify([c.id, c.fields])).toEqual(near(c.after));
+    }
+  });
   it('is drawn there at once', () => {
     const on = (p: LivePlan, f: number) => p.captions!.events.filter((e) => onFrame(e, frameMs(f, 30))).map((e) => e.spans.map((x) => x.text).join('')).join('|');
     const now = changed(plan, timedPack, [change('caption:2', { time: 2.5, hold: 1 })], {});
@@ -265,6 +274,58 @@ describe('the tracks', () => {
     expect(placeNow({ ...d, id: 'move:1' }, [change('move:1', { time: 1, hold: 2 })])).toEqual({ t0: 1, t1: 3 });
     expect(placeNow({ ...d, id: 'music:bed' }, [change('music:bed', { time: 1 })])).toEqual({ t0: 4.5, t1: 5.5 });
     expect([timed('move:1', timedPack), timed('move:1', pack), timed('caption:1', timedPack), timed('caption:1', pack), timed('graphic:l3', pack)]).toEqual([true, false, true, false, true]);
+  });
+});
+
+describe('a change asked for in the chat', () => {
+  const read = [{ decision: { id: 'graphic:4a7c19e2b0', action: 'reject' }, say: 'Remove the card', t: 1 }] as unknown as Waiting['changes'];
+  const said = (state: Waiting['state']): Waiting => ({ id: 'w1', kind: 'chat', say: 'remove this', state, why: null, result: null, changes: read });
+  it('is on the picture from the moment it is read until its step has run', async () => {
+    let next: LiveAnswer = { ...plan, waiting: [] };
+    const live = new LiveEdit(async () => next, () => {});
+    await live.refresh();
+    live.heard(said('waiting'));
+    expect(live.held).toMatchObject([{ id: 'graphic:4a7c19e2b0', action: 'reject' }]);
+    next = { ...plan, waiting: [said('waiting')] };
+    await live.refresh();
+    expect(live.held).toHaveLength(1);
+    live.keepSaid(read, 'm2'); // the run has it, the step that draws it has not run
+    next = { ...plan, rev: 'r2', waiting: [said('applied')] };
+    await live.refresh();
+    expect(live.held).toHaveLength(1);
+    next = { ...plan, rev: 'r3', stamps: { ...plan.stamps, graphics: 'g2' }, waiting: [said('applied')] };
+    await live.refresh();
+    expect(live.held).toEqual([]);
+  });
+  it('goes from the picture when it is undone, or when the run could not take it', async () => {
+    let next: LiveAnswer = { ...plan, waiting: [said('waiting')] };
+    const live = new LiveEdit(async () => next, () => {});
+    await live.refresh();
+    expect(live.held).toHaveLength(1);
+    next = { ...plan, waiting: [{ ...said('refused'), why: 'It is gone.' }] };
+    await live.refresh();
+    expect(live.held).toEqual([]);
+    live.keepSaid(read, 'm2');
+    live.drop('m4');
+    expect(live.held).toHaveLength(1);
+    live.drop('m2');
+    expect(live.held).toEqual([]);
+  });
+  it('adds to what was changed before, unless it is a no', () => {
+    const [a, b, no2] = [change('caption:1', { text: 'x' }), change('caption:1', { time: 1 }), { id: 'caption:1', label: '', action: 'reject' as const }];
+    expect(layered([a], [b])).toMatchObject([{ fb: { text: 'x', time: 1 } }]);
+    expect(layered([a], [no2])).toEqual([no2]);
+  });
+});
+
+describe('see-through layers in a browser that cannot play them', () => {
+  it('stand still, and the others go on', () => {
+    const card = { ...plan.layers[0], clear: 'picture.png' };
+    const clip = { ...plan.layers[0], id: 'broll-0', file: '000.mp4' };
+    const still = withStills({ ...plan, layers: [card, clip, { ...card, id: 'late', clear: '' }] });
+    const drawn = liveBoard(still, urls).inserts!.filter((i) => i.draw?.fit === 'fill');
+    expect(drawn.map((i) => i.picture)).toEqual([{ kind: 'video', source: 'broll-0', from: 0 }, { kind: 'still', url: 'g/picture.png' }]);
+    expect(withStills(plan)).toBe(plan);
   });
 });
 
