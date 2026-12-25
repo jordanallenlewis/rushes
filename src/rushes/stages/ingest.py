@@ -533,7 +533,7 @@ def short_names(clips: list[Path]) -> tuple[str, list[str]]:
     return where, [f"./{Path(os.path.relpath(c, where)).as_posix()}" for c in full]
 
 
-def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[float]:
+def conform_clips(clips: list[Path], probes: list[dict], dst: Path, asked: float = 0.0) -> list[float]:
     """Encode ``clips`` one after the other into ``dst`` (lossless FFV1 and float PCM in Matroska) on the first clip's
     picture: its shown size (others scaled to fit and padded black), its frame rate (constant), pixel format and
     colour; every sound at 48 kHz in the first clip's channel layouts, a clip without sound as silence. Each clip lasts
@@ -544,7 +544,7 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
 
     v0 = video_stream(probes[0]) or {}
     w, h = _shown_size(v0)
-    rate = fps_rational(edit_fps(v0))
+    rate = fps_rational(edit_fps(v0, asked))
     colour = output_colour(v0)
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(v0.get("pix_fmt")))
     tracks = max(len(audio_streams(pr)) for pr in probes)
@@ -632,7 +632,7 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
         why = "; ".join(f"{n}: {', '.join(bad)}" for n, bad in differ.items())
         log(f"ingest: clips differ from {clips[0].name} ({why}); conforming them to it")
         dst = out_dir / "joined.mkv"
-        lengths = conform_clips(clips, probes, dst)
+        lengths = conform_clips(clips, probes, dst, float(ctx.p("render.fps", 0) or 0))
         return dst, clip_spans(clips, lengths)
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
     listing.write_text("".join(f"file '{_listed(c, k, out_dir)}'\n" for k, c in enumerate(clips)), encoding="utf-8")
@@ -1019,7 +1019,7 @@ def ingest(ctx: Ctx) -> None:
         "duration": format_duration(pr, main),
         "width": vs.get("width"),
         "height": vs.get("height"),
-        "fps": edit_fps(vs),
+        "fps": edit_fps(vs, float(ctx.p("render.fps", 0) or 0)),
         "codec": vs.get("codec_name"),
         "rotation": int((vs.get("tags") or {}).get("rotate", 0) or 0),
         "audio_streams": len(aud),

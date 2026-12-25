@@ -70,7 +70,8 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
 - `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
 - A recording with fewer than 14.5 pictures a second is edited at the first whole multiple of its rate that reaches 24, so
-  each of its pictures is shown several frames long (`fps` in `work/ingest.json`, with a warning).
+  each of its pictures is shown several frames long (`fps` in `work/ingest.json`, with a warning). Not when `render.fps`
+  asks for such a slow film.
 - `work/voice.wav`: the master audio, 48 kHz mono. Where the two channels of a stereo recording cancel each other out (one
   is upside down), only the louder one is used, with a warning. A damaged packet can decode to a noise many times louder
   than a recording can be (over 4 times full scale), and keep the decoder confused to the end of the file: that place is

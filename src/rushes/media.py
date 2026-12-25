@@ -146,12 +146,13 @@ SLOWEST_FPS = 14.5  # a slower picture cannot carry captions, cuts and moves: on
 SMOOTH_FPS = 24.0
 
 
-def edit_fps(stream: dict) -> float:
+def edit_fps(stream: dict, asked: float = 0.0) -> float:
     """The constant rate a recording is edited at: its own, or, for a very slow one (a time-lapse, a screen recorder that
     only writes changes, a webcam in the dark), the first whole multiple of it that reaches ``SMOOTH_FPS``. Its pictures
-    are then shown several frames long and nothing else changes; cuts and captions stay exact."""
+    are then shown several frames long and nothing else changes; cuts and captions stay exact. Somebody who ``asked`` for a slow film (``render.fps``) gets the
+    recording as it is."""
     fps = fps_of(stream)
-    return fps if fps >= SLOWEST_FPS else fps * math.ceil(SMOOTH_FPS / fps - 1e-6)
+    return fps if fps >= SLOWEST_FPS or 0 < asked < SLOWEST_FPS else fps * math.ceil(SMOOTH_FPS / fps - 1e-6)
 
 
 def _rate(r: str | None) -> float:

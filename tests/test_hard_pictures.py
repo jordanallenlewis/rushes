@@ -197,3 +197,11 @@ def test_the_text_of_a_slow_recording_is_read_in_its_own_pictures(tmp_path, ctx_
     make_scan_inputs(ctx, src=str(src), pieces=((0.0, 2.5), (3.2, 6.0)))
     monkeypatch.setattr(scan, "_ocr_engine", lambda: lambda path: None)
     assert scan.ocr_frames(ctx, read_artifact(ctx.w("edl.json"), "edl")) == ([], {"main": "sampled"})
+
+
+def test_somebody_who_asks_for_a_slow_film_keeps_the_rate_of_the_recording(tmp_path):
+    ctx = _ctx(tmp_path, "slow.mp4", _shots(tmp_path, "1", "10"))
+    ctx.profile.values["render.fps"] = 10.0
+    main = _analysed(ctx)
+    assert read_artifact(ctx.w("ingest.json"), "ingest")["fps"] == 10
+    assert [s["frame"] for s in main["scenes"]] == [120]
