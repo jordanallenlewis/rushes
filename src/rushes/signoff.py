@@ -15,6 +15,7 @@ when they exist and reports a change, but they never hold the render that produc
 from __future__ import annotations
 
 import hashlib
+import importlib
 from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -90,7 +91,8 @@ def waiting(ctx: Ctx) -> set[str]:
     the change, and every one after them. A change that changes nothing (a default repeated, a value set back) is not
     one; and a run that reuses a result records the edits it answers (``pipeline._edits_seen``), so one build always ends
     the waiting. A stage finished by an older Rushes says nothing about its edits: not known, so it is not among them."""
-    from . import edit_log  # noqa: PLC0415
+    # by name, not by statement: what this imports counts as code of every stage
+    edit_log = importlib.import_module(".edit_log", __package__)
     from .pipeline import STAGE_NAMES, load_stages, load_state, own_values, stage_graph, still_asks  # noqa: PLC0415
 
     coming = None  # an edit made while another project of the take builds: edits.json has it when that is done

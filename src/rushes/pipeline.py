@@ -808,7 +808,7 @@ def own_values(ctx: Ctx, edits: dict) -> dict:
 
 
 def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
-    """What the take's edits.json asks of ``st``, as two digests ``<said>:<meant>``. *Said*: the sections it reads, and
+    """What the take's edits.json asks of ``st``, as two digests of 16 digits, one after the other. *Said*: the sections it reads, and
     this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
     began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
     stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
@@ -820,14 +820,16 @@ def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
     values = {k: v for k, v in values.items() if not k.startswith("review.")}
     said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
-    return ":".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
+    return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
 def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
     """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
     then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
-    then = str(record.get("edits") or "")
-    return bool(then) and all(a != b for a, b in zip(then.split(":"), edits_asked(ctx, st, coming).split(":")))
+    if not (then := str(record.get("edits") or "")):
+        return False
+    now = edits_asked(ctx, st, coming)
+    return then[:16] != now[:16] and then[16:] != now[16:]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
