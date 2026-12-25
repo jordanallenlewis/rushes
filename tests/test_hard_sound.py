@@ -298,9 +298,22 @@ def test_sound_that_is_mostly_damaged_is_refused_in_plain_words(tmp_path):
     x = np.where(np.arange(8 * 48000) < 4 * 48000, 0.1, 20.0).astype(np.float32)
     sf.write(tmp_path / "raw.wav", x * np.sign(np.sin(np.arange(len(x)) / 9)).astype(np.float32), 48000, subtype="FLOAT")
     subprocess.run(["ffmpeg", "-v", "error", "-i", tmp_path / "raw.wav", "-b:a", "256k", tmp_path / "card.mp3"], check=True)
-    with pytest.raises(StageFailed, match="card.mp3 is damaged from 3.9 to 8") as e:
+    with pytest.raises(StageFailed, match="card.mp3 is damaged: 4 of 8 s cannot be read") as e:
         _voice_of(tmp_path, tmp_path / "card.mp3")
     assert e.value.fix and e.value.detail
+
+
+def test_sound_with_half_of_it_unreadable_is_refused_too(tmp_path):
+    """There the decoder is not loud, it leaves everything out: twelve seconds of the film had no voice."""
+    import random
+
+    from rushes.pipeline import StageFailed
+
+    data = (SAMPLE / "take.mp4").read_bytes()
+    a, b = int(len(data) * 0.3), int(len(data) * 0.8)
+    (tmp_path / "card.mp4").write_bytes(data[:a] + random.Random(3).randbytes(b - a) + data[b:])
+    with pytest.raises(StageFailed, match="card.mp4 is damaged: 2. of 51 s cannot be read"):
+        _voice_of(tmp_path, tmp_path / "card.mp4")
 
 
 def test_a_burst_in_one_of_two_joined_clips_is_silenced(tmp_path):

@@ -755,9 +755,24 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
 
     def decode(how: list[str], dst: Path) -> str:
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", src_audio, "-map", f"0:a:{track}", *how, "-ar", "48000", "-c:a", "pcm_f32le"]
-        said = run([*cmd, dst], stderr=subprocess.PIPE, encoding="utf-8", errors="replace").stderr.strip()
-        return said
+        return run([*cmd, dst], stderr=subprocess.PIPE, encoding="utf-8", errors="replace").stderr.strip()
 
+    def tell(msg: str) -> None:
+        info["warnings"].append(msg)
+        log("ingest: WARNING: " + msg)
+        ctx.events.notice("warning", msg)
+
+    def enough_left(away: float) -> None:
+        if away <= max(2.0, (length := sf.info(ctx.w("voice.wav")).duration) * MOST_LOST):
+            return
+        raise StageFailed(
+            f"the sound of {src_audio.name} is damaged: {away:.0f} of {length:.0f} s cannot be read",
+            kind="bad_input",
+            fix="copy the file from the card or the camera again, or give a separate sound recording in ingest.audio",
+            detail="Too much of the sound is damaged. Copy the recording again.",
+        )
+
+    away = 0.0  # seconds nobody can read
     if said := decode(mono, ctx.w("voice.wav")):  # damaged: here every hole counts, the shortest too
         log("ingest: " + said.splitlines()[0][:200])
         decode([x.replace(KEEP_TIME, KEEP_TIME + ":min_hard_comp=0.02") for x in mono], ctx.w("voice.wav"))
@@ -768,10 +783,8 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
         finally:
             plain.unlink(missing_ok=True)
         if away >= 0.06:
-            msg = f"{away:.1f} s of the sound of {src_audio.name} cannot be read (the file is damaged): silent there"
-            info["warnings"].append(msg)
-            log("ingest: WARNING: " + msg)
-            ctx.events.notice("warning", msg)
+            enough_left(away)
+            tell(f"{away:.1f} s of the sound of {src_audio.name} cannot be read (the file is damaged): silent there")
     sources = [src_streams] if clips is None else [audio_streams(probe(c)) for c in clips]
     if all(str(st.get("codec_name")) in EXACT_SOUND for streams in sources for st in streams[track : track + 1]):
         return
@@ -793,18 +806,8 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
     if not lost:
         return
     where = ", ".join(f"from {a:.1f} to {b:.1f} s" for a, b in lost[:5]) + (" and later" if len(lost) > 5 else "")
-    away, length = sum(b - a for a, b in lost), sf.info(ctx.w("voice.wav")).duration
-    if away > max(2.0, length * MOST_LOST):
-        raise StageFailed(
-            f"the sound of {src_audio.name} is damaged {where}: {away:.0f} of {length:.0f} s cannot be read",
-            kind="bad_input",
-            fix="copy the file from the card or the camera again, or give a separate sound recording in ingest.audio",
-            detail="Too much of the sound is damaged. Copy the recording again.",
-        )
-    msg = f"the sound of {src_audio.name} is damaged {where} (louder than any recording can be): silenced there"
-    info["warnings"].append(msg)
-    log("ingest: WARNING: " + msg)
-    ctx.events.notice("warning", msg)
+    enough_left(away + sum(b - a for a, b in lost))
+    tell(f"the sound of {src_audio.name} is damaged {where} (louder than any recording can be): silenced there")
 
 
 # Codecs that give back the very numbers a recorder wrote, which may lie over full scale: loud there is no damage.
@@ -812,7 +815,7 @@ EXACT_SOUND = ("pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be", "wavpack")
 BURST = 4.0  # times full scale: hard-clipped noise at full scale comes out of a lossy codec at up to 3.4
 BURST_PAD_S = 0.05  # silenced on each side: a damaged packet spoils the one next to it as well
 PROBE_S = 0.25  # a confused decoder is loud within its first few packets
-MOST_LOST = 0.25  # more of the sound than this silenced: no film
+MOST_LOST = 0.25  # more of the sound than this lost: no film
 
 
 def _bursts(x: np.ndarray, start: int, stop: int, apart: int) -> list[list[int]]:
