@@ -378,7 +378,9 @@ def ended(outdir: Path) -> bool:
 def _write(outdir: Path, doc: dict) -> None:
     try:
         jsave(Path(outdir) / FILE, doc)
-    except OSError as e:  # without it an update makes this edit again, which is no reason to stop it now
+    except (OSError, ValueError, RecursionError) as e:
+        # without it an update makes this edit again, which is no reason to stop it now. ValueError and RecursionError: a
+        # damaged record can hold what cannot be written back (half a character, or lists nested too deep)
         log(f"open edit: not noted ({e})")
 
 

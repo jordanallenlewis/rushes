@@ -659,6 +659,18 @@ def test_a_file_nested_too_deep_stops_no_run(desk, file):
         assert load_state(desk.ctx())["stages"]["cut"]["status"] == "done"
 
 
+@pytest.mark.parametrize("damage", ['"\\ud800"', "[" * 900 + "]" * 900], ids=["half a character", "nested deep"])
+def test_a_record_that_cannot_be_written_back_stops_no_run(desk, damage):
+    """JSON can hold what no file can: the run goes on without the note, and the project is still listed."""
+    desk.begin()
+    file = desk.take / "_rushes/t" / open_edit.FILE
+    file.write_text(file.read_text().replace('"defaults": {', f'"defaults": {{"gone.toml": {{"x": {damage}}},'))
+    assert json.loads(file.read_text())["defaults"]["gone.toml"]["x"]
+    desk.sign("look", "package")
+    assert desk.go() == ["render"] and desk.ok
+    open_edit.before_update(desk.take.parent, published(desk))
+
+
 def drafted(desk, monkeypatch) -> None:
     """The shared part of a draft; the small picture after it is not of interest here."""
     from rushes import draft
