@@ -526,6 +526,29 @@ def test_filler_trim_in_caption_tracks_and_shorts(caption_take, language, reason
     assert edit in ctx.o("captions.srt").read_text(encoding="utf-8")
 
 
+def test_the_slot_and_its_reason_reach_captions_json(caption_take, monkeypatch, tmp_path):
+    """#433: where a caption over a clip with its own text went, and why, is written down for every cue over it."""
+    import rushes.broll_text as bt
+    import rushes.screen as screen
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages import captions as C
+
+    ctx = caption_take
+    ctx.profile.values.update({"captions.place": "band", "captions.pause_split": 0.3})
+    words = [("Look", 0.0, 0.3), ("here.", 0.3, 0.6), ("And", 1.2, 1.4), ("there.", 1.4, 1.8)]
+    write_artifact(ctx.w("words.json"), "words", [{"i": i, "w": w, "t0": a, "t1": b} for i, (w, a, b) in enumerate(words)])
+    clip = tmp_path / "span.mkv"
+    clip.write_bytes(b"x")
+    monkeypatch.setattr(C, "load_spans", lambda _: [{"out0": 0.0, "out1": 1.2, "clip": str(clip)}])
+    monkeypatch.setattr(C, "_probe", lambda *a: None)
+    monkeypatch.setattr(screen, "tesseract_available", lambda: True)
+    monkeypatch.setattr(bt, "span_text", lambda s, *a, **_: {0: [(0.1, y / 100, 0.8, 0.03) for y in range(62, 96, 4)]})
+    C.captions(ctx)
+    over, after = read_artifact(ctx.w("captions.json"), "captions")["placement"]["cues"]
+    assert over["slot"] == "top" and over["slot_why"] == "the clip has text at the bottom and above it"
+    assert over["baseline"] < 0.3 and "slot" not in after
+
+
 @pytest.mark.parametrize("ending", ["...", "…", "...”"])
 @pytest.mark.parametrize("next_word", ["juicing", "Juicing"])
 def test_ellipsis_preserves_recogniser_case(ending, next_word):

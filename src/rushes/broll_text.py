@@ -5,7 +5,8 @@ year counter and timeline, a chart's axis values and title, a legend. A caption 
 needs to read the picture, and a scrim behind the caption (``rushes.caption_scrim``) keeps the caption legible but
 still covers the clip's text.
 
-So the captions stage reads the text in the lower part of each B-roll clip (OCR of a few frames, ``span_text``) and,
+So the captions stage reads the text in the lower part of each B-roll clip (OCR of a few frames, ``span_text``; all of the
+frame where a caption reaches higher) and,
 for every B-roll span whose text meets the captions' columns, raises the baseline of every cue over that span just
 enough to clear it (``lift_for_text``). One baseline per span, so the captions do not jump while the clip plays; never
 higher than ``MAX_LIFT`` above the default and never into an overlay. When there is text there too, the cues go to the
@@ -38,6 +39,8 @@ _WORD = re.compile(r"\w\w|\d")  # a real token: two word characters or a digit (
 MIN_CONFIDENCE = 50.0  # OCR confidence (0..100) a token needs: map textures and curves read as words at 20-40
 SURE_CONFIDENCE = 75.0  # a token with no other token on its row needs this much
 TEXT_H = (0.008, 0.06)  # a token's height as a share of the frame: smaller is speckle, taller is a shape, not type
+TALL_H = 0.25  # unless it reads clearly (``SURE_CONFIDENCE``): a headline this tall is type (``tall``)
+READ_FROM = TEXT_REGION + 0.12  # a box that reaches above this may meet text over that part, or a row its edge cut in half
 
 
 def sample_offsets(duration: float) -> list[float]:
@@ -50,10 +53,10 @@ def sample_offsets(duration: float) -> list[float]:
     return [round(edge + k * (duration - 2 * edge) / (n - 1), 3) for k in range(n)]
 
 
-def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION) -> list[Box]:  # noqa: ANN001
+def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION, tall: bool = False) -> list[Box]:  # noqa: ANN001
     """Normalised boxes of the text tokens in the lower part of ``img`` (a PIL image; below ``region`` of its height),
     read by ``ocr(img) -> (boxes, engine)`` (``rushes.screen.ocr_boxes``: pixel boxes ``[x, y, w, h]`` with their
-    ``text``)."""
+    ``text``). ``tall``: also type up to ``TALL_H`` high that reads clearly."""
     W, H = img.size
     top = int(H * max(0.0, min(1.0, region)))
     boxes, _engine = ocr(img.crop((0, top, W, H)))
@@ -61,7 +64,9 @@ def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION) -> list[Box]:
     for b in boxes:
         x, y, w, h = (float(v) for v in b["box"])
         conf = float(b.get("confidence", 100.0))
-        if not _WORD.search(str(b.get("text", ""))) or conf < MIN_CONFIDENCE or not TEXT_H[0] <= h / H <= TEXT_H[1]:
+        if not _WORD.search(str(b.get("text", ""))) or conf < MIN_CONFIDENCE or h / H < TEXT_H[0]:
+            continue
+        if h / H > TEXT_H[1] and not (tall and h / H <= TALL_H and conf >= SURE_CONFIDENCE):
             continue
         cand.append(((round(x / W, 4), round((y + top) / H, 4), round(w / W, 4), round(h / H, 4)), conf))
     # type comes in rows (axis values, a timeline, a legend); one token alone on its row must read clearly, since a
@@ -85,10 +90,15 @@ def text_rows(boxes: Sequence[dict]) -> list[str]:
 
 
 def span_text(
-    spans: Sequence[dict], read: Callable[[Path, list[float]], list], ocr: Callable, region: float = TEXT_REGION
+    spans: Sequence[dict],
+    read: Callable[[Path, list[float]], list],
+    ocr: Callable,
+    region: float = TEXT_REGION,
+    tall: bool = False,
 ) -> dict[int, list[Box]]:
     """``{span index: text boxes}`` for every B-roll span with a rendered ``clip``: the union of the text found in its
-    sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``) below ``region`` of the frame."""
+    sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``) below ``region`` of the frame
+    (``tall``: ``text_in_frame``)."""
     out: dict[int, list[Box]] = {}
     for k, s in enumerate(spans):
         clip = Path(str(s.get("clip") or ""))
@@ -96,7 +106,7 @@ def span_text(
             continue
         found: list[Box] = []
         for img in read(clip, sample_offsets(float(s["out1"]) - float(s["out0"]))):
-            found += text_in_frame(img, ocr, region)
+            found += text_in_frame(img, ocr, region, tall)
         out[k] = found
     return out
 
@@ -120,37 +130,47 @@ def lift_for_text(
     """Raise, in place, the baseline of the cues (``placed``: ``captions_place.place_cues`` records with ``t0``,
     ``t1``, ``baseline``, ``box``, ``cx`` and their ``lines``) over every B-roll span whose ``text`` meets them: one
     baseline per span, the highest the span's cues need to keep ``TEXT_MARGIN`` above the text in their columns. A cue
-    over two spans takes the higher one. A lift over ``MAX_LIFT``, or into an ``overlays(t0, t1)`` box, is not made: the
-    span's cues go to the top of the frame together when they are clear of the clip's text (``whole(k)``: all of it, read
-    only now) and of the overlays there, and lie within the B-roll. Else the cue keeps its place and carries a
-    ``warning``. ``slot`` (``bottom``, ``lifted``, ``top``) and ``slot_why`` say what was chosen. Every cue over a span gets ``text_overlap`` (share of its box
+    over two spans takes the higher one, or a higher one still that clears the text of both. ``text`` covers the lower part
+    of the frame; where a box reaches higher than that (``READ_FROM``), all the clip's text counts (``whole(k)``, read only
+    then). A lift over ``MAX_LIFT``, or into an ``overlays(t0, t1)`` box, is not made: the span's cues go to the top of the
+    frame together when they are clear of all the clip's text and of the overlays there, and lie within the B-roll. Else the
+    cue keeps its place and carries a ``warning``. ``slot`` (``bottom``, ``lifted``, ``top``) and ``slot_why`` say what was chosen. Every cue over a span gets ``text_overlap`` (share of its box
     over the clip's text, after the lift). Returns the number of cues lifted."""
     default = float(cfg["position"])
     over = lambda p, s: float(p["t0"]) < float(s["out1"]) and float(s["out0"]) < float(p["t1"])  # noqa: E731
-    need: dict[int, float] = {}
-    for k, boxes in text.items():
-        cues = [p for p in placed if over(p, spans[k])]
-        if not cues or not boxes:
-            continue
+    text, all_of = dict(text), {}
+
+    def everything(k: int) -> list[Box]:
+        if k not in all_of:
+            all_of[k] = [*text[k], *(whole(k) if whole is not None else [])]
+        return all_of[k]
+
+    def raised(cues: list[dict], ks: list[int], base: float | None = None) -> float | None:
+        """The baseline at which ``cues`` clear the text of the spans ``ks`` (from ``base`` up), None when they do."""
         x0, x1 = min(p["box"][0] for p in cues), max(p["box"][0] + p["box"][2] for p in cues)
-        cols = [t for t in boxes if t[0] < x1 and x0 < t[0] + t[2]]
         # Every pass clears the text at or under the band where it now sits: a lift over a chart's axis can land the
         # band on its legend or data labels, so it rises again until none meets it (or past MAX_LIFT: the warning).
-        base: float | None = None
         while True:
             band_top = min(p["box"][1] + (0.0 if base is None else base - float(p["baseline"])) for p in cues)
+            if whole is not None and band_top - TEXT_MARGIN < READ_FROM:
+                text.update({k: everything(k) for k in ks})
+            cols = [t for k in ks for t in text[k] if t[0] < x1 and x0 < t[0] + t[2]]
             hits = [t for t in cols if t[1] + t[3] > band_top - TEXT_MARGIN]
             if not hits:
-                break
+                return base
             top = min(t[1] for t in hits)
             # the baseline whose box bottom sits TEXT_MARGIN above the text, for the tallest box among the span's cues
             nb = min(top - TEXT_MARGIN - (p["box"][1] + p["box"][3] - float(p["baseline"])) for p in cues)
             if base is not None and nb >= base - EPS:
-                break
+                return base
             base = nb
             if default - base > MAX_LIFT + EPS:
-                break
-        if base is not None:
+                return base
+
+    need: dict[int, float] = {}
+    for k in list(text):
+        cues = [p for p in placed if over(p, spans[k])]
+        if cues and (base := raised(cues, [k])) is not None:
             need[k] = base
     clear = lambda p, box: not any(intersection(box, o) > EPS for o in overlays(float(p["t0"]), float(p["t1"])))  # noqa: E731
     fits = lambda p, base: (  # noqa: E731
@@ -164,7 +184,7 @@ def lift_for_text(
         # a cue that runs on over the speaker keeps out of the top: a face may be there
         cues = [(i, p) for i, p in cues if spans[k]["out0"] - 0.05 <= p["t0"] and p["t1"] <= spans[k]["out1"] + 0.05]
         boxes = {i: _top_box(p, cfg, W, H, top_margin) for i, p in cues}
-        if boxes and all(clear(p, boxes[i][1]) and text_overlap(_grown(boxes[i][1]), whole(k)) == 0 for i, p in cues):
+        if boxes and all(clear(p, boxes[i][1]) and text_overlap(_grown(boxes[i][1]), everything(k)) == 0 for i, p in cues):
             tops[k] = boxes
     lifted = 0
     for i, p in enumerate(placed):
@@ -173,6 +193,8 @@ def lift_for_text(
             continue
         p["slot"], p["slot_why"] = "bottom", "no text of the clip under it"
         base = min([need[k] for k in ks if k in need], default=float(p["baseline"]))
+        if len(ks) > 1 and base < float(p["baseline"]) - EPS and fits(p, base):  # clear of the one clip, maybe not of the other
+            base = min(base, raised([p], ks, base) or base)
         top = next((tops[k][i] for k in ks if i in tops.get(k, {})), None)
         if top is not None:
             p["baseline"], p["box"], p["lifted"] = top[0], top[1], "broll_text"

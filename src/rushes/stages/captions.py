@@ -2453,7 +2453,7 @@ def _read_broll_text(bspans: list[dict]) -> tuple[dict | None, list[str]]:
         rows.extend(text_rows(boxes))
         return boxes, engine
 
-    text = span_text(bspans, frame_reader(), ocr)
+    text = span_text(bspans, frame_reader(), ocr, tall=True)
     return text, unique(n for row in rows for n in names_in(row))
 
 
@@ -2482,10 +2482,10 @@ def _lift_for_broll_text(
     if text is None:
         return "none"
 
-    def whole(k: int) -> list:  # all the text of a span's clip, read only when the captions find no room low in the frame
+    def whole(k: int) -> list:  # all the text of a span's clip, read only when a caption reaches above its lower part
         from ..screen import ocr_boxes  # noqa: PLC0415
 
-        return span_text([bspans[k]], frame_reader(), ocr_boxes, 0.0).get(0, [])
+        return span_text([bspans[k]], frame_reader(), ocr_boxes, 0.0, tall=True).get(0, [])
 
     margin = max(TOP_MARGIN, top_margin or 0.0)
     n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H, whole, margin)

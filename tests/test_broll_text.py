@@ -194,7 +194,7 @@ def test_captions_stage_lifts_and_remeasures(monkeypatch, tmp_path):
     monkeypatch.setattr(screen, "tesseract_available", lambda: False)
     assert _lift_for_broll_text(cues, spans, [], None, CFG, W, H) == "none"
     monkeypatch.setattr(screen, "tesseract_available", lambda: True)
-    monkeypatch.setattr(bt, "span_text", lambda s, read, ocr: {0: [b for _, b, _ in AXIS]})
+    monkeypatch.setattr(bt, "span_text", lambda s, read, ocr, **_: {0: [b for _, b, _ in AXIS]})
     activity = lambda t0, t1, box: {"luma": 200.0, "busy": 0.01}  # noqa: E731
     assert _lift_for_broll_text(cues, spans, [], activity, CFG, W, H) == "tesseract"
     assert cues[0]["lifted"] == "broll_text" and cues[0]["style"] == "halo" and cues[0]["busy"] == 0.01
@@ -258,27 +258,108 @@ def test_the_presenter_inset_keeps_off_a_legend_in_the_broll():
     assert C.choose_corners(groups, both, cfg)[0] == "hidden"  # nowhere clear: no card over that chart
 
 
+def _drawn_clip(path, rows, w=W, h=H, words="ENGINE TEST NUMBER FOUR"):
+    """A clip with a row of text ``(y, size)`` (shares of the frame height) at each of ``rows``."""
+    from PIL import ImageDraw, ImageFont
+
+    img = Image.new("RGB", (w, h), (18, 18, 22))
+    for y, size in rows:
+        font = ImageFont.truetype(str(FONTS / "inter" / "Inter-700.ttf"), round(size * h))
+        ImageDraw.Draw(img).text((w / 2, y * h), words, font=font, fill="white", anchor="mm")
+    img.save(path / "f.png")
+    clip = path / "span.mkv"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-loop",
+            "1",
+            "-i",
+            path / "f.png",
+            "-t",
+            "2",
+            "-r",
+            "30",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            clip,
+        ],
+        check=True,
+    )
+    return {"out0": 10.0, "out1": 12.0, "clip": str(clip)}
+
+
+def _covered(cue, rows):
+    """Whether the cue's box meets a drawn row, whatever the check itself read."""
+    return any(cue["box"][1] < y + size / 2 and y - size / 2 < cue["box"][1] + cue["box"][3] for y, size in rows)
+
+
+VERTICAL = {**CFG, "size": 0.056, "position": 0.708, "shadow": 0.0}  # the short-vertical profile
+
+
+@pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
+@pytest.mark.parametrize(
+    ("rows", "slot"),
+    [
+        ([(0.70, 0.02)], "lifted"),
+        ([(0.70, 0.02), (0.56, 0.02)], "lifted"),  # the lift would land where the first reading does not look
+        ([(0.70, 0.02), (0.56, 0.02), (0.5, 0.02)], "top"),
+        ([(0.60, 0.02)], "lifted"),  # cut in half by the edge of that reading
+        ([(0.70, 0.02), (0.56, 0.02), (0.5, 0.02), (0.1, 0.02)], "bottom"),
+    ],
+)
+def test_a_vertical_caption_never_lands_on_text_that_was_not_read(tmp_path, rows, slot):
+    from rushes.stages.captions import _lift_for_broll_text
+
+    span = _drawn_clip(tmp_path, rows, 1080, 1920, "ENGINE TEST FOUR")
+    cue = {"t0": 10.2, "t1": 11.8, "lines": ["in intense", "rainfall"]}
+    cues = [cue | {"baseline": 0.708, "cx": 0.5, "box": cue_box(cue, 0.708, VERTICAL, 1080, 1920)}]
+    assert _lift_for_broll_text(cues, [span], [], None, VERTICAL, 1080, 1920) == "tesseract"
+    assert cues[0]["slot"] == slot, cues[0]
+    assert _covered(cues[0], rows) == (slot == "bottom") == ("warning" in cues[0]) == (cues[0]["text_overlap"] > 0)
+
+
+@pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
+@pytest.mark.parametrize("size", [0.09, 0.15])
+def test_a_big_headline_is_text_too(tmp_path, size):
+    """The captions at the top must not cover a headline because its letters are tall, nor a lifted one, nor one at rest."""
+    from rushes.stages.captions import _lift_for_broll_text
+
+    low = [(y, 0.04) for y in (0.66, 0.74, 0.82, 0.9)]
+    for rows, slot in (([(0.12, size), *low], "bottom"), ([(0.9, 0.04), (0.76, size)], None), ([(0.88, size)], None)):
+        cues = [placed(10.2, 11.8)]
+        span = _drawn_clip(tmp_path, rows, words="BIG SALE")
+        _lift_for_broll_text(cues, [span], [], None, CFG, W, H)
+        assert slot is None or cues[0]["slot"] == slot, (rows, cues[0])
+        assert not _covered(cues[0], rows) or "warning" in cues[0], (rows, cues[0])
+
+
+def test_a_cue_over_two_clips_keeps_clear_of_the_text_of_both():
+    # the first clip lifts it onto the text of the second
+    spans = [{"out0": 10.0, "out1": 11.0}, {"out0": 11.0, "out1": 12.0}]
+    text = {0: [(0.4, 0.86, 0.2, 0.03)], 1: [(0.4, 0.76, 0.2, 0.03)]}
+    cues = [placed(10.5, 11.5)]
+    lift_for_text(cues, spans, text, lambda a, b: [], CFG, W, H)
+    assert cues[0]["slot"] == "lifted" and cues[0]["text_overlap"] == 0 and cues[0]["box"][1] + cues[0]["box"][3] <= 0.76
+    text[1] += [(0.4, y / 100, 0.2, 0.03) for y in range(50, 76, 4)]
+    cues = [placed(10.5, 11.5)]
+    lift_for_text(cues, spans, text, lambda a, b: [], CFG, W, H)
+    assert cues[0]["slot"] == "bottom" and "warning" in cues[0]
+
+
 @pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
 @pytest.mark.parametrize(
     ("rows", "slot"), [((0.9,), "lifted"), ((0.66, 0.74, 0.82, 0.9), "top"), ((0.1, 0.66, 0.74, 0.82, 0.9), "bottom")]
 )
 def test_a_drawn_clip_read_by_ocr_gives_the_first_clear_slot(tmp_path, rows, slot):
     """#433 from picture to slot: a clip with its own burned captions low, in the middle and at the top."""
-    from PIL import ImageDraw, ImageFont
-
     from rushes.stages.captions import _lift_for_broll_text
 
-    img = Image.new("RGB", (W, H), (18, 18, 22))
-    font = ImageFont.truetype(str(FONTS / "inter" / "Inter-700.ttf"), 44)
-    for y in rows:
-        ImageDraw.Draw(img).text((W / 2, y * H), "ENGINE TEST NUMBER FOUR", font=font, fill="white", anchor="mm")
-    img.save(tmp_path / "f.png")
-    clip = tmp_path / "span.mkv"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-loop", "1", "-i", tmp_path / "f.png", "-t", "2", "-r", "30", "-pix_fmt", "yuv420p", clip],
-        check=True,
-    )
+    span = _drawn_clip(tmp_path, [(y, 44 / H) for y in rows])
     cues = [placed(10.2, 11.8)]
-    assert _lift_for_broll_text(cues, [{"out0": 10.0, "out1": 12.0, "clip": str(clip)}], [], None, CFG, W, H) == "tesseract"
+    assert _lift_for_broll_text(cues, [span], [], None, CFG, W, H) == "tesseract"
     assert cues[0]["slot"] == slot, cues[0]
     assert (cues[0]["text_overlap"] == 0) == (slot != "bottom")
