@@ -1121,11 +1121,11 @@ def wants_captions(ctx: Ctx) -> bool:
 
 def words_given(ctx: Ctx) -> bool:
     """The recording comes with its words. False also when they cannot be read: the stage that reads them says why."""
-    from .stages.transcribe import _sidecar, read_sidecar  # noqa: PLC0415
-
-    given = _sidecar(ctx.take)
+    # not a plain import: every stage's key holds the code that this module imports
+    transcribe = importlib.import_module(".stages.transcribe", __package__)
+    given = transcribe._sidecar(ctx.take)
     try:
-        return given is not None and bool(read_sidecar(given))
+        return given is not None and bool(transcribe.read_sidecar(given))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
