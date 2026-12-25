@@ -29,6 +29,9 @@ KEY = "publish.synthetic_media"
 LOOK_BYTES = 1 << 20  # where files keep their marks: near the start or at the end
 MARKS = (b"trainedAlgorithmicMedia", b"compositeWithTrainedAlgorithmicMedia")  # the press standard's word for it (IPTC, C2PA)
 NAMED_MOST = 6
+# the recording ``rushes voiceover`` writes, and its sound alone (a test keeps them equal). Listed here, not imported, so the
+# code that makes voices stays out of every step's code fingerprint.
+NARRATED = ("screen.mkv", "narration.wav")
 
 
 def marked(path: Path) -> dict | None:
@@ -116,14 +119,12 @@ def _name(file: str) -> str:
 
 def _spoken(take: Path, ing: dict) -> str | None:
     """Who spoke the narration when the voice of the video is the one ``rushes voiceover`` had made; None: a person."""
-    from .voiceover import TAKE_VIDEO  # noqa: PLC0415
-
     try:
         doc = json.loads((take / "voiceover.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     heard = Path(str(ing.get("audio_file") or ing.get("main") or "")).name
-    if not isinstance(doc, dict) or doc.get("generated") is not True or heard not in (TAKE_VIDEO, "narration.wav"):
+    if not isinstance(doc, dict) or doc.get("generated") is not True or heard not in NARRATED:
         return None
     return next((str(x["provider"]) for x in doc.get("lines") or [] if x.get("provider")), "")
 
@@ -176,13 +177,13 @@ def declared(meta: dict, take: Path, outdir: Path, prof: Any, *, settled: bool =
     """The upload details with what the video really shows. ``settled``: the run is over and its details are about to be
     sent, so what somebody decided for that run stays, and a mark that is there is never taken away."""
     items, hand = found(take, outdir, meta.get("thumbnail")), by_hand(prof)
-    was, before = bool(meta["status"].get("containsSyntheticMedia")), meta.get("generated") or {}
+    was, before = bool((meta.get("status") or {}).get("containsSyntheticMedia")), meta.get("generated") or {}
     if settled and hand is None:
         if before.get("by") == "you" or (was and not before):
             hand = was
         elif was and not items:  # the run's own files are gone
             items = [x for x in before.get("items") or [] if x["what"] != "thumbnail" or meta.get("thumbnail")]
-    status = {**meta["status"], "containsSyntheticMedia": bool(items) if hand is None else hand}
+    status = {**(meta.get("status") or {}), "containsSyntheticMedia": bool(items) if hand is None else hand}
     out = {k: v for k, v in meta.items() if k != "generated"} | {"status": status}
     if say := sentence(items, hand):
         out["generated"] = {"by": "rushes" if hand is None else "you", "items": items, "say": say}

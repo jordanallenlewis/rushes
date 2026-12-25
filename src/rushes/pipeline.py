@@ -1963,11 +1963,9 @@ def declare_made_media(ctx: Ctx) -> None:
     the thumbnail too. It stays the package step's result."""
     if not ctx.o("meta.json").is_file():
         return
-    from . import made_media  # noqa: PLC0415
-
     try:
         with _still_made_by(ctx, "out/meta.json"):
-            say = made_media.declare(ctx)
+            say = importlib.import_module(".made_media", __package__).declare(ctx)
     except Exception as e:  # noqa: BLE001 - finished work stands; publishing looks again and stops there
         log(f"WARNING: generated media could not be looked for ({type(e).__name__}: {e}); check the upload details yourself")
         return

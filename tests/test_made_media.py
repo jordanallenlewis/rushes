@@ -132,6 +132,12 @@ def test_a_setting_by_hand_comes_first(run):
     assert run.says() == (False, ""), "taken back, and nothing is generated any more"
 
 
+def test_the_narrated_recording_has_the_name_it_is_written_with():
+    from rushes.voiceover import TAKE_VIDEO
+
+    assert TAKE_VIDEO in M.NARRATED
+
+
 def test_the_default_is_left_to_rushes():
     assert load("talking-head", hardware="cpu").get(M.KEY) == "auto" and M.by_hand(load("talking-head", hardware="cpu")) is None
     assert M.by_hand(load("talking-head", hardware="cpu", overrides=[f"{M.KEY}=false"])) is False
