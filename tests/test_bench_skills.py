@@ -35,7 +35,8 @@ def test_the_judge_is_not_told_which_is_which():
     assert "skill" not in bench.SYSTEM
 
 
-def test_only_the_tested_skills_are_left_out():
+def test_only_the_tested_skills_are_left_out(monkeypatch, tmp_path):
+    monkeypatch.setattr(skill_guides.job_report, "BENCHMARK", tmp_path / "nothing-measured.json")
     before = skill_guides.JOBS
     with bench.without(skill_guides.UPSTREAM_VIDEO_EDITOR):
         block, rows = skill_guides.guidance("storyboard", "short")

@@ -1,0 +1,1 @@
+The studio shows for each AI job which model did it and which editing skills it had, with their version and whether in full or in the short form; an edit made by an agent program keeps the skills the agent read.

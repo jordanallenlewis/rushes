@@ -6,6 +6,7 @@ A leaf on purpose: ``pipeline`` needs it, and what ``pipeline`` imports is in th
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from .artifacts import read_artifact, write_artifact
@@ -43,10 +44,21 @@ def attempts(ctx) -> list[dict]:
     return rows
 
 
-def _save(path: Path, rows: list[dict]) -> None:
+def _evidence(rows: list[dict]) -> list[dict]:
     # An absent field on disk is reserved for old runs that never collected evidence.
-    saved = [{"skills": [], **row} if row["outcome"] in USED and not row.get("legacy") else row for row in rows]
-    jsave(path, saved)
+    return [{"skills": [], **row} if row["outcome"] in USED and not row.get("legacy") else row for row in rows]
+
+
+def _save(path: Path, rows: list[dict]) -> None:
+    jsave(path, _evidence(rows))
+
+
+def of_stage(ctx, stage: str) -> dict:
+    """What a finished step keeps in its own record (``state.json``): who did its AI jobs, with which skills. So the proof
+    goes where the result goes: past a run that was killed, and into another profile of the take."""
+    if stage not in STAGE_JOBS:
+        return {}
+    return {"ai_jobs": _evidence([a for a in ctx._shared.get("ai_jobs", []) if a["job"] in STAGE_JOBS[stage]])}
 
 
 def _kept(path: Path) -> list[dict]:
@@ -59,21 +71,41 @@ def _kept(path: Path) -> list[dict]:
 
 def known(ctx) -> list[dict]:
     """The same list, only read. The questions of the storyboard this edit came from are part of it."""
-    from .pipeline import load_state  # noqa: PLC0415
+    from .pipeline import finished_record, load_state  # noqa: PLC0415
 
-    now = ctx._shared.get("ai_jobs", [])
+    now = [*ctx._shared.get("ai_jobs", []), *agent_rows()]
     asked = {a["job"] for a in now} | {"storyboard", "review"}
+    if AGENT_SKILLS_ENV in os.environ:  # asked for by an agent program: only what this one has read
+        asked.add("agent")
     if "copilot" not in ctx._shared:
         asked.update(("copilot", "critic"))
     ran = ctx._shared.get("ran", set())
-    stages = load_state(ctx)["stages"]
+    stages, recorded = load_state(ctx)["stages"], []
     for stage, jobs in STAGE_JOBS.items():
         status = stages.get(stage, {}).get("status")
         if stage in ran or (status != "done" and (stages or ctx.p("llm.provider") == "none")):
             asked.update(jobs)
+        elif (own := finished_record(stages.get(stage)).get("ai_jobs")) is not None:
+            recorded += [a for a in own if a["job"] not in asked]
+            asked.update(jobs)
     before = [a for a in _kept(ctx.w("ai_jobs.json")) if a["job"] not in asked]
+    before.extend(recorded)
     before.extend(_kept(ctx.w("storyboard") / "work" / "ai_jobs.json"))
     return sorted([*before, *now], key=lambda a: a["job"])
+
+
+AGENT_SKILLS_ENV = "RUSHES_AGENT_SKILLS"  # set by ``rushes.agent.child`` for the command it runs
+
+
+def agent_rows() -> list[dict]:
+    """The agent program that asked for this run, with every editing skill it has read in its session (``rushes_guide``)."""
+    try:
+        given = json.loads(os.environ.get(AGENT_SKILLS_ENV) or "[]")
+        skills = [{k: str(row[k]) for k in ("name", "form", "sha256")} for row in given]
+    except (ValueError, TypeError, KeyError):
+        return []
+    about = {"job": "agent", "service": "agent program", "outcome": "sent", "sent": ["text"], "version": None, "model": None}
+    return [{**about, "skills": skills}] if skills else []
 
 
 def write_own(ctx) -> None:
@@ -99,10 +131,17 @@ def keep_notes(ctx) -> None:
 USED = ("accepted", "sent", "replayed")  # outcomes whose reply went into the edit
 
 
+def _with_its_skills(row: dict, assigned) -> bool:
+    """At least the skills the job has today: a kept answer may have had one that a later measurement took out."""
+    given = {(s.get("name"), s.get("form")) for s in row.get("skills") or []}
+    forms = {form for _, form in given}
+    return forms in ({"short"}, {"full"}) and {name for name, _ in given} >= set(assigned(row["job"], *forms))
+
+
 def without_skills(rows: list[dict]) -> list[str]:
     """The jobs a model did without the editing skills they have. It must be empty: ``skill_guides.select`` never lets
     such a request out."""
-    from .skill_guides import JOBS, matches_assignment  # noqa: PLC0415
+    from .skill_guides import JOBS, assigned  # noqa: PLC0415
 
     bad = (
         a["job"]
@@ -110,7 +149,7 @@ def without_skills(rows: list[dict]) -> list[str]:
         if a["outcome"] in USED
         and JOBS.get(a["job"])
         and ("skills" in a or not a.get("legacy"))
-        and not matches_assignment(a["job"], a.get("skills") or [])
+        and not _with_its_skills(a, assigned)
     )
     return list(dict.fromkeys(bad))
 

@@ -1,5 +1,12 @@
 {
   "order": {},
   "scores": {},
-  "source": "not measured yet"
+  "source": "skills: one small local model, December 2026; services: not measured yet",
+  "excluded": {
+    "storyboard": {
+      "short": {
+        "hook-writing": "d74453b236be6d3a4f269c6f5d739b6718b6a160f6719d4021c3a2515536d0ef"
+      }
+    }
+  }
 }

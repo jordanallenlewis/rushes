@@ -229,27 +229,54 @@ In a conversation about a take every message is one complete request: the skills
 are ever shortened, from the oldest on. A program that keeps its own conversation gets the same things again with every
 tool result ([how-to/mcp.md](how-to/mcp.md)).
 
-In Studio, open **Outputs → Editing skills by job** to see the form and abbreviated source hash.
-The job report includes the complete hashes. If a bundled file is missing or stale, restore the skills
+In Studio, open **Outputs → Editing skills by job** to see who did each job, the form and the start of each source hash.
+The job report includes the complete hashes, also of the house rules (`house`). When an agent program made the edit over
+MCP, the report has a row `agent` with every skill it read in its session. The rows of a step are also kept in its record
+(`state.json`), so a run that was stopped and taken up again still proves who did it. If a bundled file is missing or stale, restore the skills
 directory or reinstall Rushes.
+
+Rules a program can measure are also checked on the result: [editing rules a program checks](reference/editing-rules.md).
 
 ### Measuring the order
 
 Run `uv run python scripts/bench_jobs.py --profile talking-head` from the source tree. Substitute a profile
 with routing enabled to test its permitted services. External calls can use account credit. With routing
 unset the benchmark uses only a detected local server and synthetic inputs, including test pictures.
-Each job table compares correct answers in both choice orders, mean seconds and mean text bytes per
-request without skills, with short forms and with full texts. Additional trials omit one skill at a time.
-Check `variants` and `regressions` in the output. When omission improves the total correct answers across
-services, the report excludes that version for that form and job. If that would leave the job with no skills,
+Each job has four questions of its own, asked twice with the choices swapped. A question counts only when both
+answers are right, so a model that always picks one place scores nothing. Each job table shows the questions answered
+right, mean seconds and mean text bytes per request without skills, with short forms and with full texts. Additional
+trials omit one skill at a time. Check `with_and_without` and `regressions` in the output. When leaving a skill out
+answers at least two more questions, the report excludes that version for that form and job. A service that does not
+answer gets no score. `--jobs` and `--forms` measure a part, which helps with a slow local model. If that would leave the job with no skills,
 Rushes keeps its full assignment. The normal disclosure gate still applies.
 The command writes the date, versions, scores and
 recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
 `--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
 inspect a result without changing the order used by this checkout.
 
-Rushes ships without measured scores, so until you run the profile benchmark your own order applies. Without
-arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
+Rushes ships without measured scores, so until you run the profile benchmark your own order applies.
+
+Measured in December 2026 with one small local model (4 billion parameters, 4 bit), short forms, questions right out of four:
+
+| Job | without skills | with skills |
+| --- | --- | --- |
+| plan | 2 | 2 |
+| retakes | 2 | 2 |
+| package | 4 | 3 |
+| shorts | 1 | 4 |
+| ideas | 3 | 3 |
+| concept | 3 | 3 |
+| copilot | 3 | 3 |
+| critic | 3 | 4 |
+| storyboard | 2 | 2 |
+| notes | 3 | 4 |
+
+Together 26 of 40 without and 30 of 40 with skills. Storyboards got two more questions right without `hook-writing`, so
+the short form of that version is left out of storyboards. Leaving out any other skill changed one question or none, which can be chance. A job with one skill keeps it.
+The full forms and the two jobs that look at pictures were not measured. The questions are few and the model is small, so
+measure again on your own model.
+
+Without arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
 Write that result to another file with `--output`. A small benchmark can check basic choices, but it cannot predict how a viewer will like an edit.
 
 ### Measuring what a skill does to a storyboard

@@ -1095,6 +1095,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "before",
             "asked_key",
             "without_model",
+            "ai_jobs",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1265,6 +1266,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
+        info |= importlib.import_module(".job_report", __package__).of_stage(ctx, st.name)
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
@@ -2254,7 +2256,7 @@ def _run(
                 if failed == ["first_choice"] and read_artifact(ctx.o("qa.json"), "qa")["pass"]:
                     # The only failed proof was repaired. Leave the QA key invalid until the master is checked again.
                     mark(ctx, "qa", "done", key=None)
-        elif jobs:
+        elif jobs or job_report.agent_rows():
             job_report.attempts(ctx)
         if ok and "qa" in names:
             write_features(ctx)

@@ -5,7 +5,7 @@ from io import BytesIO
 
 import pytest
 
-from rushes import disclosure, llm, reply_cache, roles, skills_install
+from rushes import disclosure, llm, reply_cache, roles, skill_guides, skills_install
 from rushes.contract import RushesError
 from tests.test_plan_package_text import _ctx
 
@@ -148,7 +148,7 @@ def test_wire(site, tmp_path, monkeypatch):
 @pytest.mark.parametrize("site", SITES)
 def test_every_call_is_recorded_with_its_model_and_skills(site, tmp_path, monkeypatch):
     """What the run keeps of each call: the job, the model, and every skill with its version and form."""
-    from rushes import job_report
+    from rushes import job_report, skill_guides
 
     job = SITES[site]
     call, ctx = _ready(site, tmp_path, monkeypatch)
@@ -165,7 +165,8 @@ def test_every_call_is_recorded_with_its_model_and_skills(site, tmp_path, monkey
         assert row["model"] or site == "codex"  # Codex chooses its model itself and does not name it
         assert [k["name"] for k in row["skills"]] == EXPECTED[job].split()
         assert {k["form"] for k in row["skills"]} == {"full" if site == "codex" else "short"}
-        assert all(len(k["sha256"]) == 64 for k in row["skills"])
+        for k in row["skills"]:  # the version is the hash of the file a person can look up
+            assert k["sha256"] == hashlib.sha256(skill_guides.source(k["name"]).read_bytes()).hexdigest()
     assert job_report.without_skills(rows) == []
     if site.startswith("style"):
         (told,) = got["ai"]["calls"]  # there is no run to keep it in: the answer itself says it
@@ -343,7 +344,9 @@ def test_direct_job_audit(tmp_path, monkeypatch):
     assert ctx._shared["ai_jobs"][0]["skills"][0]["name"] == "video-use"
 
 
-def test_benchmark_drops_only_measured_regression(tmp_path, monkeypatch):
+@pytest.mark.parametrize("gain", [1, 2])
+def test_benchmark_drops_only_measured_regression(tmp_path, monkeypatch, gain):
+    """A skill goes only when leaving it out answers two more questions, each in both places. One alone is chance."""
     import sys
 
     from rushes import job_report, skill_guides
@@ -352,20 +355,70 @@ def test_benchmark_drops_only_measured_regression(tmp_path, monkeypatch):
     path = tmp_path / "order.json"
     monkeypatch.setattr(job_report, "BENCHMARK", path)
     monkeypatch.setattr(sys, "argv", ["bench_jobs.py", "--profile", "talking-head"])
+    variants = ("short", "full", "baseline", *(f"short/{s}" for s in skill_guides.JOBS["plan"]))
     rows = [
         {
             "job": "plan",
             "service": "local",
             "variant": variant,
-            "outcome": "accepted" if variant == "short/hook-writing" else "failed",
+            "case": case,
+            "outcome": "accepted" if variant == "short/hook-writing" and (case < gain or place == "A") else "failed",
         }
-        for variant in ("short", "full", "baseline", *(f"short/{s}" for s in skill_guides.JOBS["plan"]))
+        for variant in variants
+        for case in range(3)
+        for place in "AB"
     ]
     monkeypatch.setattr(bench_jobs, "trials", lambda *args: rows)
     bench_jobs.main()
-    assert "hook-writing" not in skill_guides.guidance("plan")[0]
+    assert ("hook-writing" in skill_guides.guidance("plan")[0]) is (gain == 1)
     assert "script-structure" in skill_guides.guidance("plan")[0]
     assert "hook-writing" in skill_guides.guidance("shorts")[0]
+    result = json.loads(path.read_text())
+    assert result["with_and_without"] == [
+        {"job": "plan", "service": "local", "questions": len(bench_jobs.CASES["plan"]), "without": 0, "short": 0, "full": 0}
+    ]
+    assert [(r["without"], r["questions"]) for r in result["regressions"]] == [("hook-writing", gain)]
+
+
+def test_a_job_that_does_better_without_any_skill_is_reported(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from scripts import bench_jobs
+
+    path = tmp_path / "order.json"
+    rows = [
+        {"job": "judge", "service": "local", "variant": v, "case": c, "outcome": "accepted" if v == "baseline" else "failed"}
+        for v in ("baseline", "short")
+        for c in range(4)
+        for _ in "AB"
+    ]
+    monkeypatch.setattr(sys, "argv", ["bench_jobs.py", "--profile", "talking-head", "--forms", "short", "--output", str(path)])
+    monkeypatch.setattr(bench_jobs, "trials", lambda *args: rows)
+    bench_jobs.main()
+    assert {"job": "judge", "service": "local", "form": "short", "without": "all skills", "questions": 4} in json.loads(
+        path.read_text()
+    )["regressions"]
+    assert "better with no skills at all" in capsys.readouterr().out
+
+
+def test_a_service_that_does_not_answer_gets_no_score(tmp_path, monkeypatch, capsys):
+    """A server that refused every request once counted as wrong answers, with and without skills alike."""
+    from scripts import bench_jobs
+
+    monkeypatch.setattr(llm, "detect_local", lambda cfg, **kw: ("http://127.0.0.1/v1", "demo", "up"))
+    monkeypatch.setattr(llm._DIRECT, "open", lambda *a, **kw: (_ for _ in ()).throw(OSError("HTTP Error 500")))
+    silent = set()
+    rows = bench_jobs.trials(_ctx(tmp_path), False, ("plan",), ("short",), silent)
+    assert bench_jobs.answered(rows, silent) == [] and silent == {("plan", "local")}
+    assert "plan: local did not answer" in capsys.readouterr().err
+
+
+def test_every_job_has_questions_of_its_own():
+    from scripts import bench_jobs
+
+    assert bench_jobs.CASES.keys() == EXPECTED.keys()
+    asked = [question for rows in bench_jobs.CASES.values() for question, _, _ in rows]
+    assert len(set(asked)) == len(asked) and all(len(rows) >= 4 for rows in bench_jobs.CASES.values())
 
 
 def test_no_local_model_does_not_require_skills(tmp_path, monkeypatch):
@@ -704,3 +757,86 @@ def test_a_job_without_room_for_its_skills_says_so_once(tmp_path, monkeypatch):
     assert kind == "warning" and "Content plan" in text and "2048 tokens" in text
     assert int(text.split("at least ")[1].split()[0]) > 2048
     assert [r["outcome"] for r in ctx._shared["ai_jobs"]] == ["stopped"] * 2
+
+
+def _skills_in_the_request(site, tmp_path, monkeypatch):
+    """What `test_wire` proves for one call, as a function: raises AssertionError when a skill is not in the request."""
+    with monkeypatch.context() as m:
+        test_wire(site, tmp_path, m)
+
+
+@pytest.mark.parametrize("job", EXPECTED)
+def test_removal_from_the_table_is_noticed(job, tmp_path, monkeypatch):
+    """The wire test guards every job: with one skill gone from the table it fails."""
+    from rushes import skill_guides
+
+    site = next(s for s, j in SITES.items() if j == job)
+    names = skill_guides.JOBS[job]
+    monkeypatch.setitem(skill_guides.JOBS, job, names[1:])
+    with pytest.raises((AssertionError, pytest.fail.Exception)):
+        _skills_in_the_request(site, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("damage", ["gone", "empty", "not text"])
+@pytest.mark.parametrize("job", EXPECTED)
+def test_removal_from_the_disk_is_noticed(job, damage, tmp_path, monkeypatch):
+    """A skill that is missing or unreadable stops the job with a fix. Nothing is sent without it."""
+    from rushes import skill_guides
+
+    root = tmp_path / "skills"
+    shutil.copytree(skills_install.skills_root(), root)
+    monkeypatch.setattr(skills_install, "skills_root", lambda: root)
+    name = skill_guides.JOBS[job][-1]
+    path = skill_guides.source(name)
+    path.unlink() if damage == "gone" else path.write_bytes(b"" if damage == "empty" else b"\xff\xfe\x00")
+    monkeypatch.setattr(llm._DIRECT, "open", lambda *a, **kw: pytest.fail("a request went out"))
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 0)
+    provider = llm.Provider({"provider": "openai-compatible", "base_url": "http://127.0.0.1/v1", "job": job})
+    with pytest.raises(RushesError, match=name) as e:
+        provider.complete("s", "u")
+    assert "reinstall rushes" in e.value.fix
+
+
+@pytest.mark.parametrize("form", ["short", "full"])
+def test_licence_and_source_go_with_the_text(form):
+    from rushes import skill_guides as guides
+
+    for job, names in guides.JOBS.items():
+        block = guides.guidance(job, form)[0]
+        for name in names:
+            path = guides.source(name)
+            group = path.parent if name == "video-use" else path.parent.parent
+            repo = next(x for x in (group / "UPSTREAM.md").read_text().splitlines() if "Upstream repository:" in x).split()[-1]
+            licence = next(x for x in (group / "UPSTREAM.md").read_text().splitlines() if "Licence (SPDX):" in x).split()[-1]
+            assert f"{name} ({repo}, {licence})" in block and (group / "LICENSE").read_text().strip()
+
+
+def test_the_record_has_the_version_of_the_house_rules_too(tmp_path, monkeypatch):
+    from rushes import skill_guides
+
+    ctx = _ctx(tmp_path)
+    with disclosure.bound(ctx):
+        roles.record({"job": "plan"}, "local", "sent", True, skills=[{"name": "x", "form": "short", "sha256": "0"}])
+    assert ctx._shared["ai_jobs"][0]["house"] == hashlib.sha256(skill_guides.house().encode()).hexdigest()
+
+
+@pytest.fixture(autouse=True)
+def the_whole_table(request, monkeypatch, tmp_path):
+    """The tests here prove that a request carries every skill of its job; what a measurement leaves out has its own test."""
+    if "shipped" not in request.node.name:
+        monkeypatch.setattr(skill_guides.job_report, "BENCHMARK", tmp_path / "nothing-measured.json")
+
+
+@pytest.mark.parametrize("form", ["short", "full"])
+@pytest.mark.parametrize("job", skill_guides.JOBS)
+def test_the_shipped_measurement_leaves_out_only_the_measured_version(job, form):
+    """An entry holds for one version of a skill: after a change to the skill it is used again until it is measured."""
+    versions = skill_guides.job_report.measurements().get("excluded", {}).get(job, {}).get(form, {})
+    every = skill_guides.JOBS[job]
+    assert set(versions) < set(every)
+    read = skill_guides.full_form if form == "full" else skill_guides.short_form
+    left_out = {n for n, version in versions.items() if read(n)[1][form + "_sha256"] == version}
+    text, rows = skill_guides.guidance(job, form)
+    assert [r["name"] for r in rows] == [n for n in every if n not in left_out]
+    assert [n for n in every if read(n)[0] not in text] == [n for n in every if n in left_out]
+    assert skill_guides.matches_assignment(job, rows)

@@ -131,6 +131,7 @@ def record(
 ) -> None:
     """One attempt of a job, for ``ai_jobs``: who was asked, which model, what was sent and which skills went with it."""
     from .disclosure import current  # noqa: PLC0415
+    from .skill_guides import house_version  # noqa: PLC0415
 
     if cfg.get("job") not in JOBS or not (cfg.get("routing") or outcome in ALWAYS):
         return
@@ -150,7 +151,7 @@ def record(
                 "sent": sent_types if sent else [],
                 "version": version,
                 "model": model or cfg.get("model") or None,
-                **({"skills": skills} if skills and (sent or outcome in ALWAYS) else {}),
+                **({"skills": skills, "house": house_version()} if skills and (sent or outcome in ALWAYS) else {}),
             }
         )
 

@@ -82,6 +82,10 @@ def house() -> str:
     return read(skills_install.skills_root() / "rushes" / "HOUSE.md", "rushes").decode().strip()
 
 
+def house_version() -> str:
+    return sha256(house().encode()).hexdigest()
+
+
 def short_form(name: str) -> tuple[str, dict]:
     path = source(name)
     digest = sha256(read(path, name)).hexdigest()
@@ -308,6 +312,20 @@ def stopped(job: str, error: Exception) -> str:
         ctx.events.notice("warning", f"{text} {fix}")
     log(f"WARNING: {text} {fix}")
     return f"{text} {fix}"
+
+
+def passed_on(job: str, error: Exception, service: str) -> None:
+    """Another service did the job, because the first had no room for its skills: said once per run."""
+    from .disclosure import current  # noqa: PLC0415
+    from .roles import JOBS as ROLES  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    text = f"{ROLES[job].label}: done by {service}, because {error}."
+    log(text)
+    ctx = current()
+    if ctx is not None and job not in (told := ctx._shared.setdefault("skills_passed_on", set())):
+        told.add(job)
+        ctx.events.notice("notice", text)
 
 
 def fingerprint(job: str, cfg: dict | None = None) -> str:

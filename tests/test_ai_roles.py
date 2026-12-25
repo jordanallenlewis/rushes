@@ -346,10 +346,11 @@ def test_draft_audit(sample_take, tmp_path, monkeypatch):
     rec = run_draft(ctx)
     audit = json.loads(ctx.w("draft/qa.json").read_text())
     assert audit["ai_jobs"] == rec["ai_jobs"]
-    from rushes.skill_guides import guidance
+    from rushes.skill_guides import guidance, house_version
 
     assert rec["ai_jobs"][-1] == {
         "skills": guidance("review")[1],
+        "house": house_version(),
         "job": "review",
         "service": "local",
         "version": "demo",
@@ -403,7 +404,7 @@ def test_benchmark_command_drives_routing(monkeypatch, tmp_path):
 
     def complete(self, system, prompt, schema):
         question, first, _ = prompt.splitlines()
-        key, good = next((key, good) for key, (q, good, _) in bench_jobs.CASES.items() if q == question)
+        key, good = next((key, good) for key, rows in bench_jobs.CASES.items() for q, good, _ in rows if q == question)
         if self.cfg["provider"] == CLI:
             self.version = "program/1"
         if (key == "plan") != (self.cfg["provider"] == CLI):
