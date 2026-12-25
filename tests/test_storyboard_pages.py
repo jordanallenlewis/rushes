@@ -61,10 +61,22 @@ def test_a_page_is_suggested_where_the_style_knows_its_address(it):  # noqa: F81
 
 
 def test_a_page_is_suggested_from_what_the_project_knows(it):  # noqa: F811
-    say(it, "The", "harbour")
+    say(it, "the", "Harbour")
     it.do({"do": "brief", "text": "About the wall, see https://www.harbour.org/wall#top."})
     (o,) = offered(it)
     assert o["address"] == "https://www.harbour.org/wall" and "you wrote" in o["why"] and not o["heard"]
+
+
+def test_a_page_is_suggested_from_the_cards_and_the_pages_of_the_project(it):  # noqa: F811
+    (it.take / "edits.json").write_text(json.dumps({"cards": [{"phrase": "the boat", "url": BOAT}]}))
+    (o,) = offered(it)
+    assert o["address"] == BOAT and "this project has" in o["why"]
+    (it.take / "edits.json").unlink()
+    say(it, "Harbour", "Harbour")
+    doc = pages.own(it.take, _screenshot(), address="https://www.harbour.org/wall")
+    pages.take_shot(it.take, doc["id"], (1920, 1080))
+    (o,) = offered(it)
+    assert o["address"] == "https://www.harbour.org/wall" and "showed the page before" in o["why"]
 
 
 @pytest.mark.parametrize("words", [["tides.org"], ["tides", "dot", "org"], ["Tides.org,"]])
@@ -101,6 +113,41 @@ def test_a_suggestion_is_taken_or_left(it, monkeypatch):  # noqa: F811
     it.do({"do": "no_picture", "part": 1})
     assert it.pictures(A) == [] and len(offered(it)) == 1
     it.do({"do": "leave_offer", "offer": offered(it)[0]["id"]})
+    assert offered(it) == []
+
+
+@pytest.mark.parametrize(
+    ("address", "words"),
+    [
+        ("https://www.about.com/", ["am", "about", "to", "go"]),
+        ("https://www.real.org/", ["was", "really", "cold"]),
+        ("https://medium.com/@ann/story", ["a", "medium", "sized", "boat"]),
+    ],
+)
+def test_an_ordinary_word_is_no_site(it, address, words):  # noqa: F811
+    say(it, *words)
+    it.do({"do": "brief", "text": f"See {address}"})
+    assert offered(it) == []
+
+
+@pytest.mark.parametrize(
+    ("words", "address"),
+    [
+        (["red", "dot", "in", "the"], None),
+        (["a", "dot", "at", "noon"], None),
+        (["tides", "dot", "co", "dot", "uk"], "https://tides.co.uk/"),
+        (["docs", "dot", "example", "dot", "org"], "https://docs.example.org/"),
+    ],
+)
+def test_a_dot_is_part_of_an_address_only_in_one(it, words, address):  # noqa: F811
+    say(it, *words)
+    assert [o["address"] for o in offered(it)] == ([address] if address else [])
+
+
+def test_a_page_that_was_left_stays_away_in_every_part(it):  # noqa: F811
+    known(it, cards__sources=[{"phrase": "the", "url": BOAT}])
+    (o,) = offered(it)
+    it.do({"do": "leave_offer", "offer": o["id"]})
     assert offered(it) == []
 
 

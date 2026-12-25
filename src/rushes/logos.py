@@ -17,6 +17,7 @@ import json
 import math
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from PIL import Image
 from .audio.soundscape import licence_problem
 from .cache import read_text_shared
 from .engines.graphics import LOSSLESS
+from .pages import upright
 
 KIND = "logo-card"
 EXTENSIONS = (".png", ".webp", ".jpg", ".jpeg")
@@ -34,6 +36,7 @@ PAD = 0.16  # ground around the logo, in heights of the plate
 ENTER_S, LEAVE_S = 0.3, 0.22
 MIN_S = 1.2
 LIGHT, DARK = (246, 246, 244), (22, 24, 28)  # the plate: the one the logo stands out from
+MIDDLE = (122, 126, 132)
 GAP = 0.02  # to the face, in widths of the frame
 PIXELS = 60_000_000
 
@@ -87,23 +90,34 @@ def files(cfg: dict[str, dict] | None, home: Path) -> list[Path]:
 
 
 def _tokens(text: str) -> list[str]:
-    return [t.removesuffix("'s") for t in re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower().replace("’", "'"))]
+    """The words of a text; what belongs to a name stays with it: "C++", "C#", ".NET"."""
+    text = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
+    return [t.removesuffix("'s") for t in re.findall(r"(?:(?<!\S)\.)?[^\W_]+(?:'[^\W_]+)?[+#]*", text)]
 
 
 def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float, str]]]:
     """Name -> every ``(output time, the words)`` it is said at, in order. ``words``: ``[[t0, t1, text]]`` of the edit. Where
-    one name begins or holds another ("Tern", "Tern Desk"), the longer one is meant."""
-    said = [(t, w) for w in words for t in _tokens(str(w[2]))]
-    tokens, hits = [t for t, _ in said], []
+    one name begins or holds another ("Tern", "Tern Desk"), the longer one is meant. A name does not run over the end of a
+    sentence, unless it has a full stop of its own."""
+    said: list[tuple[str, float, bool]] = []
+    for w in words:
+        own = _tokens(str(w[2]))
+        ends = bool(re.search(r"[.?!][\"')”’]*$", str(w[2])))
+        said += [(t, float(w[0]), ends and k == len(own) - 1) for k, t in enumerate(own)]
+    tokens, hits = [t for t, _, _ in said], []
     for logo in logos:
         for phrase in logo["phrases"]:
             if want := _tokens(phrase):
                 n = len(want)
-                hits += [(k, k + n, logo["name"], phrase) for k in range(len(tokens) - n + 1) if tokens[k : k + n] == want]
+                hits += [
+                    (k, k + n, logo["name"], phrase)
+                    for k in range(len(tokens) - n + 1)
+                    if tokens[k : k + n] == want and ("." in phrase or not any(end for _, _, end in said[k : k + n - 1]))
+                ]
     out: dict[str, list[tuple[float, str]]] = {logo["name"]: [] for logo in logos}
     for a, b, name, phrase in sorted(hits, key=lambda h: (h[0], h[0] - h[1])):
         if not any(x <= a and b <= y and y - x > b - a and other != name for x, y, other, _ in hits):
-            out[name].append((float(said[a][1][0]), phrase))
+            out[name].append((said[a][1], phrase))
     return out
 
 
@@ -112,7 +126,7 @@ def _open(path: Path) -> Image.Image:
     with Image.open(path) as im:
         if im.width * im.height > PIXELS:
             raise ValueError("it is too large")
-        logo = im.convert("RGBA")
+        logo = upright(im)
     box = logo.getchannel("A").getbbox()
     if box is None:
         raise ValueError("it is empty")
@@ -129,11 +143,7 @@ def card(path: Path, W: int, H: int) -> Image.Image:
         if max(max(abs(a - b) for a, b in zip(c, ground)) for c in corners) < 12:
             pad = PAD / 2
     else:
-        small = logo.resize((64, 64))
-        rows = [(p[0] * 0.21 + p[1] * 0.72 + p[2] * 0.07, p[3]) for p in small.get_flattened_data()] if hasattr(
-            small, "get_flattened_data") else [(p[0] * 0.21 + p[1] * 0.72 + p[2] * 0.07, p[3]) for p in small.getdata()]  # fmt: skip
-        light = sum(v * a for v, a in rows) / max(1, sum(a for _, a in rows))
-        ground, pad = (DARK if light > 140 else LIGHT), PAD
+        ground, pad = _plate(logo), PAD
     shape = min(SHAPES[1], max(SHAPES[0], (logo.width / logo.height + 2 * pad) / (1 + 2 * pad)))
     side = AREA * min(W, H)
     h = side / math.sqrt(shape)
@@ -147,6 +157,16 @@ def card(path: Path, W: int, H: int) -> Image.Image:
     plate.alpha_composite(mark, ((w - size[0]) // 2, (h - size[1]) // 2))
     plate.putalpha(_round(w, h, round(h * 0.12)))
     return plate
+
+
+def _plate(logo: Image.Image) -> tuple[int, int, int]:
+    """The ground every part of the logo stands out from: light, dark, or between the two for a logo with both."""
+    import numpy as np  # noqa: PLC0415
+
+    px = np.asarray(logo.resize((64, 64)), np.float32)
+    tone, there = px[..., :3] @ np.array([0.21, 0.72, 0.07], np.float32), px[..., 3]
+    lost = lambda g: float(there[np.abs(tone - g[1]) < 45].sum() / max(1.0, there.sum()))  # noqa: E731
+    return min((LIGHT, DARK, MIDDLE), key=lambda g: (round(lost(g), 1), g is MIDDLE))
 
 
 def _round(w: int, h: int, r: int) -> Image.Image:

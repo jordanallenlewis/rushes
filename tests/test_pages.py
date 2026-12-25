@@ -64,7 +64,7 @@ def _private(host, port, **_):
 
 
 def _site(status=200, kind="text/html", body=b"<p>x</p>", **more):
-    return Site({ARTICLE: (status, {"content-type": kind, **more}, body)})
+    return Site({ARTICLE: (status, {"content-type": f"{kind}; charset=utf-8", **more}, body)})
 
 
 @pytest.mark.parametrize(
@@ -79,6 +79,8 @@ def _site(status=200, kind="text/html", body=b"<p>x</p>", **more):
         (_site(302, location="http://10.0.0.1/"), resolver, "private network"),
         (_site(302, location=ARTICLE), resolver, "in circles"),
         (_site(body=b"x" * (C.MAX_RESPONSE_BYTES + 1)), resolver, "too large"),
+        (_site(302, location="/in?access_token=x"), resolver, "sign-in or a key"),
+        (_site(**{"content-encoding": "gzip"}), resolver, "a form Rushes does not read"),
         (_site(), _private, "private network"),
     ],
 )
@@ -231,7 +233,40 @@ def test_the_move_is_calm_and_ends_clear_of_the_captions(tmp_path, line, out):
     still = how["page"]["still"]
     assert still < 120 and len(set(zip(scale[still:], cx[still:], cy[still:]))) == 1  # it comes to rest
     fastest = max(abs(b - a) * 30 * s for v in (cx, cy) for a, b, s in zip(v, v[1:], scale))
-    assert fastest <= P.SPEED * 1.01
+    assert fastest <= 0.6  # frame widths a second: a fixed number, whatever the module says
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (1080, 1080)])
+def test_every_choice_stays_sharp_and_its_line_clear(tmp_path, size, monkeypatch):
+    """Lines low and high on short and long pages, small and whole parts: never closer than drawn, never under captions."""
+    import random
+
+    seen = []
+    monkeypatch.setattr(P, "_again", lambda doc, folder, image, scale, clip: _blank(image, scale, clip, seen))
+    rng = random.Random(4)
+    for k in range(60):
+        w, h = P.window_of(size)[0], rng.choice([P.window_of(size)[1], 2400, 9000])
+        lw = rng.uniform(40, w * 0.8)
+        line = [rng.uniform(0, w - lw), rng.choice([2, rng.uniform(0, h - 30), h - 26]), lw, 22.0]
+        doc = {"id": f"{k:016x}", "kind": "page", "address": ARTICLE, "landed": ARTICLE, "day": "2026-01-01", "look": "dark", "title": "x",
+               "width": w, "height": h, "window": [w, 720], "lines": [{"text": "x", "box": line}], "notices": 0, "missing": 0}  # fmt: skip
+        monkeypatch.setattr(P, "need", lambda take, key, doc=doc: doc)
+        area = rng.choice([None, P.area_of(doc, size, area=[line[0], line[1] - rng.uniform(0, 400), w, 100])])
+        if area and not (
+            area[0] <= line[0] and line[0] + lw <= area[0] + area[2] and area[1] <= line[1] and line[1] + 22 <= area[1] + area[3]
+        ):
+            area = None
+        shot = P.take_shot(tmp_path, doc["id"], size, line=0, area=area)
+        for band in (BAND, None, (0.1, 0.02, 0.8, 0.15)):
+            how = P.plan(shot, 150, 30, size, band)
+            rows, box = P.F.usable_rows(band), how["page"]["line"]
+            assert how["page"]["end"][2] >= size[0] * 0.98 and how["page"]["end"][2] >= shot["area"][2] * 0.99
+            assert how["focus"]["settled"][0]["clear_of_band"] and rows[0] - 1e-3 <= box[1] and box[1] + box[3] <= rows[1] + 1e-3
+            assert box[2] == pytest.approx(shot["line"]["box"][2] / how["page"]["end"][2], abs=2e-3)  # all of the line shows
+
+
+def _blank(image, scale, clip, seen):
+    Image.new("L", (round(clip["width"] * scale), round(clip["height"] * scale))).save(image, "PNG", compress_level=1)
 
 
 def test_a_short_shot_opens_on_the_part(tmp_path):
@@ -298,3 +333,214 @@ def test_a_part_stays_on_the_page_and_is_never_too_small():
     for bad in ([1, 2, 3], [0, 0, 0, 0], [0, 0, float("nan"), 5]):
         with pytest.raises(RushesError):
             P.area_of(doc, (1920, 1080), area=bad)
+
+
+# ------------------------------------------------------------------------------------- faults found by trying to break it
+def _look(tmp_path, body, **more):
+    return P.look(
+        tmp_path,
+        ARTICLE,
+        look="light",
+        fetcher=_site(body=f"<html><body>{body}</body></html>".encode()),
+        resolver=resolver,
+        **more,
+    )
+
+
+def _said(doc):
+    return [x["text"] for x in doc["lines"]]
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div class='cookie-recipe'><h2>Cookie recipe</h2><p>Bake them. Allow the cookies to cool.</p></div>",
+        "<div style='position:sticky;top:0'>Crumb and Co Cookies Cakes</div><p>Our shop.</p>",
+        "<div class='has-cookie-banner'><p>The page itself.</p></div>",
+    ],
+)
+def test_what_only_speaks_of_cookies_stays(tmp_path, body):
+    doc = _look(tmp_path, body)
+    assert doc["notices"] == 0 and len(_said(doc)) == body.count("<p>") + body.count("<h2>") + ("sticky" in body)
+
+
+@browser
+def test_only_the_notice_goes_and_the_dark_layer_with_it(tmp_path):
+    banner = "<div class='cookie-banner'><p>We use cookies.</p><button>Accept</button></div>"
+    layer = "<div style='position:fixed;inset:0;background:rgba(0,0,0,.8)'></div>"
+    doc = _look(tmp_path, f"<div class='has-cookie-banner'><p>The page itself.</p>{banner}</div>{layer}")
+    assert _said(doc) == ["The page itself."] and doc["notices"] == 1
+    with Image.open(tmp_path / P.KEPT / doc["id"] / "page.jpg") as im:
+        assert min(im.convert("RGB").getpixel((im.width - 5, im.height - 5))) > 240
+
+
+@browser
+def test_text_nobody_can_see_is_no_line(tmp_path):
+    shut = "<div style='max-height:0;overflow:hidden'><p>Hidden answer one two.</p></div>"
+    skip = "<a style='position:absolute;width:1px;height:1px;overflow:hidden'>Skip to content</a>"
+    scrolled = "<div style='height:30px;overflow:auto'><p style='margin:0;height:30px'>First row.</p><p style='margin:0'>Row below.</p></div>"
+    assert _said(_look(tmp_path, f"<h1>Tide</h1>{skip}{shut}<p>Seen below here.</p>{scrolled}")) == [
+        "Tide",
+        "Seen below here.",
+        "First row.",
+    ]
+
+
+@browser
+def test_lines_of_other_scripts_and_inside_words(tmp_path):
+    long = "潮の満ち引きは月の引力によって起こる現象である。" * 8
+    doc = _look(
+        tmp_path,
+        f"<p dir=rtl>שלום עולם טוב</p><p>H<sub>2</sub>O and re<b>al</b>ly <i>good</i> tea</p><p style='width:400px'>{long}</p>",
+    )
+    said = _said(doc)
+    assert said[0] == "שלום עולם טוב" and P.find_line(doc, "שלום עולם") == 0
+    assert said[1] == "H2O and really good tea"
+    assert "".join(said[2:]) == long and len(said) > 5
+    assert all(x["box"][2] <= 420 and x["box"][3] < 40 for x in doc["lines"][2:])
+
+
+@browser
+def test_a_page_opened_again_gives_a_shot_of_the_new_page(tmp_path):
+    old = _look(tmp_path, "<h1>Coins</h1><p>Ten coins today</p>")
+    a = P.take_shot(tmp_path, old["id"], (1280, 720), line=1)
+    new = _look(tmp_path, "<h1>Coins</h1><p>Six coins today</p>", fresh=True)
+    b = P.take_shot(tmp_path, new["id"], (1280, 720), line=1)
+    assert a["file"] != b["file"] and b["line"]["text"] == "Six coins today" and len(P.shots(tmp_path)) == 2
+
+
+@browser
+def test_slow_pictures_do_not_lose_the_page(tmp_path):
+    import time
+
+    page = _site(
+        body=b"<html><body><h1>Quick words</h1>" + b"".join(b"<img src='/%d.png'>" % k for k in range(6)) + b"</body></html>"
+    )
+
+    def slow(url, **given):
+        if url.endswith(".png"):
+            time.sleep(max(0, given["deadline"] - time.monotonic()))
+            raise RuntimeError("request wall-clock deadline exceeded")
+        return page(url, **given)
+
+    begun = time.monotonic()
+    doc = P.look(tmp_path, ARTICLE, fetcher=slow, resolver=resolver)
+    assert _said(doc) == ["Quick words"] and doc["missing"] == 6 and time.monotonic() - begun < 25
+
+
+@browser
+def test_a_page_that_forwards_at_once_is_followed(tmp_path):
+    site = _site(body=b"<html><head><meta http-equiv='refresh' content='0; url=/other'></head><body>x</body></html>")
+    site.pages["https://notes.example.org/other"] = (
+        200,
+        {"content-type": "text/html"},
+        b"<html><body><h1>Here it is</h1></body></html>",
+    )
+    doc = P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver)
+    assert _said(doc) == ["Here it is"] and doc["landed"].endswith("/other")
+    site.pages[ARTICLE] = (200, {"content-type": "text/html"}, b"<meta http-equiv=refresh content='0;url=http://10.0.0.1/'>")
+    with pytest.raises(P.PageError, match="private network"):
+        P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver, fresh=True)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "api-key",
+        "access-key",
+        "access_key",
+        "accesskey",
+        "private_key",
+        "subscription-key",
+        "AWSAccessKeyId",
+        "ticket",
+        "pass",
+        "code",
+        "sid",
+    ],
+)
+def test_every_spelling_of_a_key_is_refused(key):
+    for address in (f"https://example.org/a?{key}=x1", f"https://example.org/a;{key}=x1"):
+        with pytest.raises(P.PageError, match="sign-in or a key"):
+            P.address_of(address)
+
+
+@pytest.mark.parametrize(
+    "address", ["https://example.org/keyboards?q=monkey&page=2", "https://example.org/a?design=x&author=ann"]
+)
+def test_words_that_look_like_a_key_are_none(address):
+    assert P.address_of(address) == address
+
+
+@pytest.mark.parametrize(
+    "beside", ['{"schema":"rushes.page/1","area":[0,0,1,1],"width":10,"height":10}', "[]", '{"schema":"rushes.page/1"}']
+)
+def test_a_damaged_shot_is_left_alone(tmp_path, beside):
+    (tmp_path / P.FOLDER).mkdir()
+    (tmp_path / P.FOLDER / "page-x-00000000.png").write_bytes(_screenshot())
+    (tmp_path / P.FOLDER / "page-x-00000000.png.json").write_text(beside)
+    assert P.shots(tmp_path) == {}
+
+
+@pytest.mark.parametrize("damage", ["own.png", "look.json", "{}", "[]"])
+def test_a_damaged_page_is_not_used(tmp_path, damage):
+    doc = P.own(tmp_path, _screenshot())
+    folder = tmp_path / P.KEPT / doc["id"]
+    (folder / "look.json").write_text(damage) if damage[0] in "{[" else (folder / damage).unlink()
+    with pytest.raises(P.PageError, match="not kept any more"):
+        P.take_shot(tmp_path, doc["id"], (1280, 720))
+    assert P.take_shot(tmp_path, P.own(tmp_path, _screenshot())["id"], (1280, 720))  # given again, it is whole again
+
+
+@browser
+def test_a_page_without_what_was_sent_is_opened_again(tmp_path):
+    doc = _look(tmp_path, "<h1>Tide</h1>")
+    (tmp_path / P.KEPT / doc["id"] / "sent.json").unlink()
+    assert P.take_shot(tmp_path, _look(tmp_path, "<h1>Tide</h1>")["id"], (1280, 720), line=0)
+
+
+def test_screenshots_of_every_kind(tmp_path):
+    with pytest.raises(P.PageError, match="usable size"):
+        P.own(tmp_path, _screenshot((300, 70_000)))
+    with pytest.raises(P.PageError, match="no picture"):
+        P.own(tmp_path, tmp_path / "none.png")
+    assert not list((tmp_path / P.KEPT).glob(".*.new"))
+    deep = Image.new("I;16", (400, 300), 0x8000)
+    deep.save(out := io.BytesIO(), "PNG")
+    doc = P.own(tmp_path, out.getvalue())
+    with Image.open(tmp_path / P.KEPT / doc["id"] / "own.png") as im:
+        assert abs(im.getpixel((9, 9))[0] - 128) < 3
+    assert P.own(tmp_path, out.getvalue(), look="light")["look"] == "light"
+
+
+@browser
+@pytest.mark.parametrize(
+    ("body", "word"),
+    [
+        ("<noscript>You need to enable JavaScript to run this app.</noscript>", "stays empty"),
+        ("<h1>Just a moment...</h1><p>Checking your browser before you go on.</p>", "does not let"),
+        ("<h1>Sign in</h1><form><input type=email><button>Next</button></form>", "sign-in"),
+    ],
+)
+def test_a_page_that_only_stands_in_the_way(tmp_path, body, word):
+    with pytest.raises(P.PageError, match=word):
+        _look(tmp_path, body)
+
+
+@browser
+def test_a_list_named_cookies_stays_and_a_notice_with_a_heading_goes(tmp_path):
+    aside = "<p>Shop</p><aside class='cookie-recipes'>Cookies with nuts. <button>Accept</button> <button>OK</button></aside>"
+    assert _look(tmp_path, aside)["notices"] == 0
+    layer = "<p>Shop</p><div style='position:fixed;inset:0;background:#fff'><h1>Your privacy</h1>We use cookies.<button>Reject all</button></div>"
+    doc = _look(tmp_path, layer, fresh=True)
+    assert doc["notices"] == 1 and _said(doc) == ["Shop"]
+
+
+def test_the_page_itself_counts_towards_the_limit(tmp_path):
+    archive = P._Archive(tmp_path)
+    archive.keep(ARTICLE, 200, {}, b"x" * 1000)
+    budget = C._CardByteBudget(5000)
+    for k in range(2):
+        assert archive({"id": k, "url": ARTICLE}, root=tmp_path, budget=budget)["ok"]
+    assert budget.total == 1000  # once

@@ -203,7 +203,8 @@ In the video the page comes up on that word, moves calmly to the part you chose 
 you say aloud is suggested too, with a note that it was only heard. Nothing is opened until you ask for it.
 
 A cookie notice is taken off the picture; nothing in it is accepted. Rushes does not run a page's programs and never signs in,
-so some pages stay empty. It says so in one sentence: **Use my own screenshot** takes a picture of yours instead. Opening
+so some pages stay empty. It says so in one sentence: **Use my own screenshot** takes a picture of yours instead. One with
+fewer points than the video looks soft; the window tells you. Opening
 an address works on Linux only. On Windows and macOS use a screenshot; the rest is the same.
 
 ## Take out one word, or put it back

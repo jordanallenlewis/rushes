@@ -63,7 +63,7 @@ def apart(a, b):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-@pytest.mark.parametrize("faces", [(FACE,), ([0.05, 0.1, 0.25, 0.4],), ([0.7, 0.1, 0.25, 0.4],), ()])
+@pytest.mark.parametrize("faces", [([0.42, 0.62, 0.16, 0.3],), (FACE,), ([0.05, 0.1, 0.25, 0.4],), ([0.7, 0.1, 0.25, 0.4],), ()])
 def test_two_products_show_each_logo_once_clear_of_face_and_captions(show, faces):
     ctx, doc = show(NAMES, faces=faces)
     rows = doc["logos"]["shown"]
@@ -78,7 +78,7 @@ def test_two_products_show_each_logo_once_clear_of_face_and_captions(show, faces
         assert x0 >= 0.039 and y0 >= 0.059 and x1 <= 0.961 and y1 <= 0.941
         assert all(apart((x0, y0, x1, y1), (f[0], f[1], f[0] + f[2], f[1] + f[3])) for f in faces)
         assert on[r["id"]]["out1"] == r["out1"] == pytest.approx(r["out0"] + 3.0)  # it leaves again
-    if faces:  # beside the face, at its height
+    if faces and faces[0][1] < 0.3:  # beside the face, at its height
         face, box = faces[0], rows[0]["box"]
         assert abs(box["y"] + box["h"] / 2 - face[1] - face[3] / 2) < 0.05
 
@@ -138,11 +138,36 @@ def test_a_file_that_cannot_be_shown_is_named(show, file):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_a_mention_without_room_waits_for_the_next(show):
+def test_a_mention_without_room_waits_for_the_next(show, monkeypatch):
+    from rushes.stages import graphics as G
+
     names = {"Tern Desk": NAMES["Tern Desk"]}
-    everywhere = [0.0, 0.0, 1.0, 0.95]
-    ctx, doc = show(names, faces=(everywhere,))
+    wall = (0.0, 0.0, 1.0, 0.99)
+    monkeypatch.setattr(G, "_faces", lambda ctx, pieces, a, b, segs=None, **k: [wall] if a < 5 else [tuple(FACE)])
+    _, doc = show(names)
+    assert [r["out0"] for r in doc["logos"]["shown"]] == [10.0]  # not at 3 s, where somebody fills the frame
+    monkeypatch.setattr(G, "_faces", lambda *a, **k: [wall])
+    _, doc = show(names)
     assert doc["logos"]["shown"] == [] and "no place clear" in doc["logos"]["skipped"][0]["reason"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_logo_keeps_off_the_marked_line_and_the_text_of_a_clip(show, monkeypatch):
+    from rushes.stages import graphics as G
+
+    names = {"Tern Desk": NAMES["Tern Desk"]}
+    free = show(names)[1]["logos"]["shown"][0]["box"]
+    line = (free["x"], free["y"], free["w"], free["h"])
+    for patch in ("_page_lines", "blocks"):
+        with monkeypatch.context() as m:
+            if patch == "blocks":
+                m.setattr(G._BrollText, "blocks", lambda self, a, b, line=line: [(a, b, line)])
+            else:
+                real = G._read
+                spans = {"spans": [{"out0": 2.0, "out1": 7.0, "picture": {"page": {"line": list(line)}}}]}
+                m.setattr(G, "_read", lambda c, n, d, real=real, spans=spans: spans if n == "broll" else real(c, n, d))
+            box = show(names)[1]["logos"]["shown"][0]["box"]
+        assert apart(corners(box), corners(free)), patch
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -180,3 +205,39 @@ def test_the_logo_is_shown_whole_and_stands_out(tmp_path, size, shape):
         want = (shape[0] - 40) / (shape[1] - 40)
         assert (x1 - x0) / (y1 - y0) == pytest.approx(want, rel=0.12)  # never stretched or cut
         assert x0 > 0 and y0 > 0 and x1 < im.width and y1 < im.height
+
+
+@pytest.mark.parametrize(
+    ("name", "said", "count"),
+    [
+        ("C++", "the plan c works", 0),
+        ("C++", "we wrote it in C++, then", 1),
+        ("C#", "vitamin c", 0),
+        (".NET", "the net is torn", 0),
+        (".NET", "it runs on .NET now", 1),
+        ("Tern Desk", "we saw a tern. Desk work is dull", 0),
+        ("Dr. Paint", "ask Dr. Paint about it", 1),
+        ("Cafe\u0301 Nine", "at Café Nine", 1),
+    ],
+)
+def test_ordinary_words_are_no_name(name, said, count):
+    words = [[k, k + 0.5, w] for k, w in enumerate(said.split())]
+    assert len(LG.mentions(words, [{"name": name, "phrases": [name]}])[name]) == count
+
+
+def test_a_black_and_white_logo_shows_both(tmp_path):
+    im = Image.new("RGBA", (400, 200))
+    ImageDraw.Draw(im).ellipse((0, 0, 190, 199), fill="black")
+    ImageDraw.Draw(im).ellipse((210, 0, 399, 199), fill="white")
+    im.save(tmp_path / "bw.png")
+    card = LG.card(tmp_path / "bw.png", 1920, 1080).convert("L")
+    ground = card.getpixel((card.width // 2, 3))
+    assert 60 < ground < 195
+
+
+def test_a_sideways_photo_of_a_logo_stands_upright(tmp_path):
+    im = Image.new("RGB", (400, 100), "white")
+    exif = im.getexif()
+    exif[0x0112] = 6
+    im.save(tmp_path / "x.jpg", exif=exif)
+    assert LG._open(tmp_path / "x.jpg").size == (100, 400)

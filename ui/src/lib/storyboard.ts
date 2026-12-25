@@ -64,6 +64,8 @@ export interface WebPage {
   width: number; height: number; lines: PageLine[]; notices: number; missing: number;
   /** The largest part of the video's shape, how close one can go, and the part that is shown at first. */
   frame: [number, number]; zoom: number; area: number[];
+  /** The video, in pixels. */
+  size: [number, number];
 }
 export interface PageShot { file: string; address: string; title: string; day: string; look: 'dark' | 'light'; kind: 'page' | 'screenshot'; from: { id: string; area: number[]; line: number | null }; sharp: boolean }
 export interface PagesAnswer { offers: PageOffer[]; can: { ok: boolean; why: string; fix: string }; shots: Record<string, PageShot> }

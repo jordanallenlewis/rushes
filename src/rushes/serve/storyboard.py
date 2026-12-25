@@ -443,6 +443,7 @@ def _open(doc: dict, size: tuple[int, int]) -> dict:
         **doc,
         "lines": lines,
         "frame": list(pages.frame_of(doc, size)),
+        "size": list(size),
         "zoom": pages.MOST_ZOOM,
         "area": pages.area_of(doc, size),
     }

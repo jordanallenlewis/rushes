@@ -667,7 +667,7 @@ async function site(page: Page, s: Board) {
   const height = await own.evaluate(() => document.documentElement.scrollHeight);
   const k = await own.locator('#k').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; });
   await own.close();
-  const doc = { id: 'eae8022619177ffe', kind: 'page', address: 'https://notes.example.org/tides', title: 'Tides of the bay', day: '2026-01-01', look: 'dark', width: 1280, height, frame: [1280, 720], zoom: 2.5, area: [0, 0, 1280, 720], notices: 1, missing: 0,
+  const doc = { id: 'eae8022619177ffe', kind: 'page', address: 'https://notes.example.org/tides', title: 'Tides of the bay', day: '2026-01-01', look: 'dark', width: 1280, height, frame: [1280, 720], zoom: 2.5, area: [0, 0, 1280, 720], size: [1920, 1080], notices: 1, missing: 0,
     lines: [{ text: 'Tides of the bay', box: [260, 82, 304, 44], area: [260, 0, 800, 450] }, { text: 'Low water is at half past four.', box: k, area: [222, k[1] - 220, 836, 470.25] }] };
   const asked = Object.assign([] as Record<string, unknown>[], { k });
   const reply = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -748,6 +748,13 @@ test('a page that is named is suggested, and an address that was only heard says
   const named = page.getByRole('region', { name: 'Pages you name' });
   await expect(named).toContainText(`When “${said[1][0]}” is said: the address is said here; it may be spelled another way`);
   expect(asked).toHaveLength(0); // a suggestion opens nothing
+  // one that was only heard is not opened before somebody has looked at how it is spelled
+  await named.getByRole('button', { name: 'Look at notes.example.org/tides' }).click();
+  const box = page.getByRole('dialog', { name: 'Show a page' });
+  await expect(box).toContainText('Rushes heard this address. Check how it is spelled before you open it.');
+  await expect(box.getByLabel('Address of the page')).toHaveValue('https://notes.example.org/tides');
+  expect(asked).toHaveLength(0);
+  await box.getByRole('button', { name: 'Cancel' }).click();
   await named.getByRole('button', { name: 'Leave out notes.example.org/tides' }).click();
   await expect(named).toHaveCount(0);
   await expect.poll(() => s.ops.at(-1)?.set?.[0].entry).toBe('offers/c0ffee00');
@@ -767,6 +774,7 @@ test('where an address cannot be opened a screenshot can be used, also on a phon
   await box.getByRole('button', { name: 'Use my own screenshot' }).tap();
   await (await chooser).setFiles({ name: 'own.png', mimeType: 'image/png', buffer: Buffer.from('x') });
   await expect(box).toContainText('Your screenshot');
+  await expect(box).toContainText('so it will look soft');
   expect([...asked]).toEqual([{ own: 'PUT' }]);
   await box.getByRole('button', { name: 'Closer' }).tap();
   await shot(page, 'page-picker-phone');

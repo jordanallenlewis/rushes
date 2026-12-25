@@ -560,7 +560,6 @@ class _Look:
                 page = (s.get("picture") or {}).get("page")
                 if still is not None and page and round(n * share) >= page["still"]:  # it went to the part that was chosen
                     x, y, w, h = (round(v) for v in page["end"])
-                    y += min(0, page["past"])
                     still = still[max(0, y) : y + h, max(0, x) : x + w]
                 if seen is None or still is None:
                     continue

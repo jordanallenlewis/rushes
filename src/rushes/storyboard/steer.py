@@ -446,7 +446,9 @@ def _page(t: Table, c: dict, row: dict) -> tuple[list[dict], str]:
     picture = {k: c[k] for k in ("part", "word", "seconds", "which", "also") if k in c}
     name = strategy.clip(got["title"] or got["address"], 40)
     shows = pages.shows(got)
-    return _picture(t, {**picture, "do": "page", "file": got["file"], "shows": shows}, row), f"Shows the page “{name}”"
+    return _picture(
+        t, {**picture, "do": "page", "file": got["file"], "shows": shows}, row
+    ), f"Shows the page “{name}”{pages.soft(got)}"
 
 
 def _offer(t: Table, c: dict) -> tuple[list[dict], str]:

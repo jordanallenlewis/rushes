@@ -19,17 +19,19 @@ Invariants:
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import math
 import re
 import shutil
 import sys
 import time
+import unicodedata
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from PIL import Image, ImageDraw, ImageOps
 
@@ -51,9 +53,12 @@ MOST_ZOOM = 2.5  # the chosen part is at least 1/2.5 of the page's width
 KEEP_LOOKS = 40
 OWN_MOST = 40 * 1024 * 1024
 OWN_PIXELS = 80_000_000
+OWN_SIDE = 30_000
 REST_S = 0.4  # the whole page stands this long before the move
 SPEED = 0.55  # frame widths per second at most: calmer than a push into a screen recording
 MARK_S = 0.5
+PIECE_S, PIECES_S = 4.0, 14.0  # seconds for one picture or style sheet of a page, and for all of them
+ROOM = 0.35  # of a frame
 SETTLED_S = 0.5  # the marked line has to stand at least this long, else there is no move
 ACCENT = (255, 214, 92)
 OWN_WAY = "Use a screenshot of your own instead."
@@ -61,8 +66,13 @@ _TRACKING = re.compile(
     r"(utm.(source|medium|campaign|term|content|id).*|gclid|fbclid|msclkid|dclid|mc_[ce]id|igshid|ref_src)", re.IGNORECASE
 )
 _SECRET = re.compile(
-    r"(.*(token|secret|passw|pwd|session|signature|credential|apikey|api_key|jwt|oauth).*|auth|key|sig|sid|code|x-amz-.*)", re.IGNORECASE
-)  # fmt: skip
+    r".*(token|secret|passw|pwd|session|signature|credential|apikey|accesskey|privatekey|subscriptionkey|jwt|oauth).*"
+    r"|auth|key|sig|sid|code|pass|ticket|xamz.*"
+)
+
+
+def _is_secret(name: str) -> bool:
+    return bool(_SECRET.fullmatch(re.sub(r"[^a-z0-9]", "", name.casefold())))
 
 
 class PageError(RushesError):
@@ -94,7 +104,7 @@ def address_of(raw: str) -> str:
         raise PageError("This address is in a private network. Rushes opens public pages only.")
     parts = urlsplit(url)
     query = parse_qsl(parts.query, keep_blank_values=True)
-    if any(_SECRET.fullmatch(k) for k, _ in query):
+    if any(_is_secret(k) for k in [k for k, _ in query] + [x.partition("=")[0] for x in parts.path.split(";")[1:]]):
         raise PageError("This address carries a sign-in or a key. Rushes does not open those.")
     kept = [(k, v) for k, v in query if not _TRACKING.fullmatch(k)]
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept) if len(kept) != len(query) else parts.query, ""))
@@ -133,8 +143,8 @@ def window_of(size: tuple[int, int]) -> tuple[int, int]:
 class _Archive:
     """Answers the browser and keeps what it answered; ``only``: from what was kept, and nothing else."""
 
-    def __init__(self, folder: Path, *, only: bool = False):
-        self.folder, self.only = folder, only
+    def __init__(self, folder: Path, *, only: bool = False, until: float = math.inf):
+        self.folder, self.only, self.until = folder, only, until
         self.rows: dict[str, dict] = json.loads((folder / "sent.json").read_text(encoding="utf-8")) if only else {}
         self.missing, self.charged = 0, False
 
@@ -142,6 +152,13 @@ class _Archive:
         name = f"{len(self.rows):03d}.body"
         (self.folder / name).write_bytes(body)
         self.rows[url] = {"status": status, "headers": headers, "body": name}
+
+    def digest(self) -> str:
+        """What the page sent, in a few letters: the same address with other words is another page."""
+        said = hashlib.sha256()
+        for url in sorted(self.rows):
+            said.update(url.encode() + (self.folder / self.rows[url]["body"]).read_bytes())
+        return said.hexdigest()[:16]
 
     def save(self) -> None:
         (self.folder / "sent.json").write_text(json.dumps(self.rows, ensure_ascii=False), encoding="utf-8")
@@ -155,7 +172,11 @@ class _Archive:
                 "error": "source card operation failed",
             }  # fmt: skip
         if row is None:
-            got = C._serve_browser_fetch(message, **given)
+            # one slow picture has a few seconds, all of them together what is left before the page has to be drawn
+            now = time.monotonic()
+            got = C._serve_browser_fetch(
+                message, **{**given, "deadline": min(given["deadline"], now + PIECE_S, max(now, self.until))}
+            )
             self.missing += not got["ok"]
             if got["ok"] and plain:
                 self.keep(url, got["status"], got["headers"], Path(got["body"]).read_bytes())
@@ -175,9 +196,13 @@ def _say(error: object) -> PageError:
     """One clear sentence for what went wrong on the way to a page."""
     if isinstance(error, PageError):
         return error
-    if isinstance(error, (C.BrowserUnavailableError, ImportError)):
-        return PageError("The browser that opens pages is not installed.", _INSTALL)
     what = C.safe_error(error)
+    if isinstance(error, ImportError) or (
+        isinstance(error, C.BrowserUnavailableError)
+        and what != C.UNSUPPORTED_PLAYWRIGHT_ERROR
+        and not C.browser_info()["chromium_exists"]
+    ):
+        return PageError("The browser that opens pages is not installed.", _INSTALL)
     if "resolution failed" in str(error):
         return PageError("There is no page at this address, or this computer is offline.", "Check the address. " + OWN_WAY)
     sentence = {
@@ -185,6 +210,7 @@ def _say(error: object) -> PageError:
         "request wall-clock deadline exceeded": "The page took too long to answer.",
         "response exceeds the byte limit": "The page is too large to open.",
         "card responses exceed the total limit": "The page is too large to open.",
+        "response encoding blocked": "The site answers in a form Rushes does not read.",
         "redirect blocked": "The page sends its readers around in circles.",
         C.NETWORK_CAPTURE_LINUX_ERROR: "Rushes opens a page by its address on Linux only.",
         C.NETWORK_CAPTURE_NAMESPACE_ERROR: "This computer does not let Rushes open pages in a closed room of their own.",
@@ -193,11 +219,12 @@ def _say(error: object) -> PageError:
     return PageError(sentence)
 
 
-def _first(url: str, *, resolver: Any, fetcher: Any, deadline: float) -> tuple[str, Any]:
+def _first(url: str, *, resolver: Any, fetcher: Any, deadline: float, hops: int = 3) -> tuple[str, Any]:
     """The page itself, asked for before a browser starts: where it ended up and what it sent."""
     at = [url]
 
     def follow(current: str, **given: Any) -> Any:
+        address_of(current)  # where it leads is held to the same rules, before it is asked for
         at[0] = current
         return (fetcher or C._fetch_once)(current, **given)
 
@@ -207,6 +234,11 @@ def _first(url: str, *, resolver: Any, fetcher: Any, deadline: float) -> tuple[s
         url, method="GET", headers=headers, body=None, resolver=resolver, fetcher=follow, clock=time.monotonic,
         card_deadline=deadline, budget=C._CardByteBudget(C.MAX_CARD_BYTES),
     )  # fmt: skip
+    if next((v for k, v in got.headers.items() if k.casefold() == "content-encoding"), "").strip().casefold() not in (
+        "",
+        "identity",
+    ):
+        raise ValueError("unsupported response content encoding")
     if got.status in (401, 407):
         raise PageError("This page asks for a sign-in. Rushes never signs in anywhere.")
     if got.status == 403 or got.status == 429:
@@ -220,7 +252,22 @@ def _first(url: str, *, resolver: Any, fetcher: Any, deadline: float) -> tuple[s
         raise PageError("This address is a file, not a page.", "Save it and add a picture of it. " + OWN_WAY)
     if not got.body.strip():
         raise PageError("This page is empty.")
-    return C._normalize_request_url(at[0])[0], got
+    landed = C._normalize_request_url(at[0])[0]
+    if hops and (on := _forwards(got.body)):
+        return _first(urljoin(landed, on), resolver=resolver, fetcher=fetcher, deadline=deadline, hops=hops - 1)
+    return landed, got
+
+
+_REFRESH = re.compile(rb"<meta\b[^>]*http-equiv\s*=\s*[\"']?refresh\b[^>]*>", re.IGNORECASE)
+
+
+def _forwards(body: bytes) -> str:
+    """Where a page sends its reader on by itself within three seconds, or ""."""
+    for tag in _REFRESH.findall(body[:200_000]):
+        said = html.unescape(tag.decode("utf-8", "replace"))
+        if got := re.search(r"content\s*=\s*[\"']?\s*(\d+)[\d.]*\s*[;,]\s*url\s*=\s*['\"]?([^'\">\s]+)", said, re.IGNORECASE):
+            return got[2] if int(got[1]) <= 3 else ""
+    return ""
 
 
 def look(
@@ -243,11 +290,9 @@ def look(
     try:
         until = time.monotonic() + C.MAX_CARD_SECONDS
         landed, got = _first(url, resolver=resolver, fetcher=fetcher, deadline=until)
-        address_of(landed)  # where it led is held to the same rules
-        archive = _Archive(tmp)
-        archive.keep(
-            landed, got.status, C._sanitize_response_headers(got.headers), C._strip_resource_hints(got.body, got.headers)
-        )
+        archive = _Archive(tmp, until=time.monotonic() + PIECES_S)
+        body = _REFRESH.sub(b"", C._strip_resource_hints(got.body, got.headers))
+        archive.keep(landed, got.status, C._sanitize_response_headers(got.headers), body)
         left = max(1, int((until - time.monotonic()) * 1000))
         ask = {"operation": "page", "url": landed, "look": look, "width": window[0], "height": window[1], "timeout_ms": left}
         page = C._run_browser(
@@ -264,7 +309,7 @@ def look(
             "id": key, "kind": "page", "address": url, "landed": landed, "day": day, "look": look,
             "title": page["title"] or shown_address(url), "width": window[0], "height": page["height"], "window": list(window),
             "lines": [{"text": x["text"], "box": [round(float(x[k]), 1) for k in "xywh"]} for x in page["lines"]],
-            "notices": int(page["notices"]), "missing": archive.missing,
+            "notices": int(page["notices"]), "missing": archive.missing, "sent": archive.digest(),
         }  # fmt: skip
         (tmp / "look.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         _put(tmp, folder)
@@ -277,15 +322,31 @@ def look(
     return doc
 
 
+_EMPTY = "This page stays empty without running its own programs, which Rushes does not do."
+_PROGRAMS = re.compile(
+    r"(enable|turn on|activate|requires?|needs?|without)\W+(\w+\W+){0,2}javascript|javascript\W+(\w+\W+){0,3}(required|disabled|enabled)",
+    re.IGNORECASE,
+)
+_GUARD = re.compile(
+    r"just a moment|checking (your browser|if the site)|verify(ing)? (that )?you are (a )?human|are you a robot|unusual traffic",
+    re.IGNORECASE,
+)
+
+
 def _readable(page: dict, picture: Image.Image) -> None:
     """Refuse a picture that is not the page: nothing on it, or a form to sign in."""
     said = sum(len(x["text"]) for x in page["lines"])
     if page["password"] and said < 600:
         raise PageError("This page asks for a sign-in. Rushes never signs in anywhere.")
+    words = " ".join(x["text"] for x in page["lines"])
+    if said < 500 and _GUARD.search(words):
+        raise PageError("The site does not let Rushes open this page.")
+    if said < 500 and _PROGRAMS.search(words):
+        raise PageError(_EMPTY)
     small = picture.convert("L").resize((64, 64))
     tones = small.tobytes()
     if said < 20 and max(tones) - min(tones) < 24:
-        raise PageError("This page stays empty without running its own programs, which Rushes does not do.")
+        raise PageError(_EMPTY)
 
 
 def _put(tmp: Path, folder: Path) -> None:
@@ -308,8 +369,12 @@ def kept(take: Path, key: str) -> dict | None:
     if not ID.fullmatch(key) or folder.is_symlink():
         return None
     try:
-        return json.loads((folder / "look.json").read_text(encoding="utf-8")) if (folder / "page.jpg").is_file() else None
-    except (OSError, ValueError):
+        doc = json.loads((folder / "look.json").read_text(encoding="utf-8"))
+        texts = all(isinstance(doc[k], str) for k in ("id", "kind", "address", "landed", "day", "look", "title"))
+        whole = texts and doc["width"] > 0 and doc["height"] > 0 and all(len(x["box"]) == 4 and x["text"] for x in doc["lines"])
+        there = ["page.jpg", "own.png"] if doc["kind"] == "screenshot" else ["page.jpg", "sent.json"]
+        return doc if whole and all((folder / n).is_file() for n in there) else None
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -319,26 +384,39 @@ def need(take: Path, key: str) -> dict:
     return doc
 
 
+def upright(im: Image.Image) -> Image.Image:
+    """A picture as RGBA, turned the way its camera held it; 16 bits of grey become 8, not white."""
+    if im.mode.startswith("I"):
+        import numpy as np  # noqa: PLC0415
+
+        deep = np.asarray(im).astype(np.float32)
+        im = Image.fromarray((deep / (257 if deep.max() > 255 else 1)).clip(0, 255).astype("uint8"))
+    return ImageOps.exif_transpose(im).convert("RGBA")
+
+
 def own(take: Path, picture: Path | bytes, *, address: str = "", look: str = "dark") -> dict:
     """A screenshot of the person's own in place of a page Rushes cannot open; like ``look``, without the network."""
     import io  # noqa: PLC0415
 
     url = address_of(address) if address else ""
-    data = picture if isinstance(picture, bytes) else Path(picture).read_bytes()
+    try:
+        data = picture if isinstance(picture, bytes) else Path(picture).read_bytes()
+    except OSError:
+        raise PageError("There is no picture with this name.", "Check the name of the file.") from None
     if len(data) > OWN_MOST:
         raise PageError("This picture is too large.", f"Use one of at most {OWN_MOST >> 20} MB.")
     try:
         with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as im:
-            if im.width * im.height > OWN_PIXELS or min(im.size) < 64:
+            if im.width * im.height > OWN_PIXELS or min(im.size) < 64 or max(im.size) > OWN_SIDE:
                 raise PageError("This picture does not have a usable size.", "Use a screenshot of the page.")
-            flat = ImageOps.exif_transpose(im).convert("RGBA")
+            flat = upright(im)
     except PageError:
         raise
     except Exception:  # noqa: BLE001 - Pillow has a dozen ways to say it
         raise PageError("This is not a picture.", "Use a PNG, JPEG or WebP file.") from None
     page = Image.new("RGB", flat.size, "white")
     page.paste(flat, mask=flat.getchannel("A"))
-    key = hashlib.sha256(data + url.encode()).hexdigest()[:16]
+    key = hashlib.sha256(data + f"{url}\n{look}".encode()).hexdigest()[:16]
     folder = Path(take) / KEPT / key
     if (old := kept(take, key)) is None:
         tmp = folder.with_name(f".{key}.{time.time_ns()}.new")
@@ -358,7 +436,7 @@ def own(take: Path, picture: Path | bytes, *, address: str = "", look: str = "da
 # ---------------------------------------------------------------------------------------------- the part that is shown
 def find_line(doc: dict, words: str) -> int:
     """The line of the page that says ``words``; refused where none or more than one does."""
-    norm = lambda s: " ".join(re.findall(r"\w+", s.casefold()))  # noqa: E731
+    norm = lambda s: " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", s).casefold()))  # noqa: E731
     want = norm(words)
     rows = [k for k, x in enumerate(doc["lines"]) if want and f" {want} " in f" {norm(x['text'])} "]
     exact = [k for k in rows if norm(doc["lines"][k]["text"]) == want]
@@ -414,17 +492,20 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
     if box and not (box[0] >= part[0] - 1 and box[1] >= part[1] - 1 and box[0] + box[2] <= part[0] + part[2] + 1
                     and box[1] + box[3] <= part[1] + part[3] + 1):  # fmt: skip
         raise RushesError("usage", "the marked line is outside the part you show", fix="show a larger part, or mark no line")
-    x, y, _, _ = _fitted(part[0] + part[2] / 2 - fw / 2, part[1] + part[3] / 2 - fh / 2, fw, fh, doc["width"], doc["height"])
-    x, y = math.floor(x), math.floor(y)
     zoom = fw / part[2]
+    room = fh * min(ROOM, max(0.0, (0.5 + ROOM) / zoom - 0.5))  # more of the page above and below: the captions need a place
+    x, _, _, _ = _fitted(part[0] + part[2] / 2 - fw / 2, 0, fw, fh, doc["width"], doc["height"])
+    top = _fitted(0, part[1] + part[3] / 2 - fh / 2, fw, fh, doc["width"], doc["height"])[1]
+    x, y = math.floor(x), math.floor(max(0.0, top - room))
+    wide, high = math.floor(fw), math.floor(min(float(doc["height"]), top + fh + room)) - y
     folder = Path(take) / KEPT / key
     out = Path(take) / FOLDER
     if doc["kind"] == "page":
         scale = max(1.0, size[0] * zoom / fw)
-        clip = {"x": x, "y": y, "width": math.floor(fw), "height": math.floor(fh)}
+        clip = {"x": x, "y": y, "width": wide, "height": high}
     else:
         scale, clip = 1.0, {}
-    ident = [doc["id"], doc["day"], [round(v, 1) for v in part], line, list(size)]
+    ident = [doc["id"], doc.get("sent"), doc["day"], [round(v, 1) for v in part], line, list(size)]
     name = f"page-{_slug(doc)}-{rev_of(ident)}.png"
     if (old := shot_of(out / name)) is not None:
         return old
@@ -436,9 +517,9 @@ def take_shot(take: Path, key: str, size: tuple[int, int], *, area: list[float] 
                 got = im.size
         else:
             with Image.open(folder / "own.png") as im:
-                im.crop((x, y, x + math.floor(fw), y + math.floor(fh))).save(tmp, format="PNG")
-            got = (math.floor(fw), math.floor(fh))
-        k = got[0] / math.floor(fw)
+                im.crop((x, y, x + wide, y + high)).save(tmp, format="PNG")
+            got = (wide, high)
+        k = got[0] / wide
         rel = lambda b: [round(v, 2) for v in ((b[0] - x) * k, (b[1] - y) * k, b[2] * k, b[3] * k)]  # noqa: E731
         side = {
             "schema": "rushes.page/1", "file": name, "kind": doc["kind"], "address": doc["address"], "day": doc["day"],
@@ -479,7 +560,9 @@ def shot_of(path: Path) -> dict | None:
         return None
     try:
         got = json.loads(beside.read_text(encoding="utf-8"))
-        fine = got["schema"] == "rushes.page/1" and len(got["area"]) == 4 and got["width"] > 0 and got["height"] > 0
+        texts = all(isinstance(got[k], str) for k in ("address", "day", "title", "look", "kind"))
+        fine = got["schema"] == "rushes.page/1" and texts and len(got["area"]) == 4 and got["width"] > 0 and got["height"] > 0
+        fine = fine and "sharp" in got and "id" in got["from"] and (got["line"] is None or len(got["line"]["box"]) == 4)
         return {**got, "file": path.name} if fine and path.is_file() else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -500,60 +583,53 @@ def file_of(take: Path, name: str) -> Path | None:
 # ------------------------------------------------------------------------------------------------------ in the video
 def plan(shot: dict, frames: int, fps: float, out: tuple[int, int], band: tuple | None) -> dict:
     """How the shot moves in ``frames`` frames, in the words of ``broll_focus.plan`` (what qa reads), and under ``page``
-    what ``frames`` draws. ``band``: the strip of the captions, which the line and the chosen part stay clear of."""
-    rows, tries = F.usable_rows(band), [0.0]
-    if shot.get("line") and band is not None:  # a line at the very end of a page: the page is scrolled past its end
-        tries += [k / 20 * (1 if rows[0] <= 0 else -1) for k in range(1, 9)]
-    got = {}
-    for past in tries:
-        got = _plan(shot, frames, fps, out, rows, past)
-        if got["focus"]["settled"][0]["clear_of_band"]:
-            break
-    return got
-
-
-def _plan(shot: dict, frames: int, fps: float, out: tuple[int, int], rows: tuple[float, float], past: float) -> dict:
-    """``plan`` with ``past`` of a frame of plain ground below the page's end (below 0: above its start)."""
-    W, H = out
-    sw = min(float(shot["width"]), shot["height"] * W / H)
-    extra = round(past * sw * H / W)
-    shot = {**shot, "height": shot["height"] + abs(extra)}
-    if extra < 0:
-        down = lambda b: [b[0], b[1] - extra, b[2], b[3]]  # noqa: E731
-        line_ = shot.get("line")
-        shot |= {"area": down(shot["area"]), "line": {**line_, "box": down(line_["box"])} if line_ else None}
-    view = _fitted(shot["area"][0] + shot["area"][2] / 2 - sw / 2, shot["area"][1] + shot["area"][3] / 2 - sw * H / W / 2,
-                   sw, sw * H / W, shot["width"], shot["height"])  # fmt: skip
-    rel = lambda b: [(b[0] - view[0]) / view[2], (b[1] - view[1]) / view[3], b[2] / view[2], b[3] / view[3]]  # noqa: E731
-    area = rel(shot["area"])
-    line = rel(shot["line"]["box"]) if shot.get("line") else None
-    whole = (0.0, 0.0, 1.0, 1.0)
-    want, clear = F.target(area, whole, rows, 1.0, 4.0)
-    if line is not None and not F.clear_of_rows(line, want, rows):  # the part does not fit above the captions: its line does
-        want, clear = F.target(line, whole, rows, 0.8, 4.0)
-    elif line is not None:
-        clear = True
+    what ``frames`` draws. ``band``: the strip of the captions. The chosen part is shown clear of it where it fits, and the
+    line always: the frame moves up or down for that, past the end of the page if it must. It never goes closer than the
+    chosen part, for which the picture was drawn: so it stays sharp."""
+    shape = out[1] / out[0]
+    rows = F.usable_rows(band)
+    ax, ay, aw, ah = shot["area"]
+    line = shot["line"]["box"] if shot.get("line") else None
+    sw = min(float(shot["width"]), shot["height"] / shape)
+    w = min(sw, max(aw / max(0.2, rows[1] - rows[0]), aw))
+    h = w * shape
+    x = min(max(0.0, ax + aw / 2 - w / 2), shot["width"] - w)
+    y = min(max(0.0, ay + ah / 2 - (rows[0] + rows[1]) / 2 * h), max(0.0, shot["height"] - h))
+    if line is not None:  # a little air between the marker and the captions
+        air = min(0.02 * h, max(0.0, ((rows[1] - rows[0]) * h - line[3]) / 2))
+        y = max(y, line[1] + line[3] + air - rows[1] * h)
+        y = min(y, line[1] - air - rows[0] * h)
+    sh = sw * shape
+    # the frame it starts with: the page around the part, as much of it on the page as there is
+    vx = min(max(0.0, x + w / 2 - sw / 2), shot["width"] - sw)
+    vy = min(max(0.0, y + h / 2 - sh / 2), max(0.0, shot["height"] - sh))
+    vy = max(min(vy, y), y + h - sh)
+    end = (sw / w, (x + w / 2 - vx) / sw, (y + h / 2 - vy) / sh)
+    want = IDENTITY if end[0] < 1.0 + 1e-6 else end
+    rel = lambda b: [(b[0] - vx) / sw, (b[1] - vy) / sh, b[2] / sw, b[3] / sh]  # noqa: E731
+    box = rel(line or shot["area"])
     rest, mark = round(REST_S * fps), round(MARK_S * fps) if line else 0
     move = None if F._same(IDENTITY, want) else F._move(IDENTITY, want, rest, fps, SPEED)
     if move is not None and move.f1 + mark + round(SETTLED_S * fps) > frames:
         move = None  # no time to travel: it opens on the part
     still = move.f1 if move else 0
     moves = [F._as_move(move)] if move else []
-    if want[0] > 1.0 + 1e-9:
+    if want[0] > 1.0:
         moves.append(F._as_move(F.Seg(still, max(frames, still + 1), want[0], want[0], want[1:], want[1:], "linear")))
-    box = line or area
+    clear = line is None or F.clear_of_rows(box, want, rows)
     settled = F._settled({"t": 0.0, "frame": 0}, box, want, rows, clear, still)
-    settled["phone_px"] = max(settled["phone_px"], round(F.shown_box(area, want)[2] * F.PHONE_W, 1))
-    x, y, w, h = view[0] + (want[1] - 0.5 / want[0]) * view[2], view[1] + (want[2] - 0.5 / want[0]) * view[3], view[2] / want[0], view[3] / want[0]  # fmt: skip
+    if line is None:  # nothing is marked: the captions may lie over the lower end of a part that is as large as the frame
+        settled["clear_of_band"] = True
+    settled["phone_px"] = max(settled["phone_px"], round(F.shown_box(rel(shot["area"]), want)[2] * F.PHONE_W, 1))
     return {
         "focus": {
             "moves": moves, "settled": [settled], "left_out": [], "fill": 1.0, "rows": [round(r, 4) for r in rows],
             "speed": SPEED, "source": "page",
         },
         "page": {
-            "view": [round(v, 3) for v in view], "end": [round(v, 3) for v in (x, y, w, h)], "still": still,
+            "view": [round(v, 3) for v in (vx, vy, sw, sh)], "end": [round(v, 3) for v in (x, y, w, h)], "still": still,
             "mark": [min(frames - 1, still + (2 if move else round(0.2 * fps))), mark] if line else None,
-            "line": F.shown_box(line, want) if line else None, "past": extra,
+            "line": F.shown_box(box, want) if line else None,
         },
     }  # fmt: skip
 
@@ -566,13 +642,14 @@ def frames(picture: Path, how: dict, count: int, out: tuple[int, int], *, worker
     states = sample(F.segments(how["focus"]["moves"]), count)
     with Image.open(picture) as im:
         full = im.convert("RGB")
-    if past := page.get("past"):  # the ground of the page goes on where the page ends
-        row = full.crop((0, full.height - 1, full.width, full.height) if past > 0 else (0, 0, full.width, 1))
-        ground = max(row.getcolors(full.width) or [(1, (0, 0, 0))])[1]
-        longer = Image.new("RGB", (full.width, full.height + abs(past)), ground)
-        longer.paste(full, (0, max(0, -past)))
-        full = longer
     vx, vy, vw, vh = page["view"]
+    above, below = max(0, math.ceil(-vy)), max(0, math.ceil(vy + vh - full.height))
+    if above or below:  # the ground of the page goes on where the page ends
+        row = full.crop((0, full.height - 1, full.width, full.height) if below else (0, 0, full.width, 1))
+        ground = max(row.getcolors(full.width) or [(1, (0, 0, 0))])[1]
+        longer = Image.new("RGB", (full.width, above + full.height + below), ground)
+        longer.paste(full, (0, above))
+        full, vy = longer, vy + above
 
     def at(k: int) -> Image.Image:
         s, cx, cy = (float(v[k]) for v in states)

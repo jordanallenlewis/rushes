@@ -249,58 +249,107 @@ def _capture(request: dict) -> dict:
         _stop_quietly(pw, manager)
 
 
-# What a page shows of a cookie or consent notice: a layer over the page, or a box named like one, whose words say so and
-# that holds none of the page's own text. It is taken off the picture; nothing in it is pressed, so nothing is accepted.
+# What a page shows of a cookie or consent notice: a box over the page, or one named like a notice, whose words speak of
+# cookies or consent, with a button to accept or refuse, and that holds none of the page's own text. It is taken off the
+# picture, and with it an empty layer that covers the page; nothing in it is pressed, so nothing is accepted.
 _NOTICE_JS = r"""
 () => {
   const says = /cookie|consent|gdpr|dsgvo|einwillig|rgpd|privacy (choices|settings|preferences)/i;
   const named = /cookie|consent|gdpr|onetrust|cmp-|privacy-(banner|notice)/i;
-  let hidden = 0;
-  for (const e of [...document.body.querySelectorAll('*')].slice(0, 20000)) {
-    if (!e.isConnected || !e.checkVisibility()) continue;
-    const style = getComputedStyle(e), over = ['fixed', 'sticky'].includes(style.position)
-      || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
-    const called = named.test(e.id + ' ' + (e.getAttribute('class') || ''));
-    if (!over && !called) continue;
+  // a box that only has the name has to say more: a list of recipes may be called cookies too
+  const plain = /(we|site|website|page|us(e|es|ing)|our|store|set|policy|settings|preferences|third.party)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
+  const presses = /^\W*(accept|agree|allow|reject|decline|refuse|deny|akzept|zustimm|ablehn|accepter|refuser|aceptar|rechazar|ok\b|got it|i understand|only necessary|necessary only)/i;
+  const all = [...document.body.querySelectorAll('*')].slice(0, 20000);
+  const over = e => getComputedStyle(e).position === 'fixed' || getComputedStyle(e).position === 'sticky'
+    || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
+  const notice = e => {
+    if (!e.checkVisibility() || e.matches('main, article, nav, h1') || e.querySelector('main, article, nav')) return false;
     const text = e.innerText || '';
-    if (!text.trim() || text.length > 4000 || !says.test(text) || e.querySelector('h1, main, article, nav')) continue;
-    if (e.matches('main, article, nav, h1, body')) continue;
-    if (!over && !/accept|agree|allow|reject|decline|akzept|ablehn|accepter|refuser|\bok\b|got it/i.test(text)) continue;
-    e.style.setProperty('display', 'none', 'important');
-    hidden++;
+    if (!text.trim() || text.length > 4000 || !says.test(text) || ((!over(e) || e.querySelector('h1')) && !plain.test(text))) return false;
+    return [...e.querySelectorAll('button, a, [role=button], input[type=submit], input[type=button]')]
+      .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && presses.test(t); });
+  };
+  const found = all.filter(e => notice(e) && (over(e) || named.test(e.id + ' ' + (e.getAttribute('class') || ''))));
+  // of boxes in boxes: the outermost one that lies over the page, else the innermost
+  const go = found.filter(e => over(e) ? !found.some(o => o !== e && over(o) && o.contains(e)) : !found.some(o => o !== e && (e.contains(o) || (over(o) && o.contains(e)))));
+  for (const e of go) e.style.setProperty('display', 'none', 'important');
+  if (go.length) {
+    for (const e of all) {
+      if (!e.checkVisibility() || getComputedStyle(e).position !== 'fixed' || (e.innerText || '').trim() || e.querySelector('img, video, svg, canvas')) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95) e.style.setProperty('display', 'none', 'important');
+    }
+    for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important');
   }
-  if (hidden) for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important');
-  return hidden;
+  return go.length;
 }
 """
 
-# The lines of text of a page, as the browser broke them, each with its box in CSS pixels.
+# The lines of text of a page that can be seen, as the browser broke them, each with its box in CSS pixels.
 _LINES_JS = r"""
 ({most, height}) => {
   const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const block = e => { while (e && e !== document.body && getComputedStyle(e).display.startsWith('inline')) e = e.parentElement; return e; };
-  let node, last = null, n = 0;
+  const clips = new Map();
+  // the boxes around an element that cut off what does not fit in them
+  const cut = e => {
+    if (!e || e === document.body || e === document.documentElement) return [];
+    if (!clips.has(e)) {
+      const s = getComputedStyle(e), more = cut(e.parentElement);
+      clips.set(e, s.overflowX !== 'visible' || s.overflowY !== 'visible' ? [e.getBoundingClientRect(), ...more] : more);
+    }
+    return clips.get(e);
+  };
+  const seen = (r, e) => { const x = r.x + r.width / 2, y = r.y + r.height / 2; return cut(e).every(c => x >= c.left && x <= c.right && y >= c.top && y <= c.bottom); };
+  let node, last = null, n = 0, gap = false;
+  const put = (text, r, own) => {
+    if (r.width < 1 || r.height < 4) return;
+    const x = r.x + scrollX, y = r.y + scrollY;
+    if (y < 0 || y + r.height > height || x < 0 || x + r.width > innerWidth + 1) return;
+    const apart = last ? Math.max(x - last.x - last.w, last.x - x - r.width) : 0;
+    if (last && last.own === own && Math.abs(y + r.height / 2 - last.y - last.h / 2) < Math.max(r.height, last.h) / 2 && apart >= -2 && apart < 4 * r.height) {
+      const x1 = Math.max(last.x + last.w, x + r.width), y1 = Math.max(last.y + last.h, y + r.height);
+      last.x = Math.min(last.x, x); last.y = Math.min(last.y, y);
+      last.text += (gap ? ' ' : '') + text; last.w = x1 - last.x; last.h = y1 - last.y;
+    } else out.push(last = {own, text, x, y, w: r.width, h: r.height});
+    gap = false;
+  };
+  const range = document.createRange();
+  const box = (a, b) => { range.setStart(node, a); range.setEnd(node, b); return [...range.getClientRects()].filter(r => r.width > 0); };
   while ((node = walk.nextNode()) && out.length < most && n < 40000) {
-    const parent = node.parentElement;
-    if (!parent || !node.nodeValue.trim() || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+    const parent = node.parentElement, value = node.nodeValue;
+    if (!parent || ['SCRIPT', 'STYLE', 'TEMPLATE'].includes(parent.tagName)) continue;
+    if (!value.trim()) { gap = true; continue; }
     if (!parent.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
     const own = block(parent), rx = /\S+/g;
-    let m;
-    while ((m = rx.exec(node.nodeValue)) && out.length < most && n++ < 40000) {
-      const range = document.createRange();
-      range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
-      const r = range.getClientRects()[0];
-      if (!r || r.width < 1 || r.height < 4) continue;
-      const x = r.x + scrollX, y = r.y + scrollY;
-      if (y < 0 || y + r.height > height || x < 0 || x + r.width > innerWidth + 1) continue;
-      if (last && last.own === own && Math.abs(y + r.height / 2 - last.y - last.h / 2) < Math.min(r.height, last.h) / 2 && x >= last.x + last.w - 2 && x - last.x - last.w < 4 * r.height) {
-        const y0 = Math.min(last.y, y), y1 = Math.max(last.y + last.h, y + r.height);
-        last.text += ' ' + m[0]; last.w = x + r.width - last.x; last.y = y0; last.h = y1 - y0;
-      } else out.push(last = {own, text: m[0], x, y, w: r.width, h: r.height});
+    let m, end = 0;
+    while ((m = rx.exec(value)) && out.length < most && n++ < 40000) {
+      gap ||= m.index > end; end = m.index + m[0].length;
+      const rects = box(m.index, end);
+      if (!rects.length) continue;
+      if (rects.length === 1) { if (seen(rects[0], parent)) put(m[0], rects[0], own); continue; }
+      // a word over several lines (scripts without spaces): one piece per line
+      let text = '', from = m.index, at = m.index, row = null;
+      const done = to => { const r = box(from, to)[0]; if (text && r && seen(r, parent)) put(text, r, own); };
+      for (const c of m[0]) {
+        const r = box(at, at + c.length)[0];
+        if (r && row !== null && Math.abs(r.y - row) > r.height / 2) { done(at); text = ''; from = at; row = r.y; }
+        if (r && row === null) row = r.y;
+        text += c; at += c.length; n++;
+      }
+      done(at);
     }
+    gap ||= end < value.length;
   }
   return out.map(({text, x, y, w, h}) => ({text: text.slice(0, 400), x, y, w, h}));
 }
+"""
+
+
+# Whether the page is a form to sign in: with a password, or one that asks for the name first.
+_SIGN_IN_JS = r"""
+() => !!document.querySelector('input[type=password]') || (/(sign|log)[ -]?in|anmelden|einloggen/i.test(document.title + ' ' + (document.querySelector('h1, h2')?.innerText || ''))
+  && !!document.querySelector('form input[type=email], form input[type=text], form input:not([type])'))
 """
 
 
@@ -338,7 +387,7 @@ def _page(request: dict) -> dict:
         if not request.get("clip"):
             out["lines"] = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
             out["title"] = safe_card_data(page.title())[:300]
-            out["password"] = page.locator("input[type=password]").count() > 0
+            out["password"] = page.evaluate(_SIGN_IN_JS)
         return out
     finally:
         _close_quietly(context)

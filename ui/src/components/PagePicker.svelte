@@ -45,7 +45,7 @@
   onMount(() => {
     dialog.showModal();
     if (shot) void open(shot.from.id);
-    else if (offer && can.ok) void open();
+    else if (offer && can.ok && !offer.heard) void open();
     return () => { gone = true; };
   });
 
@@ -209,6 +209,7 @@
         {/if}
         <label class="find"><span>Shows when this is said</span>
           <select class="input" bind:value={start}>{#each words as w, k (w.t)}<option value={k}>{words.slice(k, k + 4).map((x) => x.word).join(' ') || 'From the start'}</option>{/each}</select></label>
+        {#if page.kind === 'screenshot' && area[2] < page.size[0] * 0.98}<p class="muted">This part has fewer points than the video, so it will look soft. Show more of it, or use a larger screenshot.</p>{/if}
         {#if !fits}<p class="muted">There is no time to show it there. Choose an earlier word.</p>{/if}
       </div>
     </div>

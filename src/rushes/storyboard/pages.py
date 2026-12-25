@@ -28,6 +28,7 @@ HOLD_S = 6.0
 MOST = 12
 _ADDRESS = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _ENDS = "com|org|net|io|dev|app|ai|co|edu|gov|info|tv|eu|uk|de|fr|es|it|nl|ch|at|se|no|dk|ca|au|nz|in|jp|br|us"
+_ENDS_SAID = "com|org|net|io|dev|app|ai|edu|gov|info|tv|eu|uk|de|fr|ch|nl"  # after "dot"; "in", "at" and "it" are words
 _SPOKEN = re.compile(rf"(?:https?://)?(?:[a-z0-9-]+\.)+(?:{_ENDS})(?:/[^\s,;!?]*)?", re.IGNORECASE)
 
 
@@ -48,13 +49,14 @@ def _name_of(address: str) -> str:
 
 
 def known(take: Path, prof: Any, entries: dict[str, Any]) -> list[dict]:
-    """Every address the style and the project know: ``{phrases, address, why}``, the clearest source first."""
+    """Every address the style and the project know: ``{phrases, address, why, site}``, the clearest source first.
+    ``site``: the phrase is only the name in the address."""
     out = []
 
-    def add(phrases: list[Any], raw: Any, why: str) -> None:
+    def add(phrases: list[Any], raw: Any, why: str, *, site: bool = False) -> None:
         said = [str(p).strip() for p in phrases if str(p or "").strip()]
         if said and (address := _clean(raw)):
-            out.append({"phrases": said, "address": address, "why": why})
+            out.append({"phrases": said, "address": address, "why": why, "site": site})
 
     for s in prof.get("cards.sources") or []:
         add([s.get("phrase") or s.get("trigger")], s.get("url"), "your style has this address")
@@ -68,27 +70,42 @@ def known(take: Path, prof: Any, entries: dict[str, Any]) -> list[dict]:
         if isinstance(s, dict):
             add([s.get("phrase") or s.get("trigger")], s.get("url"), "this project has the address")
     for shot in pages.shots(take).values():
-        add([_name_of(shot["address"])], shot["address"], "this project showed the page before")
+        add([_name_of(shot["address"])], shot["address"], "this project showed the page before", site=True)
     for found in _ADDRESS.findall(str(entries.get("brief") or "")):
-        add([_name_of(_clean(found))], found, "you wrote the address in what the video is for")
+        add([_name_of(_clean(found))], found, "you wrote the address in what the video is for", site=True)
     return out
 
 
 def _aloud(words: list[list]) -> list[tuple[int, str, str]]:
     """Addresses said in these words: (place, the words, the address), "example dot org" among them."""
     out = []
-    for k, w in enumerate(words):
-        text = str(w[0]).strip(".,;:!?()\"'“”")
-        if _SPOKEN.fullmatch(text):
-            out.append((k, text, text))
-        after = [str(x[0]).strip(".,;:!?") for x in words[k + 1 : k + 3]]
-        if (
-            len(after) == 2
-            and after[0].casefold() == "dot"
-            and re.fullmatch(_ENDS, after[1].casefold())
-            and re.fullmatch(r"[\w-]+", text)
-        ):
-            out.append((k, f"{text} dot {after[1]}", f"{text}.{after[1]}".casefold()))
+    texts = [str(w[0]).strip(".,;:!?()\"'“”") for w in words]
+    k = 0
+    while k < len(texts):
+        end = k
+        while end + 2 < len(texts) and texts[end + 1].casefold() == "dot" and re.fullmatch(r"[\w-]{2,}", texts[end + 2]):
+            end += 2
+        labels = texts[k : end + 1 : 2]
+        if len(labels) > 1 and re.fullmatch(r"[\w-]{2,}", labels[0]) and re.fullmatch(_ENDS_SAID, labels[-1].casefold()):
+            out.append((k, " dot ".join(labels), ".".join(labels).casefold()))
+        elif _SPOKEN.fullmatch(texts[k]):
+            out.append((k, texts[k], texts[k]))
+            end = k
+        else:
+            end = k
+        k = end + 1
+    return out
+
+
+def _named(words: list[list], name: str) -> list[tuple[int, str]]:
+    """Where the name of a site is said as a name: word for word, and one word alone only with a capital letter that does
+    not begin a sentence."""
+    plain = [str(w[0]).strip(".,;:!?()\"'“”") for w in words]
+    want, out = name.split(), []
+    for k in range(len(plain)):
+        one = plain[k].casefold() == "".join(want) and plain[k][:1].isupper() and k > 0 and str(words[k - 1][0])[-1:] not in ".?!"
+        if one or (len(want) > 1 and [p.casefold() for p in plain[k : k + len(want)]] == want):
+            out.append((k, " ".join(plain[k : k + (1 if one else len(want))])))
     return out
 
 
@@ -110,7 +127,9 @@ def suggest(doc: dict, entries: dict[str, Any], said: dict[str, dict], prof: Any
     for r in rows:
         own = words[r["id"]]
         plain = [w[0] for w in own]
-        found += [(r, own[k], text, b["address"], b["why"], False) for b in book for k, text in phrases_in(plain, b["phrases"])]
+        for b in book:
+            spots = _named(own, b["phrases"][0]) if b["site"] else phrases_in(plain, b["phrases"])
+            found += [(r, own[k], text, b["address"], b["why"], False) for k, text in spots]
         for k, text, raw in _aloud(own):
             if address := _clean(raw):
                 sure = any(b["address"] == address for b in book)
@@ -118,7 +137,7 @@ def suggest(doc: dict, entries: dict[str, Any], said: dict[str, dict], prof: Any
     out: dict[str, dict] = {}
     for r, w, text, address, why, heard in sorted(found, key=lambda x: (x[5], x[0]["n"], x[1][1])):
         left = r["s"] - sum(max(0.0, min(b, w[1]) - a) for a, b in r["spans"])
-        key = rev_of(["page", address, r["id"]])
+        key = rev_of(["page", address])  # left once, it stays away in every part
         if address in there or address in out or left < 1.0 or f"offers/{key}" in entries:
             continue
         out[address] = {
@@ -163,6 +182,11 @@ def shows(shot: dict) -> str:
     """What the picture is, in the words of the storyboard (``pageShows`` in ui/src/lib/storyboard.ts)."""
     where = pages.host_of(shot["address"]) if shot["address"] else "your screenshot"
     return f"The page “{shot['title'][:80]}” ({where}, {shot['day']})"
+
+
+def soft(shot: dict) -> str:
+    """What to say of a picture with fewer points than the video."""
+    return "" if shot["sharp"] else ". It will look soft: the screenshot has fewer points than the video"
 
 
 def text_of(doc: dict) -> str:

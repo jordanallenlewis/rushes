@@ -85,6 +85,7 @@ def test_paths_and_style_names_are_confined(tmp_path):
         ("rushes_project", {"take": "../out", "action": "new"}),
         ("rushes_project", {"take": "t", "action": "add", "file": ["/etc/passwd"]}),
         ("rushes_storyboard", {"take": "t", "profile": "x/y"}),
+        ("rushes_storyboard_page", {"take": "t", "screenshot": "../out.png"}),
         ("rushes_styles", {"action": "explain", "name": "../mine.toml"}),
         ("rushes_styles", {"action": "history", "name": "/etc/x.toml"}),
         ("rushes_styles", {"action": "look", "name": "a/../../b"}),
