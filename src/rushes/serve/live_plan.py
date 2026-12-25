@@ -365,6 +365,7 @@ class Plans:
 
     def __init__(self) -> None:
         self.copies = Copies()
+        self.letters = Copies()  # the early captions, beside the pictures: a long edit has minutes of them to lay out
         self.fonts: dict[str, Path] = {}  # the address of a font -> the file libass draws with
         self._lock = threading.Lock()
 
@@ -391,7 +392,7 @@ class Plans:
         jobs = _jobs(row, read.pieces_of(row)) if row["kind"] == "video" else []
         if voice["file"] is not None and not voice["file"].is_file():
             jobs.insert(0, (voice["file"], lambda: read.voice_files(voice["row"])))
-        self.copies.want(f"{run}|early", jobs)
+        self.copies.want(f"{run}|plan", jobs)  # the plan takes its place, with what the edit shows first
 
     def build(self, ctx: Ctx) -> dict:
         """The answer of ``GET /live``. ``{"state": "none"}`` while there is no cut."""
@@ -488,6 +489,7 @@ class Plans:
         burn = bool(ctx.p("captions.burn", True)) and str(ctx.p("captions.mode", "running")) != "off"
         looks["captions"] = step("captions", "work/captions.ass")
         ass: Path | None = work / "captions.ass" if looks["captions"] else None
+        lettering = 0  # they are being made
         cards = work
         if not looks["captions"] or not step("graphics", "work/graphics.json"):
             names = (
@@ -502,8 +504,9 @@ class Plans:
             if (folder / DONE).is_file():
                 cards = folder / "work"
                 ass = ass or cards / "captions.ass"
-            else:  # it takes a second or more: the picture and the voice play meanwhile
-                jobs.insert(0, (folder / DONE, functools.partial(early, ctx, folder)))
+            else:  # the picture and the voice play meanwhile
+                self.letters.want(str(run), [(folder / DONE, functools.partial(early, ctx, folder))])
+                lettering = 1
                 if burn and ass is None:
                     stand_ins.append({"id": "captions", "say": "The captions come in a moment.", "ready": False})
         letters = None
@@ -617,7 +620,7 @@ class Plans:
                 "layout": _stamp(run, ("work/layout.json",)),
             },
             "ready": looks, "stand_ins": stand_ins,
-            "making": len([j for j in missing if not self.copies.failed(j[0])]),
+            "making": lettering + len([j for j in missing if not self.copies.failed(j[0])]),
         }  # fmt: skip
         return doc | {"rev": rev_of(doc)}
 

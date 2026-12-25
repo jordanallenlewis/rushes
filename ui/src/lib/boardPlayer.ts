@@ -617,6 +617,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     if (picture) {
       const img = inner.appendChild(stage.ownerDocument.createElement('img'));
       img.alt = '';
+      img.onerror = () => { img.style.visibility = 'hidden'; }; // not made yet: the note says so, not a broken picture
       img.src = picture;
       Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'cover' });
     }
