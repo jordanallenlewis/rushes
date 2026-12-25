@@ -4431,7 +4431,8 @@ def picture_sources_gate(r: QARun) -> None:
     for n in dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")):
         file = n if "." in n else Path(str((inserts.get(n) or {}).get("file") or n)).name
         inside = owed.of_insert(broll, n)
-        owed.join(shown, {file if k == n else k: d for k, d in inside.items()})
+        for k, d in inside.items():  # one by one: another picture in it may have the name of its file
+            owed.join(shown, {file if k == n else k: d})
         own += [] if inside else [file]
     owed.join(shown, owed.others(r.ctx.outdir, r.ctx.p))
     if not shown and not own:

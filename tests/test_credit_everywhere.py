@@ -767,6 +767,151 @@ def test_a_reel_that_could_not_be_made_again_keeps_the_credits_of_the_old_one(tm
     assert owed.beside(reel).read_text(encoding="utf-8") == old and len(owed.of_file(reel)) >= 3
 
 
+def _run_with(run: Path, **shown) -> Path:
+    (run / "out").mkdir(parents=True)
+    (run / "work").mkdir()
+    (run / "out" / "master.mp4").write_bytes(b"x")
+    write_artifact(run / "out" / "master.json", "master", {**MASTER, "shown": shown})
+    return run / "out" / "master.mp4"
+
+
+def test_an_output_reached_through_a_link_or_from_its_own_folder_keeps_its_credits(tmp_path, monkeypatch):
+    video = _run_with(tmp_path / "run", walk=_doc("walk.mkv"))
+    for link, to in (("latest", video.parent), ("one.mp4", video)):
+        try:
+            (tmp_path / link).symlink_to(to)
+        except OSError:
+            pytest.skip("no links here")
+    for way in (video, tmp_path / "latest" / "master.mp4", tmp_path / "one.mp4"):
+        assert owed.of_file(way) == {"walk": _doc("walk.mkv")}, way
+    monkeypatch.chdir(video.parent)
+    assert owed.of_file(Path("master.mp4")) == {"walk": _doc("walk.mkv")}
+
+
+@pytest.mark.parametrize("name", ["short_1.mp4", "master.mp4"])
+def test_an_output_of_the_run_itself_as_its_opener_keeps_its_credits(name, tmp_path):
+    """The pictures are off the storyboard by now, but the file still shows them."""
+    run = tmp_path / "run"
+    video = _run_with(run, walk=_doc("walk.mkv"))
+    item = {"id": "s", "file": str(run / "out" / "short_1.mp4"), "t0": 0.0, "t1": 1.0, "shown": {"walk": _doc("walk.mkv")}}
+    (run / "out" / "shorts.json").write_text(json.dumps([item]))
+    write_artifact(run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}})
+    opener = video.with_name(name)
+    opener.write_bytes(b"x")
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(owed, "read_artifact", lambda p, kind: json.loads(Path(p).read_text()))
+    try:
+        assert owed.of_run(run, {"render.intro": str(opener)}.get) == {"walk": _doc("walk.mkv")}
+    finally:
+        monkeypatch.undo()
+
+
+def _with_source(path: Path, name: str = "walk.mkv") -> Path:
+    path.write_bytes(path.name.encode())
+    sources.write(path, {**_doc(name), "sha256": sources.sha256(path)})
+    return path
+
+
+def test_only_the_recordings_themselves_are_credited(tmp_path):
+    take = tmp_path / "take"
+    run = take / "_rushes" / "x"
+    (run / "work").mkdir(parents=True)
+    (take / "take1.mp4").write_bytes(b"x")
+    _with_source(take / "1.mp4")
+    ingest = {"main": str(take / "take1.mp4"), "cam": None, "warnings": ["1.mp4 is not used"]}
+    jsave(run / "work" / "ingest.json", ingest)
+    assert owed.of_run(run, {}.get) == {}
+    jsave(run / "work" / "ingest.json", {**ingest, "cam": str(take / "1.mp4")})
+    assert list(owed.of_run(run, {}.get)) == ["1.mp4"]
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_recordings_joined_into_one_are_credited(old, tmp_path):
+    take = tmp_path / "take"
+    run = take / "_rushes" / "x"
+    (run / "work" / "clips").mkdir(parents=True)
+    (run / "work" / "clips" / "joined.mkv").write_bytes(b"x")
+    clip = _with_source(take / "line1.mp4")
+    doc = {"main": str(run / "work" / "clips" / "joined.mkv"), "clips": [{"file": "line1.mp4", "t0": 0, "t1": 1}]}
+    jsave(run / "work" / "ingest.json", doc | ({} if old else {"clip_files": [str(clip)]}))
+    assert [d["maker"] for d in owed.of_run(run, {}.get).values()] == ["Jane Doe"]
+
+
+def test_a_file_of_the_same_name_but_for_its_ending_is_another_one(tmp_path):
+    reel = tmp_path / "reel.mp4"
+    reel.write_bytes(b"x")
+    shown = _reel_of(reel, "walk.mkv")
+    owed.beside(reel).write_text(owed.block(shown), encoding="utf-8")
+    for other in ("reel.mov", "reel.png"):
+        (tmp_path / other).write_bytes(b"y")
+        assert owed.of_file(tmp_path / other) == {}
+    reel.rename(tmp_path / "opener.mp4")  # renamed with its list: still the one the list is about
+    reel.with_suffix(".json").rename(tmp_path / "opener.json")
+    assert owed.of_file(tmp_path / "opener.mp4") == shown
+    with pytest.raises(RushesError, match="does not end in .mp4"):
+        owed.new_name(tmp_path / "reel.mov")
+
+
+def test_two_reels_written_at_once_to_one_place_do_not_mix(tmp_path):
+    import threading
+
+    video, begun, order = tmp_path / "reel.mp4", threading.Event(), []
+
+    def write(name: str) -> None:
+        with owed.goes_along(video, {name: _doc(name)}, {"file": str(video), "sources_shown": {name: _doc(name)}}):
+            order.append(name)
+            begun.set()
+            threading.Event().wait(0.5 if name == "walk.mkv" else 0)  # the first one is the slow one
+            video.write_text(name)
+
+    one = threading.Thread(target=write, args=("walk.mkv",))
+    one.start()
+    begun.wait(5)
+    write("boat.mkv")
+    one.join()
+    assert order == ["walk.mkv", "boat.mkv"] and video.read_text() == "boat.mkv"
+    assert list(owed.of_file(video)) == ["boat.mkv"] and "Max Muster" in owed.beside(video).read_text()
+
+
+@needs_ffmpeg
+def test_the_final_check_keeps_two_pictures_of_one_file_name_apart(tmp_path):
+    from rushes.stages import qa
+
+    ctx = _finished(tmp_path)
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    doc["spans"] = [{**doc["spans"][0], "insert": "launch"}]
+    doc |= {"inserts": {"launch": {"file": "walk.mkv"}}, "within": {"launch": ["launch", "walk.mkv"]}}
+    write_artifact(ctx.w("broll.json"), "broll", doc | {"sources": {"launch": None, "walk.mkv": _doc("walk.mkv")}})
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+    qa.picture_sources_gate(r)
+    assert r.gates == {"picture_sources": False} and r.info["picture_sources"]["lost"] == ["walk.mkv"]
+
+
+def test_a_large_recording_is_counted_once(tmp_path, monkeypatch):
+    import os
+    import time
+
+    film, counted, count = _with_source(tmp_path / "film.mp4"), [], sources.sha256
+    monkeypatch.setattr(sources, "sha256", lambda p: counted.append(p) or count(p))
+    monkeypatch.setattr(sources, "SETTLED_S", -1.0)
+    assert sources.known(film) and sources.known(film) and len(counted) == 1
+    film.write_bytes(b"another film")
+    os.utime(film, (time.time() + 60,) * 2)
+    assert sources.known(film) is None and len(counted) == 2
+    monkeypatch.setattr(sources, "SETTLED_S", 1e9)  # changed a moment ago: never believed
+    film.write_bytes(b"film again")
+    sources.known(film), sources.known(film)
+    assert len(counted) == 4
+
+
+def test_a_checksum_that_is_none_breaks_nothing(tmp_path):
+    video = _run_with(tmp_path / "run", walk=_doc("walk.mkv"))
+    reel = video.with_name("reel.mp4")
+    jsave(reel.with_suffix(".json"), {"sources_shown": {"walk": {**_doc("walk.mkv"), "sha256": [1]}}})
+    (doc,) = owed._listed(reel).values()
+    assert doc["maker"] == "Jane Doe" and "sha256" not in doc
+
+
 # ------------------------------------------------------------------------------------------- nobody adds a way unseen
 # run writes out/: the description, a Short's text; voiceover makes a new recording of an old one
 GOES = {"publish", "export", "showcase", "montage", "run", "voiceover"}

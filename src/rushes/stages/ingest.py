@@ -790,6 +790,7 @@ def ingest(ctx: Ctx) -> None:
     }
     if spans:
         info["clips"] = spans
+        info["clip_files"] = [str(c) for c in clips]  # where each lies: its source file is beside it (rushes.footage)
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}

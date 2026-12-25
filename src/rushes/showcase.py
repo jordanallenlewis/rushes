@@ -610,6 +610,7 @@ def build_showcase(
                     f"refusing showcase --out inside a run's out/ folder: {target}",
                     fix="write the showcase outside every run folder, or omit --out for the safe showcase.mp4 default",
                 )
+    new = owed.new_name(target)
     windows = pick_windows(run, layers, length)
     clips_dir = run / "work" / "showcase"
     clips_dir.mkdir(parents=True, exist_ok=True)
@@ -651,7 +652,6 @@ def build_showcase(
         **({"credits_file": str(owed.beside(target))} if said else {}),
         **({"sources_shown": shown} if shown else {}),
     }
-    new = target.with_name(f".{target.stem}.new{target.suffix}")
     try:
         assemble(clips, [layer.label for layer in layers], new)
         with owed.goes_along(target, shown, manifest):

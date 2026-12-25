@@ -371,6 +371,46 @@ def _swapped_profile() -> bytes:
     return bytes(raw)
 
 
+def test_a_see_through_grey_photo_keeps_the_meaning_of_its_numbers(tmp_path):
+    """The profile of a grey photo is one for grey: the photo has to stay grey until it is used."""
+    from PIL import Image
+
+    seen = []
+    real = fetch._our_colours
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(fetch, "_our_colours", lambda im, profile: seen.append((im.mode, profile)) or real(im, profile))
+        for mode in ("L", "LA"):
+            Image.new(mode, (256, 64), 64 if mode == "L" else (64, 255)).save(tmp_path / "x.png", icc_profile=b"grey")
+            _photo(tmp_path / "x.png")
+    assert seen == [("L", b"grey")] * 2
+
+
+def test_damaged_tags_do_not_cost_the_photo(tmp_path, monkeypatch):
+    import struct
+
+    from PIL import Image, ImageOps
+
+    Image.new("RGB", (256, 64), "red").save(tmp_path / "x.png")
+    for fault in (struct.error, TypeError, AttributeError):
+        monkeypatch.setattr(ImageOps, "exif_transpose", lambda im, fault=fault: (_ for _ in ()).throw(fault("x")))
+        assert _photo(tmp_path / "x.png").getpixel((9, 9))[0] > 240
+
+
+def test_a_sixteen_bit_colour_that_stands_for_nothing_is_white(tmp_path):
+    import struct
+    import zlib
+
+    def part(name: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    row = b"\0" + struct.pack(">HHH", 5000, 5000, 5000) * 128 + struct.pack(">HHH", 30000, 0, 60000) * 128
+    head = struct.pack(">IIBBBBB", 256, 64, 16, 2, 0, 0, 0)
+    png = part(b"IHDR", head) + part(b"tRNS", struct.pack(">HHH", 5000, 5000, 5000)) + part(b"IDAT", zlib.compress(row * 64))
+    (tmp_path / "x.png").write_bytes(b"\x89PNG\r\n\x1a\n" + png + part(b"IEND", b""))
+    got = _photo(tmp_path / "x.png")
+    assert min(got.getpixel((20, 20))) > 250 and got.getpixel((230, 20))[2] > 220
+
+
 # ------------------------------------------------------------------------------------------------------- a full disk
 @pytest.mark.parametrize("at", ["folder", "photo", "video", "source", "last"])
 def test_a_full_disk_is_said_in_plain_words(at, film, tmp_path, monkeypatch):

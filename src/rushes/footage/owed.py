@@ -13,19 +13,23 @@ Invariants:
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from ..artifacts import read_artifact
-from ..cache import atomic_write, read_text_shared
+from ..cache import atomic_write, file_lock, read_text_shared
 from ..contract import RushesError
 from ..util import jsave
 from . import sources as S
 
 HEAD = "Footage"
+VIDEO = ".mp4"  # what a wall and a reel are: one file of a name, so one list and one text of credits
 MOST = 5000  # characters YouTube takes in a description
 NEAR_S = 0.5  # a Short begins and ends this much around its words
 Shown = dict[str, dict[str, Any] | None]  # a picture's name -> its source; None: nobody knows where it is from
@@ -79,33 +83,48 @@ def _listed(path: Path) -> Shown:
     """What a wall or a reel says it shows, in the manifest beside it. Where only its credits are left, or the list is
     damaged, somebody is owed a credit and nobody can say who."""
     doc = _json(path.with_suffix(".json"))
-    said = doc.get("sources_shown") if isinstance(doc, dict) else None
+    doc = doc if isinstance(doc, dict) else {}
+    whose = Path(str(doc.get("clip") or doc.get("file") or path.name)).name
+    if whose != path.name and path.with_name(whose).is_file():
+        return {}  # of the file next to it, which has the same name but for its ending
+    said = doc.get("sources_shown")
     if isinstance(said, dict):
         return {str(n): S.sound(d) for n, d in said.items()}
-    return {path.name: None} if said is not None or beside(path).is_file() else {}
+    return {path.name: None} if said is not None or (path.suffix.lower() == VIDEO and beside(path).is_file()) else {}
+
+
+def _in_a_run(path: Path, seen: frozenset[Path]) -> Shown:
+    """What an output of a run shows, by the lists of that run."""
+    folder = next((f for f in path.parents if f.name == "out"), None)
+    if folder is None or not ((folder / "master.json").is_file() or (folder.parent / "work").is_dir()):
+        return {}
+    run = folder.parent.resolve()
+    shorts = folder / "shorts.json"
+    items = read_artifact(shorts, "shorts") if shorts.is_file() else []
+    item = next((s for s in items if Path(str(s.get("file"))).name == path.name), None)
+    if run in seen:  # what was written down when the file was made counts; to ask the plan again would never end
+        made = item if item else _json(folder / "master.json") if path.name == "master.mp4" else None
+        return dict(made["shown"]) if isinstance(made, dict) and isinstance(made.get("shown"), dict) else {}
+    seen |= {run}
+    get = recorded(folder.parent)
+    return of_short(folder.parent, item, get, seen) if item else of_video(folder.parent, get, seen)
+
+
+def _really(path: Path) -> list[Path]:
+    """``path`` from the root on, and where its links lead to when that is another place."""
+    return list(dict.fromkeys((path.absolute(), path.resolve())))
 
 
 def of_file(path: Path, seen: frozenset[Path] = frozenset(), name: str = "") -> Shown:
     """What one file shows: a picture with a source; a wall or a reel, whose manifest names them; or an output of a run,
-    also of a version that was kept; a link shows what the file shows. ``seen``: the runs on the way here; videos may
+    also of a version that was kept; reached through a link the same. ``seen``: the runs on the way here; videos may
     open or end with each other. ``name``: what the picture itself is called, else as its file."""
-    out = S.shown({name or path.name: path})
-    join(out, _listed(path))
-    if path.is_symlink():
-        join(out, of_file(path.resolve(), seen, name))
-        return out
-    folder = next((f for f in path.parents if f.name == "out"), None)
-    if folder is None or not ((folder / "master.json").is_file() or (folder.parent / "work").is_dir()):
-        return out
-    run = folder.parent.resolve()
-    if run in seen:
-        return out
-    seen |= {run}
-    shorts = folder / "shorts.json"
-    items = read_artifact(shorts, "shorts") if shorts.is_file() else []
-    item = next((s for s in items if Path(str(s.get("file"))).name == path.name), None)
-    get = recorded(folder.parent)
-    join(out, of_short(folder.parent, item, get, seen) if item else of_video(folder.parent, get, seen))
+    out: Shown = {}
+    for p in _really(path):
+        join(out, S.shown({name or path.name: p}))
+        join(out, _listed(p))
+    for p in _really(path):
+        join(out, _in_a_run(p, seen))
     return out
 
 
@@ -127,11 +146,7 @@ def of_insert(broll: dict[str, Any], insert: str) -> Shown:
 
 def notes_of(path: Path) -> list[Path]:
     """The files that say what ``path`` shows, for a stage's inputs."""
-    at = [
-        p
-        for q in dict.fromkeys((path, path.resolve()))
-        for p in (S.beside(q), *([q.with_suffix(".json"), beside(q)] if _listed(q) else []))
-    ]
+    at = [p for q in _really(path) for p in (S.beside(q), *([q.with_suffix(".json"), beside(q)] if _listed(q) else []))]
     return [p for p in at if p.is_file()]
 
 
@@ -139,13 +154,12 @@ def files_with_a_source(run: Path, get: Get, seen: frozenset[Path] = frozenset()
     """The recordings, the intro and the outro of a run that have a source file beside them (or should have one)."""
     seen |= {Path(run).resolve()}
     ing = _json(Path(run) / "work" / "ingest.json")
-    named = json.dumps({k: v for k, v in ing.items() if k != "broll"}) if isinstance(ing, dict) else ""
-    main = Path(str(ing["main"])) if isinstance(ing, dict) and ing.get("main") else None
+    ing = ing if isinstance(ing, dict) else {}
     files = [Path(str(v)).expanduser() for k in ("render.intro", "render.outro") if (v := get(k))]
-    if main is not None:
-        files.append(main)
-        if main.parent.is_dir():
-            files += [p for p in sorted(main.parent.iterdir()) if p != main and json.dumps(p.name)[1:-1] in named]
+    files += [Path(str(ing[k])) for k in ("main", "cam", "audio_file") if ing.get(k)]
+    # several recordings joined into the main one; an older ingest wrote only their names
+    beside_run = Path(run).resolve().parents[1]
+    files += map(Path, ing.get("clip_files") or [beside_run / str(c.get("file")) for c in ing.get("clips") or []])
     return [p for p in dict.fromkeys(files) if p.is_file() and (of_file(p, seen) or S.beside(p).exists())]
 
 
@@ -299,16 +313,25 @@ def goes_along(video: Path, shown: Shown, manifest: dict[str, Any]) -> Iterator[
     Where that fails, the ones of the video that is still there stay."""
     refuse_unknown(shown)
     listed = video.with_suffix(".json")
-    old = {p: p.read_bytes() if p.is_file() else None for p in (beside(video), listed)}
-    try:
-        text = write_beside(video, shown)
-        jsave(listed, manifest)
-        yield text
-    except BaseException:
-        for p, was in old.items():
-            if was is None:
-                p.unlink(missing_ok=True)
-            elif not p.is_file() or p.read_bytes() != was:
-                with atomic_write(p) as tmp:
-                    tmp.write_bytes(was)
-        raise
+    spot = hashlib.sha256(str(video.resolve()).encode()).hexdigest()[:32]
+    with file_lock(Path(tempfile.gettempdir()) / f"rushes-{spot}.lock"):  # two may write the same one at once
+        old = {p: p.read_bytes() if p.is_file() else None for p in (beside(video), listed)}
+        try:
+            text = write_beside(video, shown)
+            jsave(listed, manifest)
+            yield text
+        except BaseException:
+            for p, was in old.items():
+                if was is None:
+                    p.unlink(missing_ok=True)
+                elif not p.is_file() or p.read_bytes() != was:
+                    with atomic_write(p) as tmp:
+                        tmp.write_bytes(was)
+            raise
+
+
+def new_name(video: Path) -> Path:
+    """Where such a video is made before it goes to its place: a name nobody else writes to."""
+    if video.suffix.lower() != VIDEO:
+        raise RushesError("usage", f"{video.name} does not end in {VIDEO}", fix=f"--out {video.stem}{VIDEO}")
+    return video.with_name(f".{video.stem}-{uuid4().hex[:8]}.part{video.suffix}")

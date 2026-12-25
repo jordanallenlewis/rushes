@@ -14,6 +14,7 @@ Invariants:
 from __future__ import annotations
 
 import re
+import struct
 import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +33,7 @@ NAME_MOST = 300  # a credit longer than this cannot be shown whole; it is never 
 VIDEO, PHOTO = "video", "photo"
 Get = Callable[[str], Any]
 # what reading an answer that is not as its library describes it can raise
-SPOILT = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError)
+SPOILT = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError, struct.error)
 
 
 @dataclass
@@ -189,10 +190,15 @@ class Space(Library):
         query = {"q": words, "media_type": "video" if kind == VIDEO else "image", "page_size": ROWS * 2}
         rows = []
         for item in get(f"https://images-api.nasa.gov/search?{urlencode(query)}")["collection"]["items"]:
-            about = item["data"][0]
+            try:
+                about = item["data"][0]
+                words_of = " ".join(str(v) for v in about.values())
+            except SPOILT:
+                out.without("its entry is damaged")
+                continue
             made = str(about.get("photographer") or about.get("secondary_creator") or "")
             alien = self.MAKERS.search(made) or ("/" in made and "nasa" not in made.lower())
-            if alien or self.OTHERS.search(" ".join(str(v) for v in about.values())):
+            if alien or self.OTHERS.search(words_of):
                 out.without("others hold rights in it")
             else:
                 rows.append((item, about))
@@ -329,7 +335,11 @@ class OldFilms(Library):
         if "response" not in got:
             raise Refused("The library is busy.", "wait a minute, then search again")
         out = Answer()
-        keys = [str(d["identifier"]) for d in got["response"]["docs"] if re.fullmatch(r"[\w.-]{1,100}", str(d.get("identifier")))]
+        keys = [
+            str(d["identifier"])
+            for d in got["response"]["docs"]
+            if isinstance(d, dict) and re.fullmatch(r"[\w.-]{1,100}", str(d.get("identifier") or ""))
+        ]
         out.found = _each(lambda key: self._one(key, get, out), keys, out)
         return out
 

@@ -675,11 +675,11 @@ def render(plan: Plan, out: Path) -> dict:
     those frames is a copy of it."""
     n, h, fps = plan.frames, plan.hold_start, plan.fps
     out = Path(out)
+    tmp = owed.new_name(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     shown = sources_shown(dict.fromkeys(t.source for s in plan.steps for t in s.tiles))
     owed.refuse_unknown(shown)
     restore_replaced(out.parent, below=False)
-    tmp = out.with_name(out.stem + ".part" + out.suffix)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
         head = Path(d) / "head.mp4"
         _encode(plan, (_yuv420(im) for im in frames(plan)), h + 1, head)
@@ -691,12 +691,15 @@ def render(plan: Plan, out: Path) -> dict:
         for k, im in enumerate(frames(plan)):
             yield _yuv420(im) if k <= h else rebuilt
 
-    _encode(plan, pictures(), n, tmp)
-    result = gates(plan, hold_hashes(tmp, plan.hold_start))
-    data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
-    data |= {"sources_shown": shown} if shown else {}  # a video that opens with this clip reads them here
-    with owed.goes_along(out, shown, data) as said:
-        put_in_place(tmp, out)
+    try:
+        _encode(plan, pictures(), n, tmp)
+        result = gates(plan, hold_hashes(tmp, plan.hold_start))
+        data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
+        data |= {"sources_shown": shown} if shown else {}  # a video that opens with this clip reads them here
+        with owed.goes_along(out, shown, data) as said:
+            put_in_place(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
     return {
         "path": str(out),
         "manifest": str(out.with_suffix(".json")),

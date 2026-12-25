@@ -239,3 +239,19 @@ def test_what_an_adapter_gives_is_looked_at_too():
 def test_one_damaged_entry_costs_one_entry():
     pages = [{"title": 7, "videoinfo": 3}, {"index": "x"}, "nothing", *ANSWERS["commons"]["query"]["pages"]]
     assert len(L.Commons().search("walk", L.VIDEO, lambda url: {"query": {"pages": pages}}).found) == 2
+
+
+@pytest.mark.parametrize("lib", [L.Space(), L.OldFilms()], ids=lambda x: x.id)
+def test_one_damaged_entry_of_the_others_costs_one_entry(lib):
+    import copy
+
+    answers = copy.deepcopy(ANSWERS)
+    answers["nasa"]["search"]["collection"]["items"][:0] = [7, {}, {"data": [3]}]
+    answers["prelinger"]["search"]["response"]["docs"][:0] = [7, None, {}]
+
+    def get(url):
+        if "/search?" in url or "advancedsearch" in url:
+            return answers[lib.id]["search"]
+        return Web().json(url, lib.hosts)
+
+    assert len(lib.search("walk", L.VIDEO, get).found) == 1

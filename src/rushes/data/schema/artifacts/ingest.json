@@ -104,6 +104,11 @@
         "additionalProperties": false
       }
     },
+    "clip_files": {
+      "type": "array",
+      "description": "ingest.clips: the path of each of those files, in the same order",
+      "items": {"type": "string"}
+    },
     "broll": {
       "type": "object",
       "description": "B-roll insert name -> its file as probed (broll.inserts): file, duration, fps, frames, width, height, has_audio, muted; generated (provider, model, prompt, asset) when the clip was generated from the insert's generate prompt",

@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,8 @@ from . import terms as T
 from .terms import plain
 
 FOLDER = "found"
+SETTLED_S, SUMS_MOST = 5.0, 1000
+_sums: dict[tuple, str] = {}
 AMOUNT_MOST = 10**13  # no length, size or weight of a file is as large
 SCHEMA = "rushes.footage_source/1"
 END = ".source.json"
@@ -59,6 +62,21 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def _sum(path: Path) -> str:
+    """The checksum of a file, counted once while the file stays as it is: a recording has many gigabytes, and a run asks
+    for it at every step. A file changed a moment ago is counted again: its time could be the same after a change."""
+    s = path.stat()
+    mark = (str(path), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+    if mark in _sums:
+        return _sums[mark]
+    got = sha256(path)
+    if time.time() - max(s.st_mtime, s.st_ctime) > SETTLED_S:
+        if len(_sums) >= SUMS_MOST:
+            _sums.clear()
+        _sums[mark] = got
+    return got
+
+
 def amount(value: Any) -> Any:
     """``value`` when it is a length or a size there can be, else None."""
     fits = isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < AMOUNT_MOST
@@ -86,7 +104,7 @@ def sound(doc: Any) -> dict[str, Any] | None:
             return None
         if home.asks and terms["id"] in (T.PUBLIC, T.NAMED):
             terms = T.named(home.asks)
-    return {**doc, "licence": terms}
+    return {k: v for k, v in doc.items() if k != "sha256" or isinstance(v, str)} | {"licence": terms}
 
 
 def read(path: Path) -> dict[str, Any] | None:
@@ -119,7 +137,7 @@ def known(path: Path) -> dict[str, Any] | None:
     """The source of a picture, checked against the file itself; None: nobody knows where it is from."""
     doc = read(path)
     try:
-        return doc if doc is not None and sha256(path) == doc["sha256"] else None
+        return doc if doc is not None and _sum(path) == doc["sha256"] else None
     except OSError:
         return None
 

@@ -37,7 +37,7 @@ from ..source_tags import DROP
 from ..util import now
 from . import sources
 from . import terms as T
-from .libraries import PHOTO, Library
+from .libraries import PHOTO, SPOILT, Library
 from .net import Progress, Refused, Stopped, download, no_room, room
 from .work import budget, run
 
@@ -168,11 +168,15 @@ def clean_photo(src: Path, dst: Path, side: int = STILL_SIDE, quality: int = 95)
                 if im.width * im.height > PIXELS_MOST or min(im.size) < 16:
                     raise ValueError(im.size)
                 im.draft("RGB", (side, side))  # a JPEG far too large is decoded smaller at once
-                upright = _eight_bits(ImageOps.exif_transpose(im))
+                try:
+                    turned = ImageOps.exif_transpose(im)
+                except SPOILT:  # damaged tags: the picture as it lies in the file
+                    turned = im
+                upright = _eight_bits(turned)
         upright.thumbnail((side, side))
         upright = _our_colours(upright, im.info.get("icc_profile"))
         upright.save(dst, "JPEG", quality=quality, subsampling=0)
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
+    except (OSError, SyntaxError, *SPOILT, Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
         full = _is_full(dst.parent)
         dst.unlink(missing_ok=True)
         if full:
@@ -195,8 +199,11 @@ def _eight_bits(im: Image) -> Image:
         seen = Image.fromarray(grey != nothing) if isinstance(nothing, int) else None
         im = Image.fromarray((grey >> 8).astype(np.uint8))
     elif "transparency" in im.info or im.mode in ("LA", "PA", "RGBA"):
-        im = im.convert("RGBA")
-        seen = im.getchannel("A")
+        nothing = im.info.get("transparency")
+        if isinstance(nothing, tuple) and max(nothing) > 255:  # of sixteen bits, as the picture was
+            im.info["transparency"] = tuple(v >> 8 for v in nothing)
+        seen = im.convert("RGBA").getchannel("A")
+        im = im.convert("L") if im.mode in ("L", "LA") else im.convert("RGBA")
     if im.mode not in ("L", "CMYK"):
         im = im.convert("RGB")
     if seen is None:
