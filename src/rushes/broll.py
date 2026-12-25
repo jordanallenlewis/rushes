@@ -33,8 +33,8 @@ Rules, in order:
 5. **Vetoes** (edits.json ``broll``, from a review reject) come off last, so every other span keeps its place and id.
 
 After placement each span picks its **window** of the clip: ``at_s`` (a clip-time hint) first; else, with
-``years = [first, last]`` (the years the clip runs through), the latest year or decade spoken in the span sets where
-the window ends; else ``window = "end"`` (or ``"auto"`` on a ``cumulative`` animation) shows the clip's end; else the
+``years = [first, last]`` (the years the clip runs through), the latest time spoken in the span, or else in its sentence, sets
+where the window ends: a year, a decade, "forty years ago", or the end for words about now (``rushes.clip_time``); else ``window = "end"`` (or ``"auto"`` on a ``cumulative`` animation) shows the clip's end; else the
 clip plays from its ``playback`` position. A window shorter than the span holds its last frame (``hold``), slows down
 to fill it (``slow``, never below ``MIN_SPEED``, then holds) or loops (``loop``). Data spans ease in and out over
 ``transition_s`` (1 s by default, smoothstep); footage keeps ``broll.transition_s`` and a linear crossfade.
@@ -47,10 +47,12 @@ the room between the spans next to it, so every other span keeps its place.
 
 from __future__ import annotations
 
+import fnmatch
 import math
 import re
 from dataclasses import dataclass, field
 
+from . import clip_time as CT
 from . import voice_lead as VL
 from .decision_id import decision_key, ms
 from .phrases import pick_phrase, tokens
@@ -87,7 +89,6 @@ STROKE = 60.0  # a luma step this large between neighbouring pixels is a stroke 
 BLOCK = 8  # detail = share of BLOCK x BLOCK blocks that hold some stroke edges but are not all texture
 CLAUSE_WORDS = frozenset({"a", "an", "the", "in", "on", "of", "at", "to", "for", "with", "by", "from", "and", "or", "into"})
 CLAUSE_GAP_S = 0.8  # a function word at most this far before the phrase belongs to it ("in heat waves")
-YEAR = re.compile(r"^(\d{4})('?s)?[.,!?;:]*$")  # "2023", "1950s", "1950's,"; never "2,000" or "2.5"
 INSERT_DEFAULTS = {
     "kind": "data",
     "phrases": [],
@@ -266,6 +267,20 @@ def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
     c["shows"] = [str(x) for x in c["shows"] or [] if str(x).strip()]
     c["repeat"] = bool(c["repeat"]) or c["playback"] == "continue"  # resuming across spans asks for more than one
     return c
+
+
+def insert_for(inserts: dict | None, file: str, word: str = "") -> dict | None:
+    """The settings the profile has for a clip that a storyboard shows, by the clip's file name: of several inserts of one
+    file the one whose phrase is said there (``word``). None: the clip is not the profile's."""
+    name = file.lower()
+    mine = [
+        v or {} for _, v in sorted((inserts or {}).items()) if fnmatch.fnmatch(name, str((v or {}).get("file") or "").lower())
+    ]
+    said = [norm(w) for w in word.split()]
+    return next(
+        (v for v in mine if said and any(matches(phrase_tokens(p), said) for p in v.get("phrases") or [])),
+        mine[0] if mine else None,
+    )
 
 
 def generated_insert(raw: dict | None) -> dict:
@@ -755,6 +770,10 @@ def plan(
             b["join_in"] = a["id"]
     # the clip window: a time hint, a spoken year, the end of a cumulative animation, else the playback position
     pos: dict[str, int] = {}
+    marks = CT.times(
+        [(w.raw or w.tok, w.out0) for w in kept],
+        [k for k, w in enumerate(kept[:-1]) if sent_of.get(w.i) != sent_of.get(kept[k + 1].i)] if sent_of else None,
+    )
     for x in spans:
         if x.get("voice") and x["voice"]["f"] != x["f0"]:
             del x["voice"]  # its start was set in review
@@ -766,20 +785,23 @@ def plan(
             p = 0
         stop = n  # the window's end (exclusive clip frame): past it the clip holds, slows or loops
         win = {"mode": "start", "reason": "from the clip's start" if p == 0 else f"continues at clip frame {p}"}
-        yr = _spoken_years(kept, x, ic.get("years") or [])
+        named = CT.heard(marks, x["out0"], x["out1"]) if n and ic["window"] != "start" else []
+        run = CT.running(ic.get("years"), "")
         if ic["at_s"] is not None:
             p = max(0, min(round(float(ic["at_s"]) * fps), max(0, n - 1))) if n else round(float(ic["at_s"]) * fps)
             win = {"mode": "at_s", "reason": f"the insert's time hint at_s = {float(ic['at_s']):g} s"}
-        elif yr and n and ic["window"] != "start":
+        elif run and (years := CT.meant(run, named)):
             y0, y1 = (int(v) for v in ic["years"][:2])
-            at = lambda y, y0=y0, y1=y1, n=n: round((min(max(y, y0), y1) - y0) / max(1, y1 - y0) * n)  # noqa: E731
-            (said, ylast), first = yr[-1], yr[0][1] if len(yr) > 1 else None
-            stop = max(1, at(ylast))
-            p = max(0, stop - need) if first is None else max(at(first), stop - need)
+            first, ylast = years
+            stop = max(1, round(CT.share_at(run, ylast) * n))
+            said = " to ".join(repr(w) for w in _said_then(kept, marks, x))
+            several = len({tuple(v) for v in named}) > 1  # "from 1990 to 2000": it starts at the first at the latest
+            p = max(round(CT.share_at(run, first) * n), stop - need) if several else max(0, stop - need)
             p = min(p, stop - 1)
-            win = {"mode": "year", "reason": f"{said!r} spoken: the window ends at {ylast} of {y0}-{y1}"}
-            if first is not None:
-                win["reason"] = f"{yr[0][0]!r} to {said!r} spoken: the window runs {first}-{ylast} of {y0}-{y1}"
+            now = all(v[1] == CT.NOW for v in named)
+            win = {"mode": "end" if now else "year", "reason": f"{said} spoken: the window ends at {ylast:g} of {y0}-{y1}"}
+            if several:
+                win["reason"] = f"{said} spoken: the window runs {first:g}-{ylast:g} of {y0}-{y1}"
         elif n and (ic["window"] == "end" or (ic["window"] == "auto" and ic["cumulative"])):
             p = max(0, n - need)
             why = "window = end" if ic["window"] == "end" else "a cumulative animation"
@@ -812,25 +834,13 @@ def plan(
     return out
 
 
-def _spoken_years(kept: list[Kept], span: dict, years: list) -> list[tuple[str, int]]:
-    """The years spoken inside the span within ``years = [first, last]``, as ``(word, year)`` sorted by year: the
-    first and last set the window (one year: where it ends). A decade ("1950s") counts as its last year. Only a bare
-    four-digit word is a year ("2,000" and "2.5" are not)."""
-    if len(years) < 2:
-        return []
-    y0, y1 = int(years[0]), int(years[1])
-    out = []
-    for w in kept:
-        if not (span["out0"] - 0.5 <= w.out0 < span["out1"]):
-            continue
-        m = YEAR.match((w.raw or w.tok).strip().strip("\"'(\u201c\u201d"))
-        if not m:
-            continue
-        y = int(m.group(1))
-        if y0 <= y <= y1:
-            out.append((w.tok, min(y + (9 if m.group(2) else 0), y1)))
-    uniq = {y: tok for tok, y in sorted(out, key=lambda t: t[1])}  # a year said twice is one year, not a range
-    return [(tok, y) for y, tok in sorted(uniq.items())]
+def _said_then(kept: list[Kept], marks: list[list[float]], span: dict) -> list[str]:
+    """The words that name a time for this span (``clip_time.heard``), for its reason."""
+    named = CT.heard(marks, span["out0"], span["out1"])
+    at = [
+        m[0] for m in marks if (m[3], m[4]) in named and abs(m[0] - span["out0"]) <= CT.SENTENCE_S + span["out1"] - span["out0"]
+    ]
+    return list(dict.fromkeys(w.tok for w in kept if w.out0 in at))
 
 
 def opaque_frames(span: dict, fps: float) -> tuple[int, int] | None:
