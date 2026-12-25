@@ -29,10 +29,10 @@ unstable, not for real work.
 ## The container
 
 The container keeps your footage under `/work` and downloaded models in `/cache`. `my-take` is the folder with your
-recordings. For the sample take instead, make the folder first, then run the first command:
+recordings. The first command puts the sample take there; leave it out for your own:
 
 ```bash
-docker run --rm -v "$PWD/my-take:/work/my-take" \
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" \
   ghcr.io/jordanallenlewis/rushes project example my-take
 docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
   ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head

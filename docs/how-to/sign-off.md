@@ -60,7 +60,7 @@ A stage that is skipped (`stages.skip`) is approved as skipped. A stage that has
 error tells you how far to run.
 
 Titles, descriptions, thumbnails and Shorts are made beside the finished video, and no sign-off covers them. The package
-sign-off notes their state, and `status` lists them under `drafts_changed` when they change; that blocks nothing. The
+sign-off notes the state of the text and the thumbnails, and `status` lists them under `drafts_changed` when they change; that blocks nothing. The
 render settings and the last check are not part of any sign-off either.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
