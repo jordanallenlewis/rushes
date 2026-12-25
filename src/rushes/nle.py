@@ -212,14 +212,17 @@ def _audio_frames(path: Path, fps: float) -> int | None:
     return max(1, int(info.frames * fps // info.samplerate))
 
 
-def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: dict) -> list[Clip]:
-    """A bed of ``frames`` from a file that may be shorter: back-to-back clips of the file, as the mix loops it."""
-    n = _audio_frames(path, fps) or frames
+def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: dict, skip_s: float = 0.0) -> list[Clip]:
+    """A bed of ``frames`` from a file that may be shorter: back-to-back clips of the file, as the mix loops it. The first
+    one starts ``skip_s`` into the file."""
+    n = _audio_frames(path, fps)
+    skip = round(skip_s * fps) % n if n else 0
+    n = n or frames
     out, at = [], 0
     while at < frames:
-        k = min(n, frames - at)
-        out.append(Clip(name, str(path), start + at, k, 0, meta | {"loop": len(out)} if len(out) else dict(meta)))
-        at += k
+        k = min(n - skip, frames - at)
+        out.append(Clip(name, str(path), start + at, k, skip, meta | {"loop": len(out)} if len(out) else dict(meta)))
+        at, skip = at + k, 0
     return out
 
 
@@ -229,7 +232,11 @@ def _music(ctx: Ctx, edl: dict, fps: float, off: int, assets: dict) -> list[Clip
     decided = ((aj.get("sound") or {}).get("asked") or {}).get("music")  # for this one video, instead of the profile's
     if ctx.p("audio.music") and not decided:
         p = Path(str(ctx.p("audio.music"))).expanduser()
-        return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"})
+        laid = ctx.w("music_bed.wav")
+        if aj.get("music_bed") and laid.exists():  # cut or moved to fit this video: that sound, not the file
+            return _looped(p.name, laid, off, runtime, fps, {"bed": "audio.music"})
+        skip = float((aj.get("music_bed") or {}).get("start_s") or 0.0)
+        return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"}, skip)
     levels = ((aj.get("sound") or {}).get("levels") or {}).get("music") or {}
     fades = levels.get("fades") or []
     out = []
