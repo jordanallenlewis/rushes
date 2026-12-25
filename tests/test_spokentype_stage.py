@@ -258,7 +258,22 @@ def test_the_light_comes_back_in_a_long_pause_and_never_pumps():
 
 def test_the_room_stays_visible_in_the_shade(run):
     _, doc = run()
-    assert doc["scenes"][0]["dark"] < 0.95 and doc["scenes"][0]["contrast"] >= st.CONTRAST
+    assert doc["scenes"][0]["dark"] < 0.9 and doc["scenes"][0]["contrast"] >= st.CONTRAST
+
+
+def test_upright_the_border_of_the_picture_never_shows(run):
+    """Above the picture there is nothing: whatever the light does, its edge is all dark."""
+    ctx, doc = run(faces=[[0.3, 0.22, 0.36, 0.2]], size=(360, 640), source=(360, 640))
+    x, y, k = doc["scenes"][0]["shots"][0]["view"]
+    assert y < 0
+    opaque = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(ctx.w(overlays.load(ctx)[0]["clip"])), "-vf", "alphaextract", "-frames:v", "1"]
+        + ["-pix_fmt", "gray", "-f", "rawvideo", "-"],
+        check=True,
+        capture_output=True,
+    )
+    a = np.frombuffer(opaque.stdout, np.uint8).reshape(640, 360)
+    assert a[: int(-y * k * 640) + 2].min() >= 253
 
 
 @pytest.mark.e2e

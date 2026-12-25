@@ -41,7 +41,7 @@ fonts = "editorial"    # editorial, contrast, clean, poster
 size = 1.0             # times the usual size
 colour = ""            # "#rrggbb"; empty: warm white
 side = "auto"          # auto, left, right: where the words stand
-dark = 0.88            # how deep the shade is, at least; deeper only where the words need it
+dark = 0.85            # how deep the shade is, at least; deeper only where the words need it
 max_zoom = 1.45        # the closest the speaker is framed
 entrance = "words"     # words: as they are said; line, none: a block at once
 ```

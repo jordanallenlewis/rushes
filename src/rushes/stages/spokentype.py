@@ -67,9 +67,9 @@ LIGHTEST = 0.45  # the shade over footage starts here and deepens until the word
 PAUSE_S = 1.2  # no block for longer than this: the light starts to come back
 OPEN_S = 3.0  # and in a pause this long it is all back
 EASE_IN_S, EASE_OUT_S = 0.9, 1.2  # how slowly the light goes and comes back
-DARK = 0.88  # the shade beside a speaker: some of the room stays visible
+DARK = 0.85  # the shade beside a speaker: some of the room stays visible
 DEEPEST = 0.96  # as deep as it may get where the words need it
-SOFTER = 0.85  # words this much smaller are taken to keep the softer shade
+SOFTER = 0.75  # words this much smaller are taken to keep the softer shade
 WASH_S = 0.3  # it moves from one block to the next over this long
 SKIN = 0.24  # how much of the shade falls on the person's own dark side
 INK = (247, 245, 240)
@@ -1270,7 +1270,7 @@ def darkness(
             face = s.view.box(s.face)  # type: ignore[arg-type]
             memo[key] = P.slope(*size, face, s.side, tall, s.view, soft), P.border(*size, face, s.view)
         beside, edge = memo[key]  # the picture's own border stays hidden whatever the light does
-        out = (1 - share) * np.maximum(now_deep * deep.side * beside, max(deep.side, DEEPEST) * edge)
+        out = (1 - share) * np.maximum(now_deep * deep.side * beside, edge)
     else:
         share = 1.0
     if share <= 0 or not rows:
@@ -1347,10 +1347,11 @@ def shade_for(
         # words need more over flags and shelves than over sky
         deep.wash[key] = min(cfg["dark"], deep.wash[key] + min(BUSIER, 1.6 * float(np.std(ground)) / 255))
         got = lowest(r, s)
-        while got < CONTRAST and (deep.wash[key] < 1 or s.speaker and deep.side < 1):
+        most = max(cfg["dark"], DEEPEST)
+        while got < CONTRAST and (deep.side < most if s.speaker else deep.wash[key] < 1):
             deep.wash[key] = min(1.0, deep.wash[key] + 0.04)
             if s.speaker:
-                deep.side = min(1.0, deep.side + 0.01)
+                deep.side = min(most, deep.side + 0.01)
             got = lowest(r, s)
         low = min(low, got)
     for s in sc.shots:  # one depth for a shot: the light does not pump from block to block
