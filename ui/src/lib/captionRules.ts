@@ -234,10 +234,13 @@ export function litSteps(said: [number, number][], f0: number, f1: number, moved
   return { steps, tied };
 }
 
+const BLOCK = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff01-\uff60]/; // Chinese, Japanese, Korean: all one width
+/** Whether the width of every letter is known here. */
+export const measured = (text: string, wide: Look['wide']) => !wide || [...text.normalize('NFC')].every((c) => c in wide.each || BLOCK.test(c));
 /** `squeeze`: how narrow (percent) a line is set to fit the picture; undefined when it fits. */
 export function squeezed(text: string, wide: Look['wide']): number | undefined {
   if (!wide) return undefined;
-  const width = [...text].reduce((a, c) => a + (wide.each[c] ?? wide.other), 0);
+  const width = [...text.normalize('NFC')].reduce((a, c) => a + (wide.each[c] ?? wide.other), 0);
   return width > wide.room ? Math.max(1, Math.floor((100 * wide.room) / width)) : undefined;
 }
 

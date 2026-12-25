@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -199,43 +200,74 @@ def _tidy(look: Path, used: set[str]) -> None:
 
 
 # -------------------------------------------------------------------------------------------------------- the picture
-@lru_cache(maxsize=512)
+def _once(spans: list[tuple]) -> dict:
+    """Coloured stretches of a whole recording with each colour written once: a long one whose light changes slowly has
+    thousands of stretches and a few dozen colours."""
+    colours: list[dict] = []
+    seen: dict[str, int] = {}
+    rows = []
+    for a, b, colour in spans:
+        key = json.dumps(colour or {})
+        if key not in seen:
+            seen[key] = len(colours)
+            colours.append(colour or {})
+        rows.append([a, b, seen[key]])
+    return {"colours": colours, "spans": rows}
+
+
 def grade(chain: str) -> dict | None:
     """The plan's colour as a browser applies it: a curve per channel read on a grey ramp, and how much of the colour is
     left, read on four patches. None: the chain could not be read (the page then says that the colour is missing)."""
+    return grades(chain, ("",))[0] if chain else {}
+
+
+@lru_cache(maxsize=64)
+def grades(pre: str, looks: tuple[str, ...]) -> list[dict | None]:
+    """``grade`` of ``pre`` followed by each of ``looks`` (one filter that can be switched by the frame, or nothing). Many
+    are read in one go, a frame each: a recording whose light changes slowly has hundreds."""
+    parts: list[list[str]] = [[]]
+    for look in looks:
+        if parts[-1] and sum(map(len, parts[-1])) + len(look) > 12_000:  # a command line has a limit
+            parts.append([])
+        parts[-1].append(look)
+    with ThreadPoolExecutor(min(len(parts), 4)) as pool:
+        return [got for part in pool.map(lambda part: _read_grades(pre, part), parts) for got in part]
+
+
+def _read_grades(pre: str, looks: list[str]) -> list[dict | None]:
     import numpy as np  # noqa: PLC0415
 
-    if not chain:
-        return {}
     greys = [(round(255 * k / (RAMP - 1)),) * 3 for k in range(RAMP)]
     patches = [*greys, *COLOURS]
     row = np.repeat(np.array(patches, np.uint8), PATCH, axis=0)
     frame = np.repeat(row[None], PATCH, axis=0)
     size = f"{len(patches) * PATCH}x{PATCH}"
-    colour = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
-    out = "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"
-
-    def through(graph: str) -> Any:
-        cmd = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-i", "-"]
-        cmd += ["-vf", graph, "-frames:v", "1", "-f", "rawvideo", "-"]
-        r = subprocess.run(cmd, input=frame.tobytes(), capture_output=True, check=False, timeout=20)
-        if r.returncode or len(r.stdout) != frame.size:
-            raise OSError(r.stderr.decode(errors="replace")[-200:])
-        got = np.frombuffer(r.stdout, np.uint8).reshape(frame.shape)[PATCH // 2]
-        return got[PATCH // 2 :: PATCH].astype(float) / 255
-
+    chain = [
+        "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+        pre,
+        *(f"{look}:enable='eq(n,{k})'" for k, look in enumerate(looks) if look),
+        "scale=in_color_matrix=bt709:in_range=tv,format=rgb24",
+    ]
+    cmd = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-i", "-"]
+    cmd += ["-vf", ",".join(x for x in chain if x), "-fps_mode", "passthrough", "-f", "rawvideo", "-"]
     try:
-        seen = through(f"{colour},{chain},{out}")
+        r = subprocess.run(cmd, input=frame.tobytes() * len(looks), capture_output=True, check=False, timeout=60)
+        if r.returncode or len(r.stdout) != frame.size * len(looks):
+            raise OSError(r.stderr.decode(errors="replace")[-200:])
     except (OSError, subprocess.SubprocessError) as e:
         log(f"live edit: the colour of the plan could not be read ({e})")
-        return None
-    curves = [[round(float(v), 4) for v in seen[:RAMP, c]] for c in range(3)]
+        return [None] * len(looks)
     grid = np.linspace(0, 1, RAMP)
     plain = np.array(COLOURS, float) / 255
-    curved = np.stack([np.interp(plain[:, c], grid, seen[:RAMP, c]) for c in range(3)], axis=1)
     spread = lambda a: float((a.max(axis=1) - a.min(axis=1)).sum())  # noqa: E731
-    left = spread(seen[RAMP:]) / max(1e-3, spread(curved))
-    return {"curves": curves, "colour": round(min(3.0, max(0.0, left)), 3)}
+    out: list[dict | None] = []
+    for got in np.frombuffer(r.stdout, np.uint8).reshape(-1, *frame.shape)[:, PATCH // 2]:
+        seen = got[PATCH // 2 :: PATCH].astype(float) / 255
+        curves = [[round(float(v), 4) for v in seen[:RAMP, c]] for c in range(3)]
+        curved = np.stack([np.interp(plain[:, c], grid, seen[:RAMP, c]) for c in range(3)], axis=1)
+        left = spread(seen[RAMP:]) / max(1e-3, spread(curved))
+        out.append({"curves": curves, "colour": round(min(3.0, max(0.0, left)), 3)})
+    return out
 
 
 def _chain(pre: list[str]) -> str:
@@ -494,22 +526,19 @@ class Plans:
         stand_ins: list[dict] = []
 
         # -- the picture plan: the frame, the fit and the colour
-        looks["colour"] = step("picture", "work/picture.json")
+        # the step does not read the cut: what it made before the last change of the cut is still the edit's own
+        looks["colour"] = "picture" in done and (work / "picture.json").is_file()
         plan = read_artifact(work / "picture.json", "picture") if looks["colour"] else {}
         width, height = int(plan.get("width") or ctx.p("render.width")), int(plan.get("height") or ctx.p("render.height"))
         pre = _chain(list(plan.get("pre") or []))
         colour = grade(pre)
 
-        def lit(spans: list[tuple]) -> list[tuple]:
-            out = []
-            for a, b, params in spans:
-                chain = exposure_match.filters([(0, 1, params)], 0, 1).lstrip(",")
-                out.append((a, b, grade(",".join(x for x in (pre, re.sub(r":enable='[^']*'", "", chain)) if x))))
-            return out
-
-        shades = lit(exposure_match.timeline(plan, "main", cut, fps)) if plan else []
+        lit = exposure_match.timeline(plan, "main", cut, fps) if plan else []
         whole = round((float(ing["duration"]) + max(0.0, off)) * f)
-        scenes = lit(exposure_match.recording(plan, "main", whole, fps)) if plan else []
+        around = exposure_match.recording(plan, "main", whole, fps) if plan else []
+        looks_of = {p: exposure_match.filters([(0, 1, p)], 0, 1).lstrip(",") for *_, p in (*lit, *around)}
+        colours = dict(zip(looks_of, grades(pre, tuple(looks_of.values())))) if looks_of else {}
+        shades, scenes = ([(a, b, colours[p]) for a, b, p in spans] for spans in (lit, around))
         if colour is None:
             stand_ins.append({"id": "colour", "say": "The colours are the recording's own here.", "ready": False})
 
@@ -700,7 +729,7 @@ class Plans:
             "state": "ready", "width": width, "height": height, "fps": [rate.numerator, rate.denominator], "frames": frames,
             "fit": plan.get("fit", "crop" if not plan else "pad"), "source_size": [row.get("width"), row.get("height")],
             "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": [[a, b, c or {}] for a, b, c in shades],
-            "scenes": [[a, b, c or {}] for a, b, c in scenes],
+            "scenes": _once(scenes),
             "moves": moves, "camera": camera, "framing": framing, "dissolves": dissolves, "layers": layers, "captions": letters,
             "sound": {
                 "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"] if spoken else None, "offset": voice["offset"],

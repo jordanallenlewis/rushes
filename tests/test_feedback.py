@@ -551,6 +551,22 @@ def test_feedback_apply_cli_and_applied_log(tmp_path, capsys):
     assert main_text(take, run, capsys).startswith("applied 0, approved 0, already applied 4")
 
 
+def test_a_card_that_was_hidden_gets_its_length_when_it_is_asked_for_again():
+    p, anchors = _fixed()
+    card = p["graphics"][0]
+    ed, log = {}, {"applied": []}
+    rows = []
+    hold = {"id": card["id"], "action": "change", "hold": 3.0}
+    for entry in (hold, {"id": card["id"], "action": "reject"}, hold):
+        doc = _doc(entry)
+        fb.mark_left(log, doc)
+        r = fb.apply(p, doc, ed, graphics_anchors=anchors, log=log)
+        log["applied"] += r["applied"]
+        ed = r["edits"]
+        rows.append(ed["graphics"][0])
+    assert not rows[0].get("hide") and rows[1]["hide"] and rows[2] == rows[0]
+
+
 def test_there_and_back_and_there_again_on_the_command_line(tmp_path, capsys):
     """The file holds one entry at a time, as the studio leaves it: the third is the first one, word for word."""
     take, run, p = _synthetic_run(tmp_path)

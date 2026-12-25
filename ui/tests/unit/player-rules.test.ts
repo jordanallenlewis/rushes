@@ -131,7 +131,7 @@ describe('the player shows what the step then makes, over several rounds of chan
   it('and gives a part that came back the colours of its own scene', () => {
     type Span = [number, number, number[]];
     const frames = (spans: Span[], n: number) => { const row: string[] = new Array(n).fill(''); for (const [a, b, c] of spans) row.fill(JSON.stringify(c), a, b); return row; };
-    for (const v of (all.shades ?? []) as { offset: number; pieces: number[][]; removed: [number, number]; shades: Span[]; scenes: Span[]; after: Span[] }[]) {
+    for (const v of (all.shades ?? []) as { offset: number; pieces: number[][]; removed: [number, number]; shades: Span[]; scenes: { colours: number[][]; spans: [number, number, number][] }; after: Span[] }[]) {
       const [plan, pack] = cameraPlan({ frames: v.pieces.at(-1)![1], pieces: v.pieces.map((p) => [...p, p[0] / FPS, p[1] / FPS]) as never, moves: [], camera: null, review: [] });
       for (const p of plan.pieces) p.start = Math.round((p.src0 + v.offset) * FPS);
       const removed = { id: 'removed:aaaaaaaaaa', rev: '1', src0: v.removed[0], src1: v.removed[1] };

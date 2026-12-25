@@ -1886,7 +1886,7 @@ paths:
         state: none until the cut is planned, then ready with the plan the render reads (src/rushes/serve/live_plan.py), in
         output frames: width, height, fps [num, den], frames, sources {name: {key, files, chunk, fps}} (light copies under
         /media/{take}/@light/{key}), pieces [{at, frames, start, src0, src1, runs: [[offset, source frame, frames, held]],
-        finished?}], colour and shades (curves and saturation), moves, framing, dissolves, layers (graphics and pictures with box, z,
+        finished?}], colour and shades (curves and saturation), scenes {colours, spans} (the shades of the whole recording), moves, framing, dissolves, layers (graphics and pictures with box, z,
         fade and their file), captions (the drawing instructions of the burned-in captions; a font under
         /media/{take}/@font/{key}), sound {mix, voice, offset, stamp} (the mix under
         /media/{take}/{profile}/@sound/{name}.wav), ready per part, stand_ins [{id, say, ready}] (what the finished

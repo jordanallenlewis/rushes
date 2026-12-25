@@ -809,7 +809,7 @@ def _in_place(change: dict, entry: dict, ed: dict) -> bool:
     def has(row: dict) -> bool:
         return all(row.get(k) == v or isinstance(v, dict) and v.items() <= (row.get(k) or {}).items() for k, v in value.items())
 
-    return any(has(row) for row in ed.get(path) or [] if own or bool(row.get("hide")) == bool(value.get("hide")))
+    return any(has(row) for row in ed.get(path) or [] if bool(row.get("hide")) == bool(value.get("hide")))
 
 
 def mark_left(log: dict, *docs: dict) -> bool:

@@ -194,12 +194,12 @@ describe('a part that was brought back', () => {
   it('keeps the view of the piece it joins, in the colours of its own scene', () => {
     const [shade, own] = [{ curves: [[0, 1], [0, 1], [0, 1]] }, { curves: [[0, 0.5], [0, 0.5], [0, 0.5]] }];
     // the part that comes back is 14 to 15 s of the recording: the colours of that scene, not of the piece beside it
-    const now = changed({ ...timedPlan, shades: [[60, 120, shade]], scenes: [[300, 360, shade], [420, 435, own]] }, timedPack, [], no('removed:x'));
+    const now = changed({ ...timedPlan, shades: [[60, 120, shade]], scenes: { colours: [shade, own], spans: [[300, 360, 0], [420, 435, 1]] } }, timedPack, [], no('removed:x'));
     for (const f of [120, 135, 149]) moveAt(now.moves, f).forEach((v, i) => expect(v).toBeCloseTo(moveAt(timedPlan.moves, 119)[i], 9));
     expect(moveAt(now.moves, 150)).toEqual([0, 0, 1]);
     expect(now.shades).toEqual([[60, 120, shade], [120, 135, own]]);
     // pulled out at its end, a piece goes on into the colours that come there
-    const longer = changed({ ...timedPlan, scenes: [[360, 390, own]] }, timedPack, [change('cut:b', { edges: { src1: 14 } })], {});
+    const longer = changed({ ...timedPlan, scenes: { colours: [own], spans: [[360, 390, 0]] } }, timedPack, [change('cut:b', { edges: { src1: 14 } })], {});
     expect(longer.shades).toEqual([[120, 150, own]]);
     // pulled out at its start, a piece keeps the view it starts on
     const early = changed(timedPlan, timedPack, [change('cut:b', { edges: { src0: 9 } })], {});
@@ -272,6 +272,33 @@ describe('a cut under the camera', () => {
     const place = ['Where the changed captions stand in the picture is chosen again with the update.'];
     expect(changed(auto, timedPack, [change('caption:1', { text: 'one more' })], {}).later).toEqual(place);
     expect(changed(timedPlan, timedPack, [change('caption:1', { text: 'one more' })], {}).later).toBeUndefined();
+  });
+  it('fits a text in any letters it has the widths of, and says so where it has not', () => {
+    const wide = { room: 100, each: Object.fromEntries([...'abc яжы’'].map((c) => [c, 20])), other: 50 };
+    const fitted = { ...timedPlan, captions: { ...laidLetters, lay: { ...lay, look: { ...lay.look, wide } } } } as LivePlan;
+    const say = (text: string) => { const now = changed(fitted, timedPack, [change('caption:1', { text })], {}); return [now.captions!.events[0].spans[0].tags!.fscx, now.later]; };
+    expect(say('яжы’ яжы’')).toEqual([55, undefined]);
+    expect(say('中中中')).toEqual([66, undefined]);
+    expect(say('नमस्ते')[1]).toEqual(['How large the new text is set is chosen with the update.']);
+  });
+  it('says that a part that comes back can have large words, in an edit that has some', () => {
+    const large = { ...timedPlan, captions: { ...laidLetters, lay: { ...lay, large: [{ w0: 2, w1: 2, f0: 120, f1: 150 }] } } } as LivePlan;
+    expect(changed(large, timedPack, [], no('removed:x')).later).toContain('If the part that came back has large words, they are drawn with the update.');
+    expect(changed(timedPlan, timedPack, [], no('removed:x')).later ?? []).not.toContain('If the part that came back has large words, they are drawn with the update.');
+  });
+  it('says so when only the update can break a new text into two rows', () => {
+    const rows = { ...timedPlan, captions: { ...laidLetters, lay: { ...lay, look: { ...lay.look, lines: 2, max_chars: 12 } } } } as LivePlan;
+    expect(changed(rows, timedPack, [change('caption:1', { text: 'one two three four' })], {}).later).toEqual(['Where the new text breaks into two rows is set with the update.']);
+    expect(changed(rows, timedPack, [change('caption:1', { text: 'one' })], {}).later).toBeUndefined();
+  });
+  it('says so when a sentence comes back only in part, or beside a very short one', () => {
+    const many = 'The captions around this change are set again with the update.';
+    const some = [{ sid: 7, src0: 14, src1: 15, cues: [{ src: 14, to: 14.9, w: [3, 5] as [number, number], words: [[14, 14.4, 'said'], [14.5, 14.8, 'it'], [15.1, 15.4, 'again']] as [number, number, string][] }] }];
+    const back = (left: typeof some) => changed({ ...timedPlan, captions: { ...laidLetters, lay: { ...lay, left } } } as LivePlan, timedPack, [], no('removed:x')).later ?? [];
+    expect(back(some)).toContain(many); // its last word is not in the part that comes back
+    expect(back(lay.left as typeof some)).not.toContain(many);
+    const short = [{ ...some[0], cues: [{ ...some[0].cues[0], words: [[14.9, 14.98, 'no']] as [number, number, string][] }] }];
+    expect(back(short)).toContain(many); // the next one starts a few frames later
   });
   it('says that captions come later where the edit does not have their data', () => {
     expect(changed({ ...plan, moves: [] }, pack, [], no('removed:x')).later).toEqual(['The captions of the part that came back are added with the update.']);

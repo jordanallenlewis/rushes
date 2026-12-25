@@ -212,6 +212,30 @@ def test_the_colour_of_the_plan_is_read_as_curves():
     assert live_plan.grade("no-such-filter") is None
 
 
+def test_many_colours_are_read_in_one_go(monkeypatch):
+    """A recording whose light changes slowly has hundreds of looks; the first picture waits for them."""
+    looks = tuple(f"lutyuv=y='val*{0.5 + n / 1000:.3f}'" for n in range(300))
+    runs = []
+    real = subprocess.run
+    monkeypatch.setattr(live_plan.subprocess, "run", lambda *a, **k: runs.append(1) or real(*a, **k))
+    got = live_plan.grades("eq=saturation=0.8", looks)
+    assert len(got) == 300 and len(runs) <= 5
+    for n in (0, 7, 299):
+        assert got[n] == live_plan.grade(f"eq=saturation=0.8,{looks[n]}")
+    assert live_plan.grades("no-such-filter", looks[:2]) == [None, None]
+
+
+def test_the_colours_stay_after_the_cut_changed(sample_run):
+    """The picture step does not read the cut: its plan is older than the cut and still right."""
+    path = sample_run.out / "work/picture.json"
+    doc = json.loads(path.read_text()) | {"pre": ["eq=brightness=-0.2"], "fit": "pad"}
+    path.write_text(json.dumps(doc))
+    was = (sample_run.out / "work/edl.json").stat().st_mtime_ns - 10**9
+    os.utime(path, ns=(was, was))
+    got = built(ctx_of(sample_run))
+    assert got["ready"]["colour"] and got["fit"] == "pad" and got["colour"]["curves"][0][8] < 0.45
+
+
 def test_an_overlay_clip_keeps_its_transparency(tmp_path):
     src = tmp_path / "card.mov"
     make = [
@@ -397,3 +421,22 @@ def test_a_scene_the_step_drew_plays_on_its_own_frames(sample_run):
     copy = frames(sample_run.take / "_rushes" / live_plan.read.LOOK_DIR / layer["key"] / "light" / layer["file"])
     assert len(copy) == len(film) == scene["f1"] - scene["f0"]
     assert abs(copy - film).mean() < 3 and abs(film[-1] - film[0]).mean() > 1  # the same drawing, and it moves
+
+
+def test_what_is_out_of_the_edit_has_the_colours_of_its_own_scene(sample_run, monkeypatch):
+    """The page gets the shades of the whole recording too, each colour once."""
+    rows = [(0.0, 4.0, 0.4), (4.0, 8.0, -0.3), (8.0, 600.0, 0.4)]
+    lit = [{"src0": a, "src1": b, "start": [x, 1.0, 0, 0], "end": [x, 1.0, 0, 0]} for a, b, x in rows]
+    monkeypatch.setattr(
+        live_plan.exposure_match, "grade", lambda _plan, _role: {"matched": True, "offset": 0.0, "stretches": lit}
+    )
+    got = built(ctx_of(sample_run))
+    fps = got["fps"][0] / got["fps"][1]
+    spans, colours = got["scenes"]["spans"], got["scenes"]["colours"]
+    assert [k for *_, k in spans] == [0, 1, 0] and len(colours) == 2
+    assert [a for a, *_ in spans] == [0, round(4 * fps), round(8 * fps)]
+    assert got["shades"]
+    for at, _end, colour in got["shades"]:  # where a piece plays, both say the same
+        p = next(p for p in got["pieces"] if p["at"] <= at < p["at"] + p["frames"])
+        frame = p["start"] + at - p["at"]
+        assert colours[next(k for x, y, k in spans if x <= frame < y)] == colour

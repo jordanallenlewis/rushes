@@ -28,6 +28,7 @@ import colorsys
 import json
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -2176,7 +2177,7 @@ def line_colours(C: dict, B: dict) -> tuple[str, str, str]:
 
 def letter_widths(C: dict, B: dict, W: int, H: int) -> dict | None:
     """What a one-row line may take of the picture and how wide each letter is (``squeeze``), for the studio to fit a text
-    somebody is still writing: ``{room, each, other}`` in pixels. None where a line is not fitted."""
+    somebody is still writing: ``{room, each, other}`` in pixels, ``other`` for Chinese, Japanese and Korean. None where a line is not fitted."""
     if int(C["lines"]) != 1 or str(C.get("show") or "cue") == "word":
         return None
     fs = int(round(H * C["size"]))
@@ -2185,7 +2186,9 @@ def letter_widths(C: dict, B: dict, W: int, H: int) -> dict | None:
         return None
     box = float(C.get("box", 0.0) or 0.0)
     outline = round(fs * BOX_PAD, 1) if box > 0 else round(fs * C["outline"], 1)
-    letters = [chr(n) for n in (*range(32, 127), *range(161, 384))]
+    # Latin, Greek, Cyrillic, Vietnamese, the marks of typesetting and of money
+    known = (range(32, 127), range(161, 592), range(880, 1280), range(7840, 7930), range(8208, 8231), range(8363, 8382))
+    letters = [c for part in known for c in map(chr, part) if c.isprintable() and not unicodedata.combining(c)]
     many = 20  # of each, so that the rounding of one does not count
     each = {c: round(measure(c * many, fs) / many, 2) for c in letters}
     room = min(W * (0.8 if H > W else 0.68), W) - 2 * outline

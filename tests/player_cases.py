@@ -37,6 +37,9 @@ TALK = [
     "Yes, and here is why it was worth the trouble.",
 ]
 
+# A correction in other letters, and with the marks of typesetting.
+FOREIGN = "Это заняло три года и очень много помощи, Χρειάστηκαν τρία χρόνια — didn’t…"
+
 
 # ------------------------------------------------------------------------------------------------------------- the take
 def spoken(rng: random.Random, talk: list[str]) -> tuple[list[dict], list[dict]]:
@@ -113,6 +116,15 @@ class Captions:
         self.footage: list[dict] = []  # extra footage: the picture changes at its start and end
         self.large: list[dict] = []  # words shown as large type instead of the line
 
+    def _shown(self, b: dict, pieces: list[dict]) -> dict | None:
+        """Extra footage where its words are in this cut (``src0`` and ``src1``, take times), or at a fixed time."""
+        if "src0" not in b:
+            return b
+        at = [
+            next((p["out0"] + t - p["src0"] for p in pieces if p["src0"] <= t < p["src1"]), None) for t in (b["src0"], b["src1"])
+        ]
+        return None if None in at else {"out0": round(at[0], 3), "out1": round(at[1], 3), "fade": 0}
+
     def state(self, edits: dict) -> dict:
         edl = edl_of(self.words, self.sents, edits, self.start, self.opening)
         if not any(p.get("cold_open") for p in edl["pieces"]):
@@ -120,8 +132,9 @@ class Captions:
         write_artifact(self.ctx.w("edl.json"), "edl", edl)
         (self.ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", **edits}), encoding="utf-8")
         ctx = Ctx(take=self.ctx.take, outdir=self.ctx.outdir, profile=self.ctx.profile)
+        footage = [b for b in (self._shown(b, edl["pieces"]) for b in self.footage) if b]
         with (
-            patch.object(step, "load_spans", lambda _ctx: self.footage),
+            patch.object(step, "load_spans", lambda _ctx: footage),
             patch.object(step, "_large_words", lambda _ctx: self.large),
         ):
             step.captions(ctx)
@@ -151,11 +164,14 @@ def for_page(state: dict) -> dict:
     }
 
 
+LETTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ .,?'0123456789" + FOREIGN)
+
+
 def few(lay: dict) -> dict:
     """The widths of the letters these words can use, for the size of the file."""
     if not (wide := lay["look"]["wide"]):
         return lay
-    each = {c: w for c, w in wide["each"].items() if c.isascii() and (c.isalpha() or c in " .,?'0123456789")}
+    each = {c: w for c, w in wide["each"].items() if c in LETTERS}
     return lay | {"look": lay["look"] | {"wide": wide | {"each": each}}}
 
 

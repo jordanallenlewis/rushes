@@ -1,8 +1,8 @@
 // The captions of the planned edit with the changes that wait on them: lib/captionRules.ts says when each one is shown and
 // which word is lit, this draws them. A caption no change reaches keeps the step's own drawing. Pure.
 import type { Change } from './changes';
-import { even, layCaptions, litSteps, ms3, pairWords, rowsOf, squeezed, textLeft, wordSteps, type CaptionLay, type CueAsk, type LayCue, type Shown, type Word } from './captionRules';
-import { frameAt, type Letter, type Letters, type Span, type Tags } from './letters';
+import { even, layCaptions, litSteps, ms3, pairWords, rowsOf, measured, squeezed, textLeft, wordSteps, type CaptionLay, type CueAsk, type LayCue, type Shown, type Word } from './captionRules';
+import { frameAt, frameMs, type Letter, type Letters, type Span, type Tags } from './letters';
 import type { CaptionEntry, ReviewPack } from './types';
 
 /** Where the changed cut plays things. */
@@ -26,6 +26,8 @@ export interface LaidCaptions {
 
 const MANY = 'The captions around this change are set again with the update.';
 const STANDS = 'Where the changed captions stand in the picture is chosen again with the update.';
+const LARGE = 'If the part that came back has large words, they are drawn with the update.';
+const SIZE = 'How large the new text is set is chosen with the update.';
 const ROWS = 'Where the new text breaks into two rows is set with the update.';
 const key = (t: number | null | undefined) => (t == null ? null : even(t * 1000));
 const ends = (w: Word) => /[.?!…]["'’”»›)\]}]*$/.test(w[2]);
@@ -122,6 +124,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
       const n = back.reduce((a, c) => a + c.words.length, 0);
       if (n * 2 < all.length || !n) continue;
       if (n < all.length) later.add(MANY);
+      if (lay.large?.length) later.add(LARGE); // the edit has some: which words of this part get them is not known yet
       cues.push(...back.filter((c) => c.words.length).map((c) => ({ ...c, rows: n < all.length ? undefined : c.rows })));
     }
     cues.sort((a, b) => a.words[0][0] - b.words[0][0]);
@@ -155,6 +158,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     const planned = s.cue.words.map((w) => w[2]).join(' ');
     if (!own.length || said !== before || like.spans[0]?.tags?.t) tags.fscx = !own.length && said === planned ? s.cue.narrow : squeezed(cased(said), look.wide);
     if (tags.fscx === undefined) delete tags.fscx;
+    if (own.length && said !== before && !measured(cased(said), look.wide)) later.add(SIZE);
     heads.set(s, { tags, style: like.style });
   });
   shown.forEach((s, k) => {
@@ -235,6 +239,8 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     });
   }
 
+  /** `frame_ms`: the whole hundredths of a second in which the file counts, so that a rest of just 0.4 s stays here too. */
+  function edgeMs(t: number): number { return Math.max(0, Math.floor((frameMs(Math.round(t * fps + 0.2), fps) - 2) / 10) * 10); }
   /** Without the frames where its words stand there as large type: `step_aside`. */
   function aside(own: Letter[], s: Shown, f1: number): Letter[] {
     const w = s.cue.w;
@@ -244,7 +250,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     let parts: [number, number][] = all.some((n) => !mine.some((g) => g.w0 <= n && n <= g.w1)) ? [[secs(s.f0), secs(s.tail ?? f1)]] : [];
     for (const g of mine) {
       const at = cut ? cut.span(g.f0, g.f1) : [g.f0, g.f1];
-      if (at) parts = parts.flatMap(([x, y]): [number, number][] => [[x, Math.min(y, secs(at[0]))], [Math.max(x, secs(at[1])), y]]).filter(([x, y]) => y - x >= 0.4);
+      if (at) parts = parts.flatMap(([x, y]): [number, number][] => [[x, Math.min(y, secs(at[0]))], [Math.max(x, secs(at[1])), y]]).filter(([x, y]) => edgeMs(y) - edgeMs(x) >= 400);
     }
     const byWord = new Set(own.map((e) => e.t0)).size > 1;
     return own.flatMap((e) => {

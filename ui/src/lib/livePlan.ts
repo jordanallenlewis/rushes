@@ -42,7 +42,7 @@ export interface LiveFraming { f0: number; f1: number; scene0: number; scene1: n
 export interface LivePlan {
   state: 'ready'; rev: string; width: number; height: number; fps: [number, number]; frames: number; fit: string; source_size: [number, number];
   sources: Record<string, { key: string; files: (string | null)[]; chunk: number; fps: number }>;
-  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; /** The same over the whole recording, in its own frames: for what comes back. */ scenes?: [number, number, Colour][]; moves: LiveMove[]; /** What the moves were laid out from. */ camera?: CameraLay | null; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
+  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; /** The same over the whole recording, in its own frames, each colour once: for what comes back. */ scenes?: { colours: Colour[]; spans: [number, number, number][] }; moves: LiveMove[]; /** What the moves were laid out from. */ camera?: CameraLay | null; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
   captions: Letters | null; sound: { mix: string | null; voice: string | null; offset: number; stamp: string };
   fade_in: number; fade_out: number; intro: [number, number] | null;
   pip: { corner: string; size: number; margin: number; offset: number; aspect: number } | null;
@@ -485,7 +485,8 @@ function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Cha
 /** What came back looks like its neighbours (#1104): the view the camera has at the join is held through it, and it has the
  * colours of the scene it lies in. */
 function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades'> {
-  const [moves, shades] = [[...now.moves], [...now.shades]];
+  const moves = [...now.moves];
+  let shades = [...now.shades];
   for (const { from, n, join, start } of stretchesBack(plan, now)) {
     const [x, y, w] = moveAt(now.moves, join);
     const s = 1 / w;
@@ -495,9 +496,11 @@ function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades
       if (a > free && s > 1) moves.push({ f0: free, f1: Math.min(a, from + n), s0: s, s1: s, c0: c, c1: c, ease: 'hold' });
       free = Math.max(free, b);
     }
-    for (const [a, b, c] of plan.scenes ?? []) {
+    // one look on both sides of the join does not go on through what is between them now
+    shades = shades.flatMap(([a, b, c]) => [[a, Math.min(b, from), c], [Math.max(a, from + n), b, c]] as typeof shades).filter(([a, b]) => b > a);
+    for (const [a, b, c] of plan.scenes?.spans ?? []) {
       const [lo, hi] = [Math.max(a, start), Math.min(b, start + n)];
-      if (hi > lo) shades.push([from + lo - start, from + hi - start, c]);
+      if (hi > lo) shades.push([from + lo - start, from + hi - start, plan.scenes!.colours[c]]);
     }
   }
   return { moves, shades };

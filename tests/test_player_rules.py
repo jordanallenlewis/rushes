@@ -14,6 +14,7 @@ from rushes.caption_edits import pair_words, text_left
 from rushes.exposure_match import recording, timeline
 from rushes.picture import moves as M
 from rushes.render.camera import rect, transform_at
+from rushes.serve import live_plan
 from rushes.stages.captions import lit_steps, word_steps
 from rushes.timeline import Piece
 
@@ -100,6 +101,12 @@ def named() -> dict[str, tuple]:
                 lambda s: [ask(c(s, "We really"), text="We fixed them.")],
             ), every, 0,
         ),
+        "in other letters": (
+            *then(
+                lambda s: [ask(c(s, "We fixed"), text="Это заняло три года и очень много помощи")],
+                lambda s: [ask(c(s, "Это"), text="Χρειάστηκαν τρία χρόνια — didn’t…")],
+            ), every, 0,
+        ),
         "one left out, others in two rows": (
             *then(
                 lambda s: [ask(c(s, "We fixed"), "reject")],
@@ -122,6 +129,12 @@ def beside_a_late_picture(step: Captions) -> None:
     p = next(p for p in state["edl"]["pieces"] if s["id"] in p["sids"])
     end = p["out0"] + s["t1"] - p["src0"]
     step.footage = [{"out0": round(end - 0.07, 3), "out1": round(end + 1.5, 3), "fade": 0}]
+
+
+def on_its_words(step: Captions) -> None:
+    """Extra footage from a little into one sentence to just before the end of the next: it moves with them."""
+    a, b = (next(x for x in step.sents if y in x["text"]) for y in ("We fixed", "Would we"))
+    step.footage = [{"src0": a["t0"] + 0.13, "src1": b["t1"] - 0.07}]
 
 
 def beside_large_type(step: Captions) -> None:
@@ -190,6 +203,12 @@ def cut_cases() -> dict[str, tuple]:
                 lambda s: [ask(c(s, "Would we"), time=snapped(c(s, "Would we")["t0"] - 1.0))],
             ), every - {2}, 3,
         ),
+        "extra footage goes with the cut": (
+            *then(
+                lambda s: [ask(cut_with(s, "The first"), "reject"), ask(c(s, "Would we"), text="Would we ever do it again?")],
+                lambda s: [ask(s["pack"]["removed"][0], "reject"), ask(c(s, "We fixed"), text="We fixed 25 of them by hand.")],
+            ), every - {1, 4}, 0, on_its_words,
+        ),
         "a video that opens on a later line": (
             *then(
                 lambda s: [ask(body(s, "Would we"), time=snapped(body(s, "Would we")["t0"] + 0.2))],
@@ -229,8 +248,8 @@ def shades() -> list[dict]:
     """The colours of a cut before and after a part comes back, and of the whole recording: two scenes and a slow change."""
     stretch = lambda a, b, start, end: {"src0": a, "src1": b, "start": [start, 1.0, 0, 0], "end": [end, 1.0, 0, 0]}  # noqa: E731
     out = []
-    for off in (0.0, 0.2):
-        lit = [stretch(0.0, 5.0, 0.3, 0.3), stretch(5.0, 9.0, -0.4, 0.2), stretch(9.0, 30.0, 0.0, 0.0)]
+    for off, last in ((0.0, 0.0), (0.2, 0.0), (0.0, 0.3)):  # the last: one light on both sides of the join, another between
+        lit = [stretch(0.0, 5.0, 0.3, 0.3), stretch(5.0, 9.0, -0.4, 0.2), stretch(9.0, 30.0, last, last)]
         plan = {"exposure": {"roles": {"main": {"matched": True, "offset": off, "stretches": lit}}}}
 
         def cut(*rows: tuple[float, float]) -> list[Piece]:
@@ -248,7 +267,7 @@ def shades() -> list[dict]:
             out.append(
                 {"offset": off, "pieces": [[p.f0, p.f1, p.src0, p.src1] for p in before], "removed": [a, b],
                  "shades": colours(timeline(plan, "main", before, FPS)),
-                 "scenes": colours(recording(plan, "main", round((30 + off) * FPS), FPS)),
+                 "scenes": live_plan._once([tuple(x) for x in colours(recording(plan, "main", round((30 + off) * FPS), FPS))]),
                  "after": colours(timeline(plan, "main", now, FPS))}
             )  # fmt: skip
     return out
@@ -287,7 +306,12 @@ def cases(root: Path) -> dict:
     camera += [{"name": f"by chance {n}", "rounds": r} for n in range(40, 58) if (r := some(n, root, "camera", 1 + n % 2))][:8]
     return {
         "about": "made by tests/test_player_rules.py, run by ui/tests/unit/player-rules.test.ts",
-        "captions": talks(named()) + talks(beside_cases()),
+        "captions": [
+            *talks(named()),
+            *talks(beside_cases()),
+            # 12 frames, just the least a line shows for, are left of it before its words stand there large
+            {"name": "a short rest beside large type", "rounds": some(500010, root / "rest", "captions", 1, 1)},
+        ],
         "cuts": talks(cut_cases()),
         "back": talks(back_cases()),
         "camera": camera,
