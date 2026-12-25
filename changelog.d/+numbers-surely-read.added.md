@@ -1,0 +1,1 @@
+A table for a picture of numbers may come from any country and any spreadsheet: decimal commas, thousands with points, spaces or apostrophes, `14%`, `2.9E-08`, seasons like `2008-09`, files saved on Windows in several languages. When `1,234` can be two numbers, Rushes shows the line and asks; a cell it cannot read is named with its line and never passed over

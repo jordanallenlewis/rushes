@@ -140,3 +140,36 @@ def test_a_reach_is_a_distance_on_the_earth():
     t = T.parse("a.csv", b"year,lat,lon,km\n2001,1,1,20\n2002,2,2,20000\n")
     doc = {"kind": "globe", "file": "a.csv", "title": "Far", "source": "nobody", "reach": "km"}
     assert "9,000 km" in D.problems(doc, t)[0]
+
+
+def test_a_title_may_only_say_what_was_read():
+    t = T.parse("a.csv", b"Jahr;Grad\n2001;1,5\n2002;2,25\n")
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody"}
+    for title, fine in (
+        ("Up by 1.5 degrees", True),
+        ("Up by 1,5 degrees", True),
+        ("Up by 15 degrees", False),
+        ("Since 2001", True),
+    ):
+        assert (D.problems({**doc, "title": title}, t) == []) == fine, title
+
+
+def test_a_row_that_cannot_be_read_is_never_passed_over():
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody"}
+    raw = "year,v\n2001,1.5\n2002,about 2\n2003,3.5\n2004,4\nTotal,9\n"
+    assert "Line 3 of a.csv says 'about 2'" in D.problems(doc, T.parse("a.csv", raw.replace("Total,9\n", "").encode()))[0]
+    assert "Line 6 of a.csv says 'Total'" in D.problems(doc, T.parse("a.csv", raw.replace("about ", "").encode()))[0]
+    assert D.problems({**doc, "from": 2003, "to": 2004}, T.parse("a.csv", raw.replace("Total,9\n", "").encode())) == []
+    assert "nothing in the column 'year'" in D.problems(doc, T.parse("a.csv", b"year,v\n2001,1\n,2\n2003,3\n"))[0]
+
+
+def test_a_mark_on_a_gap_says_so():
+    t = T.parse("a.csv", b"year,v\n2001,1\n2002,\n2003,3\n")
+    doc = {"kind": "bars", "file": "a.csv", "title": "x", "source": "nobody", "marks": [{"x": 2002}]}
+    assert D.problems(doc, t) == ["marks: 2002 has no value"]
+
+
+def test_the_start_is_part_of_the_document():
+    words, data = case("bars", start={"word": "decades"})
+    assert D.problems(data, table("temperature.csv"), words) == []
+    assert "word" in D.problems({**data, "start": {}}, table("temperature.csv"), words)[0]

@@ -392,8 +392,15 @@
                     "decimals": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 6,
-                      "description": "fewer than the file has"
+                      "maximum": 12,
+                      "description": "fewer than the file has (default: as many; an average has one more)"
+                    },
+                    "decimal": {
+                      "enum": [
+                        ".",
+                        ","
+                      ],
+                      "description": "the mark before the decimals in the file; only when it can be read in two ways, such as 1,234"
                     },
                     "start": {
                       "type": "object",

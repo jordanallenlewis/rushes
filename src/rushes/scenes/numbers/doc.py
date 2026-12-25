@@ -11,14 +11,14 @@ Invariants:
 
 from __future__ import annotations
 
-import math
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 from .. import say as Y
-from .table import Table, day_of, gap, moment
+from .table import MOST_DECIMALS, WHERE, Table, cell
 
 KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
@@ -62,7 +62,8 @@ SCHEMA: dict[str, Any] = {
         "note": _text(NOTE, "what is measured"),
         "unit": _text(12, "written after a value, with its space, such as ' °C'"),
         "source": _text(SOURCE, "where the numbers come from; always shown", 3),
-        "decimals": {"type": "integer", "minimum": 0, "maximum": 6, "description": "fewer than the file has"},
+        "decimals": {"type": "integer", "minimum": 0, "maximum": MOST_DECIMALS, "description": "fewer than the file has (default: as many; an average has one more)"},
+        "decimal": {"enum": [".", ","], "description": "the mark before the decimals in the file; only when it can be read in two ways, such as 1,234"},
         "start": {
             "type": "object", "additionalProperties": False, "required": ["word"], "properties": _WHEN,
             "description": "the word on which the numbers begin to come in; without it, at once",
@@ -99,7 +100,7 @@ class Series:
     rows: list[int]  # of the table
     at: list[float]  # where each stands on the x axis
     names: list[str]  # what each is called
-    decimals: int = 0
+    most: int | None = None  # decimals a value is written with
     lat: str = ""
     lon: str = ""
     reach: str = ""
@@ -108,6 +109,11 @@ class Series:
 
     def value(self, k: int, column: str = "") -> float | None:
         return self.table.number(self.rows[k], column or self.y[0])
+
+    def decimals(self, column: str = "") -> int:
+        """As many as the file has; lines that stand beside one another have the same number of them."""
+        have = max(self.table.decimals(c) for c in (self.y if column in ("", *self.y) else [column]))
+        return have if self.most is None else min(have, self.most)
 
 
 def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
@@ -130,7 +136,7 @@ def _whereabouts(doc: dict, table: Table) -> tuple[str, str]:
             return doc[key]
         return next((c for c in table.columns if c.strip().lower() in names), "")
 
-    return find("lat", ("lat", "latitude")), find("lon", ("lon", "lng", "long", "longitude"))
+    return find("lat", WHERE["latitude"]), find("lon", WHERE["longitude"])
 
 
 def _wrong_places(doc: dict, table: Table) -> list[str]:
@@ -157,40 +163,64 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
     return found
 
 
-def place(table: Table, row: int, column: str, kind: str) -> float | None:
-    cell = table.text(row, column)
-    if gap(cell):
-        return None
-    return table.number(row, column) if kind == "number" else moment(cell) if kind == "date" else float(row)
-
-
 def same(table: Table, row: int, column: str, x: Any) -> bool:
     """Whether a row's x is the one that was named: 2023, "2023" and "2023.0" are the same year."""
     cell = table.text(row, column)
     if str(x).strip().lower() == cell.lower():
         return True
     if table.kind(column) == "date":
-        return str(x).strip().lower() == day_of(cell).lower() or cell.startswith(str(x).strip() + " ")
+        return str(x).strip().lower() == table.column(column).names[row].lower() or cell.startswith(str(x).strip() + " ")
     try:
         return table.number(row, column) == float(x)
     except (TypeError, ValueError):
         return False
 
 
-def figures(text: str) -> list[float]:
-    """The numbers written in a text; the 2 of CO2 is part of a name."""
-    found = re.findall(r"(?<![^\W\d_])\d[\d,]*(?:\.\d+)?", text)
-    return [float(v.replace(",", "")) for v in found]
+def figures(text: str) -> list[set[float]]:
+    """The numbers written in a text, each with all it can mean (1,234 can be two things, 1,5 only one); the 2 of CO2 is
+    part of a name."""
+    out = []
+    for found in re.findall(r"(?<![^\W\d_])\d[\d.,]*", text):
+        if c := cell(found.rstrip(".,")):
+            out.append({float(c.point), float(c.comma)})
+        else:
+            out += [{float(v)} for v in re.findall(r"\d+", found)]
+    return out
+
+
+def _all(texts: Iterable[str]) -> set[float]:
+    return {v for t in texts for f in figures(t) for v in f}
 
 
 def spoken(words: Sequence[Y.Word]) -> set[float]:
-    out = {v for w in words for v in figures(w.text)}
+    out = _all(w.text for w in words)
     for i in range(len(words)):
         if year := Y._year(words, i):  # noqa: SLF001
             out.add(float(year.value))
         if a := Y.amount(words, i):
             out |= {float(a.value), float(a.size)}
     return out
+
+
+def in_file(table: Table, columns: Iterable[str]) -> set[float]:
+    """The numbers of these columns as they were read, and the ones inside their names and dates."""
+    out: set[float] = set()
+    for c in columns:
+        col = table.column(c)
+        out |= {abs(v) for v in col.values if v is not None}
+        if col.kind != "number":
+            out |= _all(col.names) | _all(table.text(r, c) for r in range(len(table.rows)))
+    return out
+
+
+def question(table: Table, column: str) -> str:
+    """What has to be answered before a column can be shown; empty when it was surely read."""
+    if (ask := table.column(column).ask) is None:
+        return ""
+    return (
+        f'Line {ask["line"]} of {table.name} says "{ask["text"]}". Its {ask["cell"]} can be {ask["point"]} or {ask["comma"]}, and nothing '
+        f'in the file settles it. Say which mark has the decimals: "decimal": "." reads {ask["point"]}, "decimal": "," reads {ask["comma"]}'
+    )
 
 
 def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> list[str]:
@@ -205,14 +235,25 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         return ["the file cannot be read"]
     if doc.get("sha256") not in (None, table.sha256):
         return [f"{doc['file']} was changed after this picture was made. Look at it again and save it"]
+    table = table.told(doc.get("decimal"))
     x, y = _columns(doc, table)
     if missing := [c for c in (x, *y) if c not in table.columns]:
         return [f"{table.name} has no column {c!r}. It has {', '.join(table.columns[:12])}" for c in missing]
+    used = [
+        c
+        for c in dict.fromkeys((x, *y, *(_whereabouts(doc, table) if doc["kind"] in PLACES else ()), doc.get("reach", "")))
+        if c in table.columns
+    ]
+    if asks := [q for c in used if (q := question(table, c))]:
+        return asks[:1]
     if found := _wrong_places(doc, table):
         return found
     if not y and doc["kind"] not in PLACES:
         return [f"{table.name} has no column of numbers"]
-    found = [f"the column {c!r} holds no numbers" for c in y if table.kind(c) != "number"]
+    found = [
+        f"the column {c!r} holds no numbers" + "".join(f" ({w})" for w in list(table.column(c).bad.values())[:1])
+        for c in y if table.kind(c) != "number"
+    ]  # fmt: skip
     if len(y) > 1 and doc["kind"] != "lines":
         found.append(f"{doc['kind']} draws one column, not {len(y)}")
     if found:
@@ -236,63 +277,82 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         found.append(f"the file has only {max((table.decimals(c) for c in y), default=0)} decimals")
     if len(s.groups) == 2 and set(s.groups[0]["rows"]) & set(s.groups[1]["rows"]):
         found.append("the two groups share rows")
-    known = spoken(words) | {
-        v
-        for c in {x, *y, *([doc["name"]] if "name" in doc else [])}
-        for r in range(len(table.rows))
-        for v in figures(table.text(r, c))
-    }
+    known = spoken(words) | in_file(table, {x, *y, *([doc["name"]] if "name" in doc else [])})
     texts = [
         ("title", doc["title"]),
         ("note", doc.get("note", "")),
         *(("label", m.get("label", "")) for m in [*doc.get("marks", []), *doc.get("groups", [])]),
     ]
     for name, text in texts:
-        if strange := [v for v in figures(text) if v not in known]:
-            found.append(f"the {name} says {strange[0]:g}, which is neither in the file nor said here")
+        if strange := [v for v in figures(text) if not v & known]:
+            found.append(f"the {name} says {min(strange[0]):g}, which is neither in the file nor said here")
     return found[:8]
 
 
 def resolve(doc: dict, table: Table) -> Series:
-    """The rows the document names. ``ValueError`` says which one is not there."""
+    """The rows the document names. ``ValueError`` says which one is not there, or cannot be read."""
+    table = table.told(doc.get("decimal"))
     x, y = _columns(doc, table)
-    kind, spots = table.kind(x), doc["kind"] in PLACES
+    col, spots = table.column(x), doc["kind"] in PLACES
+    kind = col.kind
     lat, lon = _whereabouts(doc, table) if spots else ("", "")
-    rows = [(p, r) for r in range(len(table.rows)) if (p := place(table, r, x, kind)) is not None]
+    needed = [*y, lat, lon, *([doc["reach"]] if "reach" in doc else [])] if spots else y
+    if ask := next((q for c in dict.fromkeys((x, *needed)) if (q := question(table, c))), ""):
+        raise ValueError(ask)
     if spots and kind == "text":
-        raise ValueError(f"the column {x!r} is no year and no date")
+        raise ValueError(f"the column {x!r} is no year and no date. Write dates as 2012-10-29")
+    # a row that says something and has no place among the others is never passed over
+    rows = []
+    for r in range(len(table.rows)):
+        p, named = col.places[r], bool(table.text(r, x)) if kind == "text" else col.places[r] is not None
+        if named and p is not None:
+            rows.append((p, r))
+        elif any(table.number(r, c) is not None for c in needed):
+            raise ValueError(col.bad.get(r) or f"{table.line(r)} has numbers, and nothing in the column {x!r}")
     if kind != "text":
         rows.sort(key=lambda q: q[0])
 
-    def find(what: Any, name: str, last: bool = False, called: str = "") -> int:
+    def called_so(what: Any, name: str, called: str = "") -> list[int]:
         got = [k for k, (_, r) in enumerate(rows) if same(table, r, x, what)]
         if called and doc.get("name"):
             got = [k for k in got if called.lower() in table.text(rows[k][1], doc["name"]).lower()]
         if not got:
             raise ValueError(f"{name}: there is no row {what!r}{f' called {called!r}' if called else ''} in the column {x!r}")
-        return got[-1 if last else 0]
+        return got
 
-    first = find(doc["from"], "from") if "from" in doc else 0
-    last = find(doc["to"], "to", last=True) if "to" in doc else len(rows) - 1
+    first = called_so(doc["from"], "from")[0] if "from" in doc else 0
+    last = called_so(doc["to"], "to")[-1] if "to" in doc else len(rows) - 1
     if last < first:
         raise ValueError(f"{doc['from']} comes after {doc['to']}")
-    needed = [*y, lat, lon, *([doc["reach"]] if "reach" in doc else [])] if spots else []
-    rows = [
-        q for q in rows[first : last + 1]
-        if (all(table.number(q[1], c) is not None for c in needed) if spots else any(table.number(q[1], c) is not None for c in y))
-    ]  # fmt: skip
+    if wrong := next((w for _, r in rows[first : last + 1] for c in needed if (w := table.column(c).bad.get(r))), ""):
+        raise ValueError(wrong)
+    full = [(all if spots else any)(table.number(r, c) is not None for c in needed) for _, r in rows]
+    kept = [k for k in range(first, last + 1) if full[k]]
+    if not kept:
+        raise ValueError("there is no value in these rows")
+    if doc["kind"] == "lines":  # a line stays open where nothing was measured
+        kept = list(range(kept[0], kept[-1] + 1))
     s = Series(
-        table, x, y, [r for _, r in rows], [p for p, _ in rows],
-        [day_of(c) if kind == "date" else c for c in (table.text(r, x) for _, r in rows)],
-        min(max((table.decimals(c) for c in y), default=0), doc.get("decimals", 6)), lat, lon, doc.get("reach", ""),
+        table, x, y, [rows[k][1] for k in kept], [rows[k][0] for k in kept], [col.names[rows[k][1]] for k in kept],
+        doc.get("decimals"), lat, lon, doc.get("reach", ""),
     )  # fmt: skip
     for m in doc.get("marks", []):
-        s.marks.append({**m, "k": find(m["x"], "marks", called=m.get("name", ""))})
+        got = called_so(m["x"], "marks", m.get("name", ""))
+        if not (there := [kept.index(k) for k in got if k in kept]):
+            shown = any(first <= k <= last for k in got)
+            raise ValueError(f"marks: {m['x']} {'has no value' if shown else 'is not among the rows that are shown'}")
+        s.marks.append({**m, "k": there[0]})
     for g in doc.get("groups", []):
-        a, b = find(g["from"], "groups"), find(g["to"], "groups", last=True)
-        have = [k for k in range(a, b + 1) if s.value(k) is not None]
-        if not have:
+        a, b = called_so(g["from"], "groups")[0], called_so(g["to"], "groups")[-1]
+        mine = [n for n, k in enumerate(kept) if a <= k <= b and s.value(n) is not None]
+        if not mine:
             raise ValueError(f"groups: there is no value from {g['from']} to {g['to']}")
-        mean = math.fsum(s.value(k) or 0.0 for k in have) / len(have)
-        s.groups.append({"rows": have, "names": (s.names[a], s.names[b]), "mean": mean, "label": g.get("label", "")})
+        names = (col.names[rows[a][1]], col.names[rows[b][1]])
+        s.groups.append({"rows": mine, "names": names, "mean": average(s, mine), "label": g.get("label", "")})
     return s
+
+
+def average(s: Series, rows: Sequence[int]) -> float:
+    """Worked out on the decimals as they are written: 0.3 and 0.4 make 0.35, and not a little less."""
+    have = [Fraction(repr(v)) for k in rows if (v := s.value(k)) is not None]
+    return float(sum(have, Fraction(0)) / len(have))

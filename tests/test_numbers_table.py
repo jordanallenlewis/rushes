@@ -38,7 +38,7 @@ def test_a_gap_is_no_zero():
         (b"one\ntwo\n", "one column"),
         (b"1,2\n3,4\n", "name the columns"),
         (b"PK\0\0,x\n1,2\n", "plain text"),
-        (b"a,b\n" + b"1,2\n" * 5001, "more than"),
+        (b"a,b\n" + b"1,2\n" * 20_001, "more than"),
         (b"x" * ((2 << 20) + 1), "larger"),
     ],
 )
