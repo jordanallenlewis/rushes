@@ -4,7 +4,7 @@
   import { onMount, tick } from 'svelte';
   import { ApiError } from '../lib/api';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { fitArea, lay, laidOver, nameOf, pageAt, wordsToStart, type PageOffer, type WebPage } from '../lib/storyboard';
+  import { upTo, fitArea, lay, laidOver, nameOf, pageAt, wordsToStart, type PageOffer, type WebPage } from '../lib/storyboard';
   import Icon from './Icon.svelte';
 
   let { b, id, offer, row = null, onclose }: { b: BoardSession; id: string; offer?: PageOffer; /** The picture of the part whose page is changed. */ row?: number | null; onclose: () => void } = $props();
@@ -31,6 +31,9 @@
   let find = $state('');
   let dialog: HTMLDialogElement, view = $state<HTMLElement>(), files: HTMLInputElement;
   let gone = false;
+  /** The address the page that shows was asked for with. */
+  // svelte-ignore state_referenced_locally
+  let opened = shot?.address ?? '';
 
   const rows = $derived(page ? page.lines.map((x, k) => ({ ...x, k })) : []);
   const found = $derived(find.trim() ? rows.filter((x) => x.text.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 30) : []);
@@ -50,13 +53,15 @@
   });
 
   const say = (e: unknown) => (e instanceof ApiError && e.status !== 0 ? { say: e.message, way: e.fix ?? '' } : { say: 'Rushes is not reachable.', way: '' });
-  async function got(ask: Promise<WebPage>) {
+  /** `other`: something else than the page that shows was asked for. When that fails, the one that shows is not what is meant any more. */
+  async function got(ask: Promise<WebPage>, other = true) {
     busy = 'open';
     failed = null;
     try {
       const next = await ask;
       if (gone) return;
       page = next;
+      look = next.look;
       find = '';
       const same = shot && shot.from.id === next.id ? shot.from : null;
       line = same?.line ?? null;
@@ -64,7 +69,10 @@
       await tick();
       show(false);
     } catch (e) {
-      if (!gone) failed = say(e);
+      if (gone) return;
+      failed = say(e);
+      if (other) page = null;
+      else if (page) look = page.look;
     }
     busy = null;
   }
@@ -74,7 +82,10 @@
       await got(b.client.pageOpen(b.take, b.profile, { page: kept }));
       if (page || !can.ok || !address) return;
     }
-    if (address.trim()) await got(b.client.pageOpen(b.take, b.profile, { address, look }));
+    if (!address.trim()) return;
+    const other = address.trim() !== opened;
+    opened = address.trim();
+    await got(b.client.pageOpen(b.take, b.profile, { address, look }), other);
   }
   function turn(to: 'dark' | 'light') {
     if (look === to) return;
@@ -83,6 +94,7 @@
   }
   function screenshot(e: Event) {
     const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    opened = '';
     if (f) void got(b.client.pageOwn(b.take, b.profile, f, address.trim(), look));
     files.value = '';
   }
@@ -154,7 +166,7 @@
       if (gone) return;
       const rows = pageAt(beat, part, cut, on, row);
       if (!rows) throw new ApiError(0, null);
-      b.edit(`Shows the page “${cut.title.slice(0, 60)}” on “${nameOf(beat)}”`, lay(id, rows));
+      b.edit(`Shows the page “${upTo(cut.title, 60)}” on “${nameOf(beat)}”`, lay(id, rows));
       onclose();
       void b.again();
     } catch (e) {
@@ -170,7 +182,7 @@
     <!-- svelte-ignore a11y_autofocus -->
     <input class="input" type="text" inputmode="url" autocomplete="off" spellcheck="false" autofocus aria-label="Address of the page" placeholder="Paste the address of the page" bind:value={address} />
     <div class="seg" role="group" aria-label="The look of the page">
-      <button type="button" aria-pressed={look === 'dark'} onclick={() => turn('dark')}>Dark</button><button type="button" aria-pressed={look === 'light'} onclick={() => turn('light')}>Light</button>
+      <button type="button" aria-pressed={look === 'dark'} disabled={!!busy} onclick={() => turn('dark')}>Dark</button><button type="button" aria-pressed={look === 'light'} disabled={!!busy} onclick={() => turn('light')}>Light</button>
     </div>
     <button class="btn" class:primary={!page} disabled={!!busy || !address.trim() || !can.ok}>Open the page</button>
   </form>
@@ -195,7 +207,10 @@
         </div>
       </div>
       <div class="side">
-        <p><b>{page.title}</b><br /><span class="muted">{page.kind === 'page' ? `Opened on ${page.day}` : 'Your screenshot'}{#if page.notices}. A cookie notice was taken off the picture; nothing was accepted{/if}{#if page.missing}. Some pictures of the page did not arrive{/if}</span></p>
+        <p><b>{page.title}</b><br /><span class="muted">{page.kind === 'page' ? `Opened on ${page.day}` : page.address ? 'Your screenshot' : `Added on ${page.day}`}{#if page.notices}. A cookie notice was taken off the picture; nothing was accepted{/if}{#if page.missing}. Some pictures of the page did not arrive{/if}</span></p>
+        {#if page.note}<p class="muted">{page.note}</p>{/if}
+        {#if page.notice_left}<p class="muted">A cookie notice may still be in the picture. Choose a part without it, or use a screenshot of your own.</p>{/if}
+        {#if page.cut_off}<p class="muted">The page is longer than Rushes keeps: its end is missing here.</p>{/if}
         <div class="line" role="group" aria-label="How much of the page shows"><span>Part</span>
           <button class="btn" disabled={closer >= page.zoom - 0.01} onclick={() => zoom(1.25)}>Closer</button>
           <button class="btn" disabled={closer <= 1.01} onclick={() => zoom(0.8)}>Wider</button></div>

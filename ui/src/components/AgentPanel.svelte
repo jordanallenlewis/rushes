@@ -22,7 +22,7 @@
   import HealthLine from './HealthLine.svelte';
   import { DECISION_ID } from '../lib/changes';
   import StrategyQuestion from './StrategyQuestion.svelte';
-  import { TITLE_MOST, type Decision } from '../lib/storyboard';
+  import { upTo, TITLE_MOST, type Decision } from '../lib/storyboard';
   import { autonomy } from '../lib/autonomy.svelte';
   import { startsLower } from '../lib/autonomy-text';
   import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
@@ -229,8 +229,8 @@
       const rest = d.clear.filter(c => c.entry !== entry && c.entry !== own);
       return [...rest, { entry, to }, { entry: own, to: { choice: 'own', by: 'person', words: text, entries: [entry] } }];
     };
-    const say = titled(d, text).slice(0, 180);
-    if (d.free === 'title') void settle(say, answer('title', text.slice(0, TITLE_MOST)));
+    const say = upTo(titled(d, text), 180);
+    if (d.free === 'title') void settle(say, answer('title', upTo(text, TITLE_MOST)));
     else if (d.free === 'brief') {
       const brief = d.id === 'point' ? text : [d.brief, d.ask + ' ' + text].filter(Boolean).join('\n');
       void settle(say, answer('brief', brief));

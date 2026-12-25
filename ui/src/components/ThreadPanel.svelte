@@ -13,7 +13,7 @@
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
   import type { ThreadMessage } from '../lib/types';
-  import { place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
+  import { upTo, place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import { stepInSentence } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
@@ -174,7 +174,7 @@
     const kept = board.now.parts.filter(p => p.keep);
     const name = point?.label || 'this part';
     function edit(description: string, values: Record<string, unknown>) {
-      board?.edit((clean + '\n' + description).slice(0, 200), values);
+      board?.edit(upTo(clean + '\n' + description, 200), values);
     }
     if (title && title.length <= TITLE_MOST) edit(`Changed the title to “${title}”`, { title });
     else if (part && /^(remove|drop|cut) (this|it|this part)[.!]?$/i.test(clean) && part.keep && kept.length > 1)

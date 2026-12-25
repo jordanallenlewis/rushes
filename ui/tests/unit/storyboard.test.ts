@@ -217,6 +217,22 @@ describe('the pictures of a part', () => {
   });
 });
 
+it('cuts a name and a title by whole characters', () => {
+  const b = { title: '', heard: { text: 'a'.repeat(33) + '😀 and more words' }, at: { file: 'x.mov', t0: 0 } } as unknown as sb.Beat;
+  expect(sb.nameOf(b)).toBe('a'.repeat(33) + '😀…');
+  expect(sb.upTo('😀😀😀', 2)).toBe('😀😀');
+});
+it('lists an offer until it is taken or left', () => {
+  const to = { seen: { kind: 'clip', file: 'x.mp4', from: 0, hold: 1 } };
+  const offer = (id: string, set: unknown[]) => ({ id, set }) as unknown as sb.Offer;
+  const rows = [offer('a', [{ entry: 'beats/x/seen', to }]), offer('b', [])];
+  const left = (entries: Record<string, unknown>) => sb.openOffers(rows, entries).map((o) => o.id);
+  expect(left({})).toEqual(['a', 'b']);
+  expect(left({ 'offers/b': { left: true } })).toEqual(['a']);
+  expect(left({ 'beats/x/seen': structuredClone(to) })).toEqual(['b']);
+  expect(left({ 'beats/x/seen': { seen: { kind: 'filmed' } } })).toEqual(['a', 'b']);
+});
+
 describe('a page on a part', () => {
   const id = data.board.beats[0].id;
   const base = data.board.beats[0];
@@ -228,6 +244,9 @@ describe('a page on a part', () => {
     const [one] = sb.pageAt(b, p, shot, words[1])!;
     expect(one).toMatchObject({ kind: 'still', file: 'page-a.png', start: words[1], shows: 'The page “Tides” (example.org, 2026-01-01)' });
     expect(sb.pageShows({ ...shot, address: '' })).toContain('your screenshot');
+    // as the server cuts it (`shows` in src/rushes/storyboard/pages.py): an emoji stays whole or goes
+    const long = 'a'.repeat(79) + '😀' + 'b';
+    expect(sb.pageShows({ ...shot, title: long })).toBe(`The page “${'a'.repeat(79)}😀” (example.org, 2026-01-01)`);
   });
   it('takes the place of the picture on that word, or of the one that is changed', () => {
     const first = { ...b, seen: { ...sb.pageAt(b, p, shot, words[0])![0], hold: 1.2, otherwise: { kind: 'speaker' as const } } } as sb.Beat;

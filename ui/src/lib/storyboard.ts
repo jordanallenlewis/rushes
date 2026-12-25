@@ -62,6 +62,8 @@ export interface PageLine { text: string; box: number[]; area: number[] }
 export interface WebPage {
   id: string; kind: 'page' | 'screenshot'; address: string; title: string; day: string; look: 'dark' | 'light';
   width: number; height: number; lines: PageLine[]; notices: number; missing: number;
+  /** A cookie notice may still be in the picture; the page went on below what is kept; what became of an address that was refused. */
+  notice_left?: boolean; cut_off?: boolean; note?: string;
   /** The largest part of the video's shape, how close one can go, and the part that is shown at first. */
   frame: [number, number]; zoom: number; area: number[];
   /** The video, in pixels. */
@@ -308,7 +310,9 @@ export function place(parts: Part[], id: string, to: number): Record<string, num
 
 // ---- words ----
 
-const clip = (text: string, most: number) => (text.length <= most ? text : `${text.slice(0, most).replace(/\s+\S*$/, '')}…`);
+/** At most `most` characters of a text, as the server counts them: an emoji stays whole or goes. */
+export const upTo = (text: string, most: number): string => (text.length > most ? [...text].slice(0, most).join('') : text);
+const clip = (text: string, most: number) => (text.length <= most ? text : `${upTo(text, most).replace(/\s+\S*$/, '')}…`);
 export const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 export const seconds = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
 
@@ -397,6 +401,11 @@ export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   };
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
+/** The offers nobody has answered yet: one that was taken or left goes at once, before the server has made its list again. */
+export function openOffers(offers: Offer[], entries: Entries): Offer[] {
+  const set = (c: Change) => 'to' in c && JSON.stringify(entries[c.entry]) === JSON.stringify(c.to);
+  return offers.filter((o) => !Object.hasOwn(entries, `offers/${o.id}`) && !(o.set.length && o.set.every(set)));
+}
 /** A picture as an edit holds it. */
 function bare({ kind, file, from, hold, start, shows, why }: Seen): Seen {
   return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }) };
@@ -446,7 +455,7 @@ export function wordsToStart(b: Beat, p: Part, said: Said | undefined): { word: 
 export function pageShows(s: Pick<PageShot, 'title' | 'address' | 'day'>): string {
   let host = 'your screenshot';
   try { host = new URL(s.address).hostname.replace(/^www\./, ''); } catch { /* a screenshot without an address */ }
-  return `The page “${s.title.slice(0, 80)}” (${host}, ${s.day})`;
+  return `The page “${upTo(s.title, 80)}” (${host}, ${s.day})`;
 }
 /** The pictures with a page on a word: in place of picture `i`, else of the one that starts there; null without a second to see it. */
 export function pageAt(b: Beat, p: Part, s: PageShot, on: { word: string; t: number }, i: number | null = null, most = 6): Seen[] | null {

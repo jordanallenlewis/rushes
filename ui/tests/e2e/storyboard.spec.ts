@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown> }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -46,6 +46,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
   });
   await page.route('**/api/takes/sample-take/storyboard?**', (r) => {
     const stamp = `${!!s.offer}:${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
+    if (s.deaf && s.ops.length) return; // no answer: what shows is what the page itself knows
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
@@ -672,13 +673,18 @@ async function site(page: Page, s: Board) {
   const asked = Object.assign([] as Record<string, unknown>[], { k });
   const reply = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
   s.more = { ...s.more, 'page-a.png': { ...file('p', 0), kind: 'still' }, 'page-b.png': { ...file('p', 0), kind: 'still' } };
-  await page.route('**/api/takes/sample-take/storyboard/page', (r) => {
+  await page.route('**/api/takes/sample-take/storyboard/page', async (r) => {
     const body = r.request().postDataJSON();
     asked.push(body);
+    if (body.look === 'light' && s.slow) await new Promise((done) => setTimeout(done, 700));
+    if (body.look === 'light' && s.noLight) return reply(r, { ok: false, error: { kind: 'usage', message: 'The page took too long to answer.', fix: 'Use a screenshot of your own instead.' } }, 400);
     if (body.address?.includes('192.168')) return reply(r, { ok: false, error: { kind: 'usage', message: 'This address is in a private network. Rushes opens public pages only.', fix: 'Use a screenshot of your own instead.' } }, 400);
-    return reply(r, { data: { ...doc, look: body.look ?? 'dark' } });
+    return reply(r, { data: { ...doc, look: body.look ?? 'dark', ...s.doc } });
   });
-  await page.route('**/api/takes/sample-take/storyboard/page/own?**', (r) => { asked.push({ own: r.request().method() }); return reply(r, { data: { ...doc, kind: 'screenshot', lines: [], notices: 0 } }); });
+  await page.route('**/api/takes/sample-take/storyboard/page/own?**', (r) => { asked.push({ own: r.request().method() });
+    if (s.noOwn) return reply(r, { ok: false, error: { kind: 'usage', message: 'This is not a picture.', fix: 'Use a PNG, JPEG or WebP file.' } }, 400);
+    const refused = r.request().url().includes('192.168');
+    return reply(r, { data: { ...doc, kind: 'screenshot', lines: [], notices: 0, ...(refused && { address: '', title: 'Your screenshot', note: 'The address was not kept with it: Rushes keeps only addresses of public pages, without a sign-in.' }) } }); });
   await page.route('**/api/takes/sample-take/storyboard/page/shot', (r) => {
     const body = r.request().postDataJSON(), name = body.line === undefined ? 'page-b.png' : 'page-a.png';
     asked.push(body);
@@ -786,4 +792,94 @@ test('where an address cannot be opened a screenshot can be used, also on a phon
   await expect.poll(() => s.ops.length).toBeGreaterThan(0);
   await expect.poll(() => chosen(s).map((x) => x.file)).toEqual(['page-b.png']);
   await context.close();
+});
+
+test('a picture that was left out or taken is gone from the offers at once, before the server is asked again', async ({ page }) => {
+  const seen = (f: string) => [{ entry: `beats/${A}/seen`, to: { seen: { kind: 'clip', file: f, from: 0, hold: 1, start: { word: said[1][0], t: said[1][1] } } } }];
+  const offer = (id: string, f: string) => ({ id, of: 'style', file: f, kind: 'clip', part: A, word: said[1][0], from: 0, hold: 1, seconds: 1, instead: '', set: seen(f) });
+  await open(page, { more: clips, offers: [offer('a1', 'gulls.mp4'), offer('a2', 'wall.mp4')], deaf: true });
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Leave out wall' }).click();
+  await expect(page.getByRole('button', { name: 'Leave out wall' })).toHaveCount(0, { timeout: 1000 });
+  await expect(page.getByText('1 picture of your style is not in this storyboard')).toBeVisible({ timeout: 1000 });
+});
+
+test('a taken picture is gone from the offers at once', async ({ page }) => {
+  const seen = { seen: { kind: 'clip', file: 'gulls.mp4', from: 0, hold: 1, start: { word: said[1][0], t: said[1][1] } } };
+  await open(page, { more: clips, deaf: true, offers: [{ id: 'a1', of: 'style', file: 'gulls.mp4', kind: 'clip', part: A, word: said[1][0], from: 0, hold: 1, seconds: 1, instead: '', set: [{ entry: `beats/${A}/seen`, to: seen }] }] });
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Show gulls' }).click();
+  await expect(page.getByTestId('pictures').locator('.row')).toContainText('gulls');
+  await expect(page.getByRole('region', { name: 'From your style' })).toHaveCount(0, { timeout: 1000 });
+});
+
+async function picker(page: Page, o: Partial<Board> = {}) {
+  const s = await open(page, { pages: CAN, ...o });
+  const asked = await site(page, s);
+  await part(page, TITLES[0]).click();
+  await page.getByRole('button', { name: 'Show a page' }).click();
+  const box = page.getByRole('dialog', { name: 'Show a page' });
+  const go = async (address: string) => { await box.getByLabel('Address of the page').fill(address); await box.getByRole('button', { name: 'Open the page' }).click(); };
+  return { s, asked, box, go, dark: box.getByRole('button', { name: 'Dark' }), light: box.getByRole('button', { name: 'Light' }), show: box.getByRole('button', { name: 'Show it', exact: true }), sheet: box.getByRole('img', { name: /^The page/ }) };
+}
+
+test('the look that is pressed is the look of the page that shows', async ({ page }) => {
+  const { s, box, go, dark, light, sheet } = await picker(page, { slow: true });
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await light.click();
+  await expect(box.getByRole('status')).toHaveText('Opening the page');
+  await expect(dark).toBeDisabled(); // while it opens nothing else can be asked for
+  await expect(sheet).toBeVisible();
+  await expect(light).toHaveAttribute('aria-pressed', 'true');
+  await dark.click();
+  await expect(sheet).toBeVisible();
+  s.noLight = true;
+  await light.click();
+  await expect(box.getByRole('alert')).toContainText('The page took too long to answer.');
+  await expect(sheet).toBeVisible(); // the page as it was, and it is dark
+  await expect(dark).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('after another address was refused the first page can not be shown by mistake', async ({ page }) => {
+  const { s, box, go, show, sheet } = await picker(page);
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await go('http://192.168.1.4/');
+  await expect(box.getByRole('alert')).toContainText('private network');
+  await expect(sheet).toHaveCount(0);
+  await expect(show).toBeDisabled();
+  // the advised way out works, and says that the address was not kept
+  const own = async () => { const chooser = page.waitForEvent('filechooser'); await box.getByRole('button', { name: 'Use my own screenshot' }).click(); await (await chooser).setFiles({ name: 'own.png', mimeType: 'image/png', buffer: Buffer.from('x') }); };
+  await own();
+  await expect(sheet).toBeVisible();
+  await expect(box.getByRole('alert')).toHaveCount(0);
+  await expect(box).toContainText('The address was not kept with it');
+  await expect(show).toBeEnabled();
+  await shot(page, 'page-picker-own');
+  s.noOwn = true;
+  await own();
+  await expect(box.getByRole('alert')).toContainText('This is not a picture.');
+  await expect(show).toBeDisabled();
+});
+
+test('a notice that may remain and an end that is missing are said', async ({ page }) => {
+  const { box, go, sheet } = await picker(page, { doc: { notices: 0, notice_left: true, cut_off: true } });
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await expect(box).toContainText('A cookie notice may still be in the picture');
+  await expect(box).toContainText('The page is longer than Rushes keeps');
+  await shot(page, 'page-picker-notice');
+});
+
+test('a title with an emoji where it is cut is saved whole', async ({ page }) => {
+  const title = 'a'.repeat(59) + '😀' + 'b'.repeat(19) + '😀' + 'c';
+  const { s, go, show, sheet } = await picker(page, { doc: { title } });
+  await go('notes.example.org/tides');
+  await expect(sheet).toBeVisible();
+  await page.route('**/storyboard/page/shot', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: { file: 'page-b.png', kind: 'page', address: 'https://notes.example.org/tides', title, day: '2026-01-01', look: 'dark', sharp: true, from: { id: 'eae8022619177ffe', area: [0, 0, 1280, 720], line: null } } }) }));
+  await show.click();
+  await expect.poll(() => s.ops.length).toBeGreaterThan(0);
+  expect(JSON.stringify(s.ops)).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i); // JSON writes half a character as an escape, a whole one as itself
+  expect(JSON.stringify(s.ops)).toContain('😀');
 });
