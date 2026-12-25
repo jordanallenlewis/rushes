@@ -69,6 +69,23 @@ def test_signs():
     assert got == ["+1.28 °C", "\u22120.17 °C", "0.00 °C", "0.00 °C"]
 
 
+# value, decimals, as it is written: the same rows as in ui/tests/unit/scene-player.test.ts
+ROUNDED = [
+    (2.5, 0, "3"), (-2.5, 0, "\u22123"), (0.5, 0, "1"), (1.005, 2, "1.01"), (62.25, 1, "62.3"), (0.125, 2, "0.13"), (1e-7, 2, "0.00"),
+    (2.9e-8, 9, "0.000000029"), (999.95, 1, "1000.0"), (-0.04, 1, "0.0"), (1e21, 0, "1000000000000000000000"), (12.0, 0, "12"),
+    (0.05, 1, "0.1"), (8045311447.0, 0, "8045311447"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("v, decimals, want", ROUNDED)
+def test_a_half_is_rounded_up_as_in_the_browser(v, decimals, want):
+    assert play.digits({"format": {"decimals": decimals, "group": False, "before": "", "after": ""}}, v) == want
+
+
+def test_a_minus_stands_before_the_money():
+    assert play.digits({"format": {"decimals": 2, "group": True, "before": "$", "after": ""}}, -1234.5) == "\u2212$1,234.50"
+
+
 def test_the_globe_in_the_browser_agrees(tmp_path):
     """The places and reaches of the globe, written for ui/tests/unit/scene-player.test.ts."""
     from tests.number_scenes import made as numbers

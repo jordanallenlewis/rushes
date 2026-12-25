@@ -28,8 +28,10 @@ Invariants:
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections.abc import Sequence
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
 import numpy as np
@@ -64,10 +66,17 @@ def ease(name: str, u: Any) -> Any:
 def value(track: Track, f: float) -> float:
     if f <= track[0][0]:
         return float(track[0][1])
-    for a, b in zip(track, track[1:]):
-        if f < b[0]:
-            return float(a[1] + (b[1] - a[1]) * ease(b[2], (f - a[0]) / (b[0] - a[0])))
-    return float(track[-1][1])
+    if f >= track[-1][0]:
+        return float(track[-1][1])
+    k = bisect.bisect_right(track, f, key=_frame)
+    a, b = track[k - 1], track[k]
+    if a[1] == b[1]:
+        return float(a[1])
+    return float(a[1] + (b[1] - a[1]) * ease(b[2], (f - a[0]) / (b[0] - a[0])))
+
+
+def _frame(key: Sequence[Any]) -> float:
+    return key[0]
 
 
 def formation(node: dict, f: float) -> np.ndarray:
@@ -101,17 +110,27 @@ def ready(score: dict) -> dict:
     return score
 
 
+_WIDE = Context(prec=400, rounding=ROUND_HALF_UP)
+
+
+def rounded(v: float, decimals: int) -> Decimal:
+    """``v`` as it is written (its shortest digits), rounded the way people do it: a half goes up, away from zero. Python's
+    own rounding and the browser's part on 2.5; this one is the same in ``scenePlayer.ts``."""
+    return Decimal(repr(float(v))).quantize(Decimal(1).scaleb(-decimals), context=_WIDE)
+
+
 def digits(node: dict, v: float) -> str:
     """The number as it reads now."""
     fmt = node["format"]
-    s = f"{v:,.{fmt['decimals']}f}"
+    s = f"{rounded(v, fmt['decimals']):,f}"
     if not fmt["group"]:
         s = s.replace(",", "")
+    sign = ""
     if s.startswith("-"):  # a true minus, and none before a zero
-        s = "\u2212" + s[1:] if s.strip("-0.,") else s[1:]
+        sign, s = "\u2212" if s.strip("-0.,") else "", s[1:]
     elif fmt.get("sign") and s.strip("0.,"):
-        s = "+" + s
-    return fmt["before"] + s + fmt["after"]
+        sign = "+"
+    return sign + fmt["before"] + s + fmt["after"]
 
 
 def set_line(text: str, letters: dict[str, list], tracking: float) -> list[tuple[str, float]]:

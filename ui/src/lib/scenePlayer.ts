@@ -74,14 +74,27 @@ function formation(n: Node, f: number): number[] {
   return p;
 }
 
+/** Rounded on the digits as they are written, a half away from zero: `play.rounded`. `toFixed` rounds what the computer kept
+ *  of 1.005, which is a little less. */
+function rounded(v: number, decimals: number): string {
+  const [figures, exponent = '0'] = String(Math.abs(v)).split('e');
+  const [whole, rest = ''] = figures.split('.');
+  let all = whole + rest;
+  let point = whole.length + Number(exponent);
+  if (point < 0) { all = '0'.repeat(-point) + all; point = 0; }
+  all = all.padEnd(point + decimals + 1, '0');
+  const n = BigInt(all.slice(0, point + decimals) || '0') + (all[point + decimals] >= '5' ? 1n : 0n);
+  const s = String(n).padStart(decimals + 1, '0');
+  return decimals ? `${s.slice(0, -decimals)}.${s.slice(-decimals)}` : s;
+}
+
 export function digits({ decimals, group, before, after, sign }: Format, v: number): string {
-  let s = v.toFixed(decimals);
-  if (group) s = s.replace(/^(-?)(\d+)/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ','));
+  let s = rounded(v, decimals);
+  if (group) s = s.replace(/^\d+/, (whole) => whole.replace(/\B(?=(\d{3})+$)/g, ','));
   // a true minus, and none before a zero
   const some = /[1-9]/.test(s);
-  if (s.startsWith('-')) s = (some ? '\u2212' : '') + s.slice(1);
-  else if (sign && some) s = `+${s}`;
-  return before + s + after;
+  const lead = !some ? '' : v < 0 ? '\u2212' : sign ? '+' : '';
+  return lead + before + s + after;
 }
 
 function way(n: Node, f: number): number[] {
@@ -323,7 +336,7 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
         }
       }
     } else {
-      const letters = [...op.text].map((ch) => n.letters[ch]);
+      const letters = [...op.text].map((ch) => n.letters[ch]).filter(Boolean); // a letter it was not given stops nothing
       const wide = letters.reduce((w, l) => w + l[1] + n.tracking, 0) - n.tracking;
       let px = op.x - wide * op.s * n.align;
       for (const [key, width, lead] of letters) {

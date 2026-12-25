@@ -31,11 +31,22 @@ test('the browser works out the same places as the drawing in Python', () => {
 
 test('a number reads as in the video', () => {
   expect(digits({ decimals: 0, group: true, before: '$', after: '' }, 1234567.4)).toBe('$1,234,567');
-  expect(digits({ decimals: 1, group: true, before: '', after: '%' }, 62.25)).toMatch(/^62\.[23]%$/);
+  expect(digits({ decimals: 1, group: true, before: '', after: '%' }, 62.25)).toBe('62.3%');
   expect(digits({ decimals: 0, group: false, before: '', after: '' }, 2025)).toBe('2025');
   // the same rows as tests/test_scenes_play.py::test_signs
   const signed = (v: number) => digits({ decimals: 2, group: false, before: '', after: ' °C', sign: true }, v);
   expect([1.28, -0.17, 0, -0.001].map(signed)).toEqual(['+1.28 °C', '\u22120.17 °C', '0.00 °C', '0.00 °C']);
+});
+
+test('a half is rounded up, as in Python', () => {
+  // the same rows as tests/test_scenes_play.py::ROUNDED
+  const rows: [number, number, string][] = [
+    [2.5, 0, '3'], [-2.5, 0, '\u22123'], [0.5, 0, '1'], [1.005, 2, '1.01'], [62.25, 1, '62.3'], [0.125, 2, '0.13'], [1e-7, 2, '0.00'],
+    [2.9e-8, 9, '0.000000029'], [999.95, 1, '1000.0'], [-0.04, 1, '0.0'], [1e21, 0, '1000000000000000000000'], [12, 0, '12'],
+    [0.05, 1, '0.1'], [8045311447, 0, '8045311447'],
+  ];
+  for (const [v, decimals, want] of rows) expect(digits({ decimals, group: false, before: '', after: '' }, v)).toBe(want);
+  expect(digits({ decimals: 2, group: true, before: '$', after: '' }, -1234.5)).toBe('\u2212$1,234.50');
 });
 
 test('a canvas that cannot be painted on is left alone', () => {
