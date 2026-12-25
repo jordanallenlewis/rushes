@@ -492,37 +492,47 @@ def test_learn_reads_and_copies_a_profile_whose_parents_are_in_two_folders(sprea
 
 
 # ------------------------------------------------------------------------------------------------ files, comments and locks
-def test_answers_that_were_emptied_leave_the_file(tmp_path, monkeypatch) -> None:
-    """Saving further keeps what a draft does not mention; an answer it holds empty was taken back."""
-    from rushes.profile_builder import save_profile
+def test_only_what_was_taken_back_leaves_the_file(tmp_path, monkeypatch) -> None:
+    """The studio sends every question, also the ones it leaves empty: only ``cleared`` says what was taken back. A size
+    set as a rule beside the open page, or a font folder written by hand, stays."""
+    from rushes.profile_builder import defaults, save_profile
 
     monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
-    given = {"name": "Mine", "base_profile": "talking-head"}
-    full = {
-        "render_fps": 50,
-        "render_width": 1280,
-        "render_height": 720,
-        "brand_font_family": "Inter",
-        "accent_colour": "#112233",
-    }
-    keys = {"render.fps", "render.width", "render.height", "brand_values.font", "brand_values.accent_color"}
-    save = lambda more: P.flatten(tomllib.loads(save_profile(  # noqa: E731
-        given | more, directory=tmp_path, overwrite=True, keys={}, cleared=[]).read_text()))  # fmt: skip
-    assert keys <= save(full).keys()
-    assert keys <= save({}).keys()  # not mentioned: the file goes on saying it
-    empty = {"render_fps": None, "render_width": None, "render_height": None, "brand_font_family": "", "accent_colour": ""}
-    assert not keys & save(empty).keys()
+    given = {**defaults(), "name": "Mine", "base_profile": "talking-head", "accent_colour": ""}
+    path = save_profile(given, directory=tmp_path, keys={})
+    R.change(P.load("mine", [str(tmp_path)]), set_={"render.width": 1280, "render.height": 720})
+    path.write_text(path.read_text() + '\n[brand_values]\nfont_dir = "/my/fonts"\nfont = "Mine"\n')
+    said = lambda cleared: P.flatten(tomllib.loads(save_profile(  # noqa: E731
+        given | {"pacing": "tight"}, directory=tmp_path, overwrite=True, keys={}, cleared=cleared).read_text()))  # fmt: skip
+    now = said([])
+    assert (now["render.width"], now["brand_values.font_dir"], now["brand_values.font"]) == (1280, "/my/fonts", "Mine")
+    now = said(["render.width", "brand_values.font"])
+    assert not {"render.width", "brand_values.font"} & now.keys() and now["render.height"] == 720
 
 
-@pytest.mark.parametrize("font", [{"brand_font_file": ""}, {}])
-def test_an_emptied_font_takes_its_folder_along(tmp_path, font) -> None:
-    from rushes.profile_builder import save_profile
+def test_quotes_in_a_comment_lose_no_comment(mine) -> None:
+    several = """locks = [\n  "sound.music",  # not ''' a text\n]  # the end"""
+    mine.path.write_text(FILE.replace('locks = ["sound.music"]', several))
+    mine.change(lock=["cut.max_pause"])
+    assert "# not ''' a text  # the end" in mine.path.read_text()
+    mine.path.write_text(
+        FILE.replace('notes = "Big captions, no music. Keep my jokes."', 'notes = """\nBig # captions"""  # mine')
+    )
+    mine.change(set_={"style.notes": "calm"})
+    assert 'notes = "calm"  # mine\n' in mine.path.read_text()
 
-    given = {"name": "Mine", "base_profile": "talking-head"}
-    path = save_profile(given | {"brand_font_file": "/fonts/Mine.ttf"}, directory=tmp_path, keys={})
-    assert P.flatten(tomllib.loads(path.read_text()))["brand_values.font_dir"]
-    save_profile(given | {"brand_font_family": "", **font}, directory=tmp_path, overwrite=True, keys={}, cleared=[])
-    assert not {"brand_values.font", "brand_values.font_dir"} & P.flatten(tomllib.loads(path.read_text())).keys()
+
+def test_a_new_profile_builds_on_one_from_another_folder(spread, tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from rushes import edit_effects
+    from rushes.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    flags = [x for d in spread for x in ("--profile-path", str(d))]
+    assert main(["profile", "new", "other", "--extends", "mine", *flags]) == 0
+    prof = P.with_take_values(P.load("mine", [str(d) for d in spread]), {"cut.max_pause": 0.4}, "edits.json")
+    assert edit_effects._shared(SimpleNamespace(profile=prof), "cut.max_pause") == 0.9  # what the style itself says
 
 
 def test_the_comments_of_a_table_go_off_and_come_back_with_its_rule(mine) -> None:

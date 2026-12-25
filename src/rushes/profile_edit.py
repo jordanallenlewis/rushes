@@ -59,9 +59,9 @@ _CODE = re.compile(r"""(?:[^"'#]|"(?:\\.|[^"\\])*"|'[^']*')*""")
 
 def _comment(*lines: str) -> str:
     """The comments behind a value on its line (or lines), with the space before them."""
-    if len(lines) > 1 and any(q in x for x in lines for q in ('"""', "'''")):
-        return ""  # what looks like a comment there may be the text itself
     rest = [x[m.end() :].rstrip() for x in lines if (m := _CODE.match(x))]
+    if len(lines) > 1 and rest[0][:1] in ("'", '"'):  # a text over several lines: a # in it is no comment
+        rest = [lines[-1].rpartition(rest[0][0] * 3)[2].strip()]
     return "".join(f"  {x}" for x in rest if x.startswith("#"))
 
 

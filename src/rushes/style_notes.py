@@ -51,10 +51,14 @@ ABOUT_CHARS = 160
 _WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
 _SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+")
 _ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
-_NEGATION = re.compile(
-    r"\b(?:no|not|don'?t|never|without|zero|avoid(?:s|ing)?|hat(?:e|es|ing)|dislikes?|(?:can'?t|cannot) stand|skip|fewer|less"
-    r"|too (?:many|much)|instead of|rather than)\b"
+_NEGATION = re.compile(r"\b(?:no|not|don'?t|didn'?t|doesn'?t|shouldn'?t|wouldn'?t|never|without|zero)\b")
+# These are about the very next words: "I hate dissolves: hard cuts only" still asks for hard cuts.
+_NEXT = r"(?: (?:the|any|all|these|those|this|that|my|a|an|of|using|having))*\s+$"
+_DISLIKE = re.compile(
+    r"\b(?:avoid(?:s|ing)?|hat(?:e|es|ed|ing)|dislik(?:e|es|ed)|detest|loathe|(?:can'?t|cannot) (?:stand|bear)|skip|stop|get rid of"
+    r"|no more|too(?: many| much)?|instead of|rather than)" + _NEXT
 )
+_FEWER = re.compile(r"\b(?:fewer|less)" + _NEXT)  # before a kind of cut; "less background music" is a wish of its own
 NEGATION_REACH = 24  # characters: a negation ending this close before a match negates it ("i don't want big captions")
 
 # What a model may propose from a description of a style: the creative choices of SAFE_SET_KEYS a person would name in
@@ -166,6 +170,8 @@ def map_phrase(phrase: str) -> list[dict]:
         if _ALMOST.search(phrase[: m.start()]):  # "almost no music" is some music
             continue
         if any(m.start() - NEGATION_REACH <= b <= m.start() for _a, b in negs):  # "not" just before the match
+            continue
+        if _DISLIKE.search(phrase[: m.start()]) or (e["key"].startswith("transitions.") and _FEWER.search(phrase[: m.start()])):
             continue
         seen[e["key"]] = e
     return list(seen.values())

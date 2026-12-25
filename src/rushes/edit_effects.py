@@ -171,7 +171,7 @@ def _shared(ctx: Ctx, key: str) -> Any:
     """The value of the style itself, without what this video sets."""
     from .profiles import load  # noqa: PLC0415
 
-    return load(str(ctx.profile.path or ctx.profile.name)).get(key)
+    return load(str(ctx.profile.path or ctx.profile.name), ctx.profile.extra).get(key)
 
 
 def seconds(ctx: Ctx, names: list[str]) -> float | None:

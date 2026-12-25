@@ -27,10 +27,22 @@ max_chars = 28  # my line length
     "wish",
     ["avoid hard cuts", "avoiding hard cuts", "I hate hard cuts", "I dislike hard cuts", "I can't stand hard cuts",
      "skip the hard cuts", "fewer hard cuts", "less hard cuts", "too many hard cuts", "a whip instead of hard cuts",
-     "avoid straight cuts only", "avoid soft cuts", "avoid a whip into b-roll", "avoid big captions"],
+     "avoid straight cuts only", "avoid soft cuts", "too many zooms", "too many sound effects", "I hated the big captions",
+     "I detest big captions", "get rid of the big captions", "stop using big captions", "I didn't like the big captions", "avoid a whip into b-roll", "avoid big captions"],
 )  # fmt: skip
 def test_a_dislike_never_asks_for_what_it_names(wish) -> None:
     assert sn.map_phrase(sn.phrases(wish)[0]) == []
+
+
+@pytest.mark.parametrize(
+    ("wish", "key"),
+    [("I hate dissolves: hard cuts only", "transitions.cut"), ("instead of dissolves use hard cuts", "transitions.cut"),
+     ("I hate jump cuts so use soft cuts", "transitions.cut"), ("less talking more b-roll", "broll.max_per_min"),
+     ("fewer dissolves more hard cuts", "transitions.cut"), ("skip the pauses with tight cuts", "cut.max_pause"),
+     ("less background music", "sound.music_under_db"), ("less music under the voice", "sound.music_under_db")],
+)  # fmt: skip
+def test_a_dislike_is_about_the_next_words_only(wish, key) -> None:
+    assert key in {e["key"] for e in sn.map_phrase(sn.phrases(wish)[0])}
 
 
 def test_a_wish_after_a_dislike_still_counts() -> None:

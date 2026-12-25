@@ -696,7 +696,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             from .profile_builder import user_profiles_dir  # noqa: PLC0415
 
             dest = user_profiles_dir()
-        p = P.new(args.name, args.extends or "talking-head", dest, args.description or "")
+        p = P.new(args.name, args.extends or "talking-head", dest, args.description or "", args.profile_path)
         _out(args, {"path": str(p)}, str(p))
         return 0
     if not args.name:

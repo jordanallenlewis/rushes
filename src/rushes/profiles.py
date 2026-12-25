@@ -848,6 +848,7 @@ def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respe
     flat = {**prof.values, **copy.deepcopy(values)}
     source = {**prof.source, **dict.fromkeys(values, where)}
     out = Profile(name=prof.name, path=prof.path, values=flat, source=source, chain=list(prof.chain), platforms=prof.platforms)
+    out.extra = list(prof.extra)
     before = set(validate(prof))
     new = [e for e in validate(out) if e not in before]
     if new:
