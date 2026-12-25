@@ -41,7 +41,8 @@ Only the picture's cut moves. Every word and every pause is heard exactly as wit
 length does not change.
 
 The mouth is measured in the recording with the face landmarker (`rushes models fetch --core`, extra `face`), only at the
-joins that need it. Without it, or without the face engine in `analyze`, the cut stays straight and a warning says so.
+joins that need it. Without it, or without the face engine in `analyze`, the cut stays straight and a warning says what is missing:
+the extra, the model, or a system library the engine needs (`libGLESv2.so.2`, on Debian and Ubuntu `apt install libgles2`).
 
 Every join is in `work/edl.json` `joins` with its kind, frames and reason, also the straight ones, and every one that could be split has an id (`split:...`).
 To take one back, reject it in the review pack, or name it:

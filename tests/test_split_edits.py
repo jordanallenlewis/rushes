@@ -462,13 +462,49 @@ def test_the_cut_runs_again_when_somebody_installs_what_sees_the_mouth(tmp_path,
     ctx, _ = edited(tmp_path)
     got = []
     for there in (False, True):
-        monkeypatch.setattr(cut.sync_probe, "can_see_a_mouth", lambda there=there: there)
+        monkeypatch.setattr(cut.sync_probe, "no_mouth", lambda there=there: None if there else "no model")
         got.append(cut._cut_key_values(ctx, {"cut.split_edits": "subtle", "cut.straight_joins": []}))
     assert got[0] != got[1]
-    monkeypatch.setattr(cut.sync_probe, "can_see_a_mouth", lambda: pytest.fail("not asked while it is off"))
+    monkeypatch.setattr(cut.sync_probe, "no_mouth", lambda: pytest.fail("not asked while it is off"))
     assert cut._cut_key_values(ctx, {"cut.split_edits": "off", "cut.straight_joins": [], "cut.max_pause": 1}) == {
         "cut.max_pause": 1
     }
+
+
+@pytest.mark.parametrize(
+    ("installed", "model", "error", "says"),
+    [
+        (False, None, None, "extra `face`"),
+        (True, None, None, "rushes models fetch face-landmarker"),
+        (True, "m", OSError("libGLESv2.so.2: cannot open shared object file: No such file or directory"), "apt install libgles2"),
+        (True, "m", OSError("libodd.so.7: cannot open shared object file"), "system library libodd.so.7"),
+        (True, "m", RuntimeError("bad model"), "does not start: bad model"),
+        (True, "m", None, None),
+    ],
+)
+def test_the_advice_names_what_is_really_missing(tmp_path, monkeypatch, installed, model, error, says):
+    """The model alone is not enough: the engine also needs system libraries, and then fetching the model again helps nobody."""
+    from types import SimpleNamespace
+
+    from rushes import sync_probe
+
+    def start(path):
+        if error:
+            raise error
+        return SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(sync_probe, "_STARTED", set())
+    monkeypatch.setattr(sync_probe, "mediapipe_available", lambda: installed)
+    lacks = "model face-landmarker is not downloaded; rushes models fetch face-landmarker"
+    monkeypatch.setattr(sync_probe, "_default_landmarker", lambda: (Path(model), None) if model else (None, lacks))
+    monkeypatch.setattr(sync_probe, "_landmarker", start)
+    why = sync_probe.no_mouth()
+    assert why is None if says is None else says in why
+    assert model is None or why is None or "models fetch" not in why
+    ctx = _cut_ctx(tmp_path, SAID, VOICE, 12.0)
+    ctx.profile.values["cut.split_edits"] = "strong"
+    (told,) = [w for w in build_edl(ctx)["warnings"] if "every join stays straight" in w]
+    assert (says or "does not show clearly") in told
 
 
 def test_an_unknown_mouth_is_no_closed_mouth(tmp_path):

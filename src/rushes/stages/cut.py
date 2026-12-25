@@ -1707,9 +1707,6 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
     return held
 
 
-NO_MOUTH = "nobody could look at the speaker's mouth: it needs the face engine (`rushes models fetch --core`, extra `face`)"
-
-
 def sight_of(ctx: Ctx, ing: dict) -> split_edits.Sight:
     """What analyze saw of the speaker in every camera, and the mouth on request: measured in the
     recording (``sync_probe.mouth_open``), or read from face samples that carry ``mouth_open``."""
@@ -2626,7 +2623,8 @@ def build_edl(
             and all(r["kind"] == "straight" for r in split_rows)
             and any("nobody can tell" in r["reason"] for r in split_rows)
         ):
-            warn.append(f"cut.split_edits: every join stays straight, because {NO_MOUTH}")
+            lacks = sync_probe.no_mouth() or "it does not show clearly beside the cuts"
+            warn.append(f"cut.split_edits: every join stays straight, because nobody could look at the speaker's mouth: {lacks}")
     hold_foreign_shots(ctx, pieces, out_fps, video_offset_s(ing, "main"))
     for p in pieces:
         p.pop("over", None)
@@ -2842,7 +2840,7 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
     if not split:  # ids that change nothing then
         values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}
     else:  # with the means to look at a mouth more joins may be split
-        values = {**values, "mouth": sync_probe.can_see_a_mouth()}
+        values = {**values, "mouth": sync_probe.no_mouth() is None}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
