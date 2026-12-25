@@ -75,6 +75,26 @@ def hinted(words: list[dict], sents: list[dict], lang: str) -> set[int]:
     return {sents[k]["id"] for k in written_back([words[s["w0"] : s["w1"] + 1] for s in sents], lang)}
 
 
+def over_noise(path: Path, words: list[dict], sents: list[dict], ids: set[int]) -> set[int]:
+    """Those of ``ids`` that lie over sound as loud as the loud part of the file, when that is no quiet room: where nobody is
+    heard at all there is no voice to measure a loud moment against."""
+    if not ids:
+        return ids
+    env = envelope_file(path, edges.HOP)
+    top = float(np.percentile(env, 90)) if len(env) else -120.0
+    if top <= QUIET_DB:
+        return set()
+    out = set()
+    for s in sents:
+        ws = words[s["w0"] : s["w1"] + 1]
+        if s["id"] in ids and ws:
+            under = env[int(ws[0]["t0"] / edges.HOP) : int(ws[-1]["t1"] / edges.HOP) + 1]
+            if len(under) and float(np.median(under)) >= top - AS_LOUD_DB:
+                out.add(s["id"])
+    return out
+
+
+AS_LOUD_DB = 10.0
 NEAR_S = 1.0  # a recogniser puts made-up words a little beside the sound it made them of
 DOUBTED = "no voice can be heard there, only something loud"
 FROM_THE_HINT = "they are the hint Rushes gives the speech recogniser, so perhaps nobody said them"
@@ -101,15 +121,19 @@ def made_up(
             return any(t0 < b + NEAR_S and t1 > a - NEAR_S for a, b in loud)
         return any(min(b, t1) - max(a, t0) >= (t1 - t0) / 2 for a, b in loud)
 
+    def moment(ws: list[dict]) -> int:
+        mid = (ws[0]["t0"] + ws[-1]["t1"]) / 2
+        return min(range(len(loud)), key=lambda k: max(loud[k][0] - mid, mid - loud[k][1]))
+
     alone = [unheard(ws) for ws in said]
     out: set[int] = set()
     k = 0
-    while k < len(sents):  # neighbours count together only while no voice is heard under any of them
+    while k < len(sents):  # neighbours count together only in one loud moment with no voice under any of them
         end = k
-        while end < len(sents) and alone[end]:
+        while end < len(sents) and alone[end] and moment(said[end]) == moment(said[k]):
             end += 1
         out |= {sents[k + j]["id"] for j in written_back(said[k:end], lang)}
-        k = end + 1
+        k = max(end, k + 1)
     doubted = {sents[j]["id"]: FROM_THE_HINT for j in written_back(said, lang)}
     doubted |= {s["id"]: DOUBTED for s, ws in zip(sents, said) if s["id"] not in doubted and unheard(ws, near=True)}
     return out, {sid: why for sid, why in sorted(doubted.items()) if sid not in out}

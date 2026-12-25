@@ -45,8 +45,8 @@ NO_LENGTH_S = 0.06  # nobody says a word in less; made-up ones have 0 to 0.02 s,
 NO_LENGTH_SHARE = 0.8
 RUN_WORDS = 3  # fewer words of the hint in a row are anybody's words
 LEAST_WORDS = 8  # of the hint in all, before anything is proof. "Hello, and welcome. Today we're here" has 6
-SAID_AGAIN = 4  # people say a thing three times
-RUN_SHORT = 5  # with words of no length, the longest run needs this many
+SAID_AGAIN = 4  # times one phrase of four words or more, and never a greeting: people say those again and again
+RUN_SHORT = 7  # with words of no length, the longest run needs this many
 
 Run = tuple[str, ...]
 
@@ -102,13 +102,13 @@ def written_back(sentences: list[list[dict]], lang: str) -> set[int]:
             end = k
             while end < len(said) and own[end]:
                 end += 1
-            if _proof(said[k:end], [w for ws in sentences[k:end] for w in ws], hint):
+            if _proof(said[k:end], [w for ws in sentences[k:end] for w in ws], hint, text in VERBATIM_PROMPTS.values()):
                 out |= set(range(k, end))
             k = end
     return out
 
 
-def _proof(said: list[list[str]], words: list[dict], hint: list[str]) -> bool:
+def _proof(said: list[list[str]], words: list[dict], hint: list[str], phrases: bool) -> bool:
     joined = [t for s in said for t in s]
     if len(joined) < LEAST_WORDS:
         return False
@@ -116,7 +116,11 @@ def _proof(said: list[list[str]], words: list[dict], hint: list[str]) -> bool:
     longest = max(len(r) for r in runs)
     again = most = 1
     for a, b in zip(runs, runs[1:]):
-        again = again + 1 if a == b else 1
+        again = again + 1 if a == b and len(a) > RUN_WORDS else 1
         most = max(most, again)
     short = sum(w["t1"] - w["t0"] <= NO_LENGTH_S for w in words)
-    return longest >= LEAST_WORDS or most >= SAID_AGAIN or (longest >= RUN_SHORT and short >= NO_LENGTH_SHARE * len(words))
+    return (
+        longest >= LEAST_WORDS
+        or (phrases and most >= SAID_AGAIN)
+        or (longest >= RUN_SHORT and short >= NO_LENGTH_SHARE * len(words))
+    )

@@ -133,7 +133,7 @@
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
   const markers = $derived<Marker[]>(shownList.map((d) => ({
     id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
-    label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
+    label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'unsure' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
   // Until the video has loaded (or where it cannot), the first frame the render kept stands in. Not the newest live

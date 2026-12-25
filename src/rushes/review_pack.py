@@ -196,7 +196,7 @@ WHY_REMOVED = {
     "no_clean_cut": "it could not be cut without clipping a word",
     "unknown": "no reason was written down",
 }
-PRIVATE = "(something private)"  # stands for a sentence the scan dropped: people and programs read the pack
+PRIVATE = "(something private)"  # stands for a private sentence that is out or doubted: people and programs read the pack
 PART_S = 0.25  # a piece that reaches this far into a sentence keeps a part of it; less is only the room around a cut
 FILLER_ONLY = {"uh", "um", "er", "and", "so"}  # a sentence of these alone goes with a cut neighbour (stages/cut.py)
 _DROPPED = re.compile(r"dropped sentence (\d+)\b(.*)", re.S)
@@ -379,6 +379,7 @@ def pack(
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
     removed = []
     noted = noted_reasons(edl.get("warnings") or [])
+    private = {int(x) for x in edl.get("private") or []} | (scanned or set())
     for sid in out_sids:
         s = S.get(sid)
         if s is None:
@@ -393,7 +394,7 @@ def pack(
                 why = [board.get(sid, "unknown")]
             else:
                 why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
-        said = PRIVATE if sid in (scanned or set()) else str(s.get("text", ""))
+        said = PRIVATE if sid in private else str(s.get("text", ""))
         removed.append(
             entry(
                 [ms(float(s["t0"])), ms(float(s["t1"]))],
@@ -645,18 +646,19 @@ def pack(
             shown = next((p for p in pieces if s and not p.copy and p.src0 < float(s["t1"]) and p.src1 > float(s["t0"])), None)
             if s is None or shown is None:
                 continue
+            said = PRIVATE if int(s["id"]) in private else str(s.get("text", ""))
             a, b = max(shown.src0, float(s["t0"])), min(shown.src1, float(s["t1"]))
             rows.append(
                 entry(
                     [ms(float(s["t0"])), ms(float(s["t1"]))],
-                    [str(s.get("text", "")), str(u["why"])],
+                    [said, str(u["why"])],
                     "take",
                     sid=int(u["sid"]),
                     src0=_r(s["t0"]),
                     src1=_r(s["t1"]),
                     out0=_r(shown.out0 + a - shown.src0),
                     out1=_r(shown.out0 + b - shown.src0),
-                    text=str(s.get("text", "")),
+                    text=said,
                     reason=str(u["why"]),
                     stale=False,
                 )

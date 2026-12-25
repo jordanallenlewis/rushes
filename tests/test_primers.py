@@ -56,3 +56,20 @@ def test_words_of_the_hint_in_another_order_are_not_the_hint():
     mixed = "Show me what you do today and we welcome you here, hello, I'll show what we do."
     assert written_back(_sentences(mixed, length=0.0), "en") == set()
     assert written_back(_sentences("I'll show you what we do, today, show, hello.", length=0.0), "en") == set()
+
+
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [
+        ("fr", "Nous sommes ici."),
+        ("de", "Heute sind wir hier."),
+        ("en", "Today we're here."),
+        ("en", "I'll show you what we do."),
+    ],
+)
+def test_a_greeting_said_again_and_again_is_a_chant(lang, line):
+    assert written_back(_sentences(*[line] * 6), lang) == set()
+
+
+def test_pieces_out_of_order_with_no_length_are_no_proof():
+    assert written_back(_sentences("I'll show you what we do.", "Today we're here.", length=0.02), "en") == set()

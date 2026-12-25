@@ -121,6 +121,7 @@
         "additionalProperties": false
       }
     },
+    "private": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "ids of the sentences the scan's rules find something private in, played or not; review texts do not quote the ones that are out or doubted"},
     "cut_reasons": {"type": "object", "propertyNames": {"pattern": "^[0-9]+$"}, "additionalProperties": {"type": "string"}, "description": "sentence id to why the cut itself left it out, in plain words (a single word left over from a removed sentence, rushes.single_words); edits.json keep brings it back"},
     "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, scene_end (the next scene start after the last word: the tail stops before it), scene_follows, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, override (an edge fragment kept by edits.json keep), and start_free / end_free (the edit starts or ends on a stretch without words that belongs there)"},
     "lead_s": {"type": "number", "minimum": 0, "description": "quiet before the first word in the edit (s)"},

@@ -131,17 +131,47 @@ def test_the_review_texts_leave_out_what_the_scan_dropped(tmp_path):
     assert "second point" not in transcript and "Hello there everyone." in transcript
 
 
-def test_only_what_is_quoted_is_looked_at(tmp_path, monkeypatch):
-    """The scan's rules may start a program per sentence: a long take without warnings must not pay for that."""
+def test_the_outside_program_is_started_once_on_a_clean_take(tmp_path, monkeypatch):
+    """It takes a moment to start: a long take must not pay that for every sentence."""
     from rushes.stages import scan
 
     asked = []
-    monkeypatch.setattr(scan, "transcript_hits", lambda _ctx, sents: asked.append(len(sents)) or {})
-    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
-    ctx.profile.values["cut.end_complete_within_s"] = 0.0
+    monkeypatch.setattr(scan, "gitleaks", lambda text: asked.append(text) or [])
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 9.02)
+    ctx.profile.values.update({"scan.enabled": True, "scan.secrets": True})
     build_edl(ctx)
-    assert sum(asked) <= 1
-    sents = [{"id": 0, "w0": 0, "w1": 0, "text": "one"}]
-    quotes = Quotes(ctx, sents, set())
-    assert quotes.sentence(0) == quotes.sentence(0) == "'one'" and quotes.word({"i": 0, "w": "one"}) == "'one'"
-    assert Quotes(ctx, sents, {0}).word({"i": 0, "w": "one"}) == "(private)"
+    assert len(asked) == 1
+    monkeypatch.setattr(scan, "gitleaks", lambda text: [{"rule": "x"}] if "second" in text else [])
+    assert build_edl(ctx)["private"] == [1]
+
+
+def test_a_word_in_a_note_about_a_join_is_looked_up_by_its_time(tmp_path):
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
+    words = [{"i": 0, "w": "code", "t0": 1.0, "t1": 1.5}, {"i": 1, "w": "code", "t0": 8.0, "t1": 8.5}]
+    sents = [{"id": k, "w0": k, "w1": k, "text": "code"} for k in (0, 1)]
+    quotes = Quotes(ctx, sents, {1}, words)
+    assert quotes.near("code", 1.52) == "'code'" and quotes.near("code", 8.47) == "(private)"
+
+
+@pytest.mark.parametrize("scan_ran", [True, False])
+@pytest.mark.parametrize("on_hit", ["fail", "warn", "cut"])
+def test_no_review_text_quotes_a_private_sentence_that_is_out(tmp_path, on_hit, scan_ran):
+    """The scan asks the person to cut it: after that it was quoted in full."""
+    from rushes.stages import scan
+
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, edits={"cut": [1]})
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": on_hit, "scan.ocr": False})
+    edl = build_edl(ctx)
+    if scan_ran:
+        scan.scan(ctx)
+    pack = review_pack.build(ctx.outdir, take=Path(tmp_path))
+    assert "second point" not in json.dumps(pack) + ctx.w("draft/review.md").read_text(encoding="utf-8")
+    assert "second point" not in review._transcript_md(ctx.outdir, edl)
+
+
+def test_a_doubtful_private_sentence_is_listed_without_its_words(tmp_path, monkeypatch):
+    from .test_loud_moments import REAL, _with_made_up
+
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"], **{**ALL, "scan.words": ["music"]})
+    rows = review_pack.build(ctx.outdir, take=Path(tmp_path))["unsure"]
+    assert len(rows) == 3 == len(edl["unsure"]) and all("music" not in r["text"] for r in rows)

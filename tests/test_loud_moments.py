@@ -596,3 +596,47 @@ def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
     assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and row["state"] == "followed"
     assert (edl["pieces"][-1]["src0"], edl["pieces"][-1]["src1"]) == pytest.approx(moment.kept, abs=0.25)
     assert not edl.get("fade_out_s")
+
+
+# ------------------------------------------------------------------------------------------------ what a removal may not do
+def test_no_real_words_go_with_the_made_up_ones(tmp_path, monkeypatch):
+    """Taking made-up words out neither makes the countdown an unfinished ending nor a word after them a leftover."""
+    count = [*_said("Here we go now.", 1.0, 0.5, 0.4), *_said("Five, four, three, two, one,", 5.0, 0.6, 0.4)]
+    _, edl = _with_made_up(
+        tmp_path, monkeypatch, MADE_UP["over and over"], count=count, heard=count, **{"cut.end_complete_within_s": 15.0}
+    )
+    assert edl["kept_sentences"] == [0, 1] and edl["cut_sentences"] == [2, 3, 4, 5]
+    assert any(p.get("loud") for p in edl["pieces"])
+    for k, word in enumerate(("liftoff.", "So.")):
+        (tmp_path / str(k)).mkdir()
+        hint = _said("So, uh, we use the, uh, data, and, uh, it's basically, uh, the same", 15.0, 0.3, 0.02)
+        after = [(word, 21.0, 21.6)]
+        _, edl = _with_made_up(tmp_path / str(k), monkeypatch, [*hint, *after], heard=[*COUNT[:3], *after], loud=((14.0, 20.0),))
+        assert edl["cut_sentences"] == [3] and 4 in edl["kept_sentences"], word
+
+
+def test_lines_far_apart_do_not_count_together(tmp_path, monkeypatch):
+    lines = [w for k in range(4) for w in _said("We use the data.", 14.5 + 5 * k, 0.4, 0.3)]
+    loud = [(14.0 + 5 * k, 16.5 + 5 * k) for k in range(4)]
+    _, edl = _with_made_up(tmp_path, monkeypatch, lines, loud=loud)
+    assert edl["cut_sentences"] == [] and [u["sid"] for u in edl["unsure"]] == [3, 4, 5, 6]
+
+
+def test_the_hint_over_a_quiet_room_stays_when_nobody_is_heard(tmp_path, monkeypatch):
+    """A far voice may say it: it is no word over something loud."""
+    for name, loud in (("noise elsewhere", ((14.0, 33.0),)), ("no noise", ())):
+        (tmp_path / name).mkdir()
+        words = _said("Today we're here, and I'll show you what we do.", 2.0)
+        _, edl = _with_made_up(tmp_path / name, monkeypatch, words, count=[], heard=[], loud=loud)
+        assert edl["engine"] == "words" and edl["kept_sentences"] == [0], name
+        assert [u["sid"] for u in edl["unsure"]] == [0], name
+
+
+def test_a_no_can_be_saved(tmp_path, monkeypatch):
+    from rushes.artifacts import write_artifact
+
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"])
+    row = _pack(ctx, edl)["unsure"][0]
+    doc = {"schema": "rushes.feedback/1", "decisions": [{"id": row["id"], "rev": row["rev"], "action": "reject"}], "notes": []}
+    write_artifact(tmp_path / "feedback.json", "feedback", doc)
+    assert fb.load(tmp_path)["decisions"][0]["id"] == row["id"]
