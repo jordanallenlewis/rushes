@@ -293,12 +293,12 @@
     }
     dragging = null;
   }
-  const byKeys = () => !!dragging && 'keys' in dragging && !!dragging.keys;
+  const byKeys = $derived(!!dragging && 'keys' in dragging && !!dragging.keys);
   /** What the keys carry is put down where it is before something else starts: the pointer, another control, a command. */
-  function putDown(stay = false) { if (byKeys()) { up(undefined, stay); said = ''; } }
+  function putDown(stay = false) { if (byKeys) { up(undefined, stay); said = ''; } }
   function takeBack() { dragging = null; said = 'Taken back'; }
   // put down for a command, it moves neither the playhead nor the selection: the command acts on them
-  onMount(() => commands.carry(() => (byKeys() ? { putDown: () => putDown(true), takeBack } : null)));
+  onMount(() => commands.carry(() => (byKeys ? { putDown: () => putDown(true), takeBack } : null)));
   /**
    * A layer with the keyboard, as a cut handle (cutKey): left and right carry it, up and down make it longer or shorter,
    * Enter or going on puts it down, Escape takes it back.

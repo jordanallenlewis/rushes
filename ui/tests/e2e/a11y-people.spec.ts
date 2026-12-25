@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { open, SCREENS, STATES, type State } from './a11y-states';
-import { ownServer as test } from './util';
+import { ownServer as test, seekOverview } from './util';
 
 // What a scan cannot see (#340): the way from a new project to the finished video by keyboard alone, a focus that can be
 // seen everywhere and goes in the order of the page, a name for every stop, dialogs that keep the keyboard and give it
@@ -422,14 +422,14 @@ test.describe('by keyboard alone', () => {
     await expect(page).toHaveURL(/profiles/);
   });
 
-  for (const by of ['Tab', 'the arrow keys']) test(`a list that gets shorter keeps the row in sight that ${by} led to`, async ({ page }) => {
+  for (const by of ['Tab', 'the arrow keys', 'the arrow keys after a click']) test(`a list that gets shorter keeps the row in sight that ${by} led to`, async ({ page }) => {
     let answer = () => {};
     const asked = new Promise<void>((done) => { answer = done; });
     await page.route('**/feedback/apply*', async (r) => { await asked; await r.continue(); }); // what Apply would make again: a line over the list
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, STATES.find((x) => x.name === 'review, with a change')!);
     const under = () => page.evaluate(() => document.activeElement!.getBoundingClientRect().bottom - document.querySelector('.dl ol')!.getBoundingClientRect().bottom);
-    await page.locator('li.dec .body').first().focus();
+    await page.locator('li.dec .body').first()[by.endsWith('click') ? 'click' : 'focus']();
     // to a row that ends where the list ends
     for (let i = 0; i < 200 && !((await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))) && (await under()) > -20); i++) await page.keyboard.press(by === 'Tab' ? 'Tab' : 'ArrowDown');
     expect(await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))).toBe(true);
@@ -447,13 +447,29 @@ test.describe('by keyboard alone', () => {
     expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
   });
 
+  test('the menu bar of the window hears once that something is carried, not at every move of the mouse', async ({ page }) => {
+    await page.addInitScript(() => { const w = window as unknown as Record<string, unknown>; w.__menus = 0; w.__RUSHES_SHELL__ = { setMenus: () => { (w.__menus as number)++; } }; });
+    await edge(page);
+    const sent = () => page.evaluate(() => (window as unknown as { __menus: number }).__menus);
+    const grip = (await page.getByRole('button', { name: 'Drag the start of piece 5' }).boundingBox())!;
+    const before = await sent();
+    expect(before).toBeGreaterThan(0);
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x - 80, grip.y + grip.height / 2, { steps: 30 });
+    await expect(page.locator('.handle.moved')).toHaveCount(1);
+    expect(await sent() - before).toBeLessThanOrEqual(2);
+    await page.mouse.up();
+  });
+
   test('Space plays on the grips of Arrange', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/review');
     await expect(page.locator('li.dec').first()).toBeVisible();
     await page.getByRole('button', { name: 'Arrange' }).click();
     const plays = () => page.locator('.stage video').evaluate((v: HTMLVideoElement) => !v.paused);
     await page.keyboard.press('Tab');
-    for (const grip of [/^Captions baseline/, /^Place camera/i, /^Resize camera/i]) {
+    for (const grip of [/^Captions baseline/, /^Place camera/i, /^Resize camera/i, /^Frame the punch-in/]) {
+      if (`${grip}`.includes('Frame')) { await seekOverview(page, 9); await page.keyboard.press('Tab'); } // a camera move is there
       await page.getByRole('button', { name: grip }).focus();
       await page.keyboard.press('Space');
       await expect.poll(plays, `${grip}`).toBe(true);

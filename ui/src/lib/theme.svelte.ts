@@ -67,35 +67,37 @@ class Appearance {
     // A browser counts a clicked text field as :focus-visible. Remember that the last move was the pointer, so app.css
     // can leave the gold ring to the keyboard. Capture: a component may stop the event before it reaches the window.
     let tabbed = false;
-    const onPointer = () => { el.dataset.focus = 'pointer'; tabbed = false; panes?.disconnect(); };
+    const onPointer = () => { el.dataset.focus = 'pointer'; tabbed = false; };
     const onKey = (e: KeyboardEvent) => { tabbed = e.key === 'Tab'; if (tabbed) delete el.dataset.focus; };
     // A browser leaves a control where it is as soon as a part of it shows. What Tab reaches comes into view as a whole.
-    // It stays in view when its pane gets smaller (a line that appears over a list), until somebody scrolls it away.
+    // What has the focus and is in view stays in view when its pane gets lower (a line that appears over a list).
     let here: Element | null = null;
     const show = () => here?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     const high = new WeakMap<Element, number>();
     const panes = typeof ResizeObserver === 'function' ? new ResizeObserver((all) => {
-      let less = false;
-      for (const { target } of all) { less ||= target.clientHeight < (high.get(target) ?? 0); high.set(target, target.clientHeight); }
-      if (less && here === document.activeElement) show();
+      let cut = false;
+      for (const { target: pane } of all) {
+        const was = high.get(pane) ?? 0;
+        high.set(pane, pane.clientHeight);
+        if (pane.clientHeight >= was || !here || here !== document.activeElement) continue;
+        const [box, top] = [here.getBoundingClientRect(), pane.getBoundingClientRect().top];
+        cut ||= box.top >= top - 1 && box.bottom <= top + was + 1; // scrolled away before, it stays away
+      }
+      if (cut) show();
     }) : null;
-    const onWheel = () => panes?.disconnect();
     const onFocus = (e: FocusEvent) => {
-      panes?.disconnect();
       here = e.target as Element | null;
       if (tabbed) show();
-      if (el.dataset.focus === 'pointer' || !panes) return;
-      for (let p = here?.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) { high.set(p, p.clientHeight); panes.observe(p); }
+      panes?.disconnect();
+      for (let p = panes && here?.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) { high.set(p, p.clientHeight); panes!.observe(p); }
     };
     window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('focusin', onFocus);
-    window.addEventListener('wheel', onWheel, { capture: true, passive: true });
     off.push(() => {
       window.removeEventListener('pointerdown', onPointer, true);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('focusin', onFocus);
-      window.removeEventListener('wheel', onWheel, true);
       panes?.disconnect();
       delete el.dataset.focus;
     });
