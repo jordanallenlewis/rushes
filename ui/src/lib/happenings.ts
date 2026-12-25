@@ -1,5 +1,6 @@
 // What changed between two looks at the runs and the paired devices, as notices. Pure.
 import type { NoticeInput } from './noticeModel';
+import { shortPaths } from './traceback';
 import { waitsForBoard } from './runState';
 import type { PairedWorker, Run } from './types';
 import { checkVerdict, type Verdict } from './verdict';
@@ -9,7 +10,7 @@ export interface RunNews { run: Run; kind: 'done' | 'failed' | 'answer' }
 /** The run stopped because it waits for a sign-off or for the storyboard (the same rule as runState.ts). */
 export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
   const e = run.envelope?.error ?? null;
-  if (!e) return null;
+  if (!e) return run.exit_code === 6 ? 'storyboard' : null; // the exit code of its own, when nothing else came through
   if (e.kind === 'signoff' || (e.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message))) return 'signoff';
   if (waitsForBoard(e as { title?: string }) || (e.kind === 'gate_failed' && /storyboard/i.test(e.message))) return 'storyboard';
   return null;
@@ -28,6 +29,17 @@ export function endKind(run: Run): { waits: 'signoff' | 'storyboard' | null; che
   return { waits, checks: waits ? null : failedChecks(run) };
 }
 
+/** Why a job that is over gave nothing, for a page beside the run's own: one plain sentence, never what a program said
+ * to itself (an internal error's message is a whole traceback). */
+export function whyEnded(run: Run): string {
+  if (needsAnswer(run) === 'storyboard') return 'The project waits for its storyboard. Look at it and approve it, then try again.';
+  if (needsAnswer(run) === 'signoff' || run.state === 'waiting') return 'The project waits for you. Look at it first, then try again.';
+  if (run.state === 'cancelled') return 'It was stopped before the end.';
+  const e = run.envelope?.error;
+  if (!e || e.kind === 'internal' || !e.message || /Traceback \(most recent|^\s*File "/m.test(e.message)) return 'Something in Rushes went wrong. Try again; if it happens again, restart Rushes.';
+  return shortPaths(e.message.split('\n')[0]);
+}
+
 /** Runs that were going at the last look and ended since. A cancelled one is no news: somebody did that. */
 export function endedSince(before: Run[], now: Run[]): RunNews[] {
   const going = new Set(before.filter((r) => r.state === 'running' || r.state === 'paused').map((r) => r.run_id));
@@ -41,7 +53,8 @@ export function runNotice(n: RunNews, name: string, open: (view: 'review' | 'run
   if (n.kind === 'done') return { ...base, tone: 'ok', text: `${name} is finished.`, main: { label: 'Watch', run: () => open('outputs') } };
   if (n.kind === 'answer') {
     const board = needsAnswer(n.run) === 'storyboard';
-    return { ...base, weight: 'card', title: `${name} waits for you`, text: board ? 'Look at the storyboard and approve it, then the edit goes on.' : 'Look at the edit and sign it off, then it goes on.', main: { label: board ? 'Open the storyboard' : 'Review', run: () => open(board ? 'storyboard' : 'review') }, later };
+    const none = /no storyboard yet/i.test(n.run.envelope?.error?.message ?? '');
+    return { ...base, weight: 'card', title: `${name} waits for you`, text: none ? 'It has no storyboard yet. Make one and approve it, then the edit goes on.' : board ? 'Look at the storyboard and approve it, then the edit goes on.' : 'Look at the edit and sign it off, then it goes on.', main: { label: board ? 'Open the storyboard' : 'Review', run: () => open(board ? 'storyboard' : 'review') }, later };
   }
   const checks = failedChecks(n.run);
   if (checks) return { ...base, weight: 'card', tone: 'error', title: name, text: `${checks.text}. The project says what they found.`, main: { label: 'See the checks', run: () => open('run') }, later };

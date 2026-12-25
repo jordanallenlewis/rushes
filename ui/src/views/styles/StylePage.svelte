@@ -1,6 +1,7 @@
 <script lang="ts">
   // One shared style. The question it answers: would my video look good like this? The sample first, then a try on your
   // own footage, then what it changes compared with what you use now.
+  import { needsAnswer, whyEnded } from '../../lib/happenings';
   import { onMount } from 'svelte';
   import { app, styleHref } from '../../lib/app.svelte';
   import { ApiError } from '../../lib/api';
@@ -178,10 +179,10 @@
               {:else if done}
                 <div class="row"><b class="grow">{tried.take} in this style</b><span class="seg" role="group" aria-label="What to look at"><button aria-pressed={show === 'mine'} onclick={() => (show = 'mine')}>Your video</button><button aria-pressed={show === 'sample'} onclick={() => (show = 'sample')}>The sample</button></span><button class="btn ghost" onclick={again}>Try another video</button></div>
               {:else if tried.run.state === 'waiting'}
-                <p><b>{tried.take} waits for you</b></p><p class="quiet">{tried.run.envelope?.error?.message ?? 'Look at the project first, then make the draft again.'}</p>
-                <div class="row"><button class="btn" onclick={() => app.go({ view: 'storyboard', take: tried.take, profile: tried.profile })}>Open the storyboard</button><button class="btn ghost" onclick={() => (hub.tried = null)}>Close</button></div>
+                <p><b>{tried.take} waits for you</b></p><p class="quiet">{whyEnded(tried.run)}</p>
+                <div class="row"><button class="btn" onclick={() => app.go({ view: needsAnswer(tried.run) === 'storyboard' ? 'storyboard' : 'review', take: tried.take, profile: tried.profile })}>Open the project</button><button class="btn ghost" onclick={() => (hub.tried = null)}>Close</button></div>
               {:else}
-                <p class="bad">The draft could not be made. {tried.run.envelope?.error?.message ?? ''}</p>{#if tried.run.envelope?.error?.fix}<p class="quiet">{tried.run.envelope.error.fix}</p>{/if}
+                <p class="bad">The draft could not be made. {whyEnded(tried.run)}</p>{#if tried.run.envelope?.error?.fix && tried.run.envelope.error.kind !== 'internal'}<p class="quiet">{tried.run.envelope.error.fix}</p>{/if}
                 <div class="row"><button class="btn" onclick={() => start(tried.take)}>Try again</button><button class="btn ghost" onclick={() => (hub.tried = null)}>Close</button></div>
               {/if}
             </section>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whenBack } from '../../lib/whenBack.svelte';
   import { onMount } from 'svelte';
   import { app } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
@@ -37,6 +38,7 @@
     if (!hub.styles || hub.copyOf) void hub.search(); else requestAnimationFrame(() => pane?.scrollTo({ top: hub.scroll }));
     return () => clearTimeout(typing);
   });
+  whenBack(() => { if (wrong) void load(); });
   function type(v: string) { hub.q = v; clearTimeout(typing); typing = setTimeout(() => void hub.search(), 250); }
   function find(e: SubmitEvent) { e.preventDefault(); clearTimeout(typing); void hub.search(); }
   $effect(() => { if (hub.handle) asking = false; });

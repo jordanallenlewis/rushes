@@ -111,8 +111,9 @@ export interface NeedsYou {
   covers: string;
   /** null: the storyboard waits for the person, not a sign-off. */
   group: SignoffGroupName | null;
-  /** The storyboard waits: whether there is one to open, or it has to be made first. */
-  board?: 'open' | 'make';
+  /** The storyboard waits: whether there is one to open, it has to be made first, or it was approved since and
+   * the video can be built. */
+  board?: 'open' | 'make' | 'build';
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -266,7 +267,7 @@ function runSeconds(r: RunView): number | null {
 
 const INTERNAL = 'Something in Rushes went wrong here. Try this step again. If it stops again, copy the report and open an issue.';
 
-function makeFailure(r: RunView, lastSecs: Record<string, number>, made: boolean): Failure | null {
+function makeFailure(r: RunView, lastSecs: Record<string, number>, master: boolean | undefined): Failure | null {
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
   const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
@@ -280,6 +281,8 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>, made: boolean
   const checks = error?.failed_checks ?? [];
   const finalCheck = stageName === 'qa' && (bad.length > 0 || checks.length > 0 || error?.kind === 'gate_failed');
   const gates = checks.length ? checks.map((check) => check.id) : bad.map((gate) => gate.gate);
+  // the list of projects can be a moment behind: a video that this run has just made is no missing one
+  const made = master ? true : master === undefined || r.stages.render?.status === 'done' ? null : false;
   const verdict = finalCheck ? checkVerdict({ failed: gates.length || null, made }) : undefined;
   const title = verdict ? verdict.text : error?.title && error.title.length <= 70 ? error.title : failureTitle(stageName);
   // an internal error has nothing to say that a person could use: what to do now is the next line
@@ -326,12 +329,17 @@ export function waitsForBoard(e: { kind?: string; title?: string } | null | unde
   return e?.kind === 'needs_answer' || (e?.kind === 'gate_failed' && e.title === 'The storyboard comes first');
 }
 export const BOARD_WAITS = 'Waiting for your storyboard';
-function boardHold(r: RunView, hasBoard?: boolean): NeedsYou | null {
+const NO_BOARD = /no storyboard yet/i;
+function boardHold(r: RunView, hasBoard?: boolean, approved = false): NeedsYou | null {
   if (!r.ended || r.ok !== false) return null;
   const error = r.order.map((name) => r.stages[name]?.error).find(waitsForBoard) ?? (waitsForBoard(r.endError) ? r.endError : null);
   if (!error) return null;
-  const board = (hasBoard ?? !/no storyboard yet/i.test(error.message)) ? 'open' : 'make';
-  return { title: BOARD_WAITS, covers: error.message, group: null, board, steps: [] };
+  if (approved) return { title: 'The storyboard is approved', covers: 'The video can be made now.', group: null, board: 'build', steps: [] };
+  const board = (hasBoard ?? !NO_BOARD.test(error.message)) ? 'open' : 'make';
+  // what the run said is from when it stopped: a storyboard can have been made since
+  const covers = board === 'make' ? 'There is no storyboard yet. It comes first, before anything heavy starts.'
+    : NO_BOARD.test(error.message) ? 'The storyboard is waiting for your approval. Nothing heavy starts before that.' : error.message;
+  return { title: BOARD_WAITS, covers, group: null, board, steps: [] };
 }
 
 function pieceText(stage: StageView | null): string {
@@ -368,10 +376,12 @@ export function summarize(i: {
   renderHeld?: boolean;
   stopped: { stage: string; done: number } | null;
   videoSecs?: number | null;
-  /** The finished video is there. */
+  /** The finished video is there; undefined while that is not known. */
   master?: boolean;
   /** Whether a storyboard was made; undefined when that is not known. */
   hasBoard?: boolean;
+  /** The storyboard was approved after the run stopped for it. */
+  boardApproved?: boolean;
   /** The id in the events of the run that is going; null while it has written none. */
   activeRun?: string | null;
   /** False while the server has not answered about this project. */
@@ -381,8 +391,8 @@ export function summarize(i: {
   // is no news of this one
   const r = i.active && i.r.ended && i.activeRun !== undefined && i.activeRun !== i.r.run ? emptyRun() : i.r;
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
-  const failure = makeFailure(r, i.lastSecs, !!i.master);
-  const hold = boardHold(r, i.hasBoard) ?? signoffHold(r, i.signoff, !!i.renderHeld);
+  const failure = makeFailure(r, i.lastSecs, i.master);
+  const hold = boardHold(r, i.hasBoard, i.boardApproved) ?? signoffHold(r, i.signoff, !!i.renderHeld);
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
   if (hold) {
@@ -415,6 +425,7 @@ export function summarize(i: {
   } else text = kind === 'loading' ? 'Loading the project' : 'Not started';
 
   const pill = { ...PILLS[kind] };
+  if (needsYou?.board === 'open' || needsYou?.board === 'make') pill.label = BOARD_WAITS;
   if (verdict?.short) pill.label = kind === 'done' ? `${pill.label} · ${verdict.short}` : verdict.short;
   return {
     kind,

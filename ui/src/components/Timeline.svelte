@@ -39,6 +39,7 @@
   import { editToSource, sourceToEdit, type SourceBlock, type SourceLayout } from '../lib/sourceTime';
 
   let {
+    loading = false,
     duration,
     time = $bindable(0),
     span = $bindable(0),
@@ -103,6 +104,8 @@
     onback?: (part: SourceBlock) => void;
     onmarker?: (id: string) => void;
     onskim?: (t: number | null) => void;
+    /** The server has not said yet what there is. */
+    loading?: boolean;
   } = $props();
 
   /** `t` is the edge in edit time and `t0` where it was; `win0` / `len0` are the view and the opening the drag began with. */
@@ -575,7 +578,7 @@
             {/each}
           {/if}
         </div>
-        {#if !wavePath}<div class="nowave">The waveform appears once the audio is mixed</div>{/if}
+        {#if !wavePath && !loading}<div class="nowave">The waveform appears once the audio is mixed</div>{/if}
       </div>
 
       <span class="lab">Words</span>

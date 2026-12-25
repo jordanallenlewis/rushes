@@ -102,3 +102,31 @@ def test_what_a_stopped_build_waits_for(tmp_path):
     assert waits_for({"plan": held}, tmp_path) == "storyboard"
     os.utime(board)
     assert waits_for({"plan": held}, tmp_path) is None
+
+
+def test_a_hold_that_is_over_is_no_wait(tmp_path):
+    from rushes import signoff
+    from rushes.project_desk import board_approved, stopped, waits_for
+
+    held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "The storyboard is waiting for your approval."}
+    done = {"status": "done", "key": "k", "at": "2026-01-01T12:00:00Z"}
+    assert waits_for({"plan": held, "cut": done}) is None, "a build went on since"
+    assert waits_for({"plan": held, "analyze": done}) == "storyboard", "a light step ends whenever it is done"
+    same = {"status": "failed", "at": held["at"], "error": "no space"}
+    got = stopped({"plan": held, "cut": same})
+    assert waits_for({"plan": held, "cut": same}) is None and got["stage"] == "cut" and got["others"] == ["plan"]
+    (tmp_path / "storyboard.json").write_text("{}")
+    assert board_approved({"plan": held}, tmp_path) and not board_approved({"plan": done}, tmp_path)
+
+    stages = {n: done for names in signoff.GROUPS.values() for n in names}
+    stages["render"] = {
+        **held,
+        "at": "2026-01-01T13:00:00Z",
+        "error": "review.signoff is on and the final render needs cut signed",
+    }
+    assert waits_for(stages, tmp_path) == "signoff"
+    doc = signoff.load(tmp_path)
+    for group in signoff.GROUPS:
+        doc = signoff.sign(doc, group, signoff.fingerprints(stages), at="2026-01-01T14:00:00Z")
+    signoff.save(tmp_path, doc)
+    assert waits_for(stages, tmp_path) is None, "all three are signed: nothing waits for the person"

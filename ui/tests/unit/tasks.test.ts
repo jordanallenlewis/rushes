@@ -47,6 +47,14 @@ describe('background tasks', () => {
   const run = (over: Partial<Run>): Run => ({ run_id: 'run-1', state: 'running', take: 'kitchen', profile: 'talking-head', started: 900, ended: null, events_run: 'r1', last_event: null, ...over });
   const now = 1000;
 
+  it('says how a run ended: what it waits for, what the check said, or that it stopped', () => {
+    const over = (state: Run['state'], error: object, data: object = {}) => taskRows([run({ state, ended: 990, envelope: { error, data } as never })], takes, {}, {}, now).finished[0];
+    expect(over('waiting', { kind: 'needs_answer', message: 'x' })).toMatchObject({ phase: 'Waiting for your storyboard', waits: 'storyboard' });
+    expect(over('waiting', { kind: 'gate_failed', message: 'review.signoff is on' })).toMatchObject({ phase: 'Waiting for you', waits: 'signoff' });
+    expect(over('failed', { kind: 'gate_failed', message: 'x' }, { failed_checks: [{}] })).toMatchObject({ phase: '1 check failed', waits: null });
+    expect(over('failed', { kind: 'stage_failed', message: 'x' })).toMatchObject({ phase: 'Stopped', waits: null });
+  });
+
   it('lists a run that is going with its phase, how far it is and its times', () => {
     const view = fold([
       started(),

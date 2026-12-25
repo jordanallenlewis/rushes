@@ -68,33 +68,41 @@ class AppState {
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
 
-  /** The server does not answer (`away`) or cannot even say what it can do (`error`). Asked again until it does. */
-  lost = $state<false | 'away' | 'error'>(false);
+  /** Why the server is lost: it does not answer (`away`), it refuses this page's address (`link`, after a start with
+   * a new token), or it cannot even say what it can do (`error`). It is asked again until it does. */
+  lost = $state<false | 'away' | 'link' | 'error'>(false);
   /** The server has said what it can do: without that a page would claim that things are missing here. */
   known = $state(false);
+  /** Counts how often the server came back: a page reads again what it could not read (whenBack.svelte.ts). */
+  back = $state(0);
+  private asking: Promise<void> | null = null;
   private again: ReturnType<typeof setTimeout> | null = null;
 
-  /** Ask what the server can do; while it does not say, ask again every few seconds. */
-  async connect(): Promise<void> {
+  /** Ask what the server can do; while it does not say, ask again every few seconds. One question at a time. */
+  connect(): Promise<void> {
+    return (this.asking ??= this.ask().finally(() => { this.asking = null; }));
+  }
+  private async ask(): Promise<void> {
     if (this.again) clearTimeout(this.again);
-    this.again = setTimeout(() => undefined, 0); // one at a time: a request that fails meanwhile starts no second one
+    this.again = null;
     try {
       const caps = await this.client.capabilities();
       // the same answer after a short break is no news: a page would load again what somebody has not saved yet
       if (!this.known || JSON.stringify(caps) !== JSON.stringify($state.snapshot(this.caps))) this.caps = caps;
       rememberCaps(caps);
       this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
+      if (this.known && this.lost) this.back++;
       this.known = true;
       this.lost = false;
-      this.again = null;
     } catch (e) {
-      this.lost = e instanceof ApiError && e.status !== 0 ? 'error' : 'away';
+      const status = e instanceof ApiError ? e.status : -1;
+      this.lost = status === 0 ? 'away' : status === 401 || status === 403 ? 'link' : 'error';
       this.again = setTimeout(() => void this.connect(), 3000);
     }
   }
   /** A request got no answer: one can be lost on its way, so the server is asked once more before the page says so. */
   private reached(answered: boolean): void {
-    if (answered || this.again || !this.known) return;
+    if (answered || this.asking || this.again || !this.known) return;
     this.again = setTimeout(() => void this.connect(), 800);
   }
 
@@ -122,6 +130,7 @@ class AppState {
     notices.post({ tone, text, fix: fix ? sentence(fix) : undefined, main: action });
   }
   error(e: unknown, what: string): void {
+    if (!this.known && e instanceof ApiError && e.status === 0) return; // the page itself says that nothing answers
     const { text, fix } = plainError(e);
     this.toast('error', `${what}: ${text}`, fix);
   }

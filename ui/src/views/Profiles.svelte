@@ -2,6 +2,7 @@
   // Profiles: the style of a video as a few sliders. The list on the left, a draft render of one sample piece in the
   // middle, and the sliders in the inspector; each slider stands for exact profile keys, shown on demand. A built-in
   // profile is never changed: it is duplicated. Nothing is saved until "Save as…".
+  import { whenBack } from '../lib/whenBack.svelte';
   import { onMount, untrack } from 'svelte';
   import { app, styleHref } from '../lib/app.svelte';
   import { SENDS_TEXT, serviceGroups } from '../lib/aiServices';
@@ -78,6 +79,7 @@
     } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
   }
   onMount(() => { void load(); });
+  whenBack(() => { if (failed) void load(); });
 
   // profiles that build on a shared style. Opening this page asks nobody: the site is only contacted on a click.
   const shared = $derived(current ? hub.state?.profiles[current.id] ?? null : null);

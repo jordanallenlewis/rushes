@@ -106,43 +106,62 @@ def _state(run: Path) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
+def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
+    """``(when, step)`` of the hold the last build ended at, or None: a step that failed since then, or a heavy one that
+    finished since, says that the build went on. On a tie the failure counts."""
+    from .storyboard.approve import LIGHT  # noqa: PLC0415
+
+    at = {n: str(s.get("at") or "") for n, s in stages.items()}
+    held = max(((at[n], n) for n, s in stages.items() if s.get("status") == "held"), default=None)
+    if held is None or any(at[n] >= held[0] for n, s in stages.items() if s.get("status") == "failed"):
+        return None
+    went_on = held[1] != "render" and any(
+        at[n] > held[0] for n, s in stages.items() if s.get("status") == "done" and n not in LIGHT
+    )
+    return None if went_on else held
+
+
+def _approved_since(run: Path, at: str) -> bool:
+    with contextlib.suppress(OSError):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((run / "storyboard.json").stat().st_mtime)) > at
+    return False
+
+
 def waits_for(stages: dict[str, Any], run: Path | None = None) -> str | None:
-    """What the last build waits for from a person: ``storyboard``, ``signoff``, or None. A step that failed later than
-    it was held says more than the wait; with ``run``, a storyboard approved since then is no wait any more."""
-    rows = [
-        (str(s.get("at") or ""), s.get("status") == "held", n) for n, s in stages.items() if s.get("status") in ("failed", "held")
-    ]
-    if not rows:
+    """What the last build waits for from a person: ``storyboard``, ``signoff``, or None. With ``run``, what was approved
+    or signed since then is no wait any more."""
+    if (hold := _held(stages)) is None:
         return None
-    at, held, name = max(rows)
-    if not held:
-        return None
+    at, name = hold
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):
+        if run is not None:
+            from . import signoff  # noqa: PLC0415
+
+            with contextlib.suppress(OSError, ValueError, KeyError, RushesError):
+                rows = signoff.group_status(signoff.load(run), signoff.fingerprints(stages))
+                if all(r["state"] == "signed" for r in rows):
+                    return None
         return "signoff"
-    if run is not None:
-        with contextlib.suppress(OSError):
-            when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((run / "storyboard.json").stat().st_mtime))
-            if when > at:
-                return None
-    return "storyboard"
+    return None if run is not None and _approved_since(run, at) else "storyboard"
+
+
+def board_approved(stages: dict[str, Any], run: Path) -> bool:
+    """The last build stopped for the storyboard, and it was approved since: the video can be made."""
+    return waits_for(stages) == "storyboard" and waits_for(stages, run) is None
 
 
 def stopped(stages: dict[str, Any]) -> dict | None:
     """Why the last build stopped: the step, what it said and what to do."""
-    waits = waits_for(stages)
-    failed = [
-        (str(s.get("at") or ""), n, s)
-        for n, s in stages.items()
-        if s.get("status") in (("held",) if waits else ("failed", "held"))
-    ]
-    if not failed:
+    waits = waits_for(stages) is not None
+    rows = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held")]
+    if not rows:
         return None
-    order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") == "failed"]
-    name = order[0] if order else failed[0][1]  # the first step that failed; the ones after it only follow
+    order = [n for _, n, s in sorted(rows, key=lambda r: r[0]) if s.get("status") == ("held" if waits else "failed")]
+    name = order[0] if order else rows[0][1]  # the first step that failed or waits; the ones after it only follow
     s = stages[name]
     return {
         "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
-        "others": sorted(n for _, n, _ in failed if n != name),
+        "others": sorted(n for _, n, _ in rows if n != name),
     }  # fmt: skip
 
 

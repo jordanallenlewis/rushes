@@ -305,6 +305,9 @@
   /* large text: a card's name and dates wrap instead of being cut */
   .card .body { container-type: inline-size; }
   @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
+  /* what a project waits for is a sentence: under the name, which keeps its room */
+  .card[data-state='waiting'] .head { flex-wrap: wrap; row-gap: 0; }
+  .card[data-state='waiting'] .state { flex-basis: 100%; margin-left: 0; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }

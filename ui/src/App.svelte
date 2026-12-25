@@ -38,6 +38,12 @@
     return () => off.forEach((f) => f());
   });
 
+  const LOST = {
+    away: { title: 'Rushes is not reachable', then: 'It goes on by itself as soon as Rushes answers.', todo: 'Start Rushes again. This page goes on by itself. Your projects are safe.' },
+    link: { title: 'This address is no longer valid', then: 'Open Rushes again from the app, or with the address it printed.', todo: 'Open Rushes again from the app, or with the address it printed. Your projects are safe.' },
+    error: { title: 'Rushes had a problem', then: 'If this stays, restart it.', todo: 'Rushes is running but could not answer. If this stays, restart it. Your projects are safe.' },
+  };
+
   // the native shell's menu bar and window background follow the registry and the theme
   let keyed = -1000;
   $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
@@ -54,12 +60,12 @@
 <div class="app">
   <Sidebar />
   <div class="col">
-    {#if app.known && app.lost}<p class="lost" role="status"><Icon name="warn" size={14} /><span><b>Rushes is not reachable.</b> What you see is from before. It goes on by itself as soon as Rushes answers.</span></p>{/if}
+    {#if app.known && app.lost}<p class="lost" role="status"><Icon name="warn" size={14} /><span><b>{LOST[app.lost].title}.</b> What you see is from before. {LOST[app.lost].then}</span></p>{/if}
     <div class="view">
       {#if !app.known && app.lost}
         <!-- nothing is known of this server, so no page claims that something is missing or was not started -->
         <Toolbar crumbs={[{ label: 'Rushes' }]} />
-        <EmptyState icon="warn" title={app.lost === 'away' ? 'Rushes is not reachable' : 'Rushes had a problem'}><p>{app.lost === 'away' ? 'Start Rushes again. This page goes on by itself. Your projects are safe.' : 'Rushes is running but could not answer. If this stays, restart it. Your projects are safe.'}</p><button class="btn" onclick={() => void app.connect()}>Try again</button></EmptyState>
+        <EmptyState icon="warn" title={LOST[app.lost].title}><p>{LOST[app.lost].todo}</p><button class="btn" onclick={() => void app.connect()}>Try again</button></EmptyState>
       {:else if app.route.view === 'new'}
         {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
       {:else if app.route.view === 'settings'}

@@ -258,6 +258,7 @@
     void ended;
     void activeId;
     void draftN;
+    void app.back; // it was away: read again what could not be read
     let current = true;
     dismissed = [];
     // the list stays while it is read again: emptied, it would lose the focus and the keys pressed meanwhile
@@ -274,6 +275,7 @@
 
   // asked once the server has said that it has sign-off
   $effect(() => {
+    void app.back;
     if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
   });
 
@@ -1079,7 +1081,7 @@
     </div>
   {/if}
 
-  {#if pack || !packError}<Timeline
+  {#if pack || !packError}<Timeline loading={!s.heard}
     {duration}
     bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
     bind:span

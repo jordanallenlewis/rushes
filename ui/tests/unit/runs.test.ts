@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, interrupted, leadRun, orderRuns, runTime, type RunRow } from '../../src/lib/runs';
+import { ago, interrupted, leadRun, orderRuns, runTime, type RunRow, runDot, runStatusText, viewOf } from '../../src/lib/runs';
 
 const row = (profile: string, extra: Partial<RunRow> = {}): RunRow => ({ profile, outdir: '', status: 'partial', master: false, draft: false, running: null, ...extra });
 
@@ -34,5 +34,13 @@ describe('runs (#16, #18)', () => {
     expect(ago(1000, 1000 + 7200)).toBe('2 h ago');
     expect(ago(1000, 1000 + 86400)).toBe('1 day ago');
     expect(ago(null)).toBe('');
+  });
+  it('gives a run the same words and the same dot everywhere', () => {
+    const says = (extra: Partial<RunRow>) => [runStatusText(row('p', extra)), runDot(row('p', extra)), viewOf(row('p', extra))];
+    expect(says({ status: 'waiting', waits_for: 'storyboard' })).toEqual(['Waiting for your storyboard', 'ask', 'storyboard']);
+    expect(says({ status: 'waiting', waits_for: 'signoff' })).toEqual(['Waiting for you', 'ask', 'review']);
+    expect(says({ status: 'failed', checks_failed: 2, master: true })).toEqual(['2 checks failed', 'warning', 'run']);
+    expect(says({ status: 'waiting', waits_for: 'storyboard', running: 'r' })).toEqual(['Running', 'live', 'run']);
+    expect(runDot(undefined)).toBe('none');
   });
 });

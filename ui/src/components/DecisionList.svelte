@@ -69,7 +69,7 @@
 <section class="dl" aria-label="Decisions">
   <header>
     <h2 class="label">Decisions</h2>
-    <span class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</span>
+    <span class="tally num">{loading ? '' : `${counts.approved} kept · ${counts.rejected} rejected · ${counts.open} open`}</span>
   </header>
   <div class="filters" role="tablist" aria-label="Which decisions to list">
     {#each FILTERS as f (f.id)}

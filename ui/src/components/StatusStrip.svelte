@@ -4,6 +4,7 @@
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { costLine, failureMeta } from '../lib/runState';
   import { overallProgress, leadStage, type RunView } from '../lib/runModel';
+  import { REPO_URL } from '../lib/home';
   import { publicTrace, shortPaths } from '../lib/traceback';
   import Icon from './Icon.svelte';
 
@@ -88,7 +89,7 @@
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
       {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
-      {:else}<button class="btn primary" disabled={busy} onclick={onboard}>{summary.needsYou.board === 'make' ? 'Make the storyboard' : 'Open the storyboard'}</button>{/if}
+      {:else}<button class="btn primary" disabled={busy} onclick={onboard}>{summary.needsYou.board === 'make' ? 'Make the storyboard' : summary.needsYou.board === 'build' ? 'Make the video' : 'Open the storyboard'}</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
       {#if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
@@ -156,6 +157,7 @@
     {/if}
     {#if summary.failure.technical.reportable}
       <button class="btn sm" onclick={copyReport}><Icon name="copy" size={14} />Copy report</button>
+      {#if REPO_URL}<a class="btn sm ghost" href="{REPO_URL}/issues/new/choose" target="_blank" rel="noopener noreferrer">Open an issue</a>{/if}
     {/if}
     <p class="meta">Your recording is untouched. Finished steps are kept.</p>
     {#if selectReport}<pre class="mono" bind:this={reportText}>{publicReport}</pre>{/if}
@@ -200,7 +202,8 @@
   .failed .btn.sm { margin-top: var(--s-4); }
   .failed .why { overflow-wrap: anywhere; }
   .top .btn { max-width: 100%; }
-  .failed :is(.top, .actions) .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .failed :is(.top, .actions) .btn { max-width: 100%; height: auto; min-height: var(--h-sm); padding-block: var(--s-2); white-space: normal; overflow-wrap: anywhere; }
+  @media (pointer: coarse) { .failed :is(.top, .actions) .btn { min-height: var(--h-touch); } }
   .repair { min-width: 0; max-width: 100%; }
   .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-4); padding: var(--s-4); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
   .groups { list-style: none; display: grid; gap: var(--s-4); margin: 0; padding: 0; }

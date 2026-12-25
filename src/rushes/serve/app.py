@@ -3268,6 +3268,7 @@ def _updated(od: Path) -> float | None:
 
 def _standing(od: Path) -> dict:
     """How a run folder stands: ``status``; ``waits_for`` while it waits for a person (``storyboard`` or ``signoff``);
+    ``board_approved`` when the storyboard it waited for was approved since;
     with ``failed``, whether it was ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the
     finished video did not pass, when nothing else failed."""
     p = _inside(od, "state.json")
@@ -3279,12 +3280,13 @@ def _standing(od: Path) -> dict:
         return {"status": "none"}
     if waits := project_desk.waits_for(stages, od):
         return {"status": "waiting", "waits_for": waits}
+    ready = {"board_approved": True} if project_desk.board_approved(stages, od) else {}
     if failed := [n for n, v in stages.items() if v.get("status") == "failed"]:
         checks = stages["qa"].get("failed_checks") if failed == ["qa"] else None
         last = max(failed, key=lambda n: str(stages[n].get("at") or ""))
         cut_short = stages[last].get("kind") == "interrupted"
-        return {"status": "failed", "interrupted": cut_short} | ({"checks_failed": len(checks)} if checks else {})
-    return {"status": "done" if (f := _inside(od, "out/master.mp4")) and f.is_file() else "partial"}
+        return {"status": "failed", "interrupted": cut_short} | ready | ({"checks_failed": len(checks)} if checks else {})
+    return {"status": "done" if (f := _inside(od, "out/master.mp4")) and f.is_file() else "partial"} | ready
 
 
 async def _bounded_body(request: Request, limit: int, what: str, status: int = 400) -> bytes:

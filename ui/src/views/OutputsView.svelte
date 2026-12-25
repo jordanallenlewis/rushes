@@ -3,6 +3,7 @@
   // other file); the selected row is shown beside it: a video in the same transport as Review, the thumbnails as a
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
   // A run still going shows what exists so far and keeps looking.
+  import { whenBack } from '../lib/whenBack.svelte';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -61,6 +62,8 @@
       qa = null;
     }
   }
+
+  whenBack(() => { if (failed) void load(); });
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
@@ -266,7 +269,7 @@
       {/if}
       {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{passed} of {qa.gates.length} checks passed</p>{/if}
     {:else}
-      <p class="dim">Select an output to see what it is.</p>
+      <p class="dim">{s.heard ? 'Select an output to see what it is.' : ''}</p>
     {/if}
   </div>
 {/snippet}

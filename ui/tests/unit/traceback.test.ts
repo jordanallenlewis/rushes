@@ -31,6 +31,28 @@ describe('tracebacks', () => {
   it('leaves text without a path alone', () => {
     for (const text of ['', 'raise cut.pre_roll, or keep 14 in edits.json', "word 'effectively.' at 181.32s", 'https://example.org/lib/python']) expect(shortPaths(text)).toBe(text);
   });
+  it('keeps the words around a path', () => {
+    expect(shortPaths('The model could not be loaded from /opt/x/site-packages/torch/lib/a.so, reinstall it')).toBe('The model could not be loaded from torch/lib/a.so, reinstall it');
+    expect(shortPaths("engine 'nvidia' and/or cuda failed: see /opt/x/site-packages/y.py; then retry")).toBe("engine 'nvidia' and/or cuda failed: see y.py; then retry");
+    expect(shortPaths(`cannot import from 'torch' (${HOME}/env/lib/python3.12/site-packages/torch/__init__.py)`)).toBe("cannot import from 'torch' (torch/__init__.py)");
+    expect(shortPaths(String.raw`C:\Users\Anna Berg\Videos\a.mp4 is gone; see D:\x`)).toBe(String.raw`~\Videos\a.mp4 is gone; see D:\x`);
+  });
+  it('takes no time on a long message without a space', () => {
+    const t = performance.now();
+    for (const piece of ['a/b\\', "x'", '/site-packages', `${HOME}/a`]) shortPaths(piece.repeat(20_000));
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
+  it('names the last error, whatever its class is called', () => {
+    const chained = `${linux}
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "${HOME}/.local/lib/python3.12/site-packages/rushes/procs.py", line 9, in run
+    raise late
+subprocess.TimeoutExpired: Command 'ffmpeg /secret' timed out`;
+    expect(publicTrace(chained)).toMatch(/^Error: subprocess\.TimeoutExpired\nFile "rushes/);
+    expect(publicTrace(chained)).not.toContain('secret');
+  });
   it('gives the report where it happened and the kind, not what the error said', () => {
     for (const text of [linux, windows]) {
       const got = publicTrace(text);

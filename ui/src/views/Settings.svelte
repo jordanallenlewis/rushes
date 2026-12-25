@@ -1,6 +1,7 @@
 <script lang="ts">
   // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 640 px wide. Every
   // change applies at once. The devices themselves are on the Hardware screen.
+  import { whenBack } from '../lib/whenBack.svelte';
   import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -65,6 +66,7 @@
     app.client.hardware().then((h) => (hw = h)).catch((e) => app.error(e, 'Could not look at this computer’s hardware'));
     if (app.caps.ai_services) app.client.aiServices().then((a) => (ai = a)).catch(() => undefined);
   });
+  whenBack(() => { if (section === 'models' && !hw) app.client.hardware().then((h) => (hw = h)).catch(() => undefined); });
   const service = $derived(ai ? serviceGroups(ai).current : null);
   const estimate = $derived(check ? estimateText(check) : null);
   async function runCheck() {

@@ -1,5 +1,6 @@
 // The states a studio can be in, laid over the mock server for one page: which projects there are, how the last run of
 // the sample take ended, whether the server answers. Used by states-true.spec.ts and states-every-page.spec.ts.
+import { readFileSync } from 'node:fs';
 import type { Page, Route } from '@playwright/test';
 
 export const LONG = 'The countdown the camera watches while everybody waits today'; // 60 letters
@@ -54,8 +55,10 @@ export interface World {
   name?: string;
   /** This many projects in the list, in every state. */
   projects?: number;
-  /** The server has storyboards. */
-  board?: boolean;
+  /** The server has storyboards; `made`: this project has one, not approved yet. */
+  board?: boolean | 'made';
+  /** The project never ran. */
+  fresh?: boolean;
   /** Nothing answers, or every answer takes for ever; from the start, or from when `lost.now` is set. */
   answer?: 'never' | 'offline' | 'error';
 }
@@ -94,9 +97,25 @@ export async function lay(page: Page, w: World): Promise<void> {
     if (w.board) Object.assign(got.data.serve.capabilities, { storyboard: true, storyboard_approval: true });
     await r.fulfill({ json: got });
   });
-  if (w.board) {
+  if (w.board === 'made') {
+    const data = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-edits.json', import.meta.url), 'utf8'));
+    const still = readFileSync(new URL('../../mock/fixtures/root/sample-take/_rushes/talking-head/mock/live/render/0.jpg', import.meta.url));
+    const file = (key: string) => ({ key, kind: 'video', duration: 25, width: 640, height: 360, fps: 30, voice: true, light: [true] });
+    await page.route('**/api/takes/*/storyboard?**', (r) => r.fulfill({ json: envelope({ state: 'ready', stamp: 'a', making: null, rev: 'aaaaaaaa', newest: 'aaaaaaaa', board: data.board, words: data.words, captions: data.captions, files: { 'harbour.mov': file('h'), 'low-water.mp4': file('l') }, log: { start: {}, operations: [] }, approval: { state: 'none', seen: '00000000', at: null, by: null, changes: [] } }) }));
+    await page.route('**/media/sample-take/@light/**', (r) => (r.request().url().includes('.jpg') ? r.fulfill({ body: still, contentType: 'image/jpeg' }) : r.abort()));
+  } else if (w.board) {
     await page.route('**/api/takes/*/storyboard?**', (r) => r.fulfill({ json: envelope({ state: 'none', stamp: '', making: null }) }));
     await page.route('**/api/takes/*/storyboard/make', (r) => r.fulfill({ status: 202, json: envelope({ making: { state: 'running', step: 'reading', started: 1, files: [{ name: 'take.mp4', kind: 'video', duration: 25, words: null, pictures: false }], improved: 0, problems: [], error: '' } }) }));
+  }
+  if (w.fresh) {
+    await page.route('**/api/takes', async (r) => {
+      const got = await answered(r); if (!got) return;
+      for (const t of got.data) Object.assign(t, { runs: [], profiles: [] });
+      await r.fulfill({ json: got });
+    });
+    await page.route('**/api/takes/*/status?**', (r) => r.fulfill({ json: envelope({ schema: 'x', take: 'sample-take', profile: 'talking-head', stages: {} }) }));
+    await page.route(/\/api\/takes\/[^/]+\/(outputs|words|edl|peaks|review|qa|signoff)/, (r) => r.fulfill({ status: 404, json: { rushes_json: 1, command: 'x', ok: false, data: null, warnings: [], error: { kind: 'usage', message: 'not there yet', fix: 'run it' } } }));
+    await page.routeWebSocket(/\/api\/events\//, (socket) => void socket.close({ code: 4404 }));
   }
   if (!w.end) return;
   const end = w.end;

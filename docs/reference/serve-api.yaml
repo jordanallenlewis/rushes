@@ -89,8 +89,8 @@ info:
 
     Every JSON answer is the v1 envelope of `rushes ... --json`: {rushes_json: 1, command, ok, data, error, warnings}.
     An endpoint that mirrors a CLI command runs that command's code and returns exactly the envelope it prints.
-    HTTP status follows the envelope: ok 200 (202 for a started run); usage and profile_invalid 400; locked and
-    gate_failed 409; missing_tool 503; not available in this build 501; other errors 500. Uploads add 411 (no
+    HTTP status follows the envelope: ok 200 (202 for a started run); usage and profile_invalid 400; locked,
+    gate_failed and needs_answer 409; missing_tool 503; not available in this build 501; other errors 500. Uploads add 411 (no
     Content-Length), 413 (too large), 429 (another upload is running) and 507 (not enough free disk space). Guard refusals: 401 (token), 421 (Host),
     403 (Origin), 415 (a POST that is not application/json), 404 (outside the root, or not there).
 servers:
@@ -2480,6 +2480,7 @@ components:
               outdir: {type: string}
               status: {type: string, description: "done | failed | waiting | partial | none: from state.json"}
               waits_for: {enum: [storyboard, signoff], description: "with status waiting: what a person has to look at first"}
+              board_approved: {type: boolean, description: "the last run stopped for the storyboard, which was approved since"}
               interrupted: {type: boolean, description: "with status failed: the run was cancelled or cut short; no step failed on its own"}
               checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
               master: {type: boolean}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whenBack } from '../lib/whenBack.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
@@ -148,6 +149,9 @@
     const rows = q.ask.slice(0, 4).map((a) => `${a.say}: ${a.why}`);
     return [q.say, ...rows, ...(q.ask.length > 4 ? [`And ${q.ask.length - 4} more.`] : [])].join(' ');
   });
+  whenBack(() => { void s.refresh(); void runs.refresh(); });
+  // the list of runs says whether there is a video: when a run ends, it is asked at once
+  $effect(() => { if (s.run.ended) untrack(() => void runs.refresh()); });
   let renaming = $state(false); let deleting = $state(false);
   async function saveName(name: string | null) {
     renaming = false;
@@ -173,13 +177,13 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, master: !!row?.master, hasBoard: row?.storyboard, heard: s.heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, boardApproved: row?.board_approved, heard: s.heard, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
-  const awaitsBoard = $derived(!!summary.needsYou?.board && !onBoard);
+  const awaitsBoard = $derived(!!summary.needsYou?.board && summary.needsYou.board !== 'build' && !onBoard);
   const awaitsReview = $derived(!!summary.needsYou?.group);
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
@@ -289,7 +293,7 @@
   const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
   const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
   const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou?.board ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
     if (s.loadError) { shell.status = null; return; }

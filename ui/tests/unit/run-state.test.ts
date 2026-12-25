@@ -102,7 +102,7 @@ describe('run summaries', () => {
     expect(summary.kind).toBe('failed');
     expect(summary.pill.label).toBe('1 check failed');
     expect(summary.finishing).toBe(true);
-    expect(summary.failure?.title).toBe('1 check failed and there is no video to watch');
+    expect(summary.failure?.title).toBe('1 check failed');
     expect(summary.failure?.why).toContain('blur edge width');
     expect(summary.failure?.technical.message).toBe(message);
     expect(summary.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
@@ -138,7 +138,7 @@ describe('run summaries', () => {
     // the kind of this version, and how versions before it said the same
     for (const [kind, title] of [['needs_answer', 'Waiting for your storyboard'], ['gate_failed', 'The storyboard comes first']]) {
       const open = summarize(baseInput(waits(kind, title, approval)));
-      expect(open).toMatchObject({ kind: 'needs-you', failure: null, verdict: null, headline: 'Waiting for your storyboard', pill: { label: 'Waiting for you', tone: 'info' }, needsYou: { group: null, board: 'open', covers: approval } });
+      expect(open).toMatchObject({ kind: 'needs-you', failure: null, verdict: null, headline: 'Waiting for your storyboard', pill: { label: 'Waiting for your storyboard', tone: 'info' }, needsYou: { group: null, board: 'open', covers: approval } });
       expect(summarize(baseInput(waits(kind, title, none))).needsYou?.board).toBe('make');
       expect(summarize({ ...baseInput(waits(kind, title, none)), hasBoard: true }).needsYou?.board).toBe('open'); // made since
       expect(phases(waits(kind, title, approval)).map((p) => p.state)).not.toContain('failed');
@@ -185,6 +185,21 @@ describe('run summaries', () => {
     expect(stopped.headline).toMatch(/^Stopped · /);
     seq = 0; // a finished run without a check claims none
     expect(summarize(baseInput(fold([start(['cut']), begin('cut'), done('cut'), end(true, null, { secs: 60 })]))).pill.label).toBe('Done');
+  });
+
+  it('says nothing of the video while it is not known whether there is one', () => {
+    seq = 0;
+    const r = fold([start(['render', 'qa']), begin('render'), done('render'), begin('qa'), event('gate', 'qa', { gate: 'a', ok: false, warn_only: false }), event('error', 'qa', { kind: 'gate_failed', message: 'x', fix: '' }), end(false, 'qa')]);
+    expect(summarize(baseInput(r)).headline).toBe('1 check failed'); // the project list has not come yet
+    expect(summarize({ ...baseInput(r), master: false }).headline).toBe('1 check failed'); // it is from before this run made the video
+    expect(summarize({ ...baseInput(r), master: true }).headline).toBe('The video is made, but 1 check failed');
+  });
+
+  it('what a person did since the run stopped for the storyboard counts', () => {
+    seq = 0;
+    const none = fold([start(['plan']), begin('plan'), event('error', 'plan', { kind: 'needs_answer', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: '' }), end(false, 'plan')]);
+    expect(summarize({ ...baseInput(none), hasBoard: true }).needsYou).toMatchObject({ board: 'open', covers: 'The storyboard is waiting for your approval. Nothing heavy starts before that.' });
+    expect(summarize({ ...baseInput(none), hasBoard: true, boardApproved: true })).toMatchObject({ headline: 'The storyboard is approved', needsYou: { board: 'build', covers: 'The video can be made now.' } });
   });
 
   it('an internal error says what to do, never what the program said', () => {

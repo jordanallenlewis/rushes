@@ -1,5 +1,7 @@
 // Every page in every state, on a phone and on a desk: nothing sideways, nothing cut at the edge, no words of a
 // program, and no page that claims what nobody has told it. RUSHES_SHOTS=<folder> keeps a picture of each.
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { expect, test, type Page } from '@playwright/test';
 import { lay, LONG, type World } from './world';
 
@@ -15,9 +17,27 @@ const faults = (page: Page) => page.evaluate(() => {
   if (document.documentElement.scrollWidth > width) bad.push(`the page is ${document.documentElement.scrollWidth} px wide`);
   const scrolls = (e: HTMLElement | null): boolean => !!e && e !== document.body && (/auto|scroll/.test(getComputedStyle(e).overflowX) || !!e.closest('.tl, .timeline') || scrolls(e.parentElement));
   for (const e of document.querySelectorAll<HTMLElement>('button, a, h1, h2, p, input, select, .state')) {
-    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || e.closest('.sr-only, .sr')) continue;
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || e.closest('.sr-only, .sr, .notice')) continue; // a notice slides in from the edge
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && r.right > width + 1 && !scrolls(e.parentElement)) bad.push(`cut at the edge: ${(e.textContent || e.ariaLabel || '').trim().slice(0, 50)}`);
+  }
+  // nothing lies over a control that is on the screen, and no control's words leave it. A notice may: it goes away.
+  const front = document.querySelector<HTMLElement>('dialog[open], [aria-modal="true"]') ?? document.body;
+  for (const e of front.querySelectorAll<HTMLElement>('button, a.btn, select')) {
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || e.closest('.notice, .tl, .timeline, [inert]')) continue;
+    const r = e.getBoundingClientRect(); const name = (e.textContent || e.ariaLabel || '').trim().slice(0, 40);
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    let seen = r.width > 2 && r.height > 2 && x > 0 && y > 0 && x < innerWidth && y < innerHeight;
+    for (let p = e.parentElement; p && seen; p = p.parentElement) {
+      const c = getComputedStyle(p); if (c.overflowX === 'visible' && c.overflowY === 'visible') continue;
+      const b = p.getBoundingClientRect(); if (x < b.left || x > b.right || y < b.top || y > b.bottom) seen = false;
+    }
+    if (!seen) continue;
+    const top = document.elementFromPoint(x, y);
+    if (top && !e.contains(top) && !top.contains(e) && !top.closest('.notice')) bad.push(`covered: ${name} by ${top.className}`);
+    const words = document.createRange(); words.selectNodeContents(e); const w = words.getBoundingClientRect();
+    const cut = [...e.querySelectorAll('*'), e].some((n) => getComputedStyle(n).textOverflow === 'ellipsis' || getComputedStyle(n).overflowX !== 'visible');
+    if (!cut && !e.matches('select') && w.width && (w.left < r.left - 2 || w.right > r.right + 2 || w.top < r.top - 2 || w.bottom > r.bottom + 2)) bad.push(`words leave their button: ${name}`);
   }
   const said = document.body.innerText.match(/.{0,30}(\bundefined\b|\bNaN\b|\[object|Traceback|site-packages|HTTP \d|\bnull\b).{0,30}/);
   if (said) bad.push(`words of a program: ${said[0]}`);
@@ -57,13 +77,31 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
       });
     }
     test('the server goes away while a page is open', async ({ page }) => {
-      await fresh(page, Object.entries({ home: '#/', run: PROJECT.run, outputs: PROJECT.outputs }).map(([n, h]) => [`lost-${n}`, h, { answer: 'offline' }, true]));
+      await fresh(page, Object.entries(PAGES).filter(([n]) => n !== 'setup' && n !== 'storyboard').map(([n, h]) => [`lost-${n}`, h, { answer: 'offline' }, true]));
     });
     for (const end of ['done', 'checks', 'checks-no-video', 'internal', 'stage', 'cancelled', 'board', 'board-none', 'signoff', 'running'] as const) {
       test(`a run that ended like this: ${end}`, async ({ page }) => {
         await fresh(page, Object.entries({ home: '#/', ...PROJECT }).map(([n, h]) => [`${end}-${n}`, h, { end, board: true }]));
       });
     }
+    test('a project that never ran, and a storyboard that waits to be approved', async ({ page }) => {
+      await fresh(page, Object.entries({ home: '#/', ...PROJECT }).map(([n, h]): [string, string, World] => [`fresh-${n}`, h, { fresh: true, board: true }]));
+      await fresh(page, [['made-storyboard', PROJECT.storyboard, { end: 'board', board: 'made' }], ['made-long', PROJECT.storyboard, { end: 'board', board: 'made', name: ONE_WORD }]]);
+    });
+    test('no project at all', async ({ browser }) => {
+      const server = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 'e2e', '--empty', '--ui', process.env.RUSHES_UI_DIST ?? 'dist'], { stdio: ['ignore', 'pipe', 'inherit'] });
+      try {
+        const line = await new Promise<string>((done) => createInterface({ input: server.stdout }).once('line', done));
+        const context = await browser.newContext({ baseURL: (JSON.parse(line) as { url: string }).url, viewport: { width, height }, colorScheme: 'dark' });
+        const page = await context.newPage();
+        await page.goto('#/settings');
+        await page.evaluate(() => localStorage.setItem('rushes.firstrun', '"shown"'));
+        await fresh(page, Object.entries(PAGES).filter(([n]) => !(n in PROJECT)).map(([n, h]) => [`empty-${n}`, h, {}]));
+        await page.goto('#/');
+        await expect(page.getByRole('heading', { name: 'Drop footage to start a project' })).toBeVisible();
+        await context.close();
+      } finally { server.kill(); }
+    });
     test('names of 60 letters and of one endless word', async ({ page }) => {
       await fresh(page, [LONG, ONE_WORD].flatMap((name, i) => Object.entries({ home: '#/', ...PROJECT, settings: '#/settings' }).map(([n, h]): [string, string, World] => [`long${i}-${n}`, h, { end: 'checks', name, board: true }])));
     });
@@ -79,6 +117,29 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
     test('an address of a project that is gone', async ({ page }) => {
       await look(page, 'gone', '#/take/not-there/talking-head/run', {});
       await expect(page.getByText('No project called not-there')).toBeVisible();
+    });
+    test('every open page reads again what it could not read, once the server is back', async ({ page }) => {
+      test.setTimeout(120_000);
+      const there: [string, RegExp][] = [['#/profiles', /One person to camera/], [PROJECT.review, /Welcome to this short sample take/], [PROJECT.outputs, /Thumbnails/], ['#/styles', /Calm talk/], [PROJECT.run, /Finished in/]];
+      for (const [hash, words] of there) {
+        const next = await page.context().newPage();
+        await next.goto('#/settings');
+        await expect(next.getByRole('heading', { name: 'General' })).toBeVisible();
+        await lay(next, { answer: 'offline' });
+        await next.evaluate((h) => { location.hash = h; }, hash);
+        await expect(next.locator('p.lost')).toContainText('It goes on by itself', { timeout: 15_000 });
+        await next.unrouteAll();
+        await expect(next.locator('p.lost')).toHaveCount(0, { timeout: 15_000 });
+        await expect(next.locator('#app')).toContainText(words, { timeout: 15_000 });
+        await expect(next.locator('main, .view').getByText(/could not (be )?(load|list)|is not (running|reachable)/i)).toHaveCount(0);
+        await next.close();
+      }
+    });
+    test('an address that is no longer valid says how to go on, not that Rushes is broken', async ({ page }) => {
+      await page.route(/\/api\//, (r) => r.fulfill({ status: 401, json: { rushes_json: 1, command: 'x', ok: false, data: null, warnings: [], error: { kind: 'usage', message: 'missing or wrong token', fix: 'open the URL the server printed' } } }));
+      await page.goto('#/');
+      await expect(page.getByRole('heading', { name: 'This address is no longer valid' })).toBeVisible();
+      await expect(page.getByText('Open Rushes again from the app')).toBeVisible();
     });
     test('the page goes on by itself when the server is back', async ({ page }) => {
       await lay(page, { answer: 'offline' });
