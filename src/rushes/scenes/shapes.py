@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 from pathlib import Path
 
 import cv2
@@ -228,3 +229,12 @@ def land_mask(view: tuple[float, float, float, float], middle: float, w: int, h:
                 y = (-_mercator(q[:, 1]) - view[1]) * sy
                 cv2.fillPoly(m, [np.round(np.stack([x, y], 1)).astype(np.int32)], 255)
     return cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA) > 110
+
+
+def gap(box: tuple[float, float, float, float], at: tuple[float, float]) -> float:
+    """How far a point lies from a box (0 inside it)."""
+    return math.hypot(max(box[0] - at[0], 0.0, at[0] - box[2]), max(box[1] - at[1], 0.0, at[1] - box[3]))
+
+
+def meet(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]

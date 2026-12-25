@@ -7,6 +7,7 @@ TEXTS = {
     "ship": "The container ship leaves Shanghai, passes Singapore and reaches Rotterdam after thirty days.",
     "solar": "In 2010, solar was four percent. In 2018 it was seventeen percent. By 2025 it hit sixty two percent.",
     "coffee": "One coffee tree gives about two thousand cherries, and each cherry holds two beans.",
+    "storm": "The storm crossed Miami, hit Havana and reached Mexico City in three days.",
     "sleep": "One in four adults sleeps less than six hours a night, and the phone keeps them awake.",
 }
 PLAIN = "So I was thinking about it and I am not really sure that it matters, but we will see how that goes from here."

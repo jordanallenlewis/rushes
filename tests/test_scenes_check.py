@@ -46,8 +46,23 @@ def test_each_rule_finds_its_fault():
             n["on"] = [n["on"][0], sudden["frames"] - 20]
     assert check.problems(sudden, d, on)
 
+    struck = copy.deepcopy(score)
+    n, _, box = next(x for x in check.boxes(score, score["frames"] - 1) if check._is_text(x[0]))
+    y = (box[1] + box[3]) / 2
+    one = {"id": "strike", "kind": "line", "points": [box[0] - 50, y, box[2] + 50, y], "width": 9, "colour": "ink"}
+    struck["nodes"].insert(0, one | {"a": [[0, 0.0, "lin"]], "b": [[0, 1.0, "lin"]], "on": [0, score["frames"]]})
+    assert any("runs through" in p for p in check.problems(struck, d, on))
+
     twice = copy.deepcopy(score)
     copy_ = copy.deepcopy(_text(twice))
     copy_["id"] += "-again"
     twice["nodes"].append(copy_)
     assert check.problems(twice, d, on)
+
+
+def test_a_name_beside_another_place_is_found():
+    score, d, on = parts("storm")
+    assert check.problems(score, d, on) == []
+    a, b = [n for n in score["nodes"] if n.get("_text") in ("Miami", "Havana")]
+    a["_place"], b["_place"] = b["_place"], a["_place"]
+    assert any("nearer to another place" in p for p in check.problems(score, d, on))

@@ -14,11 +14,13 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 
 import numpy as np
 
 from . import draw, play
+from . import shapes as S
 
 LATE = 3  # frames a change may start after its word
 MARGIN = 0.02  # of the frame: text stays this far from the edge
@@ -56,7 +58,8 @@ def _box(score: dict, op: dict) -> Rect | None:
         return (*lo.min(0).tolist(), *hi.max(0).tolist())  # type: ignore[return-value]
     if kind == "line":
         p = op["points"]
-        return None if len(p) < 2 else (*p.min(0).tolist(), *p.max(0).tolist())  # type: ignore[return-value]
+        half = 0.5 * op["width"]  # a level line has a height too
+        return None if len(p) < 2 else (*(p.min(0) - half).tolist(), *(p.max(0) + half).tolist())  # type: ignore[return-value]
     x, y, s = op["x"], op["y"], op["s"]
     if kind == "turn":
         p = np.concatenate([r for r, _ in play.rings(op["pairs"], op["u"])]) * s + (x, y)
@@ -89,6 +92,14 @@ def _hits(a: Rect, b: Rect) -> float:
     if w <= 0 or h <= 0:
         return 0.0
     return w * h / max(1e-6, min((r[2] - r[0]) * (r[3] - r[1]) for r in (a, b)))
+
+
+def _runs_through(points: np.ndarray, r: Rect) -> bool:
+    a = (
+        np.repeat(points[:-1], 8, 0)
+        + np.repeat(np.diff(points, axis=0), 8, 0) * np.tile(np.arange(8) / 8, len(points) - 1)[:, None]
+    )
+    return bool(((a[:, 0] > r[0]) & (a[:, 0] < r[2]) & (a[:, 1] > r[1]) & (a[:, 1] < r[3])).any())
 
 
 def _starts(node: dict) -> Iterator[float]:
@@ -162,8 +173,14 @@ def _frames(score: dict, text_px: float) -> list[str]:
     for f, after in zip([*steps[1:], score["frames"]], steps):
         if f - after < 0.8 * score["fps"]:
             continue
+        spots = [(op["x"], op["y"]) for m, op, _ in rows[f - 1] if m.get("shape") == "spot"]
         for n, _, a in [x for x in rows[f - 1] if _is_text(x[0])]:
-            for m, _, b in rows[f - 1]:
+            if at := n.get("_place"):
+                if any(math.dist(q, at) > 1 and S.gap(a, q) < S.gap(a, at) for q in spots):
+                    found.append(f"{n['_text']!r} is nearer to another place than to its own on frame {f - 1}")
+            for m, op, b in rows[f - 1]:
+                if m["kind"] == "line" and _runs_through(op["points"], a):
+                    found.append(f"a line ({m['id']}) runs through {n.get('_text') or 'the number'!r} on frame {f - 1}")
                 if m["kind"] in ("many", "turn") and m.get("shape") != "dot" and _hits(a, b) > 0.04:
                     found.append(f"a picture ({m['id']}) stands on {n.get('_text') or 'the number'!r} on frame {f - 1}")
     # what is suddenly there or gone

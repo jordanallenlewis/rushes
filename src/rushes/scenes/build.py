@@ -985,6 +985,8 @@ class Stage:
         self.shapes.setdefault("spot", [["ink", [disc(48)]], ["paper", [[v * 0.42 for v in disc(48)]]]])
         first = self.spot(p, places[0])
         spots = [self.spot(p, q) for q in places]
+        p.extra["all"] = spots
+        p.extra["words"] = [s["label"]["words"] for s in self.doc["steps"] if s["of"] == step["of"] and s.get("place")]
         p.extra["ways"] = [*spots, *(tuple(q) for one, two in zip(spots, spots[1:]) for q in self.arc(one, two)[2:-2])]
         if a is not None:
             src = np.asarray(a.node["forms"][-1]["p"], float).reshape(-1, 4)[0]
@@ -1036,7 +1038,7 @@ class Stage:
         wide = min(wide, 360.0)
         tall = wide * self.h / self.w
         cx = (x0 + x1) / 2 - (side / 2 - (0.10 if side else 0.07 if self.tall else 0.0)) * wide
-        cy = (y0 + y1) / 2 + (foot / 2 - 0.02) * tall
+        cy = (y0 + y1) / 2 + (foot / 2 + (0.5 - (top + foot_) / 2 / self.h)) * tall  # in the middle of the free part
         return (cx - wide / 2, cy - tall / 2, cx + wide / 2, cy + tall / 2), float(middle)
 
     def spot(self, p: Pic, place: tuple[float, float]) -> tuple[float, float]:
@@ -1103,49 +1105,59 @@ class Stage:
         self.name(p, step["label"], x, y, f)
         ex["last"] = (x, y)
 
-    def name(self, p: Pic, label: dict, x: float, y: float, f: float) -> None:
-        """A place's name beside its spot, where it covers no other place, name or route."""
-        size = 0.052 * self.w if self.tall else 0.036 * self.w
-        id_, wide = self.line(label["words"], f)
-        n = next(n for n in self.nodes if n["id"] == id_)
-        w = wide * size
-        best = None
-        for k, (left, base) in enumerate(
-            (
-                (x - w / 2, y + 1.65 * size),
-                (x + 0.85 * size, y + 0.36 * size),
-                (x - w - 0.85 * size, y + 0.36 * size),
+    def names(self, p: Pic, size: float) -> list[tuple[float, float, Box]]:
+        """Where the names of a map stand, chosen together: left, baseline and box for each place in the order it is said.
+
+        A name covers no route, no stop of the traveller and no other name, and is nearer to its own place than to any
+        other (it would be read as that one's)."""
+        ex = p.extra
+        half, lift = 0.5 * ex.get("ride", 0.0), ex.get("lift", 0.0)
+        edge = 0.035 * self.w  # a name may stand nearer to the side than the rest of a scene
+        rows: list[tuple[float, list[tuple[float, float, Box]]]] = [(0.0, [])]
+        for k, ((x, y), words) in enumerate(zip(ex["all"], ex["words"])):
+            w = S.text(self.style.small, " ".join(words))[1] * size
+            sides = (x - w - 0.6 * size, x - 0.8 * w, x - w / 2, x - 0.2 * w, x + 0.6 * size)
+            tries = [(x - w / 2, y + 1.65 * size), (x + 0.85 * size, y + 0.36 * size), (x - w - 0.85 * size, y + 0.36 * size)]
+            tries += [
                 (x + 0.6 * size, y + 1.35 * size),
                 (x - w - 0.6 * size, y + 1.35 * size),
                 (x + 0.75 * size, y - 0.35 * size),
-                (x + 0.9 * size, y + 0.75 * size),
-            )
-        ):
-            left = min(max(left, self.area[0] + 0.3 * size), self.area[2] - w - 0.3 * size)
-            spot = (left - 0.3 * size, base - 0.95 * size, left + w + 0.3 * size, base + 0.35 * size)
-            out = max(0.0, self.area[0] - spot[0]) + max(0.0, spot[2] - self.area[2]) + max(0.0, spot[3] - self.area[3])
-            hits = sum(1 for q in p.extra["ways"] if spot[0] < q[0] < spot[2] and spot[1] < q[1] < spot[3])
-            if p.extra.get("rider") is not None:  # nor is it where the traveller passes
-                half, lift = 0.5 * p.extra["ride"], p.extra["lift"]
-                hits += sum(
-                    1
-                    for q in p.extra["ways"]
-                    if spot[0] < q[0] + half
-                    and q[0] - half < spot[2]
-                    and spot[1] < q[1] - lift + half
-                    and q[1] - lift - half < spot[3]
-                )
-            over = sum(
-                1 for q in p.extra.get("names", []) if q[0] < spot[2] and spot[0] < q[2] and q[1] < spot[3] and spot[1] < q[3]
-            )
-            cost = 3.0 * out + 30 * hits + 900 * over + 4 * k
-            if best is None or cost < best[0]:
-                best = (cost, left, base, spot)
-        _, left, base, spot = best  # type: ignore[misc]
-        p.extra.setdefault("names", []).append(spot)
+            ]
+            tries += [(q, y + v * size) for v in (1.65, 0.36, 2.4, -0.7, -1.0, 3.2, -1.6, -2.6, -3.4) for q in sides]
+            spots = []
+            for n, (left, base) in enumerate(tries):
+                left = min(max(left, edge), self.w - edge - w)
+                box_ = (left - 0.3 * size, base - 0.95 * size, left + w + 0.3 * size, base + 0.35 * size)
+                out = max(0.0, box_[3] - self.area[3]) + max(0.0, self.area[1] - box_[1])
+                hits = 2.0 * sum(1 for q in ex["ways"] if box_[0] < q[0] < box_[2] and box_[1] < q[1] < box_[3])
+                for i, (a, b) in enumerate(ex["ways"] if half else []):  # where the traveller stops, or passes
+                    if box_[0] < a + half and a - half < box_[2] and box_[1] < b - lift + half and b - lift - half < box_[3]:
+                        hits += 0.25 if i >= len(ex["all"]) else 6.0 if i >= k else 0.0
+                own = S.gap(box_, (x, y))
+                wrong = sum(1 for q in ex["all"] if math.dist(q, (x, y)) > 1 and S.gap(box_, q) < 1.25 * own)
+                cost = 6.0 * out + 30 * hits + 700 * wrong + 120 * own / size + 4 * min(n, 6)
+                spots.append((cost, (left, base, box_)))
+            more = [
+                (cost + c + 900 * sum(1 for _, _, q in row if S.meet(q, new[2])), [*row, new])
+                for cost, row in rows
+                for c, new in spots
+            ]
+            rows = sorted(more, key=lambda r: r[0])[:80]
+        return rows[0][1]
+
+    def name(self, p: Pic, label: dict, x: float, y: float, f: float) -> None:
+        """Write a place's name beside its spot."""
+        size = 0.052 * self.w if self.tall else 0.036 * self.w
+        if "stand" not in p.extra:
+            p.extra["stand"] = self.names(p, size)
+        id_, _ = self.line(label["words"], f)
+        n = next(n for n in self.nodes if n["id"] == id_)
+        left, base, spot = p.extra["stand"][len(p.extra.setdefault("names", []))]
+        p.extra["names"].append(spot)
         r = 0.5 * (spot[3] - spot[1])
         plate = self.new("plate")
         self.shapes[plate] = [["paper", [box(0, 0, (spot[2] - spot[0]) / size, (spot[3] - spot[1]) / size, 0.9 * r / size)]]]
+        n["_place"] = [round(x, 2), round(y, 2)]
         self.go(n, f, 0, left, base, size)
         self.spell(n, [max(f, float(self.say.on[k])) for k in label["on"]])
         under = {
