@@ -47,7 +47,7 @@
   const which = $derived(id); // the same part read again is no other part: what was typed stays
   $effect(() => {
     void which;
-    untrack(() => { open = false; plan = null; typed = false; request = problem = ''; unfolded = large = null; });
+    untrack(() => { open = false; plan = null; typed = false; request = problem = service = ''; unfolded = large = null; });
   });
   $effect(() => { if (mine && shown) m.seen(id); });
   $effect(() => { if (open && !plan) void untrack(look); });

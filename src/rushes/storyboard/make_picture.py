@@ -471,7 +471,7 @@ def make(
         "title": a["title"], "profile": prof.name, "kind": kind, "request": a["request"], "look": a["look"],
         "like": like, "seconds": a["seconds"], "versions": versions, "service": s["id"], "name": s["name"], "place": s["place"],
         "computer": s["computer"], "each_s": s["each_s"], "cost": s["cost"], "by": origin.who(), "started": round(time.time(), 2),
-        "state": "waiting", "now": 0, "share": None, "made": [], "problems": [], "error": "",
+        "state": "waiting", "now": 0, "share": None, "made": [], "problems": [], "error": "", "worker": made.worker(),
     }  # fmt: skip
 
     def put(**more: Any) -> None:
@@ -503,7 +503,6 @@ def make(
         raise
     finally:
         made.job_path(take, doc["id"]).with_suffix(".stop").unlink(missing_ok=True)
-        made.tidy(take)  # again: one that was killed just before this one began is known to be gone by now
     return {**doc, "pictures": [made.record_of(take, f) for f in doc["made"]]}
 
 

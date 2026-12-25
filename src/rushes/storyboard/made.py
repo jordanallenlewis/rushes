@@ -18,8 +18,10 @@ Invariants:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import time
@@ -27,6 +29,7 @@ from pathlib import Path
 
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
+from ..util import _pid_alive
 
 FOLDER, JOBS = ".made", "jobs"
 NEW = ".new-"  # the folder of a version on its way, with the id of its job
@@ -201,6 +204,21 @@ def jobs(take: Path) -> list[dict]:
     return sorted(out, key=lambda d: d["started"])[-KEEP_JOBS:]
 
 
+def worker() -> str:
+    """This process, for its job's file: its number and a mark of this computer, since a project may lie on a shared disk."""
+    return f"{os.getpid()}@{_here()}"
+
+
+def _here() -> str:
+    return hashlib.sha256(platform.node().encode()).hexdigest()[:8]
+
+
+def _killed(job: dict) -> bool:
+    """Whether the process that worked on it here is gone. Of another computer's nobody here can know."""
+    pid, _, at = str(job.get("worker") or "").partition("@")
+    return at == _here() and pid.isdigit() and not _pid_alive(int(pid))
+
+
 def tidy(take: Path) -> None:
     """Old requests go; what they made stays. So does what a killed one left half done."""
     now = time.time()
@@ -210,7 +228,7 @@ def tidy(take: Path) -> None:
             ages[p] = p.stat().st_mtime
         except OSError:
             continue  # another job wrote or tidied at this moment
-    going = {p.stem for p, at in ages.items() if p.suffix == ".json" and now - at < ALIVE_S}
+    going = {p.stem for p, at in ages.items() if p.suffix == ".json" and now - at < ALIVE_S and not _killed(_load(p))}
     for p in folder(take).glob(f"{NEW}*"):
         if p.is_dir() and not p.is_symlink() and p.name.removeprefix(NEW).partition("-")[0] not in going:
             shutil.rmtree(p, ignore_errors=True)

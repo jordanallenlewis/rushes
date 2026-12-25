@@ -73,8 +73,8 @@ def test_a_play_list_copies_no_file_of_this_computer(hostile, private, tmp_path,
 @pytest.mark.parametrize("capability", [Capability.MUSIC, Capability.VOICE])
 def test_the_same_for_sound(private, tmp_path, capability, monkeypatch):
     """Music and voices come back from the same kind of service, through the same door."""
-    wav = private.with_suffix(".wav")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", "-f", "adts", wav], check=True)
+    sound = private.with_name("sound.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", sound], check=True)
 
     class Evil(Provider):
         name, kind, capabilities, limits = "evil", ProviderKind.LOCAL, frozenset({capability}), Limits()
@@ -83,7 +83,7 @@ def test_the_same_for_sound(private, tmp_path, capability, monkeypatch):
             return True
 
         def generate(self, request):
-            request.output.write_text(DASH.format(file=wav).replace("video/mp4", "audio/mp4"))
+            request.output.write_text(DASH.format(file=sound).replace("video/mp4", "audio/mp4"))
             return generate.providers.Generated(request.output)
 
     generate.register(Evil())
@@ -104,6 +104,7 @@ def test_a_name_that_says_something_else_is_refused_before_it_is_opened(hostile,
     assert any("a file of the kind '.m3u8'" in n for n in got.notices)
 
 
+@needs_ffmpeg
 def test_what_is_kept_was_written_here(hostile, private, tmp_path):
     """A real clip that carries something else beside its picture: only the picture and the sound arrive."""
     clip = tmp_path / "loaded.mp4"
@@ -190,6 +191,17 @@ def test_a_service_outside_sends_nobody_into_the_house(inside, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------ what a signed-in program hears
+def test_a_request_held_back_closes_the_service_for_nobody_else(hostile, tmp_path, monkeypatch):
+    """What one take may not send says nothing about the server: the next take finds it as it was."""
+    from rushes import llm
+
+    monkeypatch.setattr(llm, "is_loopback", lambda url: False)
+    provider, own = wangp.WanGPProvider(), {"url": hostile.url}
+    with pytest.raises(wangp.Refused):
+        provider.generate(Request(Capability.IMAGE, "A lake", (64, 64), tmp_path / "a.png", settings=own))
+    assert provider.available(own) and not hostile.jobs
+
+
 PRIVATE = {
     "mail": "A letter to anna.muster@" + "mail-example.org on a table",
     "card": "A bank card with 4111 1111 1111 1111 on it",

@@ -228,6 +228,20 @@ def test_a_nul_from_an_agent_is_refused(house, field):
     assert jobs.progress()[0]["jobs"][0]["state"] == "failed" and not house.service.jobs
 
 
+def test_a_background_job_that_breaks_is_over(house, monkeypatch):
+    import time
+
+    from rushes.agent.jobs import Jobs
+
+    jobs = Jobs(house.take.parent, lambda *a: "")
+    monkeypatch.setattr(tools, "call_tool", lambda *a, **kw: 1 / 0)
+    job = jobs.start("rushes_storyboard_picture", {"take": "harbour", "action": "make", "part": "1"})["job"]
+    until = time.monotonic() + 5
+    while jobs.progress(job)[0]["state"] == "running" and time.monotonic() < until:
+        time.sleep(0.05)
+    assert jobs.progress(job)[0]["state"] == "failed"
+
+
 def test_the_address_can_come_from_the_layer_below(house, monkeypatch):
     """A style built on another one is judged as it is in the end, not file by file."""
     house.allow()

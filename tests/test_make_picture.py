@@ -5,6 +5,8 @@ import itertools
 import json
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -613,10 +615,12 @@ def test_a_killed_one_leaves_nothing_half_done(it, service):
     for d in (gone, busy):
         d.mkdir(parents=True)
         (d / "half.mp4").write_bytes(b"x")
+    over = subprocess.Popen([sys.executable, "-c", ""])
+    over.wait()
+    me = made.worker()
     killed = {"id": "0123456789ab", "part": B, "state": "running", "started": 1.0, "made": []}
-    made.save_job(it.take, killed)  # its file is six seconds old: twice a second somebody would have touched it
-    os.utime(made.job_path(it.take, "0123456789ab"), (time.time() - 6,) * 2)
-    made.save_job(it.take, {"id": "ba9876543210", "part": B, "state": "running", "started": 1.0, "made": []})
+    made.save_job(it.take, killed | {"worker": me.replace(str(os.getpid()), str(over.pid), 1)})  # a moment ago
+    made.save_job(it.take, {"id": "ba9876543210", "part": B, "state": "running", "started": 1.0, "made": [], "worker": me})
     it.make(request="A hill")
     assert not gone.exists() and busy.exists()
 
