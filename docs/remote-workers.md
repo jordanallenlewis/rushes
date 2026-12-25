@@ -73,6 +73,8 @@ environment. Older workers can still answer health checks without supporting pre
    (into `RUSHES_MODELS` when set).
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
+   In the desktop app, open Hardware on that computer and choose Add graphics filters
+   ([what that is](desktop.md#what-the-app-does-then)); the rest of this step is for a worker you installed yourself.
    Skin evening and background blur run there too (`skin/torch`, `bokeh/torch`; add them to `--engines` when you use
    that option). They need PyTorch for the worker's GPU, built for the same CUDA version as `onnxruntime-gpu`
    (`uv pip install --python worker-venv torch --index https://download.pytorch.org/whl/cu135`; stop the worker first,
