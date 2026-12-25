@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from ..llm import is_loopback
+from ..media import play_rate
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 TASKS = {
@@ -345,7 +346,9 @@ def build_settings(request: Request) -> dict[str, Any]:
         else:
             fps = float(request.settings.get("fps") or 24.0)
             out["resolution"] = fit_resolution(request.size, VIDEO_AREA, 64)
-            out["video_length"] = frame_count(float(request.duration_s or 5.0), fps)
+            # played at a rate that fits the video, so the clip needs that many pictures to last as long as asked
+            rate = play_rate(fps, float(request.options.get("video_fps") or 0.0))
+            out["video_length"] = frame_count(float(request.duration_s or 5.0), rate)
     elif cap is Capability.MUSIC:
         out.update(prompt="[Instrumental]", alt_prompt=request.prompt, seed=seed)
         out["duration_seconds"] = max(1, round(float(request.duration_s or 30.0)))

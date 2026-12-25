@@ -765,8 +765,11 @@ def video_clip(
     known_names: Iterable[str] = (),
     refs: Iterable[Path | str] = (),
     progress: Callable[[dict[str, Any]], None] | None = None,
+    video_fps: float = 0.0,
 ) -> GenResult:
     """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could.
+    ``video_fps``: the rate of the video it goes into; the clip gets enough pictures to last ``seconds`` when it plays at
+    a rate that fits (``media.play_rate``).
 
     ``refs``: pictures Rushes made itself (``was_made``) whose style the clip takes over; any other file is not sent."""
     try:
@@ -785,7 +788,7 @@ def video_clip(
         safe,
         size=(width, height),
         duration_s=seconds,
-        options={},
+        options={"video_fps": round(float(video_fps), 3)} if video_fps else {},
         ctx=ctx,
         seed=seed,
         cache_dir=cache_dir,

@@ -1,30 +1,50 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { chrome, requestGraphicsInstall } from '../lib/platform';
+  import { FILTERS } from '../lib/suggest';
   import type { Readiness } from '../lib/types';
 
+  const EULA = 'https://docs.nvidia.com/cuda/eula/index.html';
   let { id }: { id: string } = $props();
   let report = $state<Readiness>();
   let problem = $state('');
   let busy = $state(false);
   let skipped = $state<string[]>([]);
+  let asking = $state(false);
   const job = $derived(report?.job);
   const active = $derived(job?.state === 'waiting' || job?.state === 'downloading');
   const parts = $derived(report?.parts ?? []);
-  const downloads = $derived(parts.filter(p => p.download));
+  const here = $derived(id === 'local');
+  const filters = $derived(parts.find(p => p.id === FILTERS && p.download));
+  /** Skin smoothing also needs its two face models: one button brings all of it. */
+  const withFilters = $derived(parts.filter(p => p.download && report?.tasks?.some(t => t.missing.includes(FILTERS) && t.missing.includes(p.id))));
+  const downloads = $derived(parts.filter(p => p.download && p.id !== FILTERS));
   const selected = $derived(downloads.filter(p => !skipped.includes(p.id)));
-  const manual = $derived(parts.filter(p => !p.download));
+  const nvidia = $derived(here && chrome === 'native' ? parts.find(p => p.id === 'nvidia-cuda-libraries') : undefined);
+  /** What somebody can finish on that computer, and no button here does. */
+  const finish = $derived(parts.filter(p => !p.download && p.finish && p !== nvidia));
   const total = $derived(selected.reduce((sum, p) => sum + (p.size ?? 0), 0));
   function size(n: number | null) {
     if (!n) return 'size varies';
     return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(1) + ' MB';
   }
-  async function refresh(install = false) {
+  async function change(body: { stop: true } | { remove: string }) {
+    busy = true;
+    problem = '';
+    try {
+      report = await app.client.changeParts(body);
+      asking = false;
+    } catch (e) {
+      problem = e instanceof Error ? e.message : 'That did not work. Try again.';
+    } finally { busy = false; }
+  }
+  async function refresh(install?: string[]) {
     if (busy) return;
     busy = true;
     problem = '';
     try {
-      report = await app.client.readiness(id, install ? selected.map(p => p.id) : undefined);
+      report = await app.client.readiness(id, install);
     } catch (e) {
       problem = e instanceof Error ? e.message : 'Could not reach this computer. Try again.';
     } finally { busy = false; }
@@ -51,21 +71,45 @@
     {:else if job?.state === 'downloading'}
       Downloading {job.done ? size(job.done) : '0 MB'} of {size(job.total)}
       <progress aria-label="Download progress" value={job.done} max={job.total}></progress>
+      {#if here && job.done >= job.total}Checking it on this computer. This can take a few minutes.{/if}
     {:else if job?.message}{job.message}
     {:else if !parts.length}
       {report.tasks?.some(t => t.state === 'ready') ? 'Ready to help' : 'No supported work here'}
       {#if report.tasks?.some(t => t.state === 'unavailable')} · Some work needs another computer{/if}
-    {:else if manual.length}Finish setup on {id === 'local' ? 'this' : 'the shared'} computer for {manual.map(p => p.name).join(', ')}.
+    {:else if finish.length}Finish setup on {here ? 'this' : 'the shared'} computer for {finish.map(p => p.name).join(', ')}. {finish.length === 1 ? finish[0].fix : 'Details says how.'}
     {/if}
   </div>
+  {#if here && job?.state === 'downloading' && !problem}
+    <button class="btn sm" disabled={busy} onclick={() => change({ stop: true })}>Stop</button>
+  {/if}
   {#if report && !report.message && !active}
+    {#if nvidia}
+      <section class="extra">
+        <p class="what"><b>NVIDIA support</b> Runs the models on this computer's graphics card. The files come from NVIDIA, under <a href={EULA} target="_blank" rel="noreferrer">NVIDIA's own licence</a>.</p>
+        <button class="btn" onclick={requestGraphicsInstall}>Install NVIDIA support{nvidia.size ? ` (${size(nvidia.size)})` : ''}</button>
+      </section>
+    {/if}
+    {#if filters}
+      <section class="extra" data-testid="graphics-filters">
+        <p class="what"><b>Graphics filters</b> Smooth skin and blur the background on this computer's graphics card instead of its processor, also for paired devices. PyTorch, {filters.licence}. {#if filters.licence.includes('NVIDIA')}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}</p>
+        <button class="btn" disabled={busy} onclick={() => refresh(withFilters.map(p => p.id))}>Add graphics filters ({size(withFilters.reduce((n, p) => n + (p.size ?? 0), 0))})</button>
+      </section>
+    {/if}
+    {#each report.added ?? [] as a (a.id)}
+      <section class="extra" data-testid="added-{a.id}">
+        <p class="what"><b>{a.name}</b> {asking ? 'Skin smoothing and background blur then run on the processor.' : 'Added. Skin smoothing and background blur can use this graphics card.'}</p>
+        {#if asking}
+          <div class="acts"><button class="btn danger" disabled={busy} onclick={() => change({ remove: a.id })}>Remove them</button><button class="btn" disabled={busy} onclick={() => (asking = false)}>Keep them</button></div>
+        {:else}<button class="btn ghost" onclick={() => (asking = true)}>Remove</button>{/if}
+      </section>
+    {/each}
     {#each downloads as p (p.id)}
       <label><input type="checkbox" value={p.id} checked={!skipped.includes(p.id)} disabled={busy}
         onchange={(e) => skipped = e.currentTarget.checked ? skipped.filter(i => i !== p.id) : [...skipped, p.id]} />
         {p.name} · {size(p.size)} · {p.licence}</label>
     {/each}
     {#if downloads.length}
-      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(true)}>Download what's missing ({total ? size(total) : '0 MB'})</button>
+      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>Download what's missing ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details>
       <summary>Details</summary>
@@ -74,7 +118,7 @@
       {/each}
       {#each parts as part}
         <p>{part.name} ({part.id}) · {part.licence} · {size(part.size)} {part.fix}
-          {#if part.id === 'nvidia-cuda-libraries'}<a href="https://docs.nvidia.com/cuda/eula/index.html" target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}
+          {#if part.id === 'nvidia-cuda-libraries'}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}
         </p>
       {/each}
       <button class="btn sm" disabled={busy} onclick={() => refresh()}>Check again</button>
@@ -88,6 +132,10 @@
   button { justify-self: start; white-space: normal; height: auto; min-height: var(--h-md); }
   summary, label { cursor: pointer; }
   details, p { color: var(--c-muted); margin-top: var(--s-2); }
+  .extra { display: grid; gap: var(--s-2); padding-block: var(--s-2); }
+  .extra .what { margin: 0; max-width: 68ch; }
+  .extra b { display: block; color: var(--c-text); }
+  .acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
   progress { display: block; width: 100%; }
   @media (max-width: 600px) { button, label, summary { min-height: var(--h-touch); } }
 </style>

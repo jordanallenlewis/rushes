@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, submitChange, resetFeedback, seekOverview } from './util';
+import { applyButton, detailX, direct, ownServer, submitChange, resetFeedback, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -325,8 +325,13 @@ const cancelRuns = (page: Page) =>
       if (r.state === 'running' || r.state === 'paused') await fetch(`/api/runs/${r.run_id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   });
 
-test('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
+// on a server of its own: what Apply wrote stays, and the same reject and drag would then change nothing
+ownServer('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
   await cancelRuns(page);
+  // a reject of its own: once applied it still shows as a vote, so there is something to Apply again
+  const rejected = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Caption' }).first();
+  await rejected.getByRole('button', { name: /^Reject/ }).click();
+  await expect(rejected).toHaveAttribute('data-state', 'rejected');
   await dragStart(page, 3, 5.1);
   const shape = page.getByRole('region', { name: 'Shape the video' });
   await expect(shape).toContainText('Piece 3 starts');
@@ -342,7 +347,8 @@ test('after Apply the drag leaves the pending list and the file, and a second Ap
   expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
   expect(runs).toHaveLength(1);
   await cancelRuns(page);
-  await applyButton(page).click(); // a reject an earlier test applied still shows as a vote
+  await expect(rejected).toHaveAttribute('data-state', 'rejected');
+  await applyButton(page).click();
   await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
   expect(runs).toHaveLength(1);
 });
