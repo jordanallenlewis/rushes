@@ -1,1 +1,1 @@
-For contributors: the checks of a pull request wait less for a machine. They leave out what the change cannot reach, the label `full-ci` runs only what is still missing, and the tests no longer fight over the processor. Nothing is left out on `main`.
+For contributors: the checks need fewer machines, so a pull request should wait less for one. They leave out what the change cannot reach, the label `full-ci` runs only what is still missing, and the tests no longer fight over the processor. Nothing is left out on `main`.

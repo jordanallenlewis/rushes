@@ -8,8 +8,8 @@ ffmpeg, which reads the files in its arguments (they are looked at), a program t
 few that say something about the computer, one that reads its standard input (gitleaks), and Rushes itself: it also runs from an installed wheel, where there is no
 repository (tests/test_affected.py holds its sources to that).
 
-What a library reads in C (a picture opened by OpenCV) and what a process of ``multiprocessing`` reads is not seen. For
-those there is a second look, at the text: ``named`` finds the test files that build such a path from the repository's root.
+What a library reads in C (a picture opened by OpenCV), what a process of ``multiprocessing`` reads and what a program
+finds through its environment or a link is not seen. For those there is a second look, at the text: ``named`` finds the test files that build such a path from the repository's root.
 """
 
 from __future__ import annotations
@@ -59,6 +59,7 @@ READERS = frozenset(
         "tests/test_engine_use.py",
         "tests/test_engines.py",
         "tests/test_ffpipe.py",
+        "tests/test_filters.py",
         "tests/test_folders.py",
         "tests/test_frames_share.py",
         "tests/test_gen_roadmap.py",
@@ -190,7 +191,7 @@ class Watch:
             not words
             or os.path.basename(words[0]) in SEEN_THROUGH
             or words[1:] == ["--version"]
-            or words[1:2] == ["stdin"]
+            or (os.path.basename(words[0]) == "gitleaks" and words[1:2] == ["stdin"])
             or rushes
         ):
             for w in words[1:]:
@@ -207,17 +208,31 @@ class Watch:
 
 
 def named(source: str) -> set[str]:
-    """The places in OUTSIDE that a test file's text puts after the repository's root: ``ROOT / "docs" / "a.png"``."""
+    """The places in OUTSIDE that a test file's text puts after a folder of the repository: ``ROOT / "docs" / "a.png"``,
+    ``HERE.parent.joinpath("docs", "a.png")``, ``os.path.join(ROOT, "docs/a.png")``. A folder is a constant (a name in
+    capitals) or a parent of the file; what a test makes has a name in small letters."""
+
+    def text(node: ast.expr) -> str:
+        if isinstance(node, ast.JoinedStr) and node.values:
+            node = node.values[0]
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
     found = set()
     for node in ast.walk(ast.parse(source)):
-        if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left, said = node.left, text(node.right)
+        elif isinstance(node, ast.Call) and node.args and ast.unparse(node.func).endswith(".joinpath"):
+            left, said = node.func.value, text(node.args[0])
+        elif (
+            isinstance(node, ast.Call) and len(node.args) > 1 and ast.unparse(node.func) in ("os.path.join", "join", "path.join")
+        ):
+            left, said = node.args[0], text(node.args[1])
+        elif isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.FormattedValue):
+            left, said = node.values[0].value, text(node.values[1]).removeprefix("/")
+        else:
             continue
-        said = node.right.value if isinstance(node.right, ast.Constant) else None
-        if isinstance(node.right, ast.JoinedStr) and isinstance(node.right.values[0], ast.Constant):
-            said = node.right.values[0].value
-        left = ast.unparse(node.left)
-        at_root = re.search(r"\b(ROOT|REPO)$|\bparents\[\d\]$|\.parent\.parent$", left)
-        if isinstance(said, str) and at_root and said.split("/")[0] in TOP:
+        folder = re.search(r"(^|[^\w])[A-Z][A-Z_]*\)*$|\bparents\[\d\]$|\.parent$", ast.unparse(left))
+        if folder and said.split("/")[0] in TOP:
             found.add(said)
     return found
 

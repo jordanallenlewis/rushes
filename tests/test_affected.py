@@ -225,6 +225,14 @@ def test_no_other_test_file_names_a_place_outside():
     assert not {f: places for f, places in got.items() if places}, "add them to READERS in tests/outside.py"
     assert outside.named('cv2.imread(str(ROOT / "docs" / "a.png"))') == {"docs"}
     assert outside.named('x = Path(__file__).resolve().parents[1] / f"ui/{name}"') == {"ui/"}
+    for told in (
+        'R / "docs/a.png"',
+        'HERE.parent / "docs/a.png"',
+        'ROOT.joinpath("docs/a.png", x)',
+        'os.path.join(str(ROOT), "docs/a.png")',
+        'f"{REPO_ROOT}/docs/a.png"',
+    ):
+        assert outside.named(f"cv2.imread(str({told}))") == {"docs/a.png"}, told
     assert outside.named('(tmp_path / "ui").mkdir(); ROOT / "src" / "ui"') == set()
 
 

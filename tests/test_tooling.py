@@ -180,3 +180,49 @@ def test_pull_request_code_never_runs_on_our_own_machines():
             hosted = where == "windows-latest" or where.startswith(("ubuntu-", "${{ matrix.os }}"))
             assert hosted, f"{f.name}: runs-on {where}"
     assert "ci.yml" in seen and "fresh-install.yml" in seen
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
+@pytest.mark.parametrize(("main_did", "code"), [("nothing", 0), ("another file", 0), ("the same file", 1), ("a file is gone", 1)])
+def test_coverage_of_two_runs_is_added_up_only_for_the_same_files(tmp_path, main_did, code):
+    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["coverage"]["steps"]
+    script = next(s["run"] for s in steps if s.get("name") == "Combine the coverage data")
+
+    def git(*args):
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    def commit(**files):
+        for name, text in files.items():
+            f = tmp_path / "src" / f"{name}.py"
+            f.write_text(text) if text else f.unlink()
+        git("add", "src")
+        git("commit", "-qm", "x")
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "src").mkdir()
+    commit(mine="1\n" * 9, other="1\n", gone="1\n")
+    git("checkout", "-qb", "pr")
+    commit(mine="1\n" * 9 + "2\n")
+    git("checkout", "-q", "-B", "merged", "main")
+    git("merge", "-q", "--no-ff", "-m", "m", "pr")
+    fast = git("ls-tree", "-r", "HEAD", "src")
+    git("checkout", "-q", "main")
+    change = {"another file": {"other": "3\n"}, "the same file": {"mine": "0\n" + "1\n" * 9}, "a file is gone": {"gone": ""}}
+    if main_did in change:
+        commit(**change[main_did])
+    git("checkout", "-q", "-B", "merged", "main")
+    git("merge", "-q", "--no-ff", "-m", "m", "pr")
+    rest = git("ls-tree", "-r", "HEAD", "src")
+    for n in (1, 2, 3):
+        for run, files in (("shard", fast), ("rest", rest)):
+            (tmp_path / f".coverage.{run}{n}").write_text("x")
+            (tmp_path / f".coverage.{run}{n}.files").write_text(files)
+    uvx = tmp_path / "bin" / "uvx"
+    uvx.parent.mkdir()
+    uvx.write_text("#!/bin/sh\n")
+    uvx.chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "REST_OF": "5"}
+    r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == code, r.stdout + r.stderr
+    assert ("changed on main between the two runs" in r.stdout) == bool(code)

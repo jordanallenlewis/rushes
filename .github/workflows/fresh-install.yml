@@ -3,8 +3,8 @@ name: Fresh install
 # - fresh: resolves every dependency to its newest allowed release (ignoring uv.lock), as a new user's
 #   `pip install "rushes[asr]"` would, so an upstream release that breaks a clean install shows up here before a user
 #   hits it. Runs the suite plus a real faster-whisper (tiny) transcription. On a pull request that
-#   does not change which releases are chosen, it leaves out the unit tests: ci.yml runs those on the same commit. The
-#   speech tests, the edits and the budgets, which a pull request's ci.yml does not run, always run here.
+#   does not change which releases are chosen, it leaves out the unit tests: ci.yml runs those the change can reach. The
+#   real transcriptions, the edits and the budgets, which a pull request's ci.yml does not run, always run here.
 # - wheel: builds the wheel once, then on Linux, macOS (arm64) and Windows, for every supported Python, installs it
 #   the three documented ways (a clean venv with pip, pipx, uvx) and runs `rushes --version`, `rushes doctor` and the
 #   README's first run on the CC0 sample take, CPU only.

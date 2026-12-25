@@ -278,17 +278,19 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "3.13", enable-cache: false}
       - name: Combine the coverage data
-        env: {REST_OF: "${{ inputs.rest_of }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}"}
+        env: {REST_OF: "${{ inputs.rest_of }}"}
         run: |
           ls -la .coverage.*
           if [ -n "$REST_OF" ]; then
             [ "$(find . -maxdepth 1 -name '.coverage.shard?' | wc -l)" = 3 ] || { echo "::error::the fast tier's coverage data is not complete"; exit 1; }
-            # main may have moved between the two runs: lines can only be counted together in files that are the same
-            for f in $(git diff --name-only --diff-filter=d "$BASE_SHA" -- src); do
-              if [ "$(cat .coverage.*.files | awk -v f="$f" -F '\t' '$2 == f {print $1}' | sort -u | wc -l)" -gt 1 ]; then
-                echo "::error::$f changed on main between the two runs: push once more, and the full tier runs as one"; exit 1
-              fi
-            done
+            # main may have moved between the two runs: lines can only be counted together in files that are the same,
+            # and a file that is gone since cannot be counted at all
+            moved=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- src | while read -r f; do
+              cat .coverage.*.files | awk -v f="$f" -F '\t' '$2 == f {print $1}' | sort -u | awk -v f="$f" 'END {if (NR > 1) print f}'
+            done; cat .coverage.*.files | cut -f 2 | sort -u | comm -23 - <(git ls-tree -r --name-only HEAD src | sort -u))
+            if [ -n "$moved" ]; then
+              echo "::error::changed on main between the two runs, so their coverage cannot be added up: $(tr '\n' ' ' <<< "$moved"). Push once more: the full tier then runs as one."; exit 1
+            fi
           fi
           rm -f .coverage.*.files
           uvx --from 'coverage==7.18.0' coverage combine .coverage.*
@@ -298,7 +300,7 @@ jobs:
         with: {name: coverage-xml, path: coverage.xml, if-no-files-found: error, retention-days: 7}
       - name: Changed lines are covered (80%)
         env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}  # what this pull request changes, not what main did since
           ENFORCE: ${{ (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'true' || 'false' }}
         run: |
           rc=0

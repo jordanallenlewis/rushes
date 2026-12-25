@@ -18,7 +18,7 @@ that fails when it stops being true, not by a list somebody has to remember:
 - ``installer``: the engine and the studio are one closed file in the installer (rushes-*.whl). What is tested there is
   that it is put in place, updated and removed; that this commit's engine starts and shows its studio is the job `app`,
   which every change to them runs.
-- ``newest``: the rest is every test ci.yml does not run on a pull request: the real speech tests, the edits, the smoke
+- ``newest``: the rest is every test ci.yml does not run on a pull request: the real transcriptions, the edits, the smoke
   tests and the budgets. Only the unit tests, which ci.yml runs on the same commit with the locked releases, are left
   out, and only while the choice of releases (pyproject.toml, uv.lock) is what it was. This one is a judgement, not a
   proof: a unit test that fails with a newer release and this very change is found on main or at night.

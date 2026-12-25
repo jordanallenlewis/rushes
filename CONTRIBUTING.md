@@ -256,12 +256,13 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
 [`scripts/ci/affected.py`](scripts/ci/affected.py) reads the changed files and leaves out:
 
 - the Python tests, except the files listed in [`tests/outside.py`](tests/outside.py), when only documents, the studio's page, the website
-  or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add;
+  or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add (a file read only by a library
+  in C is found by its path in the test's text);
 - the studio's own job (`ui`) when none of its inputs changed. The job checks out nothing but those inputs, so a test that
   starts to need another file fails until you add it to `UI_INPUTS` and to the job;
 - the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
 - in `Fresh install`, which repeats the suite with every dependency's newest release, the unit tests while the dependencies
-  did not change. The real speech tests, the edits and the budgets always run there.
+  did not change. The real transcriptions, the edits and the budgets always run there.
 
 A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
 nothing is left out; a PR that runs the full tier leaves out none of the tests.
