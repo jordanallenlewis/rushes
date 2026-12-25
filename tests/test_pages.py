@@ -17,15 +17,8 @@ KEY = "Low water is at half past four"
 BAND = (0.1, 0.79, 0.8, 0.13)
 
 
-def _browser() -> bool:
-    try:
-        from playwright.sync_api import sync_playwright
-
-        with sync_playwright() as pw:
-            pw.chromium.launch().close()
-        return sys.platform.startswith("linux")
-    except Exception:  # noqa: BLE001
-        return False
+def _browser() -> bool:  # asked in a process of its own: this one must not load the browser's library (tests/test_cards.py)
+    return sys.platform.startswith("linux") and bool(C.browser_info().get("chromium_exists"))
 
 
 browser = pytest.mark.skipif(not _browser(), reason="needs the browser of rushes[cards], on Linux")

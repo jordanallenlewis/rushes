@@ -203,18 +203,24 @@ def clip(plate: Image.Image, frames: int, fps: float, rate: str, out: Path) -> N
     enter, leave = max(1, round(ENTER_S * fps)), max(1, round(LEAVE_S * fps))
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{plate.width}x{plate.height}", "-r", rate]
     still = plate.tobytes()
-    with subprocess.Popen([*cmd, "-i", "-", *LOSSLESS, str(out)], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as proc:  # noqa: S603
+    errors = out.with_suffix(".log")
+    with (
+        open(errors, "wb") as err,
+        subprocess.Popen([*cmd, "-i", "-", *LOSSLESS, str(out)], stdin=subprocess.PIPE, stderr=err) as proc,
+    ):  # noqa: S603
         try:
             for k in range(frames):
                 inn, off = min(1.0, (k + 1) / enter), min(1.0, (frames - k) / leave)
                 a = 1 - (1 - inn) ** 3
                 b = 1 - (1 - off) ** 3
                 proc.stdin.write(still if a >= 1 and b >= 1 else _at(plate, 0.9 + 0.1 * a if a < 1 else 0.96 + 0.04 * b, a * b))  # type: ignore[union-attr]
+            proc.stdin.close()  # type: ignore[union-attr]
         except BrokenPipeError:
             pass  # ffmpeg stopped: its own words say why
-        _, said = proc.communicate()
+    said = errors.read_text(encoding="utf-8", errors="replace")[-300:]
+    errors.unlink(missing_ok=True)
     if proc.returncode:
-        raise RuntimeError(f"the logo could not be drawn: {said.decode('utf-8', 'replace')[-300:]}")
+        raise RuntimeError(f"the logo could not be drawn: {said}")
 
 
 def _at(plate: Image.Image, scale: float, alpha: float) -> bytes:

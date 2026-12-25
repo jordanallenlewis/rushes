@@ -333,7 +333,9 @@ def test_an_export_tells_nothing_about_its_author(tmp_path, monkeypatch):
         '[style]\nnotes = "like Someone does"\n[hardware]\nthreads = 11\n'
     )
     out = share.export(P.load("mine", [str(tmp_path)]))
-    both = out.shared.text() + out.lock
+    checksum = tomllib.loads(out.shared.text())["share"]["values_sha256"]
+    assert checksum == share.sha256(out.lock)  # it says nothing but this, whatever digits it happens to hold
+    both = out.shared.text().replace(checksum, "") + out.lock
     for private in ("Someone", "A channel", "-a.", "217", "3.25", "g1234abc", "20261223", "workers", "vocabulary", '"de"',
                     "device", "threads", "173", "ingest", "brand.toml", "mine", "workshop7", str(tmp_path)):  # fmt: skip
         assert private not in both, private
