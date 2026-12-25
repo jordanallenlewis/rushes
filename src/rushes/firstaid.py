@@ -20,7 +20,6 @@ import sys
 import urllib.error
 import urllib.parse
 from collections.abc import Callable
-from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import Any
 
@@ -154,12 +153,17 @@ def full_disk_error(where: Any = None) -> RushesError:
     )
 
 
+def _http(e: BaseException) -> bool:
+    """An answer that broke off or made no sense, by the name of its module: nothing here opens a connection."""
+    return type(e).__module__ == "http.client"
+
+
 def _cause(chain: list[BaseException]) -> str:
     """The system's own words for what went wrong, without its numbers: "Connection refused"."""
     for x in reversed(chain):  # the innermost error knows most
         if isinstance(x, urllib.error.URLError) and isinstance(x.reason, BaseException):
             continue
-        if isinstance(x, (OSError, HTTPException)):
+        if isinstance(x, OSError) or _http(x):
             said = " ".join(str(getattr(x, "strerror", None) or x).split()) or type(x).__name__
             return re.sub(r" \(_ssl\.c:\d+\)|^\[(?:Errno|WinError) -?\d+\] ", "", said).rstrip(".")
     return ""
@@ -211,7 +215,7 @@ def network_error(e: BaseException, url: str = "") -> RushesError | None:
             fix = "try again later"
         return RushesError("stage_failed", f"{host} refused the download (HTTP {http.code}).", fix=fix)
     never = (urllib.error.URLError, socket.gaierror, ConnectionRefusedError)
-    if not any(isinstance(x, (*never, ConnectionError, TimeoutError, IncompleteRead)) for x in chain):
+    if not any(isinstance(x, (*never, ConnectionError, TimeoutError)) or _http(x) for x in chain):
         return None
     cause, by = _cause(chain), _proxy(url)
     way = f" through the proxy {by}" if by else ""

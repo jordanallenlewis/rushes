@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import http.client
 import json
 import os
 import re
@@ -65,6 +66,7 @@ NET = "https://models.example.org/w.bin"
         (urllib.error.URLError(TimeoutError("timed out")), "models.example.org could not be reached: timed out.", "internet connection"),
         (urllib.error.URLError(OSError("Tunnel connection failed: 403 Forbidden")), "could not be reached: Tunnel connection failed: 403 Forbidden.", "internet"),
         (ConnectionResetError(104, "Connection reset by peer"), "The connection to models.example.org broke: Connection reset by peer.", "internet"),
+        (http.client.IncompleteRead(b"x", 9), "The connection to models.example.org broke: IncompleteRead(1 bytes read, 9 more expected).", "internet"),
         (TimeoutError("The read operation timed out"), "The connection to models.example.org broke: The read operation timed out.", "internet"),
         (_cert(10, "certificate has expired"), "The certificate of models.example.org has expired.", "date and the time"),
         (_cert(9, "certificate is not yet valid"), "The certificate of models.example.org is not valid yet.", "date and the time"),
