@@ -64,6 +64,7 @@ EDITS = {
     "storyboard": st.sampled_from("12").map(lambda s: ("storyboard/p", {"rev": s})),
     "brief": st.sampled_from("AB").map(lambda s: ("brief", s)),
     "strategy": st.sampled_from("ab").map(lambda s: ("strategy/point", {"choice": s, "by": "person"})),
+    "offers": st.sampled_from("ab").map(lambda s: (f"offers/{s}", {"left": True})),
     "sound": st.sampled_from(["calm", "none"]).map(lambda s: ("sound", {"music": s})),
 }  # fmt: skip
 

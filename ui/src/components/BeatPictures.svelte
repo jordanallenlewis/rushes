@@ -1,0 +1,143 @@
+<script lang="ts">
+  // The pictures over one part: each can be changed, moved, shown longer or removed on its own. Below them the pictures
+  // Rushes offers, from the style or new in the footage folder. Nothing changes until one is taken.
+  import type { BoardSession } from '../lib/boardSession.svelte';
+  import { addPicture, fileName, holdPicture, laidOver, lay, nameOf, seconds, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
+  import Icon from './Icon.svelte';
+
+  let { b, id }: { b: BoardSession; id: string } = $props();
+  const beat = $derived(b.beats.get(id)!);
+  const part = $derived(b.now!.parts.find((p) => p.id === id)!);
+  const said = $derived(b.answer!.words[id]);
+  const files = $derived(b.answer!.pictures ?? []);
+  const rows = $derived(laidOver(beat, part));
+  const mine = $derived(b.offers.filter((o) => o.part === id));
+  const loose = $derived(b.offers.filter((o) => o.part === null));
+  const own = $derived(Object.hasOwn(b.entries, `beats/${id}/seen`));
+  let open = $state<number | null>(null);
+  /** Which picture is being chosen: the number of one that is replaced, or a new one. */
+  let choosing = $state<number | 'new' | null>(null);
+  const shown = $derived(id); // the same part after a change is no other part: what is open stays open
+  $effect(() => { void shown; open = choosing = null; });
+
+  const called = (file?: string) => `“${fileName(file ?? '')}”`;
+  const still = (file: string, from = 0) => {
+    const f = b.answer!.files[file];
+    return f && (f.kind === 'still' || f.light[Math.floor(from / 30)]) ? b.media.still(f.key, f.kind === 'still' ? 0 : Math.min(from + 1, Math.max(0, f.duration - 0.2))) : null;
+  };
+  function change(say: string, to: Seen[] | null) {
+    if (to) b.edit(`${say} on “${nameOf(beat)}”`, lay(id, to));
+  }
+  function choose(f: PictureFile) {
+    const k = choosing;
+    choosing = null;
+    if (k === 'new') change(`Added ${called(f.file)}`, addPicture(beat, part, said, f));
+    else if (k !== null) change(`${called(f.file)} instead of ${called(rows[k].seen.file)}`, swapPicture(beat, part, k, f));
+  }
+  function remove(k: number) {
+    open = null;
+    change(`Removed ${called(rows[k].seen.file)}`, rows.filter((_, i) => i !== k).map((x) => x.seen));
+  }
+  const here = (o: Offer) => addPicture(beat, part, said, { file: o.file, kind: o.kind, seconds: o.hold, of: '' });
+  const fits = (o: Offer) => (o.part ? o.set.length > 0 : here(o) !== null);
+  function take(o: Offer) {
+    if (o.part) b.edit(`Added ${called(o.file)} on “${nameOf(beat)}”`, Object.fromEntries(o.set.map((c) => [c.entry, 'to' in c ? c.to : undefined])));
+    else change(`Added ${called(o.file)}`, here(o));
+  }
+  const leave = (o: Offer) => b.edit(`Left ${called(o.file)} out`, { [`offers/${o.id}`]: { left: true } });
+  const spare = $derived(files.some((f) => addPicture(beat, part, said, f) !== null));
+</script>
+
+{#snippet thumb(file: string, kind: string | undefined, from = 0)}
+  {@const url = still(file, from)}
+  <span class="thumb">{#if url}<img src={url} alt="" />{:else}<Icon name={kind === 'still' ? 'image' : 'film'} />{/if}</span>
+{/snippet}
+{#snippet chooser()}
+  <ul class="choose" aria-label="Your pictures">
+    {#each files.filter((f) => typeof choosing !== 'number' || f.file !== rows[choosing]?.seen.file) as f (f.file)}
+      <li><button onclick={() => choose(f)}>{@render thumb(f.file, f.kind)}<span class="text"><b>{fileName(f.file)}</b><small>{f.kind === 'still' ? 'Photo' : seconds(f.seconds)}{f.of === 'the style' ? ', from your style' : ''}</small></span></button></li>
+    {/each}
+  </ul>
+{/snippet}
+{#snippet offers(title: string, list: Offer[])}
+  {#if list.length}
+    <section class="offers" aria-label={title}>
+      <h3>{title}</h3>
+      {#each list as o (o.id)}
+        <div class="offer">
+          {@render thumb(o.file, o.kind, o.from)}
+          <div class="text"><b>{fileName(o.file)}</b>
+            <small>{#if o.word}When “{o.word}” is said, {seconds(o.seconds)}{:else}{o.kind === 'still' ? 'Photo' : seconds(o.hold)}{/if}{#if o.instead}. Takes the place of {called(o.instead)}{/if}{#if !fits(o)}. There is no time left for it on this part{/if}</small></div>
+          <div class="do">
+            {#if fits(o)}<button class="btn sm" aria-label="Show {fileName(o.file)}" disabled={!b.settled} onclick={() => take(o)}>{o.part ? 'Show it' : 'Show it here'}</button>{/if}
+            <button class="btn sm ghost" aria-label="Leave out {fileName(o.file)}" disabled={!b.settled} onclick={() => leave(o)}>Leave it out</button>
+          </div>
+        </div>
+      {/each}
+    </section>
+  {/if}
+{/snippet}
+
+<div class="pictures" data-testid="pictures">
+  {#each rows as { seen, at, end }, k (k)}
+    <div class="one">
+      <button class="row" aria-expanded={open === k} onclick={() => { open = open === k ? null : k; choosing = null; }}>
+        {@render thumb(seen.file ?? '', seen.kind, seen.from)}
+        <span class="text"><b>{seen.shows?.replace(/\.$/, '') ?? fileName(seen.file ?? '')}</b>
+          <small>{seen.start?.word && at > 0 ? `From “${seen.start.word}” on` : 'From the start'}, {end - at < 0.2 ? 'no time to show it' : seconds(end - at)}</small></span>
+        <Icon name={open === k ? 'chevron-down' : 'chevron-right'} size={14} />
+      </button>
+      {#if open === k}
+        {@const earlier = startPicture(beat, part, said, k, -1)}
+        {@const later = startPicture(beat, part, said, k, 1)}
+        {@const shorter = holdPicture(beat, part, files, k, -0.5)}
+        {@const longer = holdPicture(beat, part, files, k, 0.5)}
+        <div class="edit">
+          <div class="line" role="group" aria-label="When it starts"><span>Starts</span>
+            <button class="btn" disabled={!earlier} title="One word earlier" onclick={() => change(`Started ${called(seen.file)} earlier`, earlier)}>Earlier</button>
+            <button class="btn" disabled={!later} title="One word later" onclick={() => change(`Started ${called(seen.file)} later`, later)}>Later</button></div>
+          <div class="line" role="group" aria-label="How long it shows"><span>Shows</span>
+            <button class="btn" disabled={!shorter} title="Half a second less" onclick={() => change(`Showed ${called(seen.file)} shorter`, shorter)}>Shorter</button>
+            <button class="btn" disabled={!longer} title="Half a second more" onclick={() => change(`Showed ${called(seen.file)} longer`, longer)}>Longer</button></div>
+          <div class="line"><span></span>
+            <button class="btn" aria-expanded={choosing === k} disabled={!files.length} onclick={() => (choosing = choosing === k ? null : k)}>Change picture</button>
+            <button class="btn" onclick={() => remove(k)}>Remove</button></div>
+          {#if choosing === k}{@render chooser()}{/if}
+        </div>
+      {/if}
+    </div>
+  {/each}
+  {@render offers('From your style', mine.filter((o) => o.of === 'style'))}
+  {@render offers('New in your footage', [...mine.filter((o) => o.of === 'folder'), ...loose])}
+  {#if spare || own}
+    <div class="end">
+      {#if spare}<button class="btn sm ghost" aria-expanded={choosing === 'new'} onclick={() => { choosing = choosing === 'new' ? null : 'new'; open = null; }}><Icon name="plus" size={14} />Add a picture</button>{/if}
+      {#if own}<button class="btn sm ghost" onclick={() => b.edit(`First pictures again on “${nameOf(beat)}”`, { [`beats/${id}/seen`]: undefined })}>As first proposed</button>{/if}
+    </div>
+    {#if choosing === 'new'}{@render chooser()}{/if}
+  {/if}
+</div>
+
+<style>
+  .pictures { display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-md); }
+  .row, .choose button { display: flex; align-items: center; gap: var(--s-4); width: 100%; padding: var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .row { margin-inline: calc(-1 * var(--s-2)); width: calc(100% + 2 * var(--s-2)); }
+  .row:hover, .choose button:hover { background: var(--c-raised); }
+  .row > :global(svg) { flex: none; color: var(--c-faint); }
+  .thumb { flex: none; display: grid; place-items: center; width: 64px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-faint); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .text b { overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-md); }
+  small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .edit { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) 0 var(--s-5); }
+  .line { display: grid; grid-template-columns: 56px 1fr 1fr; align-items: center; gap: var(--s-2); min-height: var(--h-md); }
+  .line span { color: var(--c-muted); }
+  .choose button { padding-inline: 0; }
+  .choose { display: flex; flex-direction: column; max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+  .offers { display: flex; flex-direction: column; gap: var(--s-4); margin-top: var(--s-4); padding: var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-md); }
+  h3 { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-md); }
+  .offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+  .do { display: flex; gap: var(--s-2); width: 100%; padding-left: calc(64px + var(--s-4)); }
+  .end { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-left: calc(-1 * var(--s-3)); }
+  @media (pointer: coarse) { .row, .choose button { min-height: var(--h-touch); } }
+</style>

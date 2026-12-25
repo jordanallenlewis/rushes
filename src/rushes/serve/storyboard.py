@@ -28,8 +28,8 @@ from .. import edit_history, edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, films, large_type, read, strategy
-from ..util import log, now
+from ..storyboard import approve, drawn, edits, films, large_type, offers, read, strategy
+from ..util import jsonable, log, now
 from . import guard
 
 KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
@@ -37,6 +37,7 @@ PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g
 REV = re.compile(r"[0-9a-f]{8}")
 STILL_WIDTH = 480
 KEEP_BOARDS = 40
+LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
 SAY_MOST = 200
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -50,6 +51,8 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
+        self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
+        self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
         self.large = large_type.Maker()
         self._lock = threading.Lock()
@@ -154,40 +157,82 @@ class Boards:
         self._docs[key] = (ident, got, rev)
         return got
 
-    def prepare(self, take: Path, run: Path, prof: str, dirs: list[str], doc: dict, files: dict[str, dict]) -> None:
-        """Light copies of the clips the board takes from the profile's own folder, made once in the background."""
-        wanted = {s["file"] for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")} - set(files)
-        spot = (str(take), prof)
-        if not wanted:
-            return
-        with self._lock:
-            if spot in self._busy:
-                return
-            self._busy.add(spot)
-        threading.Thread(target=self._prepare, args=(take, run, prof, dirs, wanted), daemon=True).start()
-
-    def _prepare(self, take: Path, run: Path, prof: str, dirs: list[str], wanted: set[str]) -> None:
+    @staticmethod
+    def _there(take: Path, run: Path, prof: Any) -> dict[str, tuple[Path, str]]:
+        """Name -> (path, whose) of every file that can be laid over a part: the take's own and the style's folder."""
         from ..pipeline import Ctx  # noqa: PLC0415
-        from ..profiles import load  # noqa: PLC0415
         from ..stages.ingest import library_videos  # noqa: PLC0415
 
-        try:
-            ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=load(prof, dirs))
-            rushes = take / "_rushes"
-            for p in library_videos(ctx):
-                if p.name not in wanted:
-                    continue
+        out = {p.name: (p, "this take") for p in read.material(take) if p.suffix.lower() not in read.AUDIO_EXT}
+        if prof is not None:
+            ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
+            for p in library_videos(ctx)[:LIBRARY_MOST]:
+                out.setdefault(p.name, (p, "the style"))
+        return out
+
+    def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
+        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``."""
+        there = self._there(take, run, prof)
+        out = [
+            {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
+            for n, r in files.items()
+            if r["kind"] in ("still", "video") and there.get(n, (None, "this take"))[1] == "this take"
+        ]
+        known = {r["file"] for r in out}
+        for name, (path, whose) in there.items():
+            if name in known:
+                continue
+            still = path.suffix.lower() in read.STILL_EXT
+            seconds = 0.0 if still else self._seconds(path)
+            if seconds is not None:
+                out.append({"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose})
+        return out
+
+    def _seconds(self, path: Path) -> float | None:
+        from ..media import format_duration, probe  # noqa: PLC0415
+
+        key = _ident(path)
+        if key not in self._length:
+            try:
+                self._length[key] = round(format_duration(probe(path), path), 1)
+            except Exception as e:  # noqa: BLE001 - one bad file is no reason to stop
+                log(f"storyboard: {path.name} does not open ({type(e).__name__})")
+                self._length[key] = None
+        return self._length[key]
+
+    def prepare(self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict]) -> None:
+        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background."""
+        there = self._there(take, run, prof) if wanted - set(files) else {}
+        spot = (str(take), prof.name if prof is not None else "")
+        with self._lock:
+            todo = [there[n][0] for n in sorted(wanted - set(files)) if n in there]
+            todo = [p for p in todo if (spot, _ident(p)) not in self._tried]
+            if not todo or spot in self._busy:
+                return
+            self._busy.add(spot)
+            self._tried |= {(spot, _ident(p)) for p in todo}
+        threading.Thread(target=self._prepare, args=(take, spot, todo), daemon=True).start()
+
+    def _prepare(self, take: Path, spot: tuple[str, str], todo: list[Path]) -> None:
+        rushes = take / "_rushes"
+        for p in todo:
+            try:
                 row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
-                if row["kind"] != "video":
-                    continue
-                read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
-                self._library.setdefault((str(take), prof), {})[p.name] = Path(row["dir"]).name
-        except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
-            log(f"storyboard: the profile's own clips could not be prepared ({type(e).__name__}: {e})")
-        finally:
-            # it stays "busy" when a clip is missing: asking again with every poll would not bring it back
-            if wanted <= set(self._library.get((str(take), prof), {})):
-                self._busy.discard((str(take), prof))
+                if row["kind"] == "video":
+                    read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
+                    if p.parent != take:
+                        self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+            except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
+                log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
+        self._busy.discard(spot)
+
+
+def _ident(path: Path) -> tuple:
+    try:
+        st = path.stat()
+        return str(path), st.st_size, st.st_mtime_ns
+    except OSError:
+        return str(path), None, None
 
 
 def _shown(seen: dict) -> list[dict]:
@@ -217,22 +262,26 @@ def view(
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
     painted = boards.films.done
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted])
+    p = _profile(prof, dirs)
+    have = boards.pictures(take, run, p, files)
+    style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, style])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
     doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
-    p = _profile(prof, dirs)
-    boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
+    offered = offers.find(doc, entries, said, p, have)
+    laid = {s["file"] for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")}
+    boards.prepare(take, run, p, laid | {o["file"] for o in offered}, files)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
     return {
         "state": "ready",
         "stamp": rev_of(
-            [new[1], rev, _log_stamp(take, run), files, painted]
+            [new[1], rev, _log_stamp(take, run), files, painted, style]
         ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
@@ -243,6 +292,8 @@ def view(
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
         "files": files,
+        "pictures": have,
+        "offers": offered,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
         "strategy": strategy.view(doc, said, history, p),
