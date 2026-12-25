@@ -33,7 +33,7 @@ from typing import Any
 KINDS = ("broll_in", "broll_out", "layout", "bumper")  # the ones an older key holds the length of
 CUTS = ("cut", "chapter")  # the joins inside the recording, which the moves stage draws
 CUT_S = 0.25  # a dissolve at a cut without a length of its own
-CHAPTER_LEAD_S = 0.5  # at most this much before its first word a chapter's time counts from (cut.pre_roll)
+CHAPTER_LEAD_S = 0.5  # how far a chapter's time and the start of its piece lie apart (cut.pre_roll, and the piece's own)
 STYLES = ("none", "dissolve")
 BROLL_EFFECTS = ("dip", "whip", "zoom", "slide")
 FALLBACK = {
@@ -81,16 +81,18 @@ def apart(pieces: list[dict], k: int) -> bool:
 
 def chapter_cuts(pieces: list[dict], chapters: list[dict]) -> set[int]:
     """The pieces whose first cut a chapter starts on. A chapter's ``t`` is a little before its first word (``cut.pre_roll``)
-    and the piece starts there too, or not quite: its sentence says which piece it is, and whether anything is said in
-    that piece before it. Without one of these pieces' sentences (a part of an approved storyboard) its time says it."""
+    and the piece starts there too, or not quite: its sentence says whether anything is said in that piece before it. A
+    sentence can be in several pieces (two parts of a storyboard share one): the time says which. Without one of these
+    pieces' sentences only the time says it."""
     out = set()
     body = [k for k, p in enumerate(pieces) if not p.get("cold_open")]  # the copy at the head is no chapter
     for c in chapters:
         t, sid = float(c["t"]), c.get("id")
         on = next((k for k in body if abs(float(pieces[k]["out0"]) - t) < 0.011), None)  # t has two decimals
-        first = next((k for k in body if sid is not None and sid in (pieces[k].get("sids") or ())), None)
-        if on is None and first is not None:
-            on = first if pieces[first]["sids"][0] == sid else None
+        mine = [k for k in body if sid is not None and sid in (pieces[k].get("sids") or ())]
+        if on is None and mine:
+            off = {k: abs(float(pieces[k]["out0"]) - t) for k in mine if pieces[k]["sids"][0] == sid}
+            on = min((k for k in off if off[k] <= CHAPTER_LEAD_S), key=off.__getitem__, default=None)
         elif on is None:
             on = next((k for k in body if 0 <= float(pieces[k]["out0"]) - t <= CHAPTER_LEAD_S), None)
         if on:

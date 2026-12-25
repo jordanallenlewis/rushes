@@ -314,6 +314,11 @@ def test_a_chapter_is_a_cut_only_where_it_starts_on_one() -> None:
     assert at({"t": 8.8, "title": "x", "id": 99}) == {3}  # of an approved part, whose sentence has another number here
     split = _take([1], [2], [2, 3], [4])  # a word taken out inside its first sentence
     assert J.chapter_cuts(split, [{"t": 2.75, "title": "x", "id": 2}]) == {1}
+    # a sentence shared by two parts of a storyboard: the chapter starts with the second half
+    halves = _take([1], [2], [2, 3], [4])
+    assert J.chapter_cuts(halves, [{"t": 5.9, "title": "x", "id": 2}]) == {2}
+    assert J.chapter_cuts(halves, [{"t": 4.8, "title": "x", "id": 2}]) == set()  # inside the piece: no cut there
+    assert J.chapter_cuts(_take([1, 2], [2], [3]), [{"t": 2.9, "title": "x", "id": 2}]) == {1}
 
 
 def test_a_chapter_after_a_cold_open_starts_where_the_video_does() -> None:
