@@ -73,6 +73,8 @@ for (const width of [390, 1440]) {
     const fix = 'check edits.json keep/cut for that sentence, or raise cut.pre_roll';
     const title = 'Rushes could not finish the cut';
     const detail = "A cut at 3:01 would land inside the word 'effectively.'";
+    // the test before this one can leave a run going on the shared server
+    await page.route('**/api/runs', (r) => r.fulfill({ json: { rushes_json: 1, command: 'serve runs', ok: true, data: [], error: null, warnings: [] } }));
     await page.routeWebSocket(/\/api\/events\//, (socket) => {
       const events = [
         { type: 'run_start', stage: null, stages: ['ingest', 'cut', 'scan', 'render'], take: 'sample-take', profile: 'talking-head', outdir: '.' },

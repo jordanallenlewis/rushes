@@ -90,6 +90,9 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
       await lay(page, { fresh: true, board: true });
       await page.goto(PROJECT.run);
       await expect(page.getByRole('heading', { name: 'This project has not run yet' })).toBeVisible();
+      await page.waitForTimeout(2500); // the status and the list have come, and come again
+      await expect(page.getByRole('heading', { name: 'This project has not run yet' })).toBeVisible();
+      await expect(page.getByText('Not started', { exact: true }).locator('visible=true').and(page.locator('h1'))).toHaveCount(0);
       await page.unrouteAll();
       await lay(page, { end: 'board', board: 'made' });
       await page.goto(PROJECT.storyboard);
@@ -128,7 +131,7 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const) {
     });
     test('every open page reads again what it could not read, once the server is back', async ({ page }) => {
       test.setTimeout(120_000);
-      const there: [string, RegExp][] = [['#/profiles', /One person to camera/], [PROJECT.review, /Welcome to this short sample take/], [PROJECT.outputs, /Thumbnails/], ['#/styles', /Calm talk/], [PROJECT.run, /Finished in/], ['#/settings/ai', /Local model/i], ['#/settings/models', /./], ['#/styles/slow-river/calm-talk', /Calm talk/]];
+      const there: [string, RegExp][] = [['#/profiles', /One person to camera/], [PROJECT.review, /Welcome to this short sample take/], [PROJECT.outputs, /Thumbnails/], ['#/styles', /Calm talk/], [PROJECT.run, /Finished in/], ['#/settings/ai', /Local model/i], ['#/settings/models', /Text suggestions come from(?!Looking)/], ['#/styles/slow-river/calm-talk', /Calm talk/]];
       for (const [hash, words] of there) {
         const next = await page.context().newPage();
         await next.goto('#/settings');

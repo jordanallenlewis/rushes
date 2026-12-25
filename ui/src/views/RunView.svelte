@@ -92,7 +92,7 @@
 
   // The finished video has its own player: one set of controls, not two.
   const playing = $derived(!s.active && s.run.ended && s.run.ok && master && !pinned);
-  const neverRan = $derived(!s.active && !r.run && !s.status && (s.conn === 'live' || s.conn === 'norun'));
+  const neverRan = $derived(!s.active && !r.run && s.heard && !Object.keys(s.status?.stages ?? {}).length);
   let preview = $state<HTMLDivElement>();
   function togglePreview() {
     const video = playing ? preview?.querySelector<HTMLVideoElement>('video.master') : null;
