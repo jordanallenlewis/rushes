@@ -475,6 +475,16 @@ def within(words: list[dict], seconds: float | None) -> list[dict]:
     return kept
 
 
+def in_order(words: list[dict]) -> list[dict]:
+    """The words by their start, none ending before the one in front of it. Where two people speak at once, a short word
+    can lie inside a long one; every later step takes the last word of a piece for the last thing said in it, and would
+    cut the long one off. The short word then lasts as long."""
+    out: list[dict] = []
+    for w in sorted(words, key=lambda w: w["t0"]):
+        out.append(w if not out or w["t1"] >= out[-1]["t1"] else w | {"t1": out[-1]["t1"]})
+    return out
+
+
 # ggml's worker threads spin-wait at every barrier, so on a busy machine more threads than free cores make the
 # decode stall rather than slow down: small.en on 60 s at load ~65 on 24 cores took 167 s with -t 4 and did not
 # finish in 400 s with -t 8 or -t 15. 4 is whisper-cli's own default.
@@ -929,7 +939,7 @@ def transcribe(ctx: Ctx) -> None:
                 "engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder",
                 detail="Add a transcript to the project folder.",
             )
-        words = _fitting(ctx, side, read_sidecar(side))
+        words = in_order(_fitting(ctx, side, read_sidecar(side)))
     elif nothing:
         words = []
         message = "The recording's sound is silent, so there are no words to read."

@@ -603,7 +603,7 @@ def fit_edges(
     if not pieces or not kw:
         return {}
     for p in pieces:  # never start in a scene before the one the piece's first word is in, nor end in the next one
-        first = next((w for w in kw if w["t1"] > p["src0"]), None)
+        first = next((w for w in kw if w["t1"] > p["src0"] or w["t0"] >= p["src0"]), None)  # it may have no length
         if first is not None:
             c = max((x for x in scene_starts if x <= first["t0"] + 0.01), default=0.0)
             if p["src0"] < c < p["src1"]:
@@ -614,11 +614,13 @@ def fit_edges(
             if c is not None and p["src0"] < c < p["src1"]:
                 p["src1"] = c  # the pause after its last word crosses a picture cut: the next shot never flashes in
     p0, pn = pieces[0], pieces[-1]
-    w0 = next((w for w in kw if w["t1"] > p0["src0"]), kw[0])
+    w0 = next((w for w in kw if w["t1"] > p0["src0"] or w["t0"] >= p0["src0"]), kw[0])
     scene = max((x for x in scene_starts if x <= w0["t0"] + 0.01), default=0.0)
     # cut speech before the first word ends where its voice does (its word time can run early), but never later than
     # the first word itself (a trim's cut ends right at the next word)
-    lo = max([scene, 0.0] + [voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03 for _a, b in forbidden if b <= w0["t0"]])
+    # (a trim that runs right up to it can end a few milliseconds inside it)
+    before = [min(b, w0["t0"]) for a, b in forbidden if b <= w0["t0"] or a < w0["t0"]]
+    lo = max([scene, 0.0] + [voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03 for b in before])
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
     p0["src0"] = max(lo, onset - max(lead_in, min_lead_s))

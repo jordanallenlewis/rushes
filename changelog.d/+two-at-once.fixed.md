@@ -1,0 +1,1 @@
+Subtitles in which two people speak at once, words without a length of their own at the start, and an "uh" right in front of the first word no longer stop the edit with a message that a sentence is only partly kept.
