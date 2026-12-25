@@ -346,7 +346,9 @@ components:
   - screen-tutorial
   hardware_profiles:
   - cuda
-  notes: 'Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock.'
+  notes: 'Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock. The graphics
+    filters of the desktop app (PyTorch for NVIDIA cards, src/rushes/data/graphics_filters.json) bring these and more of
+    NVIDIA''s libraries under the same licence, also only after the person agrees.'
   contract: {none: "libraries loaded by faster-whisper and ONNX Runtime: no import of ours"}
 - id: crisperwhisper
   stage: transcribe
@@ -2825,7 +2827,7 @@ components:
   update_source:
     type: pypi
     id: torch
-  install: pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org)
+  install: pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org); the desktop app downloads it on request (Hardware, Add graphics filters)
   used_by:
   - bokeh
   - skin
