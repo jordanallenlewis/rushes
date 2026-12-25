@@ -178,19 +178,32 @@ def _draft(run: Path, stages: dict[str, Any]) -> dict | None:
     return {"at": at, "current": at >= last}
 
 
-def _put_back(ctx: Any) -> bool:
-    """The finished video is an earlier version somebody went back to, with that version's edits."""
-    from . import history  # noqa: PLC0415
+def _put_back(ctx: Any) -> str:
+    """When somebody went back to an earlier version, whose video and edits are the ones that are there now; else ""."""
+    from . import edit_log, history  # noqa: PLC0415
 
     turns = history.load(ctx.outdir)["turns"]
     back = turns[-1].get("reverted_to") if turns else None
     src = next((t.get("version") for t in turns if back is not None and t["n"] == back), None)
     if not src:
-        return False
+        return ""
     if str(projects._read_json(ctx.outdir / "storyboard.json").get("at") or "") > str(turns[-1].get("at") or ""):  # noqa: SLF001
-        return False  # a storyboard approved since then is not in it
-    now, then = (projects._read_json(p) for p in (ctx.take / "edits.json", ctx.outdir / src / "edits.json"))  # noqa: SLF001
-    return now == then
+        return ""  # a storyboard approved since then is not in it
+    # by what they say: a list that is empty says the same as one that is not there
+    now, then = (
+        edit_log.file_part(edit_log._entries(projects._read_json(p)))  # noqa: SLF001
+        for p in (ctx.take / "edits.json", ctx.outdir / src / "edits.json")
+    )
+    return str(turns[-1].get("at") or "") if now == then else ""
+
+
+def _stands_put_back(ctx: Any, stages: dict[str, Any]) -> bool:
+    """Whether nothing ran since somebody went back: what a step still says is about the version that was left."""
+    try:
+        at = _put_back(ctx)
+    except (RushesError, OSError, ValueError, KeyError, TypeError):
+        return False  # a file of another version of Rushes
+    return bool(at) and all(str(s.get("at") or "") <= at for s in stages.values())
 
 
 def _newer(take: Path, stages: dict[str, Any], approved: str) -> bool:
@@ -263,6 +276,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
     out["draft"] = _draft(run, stages)
     out["changes_waiting"] = _waiting(ctx) if any(o["path"] == "out/master.mp4" for o in out["outputs"]) else None
+    out["put_back"] = _stands_put_back(ctx, stages)
     out["edits_newer"] = _newer(take, stages, str(out["storyboard"].get("at") or ""))
     out["step"], out["next"] = _next(out)
     return out
@@ -284,6 +298,8 @@ def _next(d: dict) -> tuple[str, str]:
         return "approve", "Look at the storyboard, change it, then approve it."
     if board == "changed":
         return "approve", "The storyboard changed after it was approved. Approve it again."
+    if d.get("put_back") and video:
+        return "done", "The version you went back to is there. Look at it, and ask for changes."
     if stop and stop["interrupted"]:
         return "run", "The last run was stopped. Run it again: the finished steps are kept."
     if stop and stop["state"] == "failed":

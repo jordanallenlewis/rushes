@@ -180,3 +180,25 @@ def test_a_version_put_back_waits_for_nothing(tmp_path, monkeypatch):
     (run / "storyboard.json").unlink()
     (tmp_path / "edits.json").write_text('{"cut": [4]}')
     assert project_desk._waiting(ctx)["say"]
+    # a list somebody emptied, as going back writes it, says the same as no list
+    (tmp_path / "edits.json").write_text('{"schema": "rushes.edits/2", "cut": [3], "cut_words": [], "profile": {}}')
+    assert project_desk._waiting(ctx) is None
+    (tmp_path / "edits.json").write_text("{}")
+    assert project_desk._waiting(ctx)["say"]
+    (tmp_path / "edits.json").unlink()
+    (run / "versions" / "1" / "edits.json").unlink()  # that version had no edits
+    (tmp_path / "edit-log.ndjson").write_text("")
+    assert project_desk._waiting(ctx) is None
+
+
+def test_a_version_put_back_asks_for_no_new_sign_off(tmp_path, monkeypatch):
+    """The newer version was still waiting for its sign-offs when somebody went back."""
+    take, run = tmp_path / "take", tmp_path / "take" / "_rushes" / "talking-head"
+    take.mkdir()
+    (take / "a.mp4").write_bytes(b"x")
+    held = {"render": {"status": "held", "at": "2026-01-01T00:00:00Z", "error": "waits"}}
+    there = {"storyboard": {"state": "approved"}, "outputs": [{"path": "out/master.mp4"}]}
+    assert _stand(monkeypatch, run, held, **there)[0] == "run"
+    assert _stand(monkeypatch, run, held, **there, put_back=True)[0] == "done"
+    failed = {"cut": {"status": "failed", "error": "x"}}
+    assert _stand(monkeypatch, run, failed, **there, put_back=True)[0] == "done"
