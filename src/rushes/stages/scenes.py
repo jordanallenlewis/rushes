@@ -35,7 +35,7 @@ from ..pipeline import Ctx, stage
 from ..scenes import make as M
 from ..scenes import say as Y
 from ..timeline import output_fps
-from ..util import log
+from ..util import log, put_in_place
 
 DIR = "scenes"
 Z = 40  # over the camera card and the chapter label: the scene has the whole frame
@@ -189,7 +189,7 @@ def _draw(ctx: Ctx, score: dict, clip: Path, size: tuple[int, int], fps: float, 
     if code != 0 or count_frames(tmp) != n:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"its clip could not be written: {err[-300:]}")
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
 
 
 def load(ctx: Ctx) -> Sequence[dict]:
