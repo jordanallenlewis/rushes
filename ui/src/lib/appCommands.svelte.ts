@@ -8,6 +8,7 @@ import { leadRun, viewOf } from './runs';
 import { SETTINGS_SECTIONS, sectionShown } from './settings';
 import { shell } from './shell.svelte';
 import { appearance } from './theme.svelte';
+import { updates } from './updates.svelte';
 
 /** Open a page of the documentation in a new tab or the system browser. */
 export function openExternal(url: string): void {
@@ -23,7 +24,7 @@ export function appCommands(): Command[] {
     { id: 'project.new', title: 'New project', group: 'General', keys: 'N / Mod+N', icon: 'plus', menu: 'File', aliases: ['add footage', 'create', 'import'], when: () => !!app.caps.new_take, run: () => app.go({ view: 'new', take: null }) },
     { id: 'project.find', title: 'Open a project…', group: 'General', keys: 'Mod+P', icon: 'folder', menu: 'File', aliases: ['switch project', 'jump to'], inFields: true, palette: true, run: () => commands.toggle('#') },
     { id: 'nav.settings', title: 'Settings', group: 'General', keys: 'Mod+,', icon: 'settings', inFields: true, aliases: ['preferences', 'options'], run: () => app.go({ view: 'settings', take: null, section: undefined }) },
-    ...SETTINGS_SECTIONS.filter((x) => x.id !== 'general').map((x): Command => ({ id: `settings.${x.id}`, title: `Settings: ${x.label}`, group: 'General', icon: x.icon, aliases: [...x.aliases], when: () => sectionShown(x.id, app.caps), run: () => app.go({ view: 'settings', take: null, section: x.id }) })),
+    ...SETTINGS_SECTIONS.filter((x) => x.id !== 'general').map((x): Command => ({ id: `settings.${x.id}`, title: `Settings: ${x.label}`, group: 'General', icon: x.icon, aliases: [...x.aliases], when: () => sectionShown(x.id, app.caps, updates.shown), run: () => app.go({ view: 'settings', take: null, section: x.id }) })),
     { id: 'nav.profiles', title: 'Profiles: the style of your videos', group: 'General', icon: 'profile', menu: 'View', aliases: ['style', 'pacing', 'captions', 'presets', 'profile editor'], run: () => app.go({ view: 'profiles', take: null, section: undefined }) },
     { id: 'nav.styles', title: 'Find more styles: what other people share', group: 'General', icon: 'search', aliases: ['shared styles', 'looks', 'browse', 'community', 'download a style'], when: () => !!app.caps.hub, run: () => app.go({ view: 'styles', take: null, section: undefined }) },
     { id: 'nav.hardware', title: 'Hardware: your device mesh', group: 'General', icon: 'chip', menu: 'View', aliases: ['gpu', 'graphics card', 'vram', 'memory', 'devices', 'workers'], when: () => !!app.caps.setup, run: () => app.go({ view: 'hardware', take: null }) },

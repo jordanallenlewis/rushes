@@ -1,7 +1,7 @@
 # Roadmap: the road to 1.0
 
 Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.
-Today it is pre-alpha (0.x). Before 1.0 a minor release can change the CLI, profiles or output layout; patch releases
+Today it is in beta (0.x). Before 1.0 a minor release can change the CLI, profiles or output layout; patch releases
 fix bugs. This page says what 1.0 means and where you can help. The live issue list for every milestone is in
 [ROADMAP.md](../ROADMAP.md); GitHub milestones are the source of truth.
 
