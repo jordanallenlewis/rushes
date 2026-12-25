@@ -215,8 +215,10 @@ def test_a_copy_that_was_stopped_is_no_damaged_recording(run, monkeypatch, tmp_p
 
     note = read.Path(row["dir"]) / "light" / "000.json"
     monkeypatch.setattr(read, "in_the_background", short(255))
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(read.Stopped):
         read.light_copy(row, piece, 2)
+    with pytest.raises(KeyboardInterrupt):  # a storyboard being made stops with it, and calls nothing damaged
+        read.Reader(ctx).read()
     assert not note.exists()
     monkeypatch.setattr(read, "in_the_background", short(0))
     assert read.light_copy(row, piece, 2)["bad"]  # this one ends early by itself: damaged
