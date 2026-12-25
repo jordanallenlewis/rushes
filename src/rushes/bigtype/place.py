@@ -101,11 +101,12 @@ def falloff(w: int, h: int, face: Sequence[float] | None, side: int, tall: bool,
         # the light reaches a little further at shoulder height: a straight edge reads as a panel
         bend = 0.07 * np.sin(np.clip(y, 0, 1) * math.pi * 0.9 + 0.25)
         out = fall((far[None, :] + 0.035 - bend[:, None]) / 0.36)
-    # past the picture's edge there is nothing to show: dark before it is reached
+    # past the picture's edge there is nothing to show: dark before it is reached, but never on the face
     px, py = view.x + x / view.s, view.y + y / view.s
-    for past, axis in ((px, 1), (1 - px, 1), (py, 0), (1 - py, 0)):
+    x0, x1, y0, y1 = view.x + fx / view.s, view.x + (fx + fw) / view.s, view.y + fy / view.s, view.y + (fy + fh) / view.s
+    for past, room, axis in ((px, x0, 1), (1 - px, 1 - x1, 1), (py, y0, 0), (1 - py, 1 - y1, 0)):
         if float(past.min()) < -1e-4:
-            gone = fall(1 - past / 0.14)
+            gone = fall(1 - past / min(0.14, max(0.01, room)))
             out = np.maximum(out, gone[None, :] if axis else gone[:, None])
     return out.astype(np.float32)
 

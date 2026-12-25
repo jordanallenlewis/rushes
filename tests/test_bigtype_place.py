@@ -23,6 +23,7 @@ ASPECT = {False: 16 / 9, True: 9 / 16}
 def test_the_face_stays_whole_and_lit(x, y, w, h, side, tall):
     if tall:
         w, h = min(0.3, w * 2.4), h * 0.6
+        x = min(x, 0.98 - w)  # a wider face still ends inside the picture
     v = P.frame_for((x, y, w, h), side, tall, ASPECT[tall])
     fx, fy, fw, fh = v.box((x, y, w, h))
     assert fx > 0 and fx + fw < 1 and fy > -1e-6 and fy + fh < 1

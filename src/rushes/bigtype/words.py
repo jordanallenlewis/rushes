@@ -38,6 +38,10 @@ _UNITS = frozenset(
     "decades centuries kilometers kilometres miles meters metres feet tons tonnes gigatons people times points "
     "hundred thousand million billion trillion per".split()
 )
+_SAID_TOGETHER = frozenset(
+    tuple(p.split())
+    for p in ("little bit", "a little", "a lot", "lot of", "kind of", "sort of", "at least", "as well", "of course", "no one")
+)
 _ABSOLUTE = frozenset(
     "never always every everything everyone nothing nobody none only best worst most least biggest largest highest lowest "
     "fastest impossible entire whole".split()
@@ -107,7 +111,11 @@ def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> 
         name = _capital(a) and _capital(b) and not (opens and is_function(bare(a)))
         unit = bool(out and out[-1]) and bare(a) in _UNITS and bare(b) in _UNITS  # "1.5 degrees Celsius"
         out.append(
-            name or unit or (is_number(a) and (bare(b) in _UNITS or is_number(b))) or (bare(a) == "per" and bare(b) in _UNITS)
+            name
+            or unit
+            or (bare(a), bare(b)) in _SAID_TOGETHER
+            or (is_number(a) and (bare(b) in _UNITS or is_number(b)))
+            or (bare(a) == "per" and bare(b) in _UNITS)
         )
     return out
 

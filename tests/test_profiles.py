@@ -29,6 +29,13 @@ def test_builtin_profiles_valid(name):
     assert prof.get("publish.privacy") == "private"
 
 
+def test_set_changes_one_value_of_a_table():
+    """`--set graphics.type.where=key` reaches the stage, which reads the table whole, and keeps its other values."""
+    prof = P.load("talking-head", overrides=["graphics.type.where=key", "graphics.type.dark=0.8"])
+    assert prof.get("graphics.type") == {"entrance": "words", "accent": "none", "where": "key", "dark": 0.8}
+    assert not P.validate(prof)
+
+
 def test_table_valued_graphics_keys_reach_the_stage_whole(tmp_path):
     """graphics.type and graphics.quotes are read as one table (``ctx.p("graphics.quotes")``): a profile that sets
     them must not have them split into dotted keys the stage never reads."""

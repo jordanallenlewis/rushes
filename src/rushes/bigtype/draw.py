@@ -127,12 +127,12 @@ def appear(age: float) -> float:
     return 1.0 - (1.0 - u) ** 3
 
 
-def strength(f: int, on: int, off: int, fps: float) -> tuple[float, float]:
-    """(opacity, blur in em) of a word on output frame ``f``: shown on ``[on, off)``, its last ``LEAVE_S`` a fade."""
+def strength(f: int, on: int, off: int, fps: float, leave: float = LEAVE_S) -> tuple[float, float]:
+    """(opacity, blur in em) of a word on output frame ``f``: shown on ``[on, off)``, its last ``leave`` seconds a fade."""
     if not on <= f < off:
         return 0.0, 0.0
     p = appear((f - on + 1) / fps)
-    out = min(1.0, (off - f) / max(1.0, LEAVE_S * fps))
+    out = min(1.0, (off - f) / max(1.0, leave * fps))
     return p * out, BLUR * (1.0 - p)
 
 

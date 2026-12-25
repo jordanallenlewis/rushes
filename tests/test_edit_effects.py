@@ -36,6 +36,7 @@ EXAMPLES = {
     "layout": ({}, {"layout": [{"t": 1.0, "hide": True}]}),
     "thumbnail": ({}, {"thumbnail": {"text": "New"}}),
     "shorts": ({}, {"shorts": [{"from": 0, "to": 2}]}),
+    "type": ({}, {"type": [{"t": 1.0, "off": True}]}),
 }
 
 
@@ -97,7 +98,8 @@ def test_the_table_is_what_the_keys_do(project, monkeypatch):
     rows = fx.table(project.profile)
     named = [r for r in rows if r["edit"] in fx.KINDS]
     assert [r["edit"] for r in named] == [k.split()[0] for k in EXAMPLES]
-    needs = {"cards": "cards.enabled=true", "takes": "retakes.script=script.md"}  # read only when they are in use
+    # read only when they are in use
+    needs = {"cards": "cards.enabled=true", "takes": "retakes.script=script.md", "type": "graphics.type.where=all"}
     (project.take / "script.md").write_text("One line.\n")
     for row, (name, (before, after)) in zip(named, EXAMPLES.items()):
         ctx = project

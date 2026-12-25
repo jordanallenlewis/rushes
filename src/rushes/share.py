@@ -490,7 +490,15 @@ _shared("graphics.lower_third", "the card's template and place", "at", template=
 _shared("graphics.title_card", "the card's template and time", template=_template, hold=(0, 15))
 _shared("graphics.end_card", "the card's template", template=_template)
 _shared("graphics.end_screen", "the end screen's shape and time", "layout side background", hold=(5, 20))
-_shared("graphics.type", "how words enter on a card", "entrance", accent=(0, 4))
+_shared(
+    "graphics.type",
+    "how words enter on a card, and how spoken words are set large",
+    "entrance where fonts side colour",
+    accent=(0, 4),
+    size=(0.5, 1.6),
+    dark=(0.4, 0.97),
+    max_zoom=(1, 2),
+)
 _shared("graphics.credit", "where a credit line sits", "place when", size=(16, 80))
 _shared("graphics.params", "colours and layout of the cards", "endscreen_layout", palette=_at_most(8))
 for _card in ("lower_third", "title_card", "end_card", "end_screen"):

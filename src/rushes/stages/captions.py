@@ -2221,7 +2221,7 @@ def _large_words(ctx: Ctx) -> list[dict]:
     return list((load(ctx) or {}).get("groups") or [])
 
 
-def step_aside(subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[tuple[int, int]], groups: list[dict], fps: float) -> None:
+def step_aside(subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[Sequence], groups: list[dict], fps: float) -> None:
     """Take the burned-in line off the frames that show one of its own words as large type (#1047). The caption files
     keep every cue. ``spans``: the first and last source word of every cue, ``frames`` its output frames."""
     if not groups:
@@ -2229,8 +2229,9 @@ def step_aside(subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[tuple[in
     kept = []
     for e in subs.events:
         mid = (e.start + e.end) / 2000 * fps
-        ci = next((k for k, (a, b) in enumerate(frames) if a <= mid < b), None)
-        mine = [g for g in groups if ci is not None and spans[ci][0] <= g["w1"] and g["w0"] <= spans[ci][1]]
+        ci = next((k for k, (a, b, *_) in enumerate(frames) if a <= mid < b), None)
+        own = spans[ci] if ci is not None else None
+        mine = [g for g in groups if own is not None and own[0] <= g["w1"] and g["w0"] <= own[1]]
         parts = [(e.start, e.end)]
         for g in mine:
             a, b = frame_ms(g["f0"], fps), frame_ms(g["f1"], fps)

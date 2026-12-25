@@ -60,6 +60,7 @@ NO_ROOM = "no place is clear of the people in the picture"
 SHORTEST_S = 0.35  # a block that shows for less cannot be read
 ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
 READ_S = 0.7  # and neither half may show for less than this
+BUSIER = 0.25  # and so much deeper at most over a restless picture
 LIGHTEST = 0.45  # the shade over footage starts here and deepens until the words read
 WASH_S = 0.3  # it moves from one block to the next over this long
 SKIN = 0.24  # how much of the shade falls on the person's own dark side
@@ -797,7 +798,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     if not is_on(ctx.profile):
         return []
     names = ("ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll")
-    paths = [ctx.w(f"{n}.json") for n in (*names, "layout", "matte")]
+    paths = [ctx.take / "edits.json", *(ctx.w(f"{n}.json") for n in (*names, "layout", "matte"))]
     others = [p for p in overlays.files(ctx) if p.stem in ("broll", "cards", "camoverlay", "graphics", "chapterstrip")]
     pair = D.PAIRS.get(settings(ctx)["fonts"])
     return [p for p in paths if p.exists()] + others + ([D.FONTS / pair.small, D.FONTS / pair.big] if pair else [])
@@ -998,7 +999,7 @@ def lay_scene(
             wish = (house[1], wish[1])
         if want is not None and _inside(want, area):  # blocks of a scene follow each other in the same place
             wish = (wish[0] if any(x.speaker for x in shots) else want[0], 0.4 * wish[1] + 0.6 * want[1])
-        busy, cap = restless(maps.grey[a:b]), house[0] if house else None
+        busy, cap = restless(maps.grey[a:b]) * (1 - shaded(sc, maps, first, stop, size, cfg)), house[0] if house else None
         block = place_block(ws, cfg, size, people, busy, area, wish, e, cap)
         if block is None and e.get("big") is None and any(w.level == "big" for w in ws):  # a tight shot: less large
             calm = [replace(w, level="strong" if w.level == "big" else w.level) for w in ws]
@@ -1087,6 +1088,17 @@ def _shot(sc: Scene, f: int) -> Shot:
     return next((s for s in sc.shots if s.f0 <= f < s.f1), sc.shots[-1])
 
 
+def shaded(sc: Scene, maps: Maps, f0: int, f1: int, size: tuple[int, int], cfg: dict) -> np.ndarray:
+    """How much of the picture the light beside a speaker takes away, 0..1: what is in the dark is not restless."""
+    h, w = maps.grey.shape[1:]
+    out = np.zeros((h, w), np.float32)
+    s = max(sc.shots, key=lambda s: min(f1, s.f1) - max(f0, s.f0))
+    if s.speaker:
+        cut = maps.cut[min(max(f0, s.f0), s.f1 - 1) - sc.f0]
+        out = P.falloff(w, h, s.view.box(s.face), s.side, size[1] > size[0], s.view, cut) * cfg["dark"]  # type: ignore[arg-type]
+    return out
+
+
 def too_bright(sc: Scene, maps: Maps, f0: int, f1: int, size: tuple[int, int], under: Under, cfg: dict) -> np.ndarray:
     """1 where the picture beside a speaker stays too light for the words on any of the frames, shade included: a block
     never reaches out of the shade. Over footage the shade follows the block instead (`shade_for`)."""
@@ -1154,17 +1166,31 @@ def darkness(
         if key not in memo:
             memo[key] = P.wash(*size, r["box"], tall)
             if (lit := under.lit.get(r["id"])) is not None and not soft:  # the light stays on the people
-                memo[key] = memo[key] * (1 - 0.9 * cv2.resize(lit, size, interpolation=cv2.INTER_CUBIC).clip(0, 1))
+                light = cv2.resize(lit, size, interpolation=cv2.INTER_CUBIC).clip(0, 1)
+                memo[key] = memo[key] * (1 - 0.9 * light * (1 - _behind(size, r["box"])))  # but not behind the words
         return deep.wash[r["id"], s.f0] * memo[key]
 
-    r = next((r for r in rows if f < r["f1"]), rows[-1])
-    now = behind(r)
-    prev = next((q for q in reversed(rows) if q["f1"] <= f and q is not r), None)
     over = round(WASH_S * under.fps)
-    if prev is not None and f - prev["f1"] < over:  # it moves over softly
-        u = (f - prev["f1"] + 1) / (over + 1)
-        now = (1 - u) * behind(prev) + u * now
+    now = np.zeros_like(out)
+    for r in rows:  # full while its block is shown, in before its first word and out after the last
+        away = max(r["f0"] - f, f - r["f1"] + 1, 0)
+        near = f < rows[0]["f0"] and r is rows[0] or f >= rows[-1]["f1"] and r is rows[-1]
+        if near or away <= over:
+            now = np.maximum(now, behind(r) * (1.0 if near else 1 - away / (over + 1)))
     return out + share * now
+
+
+def _behind(size: tuple[int, int], box: list[float]) -> np.ndarray:
+    """1 behind a block, falling off softly round it."""
+    w, h = size
+    out = np.zeros((h, w), np.float32)
+    x, y, bw, bh = box
+    pad = 0.02
+    out[
+        max(0, int((y - pad) * h)) : math.ceil((y + bh + pad) * h), max(0, int((x - pad) * w)) : math.ceil((x + bw + pad) * w)
+    ] = 1
+    soft: np.ndarray = cv2.GaussianBlur(out, (0, 0), 0.02 * w)
+    return np.maximum(soft, np.clip(2 * soft - 0.8, 0, 1))
 
 
 def shade_for(
@@ -1184,20 +1210,32 @@ def shade_for(
         q0, q1 = max(0, int(y * mh)), min(mh, math.ceil((y + h) * mh))
         a0, a1 = max(r["f0"], s.f0), min(r["f1"], s.f1)
         for f in range(a0, a1, max(1, (a1 - a0) // 10)):
-            a = darkness(sc, f, rows, (mw, mh), under, maps.cut[f - sc.f0], memo, deep)[q0:q1, c0:c1]
+            # its own shade alone: what fades over from the block before is not made better by more of it
+            a = darkness(sc, f, [r], (mw, mh), under, maps.cut[f - sc.f0], memo, deep)[q0:q1, c0:c1]
             ground = maps.grey[f - sc.f0][q0:q1, c0:c1] * (1 - a) + grey_shade * a
             low = min(low, contrast(grey_ink, float(np.percentile(ground, 99))))
         return low
 
     low = 21.0
     for r, s in ((r, s) for r in rows for s in sc.shots if s.f0 < r["f1"] and r["f0"] < s.f1):
-        key, got = (r["id"], s.f0), lowest(r, s)
+        key = (r["id"], s.f0)
+        x, y, w, h = r["box"]
+        ground = maps.grey[max(r["f0"], s.f0) - sc.f0][
+            int(max(0, y) * mh) : math.ceil((y + h) * mh), int(max(0, x) * mw) : math.ceil((x + w) * mw)
+        ]
+        # words need more over flags and shelves than over sky
+        deep.wash[key] = min(cfg["dark"], deep.wash[key] + min(BUSIER, 1.6 * float(np.std(ground)) / 255))
+        got = lowest(r, s)
         while got < CONTRAST and (deep.wash[key] < 1 or s.speaker and deep.side < 1):
             deep.wash[key] = min(1.0, deep.wash[key] + 0.04)
             if s.speaker:
                 deep.side = min(1.0, deep.side + 0.01)
             got = lowest(r, s)
         low = min(low, got)
+    for s in sc.shots:  # one depth for a shot: the light does not pump from block to block
+        mine = [(r["id"], s.f0) for r in rows if s.f0 < r["f1"] and r["f0"] < s.f1]
+        deepest = max((deep.wash[k] for k in mine), default=0.0)
+        deep.wash.update(dict.fromkeys(mine, deepest))
     return deep, low
 
 
@@ -1210,10 +1248,12 @@ def draw_scene(
     sprites = []
     for r in rows:
         gone = r["f1"] + (999 if r["f1"] >= total else 0)  # the last picture may be held: the words stay on it
+        last = (r["f1"] - max(w["f"] for w in r["words"])) / fps
+        leave = min(D.LEAVE_S, 0.25 * last)  # fast speech: the last word is read before it goes
         for w in r["words"]:
             face = D.face(cfg["fonts"], w["level"], w["text"])
             px = w["size"] * H
-            sprites.append((D.sprite(face, w["text"], w["x"] * Wd, w["y"] * H, px), w["f"], gone, px))
+            sprites.append((D.sprite(face, w["text"], w["x"] * Wd, w["y"] * H, px), w["f"], gone, px, leave))
     memo: dict = {}
     still = np.random.default_rng(7).random((H, Wd), np.float32)  # breaks up the steps of a long gradient
 
@@ -1231,8 +1271,8 @@ def draw_scene(
         rgba = np.empty((H, Wd, 4), np.uint8)
         rgba[..., :3] = SHADE
         rgba[..., 3] = np.floor(a * 255 + still)
-        for sp, on, off, px in sprites:
-            o, blur = D.strength(f, on, off, fps)
+        for sp, on, off, px, leave in sprites:
+            o, blur = D.strength(f, on, off, fps, leave)
             if o > 0:
                 D.paint(rgba, sp, o, blur * px, ink, hold)
         return rgba.tobytes()

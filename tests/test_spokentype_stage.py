@@ -1,0 +1,180 @@
+"""The stage that sets spoken words as large type, on a small drawn take: when words come on, where they stand, and what
+happens when they have no place."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import numpy as np
+import pysubs2
+import pytest
+
+from rushes import overlays
+from rushes.artifacts import read_artifact, schema_id, write_artifact
+from rushes.stages import spokentype as st
+from rushes.stages.captions import step_aside
+from rushes.stages.cut import timeline
+
+FPS = 30.0
+SENTENCE = "The new telescope sees ten times further than the last one did."
+ONE = [[0.43, 0.2, 0.14, 0.32]]
+
+
+@pytest.fixture
+def run(ctx_factory, monkeypatch):
+    """The stage on a grey 4 s take with the given faces: (ctx, work/type.json)."""
+
+    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, **keys):  # noqa: ANN001
+        ctx = ctx_factory(
+            **{
+                "render.width": size[0],
+                "render.height": size[1],
+                "graphics.type": {"where": "all", **keys},
+                "matte.enabled": False,
+                "face.engine": "yunet",
+            }
+        )
+        cam = ctx.take / "cam.mp4"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=0x8090a0:s={source[0]}x{source[1]}:r=30:d=4.2"]
+            + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(cam)],
+            check=True,
+        )
+        ctx.w("overlays").mkdir(parents=True, exist_ok=True)
+        ends = [0.0, *cuts, 4.0]
+        pieces = [{"rush": "main", "src0": a, "src1": b, "sids": []} for a, b in zip(ends, ends[1:])]
+        timeline(pieces, FPS)
+        text = SENTENCE.split()
+        words = [
+            {"i": i, "w": w, "t0": 0.5 + 0.22 * i, "t1": 0.7 + 0.22 * i, "asr_t0": 0.5 + 0.22 * i, "asr_t1": 0.7 + 0.22 * i}
+            for i, w in enumerate(text)
+        ]
+        end = words[-1]["t1"]
+        edl = {"engine": "words", "fps": FPS, "out_fps": FPS, "source": str(cam), "pieces": pieces, "runtime": 4.0}
+        edl |= {"source_duration": 4.0, "cut_sentences": [], "kept_sentences": [0], "chapters": [], "reject": [], "warnings": []}
+        ingest = {"main": str(cam), "duration": 4.2, "width": source[0], "height": source[1], "fps": FPS, "warnings": []}
+        ingest |= {"cam": None, "offsets": {}, "broll": {}, "codec": "h264", "rotation": 0, "audio_streams": 0}
+        seen = [
+            {"t": round(k / 5, 2), "box": faces[0], "n": len(faces), "score": 0.9, "yaw": -0.3, "frontal": True}
+            for k in range(21)
+            if faces
+        ]
+        track = {
+            "rush": "cam.mp4",
+            "offset": 0.0,
+            "samples": 21,
+            "size": list(source),
+            "face_engine": "face/yunet",
+            "face_reason": None,
+            "face_stats": {"found": 1, "present": 1, "median_box": None},
+            "frontal": {"share": 1},
+            "activity": [],
+            "faces": seen,
+            "scenes": [],
+        }
+        for name, doc in {
+            "edl": edl,
+            "ingest": ingest,
+            "words": words,
+            "sentences": [{"id": 0, "w0": 0, "w1": len(text) - 1, "t0": 0.5, "t1": end, "text": SENTENCE}],
+            "analysis": {"fps": 5.0, "width": 640, "rushes": {"main": track}},
+            "picture": {"layout": "single", "fit": "crop", "width": size[0], "height": size[1]},
+        }.items():
+            ctx.w(f"{name}.json").write_text(json.dumps({"schema": schema_id(name), **doc} if isinstance(doc, dict) else doc))
+            if isinstance(doc, list):
+                write_artifact(ctx.w(f"{name}.json"), name, doc)
+        if edits:
+            (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "type": edits}))
+        # the drawn take shows nobody: the face finder answers with the faces of the case
+        monkeypatch.setattr(st, "faces_at", lambda _ctx, frames: [(f, tuple(b)) for f, _ in frames for b in faces])
+        ctx.stage = "spokentype"
+        st.spokentype(ctx)
+        return ctx, read_artifact(ctx.w("type.json"), "type")
+
+    return go
+
+
+def alpha(ctx, f: int, size=(640, 360)) -> np.ndarray:  # noqa: ANN001
+    """The brightness of the drawn clip on one of its frames: the ink is white, the shade almost black."""
+    clip = overlays.load(ctx)[0]["clip"]
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(ctx.w(clip)), "-vf", f"select=eq(n\\,{f}),format=gray", "-frames:v", "1"]
+        + ["-f", "rawvideo", "-"],
+        check=True,
+        capture_output=True,
+    )
+    return np.frombuffer(r.stdout, np.uint8).reshape(size[1], size[0]).astype(int)
+
+
+def crosses(a, b) -> bool:  # noqa: ANN001
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def test_off_draws_nothing(run):
+    ctx, doc = run(where="off")
+    assert doc["groups"] == [] and doc["scenes"] == []
+    assert st.load(ctx) is None and not overlays.load(ctx)
+
+
+def test_words_come_on_time(run):
+    ctx, doc = run()
+    words = [w for g in doc["groups"] for w in g["words"]]
+    assert " ".join(w["text"] for w in words) == SENTENCE
+    assert doc["skipped"] == [] and doc["scenes"][0]["contrast"] >= 4.5
+    f0 = doc["scenes"][0]["f0"]
+    for g in doc["groups"]:
+        assert len([w for w in g["words"] if w["level"] == "big"]) <= 1
+        for w in g["words"]:
+            assert abs(w["f"] - (0.5 + 0.22 * w["w"]) * FPS) <= 1, w
+            x, wide, foot, tall = round(w["x"] * 640), round(w["width"] * 640), round(w["y"] * 360), round(w["size"] * 0.5 * 360)
+            part = np.s_[foot - tall : foot, x : x + wide]
+            if w["f"] > g["f0"]:
+                assert alpha(ctx, w["f"] - 2 - f0)[part].max() < 60, w  # not there before it is said
+            read = min(w["f"] + 6, g["f1"] - 2)  # and whole before its block goes
+            assert alpha(ctx, read - f0)[part].max() > 170, w
+
+
+@pytest.mark.parametrize("size", [(640, 360), (360, 640)])
+def test_the_words_stay_off_the_face_across_cuts(run, size):
+    _, doc = run(size=size, cuts=(1.4, 2.6))
+    assert doc["groups"] and len(doc["scenes"]) == 1
+    for g in doc["groups"]:
+        for s in doc["scenes"][0]["shots"]:
+            if s["f0"] < g["f1"] and g["f0"] < s["f1"]:
+                assert not crosses(g["box"], s["face"]), (g["box"], s["face"])
+
+
+def test_between_two_people_in_a_wide_shot(run):
+    left, right = [0.08, 0.3, 0.07, 0.16], [0.85, 0.3, 0.07, 0.16]
+    _, doc = run(faces=[left, right])
+    assert doc["groups"]
+    for g in doc["groups"]:
+        assert 0.35 < g["box"][0] + g["box"][2] / 2 < 0.65
+        assert not crosses(g["box"], left) and not crosses(g["box"], right)
+
+
+def test_no_room_leaves_the_captions(run):
+    ctx, doc = run(faces=[[0.05, 0.02, 0.42, 0.9], [0.5, 0.02, 0.45, 0.9]])
+    assert doc["groups"] == [] and doc["skipped"] and doc["skipped"][0]["why"]
+    assert not overlays.load(ctx)
+
+
+def test_an_edit_changes_one_block(run):
+    _, plain = run()
+    g = plain["groups"][0]
+    _, doc = run(edits=[{"t": g["at"], "place": [0.3, 0.7], "big": -1}])
+    first = doc["groups"][0]
+    assert abs(first["box"][0] + first["box"][2] / 2 - 0.3) < 0.02 and abs(first["box"][1] + first["box"][3] / 2 - 0.7) < 0.02
+    assert all(w["level"] != "big" for w in first["words"])
+    _, doc = run(edits=[{"t": g["at"], "off": True}])
+    assert g["words"][0]["w"] not in [w["w"] for x in doc["groups"] for w in x["words"]]
+
+
+def test_the_burned_line_steps_aside_and_comes_back():
+    subs = pysubs2.SSAFile()
+    for a, b in ((0, 2000), (2000, 4000), (4000, 6000)):
+        subs.append(pysubs2.SSAEvent(start=a, end=b, text="x"))
+    spans, frames = [(0, 4), (5, 9), None], [(0, 60, []), (60, 120, []), (120, 180, [])]
+    step_aside(subs, spans, frames, [{"w0": 5, "w1": 9, "f0": 60, "f1": 100}, {"w0": 20, "w1": 22, "f0": 120, "f1": 180}], FPS)
+    assert [(e.start, e.end) for e in subs.events] == [(0, 2000), (3330, 4000), (4000, 6000)]

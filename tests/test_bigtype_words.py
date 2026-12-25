@@ -41,6 +41,13 @@ def test_names_and_numbers_stay_together():
             assert any(name in ln for ln in set_), (name, set_)
 
 
+def test_a_fixed_phrase_is_not_torn():
+    groups = W.split_groups(said("We even got to work a little bit on Saturday fixing our treadmill as well as we could."))
+    texts = [" ".join(w.text for w in g) for g in groups]
+    for phrase in ("a little bit", "as well"):
+        assert any(phrase in t for t in texts), texts
+
+
 def test_one_big_word():
     for s in SENTENCES:
         for g in W.split_groups(said(s)):
