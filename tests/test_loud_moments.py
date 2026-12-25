@@ -1176,6 +1176,25 @@ def test_a_no_to_a_word_that_runs_into_the_line_before_it_leaves_that_line(tmp_p
     spec = [*line, ("Yes.", yes, yes + 0.35), *_line("That is all we have today.", yes + 0.44, 0.4, 0.35)]
     _, edl = _cut(tmp_path, [], spec=spec, duration=12.0, edits={"schema": "rushes.edits/2", "cut": [1]})
     assert edl["kept_sentences"] == [0, 2]
+    (tmp_path / "private").mkdir()  # but nothing of a line the scan dropped is heard for that
+    edits = {"schema": "rushes.edits/2", "cut": [1]}
+    _, edl = _cut(tmp_path / "private", [], spec=spec, duration=12.0, edits=edits, prohibit={1})
+    assert _played(edl, yes, yes + 0.35) == 0
+
+
+@pytest.mark.parametrize("fps", [30.0, 60.0, 30000 / 1001])
+def test_no_frame_is_missing_between_a_line_and_the_loud_moment_beside_it(tmp_path, monkeypatch, fps):
+    """The times of a piece are stored rounded: read back, one lies a hair beside its frame."""
+    for k in range(6):
+        folder = tmp_path / str(k)
+        folder.mkdir()
+        line = _said("Now we go up the stairs.", 20.0 + k * 0.0125, 0.4, 0.35)
+        ctx, _ = _with_made_up(folder, monkeypatch, line)
+        ing = json.loads(ctx.w("ingest.json").read_text(encoding="utf-8")) | {"fps": fps}
+        ctx.w("ingest.json").write_text(json.dumps(ing), encoding="utf-8")
+        pieces = [p for p in build_edl(ctx)["pieces"] if p["src1"] > 18.0]
+        jumps = [q["src0"] - p["src1"] for p, q in zip(pieces, pieces[1:])]
+        assert len(pieces) > 1 and all(j < 0.001 or j > 0.1 for j in jumps), jumps
 
 
 def test_a_short_word_the_scan_dropped_is_not_offered_back(tmp_path, monkeypatch):

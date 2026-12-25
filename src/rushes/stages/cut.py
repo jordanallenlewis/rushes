@@ -365,7 +365,8 @@ def add_loud_moments(
         if not any(w is not None and kept_word(w) for w in (before, after)):
             rows.append({"src0": round(a, 3), "src1": round(b, 3), "why": loud_moments.AROUND_OUT})
             continue
-        taken = sorted((lo_f(p["src0"]), hi_f(p["src1"])) for p in out)  # a piece may end inside a frame, at its last word
+        # a piece may end inside a frame, at its last word; a stored time is up to ``SRC_ROUND`` beside its frame
+        taken = sorted((lo_f(p["src0"] + SRC_ROUND), hi_f(p["src1"] - SRC_ROUND)) for p in out)
         for f0, f1 in spanlib.minus([(lo_f(start), min(last, hi_f(end)))], [*taken, *shut]):
             ends, starts = (
                 max((t for _, t in taken if t <= f0), default=None),
@@ -2435,6 +2436,7 @@ def build_edl(
         short_breaths: list[dict] = []
         over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
         aside = hand_words | {i for i, sid in quotes.of_word.items() if sid in unsaid}
+        aside -= {i for i in aside if quotes.of_word.get(i) in prohibit}  # nothing of a private line is heard for that
         protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, aside)
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
         playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
