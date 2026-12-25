@@ -702,6 +702,33 @@ def test_a_locked_choice_is_named_not_offered(world):
     assert q["rows"] == [] and [r["says"] for r in q["locked"]] == ["Captions 54 px high instead of 76"]
 
 
+def test_a_repeated_change_is_settled_when_the_parents_are_in_two_folders(world):
+    dirs = [world.tmp / "a", world.tmp / "b"]
+    for d, name, base in zip(dirs, ("middle", "root"), ("root", "talking-head"), strict=True):
+        d.mkdir()
+        (d / f"{name}.toml").write_text(f'extends = "{base}"\n')
+    world.profile()
+    takes = [world.take(n) for n in ("one", "two", "three")]
+    for ctx in takes:
+        edit(ctx, profile={"captions.bold": False})
+    (world.profiles / "mine.toml").write_text('extends = "middle"\n')
+    prof = P.load("mine", [str(d) for d in dirs])
+    ks.answer(takes[0], prof, {"captions.bold": "always"})
+    assert P.load("mine", prof.extra).get("captions.bold") is False
+
+
+def test_the_same_cut_in_the_cold_open_counts_as_another_shot(world):
+    world.profile()
+    ctx = world.take()
+    cuts = [{"join": "cut", "t": t, "rush": "main", "style": "none"} for t in (1.0, 2.0)]
+    cuts.append({**cuts[0], "cold_open": True})
+    applied = [{"entry": f"e{n}", "id": f"transition:{n}", "action": "reject", "rev": "r", "at": "x", "by": "person",
+                "changes": [{"path": "transitions", "op": "set", "value": c, "source": "x"}]} for n, c in enumerate(cuts)]  # fmt: skip
+    write_artifact(ctx.outdir / "feedback_log.json", "feedback_log", {"applied": applied})
+    write_artifact(ctx.take / "edits.json", "edits", {"transitions": cuts})
+    assert [r["key"] for r in ask(ctx)["rows"]] == ["transitions.cut"]
+
+
 def test_the_same_transition_changed_on_three_shots_can_become_the_style(world):
     world.profile()
     ctx = world.take()

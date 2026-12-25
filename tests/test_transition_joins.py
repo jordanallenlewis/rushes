@@ -245,7 +245,6 @@ def _over_the_intro(kind: str) -> dict:
         "review": {"join_edits": [{"join": "cut", "t": pieces[2]["src0"], "rush": "main", "style": "dissolve"}]},
         "storyboard": {"asked_dissolve": {"beat/join": 2}},
         "cover": {},
-        "morph": {"min_cut_step": 0.12},
         "screen": {"cover_screen_cuts": True, "transition_s": 0.4},
         "plain": {"style": "off", "house_cut": ("dissolve", 0.4)},
         "chapter": {"house_chapter": ("dissolve", 0.4)},
@@ -258,7 +257,7 @@ def _over_the_intro(kind: str) -> dict:
     return {"pieces": pieces, "plan": plan}
 
 
-@pytest.mark.parametrize("kind", ["house", "review", "storyboard", "cover", "morph", "screen", "plain", "chapter"])
+@pytest.mark.parametrize("kind", ["house", "review", "storyboard", "cover", "screen", "plain", "chapter"])
 def test_no_dissolve_reaches_into_the_intro(kind: str) -> None:
     """The intro plays between the two pieces there: a dissolve has no frames to mix, and the render would stop."""
     from rushes.picture import moves as M
@@ -274,6 +273,25 @@ def test_no_dissolve_reaches_into_the_intro(kind: str) -> None:
     if kind in ("house", "review", "plain", "chapter"):
         assert "intro" in {c["f"]: c["exempt"] for c in plan.cuts}[pieces[2]["f0"]]
     assert all(M.gates(plan.doc())[0].values())
+
+
+def test_no_morph_cut_reaches_into_the_intro() -> None:
+    from rushes.picture import moves as M
+
+    from .test_moves import FPS, cfg, make_pieces, words_for
+    from .test_moves_no_small_steps import _jumping_track
+
+    def morphs(intro: bool) -> list[int]:
+        pieces = make_pieces([3.0] * 5)
+        if intro:
+            _with_intro(pieces, 3)
+        chapters = [{"t": pieces[3]["out0"], "title": "two"}]  # a chapter start gets no other cover
+        plan = M.plan(
+            pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0035), FPS, cfg(min_cut_step=0.12), chapters=chapters
+        )
+        return [d["piece"] for d in plan.dissolves if d.get("morph")]
+
+    assert morphs(False) == [3] and morphs(True) == []
 
 
 def test_a_soft_cut_does_not_reach_into_the_intro() -> None:

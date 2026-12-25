@@ -45,6 +45,11 @@ def test_a_dislike_is_about_the_next_words_only(wish, key) -> None:
     assert key in {e["key"] for e in sn.map_phrase(sn.phrases(wish)[0])}
 
 
+def test_what_is_already_so_is_said_in_a_sentence(tmp_path) -> None:
+    _d, prof = _mine(tmp_path, 'extends = "talking-head"\n[transitions]\ncut = { style = "none" }\n')
+    assert [r["says"] for r in sn.propose(prof, "hard cuts")["unchanged"]] == ["At cuts: a straight cut"]
+
+
 def test_a_wish_after_a_dislike_still_counts() -> None:
     got = {e["key"]: e["value"] for p in sn.phrases("I hate fades, hard cuts only and no music") for e in sn.map_phrase(p)}
     assert got["transitions.cut"] == {"style": "none"} and got["sound.music"] == "none"

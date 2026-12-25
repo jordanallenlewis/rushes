@@ -81,6 +81,31 @@ def test_the_place_of_the_intro_is_no_cut() -> None:
     assert [(r["join"], r["out"]) for r in rows] == [("bumper", 0.0), ("cut", 3.0), ("cut", 10.0)]
 
 
+def test_an_answer_for_the_place_of_the_intro_is_refused() -> None:
+    old = rp.pack(_edl(), joins=RJ.listed(_edl(), FPS, None, None, None, None))
+    ident = next(t["id"] for t in old["transitions"] if t["out"] == 6.0)
+    edl = _edl()
+    for p in edl["pieces"][2:]:
+        p |= {"f0": p["f0"] + 30, "f1": p["f1"] + 30, "out0": p["out0"] + 1, "out1": p["out1"] + 1}
+    now = rp.pack(edl, joins=RJ.listed(edl, FPS, None, None, None, None))
+    with pytest.raises(RushesError, match="unknown decision id"):
+        _apply(now, {"id": ident, "action": "change", "style": "dissolve"})
+
+
+def test_saving_an_answer_knows_the_one_before(tmp_path) -> None:
+    from rushes.profiles import load
+
+    pack, run = _pack(), tmp_path / "take" / "_rushes" / "base"
+    write_artifact(run / "work" / "draft" / "review.json", "review_pack", pack)
+    straight = _of(pack, "broll_out")["id"]
+    doc = {"decisions": [{"id": straight, "action": "change", "duration_s": 0.4}]}
+    with pytest.raises(RushesError, match="straight cut has no length"):
+        fb.save(tmp_path / "take", run, doc, load("base"))
+    first = _apply(pack, {"id": straight, "action": "change", "style": "zoom"})["edits"]
+    write_artifact(tmp_path / "take" / "edits.json", "edits", first)
+    assert fb.save(tmp_path / "take", run, doc, load("base"))["decisions"] == doc["decisions"]
+
+
 def test_a_cut_is_into_a_chapter_only_where_the_chapter_starts() -> None:
     inside = _edl(chapters=[{"t": 7.5, "title": "Two", "id": None}])
     moves = {"cuts": [{"f": 180, "exempt": "chapter start"}], "dissolves": []}
@@ -186,7 +211,7 @@ def test_a_cut_in_the_cold_open_is_not_the_same_cut_later() -> None:
     got = _apply(pack, {"id": head["id"], "action": "change", "style": "dissolve"})["edits"]
     assert got["transitions"] == [{"join": "cut", "t": 31.0, "rush": "main", "cold_open": True, "style": "dissolve"}]
     both = _apply(pack, {"id": later["id"], "action": "reject"}, edits=got)["edits"]["transitions"]
-    assert len(both) == 2 and len(_entries({"transitions": both})) == 2
+    assert len(both) == 2 and not [k for k in _entries({"transitions": both}) if "#" in k]  # each has a name of its own
     drawn = [J.edited_cut(both, p) for p in edl["pieces"]]
     assert [d and d["style"] for d in drawn] == [None, "dissolve", None, None, None, "none"]
     assert J.edited_cut(got["transitions"], edl["pieces"][5]) is None

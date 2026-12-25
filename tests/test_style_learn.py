@@ -154,6 +154,15 @@ def _join_rows(*takes: list[tuple], joins: list | None = None) -> list[dict]:
     return sl.rule_transitions(P.load("base"), recs, 3, 0.5)
 
 
+def test_an_answer_in_the_cold_open_does_not_replace_the_one_later() -> None:
+    v = {"join": "cut", "t": 6.0, "rush": "main", "style": "none"}
+    said = [v, {**v, "t": 9.0, "style": "dissolve"}, {**v, "cold_open": True}]
+    log = [{"id": f"transition:{n}", "changes": [{"path": "transitions", "op": "set", "value": x}]} for n, x in enumerate(said)]
+    recs = [{"take": n, "log": log, "joins": said} for n in "abc"]
+    (row,) = sl.rule_transitions(P.load("base"), recs, 3, 0.5)
+    assert row["proposed"] == {"style": "none"}  # two of the three; merged into one it would be a tie
+
+
 def test_a_changed_chapter_start_teaches_the_chapter_entry() -> None:
     take = [("cut", 6.0, "dissolve", {"scope": fb.CHAPTER})]
     assert [r["key"] for r in _join_rows(take, take, take)] == ["transitions.chapter"]

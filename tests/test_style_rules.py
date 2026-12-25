@@ -466,6 +466,7 @@ def test_rules_of_a_profile_whose_parents_are_in_two_folders(spread, capsys) -> 
     prof = P.load("mine", [str(d) for d in spread])
     assert prof.get("captions.size") == 0.06 and prof.get("cut.max_pause") == 0.5
     assert R.without(prof, {"cut.max_pause"}).get("cut.max_pause") == 0.9
+    assert R.without(prof, {"cut.max_pause"}).extra == prof.extra
     assert R.explained(prof, [{"key": "cut.max_pause", "current": 0.5, "proposed": 0.7}])[0]["conflicts"]
 
 

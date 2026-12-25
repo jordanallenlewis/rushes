@@ -54,6 +54,8 @@ Invariants:
 - A close-up's steps are at least moves.min_cut_step, every other step at most MAX_CUT_STEP, also after a review veto.
   Test: tests/test_moves_close_up.py::test_no_step_between_seven_percent_and_min_cut_step_on_random_edits
 - Without face tracking, leave presenter shots still and warn why. Test: tests/test_moves.py::test_no_face_engine_places_nothing_and_says_why
+- Where the intro plays between two pieces no dissolve of any kind is planned: the render has no frames to mix there.
+  Test: tests/test_transition_joins.py::test_no_dissolve_reaches_into_the_intro
 - Move IDs must be unique within a plan and stable across identical plans. Test: tests/test_moves.py::test_ids_are_r2_decision_ids_and_stable
 """
 
