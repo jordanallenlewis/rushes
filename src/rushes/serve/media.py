@@ -22,6 +22,7 @@ import numpy as np
 from .. import procs
 from ..cache import read_text_shared
 from ..contract import RushesError
+from ..firstaid import missing_ffmpeg
 from ..util import jload, which
 from . import guard
 from .guard import Refused, confine
@@ -40,7 +41,7 @@ class NotThere(Exception):
 def _ffmpeg() -> str:
     f = which("ffmpeg")
     if not f:
-        raise RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
+        raise missing_ffmpeg()
     return f
 
 
@@ -702,7 +703,7 @@ POSTER_KEEP = 24  # cached posters kept per take (the oldest are deleted)
 
 def _probe_av(p: Path | Src) -> dict:
     if not which("ffprobe"):
-        raise RushesError("missing_tool", "ffprobe not found", fix="install ffmpeg 6+ (with ffprobe) and put it on PATH")
+        raise missing_ffmpeg("ffprobe")
     try:
         return probe_file(p)
     except ValueError:

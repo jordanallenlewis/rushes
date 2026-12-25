@@ -38,6 +38,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 import jsonschema
 
 from .contract import ERROR_KINDS, RushesError
+from .firstaid import explain
 from .util import log
 
 SCHEMA_ID = "rushes.event/1"
@@ -531,6 +532,8 @@ class Events:
             kind, message, fix = exc.envelope_kind, exc.message, exc.fix
         elif isinstance(exc, KeyboardInterrupt):
             kind, message, fix = "interrupted", "interrupted (Ctrl-C)", "re-run; finished stages stay cached"
+        elif plain := explain(exc):
+            kind, message, fix = plain.envelope_kind, plain.message, plain.fix
         else:
             kind, message, fix = "internal", f"{type(exc).__name__}: {exc}", "read the traceback in state.json, then report a bug"
         with self._lock:

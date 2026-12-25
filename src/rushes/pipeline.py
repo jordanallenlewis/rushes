@@ -47,6 +47,7 @@ from .artifacts import read_artifact, stale_reason, validation_on, write_artifac
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
+from .firstaid import disk_full, explain, full_disk_error
 from .profiles import Profile
 from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
@@ -1179,21 +1180,23 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
+        e = full_disk_error() if disk_full(e) else e  # ffmpeg's own words for it are in the message
         ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
-        ok, err, info = (
-            False,
-            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
-            {
+        if plain := explain(e):  # a full disk, a missing ffmpeg, a folder that is not theirs: nothing to report
+            ok, err = False, plain.message
+            info = {"kind": plain.kind, "fix": plain.fix, **failure_fields(st.name, plain.kind, plain)}
+        else:
+            ok, err = False, f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}"
+            info = {
                 "kind": "internal",
                 "fix": "read the traceback in state.json, then report a bug",
                 **failure_fields(st.name, "internal"),
-            },
-        )
+            }
     finally:
         RUN.reset(run_token)
         heartbeat_stop.set()

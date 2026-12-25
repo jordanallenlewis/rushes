@@ -198,6 +198,13 @@ def serve(args) -> int:  # noqa: ANN001
     sys.stdout.flush()
     # A supervisor keeps stderr in a log file, so the token stays out of it.
     print(f"rushes serve: {url.partition('?')[0] if supervised else url}", file=sys.stderr)
+    if cfg.ui_dir is None:
+        from ..firstaid import studio_step  # noqa: PLC0415
+
+        print(
+            f"The studio's pages are not in this copy of Rushes (it was built without Node.js).\nfix: {studio_step()}",
+            file=sys.stderr,
+        )
     if lan:
         print(
             "WARNING: rushes serve is listening on your local network. It is for a trusted LAN only: never forward this\n"

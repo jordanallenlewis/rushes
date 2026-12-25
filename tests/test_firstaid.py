@@ -1,0 +1,247 @@
+"""What a new user reads when the computer is in the way: one sentence, one next step, and a command that fits."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import urllib.error
+
+import pytest
+
+from rushes import firstaid, hardware, pipeline
+from rushes.cli import main
+from rushes.contract import RushesError, envelope
+
+FULL = OSError(errno.ENOSPC, "No space left on device", "/x/master.mp4")
+
+
+# ---------------------------------------------------------------------------------------------- errors from outside
+@pytest.mark.parametrize(
+    ("error", "says", "step"),
+    [
+        (FULL, "disk is full: there is no room left to write /x/master.mp4", "free some space"),
+        (subprocess.CalledProcessError(1, "ffmpeg", stderr=b"av_interleaved_write_frame(): No space left on device"), "disk is full", "free some"),
+        (RuntimeError("its clip could not be written: There is not enough space on the disk."), "disk is full", "free some"),
+        (PermissionError(errno.EACCES, "Permission denied", "/x"), "no permission to use /x", "a folder of your own"),
+        (OSError(errno.EROFS, "Read-only file system", "/x"), "no permission to use /x", "a folder of your own"),
+        (urllib.error.URLError(socket.gaierror(-2, "Name or service not known")), "could not be reached", "internet connection"),
+        (urllib.error.HTTPError("https://example.org/a", 403, "no", None, None), "example.org refused the download (HTTP 403)", "firewall"),
+        (urllib.error.HTTPError("https://example.org/a", 429, "no", None, None), "HTTP 429", "wait five minutes"),
+        (urllib.error.URLError(ssl.SSLCertVerificationError("self-signed")), "does not trust the certificate", "SSL_CERT_FILE"),
+    ],
+)  # fmt: skip
+def test_an_error_from_outside_is_one_sentence_and_a_step(error, says, step):
+    plain = firstaid.explain(error)
+    assert plain is not None and says in plain.message and step in plain.fix
+    assert "\n" not in plain.message and "Errno" not in plain.message and "report" not in plain.fix
+
+
+@pytest.mark.parametrize("error", [ValueError("x"), FileNotFoundError(2, "No such file", "/x/plan.json"), KeyError("ffmpeg")])
+def test_a_fault_of_rushes_is_not_explained_away(error):
+    assert firstaid.explain(error) is None
+
+
+@pytest.mark.parametrize("named", ["ffmpeg", None])
+def test_a_missing_ffmpeg_is_named_also_where_the_system_does_not(named, monkeypatch):
+    monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
+    e = FileNotFoundError(2, "not found", named) if named else FileNotFoundError(2, "The system cannot find the file specified")
+    if named is None:
+        e.winerror = 2  # what Windows sets, without a name
+    plain = firstaid.explain(e)
+    assert plain is not None and plain.kind == "missing_tool" and "ffmpeg not found" in plain.message
+
+
+@pytest.mark.parametrize(
+    ("system", "has", "step"),
+    [("win32", "", "winget install"), ("darwin", "", "brew install ffmpeg-full"), ("linux", "apt", "sudo apt install ffmpeg"),
+     ("linux", "dnf", "RPM Fusion"), ("linux", "", "package manager")],
+)  # fmt: skip
+def test_the_ffmpeg_step_is_the_one_of_this_system(system, has, step, monkeypatch):
+    monkeypatch.setattr(firstaid.sys, "platform", system)
+    monkeypatch.setattr(firstaid.shutil, "which", lambda name: "/bin/x" if name == has else None)
+    assert step in firstaid.ffmpeg_step()
+
+
+def test_without_ffmpeg_a_run_says_so_and_leaves_nothing_behind(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    take = tmp_path / "take"
+    take.mkdir()
+    (take / "a.mp4").write_bytes(b"x")
+    assert main(["run", str(take)]) == 127
+    err = capsys.readouterr().err
+    assert "ffmpeg not found" in err and "\nfix: " in err and "Traceback" not in err and "report" not in err
+    assert not (take / "_rushes").exists()
+
+
+def test_a_full_disk_in_a_step_is_said_in_the_result(ctx_factory, monkeypatch):
+    for n, error in enumerate((FULL, pipeline.StageFailed("ffmpeg: No space left on device", fix="report a bug"))):
+        ctx = ctx_factory()
+
+        def fail(ctx, error=error):
+            raise error
+
+        monkeypatch.setattr(pipeline, "load_stages", lambda f=fail: {"cut": pipeline.Stage("cut", f, [], [], [], "cut")})
+        assert not pipeline.run(ctx, only=["cut"], force=True), n
+        state = pipeline.load_state(ctx)["stages"]["cut"]
+        assert "disk is full" in state["error"] and "Traceback" not in state["error"] and "free some space" in state["fix"]
+        assert not state.get("reportable")
+
+
+# ------------------------------------------------------------------------------------------- the terminal shows the step
+def test_every_failed_command_prints_its_next_step(tmp_path, capsys):
+    assert main(["run", str(tmp_path / "nothing")]) == 2
+    assert "\nfix: pass the folder that holds the take's video file\n" in capsys.readouterr().err
+
+
+def test_a_fault_of_rushes_says_where_to_report_it(monkeypatch, capsys):
+    monkeypatch.setattr("rushes.cli.cmd_stages", lambda args: 1 / 0)
+    assert main(["stages"]) == 1
+    err = capsys.readouterr().err
+    assert "Traceback" in err and "Something went wrong inside Rushes: ZeroDivisionError" in err
+    assert err.rstrip().endswith("fix: report it with the lines above: https://github.com/jordanallenlewis/rushes/issues")
+
+
+# --------------------------------------------------------------------------------- commands for this very installation
+ASR = 'faster-whisper is not installed: pip install "rushes[asr]"'
+BOTH = "pip install 'rushes[cards]' && playwright install chromium"
+
+
+@pytest.fixture
+def installed(monkeypatch, tmp_path):
+    def make(how, *, extras=None, more=""):
+        monkeypatch.setattr(firstaid, "method", lambda: how)
+        monkeypatch.setattr(firstaid.sys, "prefix", str(tmp_path))
+        monkeypatch.setattr(firstaid.sys, "executable", "/env/bin/python")
+        monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
+        if extras is not None:
+            (tmp_path / "uv-receipt.toml").write_text(
+                f"[tool]\nrequirements = [{{ name = 'rushes', extras = {extras}{more} }}]\n"
+            )
+
+    return make
+
+
+@pytest.mark.parametrize(
+    ("how", "asr"),
+    [
+        ("pipx", 'pipx runpip rushes install "rushes[asr]"'),
+        ("uvx", 'uvx --from "rushes[asr]" rushes'),
+        ("pip", '/env/bin/python -m pip install "rushes[asr]"'),
+        ("source", 'pip install "rushes[asr]"'),
+        ("menu", 'pip install "rushes[asr]"'),
+    ],
+)
+def test_a_missing_part_is_added_the_way_rushes_was_installed(how, asr, installed, monkeypatch):
+    installed(how)
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
+    assert firstaid.fit(ASR) == f"faster-whisper is not installed: {asr}"
+
+
+def test_uv_keeps_the_parts_that_are_there(installed):
+    installed("uv", extras=["serve", "align"])
+    assert firstaid.fit(ASR).endswith('uv tool install "rushes[align,asr,serve]"')
+
+
+def test_uv_with_a_version_or_an_own_build(installed):
+    installed("uv", extras=[], more=", specifier = '==0.4.0b2'")
+    assert firstaid.fit(ASR).endswith('uv tool install "rushes[asr]==0.4.0b2"')
+    installed("uv", extras=[], more=", git = 'https://example.org/x'")  # the release must not take the place of a build
+    assert "uv tool install" not in firstaid.fit(ASR) and "/env/bin/python" in firstaid.fit(ASR)
+
+
+def test_the_container_says_that_the_part_is_not_in_it(installed):
+    installed("docker")
+    assert "pip install" not in firstaid.fit(ASR) and "not in the container" in firstaid.fit(ASR)
+
+
+def test_a_tool_of_the_environment_is_started_from_it(installed):
+    installed("pipx")
+    assert firstaid.fit(BOTH) == "pipx runpip rushes install 'rushes[cards]' && /env/bin/python -m playwright install chromium"
+
+
+@pytest.mark.parametrize(("how", "want"), [("pipx", "pipx upgrade rushes"), ("uv", "uv tool upgrade rushes")])
+def test_an_update_is_the_one_of_the_installer(how, want, installed):
+    installed(how)
+    assert (
+        firstaid.fit("Run python -m pip install -U 'rushes[serve,lan]' and restart Rushes.") == f"Run {want} and restart Rushes."
+    )
+
+
+def test_pip_in_its_active_environment_stays_short(monkeypatch):
+    monkeypatch.setattr(firstaid, "method", lambda: "pip")
+    monkeypatch.setattr(firstaid.shutil, "which", lambda name: os.path.join(os.path.dirname(sys.executable), name))
+    assert firstaid.fit(ASR) == ASR
+
+
+def test_uvx_is_known_by_its_folder(monkeypatch):
+    from rushes import newest
+
+    monkeypatch.setattr(newest, "method", lambda: "pip")
+    monkeypatch.setattr(firstaid.sys, "prefix", "/u/.cache/uv/archive-v0/abc")
+    assert firstaid.method() == "uvx"
+    monkeypatch.setattr(firstaid.sys, "prefix", "/u/env")
+    assert firstaid.method() == "pip"
+
+
+def test_the_answer_for_programs_carries_the_same_command(installed):
+    installed("pipx")
+    env = envelope("run", False, {}, RushesError("missing_tool", ASR, fix='pip install "rushes[asr]"'), warnings=[ASR])
+    assert env["error"]["fix"] == 'pipx runpip rushes install "rushes[asr]"'
+    assert (
+        env["error"]["message"]
+        == env["warnings"][0]
+        == 'faster-whisper is not installed: pipx runpip rushes install "rushes[asr]"'
+    )
+
+
+# ------------------------------------------------------------------------------------------------------------- doctor
+def _caps(**ffmpeg):
+    tools = {"ffmpeg": "/x/ffmpeg", "ffprobe": "/x/ffprobe"} if ffmpeg.get("present", True) else {"ffmpeg": None, "ffprobe": None}
+    ff = {"present": True, "version": "ffmpeg version 7.1 Copyright", "hwaccels": [], "encoders": [], "working_encoders": {},
+          "filters": {"ass": True}} | ffmpeg  # fmt: skip
+    return {
+        "os": "Linux", "machine": "x86_64", "cpu_count": 4, "gpus": {}, "vulkan": False, "vaapi_device": None, "ffmpeg": ff,
+        "tools": tools, "node": "", "python": {}, "onnxruntime_providers": [], "gpu_devices": [], "device_hints": [],
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("ffmpeg", "says"),
+    [
+        ({"version": "ffmpeg version 5.1.8-0+deb12u1 Copyright"}, "ffmpeg 5.1.8-0+deb12u1 is too old: install ffmpeg 6 or newer"),
+        ({"filters": {"ass": False}}, "cannot draw captions"),
+        ({"version": "ffmpeg version 6.0 Copyright"}, ""),
+        ({"version": "ffmpeg version N-113456-gabcdef Copyright"}, ""),
+    ],
+)
+def test_doctor_warns_about_an_ffmpeg_that_cannot_do_it(ffmpeg, says, monkeypatch, capsys):
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: _caps(**ffmpeg))
+    assert main(["doctor", "--json"]) == 0
+    warned = [w for w in json.loads(capsys.readouterr().out)["warnings"] if w.startswith(("ffmpeg ", "this ffmpeg"))]
+    assert len(warned) == bool(says) and all(says in w for w in warned)
+    assert main(["doctor"]) == 0
+    last = capsys.readouterr().out.rstrip().splitlines()[-1]
+    assert last.startswith("Not ready: ") and says in last if says else last.startswith("Ready")
+
+
+def test_doctor_ends_with_the_next_step_when_ffmpeg_is_missing(monkeypatch, capsys):
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: _caps(present=False))
+    assert main(["doctor"]) == 127
+    *_, verdict, step = capsys.readouterr().out.rstrip().splitlines()
+    assert verdict.startswith("Not ready: ffmpeg not found") and step == f"fix: {firstaid.ffmpeg_step()}"
+
+
+def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
+    pytest.importorskip("starlette")
+    from rushes.serve import app
+
+    monkeypatch.setattr(firstaid, "method", lambda: "pipx")
+    page = app._placeholder()
+    assert "pipx install --force &quot;rushes[serve]&quot;" in page and "Node.js" in page and "%" not in page.split("</style>")[1]
+    monkeypatch.setattr(firstaid, "method", lambda: "source")
+    assert "npm ci &amp;&amp; npm run build" in app._placeholder()

@@ -1,0 +1,1 @@
+Every command that fails prints its next step, not only what went wrong. A full disk, a missing ffmpeg, no network and a folder that is not yours are one plain sentence instead of a traceback, and a command to add a part fits how you installed Rushes (pipx, uv, uvx, pip or the container).
