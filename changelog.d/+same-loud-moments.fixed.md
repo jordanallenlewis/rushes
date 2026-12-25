@@ -1,0 +1,1 @@
+An edit without a storyboard no longer plays words the speech recogniser made up over an engine or a crowd. The same recording now keeps the same loud moment with and without a storyboard. What was left out is listed, and you can bring it back.
