@@ -191,6 +191,12 @@ Select a piece or a caption. Its words are listed in the pane on the right; a wo
 **Live** plays without the word at once. The final cut is made from the sound when you apply it, so it can lie a few
 frames beside what Live shows. This also works for a part of a storyboard you have approved.
 
+## Choose where the music starts
+
+With a track of your own, or a generated one, select **Music** in the list. The pane on the right shows the track and the
+part of it that plays. Drag the handle to start it elsewhere, or switch on **End with the track's own ending**: its last hit
+then falls just before the last sentence. Press **Apply** to hear it.
+
 ## Correct a caption
 
 Select the caption, change its text under **Caption** and press `Enter`. `Escape` puts back what was there. Only the
