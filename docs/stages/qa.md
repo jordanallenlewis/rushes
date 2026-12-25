@@ -50,6 +50,10 @@ timings, voice consistency is reported as not measured and a notice says that sp
 
 **The bed's dip before the peak is informational, not a gate (yet).** With `sound.peak_dip_db` on and a music bed, `info.bed_dip_before_peak_db` is how much lower the bed sat (median 50 ms level) in the 1.5 s before the top-salience moment than in the 3 s before that, measured by the audio stage on the bed it mixed (`work/audio.json`). `info.bed_dip` names the moment (`t`, `sid`, `reason`), the planned `db` and `recovered_db`, the bed 1-2 s after the moment against that reference (speech under the moment ducks it, so it is a fact, not a target).
 
+**Clips that can stutter** (`info.uneven_clips`, a notice). Footage of yours whose frame rate does not fit the video's, such
+as 24 in a video at 30, has some pictures on screen twice as long. `qa` names each clip that moves and what to do about it. Rushes does
+not change your footage; a generated clip is played at a rate that fits instead.
+
 **The last second keeps one look** (`tail_continuity`). qa reads the mean Y, U and V of each frame of the master's
 last second (at 64x36) and fails a frame-to-frame step larger than `qa.tail_max_jump` (3 levels of luma, half of
 that in either chroma) that no planned change explains: a cut join or dissolve, an overlay's edge or fade (graphics,

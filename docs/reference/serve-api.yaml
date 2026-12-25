@@ -573,7 +573,9 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: Request selected missing models from this studio on loopback
+      summary: >-
+        On loopback: request selected missing parts (`ids`); for the worker `local` also stop the download (`stop`) or
+        remove the graphics filters (`remove`). Send exactly one of the three
       requestBody:
         required: true
         content:
@@ -581,9 +583,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [ids]
+              minProperties: 1
+              maxProperties: 1
               properties:
                 ids: {type: array, items: {type: string}, minItems: 1, maxItems: 16, uniqueItems: true}
+                stop: {const: true}
+                remove: {const: pytorch}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}

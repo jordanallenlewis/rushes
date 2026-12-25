@@ -1,0 +1,1 @@
+Generated clips no longer stutter in a video with another frame rate: Rushes asks for enough pictures and plays them at a rate that fits. For footage of your own that does not fit, the check says which clip and what to do.
