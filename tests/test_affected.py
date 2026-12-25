@@ -394,6 +394,17 @@ def test_a_thread_left_behind_counts_for_the_file_that_started_it(watch):
     assert watch.undeclared("tests/test_second.py") == set() and watch.undeclared("tests/test_first.py") == {"docs/a.md"}
 
 
+def test_the_way_to_the_built_page_is_no_reading(watch):
+    """Where the page was built, serving it looks up every folder on the way there. Listing `ui` is still reading."""
+    for path in ("ui", "ui/dist", "ui/dist/index.html"):
+        watch._look(f"{watch.root}/{path}")
+    assert watch.undeclared("tests/test_x.py") == set()
+    watch._look(f"{watch.root}/ui/src")
+    watch._look(f"{watch.root}/docs")
+    watch._event("os.listdir", (f"{watch.root}/ui",))
+    assert watch.undeclared("tests/test_x.py") == {"ui", "ui/src", "docs"}
+
+
 def test_a_reader_may(watch):
     watch.at = file = sorted(outside.READERS)[0]
     watch._path(f"{watch.root}/docs/a.md")

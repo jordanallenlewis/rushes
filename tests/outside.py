@@ -112,6 +112,7 @@ READERS = frozenset(
 )
 TOP = frozenset(place.rstrip("/") for place in affected.OUTSIDE)  # each is a folder or file of the repository's root
 UNTRACKED = ("ui/dist", "ui/node_modules")  # built or installed here, never part of a change
+ON_THE_WAY = frozenset(place.rsplit("/", 1)[0] for place in UNTRACKED)
 SEEN_THROUGH = frozenset(
     {"ffmpeg", "ffprobe", "rushes", "nvidia-smi", "fc-match", "fc-list", "ps", "true", "false", "sleep"}
     | {"uname", "ldconfig", "gcc", "cc", "ld"}  # ctypes.util.find_library asks these where a library is
@@ -149,7 +150,7 @@ class Watch:
 
             def look(path, *args, _real=real, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
                 if self.at is not None:
-                    self._path(path)
+                    self._look(path)
                 return _real(path, *args, **kwargs)
 
             for known in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks, os.supports_effective_ids):
@@ -184,6 +185,11 @@ class Watch:
 
     def _path(self, path: object) -> None:
         if (rel := self.place(path)) is not None:
+            self._saw(rel)
+
+    def _look(self, path: object) -> None:
+        """``path`` is only looked up: on the way to the built page that is no reading of the folder it stands in."""
+        if (rel := self.place(path)) is not None and rel not in ON_THE_WAY:
             self._saw(rel)
 
     def _event(self, event: str, args: tuple) -> None:
