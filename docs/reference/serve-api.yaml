@@ -2047,7 +2047,7 @@ paths:
   /api/takes/{take}/shorts:
     get:
       tags: [cli]
-      summary: "rushes edits shorts <take> --profile P --json (capability shorts): {sentences: [{id, t0, t1, text, opening (the copy of a line in front of the edit)}] in the order of the finished video, chosen: [{from, to, t0, t1, dur, text}, or {from, to, message, fix} when it cannot be made], changed (the next run makes others than there are), off (the style leaves Shorts out), written}"
+      summary: "rushes edits shorts <take> --profile P --json (capability shorts): {sentences: [{id, t0, t1, text, opening (the copy of a line in front of the edit)}] in the order of the finished video, chosen: [{from, to, t0, t1, dur, text, note (sentences in between that are not in the finished video)}, or {from, to, message, fix} when it cannot be made], changed (the next run makes others than there are), off (the style leaves Shorts out), written}"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

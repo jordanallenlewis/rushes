@@ -28,6 +28,15 @@ test('outputs: a Short is chosen by its first and last sentence, saved, built an
   await expect(pick.getByRole('status')).toHaveText('Now press the last sentence.');
   await pick.getByRole('button', { name: 'Clear' }).click();
 
+  // the opening plays twice: with the line after its own place the shorter passage is used, and the marks say which
+  await pick.getByRole('button', { name: /Here is the part/ }).first().click();
+  await pick.getByRole('button', { name: /The captions follow/ }).click();
+  await expect(pick.getByRole('status')).toContainText('A line you pressed plays twice. The shorter passage is used.');
+  await expect(pick.locator('button.on')).toHaveCount(2);
+  await expect(pick.getByRole('button', { name: /Here is the part/ }).last()).toContainText('First');
+  await expect(pick.getByRole('button', { name: /Here is the part/ }).first()).toContainText('Opening');
+  await pick.getByRole('button', { name: 'Clear' }).click();
+
   await page.route(/\/api\/takes\/sample-take\/run/, (route) => route.abort());
   const run = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run/.test(r.url()));
   await mine.getByRole('button', { name: 'Make the Shorts' }).click();

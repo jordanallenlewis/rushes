@@ -6,7 +6,8 @@ shortest. What cannot be made says why; it is never another passage.
 
 Invariants:
 - A choice is exactly its passage, in the order of the finished video. Test: tests/test_shorts_choice.py::test_a_moved_opening_gets_exactly_the_chosen_passage
-- A sentence that is not in the finished video gives a message, never another passage. Test: tests/test_shorts_choice.py::test_a_cut_sentence_says_so_and_makes_no_other_short
+- A first or last sentence that is not in the finished video gives a message, never another passage. Test: tests/test_shorts_choice.py::test_a_cut_sentence_says_so_and_makes_no_other_short
+- A sentence inside the passage that is not in the finished video is named. Test: tests/test_shorts_choice.py::test_a_cut_sentence_in_the_middle_is_named
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from .cache import read_text_shared
 
 FRAGMENT_S = 0.15  # less of a sentence than this in a piece is the breath around its neighbour, not the sentence
 SAID = 60  # characters of a sentence a message quotes
+NAMED = 4  # sentences a note names by number
 
 
 def places(edl: dict, sentences: list[dict]) -> list[dict]:
@@ -62,9 +64,23 @@ def passage(where: list[dict], first: int, last: int) -> tuple[dict, dict] | Non
     return min(pairs, key=lambda p: p[1]["t1"] - p[0]["t0"]) if pairs else None
 
 
+def _without(inside: list[dict], there: set[int], sentences: list[dict]) -> str | None:
+    """What a passage says about the sentences of the recording that were left out between two of its own."""
+    ids = [int(s["id"]) for s in sentences]
+    steps = [(a["id"], b["id"]) for a, b in zip(inside, inside[1:]) if a["opening"] == b["opening"]]
+    gone = sorted({i for a, b in steps for i in ids if a < i < b and i not in there})
+    if not gone:
+        return None
+    if len(gone) == 1:
+        text = _quoted(sentences, gone[0])
+        return f"S{text[1:]} is not in the finished video. The Short goes on without it."
+    named = [str(i) for i in gone] if len(gone) <= NAMED else [*map(str, gone[: NAMED - 1]), f"{len(gone) - NAMED + 1} more"]
+    return f"Sentences {', '.join(named[:-1])} and {named[-1]} are not in the finished video. The Short goes on without them."
+
+
 def windows(choices: list[dict], where: list[dict], sentences: list[dict]) -> list[dict]:
-    """Each choice, in order: ``{"from", "to", "t0", "t1", "dur", "text", "chosen"}``, or with ``message`` and ``fix``
-    when it cannot be made."""
+    """Each choice, in order: ``{"from", "to", "t0", "t1", "dur", "text", "chosen"}``, with a ``note`` when sentences
+    between its first and its last were cut; or with ``message`` and ``fix`` when it cannot be made."""
     out = []
     there, known = {p["id"] for p in where}, {int(s["id"]) for s in sentences}
     for c in choices:
@@ -82,8 +98,11 @@ def windows(choices: list[dict], where: list[dict], sentences: list[dict]) -> li
             row["fix"] = "swap the first and the last sentence, or choose others"
         else:
             t0, t1 = found[0]["t0"], found[1]["t1"]
-            text = " ".join(p["text"] for p in where if p["t0"] >= t0 and p["t1"] <= t1)
+            inside = [p for p in where if p["t0"] >= t0 and p["t1"] <= t1]
+            text = " ".join(p["text"] for p in inside)
             row |= {"t0": t0, "t1": t1, "dur": round(t1 - t0, 2), "text": text, "chosen": True}
+            if note := _without(inside, there, sentences):
+                row["note"] = note
         out.append(row)
     return out
 
@@ -95,10 +114,12 @@ def room(words: list[list], t0: float, t1: float, before: float, after: float) -
     return min(t0, max([t0 - before, *ends])), max(t1, min([t1 + after, *starts]))
 
 
-def not_made(made: Path) -> list[str]:
-    """The choices ``out/shorts.json`` says could not be made, each with what to do; [] without the file."""
+def to_say(made: Path) -> list[str]:
+    """What ``out/shorts.json`` has to say about the choices: the ones that could not be made, each with what to do, and
+    the sentences a Short goes on without; [] without the file."""
     try:
-        rows = json.loads(read_text_shared(made)).get("not_made") or []
-        return [f"{r['message']} Fix: {r['fix']}" for r in rows]
+        doc = json.loads(read_text_shared(made))
+        lost = [f"{r['message']} Fix: {r['fix']}" for r in doc.get("not_made") or []]
+        return lost + [f"Short {r['from']}-{r['to']}: {r['note']}" for r in doc.get("items") or [] if r.get("note")]
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return []

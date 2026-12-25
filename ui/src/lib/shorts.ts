@@ -1,12 +1,14 @@
 // Which passage a first and a last sentence make, by the server's rule (src/rushes/shorts_choice.py). Pure.
 import type { ShortChoice, ShortPlace } from './types';
 
-/** A line that opens the video plays twice: the shorter passage counts. Null when the last one comes first. */
-export function passage(places: ShortPlace[], from: number, to: number): { t0: number; t1: number } | null {
-  let best: { t0: number; t1: number } | null = null;
+export interface Passage { t0: number; t1: number; first: ShortPlace; last: ShortPlace }
+/** A line that opens the video plays twice: the shorter passage counts, and `first` and `last` say where it plays. Null
+ *  when the last one comes first. */
+export function passage(places: ShortPlace[], from: number, to: number): Passage | null {
+  let best: Passage | null = null;
   for (const a of places) for (const b of places) {
     if (a.id !== from || b.id !== to || a.t0 > b.t0 || (from === to && a !== b)) continue;
-    if (!best || b.t1 - a.t0 < best.t1 - best.t0) best = { t0: a.t0, t1: b.t1 };
+    if (!best || b.t1 - a.t0 < best.t1 - best.t0) best = { t0: a.t0, t1: b.t1, first: a, last: b };
   }
   return best;
 }

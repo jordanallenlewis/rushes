@@ -85,7 +85,7 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: 
 def shorts(take: Path, run: Path, prof: str, dirs: list[str], body: dict | None = None) -> dict:
     """The answer of ``GET`` and ``POST /shorts`` (`shorts_view.overview`); ``body`` ``{"shorts": [{"from", "to"}]}``
     chooses them, an empty list lets Rushes pick again. Written like a step of the history, also while a run works."""
-    written = True
+    ctx, written = Ctx(take=take, outdir=run, profile=load(prof, dirs)), True  # first: a style that is gone saves nothing
     if body is not None:
         rows = body.get("shorts")
         if body.keys() - {"shorts", "profile"} or not isinstance(rows, list) or len(rows) > SHORTS_MOST:
@@ -93,7 +93,6 @@ def shorts(take: Path, run: Path, prof: str, dirs: list[str], body: dict | None 
         if not all(isinstance(r, dict) and r.keys() == {"from", "to"} and all(_sentence(v) for v in r.values()) for r in rows):
             raise RushesError("usage", "a Short is its first and its last sentence", fix='{"from": 3, "to": 10}')
         written = edit_history.choose_shorts(take, rows, origin.who())
-    ctx = Ctx(take=take, outdir=run, profile=load(prof, dirs))
     return shorts_view.overview(ctx) | {"written": written}
 
 

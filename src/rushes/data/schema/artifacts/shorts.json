@@ -41,6 +41,10 @@
             "type": "boolean",
             "description": "A person chose this passage (edits.json shorts); it has no score."
           },
+          "note": {
+            "type": "string",
+            "description": "Sentences between the first and the last of a chosen passage that are not in the finished video."
+          },
           "file": {
             "type": "string"
           },

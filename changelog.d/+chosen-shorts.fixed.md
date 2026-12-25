@@ -1,1 +1,1 @@
-The Shorts you choose in `edits.json` are the ones Rushes makes: each from its first to its last sentence in the finished video, in your order. Choose them in the studio under Outputs, or with `rushes edits shorts`. A Short that cannot be made says why.
+The Shorts you choose in `edits.json` are the ones Rushes makes: each from its first to its last sentence in the finished video, in your order. Choose them in the studio under Outputs, or with `rushes edits shorts`. A Short that cannot be made says why, and one that goes on without a cut sentence says which.

@@ -863,7 +863,7 @@ export interface EditStepDone {
 }
 /** A sentence where it plays in the finished video; `opening`: the copy of a line in front of the edit. */
 export interface ShortPlace { id: number; t0: number; t1: number; text: string; opening: boolean }
-export interface ShortChoice { from: number; to: number; t0?: number; t1?: number; dur?: number; text?: string; message?: string; fix?: string }
+export interface ShortChoice { from: number; to: number; t0?: number; t1?: number; dur?: number; text?: string; note?: string; message?: string; fix?: string }
 export interface ShortsView {
   sentences: ShortPlace[]; chosen: ShortChoice[];
   /** The Shorts that were made are of another choice: the next run makes these. */

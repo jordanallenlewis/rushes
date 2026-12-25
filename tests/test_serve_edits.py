@@ -303,3 +303,71 @@ def test_shorts_from_the_command_line(client, take, capsys):
     capsys.readouterr()
     assert main(["edits", "shorts", str(take), "auto", "--json"]) == 0
     assert not on_disk(take).get("shorts")
+
+
+def _made(take, *rows):
+    from rushes.artifacts import write_artifact
+
+    out = take / "_rushes/talking-head/out/shorts.json"
+    chosen = on_disk(take)["shorts"]
+    items = [{"file": f"short_{i}.mp4", **{k: r[k] for k in ("from", "to", "t0", "t1")}} for i, r in enumerate(rows, 1)]
+    write_artifact(out, "shorts", {"items": items, "chosen": chosen, "not_made": []})
+    return out
+
+
+@pytest.mark.parametrize("name", ["out/shorts.json", "work/edl.json", "work/sentences.json"])
+@pytest.mark.parametrize("text", ["{half a fi", "[]", '{"schema": "rushes.other/1"}', '"x"'])
+def test_a_damaged_file_never_turns_a_saved_choice_into_an_error(client, take, capsys, name, text):
+    """The choice is in edits.json: the answer says so, and the next run makes the damaged file again."""
+    from rushes.cli import main
+
+    _cut(take)
+    bad = take / "_rushes/talking-head" / name
+    bad.parent.mkdir(exist_ok=True)
+    bad.write_text(text)
+    assert main(["edits", "shorts", str(take), "2-0", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["changed"]
+    r = client.post(SHORTS, json={"shorts": [{"from": 0, "to": 0}]})
+    assert r.status_code == 200 and r.json()["data"]["changed"] and on_disk(take)["shorts"] == [{"from": 0, "to": 0}]
+
+
+def test_a_choice_that_cannot_be_answered_is_not_saved(client, take):
+    assert client.post(SHORTS, json={"shorts": [{"from": 0, "to": 0}], "profile": "gone"}).status_code == 400
+    assert "shorts" not in on_disk(take)
+
+
+def test_the_last_line_says_what_is_made(client, take, capsys):
+    """`rushes edits shorts`: "They are made." only of Shorts that are there, of this choice and this cut."""
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.cli import main
+
+    def last(*what: str) -> str:
+        assert main(["edits", "shorts", str(take), *what]) == 0
+        return capsys.readouterr().out.strip().splitlines()[-1]
+
+    _cut(take)
+    assert last() == "Choose with FROM-TO."
+    assert last("2-0", "0-0") == "The next run makes them."
+    rows = client.get(SHORTS).json()["data"]["chosen"]
+    out = _made(take, *rows)
+    assert last() == "They are made."
+    assert last("2-0", "1-1") == "The next run makes the others."
+    _made(take, rows[0])
+    assert last() == "The others are made."
+    assert last("1-1") == "None can be made."
+    _made(take)
+    assert last() == "None can be made.", "nothing was made of it"
+    # the same choice, but the video was cut again since
+    last("2-0")
+    _made(take, rows[0])
+    edl = take / "_rushes/talking-head/work/edl.json"
+    was = read_artifact(edl, "edl")
+    write_artifact(edl, "edl", was | {"pieces": [{**p, "out0": p["out0"] + 1, "out1": p["out1"] + 1} for p in was["pieces"]]})
+    assert last() == "The next run makes them."
+    write_artifact(edl, "edl", was)
+    assert last() == "They are made."
+    assert last("auto") == "The next run lets Rushes pick them. Choose with FROM-TO."
+    write_artifact(out, "shorts", [])
+    assert last() == "Choose with FROM-TO."
+    last("2-0")
+    assert last("--set", 'stages.skip=["shorts"]') == "This style leaves Shorts out (stages.skip), so none is made."

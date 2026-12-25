@@ -354,6 +354,9 @@ def shorts(ctx: Ctx) -> None:
         for w in lost:
             log(f"WARNING: shorts: {w['message']} (fix: {w['fix']})")
             ctx.events.notice("warning", w["message"], fix=w["fix"])
+        for w in wins:
+            if "note" in w:
+                log(f"shorts: {w['from']}-{w['to']}: {w['note']}")
     else:
         wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), n, ctx.profile.section("llm"))
     fps = output_fps(edl, ing)

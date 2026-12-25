@@ -114,6 +114,35 @@ def test_a_cut_sentence_says_so_and_makes_no_other_short(tmp_path, monkeypatch):
     assert (lost["from"], lost["to"], lost["message"]) == (0, 1, message)
 
 
+def test_a_cut_sentence_in_the_middle_is_named():
+    """#1074: a range whose sentences were cut says so, also when only one between its first and its last was."""
+    [one, clean, many, front] = [
+        *choose(edl([0, 2, 3, 4]), (0, 3), (2, 4)),
+        *choose(edl([0, 4]), (0, 4)),
+        *choose(edl([0, 1, 4], front=[2]), (2, 1)),
+    ]
+    assert one["note"] == "Sentence 1 (“Sentence one.”) is not in the finished video. The Short goes on without it."
+    assert (one["t0"], one["t1"]) == (0.0, 24.0) and one["text"] == "Sentence nought. Sentence two. Sentence three."
+    assert many["note"].startswith("Sentences 1, 2 and 3 are not in the finished video.")
+    assert "note" not in clean and "note" not in front, "a jump out of the opening leaves nothing out"
+    long = [{**SENTS[0], "id": i, "t0": 10.0 * i, "t1": 10.0 * i + 8} for i in range(9)]
+    where = [{"id": i, "t0": float(i), "t1": i + 0.5, "text": "x", "opening": False} for i in (0, 8)]
+    [w] = shorts_choice.windows([{"from": 0, "to": 8}], where, long)
+    assert w["note"].startswith("Sentences 1, 2, 3 and 4 more are")
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_run_says_which_sentence_a_short_goes_on_without(tmp_path):
+    ctx = _take_ctx(tmp_path, fit="crop")
+    doc = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("edl.json"), "edl", doc | {"kept_sentences": [0, 2, 3], "cut_sentences": [1]})
+    _choose(ctx, (0, 2), (0, 1))
+    [item] = _run_shorts(ctx)
+    lost, note = shorts_choice.to_say(ctx.o("shorts.json"))
+    assert note == f"Short 0-2: {item['note']}" and "Sentence 1 (" in note and "Fix: " in lost
+    assert shorts_choice.to_say(ctx.o("none.json")) == []
+
+
 @pytest.mark.parametrize("off", ["shorts.count=0", "shorts.enabled=false"])
 def test_a_choice_wins_over_a_style_without_shorts(tmp_path, off):
     from rushes.mezzanine import shorts_need_mezzanine

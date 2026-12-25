@@ -10,8 +10,9 @@ Finds stand-alone moments in the kept speech and renders each as a vertical 9:16
 
 `edits.json` `"shorts": [{"from": 3, "to": 10}]` makes exactly that Short: from the start of sentence 3 to the end of sentence 10 **in the finished video**. Each entry is one Short, in that order, and the window finder is not asked. A choice wins over the score, `shorts.count`, `shorts.enabled` and the length settings (not over `stages.skip`).
 
-- The order is the one of the finished video. With an opening taken from later in the recording, sentence 3 can come before sentence 0, and `{"from": 3, "to": 1}` is then a passage. A line that plays twice (in the opening and in its own place) counts where the passage gets shortest.
+- The order is the one of the finished video. With an opening taken from later in the recording, sentence 3 can come before sentence 0, and `{"from": 3, "to": 1}` is then a passage. A line that plays twice (in the opening and in its own place) counts where the passage gets shortest; the studio marks the sentences it uses and says so.
 - A range whose first or last sentence is not in the finished video, or that runs backwards there, is left out and says so: a `notice` event, the run's `warnings`, and `not_made` in `shorts.json`. It is never another passage.
+- When a sentence between the first and the last is not in the finished video, the Short is made without it and says which one: in the run's `warnings`, in the item's `note` in `shorts.json`, and beside the Short in the studio and in `rushes edits shorts`.
 - The clip's margins stop at the words before and after it.
 - In the studio: **Outputs**, **Choose the Shorts**, then press the first and the last sentence. In a terminal: `rushes edits shorts <take>` lists the sentences with their numbers and `rushes edits shorts <take> 3-10 14-20` chooses (`auto`: Rushes picks again). Each choice is one change that can be undone.
 

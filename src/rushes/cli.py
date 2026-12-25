@@ -242,9 +242,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     if util is not None:
         summary["utilization"] = util
     ran_text = _ran_where(ctx, prof, summary)
-    from .shorts_choice import not_made  # noqa: PLC0415
+    from .shorts_choice import to_say  # noqa: PLC0415
 
-    warns += not_made(ctx.o("shorts.json"))  # a chosen Short that could not be made, also when the step is reused
+    warns += to_say(ctx.o("shorts.json"))  # a chosen Short that could not be made as asked, also when the step is reused
     if ok:
         from . import history  # noqa: PLC0415
 
@@ -2914,13 +2914,23 @@ def _edits_shorts(args: argparse.Namespace, take: Path) -> int:
     lines = [f"{p['id']:>5}  {_clock(p['t0'])}  {p['text']}{'  (the opening)' if p['opening'] else ''}" for p in got["sentences"]]
     lines += ["", *(f"Short {c['from']}-{c['to']}: " + (f"{c['message']} Fix: {c['fix']}" if "message" in c
               else f"{c['dur']:.1f} s" if "dur" in c else "chosen") for c in got["chosen"])]  # fmt: skip
-    lines.append(
-        "The next run makes them." if got["changed"] else "Choose with FROM-TO." if not got["chosen"] else "They are made."
-    )
-    if got["off"]:
-        lines.append("This style leaves Shorts out (stages.skip), so none is made.")
+    lines += [f"  {c['note']}" for c in got["chosen"] if "note" in c]
+    lines.append(_shorts_stand(got))
     _out(args, got, "\n".join(lines).strip("\n"))
     return 0
+
+
+def _shorts_stand(got: dict) -> str:
+    """The last line of `rushes edits shorts`: what is made, and what a run would make."""
+    chosen, lost = got["chosen"], [c for c in got["chosen"] if "message" in c]
+    if got["off"]:
+        return "This style leaves Shorts out (stages.skip), so none is made."
+    if not chosen:
+        return ("The next run lets Rushes pick them. " if got["changed"] else "") + "Choose with FROM-TO."
+    if len(lost) == len(chosen):
+        return "None can be made."
+    who = "the others" if lost else "them"
+    return f"The next run makes {who}." if got["changed"] else "The others are made." if lost else "They are made."
 
 
 def _clock(t: float) -> str:
