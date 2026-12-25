@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from '../lib/app.svelte';
   import { tick } from 'svelte';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { costLine, failureMeta } from '../lib/runState';
@@ -78,7 +79,7 @@
     {#if going}
       {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
       {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
-      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : 'Pause'}</button>{/if}
+      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
     {:else if summary.kind === 'done'}
       <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}

@@ -190,9 +190,13 @@
     return () => { current = false; };
   });
 
+  // asked once the server has said that it has sign-off
+  $effect(() => {
+    if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
+  });
+
   function load() {
     const c = app.client;
-    c.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
     if (app.caps.draft) {
       // Probe the draft: play it when there is one (R1), else the master.
       fetch(c.media(s.take, s.profile, 'draft'), { method: 'GET', headers: { Range: 'bytes=0-0' } })
@@ -791,7 +795,7 @@
 </script>
 
 {#snippet actions()}
-  <Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />
+  {#if !app.noSignoff}<Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />{/if}
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
     <button class="btn primary" disabled={saving || !pending || !!s.profileMissing} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>

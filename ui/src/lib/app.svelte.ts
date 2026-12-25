@@ -58,6 +58,8 @@ export function hashFor(r: Partial<Route>): string {
 class AppState {
   client = new Client({ base: typeof location === 'undefined' ? 'http://127.0.0.1/' : location.href });
   caps = $state<Capabilities>({ feedback: false, draft: false, open_folder: false, signoff: false, new_take: false, upload: false, example: false, source_media: false });
+  /** This server has no sign-off: nothing asks for one and no button offers it. Unknown until the server has answered. */
+  get noSignoff(): boolean { return this.capsLoaded && !this.caps.signoff; }
   capsLoaded = $state(false);
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
