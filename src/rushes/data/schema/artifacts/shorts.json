@@ -12,11 +12,39 @@
     "schema": {
       "const": "rushes.shorts/2"
     },
+    "chosen": {
+      "type": "array",
+      "items": { "type": "object" },
+      "description": "The choices of edits.json these Shorts were made for; absent when Rushes picked the passages."
+    },
+    "not_made": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "message", "fix"],
+        "properties": {
+          "from": { "type": "integer" },
+          "to": { "type": "integer" },
+          "message": { "type": "string" },
+          "fix": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
+      "description": "Choices that could not be made, and why."
+    },
     "items": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
+          "chosen": {
+            "type": "boolean",
+            "description": "A person chose this passage (edits.json shorts); it has no score."
+          },
+          "note": {
+            "type": "string",
+            "description": "Sentences between the first and the last of a chosen passage that are not in the finished video."
+          },
           "file": {
             "type": "string"
           },
