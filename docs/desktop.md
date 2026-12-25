@@ -198,8 +198,8 @@ Then a card in the studio says **Rushes X is ready**, with a line about what is 
 - An edit you have not finished keeps its finished steps through an update. When the new version really has to make some of
   them again, the card names the edit and the steps, and its button is **Update after this edit**: the update waits until that
   video is finished, also when you stop the edit or restart the app in the meantime. **Update now** is in Settings, Updates.
-  The app checks this by itself right before it installs. While the engine starts or does not answer, it installs nothing. When the engine does not start at all, it asks nobody:
-  the update may be what repairs it.
+  The app checks this by itself right before it installs. While the engine starts or does not answer, it installs nothing.
+  When the engine does not start at all, it asks nobody: the update may be what repairs it.
 - Right before it installs, the app looks at the release once more. A release that was called back is not installed, and
   without an answer from GitHub nothing is.
 - The engine from before is deleted once the new one has shown the studio, but never while something still runs from it, such

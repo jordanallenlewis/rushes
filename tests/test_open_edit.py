@@ -229,6 +229,18 @@ def test_a_setting_that_is_new_and_chosen_makes_the_step_again(desk):
     assert desk.go() == ["captions"]
 
 
+def test_a_new_setting_the_step_makes_nothing_of_changes_nothing(desk):
+    """The new version reads one more setting, and leaves it out of the key while it does not matter."""
+    desk.own.add("captions.max_chars")
+    desk.begin()
+    desk.update()
+    st = desk.stages["matte"]
+    st.reads, st.key_values = ["matte", "captions.max_chars"], lambda ctx, v: {k: v[k] for k in v if k != "captions.max_chars"}
+    assert desk.go() == []
+    st.key_values = None
+    assert desk.go() == ["matte"]
+
+
 def test_another_built_in_style_is_a_choice(desk):
     """The default of a style the project no longer follows is not held on to."""
     desk.begin()
@@ -551,6 +563,17 @@ def test_what_follows_a_changed_step_is_named_in_an_old_project_too(desk, monkey
     ours = published(desk)
     assert open_edit.redone(edit, published(desk, cut={"is": "cut 2"}), ours) == ["cut", "matte", "captions"]
     assert open_edit.redone(edit, published(desk, matte={"reads": ["matte", "captions"]}), ours) == ["matte"]
+
+
+def test_a_default_a_step_reads_now_hides_no_step_of_an_old_project(desk, monkeypatch):
+    desk.values["matte.enabled"] = open_edit._base()["matte.enabled"]
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    desk.update()
+    desk.stages["captions"].reads = ["captions", "matte.enabled"]
+    (edit,) = open_edit.open_edits(desk.take.parent)
+    assert edit["done"] == ["cut", "matte", "captions"]
 
 
 def test_footage_that_is_away_hides_nothing_for_long(desk, monkeypatch):

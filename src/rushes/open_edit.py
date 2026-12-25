@@ -228,12 +228,16 @@ def carried(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> Iterator[dic
     made = made_from(record)
     if made and (made["code"] == now_ or made["tool"] != tool):
         return
+    counts = None
     for made, build in _makers(st.name, record, read(ctx.outdir)):
         before = ctx.profile.subset(made["reads"]).keys() & set(build["settings"])
         new = ctx.profile.subset(st.reads).keys() - before
         # a default of a style the edit did not follow there is a choice as well
         layers = build.get("layers")
-        if any((name := layer(ctx.profile.source.get(k))) is None or (layers and name not in layers) for k in new):
+        said = {k for k in new if (name := layer(ctx.profile.source.get(k))) is None or (layers and name not in layers)}
+        if said and counts is None:  # the step may leave out what does not matter to it (``key_values``)
+            counts = importlib.import_module("rushes.pipeline")._key_settings(ctx, st, st.reads).keys()
+        if said & set(counts or ()):
             continue
         if not asked(ctx.take, set(st.edits) - set(made["edits"])):
             yield {**made, "new": new}
@@ -505,9 +509,11 @@ def _take(run: Path) -> Path:
 
 
 def _profile(run: Path) -> Profile:
-    """The settings the last run of an edit had."""
-    state = jload(run / "state.json")
-    return Profile(name=str(state.get("profile") or run.name), path=run / "state.json", values=state["profile_values"])
+    """The settings the last run of an edit had. Where they came from was not noted: those of ``base`` are taken for it."""
+    state, base = jload(run / "state.json"), _base()
+    values, file = state["profile_values"], str(BUILTIN / "base.toml")
+    source = {k: file for k, v in values.items() if k in base and base[k] == v}
+    return Profile(name=str(state.get("profile") or run.name), path=run / "state.json", values=values, source=source)
 
 
 @functools.cache
