@@ -64,6 +64,10 @@ class Request:
     progress: Callable[[dict[str, Any]], None] | None = None
 
 
+# What a picture that came back may be. Pillow opens many more kinds, some by starting another program on the file.
+PICTURES = ("PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF")
+
+
 @dataclass
 class Generated:
     path: Path
@@ -91,6 +95,10 @@ class Provider(ABC):
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.capabilities
+
+    def takes_seed(self, settings: dict[str, Any]) -> bool:
+        """Whether a seed reaches what draws. Where it does not, no record says that one was used."""
+        return True
 
     def version(self) -> str | None:
         """The installed engine's version, part of the cache key (None: the provider's model setting only)."""

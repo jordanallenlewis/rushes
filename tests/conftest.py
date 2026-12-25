@@ -223,6 +223,19 @@ def ctx_factory(tmp_path: Path):
     return make
 
 
+@pytest.fixture
+def clean_take(ctx_factory):
+    """A take whose transcript was looked through and holds nothing private, bound as a run binds its own."""
+    from rushes.artifacts import write_artifact
+    from rushes.disclosure import bound
+
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}])
+    with bound(ctx):
+        yield ctx
+
+
 def heard_voice(path: Path, seconds: float = 1.0) -> None:
     """A stand-in ``voice.wav`` with something on it, for a test that fakes the recogniser: transcribe never gives a
     silent track to one."""

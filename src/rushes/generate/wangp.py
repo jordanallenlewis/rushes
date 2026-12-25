@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from ..llm import is_loopback
+from .. import net
 from ..media import play_rate
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
@@ -60,6 +60,12 @@ NEGATIVE = "text, letters, captions, watermark, signature, logo, recognisable re
 DEFAULT_VOICE = "A neutral, clear adult narrator voice, medium pace, calm and friendly."
 IMAGE_AREA = 1600 * 900  # WanGP image models are set up for about 1-2 megapixels; Rushes resizes to the exact size
 VIDEO_AREA = 1280 * 720  # 720p class: the fast models' sweet spot on a 16 GB card
+# the file names a server may give what it made; any other says that it is something else
+SUFFIXES = {
+    "image": (".png", ".jpg", ".jpeg", ".webp"),
+    "video": (".mp4", ".m4v", ".mov", ".mkv", ".webm"),
+    "audio": (".wav", ".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac"),
+}
 MAX_DOWNLOAD_BYTES = 2 * 1024**3
 UNREACHABLE_TTL_S = 300.0
 PROBE_TTL_S = 300.0
@@ -151,50 +157,8 @@ def endpoint(settings: dict[str, Any]) -> str:
     return url
 
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-def _origin(url: str) -> tuple[str, str, int | None]:
-    """Scheme, host and effective port of ``url`` (a missing port becomes the scheme's default), the unit a bearer
-    token is scoped to. A malformed port gives ``-1``, which matches no real origin."""
-    parts = urllib.parse.urlsplit(url)
-    scheme = parts.scheme.lower()
-    try:
-        port = parts.port
-    except ValueError:
-        port = -1
-    if port is None:
-        port = _DEFAULT_PORTS.get(scheme)
-    return scheme, (parts.hostname or "").lower(), port
-
-
-def _same_origin(url: str, base: str) -> bool:
-    """``url`` is on exactly the configured endpoint's origin: same scheme, host and effective port, and no user-info
-    of its own (``http://ours@elsewhere/`` and the like). Only then may it carry the WanGP token."""
-    given, ours = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
-    if (given.username, given.password) != (ours.username, ours.password):
-        return False
-    origin = _origin(url)
-    return origin[2] != -1 and bool(origin[1]) and origin == _origin(base)
-
-
-class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect only within the origin of the request it answers. urllib keeps every request header
-    (``Authorization`` included) on a redirect, so a hop to another origin would hand it the WanGP token: refuse it."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        if _origin(target) != _origin(req.full_url):
-            scheme, host, port = _origin(target)
-            raise WanGPError(f"WanGP redirected to another origin ({scheme}://{host}:{port}); refused")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def _opener(url: str) -> urllib.request.OpenerDirector:
-    handlers: list[urllib.request.BaseHandler] = [_SameOriginRedirects()]
-    if is_loopback(url):
-        handlers.append(urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener(*handlers)
+    return net.opener(url)  # the token never follows a redirect to another origin
 
 
 def _connection_failure(error: BaseException) -> bool:
@@ -240,6 +204,8 @@ class McpClient:
                 self.session = response.headers.get("Mcp-Session-Id") or self.session
                 ctype = response.headers.get("Content-Type", "")
                 raw = _read_all(response, 32 * 1024 * 1024, self.deadline, wait).decode("utf-8", "replace")
+        except net.OtherOrigin as e:
+            raise WanGPError(f"WanGP: {e}") from e
         except (TimeoutError, urllib.error.URLError) as e:
             if _spent(self.deadline) and not isinstance(e, urllib.error.HTTPError):
                 raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
@@ -426,7 +392,7 @@ def _download_url(base: str, descriptor: dict[str, Any]) -> str:
         raise WanGPError(f"create_gallery_download gave no URL: {json.dumps(descriptor)[:200]}")
     if url.startswith("/"):
         return base + url
-    if not _same_origin(url, base):
+    if not net.same_origin(url, base):
         # WanGP builds absolute URLs from its own listen address; behind a proxy or door only the path is meaningful.
         # Anything not on exactly our origin (another port, scheme or host, or user-info) is rebased, so the token
         # never leaves the configured endpoint.
@@ -439,7 +405,7 @@ def _download(url: str, output: Path, deadline: float, token: str, base: str | N
     """GET ``url`` into ``output``; every read is bounded by ``deadline`` (time.monotonic), so a slow or stalled
     transfer ends at the attempt's timeout. The token goes only to an exact origin match with ``base`` (the
     configured endpoint; ``url`` itself when not given)."""
-    headers = {"Authorization": f"Bearer {token}"} if token and _same_origin(url, base or url) else {}
+    headers = {"Authorization": f"Bearer {token}"} if token and net.same_origin(url, base or url) else {}
     req = urllib.request.Request(url, headers=headers)
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -448,6 +414,8 @@ def _download(url: str, output: Path, deadline: float, token: str, base: str | N
             if declared and int(declared) > MAX_DOWNLOAD_BYTES:
                 raise WanGPError("output exceeds the 2 GB download limit")
             _read_all(response, MAX_DOWNLOAD_BYTES, deadline, 3600.0, sink=sink)
+    except net.OtherOrigin as e:
+        raise WanGPError(f"WanGP: {e}") from e
     except (TimeoutError, urllib.error.URLError) as e:
         if _spent(deadline) and not isinstance(e, urllib.error.HTTPError):
             raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
@@ -573,7 +541,12 @@ class WanGPProvider(Provider):
             "wangp_session", {"action": "create_gallery_download", "arguments": {"media_id": item["media_id"]}}
         )
         named = descriptor.get("filename") or item.get("filename") or item.get("path") or ""
-        suffix = Path(str(named)).suffix.lower() or request.output.suffix
+        given = Path(str(named)).suffix.lower()
+        suffix = given or request.output.suffix
+        if (
+            given and given not in SUFFIXES[want]
+        ):  # the name comes from the server: it never decides what this computer does with it
+            raise WanGPError(f"WanGP job {job or '?'} returned no {want}: a file of the kind {given[:12]!r}")
         target = request.output.with_suffix(suffix)
         _download(_download_url(base, descriptor), target, deadline, token, base)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])

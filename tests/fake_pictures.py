@@ -56,10 +56,12 @@ def draw(prompt: str, seed: int, size: str, frames: int, dst: Path) -> None:
 class FakePictures:
     """``jobs``: every job asked for, with its settings, when it began and whether it was cancelled."""
 
-    def __init__(self, port: int = 0, *, work_s: float = 0.0, slow_s: float = 30.0):
+    def __init__(self, port: int = 0, *, work_s: float = 0.0, slow_s: float = 30.0, host: str = "127.0.0.1"):
         self.work_s, self.slow_s = work_s, slow_s
         self.folder = Path(tempfile.mkdtemp(prefix="fake-pictures-"))
         self.jobs: dict[str, dict] = {}
+        self.sends: tuple[str, bytes] | None = None  # a hostile service: this name and these bytes, whatever was asked
+        self.host = host
         self.tokens: dict[str, Path] = {}
         self.lock = threading.Lock()
         me = self
@@ -89,7 +91,7 @@ class FakePictures:
                 self._send(path.read_bytes() if path else b"", "application/octet-stream", 200 if path else 404)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.url = f"http://{host}:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def close(self) -> None:
@@ -138,7 +140,10 @@ class FakePictures:
             return done | {"result": {"success": False, "cancelled": job["cancelled"], "errors": errors, "gallery_items": []}}
         video = s["template"].startswith("gen_video")
         dst = self.folder / f"{name}{'.mp4' if video else '.png'}"
-        if "garbage" in prompt:
+        if self.sends:
+            dst = self.folder / self.sends[0]
+            dst.write_bytes(self.sends[1])
+        elif "garbage" in prompt:
             dst.write_bytes(b"this is no picture")
         else:
             draw(prompt, int(s["seed"]), s["resolution"], int(s.get("video_length") or 1), dst)

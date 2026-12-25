@@ -73,23 +73,36 @@ def _service() -> Any:
     try:
         from google.auth.transport.requests import Request  # noqa: PLC0415
         from google.oauth2.credentials import Credentials  # noqa: PLC0415
+        from google_auth_httplib2 import AuthorizedHttp  # noqa: PLC0415
         from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: PLC0415
         from googleapiclient.discovery import build  # noqa: PLC0415
+        from googleapiclient.http import build_http  # noqa: PLC0415
+        from requests import Session  # noqa: PLC0415
     except ImportError as e:
         raise PublishError('publishing needs: pip install "rushes[publish]"') from e
     secrets = os.environ.get("RUSHES_YOUTUBE_CLIENT_SECRETS")
     tok = Path(os.environ.get("RUSHES_YOUTUBE_TOKEN", Path.home() / ".config" / "rushes" / "youtube-token.json"))
     creds = Credentials.from_authorized_user_file(str(tok), SCOPES) if tok.exists() else None
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
+        creds.refresh(Request(_no_redirect(Session())))
     if not creds or not creds.valid:
         if not secrets or not Path(secrets).exists():
             raise PublishError("set RUSHES_YOUTUBE_CLIENT_SECRETS to your OAuth client JSON (see docs/stages/publish.md)")
-        creds = InstalledAppFlow.from_client_secrets_file(secrets, SCOPES).run_local_server(port=0, open_browser=False)
+        flow = InstalledAppFlow.from_client_secrets_file(secrets, SCOPES)
+        _no_redirect(flow.oauth2session)
+        creds = flow.run_local_server(port=0, open_browser=False)
         tok.parent.mkdir(parents=True, exist_ok=True)
         tok.write_text(creds.to_json(), encoding="utf-8")
         os.chmod(tok, 0o600)
-    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+    line = build_http()
+    line.follow_redirects = False  # the token goes to YouTube and nowhere else (rushes.net)
+    return build("youtube", "v3", http=AuthorizedHttp(creds, http=line), cache_discovery=False)
+
+
+def _no_redirect(session: Any) -> Any:
+    """A ``requests`` session that follows no redirect: a sign-in sends its secrets in the body, which would go along."""
+    session.max_redirects = 0
+    return session
 
 
 def read_privacy(yt: Any, video_id: str) -> str:

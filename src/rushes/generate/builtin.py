@@ -22,12 +22,13 @@ from urllib.parse import urlparse
 import numpy as np
 from PIL import Image
 
+from .. import net
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
 from ..procs import WINDOWS, program_for_text, run_group
 from .cli_voice import install_configured as install_cli_voices
 from .earshot_sfx import EarshotProvider
-from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
+from .providers import PICTURES, Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "generate"
 IMAGE = frozenset({Capability.IMAGE})
@@ -39,9 +40,9 @@ OPENAI_IMAGE_SIZES = ("1024x1024", "1536x1024", "1024x1536")
 
 def _image_ok(path: Path) -> tuple[int, int]:
     try:
-        with Image.open(path) as im:
+        with Image.open(path, formats=PICTURES) as im:
             im.verify()
-        with Image.open(path) as im:
+        with Image.open(path, formats=PICTURES) as im:
             return im.size
     except (OSError, ValueError) as e:
         raise RuntimeError(f"output is not a decodable image: {e}") from e
@@ -125,6 +126,9 @@ class ManifestCliProvider(Provider):
         command = list(self.manifest.get("command") or [])
         return bool(command and program_for_text(str(command[0])))
 
+    def takes_seed(self, settings: dict[str, Any]) -> bool:
+        return False  # it is asked in words
+
     def generate(self, request: Request) -> Generated:
         request.output.parent.mkdir(parents=True, exist_ok=True)
         model = str(request.settings.get("model") or "")
@@ -146,6 +150,13 @@ class ManifestCliProvider(Provider):
             if request.refs:
                 instruction += "\nThe attached picture shows the style to match exactly: its material, light, line and colours. Do not copy its subject."
             values["prompt"] = instruction
+            # the program is signed in to a service elsewhere: what it is told leaves this computer
+            from ..disclosure import FRAMES_KEY, refusal  # noqa: PLC0415
+            from . import was_made  # noqa: PLC0415
+
+            own = {FRAMES_KEY: len(request.refs)} if any(not was_made(ref) for ref in request.refs) else {}
+            if why := refusal("signed-in program", text=json.dumps({"prompt": instruction, **own}, ensure_ascii=False)):
+                raise RuntimeError(f"refused before any outbound call: {why}")
             command: list[str] = []
             for part in self.manifest["command"]:
                 if part == "{prompt}" and model:
@@ -244,12 +255,19 @@ class OpenAICompatibleProvider(Provider):
         settings = settings or {}
         return bool(self._env(settings, "base_url_env"))
 
+    @staticmethod
+    def _fields(settings: dict[str, Any]) -> set[str]:
+        return {str(value) for value in settings.get("fields", ["model", "prompt", "n", "size"])}
+
+    def takes_seed(self, settings: dict[str, Any]) -> bool:
+        return "seed" in self._fields(settings)
+
     def generate(self, request: Request) -> Generated:
         base = self._env(request.settings, "base_url_env").rstrip("/")
         if not base:
             raise RuntimeError("base URL environment variable is unset")
         endpoint = f"{base}/images/generations" if base.endswith("/v1") else f"{base}/v1/images/generations"
-        fields = {str(value) for value in request.settings.get("fields", ["model", "prompt", "n", "size"])}
+        fields = self._fields(request.settings)
         prompt = request.prompt
         if request.negative and "negative_prompt" not in fields:
             prompt = f"{prompt}\n\nAvoid: {request.negative}"
@@ -276,12 +294,7 @@ class OpenAICompatibleProvider(Provider):
                 raise RuntimeError(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
         try:
-            opener = (
-                urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                if is_loopback(base)
-                else urllib.request.build_opener()
-            )
-            with opener.open(req, timeout=float(request.settings.get("timeout_s", 300))) as response:
+            with net.opener(base).open(req, timeout=float(request.settings.get("timeout_s", 300))) as response:
                 doc = json.loads(response.read())
             item = doc["data"][0]
             if item.get("b64_json"):
@@ -290,7 +303,7 @@ class OpenAICompatibleProvider(Provider):
                 raw = _download_image(str(item["url"]), float(request.settings.get("timeout_s", 300)))
             else:
                 raise RuntimeError("image API reply has neither b64_json nor url")
-            with Image.open(io.BytesIO(raw)) as im:
+            with Image.open(io.BytesIO(raw), formats=PICTURES) as im:
                 im.load()
                 request.output.parent.mkdir(parents=True, exist_ok=True)
                 im.convert("RGB").save(request.output, format="PNG")

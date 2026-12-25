@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator
 
 import jsonschema
 
+from . import net
 from .cache import read_text_shared, replace_shared
 from .contract import RushesError
 from .util import log
@@ -180,7 +181,7 @@ def _props(base_url: str, timeout: float) -> dict | None:
     from .llm import _DIRECT, is_loopback  # noqa: PLC0415
 
     root = base_url.rstrip("/").removesuffix("/v1")
-    opener = _DIRECT if is_loopback(root) else urllib.request.build_opener()
+    opener = _DIRECT if is_loopback(root) else net.opener(root)
     try:
         with opener.open(urllib.request.Request(f"{root}/props"), timeout=timeout) as r:
             doc = json.loads(r.read(1 << 20))

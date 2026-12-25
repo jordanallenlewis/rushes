@@ -303,6 +303,10 @@ def _network_calls() -> set[str]:
                     client = isinstance(n, (ast.Import, ast.ImportFrom)) and any(
                         (getattr(n, "module", None) or a.name).startswith(CLIENTS) for a in n.names
                     )
+                    if name == "opener" and getattr(getattr(fn, "value", None), "id", None) == "net":
+                        name = "build_opener"
+                    if name == "run_group" and mod.startswith("rushes.generate."):  # another program gets the request
+                        name = "urlopen"
                     if (isinstance(n, ast.Call) and name in names) or program or adapter or client:
                         found.add(f"{mod}:{'.'.join(qual) or '<module>'}")
                         break

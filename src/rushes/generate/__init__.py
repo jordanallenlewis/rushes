@@ -24,9 +24,11 @@ from ..cache import atomic_write
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
 from ..llm import is_loopback
+from ..media import MEDIA_INPUT
 from ..util import user_cache_dir
 from .builtin import install_builtin_providers, install_configured_providers
 from .providers import (
+    PICTURES,
     Capability,
     Generated,
     Limits,
@@ -344,7 +346,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
 
 def _normalise_image(source: Path, output: Path, size: tuple[int, int]) -> tuple[tuple[int, int], bool]:
     try:
-        with Image.open(source) as image:
+        with Image.open(source, formats=PICTURES) as image:
             image.load()
             native = image.size
             normalised = ImageOps.fit(image.convert("RGB"), size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
@@ -408,6 +410,7 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     except (OSError, ValueError):
         return None
     _record_decision(ctx, metadata)
+    seed = metadata.get("seed", seed)
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
@@ -524,6 +527,7 @@ def image(
         refs_for_provider = sent_refs[: provider.limits.max_refs] if provider.limits.max_refs else ()
         if sent_refs and not refs_for_provider:
             notices.append(f"{provider.id} does not support image references; references were omitted")
+        used_seed = seed if provider.takes_seed(attempt_settings) else None  # a record names only a seed that was sent
         digest = _key(provider, safe_prompt, negative, (width, height), seed, refs_for_provider, attempt_settings)
         output = root / provider.id.replace(":", "-") / f"{digest}.png"
         if hit := _cached(output, safe_prompt, seed, notices, ctx):
@@ -547,7 +551,7 @@ def image(
                 **({"version": generated.version} if generated.version else {}),
                 "prompt": safe_prompt,
                 "negative": negative,
-                "seed": seed,
+                "seed": used_seed,
                 "generation_id": generated.id,
                 "size": [width, height],
                 "native_size": list(native_size),
@@ -567,7 +571,7 @@ def image(
                 False,
                 notices + generated.notices + metadata_notices,
                 safe_prompt,
-                seed,
+                used_seed,
                 generated.version,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
@@ -577,6 +581,9 @@ def image(
 
 MEDIA_SUFFIX = {Capability.VIDEO_CLIP: ".mp4", Capability.MUSIC: ".wav", Capability.VOICE: ".wav"}
 MAX_MEDIA_S = 600.0
+# What came back is another program's file, perhaps another computer's: only a container that holds its own pictures and
+# sound is opened. A play list, whatever it is called, would have ffmpeg copy the files of this computer that it names.
+MADE_INPUT = (*MEDIA_INPUT, "-protocol_whitelist", "file")
 
 
 def _media_ok(path: Path, capability: Capability) -> float:
@@ -584,7 +591,7 @@ def _media_ok(path: Path, capability: Capability) -> float:
     from ..media import audio_streams, probe, video_stream  # noqa: PLC0415 - ffprobe only when media is generated
 
     try:
-        info = probe(path)
+        info = probe(path, *MADE_INPUT)
         duration = float(info["format"]["duration"])
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"output is not decodable media: {e}") from e
@@ -598,17 +605,16 @@ def _media_ok(path: Path, capability: Capability) -> float:
 
 
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
-    """Video: an .mp4 as delivered (remuxed if it came in another container). Audio: 48 kHz PCM WAV."""
+    """Video: its picture and sound as delivered, in an .mp4 that ffmpeg wrote here, so that nothing else in the file
+    reaches the steps that open it later. Audio: 48 kHz PCM WAV."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
-        with atomic_write(output) as temp:
-            shutil.copyfile(source, temp)
-        return
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
-        codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec = ["-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-c", "copy"]
+        if capability is not Capability.VIDEO_CLIP:
+            codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
         done = subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
+            ["ffmpeg", "-v", "error", "-nostdin", "-y", *MADE_INPUT, "-i", str(source), *codec, str(temp)],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -629,6 +635,7 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
     _record_decision(ctx, metadata)
+    seed = metadata.get("seed", seed)
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
@@ -671,6 +678,7 @@ def _generate_media(
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
             continue
+        used_seed = seed if provider.takes_seed(attempt_settings) else None
         own_refs = refs[: provider.limits.max_refs]
         if refs and not own_refs:
             notices.append(f"{provider.id} does not support image references; references were omitted")
@@ -720,7 +728,7 @@ def _generate_media(
                 **({"version": generated.version} if generated.version else {}),
                 "prompt": prompt,
                 "options": options,
-                "seed": seed,
+                "seed": used_seed,
                 "generation_id": generated.id,
                 "size": list(size),
                 "duration_s": round(actual, 3),
@@ -745,7 +753,7 @@ def _generate_media(
                 False,
                 notices + generated.notices + metadata_notices,
                 prompt,
-                seed,
+                used_seed,
                 generated.version,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run

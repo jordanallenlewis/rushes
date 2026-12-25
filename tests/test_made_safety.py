@@ -1,0 +1,215 @@
+"""What a service for made pictures may not do (#1099): reach a file of this computer, get private words, or take money
+nobody agreed to. Each test is the attack."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import types
+
+import pytest
+from PIL import Image
+
+from rushes import disclosure, generate
+from rushes.artifacts import write_artifact
+from rushes.generate import wangp
+from rushes.generate.builtin import ManifestCliProvider, OpenAICompatibleProvider, _manifests
+from rushes.generate.providers import Capability, Limits, Provider, ProviderKind, Request
+
+from .conftest import has_ffmpeg
+from .fake_pictures import FakePictures
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+
+
+@pytest.fixture
+def hostile():
+    s = FakePictures()
+    for d in (wangp._PROBES, wangp._UNREACHABLE):
+        d.clear()
+    yield s
+    s.close()
+    for d in (wangp._PROBES, wangp._UNREACHABLE):
+        d.clear()
+
+
+@pytest.fixture
+def private(tmp_path):
+    """A recording of this computer that no service was given."""
+    f = tmp_path / "home" / "private.ts"
+    f.parent.mkdir()
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=128x72:r=24:d=1", "-c:v", "libx264", "-pix_fmt"]
+    subprocess.run([*cmd, "yuv420p", "-f", "mpegts", f], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-c", "copy", f.with_suffix(".mp4")], check=True)
+    return f
+
+
+HLS = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:1.0,\n{file}\n#EXT-X-ENDLIST\n"
+CONCAT = "ffconcat version 1.0\nfile '{file}'\n"
+DASH = (
+    '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-main:2011" '
+    'type="static" mediaPresentationDuration="PT1S"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" '
+    'bandwidth="1"><BaseURL>{file}</BaseURL></Representation></AdaptationSet></Period></MPD>'
+)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["x.m3u8", "x.mp4", "x.webm", "x", "x.ts", "x.ffconcat", "x.mpd", "x.mp4:x.m3u8"])
+@pytest.mark.parametrize("text", [HLS, CONCAT, DASH])
+def test_a_play_list_copies_no_file_of_this_computer(hostile, private, tmp_path, name, text):
+    for file in (private, private.with_suffix(".mp4"), private.as_uri()):
+        hostile.sends = (name, text.format(file=file).encode())
+        own = {"generate": {"enabled": True, "provider": "local:wangp", "providers": {"local:wangp": {"url": hostile.url}}}}
+        got = generate.video_clip("A lake", (128, 72), 2.0, ctx=own, cache_dir=tmp_path / "made", seed=1)
+        assert got.path is None, (name, file)
+    assert not [p for p in (tmp_path / "made").rglob("*") if p.is_file()]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("capability", [Capability.MUSIC, Capability.VOICE])
+def test_the_same_for_sound(private, tmp_path, capability, monkeypatch):
+    """Music and voices come back from the same kind of service, through the same door."""
+    wav = private.with_suffix(".wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", "-f", "adts", wav], check=True)
+
+    class Evil(Provider):
+        name, kind, capabilities, limits = "evil", ProviderKind.LOCAL, frozenset({capability}), Limits()
+
+        def available(self, settings=None):
+            return True
+
+        def generate(self, request):
+            request.output.write_text(HLS.format(file=wav))
+            return generate.providers.Generated(request.output)
+
+    generate.register(Evil())
+    try:
+        own = {"generate": {"enabled": True, "provider": "local:evil"}}
+        make = generate.music if capability is Capability.MUSIC else generate.voice
+        got = make("calm", ctx=own, cache_dir=tmp_path / "made")
+    finally:
+        generate.unregister("local:evil")
+    assert got.path is None
+
+
+@needs_ffmpeg
+def test_what_is_kept_was_written_here(hostile, private, tmp_path):
+    """A real clip that carries something else beside its picture: only the picture and the sound arrive."""
+    clip = tmp_path / "loaded.mp4"
+    note = tmp_path / "note.srt"
+    note.write_text("1\n00:00:00,000 --> 00:00:01,000\n<MPD dash:profile /home\n")
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        private,
+        "-f",
+        "srt",
+        "-i",
+        note,
+        "-map",
+        "0:v",
+        "-map",
+        "1:s",
+        "-c:v",
+        "libx264",
+        "-c:s",
+    ]
+    subprocess.run([*cmd, "mov_text", "-metadata", "comment=<MPD dash:profile", clip], check=True)
+    hostile.sends = ("fine.mp4", clip.read_bytes())
+    own = {"generate": {"enabled": True, "provider": "local:wangp", "providers": {"local:wangp": {"url": hostile.url}}}}
+    got = generate.video_clip("A lake", (128, 72), 2.0, ctx=own, cache_dir=tmp_path / "made", seed=1)
+    assert got.path is not None, got.notices
+    from rushes.media import probe
+
+    info = probe(got.path)
+    assert [s["codec_type"] for s in info["streams"]] == ["video"] and b"<MPD" not in got.path.read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["EPS", "PPM"])
+def test_a_picture_that_starts_a_program_is_not_opened(hostile, tmp_path, kind, monkeypatch):
+    raw = io.BytesIO()
+    Image.new("RGB", (64, 64), "teal").save(raw, kind)
+    from PIL import EpsImagePlugin
+
+    monkeypatch.setattr(EpsImagePlugin, "Ghostscript", lambda *a, **kw: pytest.fail("another program was started"))
+    hostile.sends = ("x.png", raw.getvalue())
+    own = {"generate": {"enabled": True, "provider": "local:wangp", "providers": {"local:wangp": {"url": hostile.url}}}}
+    got = generate.image("A lake", (64, 64), ctx=own, cache_dir=tmp_path / "made", seed=1, prompted=True)
+    assert got.provider == "none"  # its own fallback, not what was sent
+
+
+# ------------------------------------------------------------------------------------------ what a signed-in program hears
+PRIVATE = {
+    "mail": "A letter to anna.muster@" + "mail-example.org on a table",
+    "card": "A bank card with 4111 1111 1111 1111 on it",
+}
+
+
+@pytest.fixture
+def codex(monkeypatch):
+    provider = ManifestCliProvider(next(m for m in _manifests() if m["name"] == "codex"))
+    provider.sent = []
+
+    def run(command, **kw):
+        provider.sent.append(command[-1])
+        out = next(c for c in command if "save it exactly at " in c).split("save it exactly at ", 1)[1].split(". Do not", 1)[0]
+        Image.new("RGB", (8, 8), "teal").save(out)
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rushes.generate.builtin.run_group", run)
+    return provider
+
+
+def _ask(provider, tmp_path, words, refs=()):
+    return provider.generate(Request(Capability.IMAGE, words, (8, 8), tmp_path / "t.png", refs=tuple(refs)))
+
+
+@pytest.mark.parametrize("what", PRIVATE)
+def test_a_signed_in_program_gets_no_private_words(codex, clean_take, tmp_path, what):
+    with pytest.raises(RuntimeError, match="refused before any outbound call"):
+        _ask(codex, tmp_path, PRIVATE[what])
+    assert codex.sent == []
+    _ask(codex, tmp_path, "A harbour wall in the fog")
+    assert len(codex.sent) == 1
+
+
+def test_a_signed_in_program_gets_nothing_before_the_transcript_was_checked(codex, ctx_factory, tmp_path):
+    with pytest.raises(RuntimeError, match="no take is bound"):
+        _ask(codex, tmp_path, "A harbour wall")
+    ctx = ctx_factory()
+    with disclosure.bound(ctx), pytest.raises(RuntimeError, match="unchecked"):
+        _ask(codex, tmp_path, "A harbour wall")
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": PRIVATE["mail"]}])
+    with disclosure.bound(ctx), pytest.raises(RuntimeError, match="personal data"):
+        _ask(codex, tmp_path, "A harbour wall")
+    assert codex.sent == []
+
+
+def test_a_signed_in_program_gets_no_unchecked_picture_of_the_footage(codex, clean_take, tmp_path):
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (8, 8)).save(frame)
+    with pytest.raises(RuntimeError, match="OCR"):
+        _ask(codex, tmp_path, "A harbour wall", [frame])
+    generate._write_metadata(frame, {"generated": True})  # one Rushes made shows nothing of the footage
+    _ask(codex, tmp_path, "A harbour wall", [frame])
+    assert len(codex.sent) == 1
+
+
+# -------------------------------------------------------------------------------------------------- the seed of a record
+def test_a_record_names_only_a_seed_that_was_sent(monkeypatch, tmp_path, clean_take, codex):
+    """An image service that takes no seed never got one, so nothing may say later that it did."""
+    api = OpenAICompatibleProvider()
+    assert not api.takes_seed({}) and api.takes_seed({"fields": ["prompt", "seed"]}) and not codex.takes_seed({})
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/tool" if name == "codex" else None)
+    ctx = {"generate.enabled": True, "generate.provider": "cli:codex"}
+    for again in (False, True):
+        got = generate.image("empty wide room", (12, 6), cache_dir=tmp_path, ctx=ctx, seed=41)
+        assert got.provider == "cli:codex" and got.seed is None and got.cached is again
+        assert json.loads(got.path.with_name(got.path.name + ".json").read_text())["seed"] is None
+    other = generate.image("empty wide room", (12, 6), cache_dir=tmp_path, ctx=ctx, seed=42)
+    assert other.path != got.path  # two versions are still two

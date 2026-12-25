@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 import jsonschema
 
+from . import net
 from .agent.detect import TEXT_PROGRAMS
 from .util import extract_json, is_loopback, log
 
@@ -274,7 +275,7 @@ class Provider:
         key = self._key()
         if key:
             headers["authorization"] = f"Bearer {key}"
-        opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
+        opener = _DIRECT if is_loopback(base) else net.opener(base)
 
         def post(doc: dict, constrained: bool) -> dict:
             req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
@@ -343,6 +344,8 @@ class Provider:
         opts: dict[str, Any] = {"timeout": float(self.cfg.get("timeout", 300))}
         if "max_retries" in self.cfg:  # the studio's connection test must end within its timeout, not three of them
             opts["max_retries"] = int(self.cfg["max_retries"])
+        # its client would follow a redirect to any address, and leave the key in the headers (rushes.net)
+        opts["http_client"] = anthropic.DefaultHttpxClient(follow_redirects=False)
         client = anthropic.Anthropic(api_key=key, **opts) if key else anthropic.Anthropic(**opts)
         extra: dict[str, Any] = {}
         if schema is not None:  # a forced tool call: its input is the reply, constrained to the schema
@@ -546,14 +549,7 @@ DETECT_ENV = "RUSHES_LLM_DETECT"  # "0" turns loopback detection off for the pro
 DEFAULT_LOCAL_URLS = ("http://127.0.0.1:8080/v1", "http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1")
 
 
-class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
-        if not is_loopback(newurl):
-            return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
+_DIRECT = net.opener("http://127.0.0.1")  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
 _LOADING: set[str] = set()  # servers whose last answer was that their model is being loaded
 _WAITED: set[str] = set()  # servers that did not finish loading within the full wait: only looked at briefly from then on
@@ -593,7 +589,7 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
         hit = _PROBES.get(key)
         if hit and now - hit[0] < PROBE_TTL_S and not (hit[3] and wake > timeout):
             return hit[1], hit[2]
-    opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
+    opener = _DIRECT if is_loopback(base) else net.opener(base)
     up, model, silent = False, None, False
     windows = {}
     try:

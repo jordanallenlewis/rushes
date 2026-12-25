@@ -1,0 +1,1 @@
+A key never follows a redirect to another server. AI services, image services, WanGP and a remote worker set by address are all asked in one way now, which stops when the server points to another address, and says which one.

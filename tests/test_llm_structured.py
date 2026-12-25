@@ -111,7 +111,7 @@ def test_anthropic_uses_a_forced_tool_schema(monkeypatch, cleared):
         def __init__(self, **_kw):
             self.messages = Messages()
 
-    mod = types.SimpleNamespace(Anthropic=Client, APIError=Exception)
+    mod = types.SimpleNamespace(Anthropic=Client, APIError=Exception, DefaultHttpxClient=lambda **kw: kw)
     monkeypatch.setitem(sys.modules, "anthropic", mod)
     p = llm.Provider({"provider": "anthropic", "model": "m"})
     assert llm.ask_json(p, "s", "u", SCHEMA) == json.loads(GOOD)

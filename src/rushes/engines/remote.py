@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .. import filters
+from .. import filters, net
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
@@ -694,9 +694,15 @@ class Client:
         try:
             if self.cfg.pin:  # a paired worker: only the certificate pinned at pairing (rushes.lan)
                 return lan.opener(self.cfg.pin).open(req, timeout=timeout)
-            return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 - scheme checked in config_from_env
+            return net.opener(self.cfg.url).open(req, timeout=timeout)
         except urllib.error.HTTPError as e:
             raise self._http_error(e, method, path) from e
+        except net.OtherOrigin as e:  # the token stays with the worker it is for
+            raise EngineError(
+                "unavailable",
+                redact_url(f"remote worker {display_url(self.cfg.url)}: {e}"),
+                fix="set RUSHES_REMOTE_URL to the address the worker itself answers on",
+            ) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             if isinstance(e, lan.CertificateChanged) or isinstance(getattr(e, "reason", None), lan.CertificateChanged):
                 raise EngineError(
