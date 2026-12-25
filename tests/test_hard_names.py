@@ -140,7 +140,8 @@ def test_a_refused_upload_says_what_is_wrong(studio):
 
     why = lambda n: studio.put(f"/api/takes/take1/upload/{n}", content=b"x", headers=AUTH).json()["error"]["message"]  # noqa: E731
     assert "is not a video or audio file Rushes reads" in why("notes.txt")
-    assert "not every computer can store the name" in why("a%3Ab.mp4")
+    assert "Rushes cannot use the file name 'a:b.mp4'" in why("a%3Ab.mp4")
+    assert "Rushes cannot use the file name '_a.mp4'" in why("_a.mp4")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows allows few of these names")

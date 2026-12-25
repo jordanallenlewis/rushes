@@ -1689,7 +1689,7 @@ def build_app(cfg: Config) -> Starlette:
         if not guard.media_name_ok(name):
             raise RushesError(
                 "usage",
-                f"not every computer can store the name {name!r}",
+                f"Rushes cannot use the file name {name!r}",
                 fix='rename the file: a shorter name, without / \\ : * ? " < > | and without a dot, dash or underscore in front',
             )
 
