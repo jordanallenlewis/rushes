@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import procs
-from ..hardware import EncoderChoice, mem_headroom_bytes, rss_mb, total_ram_gb
+from ..hardware import EncoderChoice, gpu_memory_mib, mem_headroom_bytes, rss_mb, total_ram_gb
 from ..util import log
 from .compose import WindowSources, compose_window
 from .windows import Window
@@ -47,8 +47,9 @@ KEEP_FREE_MB, KEEP_FREE_SHARE = 512.0, 0.05  # left alone for everything else on
 
 # What one ffmpeg takes, measured with FFmpeg 6.1 on H.264 at 180p, 1080p and 2160p with 1 to 8 files and 1 to 4
 # threads: the program, then pictures held, per output and per open recording (its decoder's own, and per thread).
-PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES = 110.0, 100.0, 7.0, 2.2
+PROGRAM_MB, OUT_PICTURES, READ_PICTURES, THREAD_PICTURES = 110.0, 100.0, 9.0, 2.2
 LAYER_PICTURES = 12.0  # an overlay: its decoder and the blend in full colour
+CARD_PICTURES, CARD_MB, CARD_SHARE = 24, 150.0, 0.7  # on the graphics card: per open recording, per program; of what is free
 
 # Filters that make a picture from that picture alone.
 ALONE = frozenset("colorbalance colorchannelmixer colorlevels curves eq exposure format lut lut3d lutrgb lutyuv".split())
@@ -72,6 +73,11 @@ def window_mb(w: Window, sources: WindowSources, read_mb: float, threads: int) -
         + files * (READ_PICTURES + THREAD_PICTURES * threads) * read_mb
         + layers * LAYER_PICTURES * S.width * S.height * 4 / 1e6
     )
+
+
+def _on_the_card(w: Window, sources: WindowSources, read_mb: float) -> float:
+    files = sum(s.path in sources.hwdec for which in ("base", "cam") for s in sources.runs(which, w.f0, w.f1))
+    return CARD_MB + files * CARD_PICTURES * read_mb if files else 0.0
 
 
 def splittable(sources: WindowSources) -> bool:
@@ -116,6 +122,8 @@ def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: float
         return Plan(windows)
     need = max(window_mb(w, sources, read_mb, THREADS) for w in parts)
     jobs = max(1, min(jobs, len(parts), int(ctx.memory_room_gb() * 1000 // need)))
+    if sources.hwdec and (memory := gpu_memory_mib("cuda")) and (most := max(_on_the_card(w, sources, read_mb) for w in parts)):
+        jobs = max(1, min(jobs, int(CARD_SHARE * memory[0] * 1.048576 // most)))
     if jobs == 1:
         # as it always was, unless that many decoder threads would not fit: then fewer pictures are held
         free = window_mb(windows[0], sources, read_mb, share + 1) <= ctx.memory_room_gb() * 1000
@@ -137,6 +145,11 @@ class _Room:
     ctx: Ctx
     ratio: float = 1.0
     running: list[_Job] = field(default_factory=list)
+
+    def claim(self) -> None:
+        """Tell the runner what the running windows take: it starts no other step into the same memory."""
+        if self.ctx.claim_gb is not None:
+            self.ctx.claim_gb(sum(j.need for j in self.running) * self.ratio / 1000)
 
     def look(self) -> float:
         """MB the running windows have still to take."""
@@ -166,6 +179,7 @@ def compose_all(
     total = sum(w.frames for w in windows)
     parts = [(folder / f"window_{i:04d}.mkv", w.frames) for i, w in enumerate(windows)]
     tally = [0] * len(windows)  # frames done per window: written by its own thread, summed by any
+    now = [0] * len(windows)  # the same as the running attempt counts: one made again starts at 0, the tally does not
 
     def said(i: int) -> None:  # window i and all before it are done
         w, dst = windows[i], parts[i][0]
@@ -177,10 +191,11 @@ def compose_all(
 
     def make(i: int, threads: int | None) -> None:
         def reached(n: float) -> None:
-            tally[i] = max(tally[i], min(int(n), windows[i].frames))
+            now[i] = min(int(n), windows[i].frames)
+            tally[i] = max(tally[i], now[i])
 
         def others() -> int:
-            return sum(tally) - tally[i]
+            return sum(tally) - now[i]
 
         report = ctx.events.piece(
             piece=i, pieces=len(windows), before=others, frames=windows[i].frames, total=total, span=span, check=reached
@@ -234,6 +249,7 @@ def _side_by_side(
                     job = _Job(procs.Group(run), need, alone)
                     room.running.append(job)
                     going[pool.submit(contextvars.copy_context().run, work, i, job, threads)] = (i, job)
+                room.claim()
                 over, _ = wait(going, timeout=LOOK_S, return_when=FIRST_COMPLETED)
                 room.look()
                 for f in over:

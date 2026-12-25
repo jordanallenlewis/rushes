@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 
 from .. import exposure_match
 from .. import redact as redact_mod
@@ -318,9 +319,9 @@ def compose_window(
     leaves the window short. It is then made once more, read from the start and with the last picture held to the planned
     length, and the log says so. A read that reports errors is damage, not an early end: it fails. ``threads``: at most
     this many for each decoder, the filters and the encoder (windows side by side, `rushes.render.several`)."""
-    n = w.frames
-    r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
-    if (r.returncode != 0 or got != n) and sources.hwdec:
+    n, card = w.frames, sources.hwdec
+    r, got = _write_window(w, sources, ass, enc, dst, threads=threads, hwdec=card)
+    if (r.returncode != 0 or got != n) and card:  # this window asked the card, whatever one beside it found out meanwhile
         log(f"render: window {w.f0}-{w.f1} did not come out with the GPU's decoder; the rest is decoded in software")
         sources.hwdec = {}
         r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
@@ -356,10 +357,11 @@ def _write_window(
     *,
     threads: int | None = None,
     to_the_end: bool = False,
+    hwdec: Mapping[str, tuple[list[str], str]] = MappingProxyType({}),
 ) -> tuple[subprocess.CompletedProcess, int]:
     """One attempt at `compose_window`: ffmpeg's result and the frames it wrote. ``dst`` stands only when both are right.
     ``to_the_end``: the recordings are read from their start and their last picture is held as long as it takes."""
-    S, n, hwdec = sources, w.frames, sources.hwdec
+    S, n = sources, w.frames
     W, H, fps = S.width, S.height, S.fps
     inputs: list[list[str]] = []
     g: list[str] = []

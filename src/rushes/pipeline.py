@@ -454,6 +454,8 @@ class Ctx:
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
     # ``room_gb()``: the memory the run's other stages leave this one, set by the runner for a running stage
     room_gb: Callable[[], float] | None = field(default=None, repr=False)
+    # ``claim_gb(gb)``: a running stage says what it takes now, when that is more than its placement claimed
+    claim_gb: Callable[[float], None] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
 
@@ -2153,6 +2155,7 @@ def _run(
                 _without_the_model(sctx, n, stages[n].engine, sctx.engines.select(stages[n].engine))
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
+        sctx.claim_gb = lambda gb: ex.claim(n, max(gb, pl.mem_gb))
         sctx.room_gb = lambda: rules["budget_gb"] - sum(p.mem_gb for m, p in ex.running().items() if m != n and not p.free)
         try:
             compute = importlib.import_module(".compute", __package__)
@@ -2164,6 +2167,7 @@ def _run(
             sctx.on_backend = None
             sctx.park = None
             sctx.room_gb = None
+            sctx.claim_gb = None
 
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
     ex = Executor(

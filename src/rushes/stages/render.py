@@ -423,7 +423,11 @@ def window_path(
         )
     planned = len(windows)
     sources.hwdec = hwdec.exact(ctx, [s.path for _, s in base if s.path == ing["main"]] + ([ing["cam"]] if cam else []))
-    read_mb = several.picture_mb(int(vs.get("width") or 1920), int(vs.get("height") or 1080), str(src_pix or "yuv420p"))
+    streams = [vs, *([video_stream(probe(ing["cam"])) or {}] if cam else [])]
+    read_mb = max(
+        several.picture_mb(int(s.get("width") or 1920), int(s.get("height") or 1080), str(s.get("pix_fmt") or "yuv420p"))
+        for s in streams
+    )
     todo = several.plan(ctx, windows, sources, read_mb)
     windows = todo.windows  # the long ones in parts
     # windows are most of the work; the delivery encode is the last fifth

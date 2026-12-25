@@ -199,10 +199,14 @@ def test_pieces_that_take_more_than_reckoned_hold_the_next_back(ctx, monkeypatch
 
 
 def test_a_piece_the_system_stopped_is_made_again_alone(ctx, tmp_path, monkeypatch):
-    killed = []
+    killed, told = [], []
+    monkeypatch.setattr(E, "PIECE_EVERY_S", 0.0)
+    monkeypatch.setattr(ctx.events, "progress", lambda **k: told.append(k["frames"]))
 
     def act(w):
-        time.sleep(0.02)
+        for n in range(1, 31):
+            time.sleep(0.001)
+            E.tick(n)
         if w.f0 == 60 and not killed:
             killed.append(w.f0)
             e = StageFailed("window 60-90 failed:")
@@ -214,6 +218,7 @@ def test_a_piece_the_system_stopped_is_made_again_alone(ctx, tmp_path, monkeypat
     fake = Fake(monkeypatch, act)
     _, parts = run(ctx, windows_of(8), tmp_path)
     assert killed and fake.order.count(60) == 2 and len(parts) == 8
+    assert told == sorted(told)  # the second attempt does not count back
 
 
 def test_the_reckoning_covers_what_a_window_takes(ctx, tmp_path):
@@ -262,6 +267,8 @@ def test_progress_and_the_live_picture_go_forward(ctx, tmp_path, monkeypatch):
     assert ends[-1]["fraction"] == pytest.approx(0.8)
     shown = [k["t_out"] for what, k in got if what == "frame"]
     assert shown == sorted(shown) and len(shown) == 8
+    told = [k["frames"] for what, k in got if what == "progress"]
+    assert told == sorted(told)
     inside = [k["frames"] for what, k in got if what == "progress" and k.get("piece") is None]
     assert max(inside) > 60 and max(inside) <= 240  # the windows beside each other count together
 
@@ -364,3 +371,96 @@ def test_a_window_the_card_fails_is_made_in_software(tmp_path, monkeypatch):
     monkeypatch.setattr(ff, "ffmpeg", ffmpeg)
     compose_window(Window(0.0, 2.0, 0, 60, ()), S, None, ENC, tmp_path / "w.mkv")
     assert commands[0].count("cuda") == 2 and "cuda" not in commands[1] and S.hwdec == {}
+
+
+@ffmpeg_only
+def test_several_windows_the_card_fails_at_once_are_all_made_in_software(ctx, tmp_path, monkeypatch):
+    from rushes.render import ff
+
+    take = tmp_path / "take.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=8", "-pix_fmt", "yuv420p", "-c:v", "libx264", take)
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source(str(take), 0, 240))])
+    S.hwdec = {str(take): (["-hwaccel", "cuda"], "yuv420p")}
+    real, together = ff.ffmpeg, threading.Barrier(4, timeout=20)
+
+    def ffmpeg(cmd, **k):
+        if "cuda" in map(str, cmd):
+            together.wait()  # all four have asked the card before the first one fails
+            return subprocess.CompletedProcess(cmd, 1, "", "no device")
+        return real(cmd, **k)
+
+    monkeypatch.setattr(ff, "ffmpeg", ffmpeg)
+    todo = several.plan(ctx, windows_of(4), S, 0.1)
+    assert todo.jobs == 4
+    parts = several.compose_all(ctx, todo, S, None, ENC, tmp_path, (0.0, 0.8))
+    assert all(p.exists() for p, _ in parts) and S.hwdec == {}
+
+
+def test_the_cards_memory_limits_the_windows_too(ctx, monkeypatch):
+    S = plain(360)
+    S.hwdec = {"take.mp4": (["-hwaccel", "cuda"], "yuv420p")}
+    per = several.CARD_MB + several.CARD_PICTURES * 12.0
+    monkeypatch.setattr(several, "gpu_memory_mib", lambda backend: (round(2.5 * per / several.CARD_SHARE / 1.048576), 24000))
+    assert several.plan(ctx, windows_of(12), S, 12.0).jobs == 2
+    monkeypatch.setattr(several, "gpu_memory_mib", lambda backend: None)
+    assert several.plan(ctx, windows_of(12), S, 12.0).jobs == 4
+
+
+# --------------------------------------------------------------------------------------------- inside a real render
+@ffmpeg_only
+def test_the_render_step_makes_its_windows_side_by_side(tmp_path, monkeypatch):
+    from .test_render_timing import _render
+
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 4)
+    monkeypatch.setattr(several, "SPLIT_S", 0.5)
+    asked, spans, real = [], [], several.compose_window
+    monkeypatch.setattr("rushes.stages.render.hwdec.exact", lambda c, paths: asked.append(set(paths)) or {})
+
+    def timed(*a, **k):
+        t = time.monotonic()
+        real(*a, **k)
+        spans.append((t, time.monotonic()))
+
+    monkeypatch.setattr(several, "compose_window", timed)
+    _edl, master, _mp4 = _render(tmp_path, windows=True)
+    assert asked == [{str(tmp_path / "take" / "take.mp4")}]
+    assert master["parts_bytes"] > 0 and master["windows"] == 3 and len(spans) > 3
+    edges = sorted([(a, 1) for a, _ in spans] + [(b, -1) for _, b in spans])
+    now = most = 0
+    for _, step in edges:
+        now += step
+        most = max(most, now)
+    assert 2 <= most <= 4
+
+
+def test_the_runner_shares_the_memory_between_the_steps(tmp_path, monkeypatch):
+    """Two steps at once: each is told what the other leaves, and what a step claims later counts for the other."""
+    from rushes.pipeline import REGISTRY, Stage, load_stages
+    from rushes.pipeline import run as run_all
+
+    prof = load("talking-head", hardware="cpu")
+    prof.values.update({"hardware.max_memory_gb": 10.0, "hardware.parallel": 2})
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
+    both, claimed, seen = threading.Barrier(2, timeout=20), threading.Event(), {}
+
+    def one(c):
+        both.wait()
+        seen["one"] = c.memory_room_gb()
+        c.claim_gb(6.0)
+        claimed.set()
+        both.wait()
+        (c.outdir / "one.txt").write_text("x")
+
+    def two(c):
+        both.wait()
+        claimed.wait(20)
+        seen["two"] = c.memory_room_gb()
+        both.wait()
+        (c.outdir / "two.txt").write_text("x")
+
+    load_stages()
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 4)
+    monkeypatch.setitem(REGISTRY, "plan", Stage("plan", one, [], [], ["one.txt"], "one", mem_gb=1.0))
+    monkeypatch.setitem(REGISTRY, "retakes", Stage("retakes", two, [], [], ["two.txt"], "two", mem_gb=3.0))
+    assert run_all(ctx, only=["retakes", "plan"])
+    assert seen == {"one": 7.0, "two": 4.0}

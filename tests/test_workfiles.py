@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from collections import namedtuple
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -109,6 +111,7 @@ def test_a_number_that_was_given_to_a_newer_program_does_not_keep_old_files(ctx_
 
 def test_what_goes_is_said_before_it_goes(ctx_factory, dead, monkeypatch):  # noqa: F811
     ctx = ctx_factory()
+    more = [put(ctx.w(f"scratch/skin-{dead}-{k:04d}.mkv")) for k in range(9)]
     f = put(ctx.w(f"scratch/foreground-{dead}-0001.mkv"), 2_000_000)
     old = put(ctx.w("ranges/e/aa.mkv"), 1_000_000)
     lines = []
@@ -116,7 +119,12 @@ def test_what_goes_is_said_before_it_goes(ctx_factory, dead, monkeypatch):  # no
     ctx.profile.values["cache.take_ranges_max_gb"] = 0
     WF.before_run(ctx)
     assert [there for _, *there in lines] == [[True, True]] * 2 and not f.exists() and not old.exists()
-    assert f.name in lines[0][0] and "2.0 MB" in lines[0][0] and "ranges/e/aa.mkv" in lines[1][0] and "1.0 MB" in lines[1][0]
+    assert (
+        all(p.name in lines[0][0] for p in (f, *more))
+        and "2.0 MB" in lines[0][0]
+        and "ranges/e/aa.mkv" in lines[1][0]
+        and "1.0 MB" in lines[1][0]
+    )
 
 
 # ---------------------------------------------------------------------------------------------------------- the ranges
@@ -190,6 +198,68 @@ def test_a_file_the_shared_cache_holds_as_well_is_not_counted_as_freed(ctx_facto
     b = put(ctx.w("ranges/e/bb.mkv"), 700)
     os.link(b, ctx.w("ranges/e/cc.mkv"))
     assert sum(i.bytes for i in WF.old_ranges(ctx.outdir, 0)) == 700
+
+
+def test_a_whole_run_keeps_its_ranges_and_the_next_one_drops_the_older(ctx_factory, monkeypatch):  # noqa: F811
+    """Through the runner: the same settings twice, `gc` between them, then other settings."""
+    ctx = ctx_factory()
+    ctx.profile.values["cache.take_ranges_max_gb"] = 0
+    asked = {"end": 10}
+
+    def step(c):
+        asked["path"] = Path(select("rangefake", c).run(FramesReq(c.take / "rush.mkv", 0, asked["end"], 30.0), c).path)
+        (c.outdir / "o.txt").write_bytes(asked["path"].read_bytes())
+
+    load_stages()
+    monkeypatch.setitem(REGISTRY, "plan", Stage("plan", step, [], [], ["o.txt"], "a step that asks for a range"))
+    assert run(ctx, only=["plan"], force=True)
+    first, result = asked["path"], (ctx.outdir / "o.txt").read_bytes()
+    assert main(["cache", "gc", str(ctx.take)]) == 0 and first.exists()  # in use
+    assert run(ctx, only=["plan"], force=True) and (ctx.outdir / "o.txt").read_bytes() == result and first.exists()
+    asked["end"] = 20
+    assert run(ctx, only=["plan"], force=True)
+    second = asked["path"]
+    assert second != first and first.exists()  # the run that replaces it may still be stopped
+    assert run(ctx, only=["plan"], force=True) and second.exists() and not first.exists()
+
+
+def test_a_project_of_an_older_version_keeps_what_its_last_run_used(ctx_factory):  # noqa: F811
+    """It has no list. What its last matte run was handed was linked then, the rest is older."""
+    ctx = ctx_factory()
+    old = put(ctx.w("ranges/e/old.mkv"))
+    time.sleep(0.05)
+    after = old.stat().st_ctime + 0.02
+    new = put(ctx.w("ranges/e/new.mkv"))
+
+    def state(**steps):
+        (ctx.outdir / "state.json").write_text(json.dumps({"stages": steps}))
+
+    row = {"status": "done", "secs": 1.0, "at": datetime.fromtimestamp(after + 6).astimezone().isoformat()}
+    state(matte=row)
+    assert [i.path for i in WF.old_ranges(ctx.outdir, 0)] == [old]
+    state(matte={**row, "status": "running"})  # stopped part way: nothing tells which it will ask for again
+    assert WF.old_ranges(ctx.outdir, 0) == []
+    WF.range_used(ctx.outdir, "matte", "e/old.mkv")
+    state(matte=row, bokeh=row)  # the new version ran the matte only: the depth ranges are still judged by their age
+    assert WF.old_ranges(ctx.outdir, 0) == []
+    state(matte=row)
+    assert [i.path for i in WF.old_ranges(ctx.outdir, 0)] == [new]
+    (ctx.outdir / "state.json").write_text("{")
+    assert WF.old_ranges(ctx.outdir, 0) == []
+
+
+def test_the_steps_name_their_files_after_their_process():
+    """Every writer into work/scratch is recognised as the owner of its file."""
+    found = []
+    for f in (Path(WF.__file__).parent).rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        found += re.findall(r'w\("scratch"\) / f"([^"]+)"', text)
+        found += re.findall(r'(?:prefix=|name = )f"([^"]*pid\{os\.getpid\(\)\}-)"', text)
+    names = [re.sub(r"\{[^{}]*\}", "x", n.replace("{os.getpid()}", "4711")) for n in found]
+    assert len(names) >= 8, names
+    for n in names:
+        m = WF._OWNER.search(n + "ab12")
+        assert m and "4711" in m.groups(), n
 
 
 # ------------------------------------------------------------------------------------------------- what is not touched
@@ -333,8 +403,10 @@ def test_the_last_render_says_how_large_this_one_will_be(tmp_path, monkeypatch):
 
 
 def test_the_warning_comes_before_the_first_step_works(ctx_factory, monkeypatch):  # noqa: F811
+    """Only the size of the disk and the length of the recording are made up."""
     ctx = ctx_factory()
-    monkeypatch.setattr(WF, "lack_of_space", lambda c, todo: f"This run is likely to need more ({todo})")
+    film(monkeypatch, 3600)
+    monkeypatch.setattr(WF.shutil, "disk_usage", lambda p: Disk(10**12, 0, 2 * 10**9))
     said, seen = [], []
     emit = ctx.events.emit
     monkeypatch.setattr(ctx.events, "emit", lambda what, stage, **k: (said.append((what, stage, k)), emit(what, stage, **k))[1])
@@ -344,6 +416,7 @@ def test_the_warning_comes_before_the_first_step_works(ctx_factory, monkeypatch)
         (c.outdir / "o.txt").write_text("x")
 
     load_stages()
-    monkeypatch.setitem(REGISTRY, "plan", Stage("plan", plan, [], [], ["o.txt"], "a small step"))
-    assert run(ctx, only=["plan"])
-    assert seen == [("plan", "This run is likely to need more (['plan'])", "warning")]
+    monkeypatch.setitem(REGISTRY, "render", Stage("render", plan, [], [], ["o.txt"], "a small step"))
+    assert run(ctx, only=["render"])
+    ((stage, text, kind),) = seen
+    assert stage == "render" and kind == "warning" and re.search(r"need about \d+\.\d\d GB .* 2\.00 GB are free", text)

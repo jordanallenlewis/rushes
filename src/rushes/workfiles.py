@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
@@ -33,6 +34,7 @@ import threading
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -198,16 +200,41 @@ def range_used(outdir: Path, step: str | None, name: str) -> None:
             _write_used(d, steps)
 
 
+RANGE_STEPS = ("matte", "bokeh", "spokentype")  # the steps that ask a range engine
+
+
+def _unlisted_since(outdir: Path, listed: Iterable[str]) -> float:
+    """Older versions kept no list. Every range a step is handed is linked anew, so what such a step uses is as young as
+    its last finished run: ranges from that moment on stay. The time from which they do (all of them when it cannot be
+    told, none when every step is listed or has never run)."""
+    f = Path(outdir) / "state.json"
+    if not f.exists():
+        return math.inf
+    try:
+        done = json.loads(f.read_text(encoding="utf-8"))["stages"]
+        rows = [done[s] for s in RANGE_STEPS if s in done and s not in listed]
+        if rows and os.name == "nt":  # a link changes no time there
+            return -math.inf
+        if any(r["status"] != "done" for r in rows):
+            return -math.inf
+        return min((datetime.fromisoformat(r["at"]).timestamp() - float(r["secs"]) - 5 for r in rows), default=math.inf)
+    except (OSError, ValueError, KeyError, TypeError):
+        return -math.inf
+
+
 def old_ranges(outdir: Path, max_gb: float) -> list[Item]:
     """The ranges the current settings do not use, oldest first, as many as must go for the folder to be within
     ``max_gb``. What is in use counts towards the limit and never goes."""
     d = _plain(outdir, RANGES)
     if d is None:
         return []
-    keep = {n for step in _read_used(d).values() for names in step.values() for n in names}
+    steps = _read_used(d)
+    keep = {n for step in steps.values() for names in step.values() for n in names}
+    since = _unlisted_since(outdir, steps)
     found = [p for sub in _entries(d) if not sub.is_symlink() and sub.is_dir() for p in _entries(sub) if p.name[0] != "."]
     total = sum(_size(p) for p in found)
-    free = sorted(_items(p for p in found if p.relative_to(d).as_posix() not in keep), key=lambda i: i.used)
+    free = _items(p for p in found if p.relative_to(d).as_posix() not in keep)
+    free = sorted((i for i in free if i.used < since), key=lambda i: i.used)
     out = []
     for item in free:
         if max_gb > 0 and total <= max_gb * 1e9:
@@ -242,8 +269,7 @@ def _gb(n: float) -> str:
 
 def _say(items: list[Item], outdir: Path, what: str) -> None:
     names = [i.path.relative_to(Path(outdir) / "work").as_posix() for i in items]
-    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
-    log(f"cleaning up {len(items)} {what} ({_gb(sum(i.bytes for i in items))} come free): {', '.join(names[:5])}{more}")
+    log(f"cleaning up {len(items)} {what} ({_gb(sum(i.bytes for i in items))} come free): {', '.join(names)}")
 
 
 def _remove(items: list[Item]) -> int:

@@ -67,6 +67,18 @@ def test_a_read_that_starts_while_nothing_changes_shows_the_picture_that_stood(t
     assert window(rec, 180, 92, tmp_path / "w.mkv") == want
 
 
+@pytest.mark.parametrize("rate", ["30000/1001", "24000/1001", "25/1", "60000/1001"])
+def test_other_frame_rates_read_the_same_pictures(tmp_path, rate):
+    a, b = map(int, rate.split("/"))
+    rec = screen(tmp_path / "screen.mkv", 9.3)
+    whole = grey("-i", rec, "-vf", cfr_filter(a / b))
+    for f0 in (37, 200):
+        want = (whole + [whole[-1]] * 900)[f0 : f0 + 90]
+        S = WindowSources(a / b, rate, W, H, "yuv420p", [(0, Source(str(rec), f0, 90))])
+        compose_window(Window(0, 90 * b / a, 0, 90, ()), S, None, mezzanine_encoder("ffv1", "yuv420p"), tmp_path / "w.mkv")
+        assert grey("-i", tmp_path / "w.mkv") == want
+
+
 def test_the_steps_beside_the_render_read_the_same_pictures(tmp_path):
     """The matte, skin, bokeh and the close-ups lie over the render's frames: they start in the same still stretch."""
     from rushes.engines.matte import decode_range
