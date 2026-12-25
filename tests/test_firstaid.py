@@ -318,6 +318,40 @@ def test_the_full_disk_of_another_computer_is_not_this_one():
     assert not firstaid.disk_full(EngineError("unavailable", "worker gpu1: No space left on device"))
 
 
+@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
+def test_a_command_for_another_computer_stays(how, installed):
+    installed(how)
+    for text in ("(pip install -U rushes on the worker machine)", "run pip install 'rushes[asr]' on the worker machine"):
+        assert firstaid.fit(text) == text
+
+
+def test_the_studio_step_of_pipx_takes_no_kept_build(installed, monkeypatch):
+    """pipx and pip keep the wheel that was built without Node.js, and would install it again."""
+    from rushes import newest
+
+    installed("pipx")
+    git = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "b", "commit_id": "a" * 40}}
+    monkeypatch.setattr(newest, "_direct", lambda: git)
+    want = 'pipx runpip rushes install --force-reinstall --no-deps --no-cache-dir "git+https://example.org/r@b"'
+    assert firstaid.studio_step() == want
+
+
+def test_a_pipe_that_breaks_inside_is_still_an_error(monkeypatch, capsys):
+    def broken(args):
+        raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr("rushes.cli.cmd_stages", broken)
+    assert main(["stages", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["kind"] == "internal"
+
+
+def test_a_run_without_the_captions_step_needs_no_caption_filter(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(firstaid, "ffmpeg_can", lambda name: False)
+    for change in ('stages.skip=["captions"]', "captions.mode=off"):
+        main(["run", str(tmp_path), "--set", change])
+        assert "cannot draw captions" not in capsys.readouterr().err, change
+
+
 @pytest.mark.parametrize(
     ("how", "step"), [("pipx", "pipx reinstall rushes"), ("uv", "uv tool upgrade --reinstall --no-cache rushes")]
 )
@@ -361,7 +395,7 @@ def test_an_ffmpeg_without_captions_is_said_before_the_work(tmp_path, monkeypatc
     monkeypatch.setattr(firstaid, "ffmpeg_can", lambda name: False)
     assert main(["run", str(tmp_path)]) == 127
     err = capsys.readouterr().err
-    assert "cannot draw captions" in err and "\nfix: " in err and "captions.burn=false" in err
+    assert "cannot draw captions" in err and "\nfix: " in err and "captions.mode=off" in err
     assert not (tmp_path / "_rushes").exists()
 
 
@@ -373,7 +407,7 @@ def test_a_step_that_misses_the_caption_filter_says_so(ctx_factory, monkeypatch)
     ctx = ctx_factory()
     assert not pipeline.run(ctx, only=["render"])
     state = pipeline.load_state(ctx)["stages"]["render"]
-    assert "cannot draw captions" in state["error"] and "captions.burn=false" in state["fix"]
+    assert "cannot draw captions" in state["error"] and "captions.mode=off" in state["fix"]
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

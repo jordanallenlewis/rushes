@@ -330,7 +330,7 @@ jobs:
     name: Open or update the "Nightly build failing" issue
     needs: [check, test, build, image, release]
     # cancelled: a job past its limit, or one that never got a runner; nothing was published then either
-    if: (failure() || cancelled()) && !inputs.tests_only
+    if: always() && !inputs.tests_only && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     permissions: {issues: write, actions: read}
     timeout-minutes: 10

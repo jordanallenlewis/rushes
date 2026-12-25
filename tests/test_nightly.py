@@ -128,7 +128,8 @@ def test_every_system_and_python_gates_the_nightly():
 
 
 def test_a_run_of_the_tests_alone_publishes_nothing():
-    assert WF["jobs"]["report-failure"]["if"] == "(failure() || cancelled()) && !inputs.tests_only"
+    told = WF["jobs"]["report-failure"]["if"]  # also about a job past its limit, which GitHub calls cancelled
+    assert "!inputs.tests_only" in told and "'failure'" in told and "'cancelled'" in told
     for name in ("build", "release", "image"):  # they need the build, which this run does not have
         assert WF["jobs"][name].get("if") == "needs.check.outputs.build == 'true'" or "build" in WF["jobs"][name]["needs"]
     gate = WF["jobs"]["check"]["steps"][-1]["run"]

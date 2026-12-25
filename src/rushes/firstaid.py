@@ -73,7 +73,7 @@ def no_captions() -> RushesError:
     fix = ffmpeg_step()
     if sys.platform not in ("darwin", "win32"):  # a build of one's own comes before the good one of the system
         fix = f"use the ffmpeg of your system instead of {shutil.which('ffmpeg') or 'this one'} ({ffmpeg_step()})"
-    fix += "; or run without them: --set captions.burn=false"
+    fix += "; or run without them: --set captions.mode=off"
     return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", fix=fix)
 
 
@@ -200,8 +200,8 @@ def explain(e: BaseException) -> RushesError | None:
 # ---------------------------------------------------------------------------------- commands for this very installation
 # Not matched: a command that names its own python or environment already (``fit`` ran before), and one for another computer.
 _PIP = re.compile(
-    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?!--python )(?P<up>-U |--upgrade )?"
-    r"(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?(?! on the worker)"
+    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?!--python )(?![^)\n]* on the worker)(?P<up>-U |--upgrade )?"
+    r"(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?"
 )
 _IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.)?")
 _PLAYWRIGHT = re.compile(r"(?<!-m )\bplaywright install\b")
@@ -304,12 +304,11 @@ def studio_step() -> str:
     how = method()
     if how == "source":
         return "npm --prefix ui ci; npm --prefix ui run build"
-    if how == "pipx":
-        return "pipx reinstall rushes"
     if how == "uv":
         return "uv tool upgrade --reinstall --no-cache rushes"
     vcs, url = newest._direct().get("vcs_info") or {}, newest._direct().get("url")  # noqa: SLF001
-    if how == "pip" and url and vcs.get("vcs") == "git":
+    if how in ("pip", "pipx") and url and vcs.get("vcs") == "git":
         ref = vcs.get("requested_revision") or vcs.get("commit_id")
+        # without the caches: they keep the wheel that was built without Node.js
         return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "git+{url}@{ref}"')
-    return "install Rushes again the way you did"
+    return "pipx reinstall rushes" if how == "pipx" else "install Rushes again the way you did"

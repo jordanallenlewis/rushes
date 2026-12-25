@@ -186,7 +186,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     whole = not (args.from_ or args.to or args.only)
-    burned = prof.get("captions.burn", True) and prof.get("captions.mode", "running") != "off"
+    burned = prof.get("captions.mode", "running") != "off" and "captions" not in (prof.get("stages.skip") or [])
     if whole and burned and not firstaid.ffmpeg_can("ass"):
         raise firstaid.no_captions()  # now, not when everything else is done
     outdir = _outdir(take, prof.name, args.out)
@@ -3722,10 +3722,10 @@ def main(argv: list[str] | None = None) -> int:
         code = int(args.fn(args) or 0)
         sys.stdout.flush()
         return code
-    except BrokenPipeError:  # `rushes doctor | head`: the reader has seen enough
-        with contextlib.suppress(OSError, ValueError):
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        return 141
+    except BrokenPipeError as e:
+        if _reader_gone():
+            return 141
+        err = _as_error(e)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
         err = _as_error(e)
     if _Parser.json_mode:
@@ -3733,6 +3733,19 @@ def main(argv: list[str] | None = None) -> int:
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(fit(prefix + err.message + (f"\nfix: {err.fix}" if err.fix and err.fix not in err.message else "")), file=sys.stderr)
     return EXIT[err.envelope_kind]
+
+
+def _reader_gone() -> bool:
+    """``rushes doctor | head``: whoever read our output has seen enough. Not so when another program's pipe broke."""
+    import select  # noqa: PLC0415
+
+    with contextlib.suppress(OSError, ValueError, AttributeError):  # no poll on Windows, no descriptor in a test
+        poll = select.poll()
+        poll.register(sys.stdout.fileno(), select.POLLOUT)
+        if any(events & select.POLLERR for _, events in poll.poll(0)):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # what is left goes nowhere
+            return True
+    return False
 
 
 def _read_bounded(name: str, limit: int) -> bytes:

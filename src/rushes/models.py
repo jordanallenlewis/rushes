@@ -161,10 +161,11 @@ def _room(need: int, what: str, root: Path) -> None:
     there = next(p for p in (root, *root.absolute().parents) if p.exists())
     free = shutil.disk_usage(there).free
     if free < need + SPARE_BYTES:
+        other = ", or set RUSHES_MODELS to a folder on another disk" if models_dir() in (root, *root.parents) else ""
         raise RushesError(
             "stage_failed",
             f"There is not enough free space for {what}: it needs {(need + SPARE_BYTES) / 1e6:.0f} MB, and {there} has {free / 1e6:.0f} MB.",
-            fix="free some space, or set RUSHES_MODELS to a folder on another disk, then run the same command again",
+            fix=f"free some space{other}, then run the same command again",
         ) from OSError(errno.ENOSPC, "not enough free space")  # the studio goes by the number
 
 

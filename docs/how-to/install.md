@@ -373,7 +373,7 @@ way by itself. If a run still ends with this line, run it again: the finished st
 
 Nothing is lost: free some space and run the same command again; finished steps are kept. `rushes cache gc --max-gb 1`
 empties most of Rushes' own cache, and `rushes project delete <take> --all --permanent` removes the videos Rushes made of a take, for good; the recording
-stays. To
+stays. What you deleted before waits in the trash for 7 days: `rushes project trash <take> --empty --days 0`. To
 keep the models on another disk, set `RUSHES_MODELS` to a folder there before `rushes models fetch --core`.
 
 If the install itself stops with `No space left on device`, `pip` may have run out of room in the folder for temporary
