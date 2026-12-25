@@ -245,7 +245,7 @@ def lift_for_text(
         """Why a place above the usual one is not surely clear for cue ``i``, in words for the top; "" when it is."""
         p, ks, box = placed[i], shown[i], at(placed[i], base)
         if on_large(p, base):
-            return "the large spoken words are there"
+            return "large spoken words stand there for a part of the time"
         if base >= float(p["baseline"]) - EPS or blocked(p, base):
             return "there is no room at the top"
         if any(covers_text(box, known(k)) for k in ks):

@@ -1363,7 +1363,7 @@ def picture_tails(
     r: Reading,
     runtime: float | None,
     pictures: Sequence[float],
-    frs: Sequence[Sequence[int]],
+    frs: Sequence[Sequence],
 ) -> dict[int, tuple[int, int]]:
     """``{cue: (f0, f1)}``: the frames after a picture change that ``align_to_pictures`` cut a cue short at while its
     last word was still being said. The caption does not blank there: the same line goes on over the new picture
@@ -2321,6 +2321,9 @@ def _large_words(ctx: Ctx) -> list[dict]:
     return list((load(ctx) or {}).get("groups") or [])
 
 
+ACCENT_EM = 0.5  # a capital's marks ("Über") reach at most this far above a block of large type, in font sizes (Anton: 0.47)
+
+
 def _shown_large(own: Sequence[int] | None, group: dict) -> bool:
     """Whether the large type ``group`` shows words of the cue with the source words ``own`` (first, last): the burned line
     steps aside for it (`step_aside`), so the two never stand there together."""
@@ -2330,14 +2333,22 @@ def _shown_large(own: Sequence[int] | None, group: dict) -> bool:
 def large_boxes(
     k: int, spans: Sequence, frames: Sequence[Sequence], tails: dict[int, tuple[int, int]], groups: list[dict], gap: int
 ) -> list[list[float]]:
-    """Where large type stands while the line of cue ``k`` shows, or the end of the line before, which runs on over the next
-    picture in the place of cue ``k`` (``tails``: `picture_tails`). A line may last until the next one starts (``gap``)."""
+    """Where large type stands while the line of cue ``k`` shows, its end that runs on over the next picture, or that end of
+    the line before, which stands in the place of cue ``k`` (``tails``: `picture_tails`; such an end does not step aside).
+    A line may last until the next one starts (``gap``). A box reaches up to the accents on its first line."""
     f0, f1 = frames[k][:2]
     if k + 1 < len(frames) and frames[k + 1][0] - f1 <= gap:
         f1 = frames[k + 1][0]
-    a, b = tails.get(k - 1, (0, 0))
+    ends = [tails[j] for j in (k - 1, k) if j in tails]
     seen = lambda g, x, y: g["f0"] < y and x < g["f1"]  # noqa: E731
-    return [g["box"] for g in groups if seen(g, f0, f1) and not _shown_large(spans[k], g) or seen(g, a, b)]
+    met = [g for g in groups if seen(g, f0, f1) and not _shown_large(spans[k], g) or any(seen(g, a, b) for a, b in ends)]
+    out = []
+    for g in met:
+        x, y, w, h = g["box"]
+        marks = [t["size"] for t in g["words"] if t["line"] == 0 and any(c.isupper() and not c.isascii() for c in t["text"])]
+        up = ACCENT_EM * max(marks, default=0.0)
+        out.append([x, y - up, w, h + up])
+    return out
 
 
 def step_aside(

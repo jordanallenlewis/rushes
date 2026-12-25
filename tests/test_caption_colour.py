@@ -486,15 +486,20 @@ def test_the_large_words_that_a_line_meets_are_found():
     from rushes.stages.captions import large_boxes
 
     spans, frames = [(0, 1), (2, 4), None], [(0, 30, []), (40, 80, []), (82, 120, [])]
-    group = lambda w0, w1, f0, f1: {"w0": w0, "w1": w1, "f0": f0, "f1": f1, "box": [w0]}  # noqa: E731
+    group = lambda w0, w1, f0, f1: {"w0": w0, "w1": w1, "f0": f0, "f1": f1, "box": [0.1, 0.3, 0.5, 0.2], "words": []}  # noqa: E731
     meets = lambda k, g, tails=(): bool(large_boxes(k, spans, frames, dict(tails), [g], 2))  # noqa: E731
     before = group(0, 1, 5, 45)
     assert not meets(0, before) and meets(1, before) and not meets(2, before)
     assert not meets(1, group(0, 1, 5, 40)) and not meets(1, group(4, 9, 50, 60))  # gone in time; its own words
     assert meets(1, group(9, 9, 81, 90)) and not meets(1, group(9, 9, 82, 90))  # it may last until the next one starts
-    assert meets(2, group(5, 6, 82, 90))  # a line changed by hand has no words of its own: it does not step aside
+    assert meets(2, group(5, 6, 82, 90))  # a line whose words are not known does not step aside
     ends = group(0, 1, 5, 36)  # the end of the first line, over the next picture, stands where the second one goes
     assert not meets(1, ends) and meets(1, ends, {0: (30, 38)}) and not meets(1, ends, {0: (36, 38)})
+    own = group(5, 6, 121, 130)  # the last line has no next place: its end runs on in its own
+    assert not meets(2, own) and meets(2, own, {2: (120, 126)})
+    words = [{"text": "Über", "line": 0, "size": 0.2}, {"text": "É", "line": 1, "size": 0.3}]
+    (box,) = large_boxes(1, spans, frames, {}, [before | {"words": words}], 2)  # the marks stand above the block
+    assert box == pytest.approx([0.1, 0.3 - 0.1, 0.5, 0.2 + 0.1])
 
 
 @needs_ocr
