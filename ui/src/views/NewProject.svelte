@@ -37,6 +37,7 @@
   interface Upload { name: string; size: number; sent: number; state: 'waiting' | 'sending' | 'done' | 'failed'; error?: string; }
   let uploads = $state<Upload[]>([]); let announce = $state(''); let dragging = $state(false); let fileInput = $state<HTMLInputElement | null>(null);
   let arrived = $state<HereFile[]>([]); // recordings that are with the server and wait for a project
+  $effect(() => { if (!take && app.caps.imports) app.client.imports().then((i) => { arrived = i.here ?? []; }, () => {}); });
   let importing = $state(false); // the server is copying a file into this project
   let advancedOpen = $state(false);
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
@@ -57,6 +58,13 @@
 
   async function create(existOk = false) { touched = true; if (problem) return; if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await app.client.newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take }); } catch (e) { if (e instanceof ApiError && e.status === 409) exists = true; else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
   let last = new Map<string, string>();
+  /** Asks for itself what the server can do when the page is so new that this is not known yet. */
+  async function stillCopying(name: string): Promise<boolean> {
+    try {
+      const caps = app.capsLoaded ? app.caps : await app.client.capabilities();
+      return !!caps.imports && (await app.client.imports(name)).files.some(copying);
+    } catch { return false; }
+  }
   async function poll() {
     if (!take) return;
     try {
@@ -65,8 +73,8 @@
       last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
       if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) {
         // not past a file that is still being copied in
-        const more = app.caps.imports && await app.client.imports(take).then((i) => i.files.some(copying), () => false);
-        if (!more) step = 'profile';
+        const more = await stillCopying(take);
+        if (!more && step === 'footage') step = 'profile';
       }
       loadedFiles = true;
     } catch (e) { fileError = true; if (e instanceof ApiError && e.status === 404) { app.error(e, `No project called ${take}`); app.go({ view: 'new', take: null }); } }
@@ -75,7 +83,6 @@
     if (take && (hub.picked || hub.forTake === take)) step = 'profile'; // back from the shared styles
     hub.forTake = null; hub.forProfile = '';
     hub.picked = null;
-    if (!take && app.caps.imports) void app.client.imports().then((i) => { arrived = i.here ?? []; }, () => {});
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
     void focusStep(step);
     const waiting = dropped.take(); // footage dropped on the project list or the first-run sheet

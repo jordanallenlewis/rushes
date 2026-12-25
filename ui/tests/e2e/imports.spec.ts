@@ -20,7 +20,7 @@ const noSideways = async (page: Page) => expect(await page.evaluate(() => docume
 test('a file from Google Drive becomes the footage of the project', async ({ page }) => {
   await project(page);
   const from = page.getByRole('group', { name: 'Footage kept online' });
-  await expect(from.getByRole('button')).toHaveText([/^Google Drive/, /^Dropbox/]); // a place without a name here is left out
+  await expect(from.getByRole('button', { name: 'opens a new window' })).toHaveText([/^Google Drive/, /^Dropbox/]); // a place without a name here is left out
   await pick(page, 'Google Drive', 'interview.mp4');
   await expect(page.getByTestId('take-files')).toContainText('interview.mp4');
   await expect(rows(page)).toHaveCount(0);
