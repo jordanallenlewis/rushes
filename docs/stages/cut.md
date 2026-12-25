@@ -35,7 +35,7 @@ The frames are for 30 a second; another rate gets the same time. The cut looks a
    the pause is short; under 3 frames the cut stays straight.
 3. **May the picture stay?** Between the picture's cut and the sound's cut one of the two pictures shows for longer. A face in it must have its
    mouth closed all that time, or the lips would not match. The picture never runs into another scene of the recording, damage, or
-   something you hid. When one kind does not fit, the other is tried.
+   something you hid: a sentence, a stretch or words you took out, or a box you drew. When one kind does not fit, the other is tried.
 
 Only the picture's cut moves. Every word and every pause is heard exactly as without it, the captions stay on their words, and the
 length does not change.

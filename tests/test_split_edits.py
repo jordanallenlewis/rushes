@@ -488,6 +488,41 @@ def test_the_cut_stage_tells_the_planner_what_no_picture_may_show(tmp_path, monk
     assert edl["joins"][0]["kind"] == "straight" and "something else there" in edl["joins"][0]["reason"]
 
 
+@pytest.mark.parametrize(
+    ("edits", "gone"),
+    [
+        ({"cut_spans": ["main:2200-5700"]}, (2.2, 5.7)),
+        ({"cut": [1]}, (2.6, 5.5)),
+        ({"cut_words": ["word:main:2600-3000", "word:main:3100-5500"]}, (2.6, 5.5)),
+    ],
+    ids=["stretch", "sentence", "words"],
+)
+def test_no_picture_shows_what_was_taken_out_by_hand(tmp_path, edits, gone):
+    """Both sides of the cut are quiet and could show for longer; what lies there was taken out by a person."""
+    spec = SAID if "cut_spans" in edits else [*SAID[:2], ("Private", 2.6, 3.0), ("matter.", 3.1, 5.5), *SAID[2:]]
+    voiced = VOICE if "cut_spans" in edits else [*VOICE, (2.6, 5.5)]
+    made = {}
+    for mode in ("off", "strong"):
+        (tmp_path / mode).mkdir()
+        ctx = _cut_ctx(tmp_path / mode, spec, voiced, 12.0, edits=edits)
+        main = {"face_engine": "test", "faces": track((0.0, 12.0)), "scenes": []}
+        ctx.w("analysis.json").write_text(json.dumps({"schema": "rushes.analysis/1", "rushes": {"main": main}}))
+        ctx.profile.values |= {"cut.split_edits": mode}
+        made[mode] = build_edl(ctx)
+    for old, new in zip(made["off"]["pieces"], made["strong"]["pieces"], strict=True):
+        shown = [(new["src0"], old["src0"]), (old["src1"], new["src1"])]  # what the picture shows more than without it
+        assert not any(b > a and a < gone[1] - 1e-3 and gone[0] + 1e-3 < b for a, b in shown), (old, new)
+
+
+def test_what_a_person_took_out_covers_whole_frames_and_not_what_was_kept_again():
+    from rushes.stages.cut import taken_out_by_hand
+
+    sents = [{"id": 0, "t0": 1.0, "t1": 2.0}, {"id": 1, "t0": 3.01, "t1": 4.01}]
+    words = [{"i": 0, "t0": 1.0, "t1": 1.5}, {"i": 1, "t0": 5.0, "t1": 5.5}]
+    ed = {"cut": [0, 1], "keep": [0], "cut_spans": ["main:7000-8000"]}
+    assert taken_out_by_hand(ed, sents, words, {1}, [(4.95, 5.52)], 10.0) == [(3.0, 4.1), (4.9, 5.6), (7.0, 8.0), (5.0, 5.5)]
+
+
 def test_the_mouth_is_measured_in_the_recording_where_the_track_does_not_say(tmp_path, monkeypatch):
     """What a real run does: analyze writes no mouth, so the cut looks at the frames of the picture that stays."""
     from rushes.stages import cut

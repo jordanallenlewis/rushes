@@ -1742,6 +1742,17 @@ def redact_boxes(ctx: Ctx) -> list[dict]:
     return [b for b in ctx.edits().get("redact") or [] if b.get("t0") is not None and b.get("t1") is not None]
 
 
+def taken_out_by_hand(
+    ed: dict, sents: list[dict], words: list[dict], out: set[int], at: list[tuple[float, float]], fps: float
+) -> list[tuple[float, float]]:
+    """Every stretch of the recording a person took out, in whole frames of it: sentences (``cut``, less those ``keep``
+    brings back), stretches (``cut_spans``) and words (``out``: their indices; ``at``: where the cut really took them out)."""
+    gone = {int(x) for x in ed.get("cut") or []} - {int(x) for x in ed.get("keep") or []}
+    spans = [(float(s["t0"]), float(s["t1"])) for s in sents if int(s["id"]) in gone]
+    spans += [*at, *spanlib.seconds(ed, "cut_spans"), *((float(w["t0"]), float(w["t1"])) for w in words if w["i"] in out)]
+    return [(math.floor(a * fps + 1e-6) / fps, math.ceil(b * fps - 1e-6) / fps) for a, b in spans]
+
+
 def intro_clip_frames(file: str, out_fps: float) -> int:
     """How many frames the intro clip of ``render.intro`` takes in the video."""
     ip = Path(file).expanduser()
@@ -2599,6 +2610,7 @@ def build_edl(
     split_mode = str(ctx.p("cut.split_edits", "off"))
     if split_mode != "off" and eng == "words" and env is not None:
         private = [*frame_drops, *avoid, *((float(b["t0"]), float(b["t1"])) for b in redact_boxes(ctx))]
+        private += taken_out_by_hand(ed, every, words, asked_out, hand_spans, float(ing["fps"]))
         starts = {int(c["id"]) for c in chs if c.get("id") is not None}
         split_rows = split_edits.plan(
             pieces, words, plays, every, env, floor, out_fps, split_mode, sight_of(ctx, ing), duration=float(ing["duration"]),
