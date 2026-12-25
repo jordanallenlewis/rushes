@@ -146,7 +146,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
 An approved storyboard says where each picture shows, for how long and which part of the clip. A clip that an insert
 names (its `file` matches) keeps the insert's other settings: `layout`, `transition_s`, `min_s`, `kind`, `focus` and
 `screen`. Whether the speaker stays over a clip can be changed on the storyboard, and that comes before the insert.
-Every other clip is shown `screen+cam`. When several inserts show one file, each picture follows the insert it was chosen
+Every other clip is shown `screen+cam`, unless you hide the speaker on the storyboard. A new storyboard notes the `layout` when it is made. When several inserts show one file, each picture follows the insert it was chosen
 by, or else the one whose phrase is said there. When two inserts have a phrase on the same word, the storyboard shows the
 first by name and offers the other in its place.
 
@@ -158,7 +158,8 @@ The storyboard reads the words the same way. Without `at_s` or `window = "start"
 clip shows, so it can start before the first of two years, and a year right at the start of the clip is followed by later
 ones. It knows the years a clip runs through from the
 insert (`years`), from a year counter in the picture (this needs the `ocr` extra or Tesseract) or from the file name
-("warming_1880-2023.mp4"). It does so again when you shorten or lengthen a part, or add, move or remove a picture beside the
+("warming_1880-2023.mp4"). The counter is read once a clip is shown or offered: one you add before that starts at its
+beginning, so look at its years. It does so again when you shorten or lengthen a part, or add, move or remove a picture beside the
 clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
 clip's start where they choose none.
 

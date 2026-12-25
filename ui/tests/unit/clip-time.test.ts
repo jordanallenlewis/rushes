@@ -33,6 +33,23 @@ describe('a part or a picture beside it that changed', () => {
   });
 });
 
+it('only a start somebody chose counts as chosen by hand', () => {
+  const words = structuredClone(edited.words) as unknown as sb.Words, files = refit.pictures as sb.PictureFile[], id = refit.part;
+  words[id].times = refit.times as ct.Mark[];
+  const board = structuredClone(edited.board) as unknown as sb.BoardDoc;
+  const map: sb.Seen = { kind: 'clip', file: 'map.mp4', from: 7.5, hold: 1.5, start: { word: 'harbour', t: 4 } };
+  board.beats[0].seen = { ...map, otherwise: { kind: 'speaker' } };
+  const own = (seen: sb.Seen) => {
+    const now: Entries = { ...sb.lay(id, [seen]), [`beats/${id}/end`]: { t1: 5.1 }, [`beats/${id}/fit`]: { fit: { 'map.mp4': { seconds: 9, fit: files[0].fit } } } };
+    const doc = sb.fitted(sb.pictured(board, now), words, now), p = sb.resolve(doc, words, now).parts.find((x) => x.id === id)!;
+    return [sb.chosenByHand(doc.beats[0], p, words[id], files, now), doc.beats[0].seen!.from];
+  };
+  expect(own({ ...map, placed: 'words' })).toEqual([false, 7.85]);
+  expect(own({ ...map, from: 3, placed: 'hand' })).toEqual([true, 3]);
+  expect(own({ ...map, from: 7.85, placed: 'hand' })).toEqual([true, 7.85]);
+  expect(sb.resolve(board, words, { 'beats/gone/fit': {}, 'beats/gone/end': { t1: 1 } }).lost).toEqual(['beats/gone/end']);
+});
+
 it('a clip that nothing chose follows the words it is moved to', () => {
   const words = structuredClone(edited.words) as unknown as sb.Words, files = refit.pictures as sb.PictureFile[], id = refit.part;
   words[id].times = [[4.4, 4.3, 5.5, 9999, 9999]];

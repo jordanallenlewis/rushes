@@ -156,6 +156,16 @@ def known(entries: dict[str, Any], key: str) -> dict[str, dict]:
     return {n: {"kind": "clip", **c} for n, c in ((entries.get(f"beats/{key}/fit") or {}).get("fit") or {}).items()}
 
 
+def _note(s: dict) -> list:
+    return [s["file"], (s.get("start") or {}).get("t"), s["from"]]
+
+
+def _noted(entries: dict[str, Any], key: str) -> list[list]:
+    """The pictures the words placed, of an edit that does not say it itself (``placed``): from before that was written, or
+    before it was known what decides the part of the clip. That edit is not written again: it can be undone by itself."""
+    return (entries.get(f"beats/{key}/fit") or {}).get("free") or []
+
+
 def _deciding(clip: dict) -> dict | None:
     """What of a clip's row (``ways``) decides which part of it shows; None: nothing does."""
     only = lambda fit: {k: fit[k] for k in DECIDE if k in fit}  # noqa: E731
@@ -173,13 +183,15 @@ def _states(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict[s
     return {b["id"]: (b, now[b["id"]], whole[b["id"]]) for b in [*doc["beats"], *doc["left_out"]]}
 
 
-def _starts(row: dict, whole: dict, pics: list[dict], chosen: bool, clips: dict[str, dict], marks: list) -> list[float]:
+def _starts(
+    row: dict, whole: dict, pics: list[dict], chosen: bool, clips: dict[str, dict], marks: list, noted: list[list]
+) -> list[float]:
     """The second each picture of a part starts its clip at now. ``chosen``: the pictures are an edit's, which says of each
     whether the words placed it; Rushes placed those it proposed itself, for the ``whole`` part."""
     out = []
     for i, s in enumerate(pics):
         clip, own, usual = clips.get(s["file"]), s["from"], None
-        free = s.get("placed") == "words"
+        free = s.get("placed", "words") == "words" and ("placed" in s or _note(s) in noted)
         if not chosen:
             usual, free = fits(whole, pics, i, clip, marks), is_free(whole, pics, i, clip, marks)
         to = fits(row, pics, i, clip, marks) if free else None
@@ -204,12 +216,12 @@ def fitted(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict:
             return b
         _, row, whole = states[key]
         pics, chosen = pictures(b), f"beats/{key}/seen" in entries
-        to = _starts(row, whole, pics, chosen, clips, said.get(key, {}).get("times") or [])
+        to = _starts(row, whole, pics, chosen, clips, said.get(key, {}).get("times") or [], _noted(entries, key))
         new = {id(s): t for s, p, t in zip(shown, pics, to) if t != p["from"]}
         if not new:
             return b
         put = lambda s: {**s, "from": new[id(s)]} if id(s) in new else s  # noqa: E731
-        seen = put(b["seen"])
+        seen: dict[str, Any] = put(b["seen"])
         if "more" in seen:
             seen = {**seen, "more": [put(s) for s in seen["more"]]}
         return {**b, "seen": seen, "proposed": b.get("proposed", b["seen"])}
@@ -219,12 +231,14 @@ def fitted(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> dict:
 
 def _placed(
     now: tuple[dict, list[dict]], was: list[tuple[dict, bool]], clips: dict[str, dict], marks: list,
-    fixed: tuple[str, float | None] | None,
+    fixed: tuple[str, float | None] | None, believe: bool,
 ) -> list[dict]:  # fmt: skip
     """The pictures an edit lays on a part, each clip with ``placed``: ``words`` where they chose its part, ``hand`` where
-    somebody did. ``now``: the part and these pictures. ``was``: those that showed before, and whether each was free."""
+    somebody did. ``now``: the part and these pictures. ``was``: those that showed before, and whether each was free.
+    ``believe``: what the edit says of a picture itself holds."""
     row, pics = now
-    pics = [{k: v for k, v in s.items() if k != "placed"} if s["file"] in clips else s for s in pics]
+    if not believe:
+        pics = [{k: v for k, v in s.items() if k != "placed"} if s["file"] in clips else s for s in pics]
     at = lambda s: (s["file"], (s.get("start") or {}).get("t"))  # noqa: E731
     stays = {}
     for i, s in enumerate(pics):
@@ -232,7 +246,7 @@ def _placed(
             stays[i] = k
     out = []
     for i, s in enumerate(pics):
-        if s["kind"] != "clip" or s["file"] not in clips:
+        if s["kind"] != "clip" or s["file"] not in clips or "placed" in s:
             out.append(s)
             continue
         # one that went to another word; not the start of another picture of the same file, which is still there
@@ -245,13 +259,15 @@ def _placed(
 
 def follow(
     doc: dict, was: dict[str, Any], entries: dict[str, Any], said: dict[str, dict], clips: Callable[[], dict[str, dict]],
-    fixed: tuple[str, float | None] | None = None,
+    fixed: tuple[str, float | None] | None = None, *, believe: bool = False,
 ) -> list[dict]:  # fmt: skip
     """What an edit writes down besides itself, so that ``fitted`` can fit the clips over the parts it shortens, lengthens or
     lays pictures on: what decides which part of each shows (``beats/<id>/fit``) and, for pictures the edit itself lays there,
     whether the words or a person placed them. Never a picture nobody chose. ``was`` and ``entries``: before and after it.
-    ``clips``: file -> its row, asked for only where it is needed. ``fixed``: the file and the start of a picture whose part
-    of the clip was named in this very edit."""
+    ``clips``: file -> its row, asked for only where it is needed; every clip is noted, so that a part is right as well after
+    an undo that brings back another storyboard. ``fixed``: the file and the start of a picture whose part of the clip was
+    named in this very edit. ``believe``: the edit comes from a page that worked this out itself, maybe from a part that
+    somebody else changed since: who it says placed a clip did."""
     from .edits import pictured  # noqa: PLC0415
     from .offers import laid, pictures  # noqa: PLC0415
 
@@ -262,31 +278,31 @@ def follow(
         touched |= {k for k in keys if any(of(entries, k))}  # another version of the storyboard has other pictures there
     first, now = _states(pictured(doc, {}), {}, said), _states(pictured(doc, entries), entries, said)
     before = _states(fitted(pictured(doc, was), was, said), was, said)
+    stored = {b["id"]: b for d in [pictured(doc, was)] for b in [*d["beats"], *d["left_out"]]}
     out = []
     for key in sorted(touched & set(first)):
         entry, marks = f"beats/{key}/seen", said.get(key, {}).get("times") or []
         old, new, own = (pictures(x[key][0]) for x in (before, now, first))
-        names = {s["file"] for s in [*old, *new, *own] if s["kind"] == "clip"}
-        there = clips() if names else {}
-        facts = {n: c for n in sorted(names) if n in there and (c := _deciding(there[n]))}
+        facts = {n: c for n, row in sorted(clips().items()) if (c := _deciding(row))}
         facts = {**{n: {k: v for k, v in c.items() if k != "kind"} for n, c in known(was, key).items()}, **facts}
         if not facts:
             continue
         rows = {n: {"kind": "clip", **c} for n, c in facts.items()}
+        noted = _noted(was, key)
         if entry in entries and new:
             _, row, whole = before[key]
             if entry in was:
-                free = [is_free(row, old, i, rows.get(s["file"]), marks) for i, s in enumerate(old)]
+                raw = pictures(stored[key])
+                free = [_note(raw[i]) in noted or is_free(row, old, i, rows.get(s["file"]), marks) for i, s in enumerate(old)]
+                new_ = [_note(s) for s, f in zip(raw, free) if f and "placed" not in s and s["file"] in rows]
+                noted = [*noted, *(x for x in new_ if x not in noted)]
             else:  # what was proposed was made for the whole part
                 free = [is_free(whole, own, i, rows.get(s["file"]), marks) for i, s in enumerate(own)]
-            got = new
             if was.get(entry) != entries[entry]:
-                got = _placed((now[key][1], new), list(zip(old, free)), rows, marks, fixed)
-            elif any(f and "placed" not in s and s["file"] in rows for s, f in zip(new, free)):  # an older edit does not say it
-                got = [{**s, "placed": "words" if f else "hand"} if s["file"] in rows else s for s, f in zip(new, free)]
-            if got != new:
-                out.append({"entry": entry, "to": laid(got)})
-        out.append({"entry": f"beats/{key}/fit", "to": {"fit": facts}})
+                got = _placed((now[key][1], new), list(zip(old, free)), rows, marks, fixed, believe)
+                if got != new:
+                    out.append({"entry": entry, "to": laid(got)})
+        out.append({"entry": f"beats/{key}/fit", "to": {"fit": facts, **({"free": noted} if noted else {})}})
     return out
 
 

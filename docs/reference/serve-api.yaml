@@ -1798,7 +1798,7 @@ paths:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
         .../edits, empty where it has no part yet or no time to be seen; offers/<id> {left: true} leaves it out.
         board.beats[].seen is what shows now: a clip the words placed starts where it fits them in the part as it is.
-        board.beats[].proposed: what was first proposed, where that is something else.
+        board.beats[].proposed: what was first proposed, where somebody chose pictures or a clip starts elsewhere now.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1816,12 +1816,12 @@ paths:
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, placed, more: [the
-        pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}} (what decides which part of
-        each clip shows, as in pictures), offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
+        pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}, free?} (what decides which part of
+        each clip shows, as in pictures; only the server writes it), offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server, and so are two things an edit asks for besides itself: beats/<id>/fit of a
-        part it shortens, lengthens or lays clips on, with seen.placed (words: the words chose the part of the clip, hand: a
-        person did; what is sent is not believed), and offers/<id> for a picture it took off. The answer has them. A refused edit (400, message in plain words) leaves the log
+        part it shortens, lengthens or lays clips on, or that another version of the storyboard shows, with seen.placed (words: the words chose the part of the clip, and from
+        is then worked out; hand: a person did. Leave it out when you send another from, and the server decides), and offers/<id> for a picture it took off. The answer has them. A refused edit (400, message in plain words) leaves the log
         unchanged. Body at most 64 KiB (413).
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:

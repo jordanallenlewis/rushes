@@ -176,7 +176,7 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
                 raise _no("This change does not fit the large words.")
             continue
         field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen", "fit": "fit"}.get(what)
-        if field is None or (value is not None and set(value) != {field}):
+        if field is None or (value is not None and set(value) - ({"free"} if what == "fit" else set()) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]
         if value is not None and field in ("t0", "t1") and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:

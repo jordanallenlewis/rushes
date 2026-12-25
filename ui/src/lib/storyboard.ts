@@ -495,10 +495,15 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a, inOrder) === JSON.str
 type Clips = Record<string, Pick<PictureFile, 'seconds' | 'fit' | 'fits'>>;
 /** What an edit wrote down about the clips over a part (`known` in in_time.py). */
 const knownClips = (entries: Entries, id: string): Clips => (entries[`beats/${id}/fit`] as { fit?: Clips } | undefined)?.fit ?? {};
+type Note = [string, number | null, number];
+const noteOf = (s: Seen): Note => [s.file!, s.start?.t ?? null, s.from ?? 0];
+/** The pictures the words placed, of an edit that does not say it itself (`_noted` in in_time.py). */
+const notedIn = (entries: Entries, id: string): Note[] => (entries[`beats/${id}/fit`] as { free?: Note[] } | undefined)?.free ?? [];
+const isNoted = (all: Note[], s: Seen) => all.some((x) => same(x, noteOf(s)));
 const asFiles = (clips: Clips): PictureFile[] => Object.entries(clips).map(([file, c]) => ({ file, kind: 'clip', of: '', ...c }));
 /** What of a file decides which part of it shows; null: nothing does. */
-function deciding(f: PictureFile | undefined): Clips[string] | null {
-  if (f?.kind !== 'clip' || !f.seconds) return null;
+function deciding(f: PictureFile): Clips[string] | null {
+  if (f.kind !== 'clip' || !f.seconds) return null;
   const only = ({ run, at_s, window, cumulative }: ClipFit = {}): ClipFit => ({ ...(run && { run }), ...(at_s !== undefined && { at_s }), ...(window && { window }), ...(cumulative && { cumulative }) });
   const one = only(f.fit), rows = (f.fits ?? []).map((x) => ({ ...x, fit: only(x.fit) }));
   if (![one, ...rows.map((x) => x.fit)].some((x) => Object.keys(x).length)) return null;
@@ -520,10 +525,10 @@ export function fitted(doc: BoardDoc, words: Words, entries: Entries): BoardDoc 
   const part = (b: Beat): Beat => {
     const files = asFiles(knownClips(entries, b.id)), { p, whole, pics: rows } = all.get(b.id)!, said = words[b.id];
     if (!files.length || !rows.length) return b;
-    const chosen = Object.hasOwn(entries, `beats/${b.id}/seen`), beat = under(b, rows);
+    const chosen = Object.hasOwn(entries, `beats/${b.id}/seen`), beat = under(b, rows), noted = notedIn(entries, b.id);
     const from = rows.map((s, i) => {
       // Rushes placed what it proposed itself, for the whole part; an edit says of each clip whether the words placed it
-      const usual = chosen ? null : fits(beat, whole, said, files, i), free = chosen ? s.placed === 'words' : isFree(beat, whole, said, files, i);
+      const usual = chosen ? null : fits(beat, whole, said, files, i), free = chosen ? (s.placed ? s.placed === 'words' : isNoted(noted, s)) : isFree(beat, whole, said, files, i);
       const to = free ? fits(beat, p, said, files, i) : null;
       return to === null || to === usual ? s.from : to;
     });
@@ -555,24 +560,27 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
   const touched = new Set([...Object.keys(was), ...Object.keys(now)].filter((k) => /^beats\/[^/]+\/(start|end|seen)$/.test(k) && !same(was[k], now[k])).map((k) => k.split('/')[1]));
   if (!touched.size) return [];
   const first = states(pictured(doc, {}), words, {}), after = states(pictured(doc, now), words, now), before = states(fitted(pictured(doc, was), words, was), words, was);
+  const stored = states(pictured(doc, was), words, was);
   const out: Change[] = [];
   for (const id of [...touched].sort()) {
     const old = before.get(id), next = after.get(id), own = first.get(id), entry = `beats/${id}/seen`, said = words[id];
     if (!old || !next || !own) continue;
-    const names = [...new Set([...old.pics, ...next.pics, ...own.pics].filter((s) => s.kind === 'clip').map((s) => s.file!))].sort();
     const clips: Clips = { ...knownClips(was, id) };
-    for (const n of names) { const c = deciding(files.find((f) => f.file === n)); if (c) clips[n] = c; }
+    for (const f of files) { const c = deciding(f); if (c) clips[f.file] = c; }
     const rows = asFiles(clips);
     if (!rows.length) continue;
+    let noted = notedIn(was, id);
     if (Object.hasOwn(now, entry) && next.pics.length) {
       const [from, on] = Object.hasOwn(was, entry) ? [old, old.p] : [own, own.whole]; // what was proposed was made for the whole part
-      const free = from.pics.map((_, i) => isFree(under(from.b, from.pics), on, said, rows, i));
-      const got = same(was[entry], now[entry]) // an older edit does not say it yet
-        ? !next.pics.some((s, i) => free[i] && !s.placed && s.file! in clips) ? next.pics : next.pics.map((s, i): Seen => (s.kind === 'clip' && s.file! in clips ? { ...s, placed: free[i] ? 'words' : 'hand' } : s))
-        : placed(next.b, next.p, said, next.pics, old.pics.map((seen, i) => ({ seen, free: free[i] })), rows);
-      if (!same(got.map(bare), next.pics)) out.push({ entry, to: lay(id, got)[entry] });
+      const raw = Object.hasOwn(was, entry) ? stored.get(id)!.pics : [];
+      const free = from.pics.map((_, i) => (raw.length > 0 && isNoted(noted, raw[i])) || isFree(under(from.b, from.pics), on, said, rows, i));
+      for (const [i, s] of raw.entries()) if (free[i] && !s.placed && s.file! in clips && !isNoted(noted, s)) noted = [...noted, noteOf(s)];
+      if (!same(was[entry], now[entry])) {
+        const got = placed(next.b, next.p, said, next.pics, old.pics.map((seen, i) => ({ seen, free: free[i] })), rows);
+        if (!same(got.map(bare), next.pics)) out.push({ entry, to: lay(id, got)[entry] });
+      }
     }
-    out.push({ entry: `beats/${id}/fit`, to: { fit: clips } });
+    out.push({ entry: `beats/${id}/fit`, to: { fit: clips, ...(noted.length && { free: noted }) } });
   }
   return out;
 }

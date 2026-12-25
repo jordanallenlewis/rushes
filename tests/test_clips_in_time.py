@@ -1021,6 +1021,7 @@ def newer(dated, *pics):
     dated.page()
 
 
+SECOND = "beat:bbbbbbbbbb"
 MAP_PIC = {"kind": "clip", "file": "map.mp4", "from": 7.5, "hold": 1.5, "start": {"word": "harbour", "t": 4.0}}
 BOAT_PIC = {"kind": "clip", "file": "boat.mp4", "from": 0.0, "hold": 1.0, "start": {"word": "The boat", "t": 2.0}}
 
@@ -1111,6 +1112,104 @@ def test_an_older_picture_change_is_undone_alone_after_shortening(dated):
     assert only["file"] == "map.mp4" and ends_at(dated) == 2023 and dated.view()["parts"][0]["shortened"]
     undo(dated, 1)
     assert dated.first()["from"] == 7.5, "as it was proposed"
+
+
+def test_a_picture_change_of_an_earlier_version_is_undone_alone_too(dated):
+    """Its pictures do not say who placed them; shortening the part does not write them again."""
+    said, _ = proposed(dated)
+    seen = offers.laid([BOAT_PIC, MAP_PIC])
+    old = {"schema": edit_log.SCHEMA, "op": "old", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "Added"}
+    edit_log.append(dated.take, {**old, "set": [{"entry": f"beats/{A}/seen", "to": seen}]})
+    for word in (said[-2], said[-3]):
+        dated.do({"do": "end_at", "part": 1, "word": word})
+        assert ends_at(dated, 1) == 2023 and edit_log.snapshot(dated.take)[f"beats/{A}/seen"] == seen
+    assert not undo(dated, 0)["ask"]
+    assert dated.first()["file"] == "map.mp4" and ends_at(dated) == 2023
+
+
+def test_who_placed_a_clip_is_nothing_that_is_approved(dated):
+    said, _ = proposed(dated)
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    pics = offers.pictures(dated.page()["board"]["beats"][0])
+    assert pics[0]["placed"] == "words"
+    approve.approve(dated.take, dated.run, "talking-head")
+    on_page(dated, "same", {"entry": f"beats/{A}/seen", "to": offers.laid([{**pics[0], "placed": "hand"}])})
+    assert dated.page()["approval"]["state"] == "approved"
+    on_page(dated, "back", {"entry": f"beats/{A}/seen", "to": offers.laid(pics)})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert dated.page()["approval"]["state"] == "changed"
+    dated.do({"do": "whole", "part": 1})
+    assert dated.page()["approval"]["state"] == "approved"
+
+
+@pytest.mark.parametrize(("start", "offered"), [(None, [3.0]), (3.0, [])])
+def test_a_clip_the_words_placed_is_still_offered_longer(dated, start, offered):
+    """Also after a picture came and went beside it. One whose start somebody chose is left alone."""
+    was = {"file": "map.mp4", "phrases": ["harbour"], "years": [1880, 2023], "max_s": 1.5}
+    said, _ = proposed(dated)
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    doc["made"]["style"] = {"broll.inserts": {"map": was}}
+    path.write_text(json.dumps(doc))
+    dated.style(map={**was, "max_s": 3.0})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": "The boat", "seconds": 0.5, "also": True})
+    dated.do({"do": "no_picture", "part": 1, "which": 1})
+    if start:
+        dated.do({"do": "picture", "part": 1, "which": 1, "from": start})
+    assert [o["hold"] for o in dated.page()["offers"]] == offered
+
+
+def test_undo_across_two_storyboards_leaves_the_years_that_fit(dated):
+    """The part was shortened while another storyboard, without the clip, was shown."""
+    said, _ = proposed(dated)
+    dated.do({"do": "camera", "part": 1, "to": "still"})
+    newer(dated, BOAT_PIC)
+    go_on(dated, "command")
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert not undo(dated, 1)["ask"]
+    assert dated.first()["file"] == "map.mp4" and ends_at(dated) == 2023
+
+
+def test_redo_across_two_storyboards_leaves_the_years_that_fit(dated):
+    said, _ = proposed(dated, file="boat.mp4", **{"from": 0.0})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    dated.do({"do": "whole", "part": 1})
+    newer(dated, MAP_PIC)
+    go_on(dated, "command")
+    assert not undo(dated, 1)["ask"]
+    assert dated.view()["parts"][0]["shortened"] and ends_at(dated) == 2023
+
+
+@pytest.mark.parametrize("late", ["the page has the whole part", "the page has the shortened part"])
+def test_a_page_that_is_behind_makes_no_choice_by_hand(dated, late):
+    """A second window shortened the part, or made it whole; this one hides the speaker with the start it still shows."""
+    said, _ = proposed(dated)
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": False})
+    if late.endswith("shortened part"):
+        dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    (pic,) = offers.pictures(dated.page()["board"]["beats"][0])
+    dated.do({"do": "whole", "part": 1} if late.endswith("shortened part") else {"do": "end_at", "part": 1, "word": said[-2]})
+    on_page(dated, "late", {"entry": f"beats/{A}/seen", "to": offers.laid([{**pic, "layout": "screen+cam"}])})
+    assert ends_at(dated) == 2023 and dated.first()["speaker"] is True
+    dated.do({"do": "end_at", "part": 1, "word": said[-3]})
+    assert ends_at(dated) == 2023
+
+
+def test_only_rushes_says_what_fits_a_clip(dated):
+    said, words = proposed(dated)
+    shorten(dated, "page", said, words)
+    log = (dated.take / edit_log.LOG).read_bytes()
+    bad = {"fit": {"map.mp4": {"seconds": 2.0, "fit": {"window": "end"}}}}
+    for n, x in enumerate(({"to": bad}, {"drop": True})):
+        with pytest.raises(RushesError, match="does not belong"):
+            on_page(dated, f"alone{n}", {"entry": f"beats/{A}/fit", **x})
+    assert (dated.take / edit_log.LOG).read_bytes() == log
+    on_page(dated, "with", {"entry": f"beats/{SECOND}/fit", "to": bad}, {"entry": f"beats/{A}/fit", "to": bad}, {"entry": f"beats/{A}/end", "to": {"t1": words[-3][2]}})  # fmt: skip
+    got = edit_log.snapshot(dated.take)
+    assert f"beats/{SECOND}/fit" not in got and got[f"beats/{A}/fit"]["fit"]["map.mp4"]["seconds"] == 9.0
+    with pytest.raises(RushesError, match="Invalid value"):
+        edit_log._check_value("beats/x/fit", {"fit": {"map.mp4": {"seconds": 1e308, "fit": {"window": "end"}}}})
 
 
 @pytest.mark.parametrize("by", ["command", "page"])

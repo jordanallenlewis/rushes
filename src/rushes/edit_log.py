@@ -89,16 +89,17 @@ def _picture(seen: object) -> bool:
 
 
 def _fit(clips: object) -> bool:
-    """What decides which part of each clip over a part shows (``storyboard.in_time.follow``): file -> its row."""
+    """What decides which part of each clip shows (``storyboard.in_time.follow``): file -> its row."""
+    small = lambda x: _number(x) and abs(x) < 1e9  # noqa: E731 - seconds and years
 
     def one(fit: object) -> bool:
         if not isinstance(fit, dict) or fit.keys() - {"run", "at_s", "window", "cumulative"}:
             return False
         run = fit.get("run", [[0, 0]])
         pairs = (
-            isinstance(run, list) and bool(run) and all(isinstance(p, list) and len(p) == 2 and all(map(_number, p)) for p in run)
+            isinstance(run, list) and bool(run) and all(isinstance(p, list) and len(p) == 2 and all(map(small, p)) for p in run)
         )
-        plain = _number(fit.get("at_s", 0)) and fit.get("window", "end") in ("start", "end")
+        plain = small(fit.get("at_s", 0)) and fit.get("window", "end") in ("start", "end")
         return pairs and plain and isinstance(fit.get("cumulative", False), bool)
 
     def insert(x: object) -> bool:
@@ -111,9 +112,15 @@ def _fit(clips: object) -> bool:
         if not isinstance(c, dict) or not {"seconds", "fit"} <= c.keys() <= {"seconds", "fit", "fits"}:
             return False
         rows = c.get("fits", [])
-        return _number(c["seconds"]) and c["seconds"] > 0 and one(c["fit"]) and isinstance(rows, list) and all(map(insert, rows))
+        return small(c["seconds"]) and c["seconds"] > 0 and one(c["fit"]) and isinstance(rows, list) and all(map(insert, rows))
 
     return isinstance(clips, dict) and bool(clips) and all(map(clip, clips.values()))
+
+
+def _noted(rows: object) -> bool:
+    """The pictures the words placed, of an edit that does not say it itself: [file, second of its word, start in the clip]."""
+    one = lambda x: isinstance(x, list) and len(x) == 3 and isinstance(x[0], str) and (x[1] is None or _number(x[1]))  # noqa: E731
+    return isinstance(rows, list) and all(one(x) and _number(x[2]) for x in rows)
 
 
 def _check_value(entry: str, value: object) -> None:
@@ -127,7 +134,7 @@ def _check_value(entry: str, value: object) -> None:
         )
         valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= "seen" not in row or _seen(row["seen"])
-        valid &= "fit" not in row or _fit(row["fit"])
+        valid &= "fit" not in row or _fit(row["fit"]) and _noted(row.get("free", []))
         valid &= "type" not in row or isinstance(row["type"], dict) and bool(row["type"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":

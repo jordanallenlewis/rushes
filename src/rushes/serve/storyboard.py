@@ -416,7 +416,7 @@ def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: d
     again (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""
     n = history["operations"].index(row)
     was, now_ = (edit_log.add_up(history["start"], history["operations"][:k])["entries"] for k in (n, n + 1))
-    more = in_time.follow(doc, was, now_, said, lambda: clips) if clips is not None else []
+    more = in_time.follow(doc, was, now_, said, lambda: clips, believe=True) if clips is not None else []
     left = {"left": True}
     return [*more, *({"entry": e, "to": left} for e in offers.taken_off(doc, was, now_))]
 
@@ -428,6 +428,8 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
         raise RushesError("usage", "send one or more edits", fix='{"operations": [{"op": "id", "set": [...]}], "seen": 0}')
     rows = [_operation(x) for x in given]
+    if dirs is not None:
+        _only_ours(rows)
     about = re.compile(r"beats/[^/]+/(?:start|end|seen)|storyboard/.+")
     touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
     clips: dict[str, dict] | None = None
@@ -462,6 +464,16 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
 
     _, history, _ = edit_log.write(take, rows, check)
     return {"operations": history["operations"][seen:], "total": len(history["operations"])}
+
+
+def _only_ours(rows: list[dict]) -> None:
+    """What fits the clips of a part to its words is worked out here: a page's own idea of it is left out."""
+    ours = lambda c: isinstance(c, dict) and edit_log.AUTOMATIC.fullmatch(str(c.get("entry")))  # noqa: E731
+    for row in rows:
+        if isinstance(row.get("set"), list) and any(map(ours, row["set"])):
+            row["set"] = [c for c in row["set"] if not ours(c)]
+            if not row["set"]:
+                raise RushesError("usage", "This change does not belong to the storyboard.", fix="Nothing was changed.")
 
 
 def _operation(x: Any) -> dict:
