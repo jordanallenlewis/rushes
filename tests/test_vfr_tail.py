@@ -209,6 +209,16 @@ def test_an_avi_whose_sound_runs_on_holds_its_last_picture(tmp_path):
     assert len(told) == 1 and "a.avi" in told[0]
 
 
+def test_a_camera_that_ends_early_leaves_the_fast_path(tmp_path):
+    from rushes.stages.render import _picture_ends_early
+
+    for name, d in (("main.mp4", 6), ("cam.mp4", 3)):
+        _ff("-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=30:d={d}", "-c:v", "libx264", tmp_path / name)
+    ing = {"main": str(tmp_path / "main.mp4"), "cam": str(tmp_path / "cam.mp4"), "duration": 6.0, "fps": 30.0, "offsets": {}}
+    edl = {"fps": 30.0, "out_fps": 30.0, "pieces": [{"src0": 1.0, "src1": 5.0, "out0": 0.0, "out1": 4.0, "sids": [0]}]}
+    assert _picture_ends_early(ing, edl, {"pip": {"offset": 0.0}}) and not _picture_ends_early(ing, edl, {"pip": None})
+
+
 def test_a_window_beside_a_dissolve_holds_the_picture_the_dissolve_needs(tmp_path):
     """The window ends at the cut, but it reads on to the end of the mix, where the next recording has no picture."""
     early = screen(tmp_path / "early.mkv", 14)
@@ -243,7 +253,10 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, monkeypatch,
     prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False, "graphics.enabled": True})
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     ctx.stage = "ingest"
+    noticed = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: noticed.append(message))
     ingest(ctx)
+    assert len([m for m in noticed if "last picture held" in m]) == 1
     ing = json.loads(ctx.w("ingest.json").read_text())
     assert ing["vfr"] is True and any("last picture held" in w for w in ing["warnings"])
     fps = 30.0
@@ -261,12 +274,10 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, monkeypatch,
         ctx.stage = "graphics"
         overlays.register(ctx, "g", "graphic", 0.3, 0.6, (0.1, 0.1, 0.2, 0.2), still, 0)
     ctx.stage = "render"
-    noticed = []
-    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: noticed.append(message))
     render(ctx)
     master = json.loads(ctx.o("master.json").read_text())
     assert master["path"] == path
-    assert not [m for m in noticed if "last picture is held" in m]  # planned by the ingest, and said there
+    assert not [m for m in noticed if "the edit needs it for longer" in m]  # planned by the ingest, and said there
     # an older version's project does not know where the picture ends
     ctx.w("ingest.json").write_text(json.dumps({k: v for k, v in ing.items() if k != "picture_end"}))
     render(ctx)

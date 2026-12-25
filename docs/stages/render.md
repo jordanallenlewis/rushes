@@ -48,11 +48,12 @@ keyframe that is shown before the piece begins, so a piece that begins while not
 there. FFmpeg finds a place in MP4, MOV and MPEG streams by when pictures are decoded, which can be seconds before they
 are shown, so Rushes asks which keyframe a seek lands on and goes back until one is right. Where none is (or
 where an editor took a stretch out of an MP4 or MOV file without encoding it again), the recording is read from its
-start: slower, never another picture; the event stream says so for a file cut that way. Where the picture ends before its file does, the last picture is held to the
-planned length, and the log and the event stream say so. A plan that asks for more than half a second past the end of the
-file fails: the recording was replaced by a shorter one. The camera
-in the corner may stop before the main recording does: its last picture is held to the end. The fast path hands an edit
-whose recording ends early to the window path.
+start: slower, never another picture; the event stream says so for a file cut that way. Where the
+picture ends before its file does, the last picture is held to the planned length. The log says so, and for half a second
+or longer the event stream too: in the ingest step, or in the render step for a project whose ingest did not know. A plan
+that asks for more than half a second past the end of the file, and past the hold the ingest planned, fails: the
+recording was replaced by a shorter one. The camera in the corner may stop before the main recording does: its last
+picture is held to the end. The fast path hands an edit whose recording ends early to the window path.
 
 **Colour** is decided once per render: the source's tags when it has a known matrix, otherwise BT.709 for HD (720 lines
 and up) and BT.601 (smpte170m) for SD, always limited range. Every picture run is tagged with it, RGB(A) overlays are
