@@ -366,7 +366,7 @@
    },
    {
     "message": "some tool: background blur: not done (it gave no result); re-run it",
-    "say": "I couldn’t blur the background."
+    "say": "I couldn’t blur the background, or only in part of the video."
    },
    {
     "message": "some tool: generated B-roll: not done (it gave no result); re-run it",

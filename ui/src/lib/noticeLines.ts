@@ -25,7 +25,7 @@ const JOBS: Record<string, [what: string, look: string, none: string]> = {
   'sound effects': ['the sound effects', 'Check how they sound.', 'I couldn’t add the sound effects.'],
   'voice clean-up': ['cleaning up your voice', 'Check how it sounds.', 'I couldn’t clean up your voice.'],
   loudness: ['setting the volume', 'Check how loud the video is.', 'I couldn’t set the volume with the best tool. Check how loud the video is.'],
-  'background blur': ['blurring the background', 'Check the edges around you.', 'I couldn’t blur the background.'],
+  'background blur': ['blurring the background', 'Check the edges around you.', 'I couldn’t blur the background, or only in part of the video.'],
   'generated B-roll': ['making supporting clips', 'Check those clips.', 'I couldn’t make all the supporting clips you asked for.'],
   thumbnails: ['the thumbnails', 'Check how they look.', 'I couldn’t make a new scene for the thumbnails.'],
 };
@@ -134,8 +134,8 @@ const RULES: Rule[] = [
     const whole = [...new Set([...text.matchAll(WHOLE_LINE)].map((x) => WHOLE[x[1]]))];
     if (parts.length && parts.length < Number(m[2]) - Number(m[1])) parts.push('the rest'); // a very long notice is cut
     const unsure = text.match(/ (\d+) could not be told in the finished video/)?.[1];
-    return [`${m[1]} of ${many(m[2], 'storyboard part')} ${m[1] === '1' ? 'is' : 'are'} as you approved.`,
-      parts.length ? `Look at ${parts.length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '',
+    return [`${m[1]} of ${many(m[2], 'storyboard part')} ${m[1] === '1' || m[2] === '1' ? 'is' : 'are'} as you approved.`,
+      parts.length ? `Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '',
       whole.length ? `Not as you approved: ${and(whole)}.` : '', unsure ? `I couldn’t check ${many(unsure, 'thing')}.` : ''].filter(Boolean).join(' ');
   } },
   { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it for a second check.` },

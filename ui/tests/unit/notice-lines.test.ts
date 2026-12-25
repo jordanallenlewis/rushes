@@ -27,6 +27,10 @@ describe('the notices the stages can write', () => {
     expect(noticeLine("expected feature 'picture.constructor' was not used in this run (x)")).toMatch(/don’t know/);
     expect(noticeLine('Storyboard: 1 of 2 parts as approved. Part 2: it is "My Part 7: the end", not "Music: a start".')).toBe('1 of 2 storyboard parts is as you approved. Look at part 2.');
   });
+  it('counts in good English', () => {
+    expect(noticeLine('Storyboard: 0 of 1 parts as approved. Part 1: no still.')).toBe('0 of 1 storyboard part is as you approved. Look at part 1.');
+    expect(noticeLine('Storyboard: 1 of 4 parts as approved. Part 2: no sti')).toBe('1 of 4 storyboard parts is as you approved. Look at part 2 and the rest.');
+  });
   it('says so when the list of storyboard differences was cut short', () => {
     expect(noticeLine('Storyboard: 1 of 5 parts as approved. Part 2: no still. Part 3: no sti')).toBe('1 of 5 storyboard parts is as you approved. Look at parts 2, 3 and the rest.');
   });

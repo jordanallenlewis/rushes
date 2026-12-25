@@ -1314,10 +1314,10 @@ def _cards(ctx: Ctx) -> dict:
             cst = cinetic_status()
             msg = f"graphics: the Cinetic renderer is not ready ({cst['reason'] or e}); using the built-in renderer"
             log(f"WARNING: {msg}; to use it: {cst['fix']}")
-            ctx.events.notice("warning", msg, fix=cst["fix"])
             choice = "graphics/hyperframes"
             try:
                 eng = ctx.engines.select("graphics", choice=choice)
+                ctx.events.notice("warning", msg, fix=cst["fix"])  # only once it is true: without both, no card is drawn
             except EngineError as e2:
                 e = e2
         if eng is None:
