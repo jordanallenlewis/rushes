@@ -591,3 +591,34 @@ def test_places_over_time_are_asked_about(text):
 
 def test_a_unit_is_no_part_of_a_source():
     assert read("years", "rain, source IEA TWh") is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        'mark 2008 called "crash"',
+        'mark 2008, named "crash"',
+        'mark 2008 with the title "crash"',
+        'highlight 2008 and call it "crash"',
+        'mark the highest called "peak"',
+    ],
+)
+def test_a_name_beside_a_mark_is_no_title(said):
+    assert read("years", f"rain as bars, {said}, source NASA") is None
+
+
+def test_a_row_can_be_given_its_words():
+    for way in ("highest", "lowest", "last", "first", "peak"):
+        assert read("years", f'rain, mark the {way} as "hot", source NASA')[1][0]["label"] == "hot"
+    assert read("years", 'rain, mark 2008, title "Crash", source NASA')[0]["title"] == "Crash"
+
+
+@pytest.mark.parametrize(
+    "column, said", [("CO2 (ppm)", "CO2"), ("co2 (Mt)", "co2"), ("PM2.5 (\u00b5g/m\u00b3)", "PM2.5"), ("ozone (ug/m3)", "ozone")]
+)
+def test_a_column_is_named_without_its_unit(column, said):
+    t = T.parse("a.csv", f"year,{column},other\n2001,1.5,3\n2002,2.5,4\n2003,2,5\n".encode())
+    assert wish.read(f"{said} as bars, source NASA", t).doc["y"] == [column]
+    twice = T.parse("a.csv", b"year,CO2 (ppm),CO2 (Mt)\n2001,1.5,3\n2002,2.5,4\n")
+    with pytest.raises(ValueError):
+        wish.read("CO2 as bars, source NASA", twice)

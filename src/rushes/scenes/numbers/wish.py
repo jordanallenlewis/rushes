@@ -534,6 +534,10 @@ def _take_columns(rest: Rest, table: Table, but: set[str], pointed: list[tuple[i
         else:
             spots = [(0, len(rest.text))]
         found += [(*m.span(), c) for m in rest.take(_exactly(c), COLUMN, spots)]
+    short = {c: re.sub(r"\s*[(\[]([^()\[\]]*)[)\]]\s*$", lambda m: "" if D.is_unit(m[1]) else m[0], c) for c in able}
+    for c, name in short.items():  # "CO2" of the column "CO2 (ppm)"
+        if name and name != c and list(short.values()).count(name) == 1:
+            found += [(*m.span(), c) for m in rest.take(_exactly(name), COLUMN)]
     token = re.compile(r"(?<![\w.,-])(?:\d+|[^\W\d_]+)(?![\w%]|[.,]\d|-\w)")
     while True:
         have = {c for *_, c in found}
@@ -966,6 +970,11 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     asked: set[str] = set()
     doc: dict[str, Any] = {"kind": "bars", "file": table.name}
 
+    for m in _TITLE.finditer(rest.text):  # mark 2008 called "crash": the row, or the picture?
+        if re.search(rf"\b{_POINT}\b[^;.\n]*$", rest.text[: m.start()], re.IGNORECASE) and not re.match(
+            r"title|headline", m[0], re.IGNORECASE
+        ):
+            raise ValueError(f'does "{_inside(m)}" name the row or the picture? Say it as: mark 1998 as "...", or: title "..."')
     titles = rest.take(_TITLE)
     if len(titles) > 1:
         raise ValueError("there are two titles. Give one")
@@ -1214,6 +1223,7 @@ def _one_or_many(named: list[Named], whole: str, text: str, sure: bool) -> None:
             raise _not_understood(f"{n.x} {after[1]}", f"Name the rows to mark: mark {n.x}")
     for n in ways:
         after = re.match(r"\s+(?:of\s+(?:the\s+)?)?([^\W\d_]+)", whole[n.end :])
+        after = None if after and after[1].lower() in SMALL else after
         used = text[n.end + after.start(1)] if after else ""
         if (
             n.way

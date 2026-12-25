@@ -208,7 +208,7 @@ _COUNTED = {
     "%": "%", "percent": "%", "pct": "%", "\u2030": "\u2030", "ppm": "ppm", "ppb": "ppb", "$": "$", "usd": "$", "us$": "$", "dollar": "$", "dollars": "$", "\u20ac": "\u20ac", "eur": "\u20ac", "euro": "\u20ac",
     "euros": "\u20ac", "\u00a3": "\u00a3", "gbp": "\u00a3", "pounds": "\u00a3", "\u00a5": "\u00a5", "jpy": "\u00a5", "yen": "\u00a5", "chf": "chf", "sek": "sek", "nok": "nok", "dkk": "dkk", "pln": "pln", "inr": "\u20b9", "\u20b9": "\u20b9",
     "mm": "mm", "millimetres": "mm", "millimeters": "mm", "cm": "cm", "centimetres": "cm", "centimeters": "cm", "km": "km", "kilometres": "km", "kilometers": "km", "metres": "m", "meters": "m", "metre": "m",
-    "miles": "mi", "mile": "mi", "mi": "mi", "inches": "in", "inch": "in", "feet": "ft", "ft": "ft", "kg": "kg", "kilograms": "kg", "tons": "t", "tonnes": "t", "ton": "t", "tonne": "t", "mt": "Mt", "gt": "Gt", "kt": "kt",
+    "miles": "mi", "mile": "mi", "mi": "mi", "inches": "in", "inch": "in", "feet": "ft", "ft": "ft", "\u00b5g": "\u00b5g", "\u03bcg": "\u00b5g", "ug": "\u00b5g", "mg": "mg", "kg": "kg", "kilograms": "kg", "tons": "t", "tonnes": "t", "ton": "t", "tonne": "t", "mt": "Mt", "gt": "Gt", "kt": "kt",
     "lb": "lb", "lbs": "lb", "km/h": "km/h", "kph": "km/h", "kmh": "km/h", "mph": "mph", "m/s": "m/s", "knots": "kn", "knot": "kn", "kn": "kn", "kwh": "kWh", "mwh": "MWh", "gwh": "GWh", "twh": "TWh", "kw": "kW", "mw": "MW", "gw": "GW",
     "kj": "kJ", "mj": "MJ", "kcal": "kcal", "hpa": "hPa", "mbar": "hPa", "kpa": "kPa", "pa": "Pa", "bar": "bar", "km\u00b2": "km\u00b2", "km2": "km\u00b2", "m\u00b2": "m\u00b2", "m2": "m\u00b2", "m\u00b3": "m\u00b3", "m3": "m\u00b3",
     "hours": "h", "hour": "h", "minutes": "min", "minute": "min", "seconds": "s", "second": "s", "litres": "l", "liters": "l", "mmhg": "mmHg",
@@ -232,6 +232,9 @@ _IN_BRACKETS = {
     "db": "db",
 }
 _SHARES = {
+    "m\u00b3",
+    "m3",
+    "l",
     "per",
     "/",
     "day",
