@@ -51,6 +51,8 @@ _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{16})")
 # A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
 # phone or card number (20261221T152738-04717cc9 holds "152738-0471"), so it is not text the take could leak.
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
+# A decision id such as "cut:8ab4769d9f": about one in a hundred has only digits, which reads as a phone number.
+_DECISION_ID = re.compile(r"([a-z][a-z_-]*):[0-9a-f]{10}")
 _ENV_LOCK = threading.Lock()
 
 
@@ -82,12 +84,15 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                 if _RUN_ID.fullmatch(v):
                     continue
                 if (
-                    field == "inputs" or k in {"key", "planned_key", "qa_inputs", "rev", "digest", "sha256"}
+                    field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "rev", "digest", "sha256"}
                 ) and _DIGEST.fullmatch(v):
+                    continue
+                if k in {"id", "ref"} and (made := _DECISION_ID.fullmatch(v)):
+                    yield made.group(1)
                     continue
                 if field == "inputs" or k == "input":
                     prefix, _, digest = v.rpartition(":")
-                    if re.fullmatch(r"[\w.-]+:[\w-]+", prefix) and _DIGEST.fullmatch(digest):
+                    if re.fullmatch(r"[\w.-]+(?::[\w-]+)?", prefix) and _DIGEST.fullmatch(digest):
                         yield prefix
                         continue
             yield from _strings(v, k)
