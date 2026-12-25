@@ -521,6 +521,13 @@ def test_the_transcript_is_never_emptied_because_its_recogniser_is_gone(ctx_fact
     ctx.profile.values["lint.proper"] = {"ana": "Anna"}
     assert words() == ["hello", "Anna"]
     assert read_artifact(ctx.w("transcribe.json"), "transcribe")["engine"] == "faster-whisper"
+    ctx.w("voice.wav").write_bytes(ctx.w("voice.wav").read_bytes())  # written anew: ingest ran again, the sound is the same
+    import os
+
+    os.utime(ctx.w("voice.wav"), (1, 1))
+    monkeypatch.setattr(tr, "run_file_fp", lambda *_a: "another key of ingest")
+    ctx.profile.values["lint.proper"] = {"ana": "Hanna", "anna": "Hanna"}
+    assert words() == ["hello", "Hanna"]
     heard_voice(ctx.w("voice.wav"), 2.0)  # another recording: those words are not its words
     assert words() == []
 
@@ -572,3 +579,36 @@ def test_only_the_folders_go(said, told):
     from rushes import crashed
 
     assert crashed.plain(said) == told
+
+
+@needs_ffmpeg
+def test_a_fitted_still_is_only_the_last_resort(ctx_factory, tmp_path, maker):
+    """Made for another size, it stands in each time, and a service that is there is asked first."""
+
+    class Second(_Maker):
+        name, quality_rank, refuse = "second", 9_000, False
+
+    maker.refuse = False
+    values = {"generate.enabled": True, "generate.max_per_run": 1, "broll.inserts": {"sea": STILL}}
+    ctx = ctx_factory(**values)
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    folder = ctx.work / ingest.GENERATED_DIR
+    generate.image("waves", (640, 360), ctx=ctx, cache_dir=folder, prompted=True)
+    for _ in range(2):  # the second time the fitted one lies there
+        ctx._shared.update(generate_count=1)
+        assert _insert(ctx, STILL)
+        r = _checked(ctx)
+        row = _row(r, "generated B-roll")
+        assert r.gates["first_choice"] and row["best"] == "an image service" and "made before" in row["why"]
+    ctx._shared.clear()
+    maker.generate = lambda _request: (_ for _ in ()).throw(RuntimeError("HTTP 500"))
+    maker.capabilities = frozenset({GP.Capability.IMAGE})  # no clips from here: a still does not need them
+    assert _insert(ctx, STILL)
+    assert not _checked(ctx).gates["first_choice"]
+    maker.there = False
+    other = generate.register(Second(), replace=True)
+    try:
+        got = generate.image("waves", (320, 180), ctx=ctx, cache_dir=folder, prompted=True)
+        assert got.provider == other.id and not got.stand_in
+    finally:
+        generate.unregister(other.id)

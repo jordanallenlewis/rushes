@@ -425,9 +425,20 @@ def _background(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     return _row(job, best, None, "idle", str(bokeh.get("reason") or "no shot needed it"))
 
 
+def _generated_inserts(cfg: Cfg) -> list[str]:
+    return [n for n, i in (cfg("broll.inserts", {}) or {}).items() if str((i or {}).get("generate") or "").strip()]
+
+
+def _insert_maker(cfg: Cfg, names: Iterable[str]) -> str:
+    """What makes these inserts: a still picture is no job for a service that makes clips."""
+    inserts = cfg("broll.inserts", {}) or {}
+    stills = [(inserts[n] or {}).get("generate_as") == "still" for n in names]
+    return "an image service" if stills and all(stills) else "a video generator"
+
+
 def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
-    job, best = "generated B-roll", "a video generator"
-    asked = [n for n, i in (cfg("broll.inserts", {}) or {}).items() if str((i or {}).get("generate") or "").strip()]
+    asked = _generated_inserts(cfg)
+    job, best = "generated B-roll", _insert_maker(cfg, asked)
     if not asked:
         return _row(job, best, None, "idle", "no insert asks for a generated clip")
     ingested = _load(outdir, "work/ingest.json").get("broll") or {}
@@ -444,7 +455,8 @@ def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if not missing:
         used = ", ".join(sorted({made[n].get("provider") or best for n in asked}))
         if row := _stand_in(job, best, used, (made[n] for n in asked)):
-            return row
+            by = _insert_maker(cfg, [n for n in asked if made[n].get("stand_in") and not made[n].get("refused")])
+            return {"ready": ready[by][0]} | row
         versions = sorted({made[n]["version"] for n in asked if made[n].get("version")})
         return _row(job, best, ", ".join(sorted({made[n].get("provider") or best for n in asked})), "best") | {
             "version": ", ".join(versions) or None
@@ -455,11 +467,8 @@ def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if missing <= not_made.keys():
         return _row(job, best, None, "fallback", str(not_made[min(missing)]), "see docs/generate.md") | NOT_ALLOWED
     why = f"{len(missing)} requested generated insert(s) did not reach the master"
-    row = _row(job, best, None, "fallback", why, ready[best][1])
-    if all((cfg("broll.inserts", {})[n] or {}).get("generate_as") == "still" for n in missing):
-        ok, how = ready["an image service"]  # a still picture is no job for a service that makes clips
-        row |= {"ready": ok, "fix": how}
-    return row
+    ok, how = ready[_insert_maker(cfg, missing)]
+    return _row(job, best, None, "fallback", why, AGAIN if ok else how) | {"ready": ok}
 
 
 FACES = {"face/yunet": "YuNet", "face/mediapipe": "MediaPipe"}
@@ -550,7 +559,8 @@ def _music(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
             return _row(job, best, None, "off", off, GENERATION_ON)
         if audio.get("music_refused"):
             return _row(job, best, None, "fallback", str(audio["music_refused"]), "see docs/generate.md") | NOT_ALLOWED
-        return _row(job, best, None, "fallback", str(made.get("skipped") or "no music was made"))
+        fix = AGAIN if ready[best][0] else ""
+        return _row(job, best, None, "fallback", str(made.get("skipped") or "no music was made"), fix)
     if not _voice_delivered(outdir):
         return _row(
             job, best, None, "fallback", "the mix with the music did not reach the master", "re-run audio, sfx and render"
@@ -737,12 +747,8 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
     ):
         jobs["bokeh"] = ("background blur", "BiRefNet cut-out")
     generation = not _generation_off(cfg)
-    if (
-        generation
-        and cfg("broll.enabled", True)
-        and any((i or {}).get("generate") for i in (cfg("broll.inserts", {}) or {}).values())
-    ):
-        jobs["broll"] = ("generated B-roll", "a video generator")
+    if generation and cfg("broll.enabled", True) and (asked := _generated_inserts(cfg)):
+        jobs["broll"] = ("generated B-roll", _insert_maker(cfg, asked))
     if after_qa and wants_scene(cfg):
         jobs["thumbnails"] = ("thumbnails", "a local scene model")
     skipped = set(cfg("stages.skip", []) or [])
@@ -813,6 +819,8 @@ def not_ready(cfg: Cfg, ready: Ready, stages: list[str], *, late: bool = False) 
         for stage, job, tool in requests(cfg)
         if stage in stages
         and not ready[tool][0]
+        # a service chosen by name is the person's own affair before the start; the result says when it did not deliver
+        and not (job == "generated B-roll" and cfg("generate.provider", "auto") not in ("auto", "local:wangp"))
         # Auto can use a supplied transcript or exact times. Only transcribe can tell whether a tool is needed.
         and (
             late

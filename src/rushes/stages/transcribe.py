@@ -12,6 +12,7 @@ Invariants:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -736,19 +737,30 @@ def _voice_seconds(ctx: Ctx) -> float | None:
         return None
 
 
+def _voice_id(ctx: Ctx) -> str:
+    """The sound itself: a new frame rate or a new clip runs ingest again and leaves the voice as it was."""
+    with ctx.w("voice.wav").open("rb") as sound:
+        return hashlib.file_digest(sound, "sha256").hexdigest()
+
+
 def _heard_before(ctx: Ctx) -> tuple[list[dict], dict] | None:
     """The words and the record of the last run, when they are of this very recording and its recogniser is gone."""
     if ctx.p("transcribe.engine", "auto") == "none":
-        return None
-    state = load_state(ctx)
-    ran_on = ((state["stages"].get("transcribe") or {}).get("inputs") or {}).get("work/voice.wav")
-    if not ran_on or ran_on != run_file_fp(ctx.outdir, state.get("files") or {}, ctx.w("voice.wav"), "transcribe"):
         return None
     try:
         words, record = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("transcribe.json"), "transcribe")
     except (OSError, ValueError, RushesError):
         return None
     if not words or record.get("engine") in (None, "none", "sidecar"):
+        return None
+    if heard := record.get("voice"):
+        same = heard == _voice_id(ctx)
+    else:  # a record from before it named its sound
+        state = load_state(ctx)
+        inputs = (state["stages"].get("transcribe") or {}).get("inputs") or {}
+        now = run_file_fp(ctx.outdir, state.get("files") or {}, ctx.w("voice.wav"), "transcribe")
+        same = inputs.get("work/voice.wav") == now
+    if not same:
         return None
     return [dict(w) for w in words], record
 
@@ -895,8 +907,6 @@ def transcribe(ctx: Ctx) -> None:
     elif eng == "whisper.cpp":
         words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran)
         # whisper-cli builds do not all expose a version flag. Identify the binary that actually ran.
-        import hashlib  # noqa: PLC0415
-
         binary = which(os.environ.get("RUSHES_WHISPER_BIN") or "whisper-cli")
         if binary:
             with contextlib.suppress(OSError), open(binary, "rb") as stream:
@@ -966,6 +976,7 @@ def transcribe(ctx: Ctx) -> None:
         "transcribe",
         {
             "engine": eng,
+            **({"voice": _voice_id(ctx)} if eng in ("whisper.cpp", "faster-whisper") else {}),
             **({"version": language_record.get("version", "unknown")} if eng in ("whisper.cpp", "faster-whisper") else {}),
             "words": len(words),
             "sentences": len(sents),

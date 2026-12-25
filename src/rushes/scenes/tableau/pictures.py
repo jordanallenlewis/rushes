@@ -253,11 +253,12 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
             generate.record_use(root / p.file, ctx)
         return old
     who, why = generate.image_ready(ctx, prompted=True)
-    if who is None:
+    if who is None and not any(root.glob("*/*.png.json")):  # what was made before can still be used
         raise NoPictures(f"no service that makes pictures is ready ({'; '.join(why)[:200]})")
-    local = generate.get(who).kind == generate.ProviderKind.LOCAL
+    kind = generate.get(who).kind if who else None
+    local = kind == generate.ProviderKind.LOCAL
     prompts = [prompt_of(n, look, said) for n in wanted]
-    if generate.get(who).kind == generate.ProviderKind.CLI:  # what an address of its own is asked checks itself
+    if kind == generate.ProviderKind.CLI:  # what an address of its own is asked checks itself
         from ...disclosure import refusal  # noqa: PLC0415
 
         if reason := refusal("image service", ctx, text="\n".join(prompts)):

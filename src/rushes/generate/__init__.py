@@ -481,7 +481,7 @@ def _made_before(
             whole = data.get("generated") is True and data.get("provider") and data.get("cache_key")
             if whole and all(data.get(k) == v for k, v in asked.items()) and file.stat().st_size:
                 same = sum(data.get(k, v) == v for k, v in like.items())  # an older record does not know its settings
-                if exact and same < len(like):
+                if exact and (same < len(like) or data.get("fitted")):  # a fitted one is not what was asked for
                     continue
                 rows.append((same, file.stat().st_mtime_ns, str(file), data | {"file": file}))
         except (OSError, ValueError, AttributeError):
@@ -617,7 +617,7 @@ def image(
                     _write_metadata(fitted, made | more | {"size": [width, height]})
                     file = fitted
                 if hit := _cached(file, safe_prompt, seed, [*notices, _reused(chosen)], ctx):
-                    return hit if exact and not made.get("fitted") else _stand_in(hit, chosen)
+                    return hit if exact else _stand_in(hit, chosen)
             return None
 
         if provider.kind == ProviderKind.NONE:
