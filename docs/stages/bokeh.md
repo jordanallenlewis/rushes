@@ -121,8 +121,10 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 even in the source), `bokeh_band_range` (on every frame, measured on an at-most-960 px proxy of the stored luma against the alpha the
 composite used, after the consistency step: the output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
 outside the local [min, max] by more than 0.05 plus one stored luma code of rounding uncertainty, or be clipped:
-pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs; camera
-footroom, luma stored below code 16 that the limited-range clamp sets to black, is the source's and is not counted),
+pushed out of the legal range further than the source sample itself, by enough to be seen: one unit of CIE lightness,
+about 10 codes under black and 2.6 over white, for a clamped sample that is not black where black belongs or white where
+white belongs. Grain on a black chair and camera footroom, luma stored below code 16, are not counted; a black rim beside
+anything brighter is),
 `bokeh_plate_flicker`
 (the blurred background flickers no more than the source's on static frames), `bokeh_subject` (0 alpha-1 samples
 changed in the delivered piece; left out when the mezzanine is ProRes, which is not checked bit-exact:

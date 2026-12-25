@@ -46,6 +46,7 @@ from .skin import luma
 __all__ = [
     "band_range",
     "band_range_luma",
+    "clamp_shows",
     "composite",
     "composite_yuv",
     "composite_yuv_backgrounds",
@@ -74,6 +75,10 @@ RANGE_TOL = 0.05  # band_range: allowed excess over the local [min, max] luma
 SUBJECT_REACH = 24  # composite_yuv: px (at 1920 wide, at least 12) of subject whose luma range bounds an edge's foreground
 SUBJECT_ALPHA = 0.95  # definite subject samples; lower-alpha targets cannot define their own foreground range
 REC709 = np.array([0.2126, 0.7152, 0.0722], np.float32)
+# The smallest step of luma an eye can tell from black and from white, as a share of the legal range: one unit of CIE
+# lightness (L*), which is a wide step in black and a narrow one in white.
+BLACK_STEP = (1.0 / 903.3) ** (1.0 / GAMMA)
+WHITE_STEP = 1.0 - ((99.0 + 16.0) / 116.0) ** (3.0 / GAMMA)
 FOCUS_EMA = 0.8  # weight of the previous frame's focus disparity (no focus breathing)
 MIN_PX = 64  # pixels needed to measure the focus or the far plane
 
@@ -142,6 +147,18 @@ def defocus(
     return t.astype(np.float32), near.astype(np.float32), f
 
 
+def clamp_shows(wanted: np.ndarray, source: np.ndarray | None, lo: float, hi: float, chroma: bool = False) -> np.ndarray:
+    """Whether clamping the stored codes ``wanted`` to the legal ``[lo, hi]`` takes something away that an eye can see.
+
+    A step of `BLACK_STEP` in black or `WHITE_STEP` in white is the smallest one that shows. A smaller clamp is none: grain
+    on a black chair is often a few codes under black, and black stays black. Only what lies further out than ``source``
+    counts (footroom the camera stored is the source's own). ``chroma``: the plane has no black; the finer step holds at
+    both ends."""
+    low, high = (lo, hi) if source is None else (np.minimum(lo, source), np.maximum(hi, source))
+    under, over = (WHITE_STEP if chroma else BLACK_STEP) * (hi - lo), WHITE_STEP * (hi - lo)
+    return (wanted < low - under) | (wanted > high + over)
+
+
 def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
     t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -199,7 +216,7 @@ def composite_yuv(
     lets the miss through as subject, a sharp sliver brighter than both sides; the subject range blurs it.
 
     ``return_clipped`` marks band samples the composite pushed out of the legal range: further out than the source
-    sample itself, by more than the half code rounding absorbs.  Camera footroom (luma stored below code 16) that is
+    sample itself, by more than an eye can miss at that brightness (`clamp_shows`).  Camera footroom (luma stored below code 16) that is
     clamped to black is the source's own excursion, not a clip.
 
     Before any of that the subject side of the band (alpha >= 0.5) is made consistent with the frame
@@ -238,7 +255,7 @@ def composite_yuv(
                 physical = sv + (1.0 - av) * (nv - ov)
             s = _smoothstep(EDGE_LO, EDGE_HI, av)
             values = s * physical + (1.0 - s) * nv
-            clipped = (values < np.minimum(lo, sv) - 0.5) | (values > np.maximum(hi, sv) + 0.5)
+            clipped = clamp_shows(values, sv, float(lo), float(hi), chroma=i > 0)
             dst[band] = np.clip(np.rint(values), lo, hi).astype(lay.dtype)
             plane_clipped = np.zeros(src.shape, bool)
             plane_clipped[band] = clipped
@@ -639,6 +656,10 @@ def band_range_luma(
     ``quantum`` is the normalised spacing of the stored luma codes.  The output and source have each been rounded,
     so their relative error can be one code value; include that uncertainty at the range boundary rather than
     counting an encoding-rounding tie as a picture defect.
+
+    A ``clipped`` pixel counts unless it is black where black belongs, or white where white belongs: the output and what a
+    clean composite of the source and the blurred background shows there are both within the smallest step an eye can see
+    of the same end of the range (`BLACK_STEP`, `WHITE_STEP`). A black rim beside anything brighter counts.
     """
     a = np.asarray(alpha, np.float32)
     band = (a >= EDGE_LO) & (a < 1.0)
@@ -668,7 +689,10 @@ def band_range_luma(
             lo = np.minimum(ndi.minimum_filter(np.where(sub, ys[ext], np.inf), size), ndi.minimum_filter(yb[ext], size))
             hi = np.maximum(ndi.maximum_filter(np.where(sub, ys[ext], -np.inf), size), ndi.maximum_filter(yb[ext], size))
             tolerance = RANGE_TOL + quantum
-            clipped_core = bc & clipped_map[core]
+            belongs = a[core] * ys[core] + (1.0 - a[core]) * yb[core]
+            black = np.maximum(yo[core], belongs) <= BLACK_STEP
+            white = np.minimum(yo[core], belongs) >= 1.0 - WHITE_STEP
+            clipped_core = bc & clipped_map[core] & ~black & ~white
             fail = bc & ((yo[core] < lo[inner] - tolerance) | (yo[core] > hi[inner] + tolerance))
             bad += int((fail | clipped_core).sum())
             total += int(bc.sum())
