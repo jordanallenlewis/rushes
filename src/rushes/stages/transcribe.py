@@ -24,12 +24,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from .. import signs
+from .. import crashed, signs
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import holds_nothing
-from ..pipeline import Ctx, StageFailed, stage
+from ..pipeline import Ctx, StageFailed, stage, tool_broke
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
 from ..util import jload, log, run, which
@@ -469,16 +469,21 @@ def whisper_cpp(
     if dtw and not preset:
         log(f"transcribe: whisper.cpp word times from its heuristic: {Path(model).name} does not name a DTW preset")
     flags = ["-ojf", "-ml", "1", "-sow", "-l", lang]  # the invocation contract (tests/contracts/test_whisper_cpp.py)
-    run(
-        [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w(stem)]
-        + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
-        + (["--prompt", text, "--carry-initial-prompt"] if text else [])
-        + (["-dtw", preset, "-nfa"] if preset else []),
-        capture_output=True,
-    )
+    told = ctx.w(f"{stem}.json")
+    told.unlink(missing_ok=True)  # words of an earlier run are not this one's
+    try:
+        run(
+            [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w(stem)]
+            + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
+            + (["--prompt", text, "--carry-initial-prompt"] if text else [])
+            + (["-dtw", preset, "-nfa"] if preset else []),
+            capture_output=True,
+        )
+        d = json.loads(read_text_shared(told))
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        raise tool_broke("transcription", "whisper.cpp", e, "check whisper-cli and its model, then run again") from e
     if ran_out is not None:  # what ran: the flags, the model file and whether a prompt went in (never its text)
         ran_out |= {"component": "whisper-cpp", "model": Path(model).name, "flags": flags, "prompt": bool(text)}
-    d = json.loads(read_text_shared(ctx.w(f"{stem}.json")))
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
         language_out["language"] = detected
@@ -633,7 +638,10 @@ def faster_whisper(
             f"transcribe: {e.message}",
             kind=e.envelope_kind,
             fix=e.fix,
-            detail="The speech recognition tool could not read the recording.",
+            detail=f"{e.crashed.split('/')[-1]} stopped with an error."
+            if e.crashed
+            else "The speech recognition tool could not read the recording.",
+            reportable=bool(e.crashed),
         ) from e
     if language_out is not None and result.language:
         language_out["language"] = result.language
@@ -743,7 +751,7 @@ def _sign_version(ctx: Ctx) -> str:
 
 def _sign_names(ctx: Ctx, words: list[dict]) -> dict:
     version = _sign_version(ctx)
-    if not version or not ctx.w("ingest.json").is_file():
+    if not ctx.p("transcribe.sign_names", True) or not ctx.w("ingest.json").is_file():
         return {}
     groups = signs.mentions(words, [*listed_names(ctx), *(ctx.p("lint.proper") or {})])
     if not groups:
@@ -752,19 +760,24 @@ def _sign_names(ctx: Ctx, words: list[dict]) -> dict:
     role = "cam" if ing.get("cam") else "main"
     if role == "main" and ctx.p("screen.source") == "screen":
         return {}
+    if not version:
+        return {"signs": {"missed": "RapidOCR is not installed, so no sign was read for the names that are said"}}
     path = Path(ing[role])
     try:
         digest = rush_hash(path, hashes_memo(ctx.outdir))
         data = signs.evidence(path, ing["duration"], video_offset_s(ing, role), version, ctx.w("signs.json"), digest)
-    except Exception:  # noqa: BLE001 - optional OCR or a broken picture must not lose a transcript
+    except signs.ReaderBroke as e:  # must not lose a transcript: the final check names it
+        ctx.events.notice("warning", "RapidOCR stopped with an error. Keeping the transcript without the names on signs.")
+        return {"signs": {"missed": f"RapidOCR stopped with an error ({crashed.why(e.__cause__ or e)})", "broke": True}}
+    except Exception:  # noqa: BLE001 - nor must a broken picture
         ctx.events.notice("notice", "Could not read camera signs. Keeping the transcript.")
-        return {}
+        return {"signs": {"unread": "the picture could not be read"}}
     changes = signs.correct(groups, data["names"])
     if data["names"]:
         message = f"Camera signs supplied {len(changes)} spelling corrections. See work/signs.json for frames and times."
         log(f"transcribe: {message}")
         ctx.events.notice("notice", message)
-    return {"signs": {"camera": role, "reads": data["reads"], "changes": changes}}
+    return {"signs": {"camera": role, "version": version, "reads": data["reads"], "changes": changes}}
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -877,7 +890,15 @@ def transcribe(ctx: Ctx) -> None:
     if amode == "ctc" and words:
         if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
             words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
-        words = align_ctc(ctx, wav16, words)
+        try:
+            spoken, words = words, align_ctc(ctx, wav16, words)
+            if len(words) != len(spoken):
+                raise ValueError(f"it gave back {len(words)} of {len(spoken)} words")
+        except RushesError:
+            raise
+        except Exception as e:  # noqa: BLE001 - whatever its runtime raises: the job and the tool are named
+            otherwise = 'rushes models fetch --core, then run again; or set transcribe.align = "none"'
+            raise tool_broke("word alignment", "CTC", e, otherwise) from e
     if eng in ("whisper.cpp", "faster-whisper") and wav16.is_file():
         words, gaps = _check_transcript(ctx, wav16, words, eng, amode == "ctc", vocabulary)
     timing = "sidecar" if exact else "asr" if words else "none"

@@ -71,6 +71,7 @@ SHORTEST_S = 0.35  # a block that shows for less cannot be read
 ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
 PINNED = 0.02  # an approved block keeps its place while no more of it than this is taken
 HAND = {"big", "lines", "size", "place"}  # changes that set a block anew
+PEOPLE = "spokentype_people"  # what found the people of this run's scenes: ``people`` in work/type.json
 CUTTER = "matte/mediapipe"  # finds people where the profile makes no cut-out
 CUT_W = 640
 ROUND = np.ones((3, 3), np.uint8)  # it is a coarse one
@@ -527,8 +528,12 @@ def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
     """A coarse cut-out of the people in a small clip: good enough to keep words off them, never for the light. None
     where the engine is not installed."""
     try:
-        return Path(ctx.engines.select("matte", remote="off", choice=CUTTER).run(MatteReq(clip, 0, frames, fps), ctx).alpha)
+        cutter = ctx.engines.select("matte", remote="off", choice=CUTTER)
+        alpha = Path(cutter.run(MatteReq(clip, 0, frames, fps), ctx).alpha)
+        ctx._shared.setdefault(PEOPLE, {}).update(engine=CUTTER, version=cutter.manifest.version)
+        return alpha
     except (EngineError, OSError) as e:
+        ctx._shared.setdefault(PEOPLE, {}).setdefault("missed", str(getattr(e, "message", e))[:300])
         log(f"spokentype: people are found by their faces and by what moves ({str(e)[:160]})")
         return None
 
@@ -1037,6 +1042,7 @@ def _empty(ctx: Ctx, reason: str, where: str, skipped: list[dict] | None = None)
 def spokentype(ctx: Ctx) -> None:
     """The spoken words as large type beside the speaker, with the light falling off behind them."""
     cfg = settings(ctx)
+    ctx._shared.pop(PEOPLE, None)
     if cfg["where"] == "off":
         _empty(ctx, 'graphics.type.where = "off"', "off")
         return
@@ -1138,6 +1144,7 @@ def spokentype(ctx: Ctx) -> None:
             "ink": "#{:02x}{:02x}{:02x}".format(*ink), "shade": "#{:02x}{:02x}{:02x}".format(*SHADE),
             "appear_s": D.APPEAR_S, "leave_s": D.LEAVE_S, "blur_em": D.BLUR,
             "scenes": doc_scenes, "groups": doc_groups, "skipped": skipped,
+            **({"people": found} if (found := ctx._shared.pop(PEOPLE, None)) else {}),
         },
     )  # fmt: skip
     log(f"spokentype: {len(doc_groups)} blocks in {len(doc_scenes)} scenes, {len(skipped)} left to the captions")

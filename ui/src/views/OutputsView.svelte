@@ -10,12 +10,14 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import EditProof from '../components/EditProof.svelte';
+  import { skillJobs, toolJobs, type JobAttempt, type SkillJob, type ToolJob, type ToolRow } from '../lib/proof';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
@@ -28,10 +30,10 @@
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
   let texts = $state<Record<string, string>>({});
-  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
+  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: SkillJob[]; tools: ToolJob[] } | null>(null);
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
-  const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
+  const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|features\.json|captions\.srt)$/.test(f.path);
   async function read(f: OutputFile) {
     if (f.path in texts || !out?.text) return;
     try {
@@ -53,9 +55,12 @@
     for (const f of out.files) if (wanted(f)) await read(f);
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
+      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[]; info?: { tools?: ToolRow[] } };
       const gates = Object.entries(q.gates ?? {});
-      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
+      // out/features.json has the jobs made after the checks too (thumbnails); an unfinished run has only the checks' list
+      let rows = q.info?.tools;
+      try { rows = (JSON.parse(texts['out/features.json'] ?? '') as { tools?: ToolRow[] }).tools ?? rows; } catch { /* none yet */ }
+      qa = { gates, skills: skillJobs(q.ai_jobs), tools: toolJobs(rows), ok: q.pass ?? gates.every(([, pass]) => pass) };
     } catch {
       qa = null;
     }
@@ -316,12 +321,7 @@
       </div>
       <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
       {#if qa}
-        {#if qa.skills.length}
-          <details class="checks">
-            <summary>Editing skills by job</summary>
-            <ul>{#each qa.skills as skill}<li>{skill}</li>{/each}</ul>
-          </details>
-        {/if}
+        <EditProof tools={qa.tools} skills={qa.skills} />
         <details class="checks" class:bad={!qa.ok} open={!qa.ok}>
           <summary><Icon name={qa.ok ? 'check' : 'warn'} size={14} /><span>{passed} of {qa.gates.length} checks passed</span></summary>
           <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>

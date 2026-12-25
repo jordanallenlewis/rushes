@@ -35,10 +35,17 @@ def engine() -> Callable:
     )
 
 
+class ReaderBroke(RuntimeError):
+    """RapidOCR itself stopped with an error; the cause is chained."""
+
+
 def lettering(image: Image.Image, read: Callable) -> dict[str, float]:
     """Exclude the caption band before detection. Measure the short edge even on a tilted sign."""
     w, h = image.size
-    result = read(image.crop((0, 0, w, int(h * CAMERA_HEIGHT))))
+    try:
+        result = read(image.crop((0, 0, w, int(h * CAMERA_HEIGHT))))
+    except Exception as e:  # noqa: BLE001 - whatever its runtime raises
+        raise ReaderBroke(str(e)) from e
     found = {}
     if result.boxes is not None:
         for text, score, box in zip(result.txts, result.scores, result.boxes, strict=True):
@@ -72,7 +79,10 @@ def _sharp(samples: list[tuple[float, Path]]) -> list[tuple[float, Path]]:
 
 def scan(path: Path, duration: float, offset: float) -> dict:
     """One decode pass. Count distinct presentation times, never repeated seeks to one frame."""
-    read = engine()
+    try:
+        read = engine()
+    except Exception as e:  # noqa: BLE001 - whatever its runtime raises
+        raise ReaderBroke(str(e)) from e
     fps = fps_of(video_stream(probe(path)) or {})
     timing = clock(str(path))
     step = max(1.0, duration / (3 * MAX_READS))

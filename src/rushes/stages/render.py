@@ -50,7 +50,7 @@ from ..render.compose import (
 from ..render.moves_io import load_dissolves, load_segments, moves_input
 from ..render.windows import Window, limit_runs, split_range, split_windows
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
-from ..util import log
+from ..util import ffmpeg_version, log
 
 RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter scripts
 MAX_RUNS = 8  # pieces (open decoders) per window part
@@ -549,6 +549,7 @@ def window_path(
     tries = choices or _delivery_choices(ctx)
     # one piece over every attempt: a GPU encode that falls back to CPU starts its count again, which the piece (and
     # the stage's high-water mark) keeps from running the fraction backwards
+    broke: list[str] = []
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames, span=(0.8, 1.0)):
         if choices is None:  # the run's own master (not a draft proxy): the worker's encoder when it is faster (#702)
             used = _remote_delivery(ctx, parts, audio, dst, fps, frames, bitrate, colour, fades, mark, mark_skip, sources, tries)
@@ -571,12 +572,15 @@ def window_path(
                 break
             except StageFailed as e:
                 last = e
+                broke.append(choice.encoder)
                 log(
                     f"render: {choice.encoder} failed; "
                     + ("falling back to CPU" if choice.accel != "cpu" else "no fallback left")
                 )
     if used is None:
         raise last or StageFailed("delivery encode failed", detail="The finished video could not be saved.")
+    if broke:
+        used = {**used, "failed": broke}
     ctx.events.progress(fraction=1.0, frames=frames, message="delivery encode")
     result = {
         "encoder": used,
@@ -798,7 +802,14 @@ def render(ctx: Ctx) -> None:
         "expected_frames": info["frames"],
         "colour": {"space": colour.space, "primaries": colour.primaries, "trc": colour.trc, "range": "tv"},
         **info,
+        "encoder": {**({} if info["encoder"].get("where") else {"version": ffmpeg_version()}), **info["encoder"]},
     }
+    if failed := info["encoder"].get("failed"):
+        ctx.events.notice(
+            "warning",
+            f"video export: {', '.join(failed)} stopped with an error; {info['encoder']['encoder']} wrote the video instead",
+            fix="rushes doctor shows which encoders work here",
+        )
     write_artifact(ctx.o("master.json"), "master", out)
     if layered := nle.write_layered(ctx):  # render.export_timeline = "layered": every decision on its own track
         log(f"render: layered timeline {layered.name}")

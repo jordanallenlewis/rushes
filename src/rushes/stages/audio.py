@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -37,10 +38,10 @@ from ..audiolab import SILENT_FLOOR, dynamics_gates, measure
 from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
-from ..pipeline import Ctx, StageFailed, stage
+from ..pipeline import Ctx, StageFailed, stage, tool_broke
 from ..storyboard import follow, pins
 from ..timeline import from_dicts, intro_frame_range, loud_spans, output_fps, words_in_pieces
-from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
+from ..util import filter_script_flag, find_deep_filter, find_normalizer, log, put_in_place, run, stderr_of
 
 
 def splice_graph(pieces: list[dict], fade_ms: int) -> str:
@@ -478,6 +479,11 @@ def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> Sta
     )
 
 
+def _denoiser_broke(error: BaseException) -> StageFailed:
+    otherwise = 'rushes tools install deepfilternet, then run again; or set audio.denoise = "afftdn"'
+    return tool_broke("voice clean-up", "DeepFilterNet", error, otherwise)
+
+
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict, *, no_speech: bool) -> None:
     """The measured voice finish chain and its gates (crest on the voice bus; the rest on the finished mix), with the
     soundscape's music and ambience beds (``[sound]``) on the master bus."""
@@ -526,6 +532,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             beds_fn=beds_fn,
             no_speech=no_speech,
         )
+    except voice_chain.DenoiserBroke as e:
+        raise _denoiser_broke(e.__cause__ or e) from e
     except voice_chain.NonFiniteAudio as e:
         cause, fix = explain("finite", {"bus": f"voice after the {e.step} step", "track_hint": _hint(ctx)})
         raise StageFailed(
@@ -616,8 +624,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
 def _program_version(program: str) -> str:
     from ..hardware import _cmd  # noqa: PLC0415
 
-    if program == "deep-filter":
-        program = find_deep_filter() or ""
+    if program in ("deep-filter", "ffmpeg-normalize"):
+        program = (find_deep_filter() if program == "deep-filter" else find_normalizer()) or ""
         if not program:
             return "unknown"
     flag = "-version" if program == "ffmpeg" else "--version"
@@ -640,11 +648,14 @@ def _key_values(values: dict) -> dict:
     values = soundrun.mood_key(values).copy()
     if values.get("audio.denoise") in ("auto", "deepfilternet") and find_deep_filter():
         values["deep-filter"] = _program_version("deep-filter")
-    if values.get("audio.chain") == "simple" and which("ffmpeg-normalize"):
+    if values.get("audio.chain") == "simple" and find_normalizer():
         values["ffmpeg-normalize"] = _program_version("ffmpeg-normalize")
     if str(values.get("audio.music_generate") or "").strip() and not values.get("audio.music"):
         return values
     return {k: v for k, v in values.items() if not k.startswith(("generate.", "audio.music_generate"))}
+
+
+MUSIC_FIX = "Set up a service that makes music (docs/generate.md), or name a file in audio.music."
 
 
 def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
@@ -658,8 +669,11 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
         log(f"audio: generated music bed: {note}")
     if res.path is None:
         rep["steps"].append("no generated music bed: no generation provider could make one")
+        ctx.events.notice("warning", "The music that was asked for could not be made. The video has none.", fix=MUSIC_FIX)
         return None
-    rep["generated_music"] = {"generated": True, "provider": res.provider, "model": res.model, "prompt": res.prompt}
+    rep["generated_music"] = {
+        "generated": True, "provider": res.provider, "version": res.version, "model": res.model, "prompt": res.prompt,
+    }  # fmt: skip
     return res.path
 
 
@@ -786,7 +800,12 @@ def _audio(ctx: Ctx) -> None:
             )
         d = ctx.w("df")
         d.mkdir(exist_ok=True)
-        run([program, "-o", d, cur], capture_output=True)
+        try:
+            (d / cur.name).unlink(missing_ok=True)  # what an earlier run left is not this one's result
+            run([program, "-o", d, cur], capture_output=True)
+            voice_chain.written_sound(d / cur.name, 1)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            raise _denoiser_broke(e) from e
         _align(cur, d / cur.name)
         cur = d / cur.name
         rep["steps"].append("denoise: DeepFilterNet")
@@ -831,31 +850,36 @@ def _audio(ctx: Ctx) -> None:
     rep["limiter_max_db"] = fit["limited_db"]
     if fit["limited_db"]:
         rep["steps"].append(f"limiter: at most {fit['limited_db']:g} dB off the peaks")
-    if which("ffmpeg-normalize"):
-        run(
-            [
-                "ffmpeg-normalize",
-                pre,
-                "-nt",
-                "ebu",
-                "-t",
-                str(target),
-                "-tp",
-                str(tp),
-                "-lrt",
-                "11",
-                "--keep-lra-above-loudness-range-target",  # with the next one: always one gain, never its dynamic mode
-                "--auto-lower-loudness-target",
-                "-ar",
-                "48000",
-                "-c:a",
-                "pcm_f32le",
-                "-o",
-                ctx.w("mix.wav"),
-                "-f",
-            ],
-            capture_output=True,
-        )
+    if find_normalizer():
+        ctx.w("mix.wav").unlink(missing_ok=True)  # what an earlier run left is not this one's result
+        try:
+            run(
+                [
+                    find_normalizer(),
+                    pre,
+                    "-nt",
+                    "ebu",
+                    "-t",
+                    str(target),
+                    "-tp",
+                    str(tp),
+                    "-lrt",
+                    "11",
+                    "--keep-lra-above-loudness-range-target",  # with the next one: always one gain, never its dynamic mode
+                    "--auto-lower-loudness-target",
+                    "-ar",
+                    "48000",
+                    "-c:a",
+                    "pcm_f32le",
+                    "-o",
+                    ctx.w("mix.wav"),
+                    "-f",
+                ],
+                capture_output=True,
+            )
+            voice_chain.written_sound(ctx.w("mix.wav"), 1)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            raise tool_broke("loudness", "ffmpeg-normalize", e, "rushes tools install best, then run again") from e
         rep["steps"].append("loudness: ffmpeg-normalize (two-pass EBU R128)")
     else:
         rep["loudnorm"] = loudnorm_2pass(pre, ctx.w("mix.wav"), target, tp)

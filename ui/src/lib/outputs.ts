@@ -249,23 +249,3 @@ export function srtCues(text: string, max = 400): { at: string; text: string }[]
     .filter((c): c is { at: string; text: string } => !!c && !!c.text)
     .slice(0, max);
 }
-
-export type JobAttempt = { job: string; skills?: { name: string; form: string; reason?: string; sha256: string }[] };
-
-const JOB_NAMES: Record<string, string> = {
-  plan: 'Content plan', retakes: 'Best takes', package: 'Titles and description', shorts: 'Shorts picks',
-  ideas: 'Cards and B-roll ideas', concept: 'Thumbnail concepts', judge: 'Thumbnail judging',
-  copilot: 'Edit brief and direction', critic: 'Co-pilot draft critic', review: 'Draft review',
-};
-
-/** One line per job: which editing skills guided it. The exact versions stay in out/qa.json. */
-export function jobSkills(rows: JobAttempt[] = []): string[] {
-  const lines = rows.filter(row => row.skills?.length).map(row => {
-    const used = row.skills!.filter(skill => skill.form !== 'none');
-    const name = JOB_NAMES[row.job] ?? row.job;
-    if (!used.length) return `${name}: no skills used, the local model's context is too small`;
-    const names = used.map(skill => skill.name.replaceAll('-', ' ')).join(', ');
-    return `${name}: ${names}${used.some(skill => skill.form === 'short') ? ' (short version)' : ''}`;
-  });
-  return [...new Set(lines)];
-}

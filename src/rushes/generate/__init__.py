@@ -432,6 +432,12 @@ def _image_providers(settings: dict[str, Any], local_only: bool) -> list[Provide
     return result
 
 
+def installed(provider_id: str, settings: dict[str, Any]) -> bool:
+    """`Provider.installed` with the provider's own settings of a ``generate`` section."""
+    provider, settings = get(provider_id), _nested_provider_settings(settings or {})
+    return provider is not None and bool(provider.installed(_provider_settings(settings, provider)))
+
+
 def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = False) -> tuple[str | None, list[str]]:
     """The first image provider (other than the deterministic plate) that can run now, or None and why each that
     was asked cannot. Cheap: nothing is generated. ``local_only`` and ``prompted`` as in ``image``."""

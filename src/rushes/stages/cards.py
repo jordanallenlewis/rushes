@@ -21,7 +21,7 @@ from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
-from ..engines.graphics import GraphicsReq
+from ..engines.graphics import SUPPORTED_KINDS, GraphicsReq
 from ..engines.ports import EngineError
 from ..media import count_frames
 from ..pipeline import Ctx, StageFailed, stage
@@ -262,6 +262,9 @@ def cards(ctx: Ctx) -> None:
         raise StageFailed(msg, fix=INSTALL_FIX, detail="The browser needed to create source cards is unavailable.")
     try:
         engine = ctx.engines.select("graphics")
+        if engine.manifest.id in SUPPORTED_KINDS and "source-card" not in SUPPORTED_KINDS[engine.manifest.id]:
+            # Cinetic, the first choice for cards of words, does not draw web pages. HyperFrames does.
+            engine = ctx.engines.select("graphics", choice="graphics/hyperframes")
     except EngineError as e:
         msg = f"cards: graphics engine unavailable; {len(renderable)} source card(s) skipped"
         _notice(ctx, msg, e.fix or "rushes tools install hyperframes")
@@ -382,10 +385,13 @@ def cards(ctx: Ctx) -> None:
                     **closed.record(getattr(result, "network", ""), getattr(result, "network_why", "")),
                 }
             )
-        except (EngineError, StageFailed):
+        except StageFailed:
             raise
         except Exception as e:  # noqa: BLE001 - one bad source does not lose the rest of the cards
-            detail = C.safe_error(e)
+            if isinstance(e, EngineError) and not e.crashed:
+                raise
+            broke = getattr(e, "crashed", "")  # an engine of ours, never a word from the page
+            detail = f"{broke} stopped with an error" if broke else C.safe_error(e)
             reason = f"capture/render failed: {detail}"
             dropped.append(card | {"reason": reason})
             browser_missing = isinstance(e, (C.BrowserUnavailableError, ImportError, ModuleNotFoundError))

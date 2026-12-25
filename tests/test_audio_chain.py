@@ -249,7 +249,7 @@ def test_simple_chain_runs_its_ffmpeg_steps(ctx_factory, monkeypatch):
         return real(argv, **kw)
 
     monkeypatch.setattr(stage_mod, "run", spy)
-    monkeypatch.setattr(stage_mod, "which", lambda name: None)  # no deep-filter / ffmpeg-normalize: the built-in path
+    monkeypatch.setattr(stage_mod, "find_normalizer", lambda: None)  # no ffmpeg-normalize: the built-in path
     monkeypatch.setattr(chain, "finish", lambda *a, **k: pytest.fail("simple chain must not run the voice chain"))
     assert run_stage(ctx, load_stages()["audio"])
     f = _filters(calls)

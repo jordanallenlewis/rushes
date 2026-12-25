@@ -20,7 +20,7 @@ the master is made. QA checks the measurements at each delivered strength and li
 
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
-**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
+**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check every job [listed below](#which-tool-did-each-job-tools). A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
 
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
 
@@ -269,13 +269,23 @@ Sources: `moves` and `dissolves` from `work/moves.json` (plus camera-card dissol
 
 ### Which tool did each job (`tools`)
 
-The `tools` list in `out/features.json` covers transcription, word alignment, skin retouching, motion graphics,
-sound effects, voice clean-up, background blur, generated B-roll and thumbnails. The simple audio chain also
-reports loudness. Tool versions come from the records saved during processing. The master must carry the voice
+The `tools` list in `out/features.json` has one row for each job with a first choice: transcription, word alignment,
+names on signs, face finding, the speaker's cut-out, private text on screen, skin retouch, background blur, motion
+graphics, people behind large words, pictures in drawn scenes, sound effects, voice clean-up, generated music, generated
+B-roll, the video export, thumbnails and their cut-out. The simple audio chain also reports loudness. A kind of engine
+without a row has its reason in `rushes.toolreport`, and a test fails for a new one with neither. Tool versions come from the records saved during processing. The master must carry the voice
 mix directly or through the effects mix. Blurred shots must match the master’s processed pieces or a visible
 full-frame camera overlay.
 
 Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
+
+A tool that is called and breaks stops its step. The message names the job, the tool, what it said and what to do, such as
+the missing system library. DeepFilterNet, ffmpeg-normalize and the word aligner also count as broken when they return
+nothing. A video encoder is the exception: the next one writes the same picture, so the edit goes on and says so.
+
+What is missing is said before the edit starts, in the log and in the `run_start` event (`missing_tools`), with one
+command for everything this computer can run: `rushes tools install best`. The studio shows the same list with an install
+button when an edit starts, and in **Outputs** with the tool and version of every job.
 
 ## GPU and hardware
 

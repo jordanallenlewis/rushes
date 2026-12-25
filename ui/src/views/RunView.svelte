@@ -13,6 +13,7 @@
   import LiveScrub from '../components/LiveScrub.svelte';
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
+  import MissingToolsNotice from '../components/MissingToolsNotice.svelte';
   import ModelNotice from '../components/ModelNotice.svelte';
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
@@ -143,6 +144,7 @@
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
       />
     {/if}
+    {#if !neverRan && s.active && r.missingTools?.jobs.length}<MissingToolsNotice missing={r.missingTools} />{/if}
     {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}
     {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
     {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}

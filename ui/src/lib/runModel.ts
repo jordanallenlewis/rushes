@@ -1,6 +1,6 @@
 // Folds the rushes.event/1 stream (docs/reference/events.md) into what the run view shows. Pure: no DOM, no I/O.
 import { stepDoing, stepInSentence } from './stepNames';
-import type { RushesEvent, FailureText, StageState } from './types';
+import type { RushesEvent, FailureText, StageState, MissingTools } from './types';
 
 type RunError = FailureText & { kind: string; message: string; fix: string };
 
@@ -49,6 +49,7 @@ export interface Gate {
 export interface RunView {
   unneeded?: Record<string, string>;
   cutMode?: string | null;
+  missingTools?: MissingTools;
   run: string | null;
   take: string | null;
   profile: string | null;
@@ -122,6 +123,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     fresh.profile = ev.profile;
     fresh.unneeded = ev.unneeded;
     fresh.cutMode = ev.cut_mode;
+    if (Array.isArray(ev.missing_tools?.jobs)) fresh.missingTools = ev.missing_tools;
     fresh.order = ev.stages.filter(n => !ev.unneeded?.[n]);
     fresh.deps = dependencyGraph(ev.deps, ev.stages);
     fresh.mode = typeof ev.mode === 'string' ? ev.mode : null;

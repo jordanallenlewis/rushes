@@ -2106,3 +2106,53 @@ def test_the_source_card_keeps_out_of_the_caption_band():
     box, how = card_box(low)
     assert how == "shrink" and not low.hits(box) and box[3] < CARD_BOX[3]
     assert card_box(None) == (CARD_BOX, None)
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_a_web_page_card_is_drawn_when_cinetic_is_the_first_choice(ctx_factory, tmp_path, monkeypatch, crash):
+    """Cinetic draws no web pages. Once it was installed, `auto` picked it for them and the step failed. A renderer that
+    crashes loses its card, by name, and not the others."""
+    from dataclasses import replace
+
+    from PIL import Image
+
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.engines.graphics import GRAPHICS, fake_engine
+    from rushes.engines.ports import EngineError
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages.cut import timeline
+
+    from .conftest import has_ffmpeg
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    shot = tmp_path / "page.png"
+    Image.new("RGB", (1280, 720), "white").save(shot)
+    source = {"phrase": "field note", "url": "https://example.com/note", "screenshot": str(shot)}
+    size = {"render.width": 640, "render.height": 360}
+    ctx = ctx_factory(**{"cards.enabled": True, "cards.sources": [source], "graphics.engine": "auto", **size})
+    text = "the field note is useful for this example today"
+    words = _words(text, start=1.0)
+    pieces = [{"src0": 0.0, "src1": 8.0, "sids": [0]}]
+    timeline(pieces, FPS)
+    edl = {"engine": "words", "fps": FPS, "out_fps": FPS, "source": "take.mp4", "pieces": pieces, "runtime": 8.0}
+    edl |= {"source_duration": 8.0, "cut_sentences": [], "kept_sentences": [0], "chapters": [], "reject": [], "warnings": []}
+    write_artifact(ctx.w("words.json"), "words", words)
+    row = {"id": 0, "w0": 0, "w1": 8, "t0": 1.0, "t1": words[8]["t1"], "text": text}
+    write_artifact(ctx.w("sentences.json"), "sentences", [row])
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+
+    cinetic = fake_engine("graphics/cinetic")
+    cinetic.manifest = replace(cinetic.manifest, preferred=True)
+    cinetic.fn = lambda *_a: (_ for _ in ()).throw(EngineError("bad_input", "cinetic draws no source-card"))
+    monkeypatch.setitem(GRAPHICS._engines, "graphics/cinetic", cinetic)
+    page = fake_engine("graphics/hyperframes")
+    if crash:
+        page.fn = lambda *_a: (_ for _ in ()).throw(RuntimeError("no browser frame"))
+    monkeypatch.setitem(GRAPHICS._engines, "graphics/hyperframes", page)
+    assert run_stage(ctx, load_stages()["cards"]), ctx.state
+    doc = read_artifact(ctx.w("cards.json"), "cards")
+    if crash:
+        assert not doc["cards"] and "graphics/hyperframes stopped with an error" in doc["dropped"][0]["reason"]
+        return
+    assert doc["engine"] == "graphics/hyperframes" and len(doc["cards"]) == 1, doc

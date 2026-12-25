@@ -75,7 +75,8 @@
           "why": {"type": "string"},
           "fix": {"type": "string", "description": "The command or profile key that gives the job to the first choice."},
           "version": {"type": ["string", "null"]},
-          "ready": {"type": "boolean", "description": "The first choice can run on this machine."}
+          "ready": {"type": "boolean", "description": "The first choice can run on this machine."},
+          "chosen": {"const": true, "description": "The profile asks for this other tool."}
         },
         "additionalProperties": false
       }

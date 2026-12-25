@@ -159,6 +159,10 @@ class NonFiniteAudio(RuntimeError):
         super().__init__(f"{step}: {bad} of {n} samples are not finite numbers (NaN/Inf)")
 
 
+class DenoiserBroke(RuntimeError):
+    """DeepFilterNet was called and gave no usable sound; the cause is chained."""
+
+
 def _finite(x: np.ndarray, step: str, S: dict) -> np.ndarray:
     """``x`` with every sample finite: a few stray NaN/Inf (at most ``NONFINITE_MAX`` of the samples) become 0, logged
     and recorded under ``stages.nonfinite``; more raise ``NonFiniteAudio`` (the step is broken: never pass it on)."""
@@ -286,6 +290,19 @@ def deplosive(
     return y, {"events_ms": int((g < -1).sum() * STEP_S * 1000), "max_db": round(float(abs(g.min())), 1)}
 
 
+def written_sound(file: Path, least: int) -> np.ndarray:
+    """What a called program wrote. A file that is missing, cut short or silent is an error here, never the voice of a video."""
+    if not file.is_file():
+        raise ValueError("it wrote no sound")
+    try:
+        y, _ = sf.read(file, dtype="float32")
+    except sf.SoundFileError as e:
+        raise ValueError("its sound cannot be read") from e
+    if len(y) < least or not np.nan_to_num(y).any():
+        raise ValueError("its sound is empty or cut short")
+    return y
+
+
 def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: float | None = None) -> tuple[np.ndarray, str]:
     """Reduce steady noise by ``cap`` dB (default: as much as the measured room tone is over -62 dBFS + 8), 4-12 dB:
     DeepFilterNet, else ffmpeg afftdn."""
@@ -300,12 +317,15 @@ def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: 
         if not program:
             raise FileNotFoundError("run rushes tools install deepfilternet")
         (d / "df").mkdir(exist_ok=True)
-        subprocess.run(
-            [program, "-D", "-a", f"{cap:.0f}", "-o", str(d / "df"), str(src)],
-            capture_output=True,
-            check=True,
-        )
-        y, _ = sf.read(d / "df" / src.name, dtype="float32")
+        try:
+            subprocess.run(
+                [program, "-D", "-a", f"{cap:.0f}", "-o", str(d / "df"), str(src)],
+                capture_output=True,
+                check=True,
+            )
+            y = written_sound(d / "df" / src.name, len(x))
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            raise DenoiserBroke("DeepFilterNet") from e
         desc = f"denoise: DeepFilterNet, at most {cap:.0f} dB"
     else:
         nf = float(np.clip(floor + 6, -80, -20))  # afftdn's floor sits ~6 dB over the 50 ms frame RMS: full nr then
@@ -318,6 +338,9 @@ def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: 
     shutil.rmtree(d, ignore_errors=True)
     bad = int((~np.isfinite(y)).sum())
     if bad > len(y) // 1000:
+        broke = ValueError(f"it returned {bad} samples that are not a number")
+        if engine == "deepfilternet":
+            raise DenoiserBroke("DeepFilterNet") from broke
         raise RuntimeError(f"denoise ({engine}) returned {bad} non-finite samples")
     y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     lag = latency(x, y, sr)  # afftdn delays its output by its window (25 ms at 48 kHz): put it back on the words

@@ -259,6 +259,17 @@ class StageFailed(RushesError):
         self.failed_checks = failed_checks
 
 
+def tool_broke(job: str, tool: str, error: BaseException, otherwise: str) -> StageFailed:
+    """The failure of a stage whose first-choice tool was called and broke: it names the job, the tool and the fix."""
+    crashed = importlib.import_module(".crashed", __package__)  # words, not part of what a stage makes
+    return StageFailed(
+        f"{job}: {tool} stopped with an error ({crashed.why(error)})",
+        fix=crashed.fix(error, otherwise),
+        detail=f"{tool} stopped with an error.",
+        reportable=True,
+    )
+
+
 _FAILURE_TASKS = {
     "ingest": "import the recording",
     "analyze": "check the picture",
@@ -302,7 +313,10 @@ def failure_fields(stage: str, kind: str, error: RushesError | None = None) -> d
         "gate_failed": "The result did not pass a quality check.",
         "internal": "An unexpected error interrupted the edit.",
     }.get(kind, "Rushes stopped before this part of the edit was ready.")
-    fields = {"title": title, "detail": detail, "reportable": kind == "internal" or bool(failure and failure.reportable)}
+    broke = str(getattr(error, "crashed", ""))  # an engine that stopped with an error of its own
+    detail = f"{broke} stopped with an error." if broke else detail
+    reportable = kind == "internal" or bool(broke) or bool(failure and failure.reportable)
+    fields = {"title": title, "detail": detail, "reportable": reportable}
     if failure and failure.failed_checks:
         fields["failed_checks"] = failure.failed_checks
     return fields
@@ -886,12 +900,38 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
+def tools_here(ctx: Ctx) -> dict[str, tuple[bool, str]]:
+    """Which first-choice tools this computer has, as looked up once for a run. A draft and a run of some steps have no
+    QA, and use the same results as a full run: a key never asks ``tool_ready``, which only a run with QA has."""
+    here = ctx._shared.get("tool_ready") or ctx._shared.get("tools_here")
+    if here is None:
+        toolreport = importlib.import_module(".toolreport", __package__)  # not part of any stage's code
+        here = ctx._shared["tools_here"] = toolreport.machine(ctx.p, ctx.profile.section)
+    return here
+
+
+def _without(ctx: Ctx, stage: str) -> list[str]:
+    """The jobs of a stage that go without their first choice, because this computer lacks it. Part of the stage's key, so
+    that the step runs again once the tool is installed. Transcribe, graphics and the like have their own way."""
+    if stage not in ("ingest", "scan", "skin", "audio", "scenes", "spokentype", "thumbnails"):
+        return []
+    toolreport = importlib.import_module(".toolreport", __package__)  # not part of any stage's code
+    asked = "broll" if stage == "ingest" else stage  # ingest has the clips made that broll asks for
+    jobs = [(job, tool) for name, job, tool in toolreport.requests(ctx.p) if name == asked]
+    if not jobs:
+        return []
+    ready = tools_here(ctx)
+    return sorted(job for job, tool in jobs if not ready.get(tool, (True,))[0])
+
+
 def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
     """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
     every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
+    if missing := _without(ctx, st.name):
+        values["without"] = missing
     if "llm.provider" in values:
         from .skill_guides import stage_keys  # noqa: PLC0415
 
@@ -1114,8 +1154,9 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
-        for message in toolreport.preflight(ctx.p, ready, [st.name]):
-            ctx.events.notice("warning", message)
+        for _, job, tool in toolreport.not_ready(ctx.p, ready, [st.name]):
+            message = toolreport.missing_line(job, tool, ready)
+            ctx.events.notice("warning", message, fix=toolreport.install_step(ready[tool][1]))
     skip = ctx.p("stages.skip") or []
     if st.name in skip:
         overlays.clear(ctx, st.name)  # a skipped stage shows no overlay
@@ -1958,6 +1999,21 @@ def _edits_lock(ctx: Ctx) -> contextlib.AbstractContextManager:
     return EditsLock(ctx.take, shared=True) if Path(ctx.take).is_dir() else contextlib.nullcontext()
 
 
+def _said_already(ctx: Ctx) -> tuple[str, ...]:
+    """The jobs of transcribe this take needs no first choice for: it brings its words, another recogniser or a worker is
+    set up, or there is nothing to align."""
+    align = importlib.import_module(".align", __package__)
+    stage = importlib.import_module(".stages.transcribe", __package__)
+    engine, ready = stage.asr_engine(ctx), ctx._shared.get("tool_ready") or {}
+    here = engine == "sidecar" or ready.get(engine, (False,))[0] or (engine == "faster-whisper" and stage._a_worker())
+    side = stage._sidecar(ctx.take) if engine == "sidecar" else None
+    exact = side is not None and stage.sidecar_timing(side) == "sidecar"
+    aligned = str(ctx.p("transcribe.align", "auto")) != "auto" or not (
+        exact or not stage.trims_wanted(ctx) or align.language_note(stage._lang(ctx))
+    )
+    return (*(["transcription"] if here else []), *([] if aligned else ["word alignment"]))
+
+
 def write_features(ctx: Ctx) -> None:
     """out/features.json (``rushes.features``) at the end of a completed run through qa, cached runs included:
     what the video used, with ``qa.expect_features`` checked over every section (the ones made after qa too). A
@@ -1978,6 +2034,8 @@ def write_features(ctx: Ctx) -> None:
     for row in rows:
         if row["status"] == "best" or row in issues:
             log(f"tools: {toolreport.line(row)}")
+    if any(toolreport.install_step(row["fix"]) == toolreport.INSTALL for row in issues if not row["ready"]):
+        log(f"tools: one step installs what this computer can run: {toolreport.INSTALL}")
 
 
 def _run(
@@ -2007,6 +2065,8 @@ def _run(
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
+    ctx._shared.pop("tools_here", None)
+    ctx._shared.pop("missing_tools", None)
     ctx._shared.pop("said_left_out", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
@@ -2015,6 +2075,9 @@ def _run(
         ctx._shared["tool_ready"] = ready
         for message in toolreport.preflight(ctx.p, ready, names):
             log(f"tools: {message}")
+        ctx._shared["missing_tools"] = toolreport.missing_tools(ctx.p, ready, names, settled=_said_already(ctx))
+        if fix := ctx._shared["missing_tools"].get("fix"):
+            log(f"tools: one step installs what this computer can run: {fix}")
     runplan = importlib.import_module(".runplan", __package__)
     inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
@@ -2039,6 +2102,7 @@ def _run(
             mode=mode,
             deps={n: sorted(deps[n]) for n in names},
             stage_plan=plans,
+            missing_tools=ctx._shared.get("missing_tools"),
             **sched.report,
         )
         if ctx.failed in sched.doc["stages"]:
@@ -2068,6 +2132,7 @@ def _run(
         mode=mode,
         deps={n: sorted(deps[n]) for n in names},
         stage_plan=plans,
+        missing_tools=ctx._shared.get("missing_tools"),
         **sched.report,
     )
     if slow := [n for n in ("skin", "bokeh") if n in now_names and n not in done and _will_run(ctx, stages[n])]:
@@ -2193,6 +2258,8 @@ def _run(
             job_report.attempts(ctx)
         if ok and "qa" in names:
             write_features(ctx)
+        elif "qa" in names:  # the list of an earlier edit would speak for this one
+            ctx.o("features.json").unlink(missing_ok=True)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
         # its lifetime, so no derived output waits for the master (docs/explanation/pipeline-order.md)
         importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states, ok)

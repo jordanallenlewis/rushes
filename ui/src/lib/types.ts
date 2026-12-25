@@ -445,8 +445,11 @@ interface EventBase {
   run: string;
   stage: string | null;
 }
+/** The jobs of a run whose first-choice tool is not installed, and the one command that installs what can be. */
+export interface MissingTools { jobs: { job: string; tool: string; fix: string; maybe?: boolean }[]; fix: string }
 export interface RunStartEvent extends EventBase {
   type: 'run_start';
+  missing_tools?: MissingTools;
   unneeded?: Record<string, string>;
   cut_mode?: string | null;
   stages: string[];

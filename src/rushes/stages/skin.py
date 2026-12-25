@@ -43,6 +43,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +60,7 @@ from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
-from ..mediapipe_runtime import mediapipe_available, model_option
+from ..mediapipe_runtime import mediapipe_available, mediapipe_problem, model_option
 from ..picture import skin as picture_skin
 from ..picture.skin import (
     CARRY,
@@ -77,13 +80,14 @@ from ..picture.skin import (
     rgb_in_filter,
     skin_mask,
 )
-from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
+from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, tool_broke, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
 from ..util import fhash, link_into_place, log, put_in_place
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
+NO_LANDMARKS = "no face landmarks on any frame of the piece"
 ALGO = "skin/10"  # measured endpoints and per-piece strength retries
 LANDMARKER_MODEL = "mediapipe-face-landmarker"
 SEGMENTER_MODEL = "mediapipe-selfie-multiclass"
@@ -157,6 +161,22 @@ def skinned_piece(ctx: Ctx, role: str, key: str, doc: dict | None = None) -> Pat
 
 
 # ------------------------------------------------------------------------------------------------- models
+@contextmanager
+def _named() -> Generator[None]:
+    """Whatever MediaPipe raises, when it opens or on one frame: the job and the tool are named."""
+    try:
+        yield
+    except Exception as e:  # noqa: BLE001
+        raise tool_broke("skin retouch", "MediaPipe", e, "rushes tools install best; or set skin.enabled = false") from e
+
+
+def _program() -> dict:
+    """The installed MediaPipe, for the record. A build without its package data has no version to tell."""
+    with contextlib.suppress(metadata.PackageNotFoundError):
+        return {"program": f"mediapipe {metadata.version('mediapipe')}"}
+    return {}
+
+
 class _Landmarker:
     """MediaPipe Face Landmarker (VIDEO mode, one face): RGB frame -> (478, 2) pixel coordinates, or None."""
 
@@ -185,9 +205,10 @@ class _Landmarker:
             else np.asarray(Image.fromarray(rgb).resize((LANDMARK_WIDTH, round(H * LANDMARK_WIDTH / W)), Image.BOX))
         )
         self.ts = max(int(ts_ms), self.ts + 1)
-        r = self.lm.detect_for_video(
-            self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(small)), self.ts
-        )
+        with _named():
+            r = self.lm.detect_for_video(
+                self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(small)), self.ts
+            )
         if not r.face_landmarks:
             return None
         return np.array([(p.x * W, p.y * H) for p in r.face_landmarks[0]], np.float32)
@@ -215,9 +236,10 @@ class _Segmenter:
 
         H, W = rgb.shape[:2]
         small = np.asarray(Image.fromarray(rgb).resize((SEG_WIDTH, max(2, round(H * SEG_WIDTH / W))), Image.BOX))
-        cm = self.seg.segment(
-            self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(small))
-        ).confidence_masks
+        with _named():
+            cm = self.seg.segment(
+                self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(small))
+            ).confidence_masks
         sh = small.shape[:2]
         # classes: 0 background, 1 hair, 2 body skin, 3 face skin, 4 clothes, 5 others
         return np.dstack(
@@ -353,7 +375,8 @@ class _NewLandmarker:
         self.path = path
 
     def __call__(self) -> _Landmarker:
-        return _Landmarker(self.path)
+        with _named():
+            return _Landmarker(self.path)
 
 
 def open_models(ctx: Ctx):  # noqa: ANN201
@@ -365,7 +388,7 @@ def open_models(ctx: Ctx):  # noqa: ANN201
     if not mediapipe_available():
         raise StageFailed(
             "skin needs mediapipe<0.10.34 for face landmarks",
-            fix="install the face extra: pip install 'rushes[face]'",
+            fix=mediapipe_problem() or "install the face extra: pip install 'rushes[face]'",
             detail="The face landmark runtime is missing or unsupported.",
         )
     try:
@@ -2168,7 +2191,7 @@ def skin(ctx: Ctx) -> None:
         k, p, key, s0, s1, dst, rec = job["k"], job["p"], job["key"], job["s0"], job["s1"], job["dst"], job["rec"]
         reason = job["reason"]
         if reason is None and rec["face_frames"] == 0:
-            reason = "no face landmarks on any frame of the piece"
+            reason = NO_LANDMARKS
         if reason:
             dst.unlink(missing_ok=True)
             recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason, "strength": 0.0}
@@ -2214,6 +2237,7 @@ def skin(ctx: Ctx) -> None:
         "params": params,
         "device": " + ".join(lanes_used) or there_name or here_name or "cpu",  # what made the pieces, worker first
         "version": ALGO,
+        **(_program() if info and any(r.get("face_frames") for r in recs.values()) else {}),
         "models": info or None,
         "pieces": recs,
     }

@@ -18,6 +18,10 @@
       "type": "string",
       "description": "Skin algorithm revision used for the pieces."
     },
+    "program": {
+      "type": "string",
+      "description": "The program that found the landmarks on this computer, with its version."
+    },
     "rush": {
       "type": [
         "string",

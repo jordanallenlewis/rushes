@@ -10,7 +10,7 @@ import soundfile as sf
 from rushes.artifacts import read_artifact
 from rushes.audiolab import tone_ratios
 from rushes.pipeline import load_stages, run_stage
-from rushes.util import which
+from rushes.util import find_normalizer
 
 from .conftest import has_ffmpeg
 from .test_audio_chain import SR, _stage_ctx, speechlike
@@ -52,10 +52,10 @@ def gains(ctx, words: list[tuple[float, float]]) -> np.ndarray:
 @pytest.fixture(params=["ffmpeg-normalize", "ffmpeg"])
 def normaliser(request, monkeypatch) -> str:
     if request.param == "ffmpeg-normalize":
-        if not which("ffmpeg-normalize"):
+        if not find_normalizer():
             pytest.skip("needs ffmpeg-normalize")
     else:
-        monkeypatch.setattr("rushes.stages.audio.which", lambda name: None)
+        monkeypatch.setattr("rushes.stages.audio.find_normalizer", lambda: None)
     return request.param
 
 

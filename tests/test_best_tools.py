@@ -229,3 +229,86 @@ def test_bundled_uv_installs_offline_into_the_private_python(tmp_path, monkeypat
         ],
         check=True,
     )
+
+
+def test_every_first_choice_is_in_the_plan_or_in_a_guide(monkeypatch):
+    """One step for all of them: a new first choice that nobody can install from here fails this test."""
+    from rushes import hardware, toolreport
+
+    names = set(toolreport.machine({"audio.chain": "simple"}.get))
+    monkeypatch.setattr(toolreport, "machine", lambda *_: dict.fromkeys(names, (False, "fix")))
+    monkeypatch.setattr(tools.shutil, "which", lambda _: "installed")
+    monkeypatch.setattr(hardware, "gpu_vram_gb", lambda _: 16)
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_problem", lambda: "")
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_builds", lambda: True)
+    monkeypatch.setattr(tools, "birefnet_model", lambda: "birefnet-general-lite")  # a large card shares one download
+    plan = tools.best_plan()
+    told = {i["name"] for i in plan["items"]}
+    assert told >= {"faster-whisper", "CTC", "YuNet", "MediaPipe", "RapidOCR", "DeepFilterNet", "BiRefNet portrait"}
+    assert all(i["size"] and i["licence"] for i in plan["items"]) and len({i["id"] for i in plan["items"]}) == len(plan["items"])
+    # what is not a program to install: an alternative the person sets up, a part of another item, services and a choice
+    others = {"whisper.cpp", "MediaPipe people finder", "a video generator", "a music generator", "an image service"}
+    assert names - told == others | {"the chosen encoder"}
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_builds", lambda: False)
+    plan = tools.best_plan()
+    assert "mediapipe" not in {i["id"] for i in plan["items"]} and any("no build" in g for g in plan["guides"])
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_problem", lambda: "install the system library x")
+    assert "MediaPipe: install the system library x" in tools.best_plan()["guides"]
+
+
+def test_a_graphics_card_build_of_the_runtime_is_never_replaced(monkeypatch):
+    import importlib.util
+
+    from rushes import models
+
+    asked, fetched = [], []
+    monkeypatch.setattr(tools, "_packages", lambda *names: asked.extend(names))
+    monkeypatch.setattr(models, "fetch", fetched.append)
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_available", lambda: False)
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_problem", lambda: "")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *_a: object() if name == "onnxruntime" else None)
+    for key in ("yunet", "wav2vec2-base-960h-onnx", "mediapipe", "rapidocr", "faster-whisper"):
+        tools._install_best_item(key)
+    assert not any("onnxruntime" in name for name in asked)
+    assert {a.split(">")[0] for a in asked} == {"mediapipe", "rapidocr", "faster-whisper", "requests"}
+    assert set(fetched) == {"yunet", "wav2vec2-base-960h-onnx", *tools.MEDIAPIPE_MODELS}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a shell stand-in")
+def test_the_normaliser_is_found_beside_the_python_of_rushes(tmp_path, monkeypatch):
+    """`tools install best` said it was installed, and a Rushes started by its full path did not see it."""
+    import sys
+
+    exe = tmp_path / "ffmpeg-normalize"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+    assert util.find_normalizer() == str(exe)
+    exe.unlink()
+    assert util.find_normalizer() is None
+
+
+def test_a_mediapipe_that_cannot_start_is_not_ready_and_says_why(tmp_path, monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    from rushes import mediapipe_runtime as m
+
+    library = tmp_path / "tasks" / "c" / "libmediapipe.so"
+    library.parent.mkdir(parents=True)
+    library.write_bytes(b"")
+
+    def broken(_path):
+        raise OSError("libEGL.so.1: cannot open shared object file: No such file or directory")
+
+    monkeypatch.setattr(m.sys, "platform", "linux")
+    monkeypatch.setattr(m.importlib.metadata, "version", lambda _name: "0.10.33")
+    monkeypatch.setattr(m.importlib.util, "find_spec", lambda _name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]))
+    monkeypatch.setattr(ctypes, "CDLL", broken)
+    assert not m.mediapipe_available()
+    assert m.mediapipe_problem() == "install the system library libEGL.so.1, then run again"
+    m._unloadable.cache_clear()
+    monkeypatch.setattr(ctypes, "CDLL", lambda _path: object())
+    assert m.mediapipe_available() and m.mediapipe_problem() == ""
+    m._unloadable.cache_clear()

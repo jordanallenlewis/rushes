@@ -23,6 +23,7 @@ import inspect
 import json
 import shutil
 import tempfile
+import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -81,6 +82,7 @@ class EngineError(RushesError):
     """
 
     fallback: bool = True
+    crashed: str = ""  # the engine that broke with an error of its own (`BoundEngine.attempt`)
     notice: dict[str, Any] | None = None
     # rebuilds ``notice`` for a move to another engine: (engine id, backend) -> notice (`BoundEngine.to_local`)
     renotice: Callable[[str, str], dict[str, Any]] | None = None
@@ -677,9 +679,21 @@ class BoundEngine:
                 shutil.rmtree(scratch, ignore_errors=True)
                 e.stage = e.stage or ctx.stage
                 raise
-            except BaseException:
+            except BaseException as e:
                 shutil.rmtree(scratch, ignore_errors=True)
-                raise
+                ours = isinstance(e, RushesError) or type(e).__module__.startswith("rushes.")  # said by Rushes itself
+                if ours or not isinstance(e, Exception):
+                    raise
+                crashed = importlib.import_module("rushes.crashed")  # words, not part of what a stage makes
+                log(f"{m.id}: {''.join(traceback.format_exception(e, limit=-6))}")
+                broke = EngineError(
+                    "failed",
+                    f"{m.id} stopped with an error on {device_label(self.engine, b)} ({crashed.why(e)})",
+                    fix=crashed.fix(e, f"run again; if it happens again, install {m.id.split('/')[-1]} again (rushes doctor)"),
+                    stage=ctx.stage,
+                )
+                broke.crashed = m.id
+                raise broke from e
             self.note_engine(ctx, b, req, ran)
             return res, b, scratch
 

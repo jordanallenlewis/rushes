@@ -32,7 +32,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
 from ..media import fps_of, probe, video_stream
-from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
+from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage, tool_broke
 from ..privacy import transcript_digest
 from ..screen_samples import PROXY_FILTER, clock, decode_frames
 from ..timeline import from_dicts, video_offset_s
@@ -193,7 +193,12 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
                 continue
             pts = frames[seek][0]
             if pts not in lines:
-                lines[pts] = ocr_lines(eng(str(f)), f)
+                try:
+                    read = eng(str(f))
+                except Exception as e:  # noqa: BLE001 - whatever its runtime raises: a picture nobody read is never "clean"
+                    otherwise = "rushes tools install best, then run again; or set scan.ocr = false"
+                    raise tool_broke("private text on screen", "RapidOCR", e, otherwise) from e
+                lines[pts] = ocr_lines(read, f)
             found = _line_hits(*lines[pts], t, role, scan_args, window)
             hits += found
             if pts in proxies and pts not in records:

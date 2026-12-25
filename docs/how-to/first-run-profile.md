@@ -33,8 +33,10 @@ Run `rushes tools status best` for the offline list. Run `rushes tools install b
 or add `--yes` for an unattended install. Rushes skips ready tools, tries the remaining downloads even if one
 fails, and names any failures. Run the same command to retry. Sizes marked with ~ are estimates.
 
-The list includes [DeepFilterNet](../stages/audio.md#installing-deepfilternet), the graphics engines, earshot,
-ffmpeg-normalize and the BiRefNet weights for this computer. The FLUX.2 Klein scene model needs a CUDA or ROCm
+The list includes every first choice this computer can run: speech recognition, the word aligner, the face models,
+MediaPipe, RapidOCR, [DeepFilterNet](../stages/audio.md#installing-deepfilternet), the graphics engines, earshot,
+ffmpeg-normalize and the BiRefNet weights for video and for thumbnails. MediaPipe has no build for Linux and Windows on
+ARM; the list says so there. The FLUX.2 Klein scene model needs a CUDA or ROCm
 GPU with at least 10 GB of memory. The desktop app uses its bundled uv to install Python packages in its private environment.
 For earshot and a first install of Cinetic, install Git and restart Rushes to see them in the list. [WanGP](wangp.md) needs a running server and is listed separately with its guide.
 

@@ -186,6 +186,7 @@ def encode(
     gf = ctx.w(f"{dst.stem}.filter")  # one per output: the master and the shorts encode at the same time (ADR 0020)
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     last_err = ""
+    broke: list[str] = []
     for ch in choices:
         accel, enc, pre, vf_tail, cargs = ch.accel, ch.encoder, list(ch.pre), list(ch.vf_tail), list(ch.cargs)
         gtxt = graph if not vf_tail else graph.replace("format=yuv420p[v]", "format=yuv420p," + ",".join(vf_tail) + "[v]")
@@ -210,7 +211,8 @@ def encode(
         if res.returncode == 0:
             sound_peaks.hold(tmp, audio, frames / float(r), bitrate)
             put_in_place(tmp, dst)
-            return {"accel": accel, "encoder": enc, "args": cargs}  # what ran
+            return {"accel": accel, "encoder": enc, "args": cargs, **({"failed": broke} if broke else {})}  # what ran
+        broke.append(enc)
         tmp.unlink(missing_ok=True)
         last_err = res.stderr[-1500:]
         log(f"render: {enc} failed; " + ("falling back to CPU" if accel != "cpu" else "no fallback left"))

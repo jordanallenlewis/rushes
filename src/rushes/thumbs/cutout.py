@@ -549,6 +549,7 @@ def cutouts(
     ):
         info = result[1]
         info["original_source"] = str(original)
+        info["version"] = str(getattr(used.manifest, "version", "") or "")
         info["original_source_size"] = list(original_size)
         info["source_face"] = original_box
         info["head_crop"] = list(crop_box) if crop_box is not None else None

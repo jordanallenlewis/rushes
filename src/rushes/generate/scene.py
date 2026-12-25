@@ -23,6 +23,7 @@ import importlib
 import importlib.util
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ MODEL = "black-forest-labs/FLUX.2-klein-4B"
 PIPELINE = "Flux2KleinPipeline"
 MIN_GPU_GB = 10.0
 MIN_RAM_GB = 8.0  # of system memory in the machine
+SHORT_NOW = "is free: close other programs"  # it has the memory, but not at this moment
 FREE_GB = 3.0  # of it free for one picture; its own peak is 1.5 GB
 STEPS = 4  # the distilled model's own step count
 GUIDANCE = 1.0
@@ -84,7 +86,7 @@ def memory_reason() -> str | None:
     free = mem_headroom_bytes() / 1024**3
     if free >= FREE_GB:
         return None
-    return f"the scene model needs {FREE_GB:.0f} GB of free system memory and {free:.1f} GB is free: close other programs"
+    return f"the scene model needs {FREE_GB:.0f} GB of free system memory and {free:.1f} GB {SHORT_NOW}"
 
 
 class SceneProvider(Provider):
@@ -103,7 +105,13 @@ class SceneProvider(Provider):
     def _model(settings: dict[str, Any] | None) -> str:
         return str((settings or {}).get("model") or MODEL)
 
+    def installed(self, settings: dict[str, Any] | None = None) -> bool:
+        return self._reason(settings, ram_reason) is None
+
     def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
+        return self._reason(settings, memory_reason)
+
+    def _reason(self, settings: dict[str, Any] | None, memory: Callable[[], str | None]) -> str | None:
         """Cache the runtime probe, but recheck weights that may be installed between runs."""
         model = self._model(settings)
         accel = str((settings or {}).get("accel") or "auto")
@@ -115,7 +123,7 @@ class SceneProvider(Provider):
                 self._reasons[key] = self._runtime_reason()
             if reason := self._reasons[key]:
                 return reason
-            if short := memory_reason():
+            if short := memory():
                 return short
             if not _weights_on_disk(model):
                 return f"the {model} weights are not on this machine; {_fetch_hint(model)}"

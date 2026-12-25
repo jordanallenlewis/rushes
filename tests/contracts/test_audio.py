@@ -130,7 +130,7 @@ def stage(ctx_factory, monkeypatch):
         monkeypatch.setattr(audio_stage, "stderr_of", fake_stderr)
         monkeypatch.setattr(audio_stage, "measure", fake_measure)
         monkeypatch.setattr(audio_stage, "find_deep_filter", lambda: "deep-filter" if deep_filter else None)
-        monkeypatch.setattr(audio_stage, "which", lambda name: name if normalize else None)
+        monkeypatch.setattr(audio_stage, "find_normalizer", lambda: "ffmpeg-normalize" if normalize else None)
         monkeypatch.setattr(audio_stage, "_program_version", lambda program: "test")
         audio_stage.audio(ctx)
         return ctx, seen

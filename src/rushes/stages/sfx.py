@@ -48,7 +48,7 @@ from ..audio import sfxfamily, soundrun
 from ..audio import soundscape as ss
 from ..audio.chain import master_limit
 from ..decision_id import assign_ids, ms, rev_of
-from ..pipeline import Ctx, stage
+from ..pipeline import Ctx, stage, tools_here
 from ..timeline import from_dicts, output_fps, to_output
 from ..util import jload, log
 
@@ -81,7 +81,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     if values.get("sound.sfx_family", "off") in ("off", None, ""):
         values = {k: v for k, v in values.items() if k != "sound.sfx_family"}
         if values.get("sound.sfx_source", "auto") in ("auto", "local:earshot", "earshot"):
-            return {**values, "earshot": ctx._shared.get("tool_ready", {}).get("earshot")}
+            return {**values, "earshot": tools_here(ctx).get("earshot")}
     return values
 
 

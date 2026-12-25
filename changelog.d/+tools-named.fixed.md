@@ -1,0 +1,1 @@
+A tool that breaks in the middle of an edit is named, with its job and what to do, instead of "an unexpected error"; web page cards work again when Cinetic is installed; ffmpeg-normalize is found after Rushes installed it.

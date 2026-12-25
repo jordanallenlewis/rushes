@@ -45,7 +45,7 @@ from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
 from ..models import degraded
 from ..phrases import NEUTRAL_TITLE, needs_context
-from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
+from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage, tools_here
 from ..screen import main_role
 from ..storyboard import pins
 from ..thumbs import assemble as assemble_module
@@ -206,7 +206,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         return values
     if ctx.p("thumbnails.provider_plate", True):
         provider, _ = image_ready(ctx, local_only=True, prompted=True)
-        ready = ctx._shared.get("tool_ready", {}).get("a local scene model")
+        ready = tools_here(ctx).get("a local scene model")
         return {**values, "scene_provider": provider, "scene_ready": ready}
     return values
 
@@ -1526,6 +1526,13 @@ def _staged_thumbnails(
     return cards, f"staged scenes by {ready}, concepts from {tiers}"
 
 
+def _no_person(concept: dict, repeat: bool, candidate: dict) -> str:
+    """Why a staged picture has no presenter: the concept has none, or the cut-out it asked for is not there."""
+    if concept["person"] == "none" and not repeat:
+        return "no person in this concept"
+    return str(candidate.get("cutout_reason") or "the cut-out has no face")
+
+
 def _staged_card(
     ctx: Ctx,
     candidate: dict,
@@ -1614,7 +1621,7 @@ def _staged_card(
         "text": composite.words,
         "creative": creative,
         "cutout": cutout[1] if person is not None and cutout else None,
-        "face_reason": None if person is not None else "no person in this concept",
+        "face_reason": None if person is not None else _no_person(concept, repeat, candidate),
         "plates": [
             {
                 "id": panel,
@@ -2602,12 +2609,21 @@ def _check_scene(ctx: Ctx) -> None:
     from .. import toolreport  # noqa: PLC0415
 
     ready = ctx._shared.get("tool_ready")
-    if not ready or not ready["a local scene model"][0]:
+    if not ready:
         return
-    row = toolreport.thumbnail_row(ctx.outdir, ctx.p, ready)
-    if row["status"] == "fallback":
+    wanted = {(job, tool) for stage_, job, tool in toolreport.requests(ctx.p) if stage_ == "thumbnails"}
+    fixes = {
+        toolreport.thumbnail_row: "check the scene generator and re-run thumbnails",
+        toolreport.cutout_row: f"rushes models fetch {toolreport.PORTRAIT}, then re-run thumbnails",
+    }
+    for make, fix in fixes.items():
+        row = make(ctx.outdir, ctx.p, ready)
+        if not row.get("ready", True):  # it ran and this picture beat it: named, and no reason to stop
+            ctx.events.notice("warning", toolreport.line(row), fix=row["fix"])
+            continue
+        if row["status"] != "fallback" or (row["job"], row["best"]) not in wanted or not ready.get(row["best"], (False, ""))[0]:
+            continue
         message = f"first_choice: {row['best']}: {toolreport.line(row)}"
-        fix = "check the scene generator and re-run thumbnails"
         ctx.events.notice("warning", message, fix=fix)
         if "first_choice" not in (ctx.p("qa.warn_only") or []):
             raise StageFailed(message, kind="gate_failed", fix=fix)

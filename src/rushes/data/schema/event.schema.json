@@ -81,6 +81,24 @@
       },
       "description": "run_start: stage -> the stages of this run it waits for (the derived stage graph)."
     },
+    "missing_tools": {
+      "type": "object",
+      "required": ["jobs", "fix"],
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["job", "tool", "fix"],
+            "properties": {"job": {"type": "string"}, "tool": {"type": "string"}, "fix": {"type": "string"}, "maybe": {"type": "boolean", "description": "Only the step itself can tell whether the job comes up."}},
+            "additionalProperties": false
+          }
+        },
+        "fix": {"type": "string", "description": "The one command that installs what this computer can run; empty when none does."}
+      },
+      "additionalProperties": false,
+      "description": "run_start: the jobs of this run whose first-choice tool is not installed (rushes.toolreport). Absent when all are."
+    },
     "unneeded": { "type": "object", "additionalProperties": { "type": "string" } },
     "nothing_to_do": { "type": "object", "additionalProperties": { "type": "string" } },
     "cut_mode": { "type": ["string", "null"] },

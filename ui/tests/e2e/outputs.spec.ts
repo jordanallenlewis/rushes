@@ -81,3 +81,39 @@ test('run switcher: every run of the take with its profile, status and time, new
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
 });
+
+test('the result says which tool and which editing skills did each job, and installs what is missing', async ({ page }) => {
+  const tools = [
+    { job: 'transcription', best: 'faster-whisper', used: 'faster-whisper', status: 'best', why: '', fix: '', ready: true, version: '1.2.1' },
+    { job: 'voice clean-up', best: 'DeepFilterNet', used: 'ffmpeg afftdn', status: 'fallback', why: 'DeepFilterNet is not installed', fix: 'rushes tools install deepfilternet', ready: false, version: '7.1.6' },
+    { job: 'skin retouch', best: 'MediaPipe', used: null, status: 'off', why: 'skin.enabled = false', fix: '', ready: true },
+  ];
+  const skills = ['hook-writing', 'script-structure', 'retention-editing'].map((name, i) => ({ name, form: 'short', sha256: `${i}bcdef0123456789` }));
+  await page.route(/\/qa(\?|$)/, async (r) => {
+    const res = await r.fetch();
+    const doc = await res.json();
+    const qa = doc.data ?? doc;
+    qa.info = { ...qa.info, tools };
+    qa.ai_jobs = [{ job: 'plan', service: 'local', model: 'demo-model', outcome: 'accepted', skills }];
+    await r.fulfill({ response: res, json: doc });
+  });
+  await page.route('**/api/setup/tools*', (r) => r.fulfill({ json: { rushes_json: 1, command: 'serve setup', ok: true, data: { items: [{ id: 'deepfilternet', name: 'DeepFilterNet', size: '36.4 MB', licence: 'MIT OR Apache-2.0' }], guides: [] }, error: null, warnings: [] } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  const proof = page.getByTestId('edit-tools');
+  await expect(proof).toHaveAttribute('open', '');
+  await expect(proof).toContainText('1 of 2 jobs without the best tool');
+  await expect(proof).toContainText('DeepFilterNet is not installed');
+  await expect(proof).not.toContainText('Skin retouch');
+  await proof.getByRole('button', { name: 'Install missing tools…' }).click();
+  await expect(proof).toContainText('36.4 MB, MIT OR Apache-2.0');
+  await expect(proof.getByRole('button', { name: 'Install it' })).toBeEnabled();
+  await page.getByTestId('edit-skills').locator('summary').click();
+  await expect(page.getByTestId('edit-skills')).toContainText('demo-model, local');
+  await expect(page.getByTestId('edit-skills')).toContainText('3 skills, short form');
+  await expect(page.getByTestId('edit-skills')).toContainText('hook writing 0bcdef01');
+  if (process.env.SHOT) {
+    const { width } = page.viewportSize()!;
+    await page.screenshot({ path: `${process.env.SHOT}/outputs-${width}.png`, fullPage: width < 600 });
+    if (width < 600) await proof.screenshot({ path: `${process.env.SHOT}/proof-${width}.png` });
+  }
+});

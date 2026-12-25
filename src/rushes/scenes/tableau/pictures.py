@@ -61,6 +61,10 @@ class NoPictures(Exception):
     """Why a scene has no pictures, in plain words."""
 
 
+class OnlyDrawn(NoPictures):
+    """What this scene shows is always drawn, whatever service is there: no picture was missed."""
+
+
 @dataclass(frozen=True)
 class Need:
     """One picture to make."""
@@ -80,6 +84,7 @@ class Picture:
     model: str | None
     prompt: str
     sha256: str
+    version: str | None = None  # of the service that made it
 
 
 def folder(take: Path) -> Path:
@@ -90,20 +95,20 @@ def folder(take: Path) -> Path:
 def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, int]) -> list[Need]:
     """The pictures of a scene, or `NoPictures` when this stage cannot play it. ``resolved``: ``doc`` with its words read."""
     if abs(size[0] / size[1] - 16 / 9) > 0.02:
-        raise NoPictures("made scenes are for wide pictures (16:9)")
+        raise OnlyDrawn("made scenes are for wide pictures (16:9)")
     if other := sorted({s["do"] for s in resolved["steps"]} - DOES):
-        raise NoPictures(f"a made scene has no {' and no '.join(other)} yet")
+        raise OnlyDrawn(f"a made scene has no {' and no '.join(other)} yet")
     if resolved["sources"]:
-        raise NoPictures("a number with a source of its own is written into the drawn scene")
+        raise OnlyDrawn("a number with a source of its own is written into the drawn scene")
     if len(resolved["objects"]) > MOST:
-        raise NoPictures(f"it needs more than {MOST} pictures")
+        raise OnlyDrawn(f"it needs more than {MOST} pictures")
     out = []
     for id_, o in resolved["objects"].items():
         icon = o.get("icon", "")
         if PEOPLE.match(icon):
-            raise NoPictures("it shows people, and Rushes makes no pictures of people")
+            raise OnlyDrawn("it shows people, and Rushes makes no pictures of people")
         if o["kind"] != "icon" or SIGNS.match(icon):
-            raise NoPictures("it shows a sign and not a thing")
+            raise OnlyDrawn("it shows a sign and not a thing")
         steps = [s for s in resolved["steps"] if s["of"] == id_]
         if not steps:
             continue
@@ -266,7 +271,7 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
                 continue
             sha = hashlib.sha256(got.path.read_bytes()).hexdigest()
             file = got.path.resolve().relative_to(root.resolve()).as_posix()
-            return got.path, Picture(n.id, file, got.provider, got.model, got.prompt, sha)
+            return got.path, Picture(n.id, file, got.provider, got.model, got.prompt, sha, got.version)
         raise NoPictures(f"the picture of {n.words!r} was no good twice: {wrong}")
 
     root.mkdir(parents=True, exist_ok=True)

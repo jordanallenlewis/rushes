@@ -86,6 +86,12 @@ def deep_filter_path() -> Path:
     return user_data_dir() / "deepfilternet" / ("deep-filter.exe" if os.name == "nt" else "deep-filter")
 
 
+def find_normalizer() -> str | None:
+    """ffmpeg-normalize: on PATH, else beside the Python Rushes runs with. `rushes tools install best` puts it there, and
+    a Rushes started by its full path (the desktop app, a service) has that folder in no PATH."""
+    return which("ffmpeg-normalize") or shutil.which("ffmpeg-normalize", path=str(Path(sys.executable).parent))
+
+
 def find_deep_filter() -> str | None:
     """Resolve the executable offline, including in a process started before installation."""
     exe = deep_filter_path()
@@ -162,6 +168,16 @@ def ffmpeg_major(version_line: str) -> int | None:
     """Major version from the first line of ``ffmpeg -version``; None for git snapshots and unknown builds."""
     m = re.match(r"\s*ffmpeg version n?(\d+)\.", version_line)
     return int(m.group(1)) if m else None
+
+
+def ffmpeg_version() -> str:
+    """The version ffmpeg names itself by ("7.1.6-0+deb13u1"), "unknown" when it does not answer."""
+    try:
+        first = out(["ffmpeg", "-version"], timeout=30).split("\n")[0]
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    found = re.match(r"ffmpeg version (\S+)", first)
+    return found[1] if found else "unknown"
 
 
 @lru_cache(maxsize=1)

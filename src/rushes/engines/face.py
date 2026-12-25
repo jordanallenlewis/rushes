@@ -31,7 +31,7 @@ import numpy as np
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, fps_rational, probe_media, video_stream
-from ..mediapipe_runtime import mediapipe_available, model_option
+from ..mediapipe_runtime import mediapipe_available, mediapipe_problem, model_option
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
 
@@ -236,7 +236,9 @@ def unavailable_reason(engine_id: str | None = None) -> str:
     for eid, module, model in (("face/yunet", "onnxruntime", YUNET_MODEL), ("face/mediapipe", "mediapipe", MEDIAPIPE_MODEL)):
         if engine_id not in (None, eid):
             continue
-        if not _have(module):
+        if module == "mediapipe" and (problem := mediapipe_problem()):
+            parts.append(f"{eid} cannot start: {problem}")
+        elif not _have(module):
             parts.append(f"{eid} needs {module}: install the face extra (pip install 'rushes[face]')")
         elif not _model_ok(model):
             parts.append(f"{eid} needs its model: rushes models fetch {model}")

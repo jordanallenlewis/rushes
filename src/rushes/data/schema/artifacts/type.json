@@ -17,6 +17,22 @@
     "schema": {
       "const": "rushes.type/1"
     },
+    "people": {
+      "type": "object",
+      "description": "What found the people the words keep clear of, where no cut-out was there, or why it could not.",
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "missed": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "where": {
       "enum": [
         "off",

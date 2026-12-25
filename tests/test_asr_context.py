@@ -318,10 +318,10 @@ def test_equal_dtw_starts_keep_word_order(ctx_factory, monkeypatch, tmp_path):
     model.touch()
     monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
     monkeypatch.setenv("RUSHES_WHISPER_BIN", "whisper-cli")
-    monkeypatch.setattr(tr, "run", lambda *a, **kw: None)
+    told = lambda: ctx.w("whisper.json").write_text(json.dumps({"transcription": [{"tokens": tokens}]}))  # noqa: E731
+    monkeypatch.setattr(tr, "run", lambda *a, **kw: told())
     tokens = [{"text": " " + w, "offsets": {"from": 0, "to": 500}, "t_dtw": t} for w, t in zip(["do", "not", "go"], [42, 42, -1])]
     ctx.work.mkdir(parents=True, exist_ok=True)
-    ctx.w("whisper.json").write_text(json.dumps({"transcription": [{"tokens": tokens}]}))
     words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
     assert [w["w"] for w in words] == ["do", "not", "go"]
     assert all(w["t0"] < w["t1"] for w in words)

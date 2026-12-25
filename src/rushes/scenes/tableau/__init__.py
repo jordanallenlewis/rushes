@@ -47,7 +47,7 @@ def make(
     f0 = round(part[first].t0 * fps)
     f1 = round(min(last, max(t1, part[steps[-1]["word"]].t0 + direct.TAIL_S)) * fps)
     if f1 - f0 < FEWEST_S * fps:
-        raise NoPictures("it is shorter than a second")
+        raise pictures.OnlyDrawn("it is shorter than a second")
     on = [min(f1 - f0 - 1, max(0, round(w.t0 * fps) - f0)) for w in part]
     on[first] = -max(1, round(AHEAD_S * fps))
     cuts, art = pictures.load(root, needs, got, look)
@@ -61,6 +61,6 @@ def make(
             break
         first_wrong = first_wrong or wrong
     else:
-        raise NoPictures("; ".join(first_wrong)[:300])
+        raise pictures.OnlyDrawn("; ".join(first_wrong)[:300])
     smallest = min((w.size for w in stage.words), default=1080.0)
     return Made(f0, f1, film.Film(stage, cuts, look, size), stage.facts, smallest)

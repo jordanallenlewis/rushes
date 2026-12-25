@@ -381,6 +381,7 @@ class Events:
         stage_plan: dict[str, dict] | None = None,
         unneeded: dict[str, str] | None = None,
         cut_mode: str | None = None,
+        missing_tools: dict | None = None,
     ) -> None:
         with self._lock:
             self._outdir = Path(outdir)
@@ -415,6 +416,7 @@ class Events:
                 stage_plan=stage_plan or {},
                 unneeded=unneeded or {},
                 cut_mode=cut_mode,
+                **({"missing_tools": missing_tools} if missing_tools else {}),
             )
 
     def refused(self, outdir: Path, stages: list[str], err: RushesError, *, take: str, profile: str) -> None:

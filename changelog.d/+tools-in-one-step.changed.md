@@ -1,0 +1,1 @@
+`rushes tools install best`, `rushes setup` and the studio now offer every missing first-choice tool this computer can run in one step, including speech recognition, the word aligner, the face models, MediaPipe, text reading and the thumbnail cut-out. A step that went without a tool runs again once it is installed.

@@ -518,21 +518,42 @@ def birefnet_model(accel: str = "auto", model: str = "auto") -> str:
 
 
 def best_plan() -> dict:
-    """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
+    """Offline inventory shared by setup and the CLI: every first choice that is missing and that this computer can run.
+    Package and browser sizes are estimates. ``guides``: what is missing and cannot be installed from here."""
     from . import deps, hardware, models, toolreport  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
     from .generate.scene import MIN_GPU_GB, ram_reason  # noqa: PLC0415
+    from .mediapipe_runtime import NO_BUILD, mediapipe_builds, mediapipe_problem  # noqa: PLC0415
 
     ready = toolreport.machine({"audio.chain": "simple"}.get)
     registry = {c["id"]: c for c in deps.load()}
-    items = []
-    guides = []
+    sizes = {m["id"]: m for m in models.listing()}
+    items: list[dict] = []
+    guides: list[str] = []
+
+    def missing(name: str) -> bool:
+        return not ready.get(name, (True, ""))[0]
 
     def offer(key: str, name: str, size: str, licence: str) -> None:
-        if not ready[name][0]:
+        if missing(name) and key not in {i["id"] for i in items}:
             items.append({"id": key, "name": name, "size": size, "licence": licence})
 
-    if not ready["DeepFilterNet"][0]:
+    def offer_model(key: str, name: str) -> None:
+        offer(key, name, f"{sizes[key]['size'] / 1e6:.1f} MB + runtime", sizes[key]["licence"])
+
+    offer("faster-whisper", "faster-whisper", "~250 MB, and a speech model at its first use", "MIT")
+    offer_model("wav2vec2-base-960h-onnx", "CTC")
+    offer_model("yunet", "YuNet")
+    if problem := mediapipe_problem():
+        guides.append(f"MediaPipe: {problem}")
+    elif not mediapipe_builds():
+        if missing("MediaPipe"):
+            guides.append(f"{NO_BUILD}. Without it the skin is not retouched.")
+    else:
+        for name in ("MediaPipe", "MediaPipe people finder"):
+            offer("mediapipe", name, f"~{100 + sum(sizes[m]['size'] for m in MEDIAPIPE_MODELS) / 1e6:.0f} MB", "Apache-2.0")
+    offer("rapidocr", "RapidOCR", "~100 MB", "Apache-2.0")
+    if missing("DeepFilterNet"):
         try:
             build = deep_filter_build()
         except RushesError as exc:
@@ -545,24 +566,28 @@ def best_plan() -> dict:
     git = shutil.which("git")
     if git or cinetic_status()["dir"]:
         offer("cinetic", "Cinetic", "~50 MB", "MIT, BSD, Apache-2.0")
-    elif not ready["Cinetic"][0]:
+    elif missing("Cinetic"):
         guides.append("For Cinetic, install Git from git-scm.com, restart Rushes and install first-choice tools again.")
     if git:
         offer("earshot", "earshot", "~10 MB", registry["earshot"]["licence"])
-    elif not ready["earshot"][0]:
+    elif missing("earshot"):
         guides.append("For earshot, install Git from git-scm.com, restart Rushes and install first-choice tools again.")
     offer("ffmpeg-normalize", "ffmpeg-normalize", "~2 MB", registry["ffmpeg-normalize"]["licence"])
-    mid = birefnet_model()
-    model = next(m for m in models.listing() if m["id"] == mid)
-    offer(model["id"], "BiRefNet cut-out", f"{model['size'] / 1e6:.1f} MB + runtime", model["licence"])
+    offer_model(birefnet_model(), "BiRefNet cut-out")
+    offer_model(toolreport.PORTRAIT, "BiRefNet portrait")
     if any((hardware.gpu_vram_gb(b) or 0) >= MIN_GPU_GB for b in ("cuda", "rocm")):
         if short := ram_reason():
             guides.append(f"Pictures made on this machine: {short}.")
         else:
             offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
-    if not ready["a video generator"][0]:
+    if missing("a video generator"):
         guides.append("WanGP needs a running server. See docs/how-to/wangp.md")
     return {"items": items, "guides": guides}
+
+
+MEDIAPIPE_MODELS = (
+    *("mediapipe-face-landmarker", "mediapipe-face-detector", "mediapipe-selfie-multiclass", "mediapipe-selfie-segmenter"),
+)
 
 
 def plan_text(plan: dict) -> str:
@@ -577,6 +602,14 @@ def _packages(*requirements: str) -> None:
     _run([*cmd, *requirements], Path.cwd(), closed.install_env("python"))
 
 
+def _onnxruntime() -> None:
+    """The runtime of the models, where none is installed: a build for a graphics card is never replaced."""
+    import importlib.util  # noqa: PLC0415
+
+    if importlib.util.find_spec("onnxruntime") is None:
+        _packages("onnxruntime>=1.18")
+
+
 def _install_best_item(key: str) -> None:
     from . import deps, models  # noqa: PLC0415
 
@@ -588,12 +621,23 @@ def _install_best_item(key: str) -> None:
         status = install_hyperframes()
         if not status["ok"]:
             raise RuntimeError(status["reason"])
-    elif key.startswith("birefnet-"):
-        import importlib.util  # noqa: PLC0415
-
-        if importlib.util.find_spec("onnxruntime") is None:
-            _packages("onnxruntime>=1.18")
+    elif key.startswith("birefnet-") or key in ("wav2vec2-base-960h-onnx", "yunet"):
+        _onnxruntime()
         models.fetch(key)
+    elif key == "faster-whisper":
+        _packages("faster-whisper>=1.2", "requests>=2.32")
+    elif key == "rapidocr":
+        _packages("rapidocr>=3.0")
+        _onnxruntime()
+    elif key == "mediapipe":
+        from .mediapipe_runtime import mediapipe_available, mediapipe_problem  # noqa: PLC0415
+
+        if not mediapipe_available():
+            _packages("mediapipe>=0.10.14,<0.10.34")
+        for model in MEDIAPIPE_MODELS:
+            models.fetch(model)
+        if problem := mediapipe_problem():
+            raise RuntimeError(problem)
     elif key == "earshot":
         _packages("earshot @ git+https://github.com/Leonxlnx/earshot@7a7f7c5c70d4a763a1eca4b3666af7c77e313f97")
     elif key == "ffmpeg-normalize":

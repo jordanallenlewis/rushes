@@ -1,0 +1,1 @@
+Every edit now says which tool did each job, with its version, or why the best one did not: the list covers face finding, cut-outs, private text on screen, music, the export and more, and the studio shows it in Outputs with one button that installs what is missing.

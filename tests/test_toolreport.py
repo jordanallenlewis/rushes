@@ -23,6 +23,8 @@ NAMES = (
     "BiRefNet cut-out",
     "a local scene model",
     "a video generator",
+    *("YuNet", "RapidOCR", "MediaPipe people finder", "BiRefNet portrait"),
+    *("a music generator", "an image service", "the chosen encoder"),
 )
 ALL = {n: (True, f"get {n}") for n in NAMES}
 NONE = {n: (False, f"get {n}") for n in NAMES}
@@ -75,7 +77,7 @@ def test_the_first_choice_did_the_job(tmp_path):
     )
     _put(tmp_path, "work/sfx.json", {"events": [{"id": "a", "generated": {"provider": "earshot"}}]})
     _put(tmp_path, "work/audio.json", {"stages": {"denoise": "denoise: DeepFilterNet, at most 9 dB"}})
-    _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet"})
+    _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet", "pieces": {"0": {"frames": 3}}})
     _put(tmp_path, "work/bokeh.json", {"pieces": {"0": {"frames": 3}}})
     _put(tmp_path, "work/ingest.json", {"broll": {"sea": {"generated": {"asset": "x"}}}})
     _put(
@@ -90,7 +92,8 @@ def test_the_first_choice_did_the_job(tmp_path):
         tmp_path, ALL, skin__enabled=True, graphics__enabled=True, sound__sfx="subtle", bokeh__enabled=True, matte__enabled=True,
         broll__inserts={"sea": {"generate": "waves"}},
     )  # fmt: skip
-    assert {r["status"] for r in rows.values()} == {"best"}
+    others = {row[0] for row in MORE_JOBS} | {"video export", "thumbnail cut-out"}  # their records are in tests of their own
+    assert {r["status"] for r in rows.values() if r["job"] not in others - {"speaker cut-out"}} == {"best"}
     assert rows["motion graphics"]["used"] == "Cinetic and HyperFrames"
     assert rows["thumbnails"]["used"] == "local:flux2-klein"
     assert toolreport.attention(list(rows.values())) == []
@@ -585,3 +588,482 @@ def test_blurred_camera_needs_the_matching_layout_overlay(tmp_path):
     for overlay, status in (("other", "fallback"), ("face", "best")):
         _put(tmp_path, "out/master.json", {"overlay_ids": [overlay]})
         assert _rows(tmp_path, ALL, bokeh__enabled=True, matte__enabled=True)["background blur"]["status"] == status
+
+
+def test_every_family_has_a_job_or_a_reason():
+    """A new engine family, or a new kind of generated media, needs a row in the report or a reason why not."""
+    import subprocess
+    import sys
+
+    from rushes.generate.providers import Capability
+
+    # a process of its own: other tests register engine families of their own in this one
+    ask = "from rushes.engines import PORTS, builtin_ports; builtin_ports(); print(*PORTS)"
+    ours = set(subprocess.run([sys.executable, "-c", ask], check=True, capture_output=True, text=True).stdout.split())
+    assert ours == set(toolreport.FAMILIES) | set(toolreport.NO_ROW)
+    assert not set(toolreport.FAMILIES) & set(toolreport.NO_ROW) and all(toolreport.NO_ROW.values())
+    kinds = {c.value for c in Capability} - {"image-edit", "image-transparent"}  # ways to make an image
+    assert kinds == set(toolreport.GENERATED) | set(toolreport.NOT_IN_A_RUN)
+    rows = {r["job"] for r in toolreport.collect(Path("nowhere"), _cfg(), ALL)}
+    assert set(toolreport.FAMILIES.values()) | set(toolreport.GENERATED.values()) <= rows
+
+
+# job, the profile that asks for it, the records of a good run, and what each record becomes when the job is lost
+MORE_JOBS = [
+    (
+        "face finding",
+        "YuNet",
+        {},
+        {
+            "work/analysis.json": {"rushes": {"main": {"face_engine": "face/yunet"}}},
+            "state.json": {"stages": {"analyze": {"engines": [{"engine": "face/yunet", "version": "9"}]}}},
+        },
+        [
+            {"work/analysis.json": {"rushes": {"main": {"face_engine": "face/mediapipe"}}}},
+            {"work/analysis.json": {"rushes": {"main": {"face_engine": None, "face_reason": "no model"}}}},
+        ],
+    ),
+    (
+        "speaker cut-out",
+        "BiRefNet cut-out",
+        {"matte.enabled": True},
+        {"work/matte.json": {"engine": "matte/birefnet", "version": "9", "pieces": {"0": {"frames": 3}}}},
+        [
+            {"work/matte.json": {"engine": "matte/mediapipe", "pieces": {"0": {"frames": 3}}}},
+            {"work/camoverlay.json": {"overlays": [{"id": "cam", "style": "cutout"}]}, "out/master.json": {"overlay_ids": []}},
+        ],
+    ),
+    (
+        "private text on screen",
+        "RapidOCR",
+        {"scan.ocr": True},
+        {
+            "work/scan.json": {
+                "coverage": {"ocr": {"main": "sampled"}, "records": [{"detector": "rapidocr 9, first and last frame"}]}
+            }
+        },
+        [{"work/scan.json": {"coverage": {"ocr": {"main": "failed"}}}}],
+    ),
+    (
+        "names on signs",
+        "RapidOCR",
+        {},
+        {"work/transcribe.json": {"signs": {"version": "9", "reads": 3}}},
+        [{"work/transcribe.json": {"signs": {"missed": "RapidOCR is not installed"}}}],
+    ),
+    (
+        "generated music",
+        "a music generator",
+        {"audio.music_generate": "calm piano"},
+        {"work/audio.json": {"generated_music": {"provider": "local:wangp", "version": "9"}}},
+        [{"work/audio.json": {"steps": ["no generated music bed"]}}, {"out/master.json": {"mix": "work/other.wav"}}],
+    ),
+    (
+        "pictures in drawn scenes",
+        "an image service",
+        {"scenes.enabled": True, "scenes.style": "paper"},
+        {"work/scenes.json": {"scenes": [{"id": "s", "pictures": [{"provider": "local:x", "version": "9"}]}]}},
+        [{"work/scenes.json": {"scenes": [{"id": "s", "style_why": "no service", "only_drawn": False}]}}],
+    ),
+    (
+        "people behind large words",
+        "MediaPipe people finder",
+        {"graphics.type": {"where": "key"}},
+        {"work/type.json": {"people": {"engine": "matte/mediapipe", "version": "9"}}},
+        [{"work/type.json": {"people": {"missed": "not installed"}}}],
+    ),
+]
+
+
+@pytest.mark.parametrize("job, tool, settings, good, lost", MORE_JOBS, ids=[row[0] for row in MORE_JOBS])
+def test_every_job_names_its_tool_version_and_loss(ctx_factory, job, tool, settings, good, lost):
+    from rushes.stages import qa
+
+    def gate(ready):
+        ctx._shared["tool_ready"] = ready
+        r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+        qa.tools_family(r)
+        return r, next(row for row in r.info["tools"] if row["job"] == job)
+
+    ctx = ctx_factory(**settings)
+    for rel, doc in good.items():
+        _put(ctx.outdir, rel, doc)
+    r, row = gate(ALL)
+    assert (row["status"], row["version"]) == ("best", "9") and r.gates["first_choice"]
+    for change in lost:
+        for rel, doc in {**good, **change}.items():
+            _put(ctx.outdir, rel, doc)
+        r, row = gate(ALL)
+        assert row["status"] == "fallback" and row["why"] and not r.gates["first_choice"]
+        assert f"{job} ({tool})" in r.info["first_choice"]["jobs"] and r.info["first_choice"]["fix"]
+        r, row = gate(NONE)  # not installed: named, and the edit is finished
+        assert r.gates["first_choice"] and any(tool in n and job in n for n in r.notices)
+        for rel in change:
+            (ctx.outdir / rel).unlink()
+
+
+def test_a_video_nobody_presents_never_asks_for_a_scene(tmp_path):
+    """The thumbnails are then whole pictures. The report once called that a missing scene model."""
+    _put(tmp_path, "out/thumbnails.json", {"items": [{"layout": "plain"}]})
+    row = _rows(tmp_path, ALL)["thumbnails"]
+    assert row["status"] == "idle" and "nobody presents" in row["why"]
+
+
+def test_a_thumbnail_without_its_cut_out_is_named(tmp_path):
+    person = {"cutout": {"engine": "matte/birefnet", "model": "portrait"}, "face_reason": None}
+    lost = {"cutout": None, "face_reason": "model birefnet-portrait is not downloaded"}
+    nobody = {"cutout": None, "face_reason": "no face near the picked frame"}
+    none_asked = {"cutout": None, "face_reason": "no person in this concept"}
+    hard = {"cutout": {"engine": "matte/birefnet"}, "face_reason": toolreport.HARD_FRAME}
+    for items, status in (
+        ([person], "best"),
+        ([person, nobody], "best"),
+        ([nobody], "idle"),
+        ([person, none_asked], "best"),
+        ([none_asked], "idle"),
+        ([lost], "fallback"),
+        ([person, lost], "fallback"),
+        ([person, hard], "best"),  # one hard picture among good ones is the picture
+        ([hard], "fallback"),
+    ):
+        _put(tmp_path, "out/thumbnails.json", {"items": items})
+        assert _rows(tmp_path, ALL)["thumbnail cut-out"]["status"] == status, items
+
+
+def test_what_is_missing_is_said_before_it_starts_with_one_action():
+    cfg = _cfg(audio__denoise="auto", broll__inserts={"sea": {"generate": "waves"}})
+    ready = NONE | {"YuNet": (False, "rushes tools install best"), "DeepFilterNet": (False, "rushes tools install deepfilternet")}
+    said = toolreport.missing_tools(cfg, ready, ["analyze", "audio", "broll"])
+    assert {j["job"] for j in said["jobs"]} == {"face finding", "voice clean-up", "generated B-roll"}
+    assert said["fix"] == toolreport.INSTALL
+    assert toolreport.missing_tools(cfg, ready, ["broll"])["fix"] == ""  # nothing here installs a video generator
+    assert toolreport.missing_tools(cfg, ALL, ["analyze"]) == {}
+
+
+def test_the_run_start_event_carries_what_is_missing(ctx_factory):
+    import io
+
+    from rushes.events import Events
+
+    sink = io.StringIO()
+    missing = {"jobs": [{"job": "face finding", "tool": "YuNet", "fix": toolreport.INSTALL}], "fix": toolreport.INSTALL}
+    events = Events([sink], work_file=False)
+    events.start_run(ctx_factory().outdir, ["analyze"], take="t", profile="p", missing_tools=missing)
+    event = json.loads(sink.getvalue().splitlines()[0])
+    assert event["missing_tools"] == missing
+    jsonschema.validate(event, json.loads((SCHEMA_DIR.parent / "event.schema.json").read_text()))
+
+
+def test_a_broken_thumbnail_cut_out_fails_its_step(ctx_factory):
+    from rushes.pipeline import StageFailed
+    from rushes.stages import thumbnails
+
+    ctx = ctx_factory(**{"thumbnails.style": "band"})
+    _put(
+        ctx.outdir,
+        "out/thumbnails.json",
+        {"items": [{"cutout": None, "face_reason": "out of memory"}], "staged": {"used": False}},
+    )
+    ctx._shared["tool_ready"] = NONE
+    thumbnails._check_scene(ctx)  # not installed: named in the report, and the pictures stand
+    ctx._shared["tool_ready"] = ALL
+    with pytest.raises(StageFailed, match="thumbnail cut-out: whole pictures .out of memory"):
+        thumbnails._check_scene(ctx)
+
+
+def test_a_staged_picture_says_why_it_has_no_person():
+    """Without a wish for one it is no loss; a cut-out that was wanted and failed is."""
+    from rushes.stages.thumbnails import _no_person
+
+    assert _no_person({"person": "none"}, False, {"cutout_reason": "out of memory"}) in toolreport.NO_PERSON
+    for wanted in (({"person": "left"}, False), ({"person": "none"}, True)):
+        assert _no_person(*wanted, {"cutout_reason": "out of memory"}) == "out of memory"
+
+
+def test_a_missing_face_finder_is_not_the_cut_outs_fault(tmp_path):
+    _put(tmp_path, "work/analysis.json", {"rushes": {"main": {"face_engine": None, "face_reason": "face/yunet needs its model"}}})
+    _put(tmp_path, "out/thumbnails.json", {"items": [{"cutout": None, "face_reason": "face/yunet needs its model"}]})
+    rows = _rows(tmp_path, ALL)
+    assert rows["thumbnail cut-out"]["status"] == "idle" and rows["face finding"]["status"] == "fallback"
+
+
+def test_one_hard_picture_is_told_and_stops_nothing(ctx_factory, monkeypatch):
+    from rushes.stages import thumbnails
+
+    ctx = ctx_factory(**{"thumbnails.style": "band"})
+    _put(
+        ctx.outdir,
+        "out/thumbnails.json",
+        {"items": [{"cutout": {"engine": "matte/birefnet"}, "face_reason": toolreport.HARD_FRAME}]},
+    )
+    ctx._shared["tool_ready"] = ALL
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, text, **kw: told.append((text, kw["fix"])))
+    thumbnails._check_scene(ctx)
+    assert "no subject" in told[0][0] and "another frame" in told[0][1]
+
+
+def test_a_scene_that_is_always_drawn_misses_no_picture(tmp_path):
+    scene = {"id": "s", "style_why": "it shows people", "only_drawn": True}
+    asked = {"scenes__enabled": True, "scenes__style": "paper"}
+    _put(tmp_path, "work/scenes.json", {"scenes": [scene]})
+    assert _rows(tmp_path, ALL, **asked)["pictures in drawn scenes"]["status"] == "idle"
+    _put(tmp_path, "work/scenes.json", {"scenes": [scene, {"id": "t", "pictures": [{"provider": "x", "version": "1"}]}]})
+    assert _rows(tmp_path, ALL, **asked)["pictures in drawn scenes"]["status"] == "best"
+
+
+def test_a_computer_mediapipe_has_no_build_for_is_told_no_useless_command(monkeypatch):
+    monkeypatch.setattr("platform.machine", lambda: "aarch64")
+    monkeypatch.setattr("rushes.mediapipe_runtime.mediapipe_available", lambda: False)
+    ok, how = toolreport.machine(_cfg())["MediaPipe"]
+    assert not ok and "no build" in how and toolreport.install_step(how) != toolreport.INSTALL
+
+
+def test_a_sign_reader_that_breaks_is_told_apart_from_a_bad_picture(tmp_path):
+    from rushes import signs
+
+    class Picture:
+        size = (10, 10)
+
+        def crop(self, _box):
+            return self
+
+    with pytest.raises(signs.ReaderBroke, match="bad session"):
+        signs.lettering(Picture(), lambda _i: (_ for _ in ()).throw(RuntimeError("bad session")))
+    _put(tmp_path, "work/transcribe.json", {"signs": {"unread": "the picture could not be read"}})
+    assert _rows(tmp_path, ALL)["names on signs"]["status"] == "idle"
+    _put(tmp_path, "work/transcribe.json", {"signs": {"missed": "RapidOCR stopped", "broke": True}})
+    assert "--from transcribe" in _rows(tmp_path, ALL)["names on signs"]["fix"]
+
+
+def test_a_stopped_run_leaves_no_list_of_an_earlier_edit(ctx_factory, monkeypatch):
+    from rushes import pipeline
+
+    ctx = ctx_factory()
+    _put(ctx.outdir, "out/features.json", {"tools": []})
+    monkeypatch.setattr(pipeline, "run_stage", lambda *_a, **_k: False)
+    assert not pipeline.run(ctx, only=["qa"])
+    assert not ctx.o("features.json").exists()
+
+
+OFF = {
+    "word alignment": {"transcribe.align": "none"},
+    "transcription": {"transcribe.engine": "none"},
+    "names on signs": {"transcribe.sign_names": False},
+    "face finding": {"face.engine": "face/mediapipe"},
+    "speaker cut-out": {"matte.enabled": False},
+    "private text on screen": {"scan.ocr": False},
+    "skin retouch": {"skin.enabled": False},
+    "background blur": {"bokeh.enabled": False},
+    "motion graphics": {"graphics.enabled": False},
+    "people behind large words": {"graphics.type": {"where": "off"}},
+    "pictures in drawn scenes": {"scenes.enabled": True, "scenes.style": "icons"},
+    "sound effects": {"sound.sfx": "off"},
+    "voice clean-up": {"audio.denoise": "off"},
+    "generated music": {"audio.music_generate": ""},
+    "generated B-roll": {"broll.inserts": {}},
+    "video export": None,  # a video is always written
+    "thumbnails": {"thumbnails.style": "poster"},
+    "thumbnail cut-out": {"thumbnails.count": 0},
+}
+
+
+@pytest.mark.parametrize("job", OFF)
+def test_a_job_switched_off_stays_quiet(ctx_factory, job):
+    assert set(OFF) == {r["job"] for r in toolreport.collect(Path("nowhere"), _cfg(), ALL)}  # every job is here
+    if OFF[job] is None:
+        return
+    ctx = ctx_factory(**OFF[job])
+    assert job not in {j for _, j, _ in toolreport.requests(ctx.p)}
+    assert job not in {j["job"] for j in toolreport.missing_tools(ctx.p, NONE, ALL_STAGES).get("jobs", [])}
+    rows = toolreport.collect(ctx.outdir, ctx.p, ALL)
+    assert not toolreport.unexpected([r for r in rows if r["job"] == job], ctx.p)
+
+
+ALL_STAGES = ["transcribe", "analyze", "matte", "scan", "skin", "bokeh", "graphics", "spokentype", "scenes", "sfx", "audio",
+              "broll", "render", "thumbnails"]  # fmt: skip
+
+
+# what each step made, and a master that carries something else
+NOT_DELIVERED = [
+    ("skin retouch", {"skin.enabled": True}, {"work/skin.json": {"role": "main", "pieces": {"0": {"face_frames": 3}}}, "work/mezz.json": {"writer": "skin"}},
+     {"mezzanine_writer": "picture", "mezzanine_pieces": 1}),
+    ("speaker cut-out", {"matte.enabled": True, "bokeh.enabled": True},
+     {"work/matte.json": {"engine": "matte/birefnet", "pieces": {"0": {"frames": 3}}}, "work/bokeh.json": {"pieces": {"0": {"frames": 3}}},
+      "work/mezz.json": {"writer": "bokeh", "pieces": {"0": {"file": "a", "frames": 3}}}},
+     {"mezzanine_writer": "skin", "mezzanine_pieces": 1}),
+    ("loudness", {"audio.chain": "simple"}, {"work/audio.json": {"steps": ["loudness: ffmpeg-normalize"]}}, {"mix": "work/other.wav"}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("job, settings, made, master", NOT_DELIVERED, ids=[r[0] for r in NOT_DELIVERED])
+def test_a_result_that_misses_the_master_counts_as_not_used(ctx_factory, job, settings, made, master):
+    def row():
+        ready = ALL | {"ffmpeg-normalize": (True, "x")}
+        return next(r for r in toolreport.collect(ctx.outdir, ctx.p, ready) if r["job"] == job)
+
+    ctx = ctx_factory(**settings)
+    for rel, doc in made.items():
+        _put(ctx.outdir, rel, doc)
+    assert row()["status"] == "best"
+    _put(ctx.outdir, "out/master.json", master)
+    assert row()["status"] == "fallback" and row()["used"] is None and "reach" in row()["why"]
+
+
+def test_a_landmarker_that_gives_nothing_back_is_named(tmp_path):
+    from rushes.stages import skin
+
+    assert skin.NO_LANDMARKS == toolreport.NO_LANDMARKS
+    _put(
+        tmp_path,
+        "work/skin.json",
+        {"pieces": {"0": {"skipped": skin.NO_LANDMARKS}, "1": {"skipped": "no face in the face track"}}},
+    )
+    row = _rows(tmp_path, ALL, skin__enabled=True)["skin retouch"]
+    assert row["status"] == "fallback" and "found no face" in row["why"] and not row["ready"]
+
+
+@pytest.mark.parametrize("transcript", [True, False])
+def test_the_run_says_what_is_missing_before_its_first_step(ctx_factory, monkeypatch, transcript):
+    from rushes import pipeline
+    from rushes.stages import transcribe
+
+    ctx = ctx_factory(**{"transcribe.engine": "auto", "transcribe.align": "auto", "cut.fillers": "remove"})
+    monkeypatch.setattr(toolreport, "machine", lambda *_a: NONE | {"faster-whisper": (False, toolreport.INSTALL)})
+    monkeypatch.setattr(transcribe, "asr_engine", lambda _ctx: "sidecar" if transcript else "none")
+    monkeypatch.setattr(pipeline, "run_stage", lambda *_a, **_k: False)
+    pipeline.run(ctx, only=["transcribe", "analyze", "qa"])
+    first = json.loads(ctx.w("events.ndjson").read_text().splitlines()[0])
+    assert first["type"] == "run_start"
+    jobs = {j["job"] for j in first["missing_tools"]["jobs"]}
+    assert "face finding" in jobs and ({"transcription", "word alignment"} <= jobs) is not transcript
+    assert next(j for j in first["missing_tools"]["jobs"] if j["job"] == "names on signs")["maybe"] is True
+    assert first["missing_tools"]["fix"] == ("" if transcript else toolreport.INSTALL)
+
+
+def test_another_tool_the_profile_asks_for_is_marked_as_chosen(tmp_path):
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work/audio.json").write_text(json.dumps({"steps": ["denoise: ffmpeg afftdn"]}))
+    for denoise, chosen in (("afftdn", True), ("auto", False)):
+        rows = toolreport.collect(tmp_path, {"audio.denoise": denoise}.get, ALL)
+        row = next(r for r in rows if r["job"] == "voice clean-up")
+        assert row.get("chosen", False) is (chosen and row["status"] == "fallback")
+        assert bool(toolreport.unexpected([row], {"audio.denoise": denoise}.get)) is (row["status"] == "fallback" and not chosen)
+    cfg = {"bokeh.enabled": True, "matte.enabled": False}.get
+    row = next(r for r in toolreport.collect(tmp_path, cfg, ALL) if r["job"] == "background blur")
+    assert row["used"] is None and "chosen" not in row  # nothing did it: no choice, and its fix is shown
+
+
+def test_a_draft_and_a_full_run_ask_the_same_of_this_computer(ctx_factory, monkeypatch):
+    from rushes import pipeline
+
+    monkeypatch.setattr(toolreport, "machine", lambda *_a: NONE)
+    ctx = ctx_factory(**{"audio.denoise": "auto", "scan.ocr": True})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    draft = {n: pipeline.cache_key(ctx, pipeline.load_stages()[n]) for n in ("audio", "scan")}
+    ctx._shared.clear()
+    ctx._shared["tool_ready"] = NONE
+    assert draft == {n: pipeline.cache_key(ctx, pipeline.load_stages()[n]) for n in ("audio", "scan")}
+
+
+@pytest.mark.parametrize(
+    "values, sidecar, ready, settled",
+    [
+        ({"transcribe.engine": "faster-whisper"}, None, False, {"word alignment"}),  # asked for and not there
+        ({"transcribe.engine": "faster-whisper"}, None, True, {"transcription", "word alignment"}),
+        ({"cut.fillers": "remove"}, "transcript.json", False, {"transcription", "word alignment"}),
+        ({"cut.fillers": "remove"}, "transcript.srt", False, {"transcription"}),  # its words are still aligned
+        ({"transcribe.engine": "faster-whisper", "cut.fillers": "remove"}, None, True, {"transcription"}),
+        ({"transcribe.engine": "faster-whisper", "cut.fillers": "remove", "transcribe.language": "de"}, None, True,
+         {"transcription", "word alignment"}),
+        ({"transcribe.align": "ctc"}, "transcript.json", False, {"transcription"}),
+    ],
+)  # fmt: skip
+def test_what_is_said_before_the_start_fits_the_take(ctx_factory, monkeypatch, values, sidecar, ready, settled):
+    from rushes import pipeline
+    from rushes.stages import transcribe
+
+    monkeypatch.setattr(transcribe, "_a_worker", lambda: False)
+    off = {k: "keep" for k in transcribe.TRIM_KEYS}
+    ctx = ctx_factory(**{"transcribe.engine": "auto", "transcribe.align": "auto", "transcribe.language": "en", **off, **values})
+    if sidecar:
+        (ctx.take / "take.mp4").write_bytes(b"")
+        (ctx.take / sidecar).write_text("{}")
+    ctx._shared["tool_ready"] = {"faster-whisper": (ready, ""), "whisper.cpp": (False, "")}
+    assert set(pipeline._said_already(ctx)) == settled
+
+
+def test_one_step_installs_the_recogniser_and_the_aligner(monkeypatch):
+    from rushes import align
+
+    monkeypatch.setattr(align, "readiness", lambda *_a: ("onnxruntime is not installed", 'pip install "rushes[align]"'))
+    ready = toolreport.machine({}.get)
+    for tool in ("faster-whisper", "CTC"):
+        assert toolreport.install_step(ready[tool][1]) == toolreport.INSTALL
+
+
+def test_a_sound_family_is_a_choice_and_never_a_failure(tmp_path):
+    cfg = {"sound.sfx": "subtle", "sound.sfx_family": "soft"}.get
+    assert not any(tool == "earshot" for _, _, tool in toolreport.requests(cfg))
+    _put(tmp_path, "out/master.json", {"mix": "work/mix_sfx.wav"})
+    event = {"id": "a", "asset": "soft-contact", "role": "contact"}
+    _put(tmp_path, "work/sfx.json", {"family": "soft", "mix": "work/mix_sfx.wav", "events": [event], "skipped": [event]})
+    rows = toolreport.collect(tmp_path, cfg, ALL)
+    row = next(r for r in rows if r["job"] == "sound effects")
+    assert row["used"] == "the soft sound family" and row["chosen"] is True and row["version"]
+    assert row not in toolreport.unexpected(rows, cfg)
+    _put(
+        tmp_path, "work/sfx.json", {"family": "soft", "events": [], "skipped": [event], "reason": "no event has room for a sound"}
+    )
+    row = next(r for r in toolreport.collect(tmp_path, cfg, ALL) if r["job"] == "sound effects")
+    assert row["status"] == "idle" and row["why"] == "no event has room for a sound"
+
+
+def test_a_scene_model_without_memory_at_this_moment_is_there(ctx_factory, monkeypatch):
+    """Something else has the memory while the thumbnails are made: told, no failure, nothing offered to install."""
+    from rushes import tools
+    from rushes.generate import scene
+    from rushes.pipeline import cache_key, load_stages
+    from rushes.stages import thumbnails
+
+    assert scene.SHORT_NOW == toolreport.SHORT_NOW
+    provider = scene.SceneProvider
+    monkeypatch.setattr(scene, "total_ram_gb", lambda: 16.0)
+    monkeypatch.setattr(provider, "_reason", lambda _self, _settings, memory: memory())
+    ctx = ctx_factory(**{"thumbnails.count": 3})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    keys = []
+    for free in (12, 1):
+        monkeypatch.setattr(scene, "mem_headroom_bytes", lambda free=free: free * 1024**3)
+        assert toolreport.machine(ctx.p)["a local scene model"][0]
+        assert "flux2-klein" not in {i["id"] for i in tools.best_plan()["items"]}
+        keys.append(toolreport.machine(ctx.p))
+    assert keys[0] == keys[1]
+    why = f"no scene generator: local:flux2-klein: {scene.memory_reason()}"
+    _put(
+        ctx.outdir,
+        "out/thumbnails.json",
+        {"items": [{"cutout": {"engine": "matte/birefnet"}}], "staged": {"used": False, "reason": why}},
+    )
+    ctx._shared["tool_ready"] = ALL
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, text, **kw: told.append((text, kw["fix"])))
+    thumbnails._check_scene(ctx)  # no failure
+    assert any("close other programs" in fix for _, fix in told)
+    monkeypatch.setattr(scene, "total_ram_gb", lambda: 4.0)
+    assert not toolreport.machine(ctx.p)["a local scene model"][0]  # that never changes by closing something
+    assert cache_key(ctx, load_stages()["thumbnails"])
+
+
+def test_effects_and_thumbnails_keep_their_key_without_qa(ctx_factory, monkeypatch):
+    from rushes import pipeline
+
+    ctx = ctx_factory(**{"sound.sfx": "subtle", "thumbnails.count": 3})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    for state in (ALL, NONE):
+        monkeypatch.setattr(toolreport, "machine", lambda *_a, state=state: state)
+        ctx._shared.clear()
+        alone = {n: pipeline.cache_key(ctx, pipeline.load_stages()[n]) for n in ("sfx", "thumbnails")}
+        ctx._shared.clear()
+        ctx._shared["tool_ready"] = state
+        assert alone == {n: pipeline.cache_key(ctx, pipeline.load_stages()[n]) for n in ("sfx", "thumbnails")}

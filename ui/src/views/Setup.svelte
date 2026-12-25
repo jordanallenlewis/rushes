@@ -15,6 +15,7 @@
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import type { DoctorRow } from '../lib/doctor';
   import Icon from '../components/Icon.svelte';
+  import { installTools } from '../lib/installTools';
   import { hub } from '../lib/hub.svelte';
   import SignIn from '../components/styles/SignIn.svelte';
   import UsageReports from '../components/UsageReports.svelte';
@@ -72,14 +73,9 @@
     installing = true;
     result = reason = '';
     try {
-      let job = await app.client.installBest();
-      while (!closed && (job.state === 'running' || job.state === 'paused')) {
-        job = await app.client.runInfo(job.run_id);
-        if (job.state === 'running' || job.state === 'paused') await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-      if (closed) return;
-      result = job.state === 'done' ? 'Installation complete.' : 'The installation did not finish. Check the internet connection and the free space on the disk, then try again.';
-      if (job.state !== 'done') reason = job.envelope?.error?.message || job.stderr_tail?.trim().split('\n').at(-1) || '';
+      const done = await installTools(app.client, () => closed);
+      if (!done) return;
+      ({ text: result, reason } = done);
       await loadTools();
     } catch (e) { app.error(e, 'Could not check the installation'); }
     finally { installing = false; }
