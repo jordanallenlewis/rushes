@@ -89,6 +89,42 @@ def test_an_opening_gap_is_never_half_see_through(tmp_path, stride):
         assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * gaps[-1].sum() + 40, i  # and the right answer
 
 
+def test_a_gap_that_closes_and_opens_again_shows_the_room_it_showed_before():
+    """Doubted on every frame of the move; only the colour seen there before tells the room from the sleeve."""
+    widths = [40] * 8 + [24, 8, 0, 0, 0, 0, 16, 32] + [40] * 2
+    pictures, mattes, gaps = _shot(widths, noise=3.0)
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if i >= 8 else m for i, m in enumerate(mattes)]
+    for i, a in enumerate(_settled(model, pictures)):
+        assert _half(a) == 0, i
+        assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.08 * gaps[0].sum(), i
+
+
+def test_an_open_gap_does_not_flicker_either():
+    pictures, mattes, gaps = _shot([40] * 9)
+    said = (0.0, 0.01, 0.68, 0.65, 0.39, 0.65, 0.8, 0.3, 0.0)
+    out = _settled([np.where(gaps[0], s, m).astype(np.float32) for s, m in zip(said, mattes)], pictures)
+    core = ndi.binary_erosion(gaps[0], iterations=3)
+    assert max(float(np.abs(b - a)[core].max()) for a, b in zip(out, out[1:])) < 0.05
+
+
+def test_a_soft_outline_is_left_to_the_model():
+    """A wide blurred edge that opens to the room around the person is no patch, however thick it is."""
+    pictures, _, _ = _shot([0] * 6)
+    y, x = np.mgrid[:H, :W]
+    ramp = np.clip((330 - x) / 60.0, 0, 1).astype(np.float32) * (y >= 40) * (x > 110)
+    model = _low([ramp] * 6)
+    assert all(a is m for (a, _), m in zip(dropout.recovered(zip(model, pictures)), model))
+
+
+def test_a_settled_gap_is_not_put_back_as_a_lost_part():
+    """The frames beside it still call the patch mostly subject, so its settling looks like a part that was dropped."""
+    pictures, mattes, gaps, model = _opening()
+    out = _settled(model, pictures)
+    room = ndi.binary_erosion(gaps[14], iterations=4)
+    assert model[13][room].min() > 0.5 and model[15][room].min() > 0.5
+    assert out[14][room].max() < 0.05
+
+
 def test_the_final_check_fails_without_settling_and_passes_with_it():
     pictures, _, _, model = _opening()
     before = [interior_dips(a)["dip_fraction"] for a in model]

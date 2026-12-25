@@ -180,6 +180,36 @@ def test_the_check_looks_at_the_held_picture_and_still_finds_a_hole_there(ctx_fa
     assert r.info["matte_interior_dips"]["failures"][0]["frame"] == 0
 
 
+def test_a_piece_whose_hold_changes_is_blurred_again(ctx_factory, tmp_path, asked):
+    """The blur kept from a run without the hold holds the card's picture."""
+    ctx, piece = _take(ctx_factory, tmp_path, CARD - 2, **{"bokeh.grain": False})
+    _run(ctx, "matte")
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("edl.json"), "edl", edl | {"pieces": [{k: v for k, v in edl["pieces"][0].items() if k != "hold"}]})
+    _run(ctx, "bokeh")
+    first = tb._yuv(ctx.w("bokeh") / "0000.mkv", 1)[0][0].copy()
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    _run(ctx, "bokeh")
+    planes = tb._yuv(ctx.w("bokeh") / "0000.mkv", 3)
+    assert not np.array_equal(planes[0][0], first) and np.array_equal(planes[0][0], planes[2][0])
+
+
+def test_the_search_for_lost_parts_looks_at_the_held_picture(tmp_path):
+    from rushes.stages.matte import _DropoutWindow, _Shown
+
+    main = tb._clip(tmp_path / "take.mkv", N, frame=_picture)
+    held = _Shown(CARD, CARD + 20, tuple([0] * 3 + list(range(20))))
+    window = _DropoutWindow(main, CARD - 3, FPS, 2, held=held)
+    whole = [tb._frame(k)[1].astype(np.float32) for k in held.order]
+    lost = whole[1].copy()
+    lost[: H // 2] = 0  # the upper half, on a frame that shows the still
+    for k, a in enumerate(whole):
+        window.append(lost if k == 1 else a)
+    assert [d["frame"] for d in window.finish()["dropouts"]] == [1]
+    static, face = held.flags(None, FPS, 0.0)
+    assert len(static) == len(face) == 23 and all(static)
+
+
 def test_a_separate_camera_is_never_held(ctx_factory, tmp_path, asked):
     """The render holds only the main picture: a camera file keeps its own frames."""
     ctx, _ = _take(ctx_factory, tmp_path, CARD + 2, hold=[[0, 3]])

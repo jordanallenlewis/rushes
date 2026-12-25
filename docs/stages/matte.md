@@ -91,8 +91,8 @@ decides, so the answer stays the same until the picture there changes. Else the 
 on nearby frames of the same shot against the subject beside the patch. Without any view of the room there, the patch is
 subject, unless it looks like the room right beside it and the model leans that way: a print on a shirt never becomes a
 hole. Only a thick patch that the subject
-encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the model made them. The log names the
-settled frames.
+encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the model made them. A frame without such
+a patch costs a fraction of a millisecond more, one with a patch about 40 ms at 1080p. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside

@@ -127,6 +127,35 @@ def test_foreign_spans_one_card_frame_before_a_cut_and_a_cut_spike_after_it():
     assert holds.piece_holds(3.967, 90, 30.0, spans) == [[0, 1]]
 
 
+@pytest.mark.parametrize("fps", [23.976, 25.0, 29.97, 30.0, 50.0, 60.0])
+@pytest.mark.parametrize("early", [0.55, 1.0, 1.4, 3.0])
+def test_a_start_a_frame_inside_a_card_is_held_at_every_frame_rate(fps, early):
+    """#992: one frame of 50 or 60 fps is shorter than the 20 ms that once counted as the piece's own edge."""
+    cut = round(4.0 * fps) / fps
+    src0 = cut - early / fps
+    piece = {"src0": src0, "src1": src0 + 60 / fps, "f0": 0, "f1": 60}
+    frames = round(4.0 * fps) - round(src0 * fps)  # what the render reads before the presenter's first frame
+    bare = holds.unheld_crossings([dict(piece)], fps, [cut], faces((0.0, cut)))
+    made = holds.mark_holds([piece], fps, [cut], faces((0.0, cut)))
+    assert piece["hold"] == [[0, frames]] and made[0]["frames"] == frames and bare[0]["frames"] == frames
+
+
+def test_a_face_sample_just_before_the_cut_may_already_show_the_presenter():
+    """The 5 samples a second take the nearest frame, up to 0.1 s later: the one at 4.0 shows the shot that starts at 4.05."""
+    seen = faces((0.0, 4.0))
+    piece = {"src0": 4.05 - 1 / 30, "src1": 6.0, "f0": 0, "f1": 58}
+    holds.mark_holds([piece], 30.0, [4.05], seen)
+    assert piece["hold"][0][0] == 0
+    two_angles = {"src0": 4.05 - 1 / 30, "src1": 6.0, "f0": 0, "f1": 58}
+    assert holds.mark_holds([two_angles], 30.0, [4.05], FACES_ON) == []
+
+
+def test_a_start_on_the_scene_or_less_than_half_a_frame_before_it_is_not_held():
+    for early in (0.0, 0.3, -0.4):
+        piece = {"src0": 4.0 - early / 60, "src1": 6.0, "f0": 0, "f1": 120}
+        assert holds.mark_holds([piece], 60.0, [4.0], faces((0.0, 3.99))) == [] and "hold" not in piece
+
+
 def test_split_holds_the_last_frame_before_and_the_first_after_at_the_start():
     assert holds.split(100, 10, [[3, 6]]) == [(0, 100, 3, False), (3, 102, 3, True), (6, 106, 4, False)]
     assert holds.split(100, 10, [[0, 4]]) == [(0, 104, 4, True), (4, 104, 6, False)]

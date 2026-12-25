@@ -39,7 +39,8 @@ T = TypeVar("T")
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
-EDGE_S = 0.02  # a scene cut this close to a piece edge is the edge itself, not a crossing
+EARLY_S = 0.1  # a face sample shows a frame up to half of the 5 a second later: this close before a cut, maybe the next shot
+EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
 
 def interior_cuts(src0: float, src1: float, scenes: Iterable[float]) -> list[float]:
@@ -55,6 +56,7 @@ def foreign_spans(
     activity: Sequence[dict] = (),
 ) -> list[tuple[float, float, str]]:
     """``(a, b, reason)`` source stretches of ``[src0, src1)`` that show another shot; empty without a face track."""
+    scenes = list(scenes)
     cuts = interior_cuts(src0, src1, scenes)
     if not cuts or not faces:
         return []
@@ -76,6 +78,11 @@ def foreign_spans(
                 inside = [min(after, key=lambda s: float(s["t"]))]
             else:
                 inside = [min(faces, key=lambda s: abs(float(s["t"]) - (a + b) / 2))]
+        if a == src0 and b < src1:  # the piece's start: the samples that surely lie in the shot it starts in
+            since = max((float(s) for s in scenes if float(s) <= src0), default=0.0)
+            sure = [s for s in faces if since <= float(s["t"]) <= b - EARLY_S]
+            if sure and not any(a <= float(s["t"]) for s in sure):
+                inside = [max(sure, key=lambda s: float(s["t"]))]
         share = sum(1 for s in inside if s.get("box")) / len(inside)
         kinds.append(None if share >= FACE_SHARE else "no presenter")
     if all(k is not None for k in kinds):
@@ -83,12 +90,16 @@ def foreign_spans(
     return [(a, b, k) for (a, b), k in zip(zip(bounds, bounds[1:]), kinds) if k is not None]
 
 
-def piece_holds(src0: float, frames: int, fps: float, spans: Iterable[tuple[float, float, str]]) -> list[list[int]]:
-    """Foreign source stretches -> merged ``[k0, k1)`` frame offsets inside a piece of ``frames`` frames."""
+def piece_holds(
+    src0: float, frames: int, fps: float, spans: Iterable[tuple[float, float, str]], offset: float = 0.0
+) -> list[list[int]]:
+    """Foreign source stretches -> merged ``[k0, k1)`` frame offsets inside a piece of ``frames`` frames, counted as the
+    render reads them: from the rush frame nearest to the piece's start (``offset``: rush time minus Take time)."""
+    first = max(0, round((src0 + offset) * fps))
     out: list[list[int]] = []
     for a, b, _why in spans:
-        k0 = min(frames, max(0, round((a - src0) * fps)))
-        k1 = min(frames, max(0, round((b - src0) * fps)))
+        k0 = 0 if a <= src0 else min(frames, max(0, round((a + offset) * fps) - first))
+        k1 = min(frames, max(0, round((b + offset) * fps) - first))
         if k1 <= k0:
             continue
         out.append([k0, k1])
@@ -173,7 +184,7 @@ def mark_holds(
         frames = int(p["f1"]) - int(p["f0"])
         spans = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
         bad = _damaged_offsets(p, fps, damaged, offset)
-        hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans), *bad], frames)
+        hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans, offset), *bad], frames)
         if not hold:
             continue
         spans += [(float(p["src0"]) + k0 / fps, float(p["src0"]) + k1 / fps, "damaged frames") for k0, k1 in bad]
@@ -211,7 +222,7 @@ def unheld_crossings(
     for i, p in enumerate(pieces):
         frames = int(p["f1"]) - int(p["f0"])
         shown = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
-        want = piece_holds(float(p["src0"]), frames, fps, shown)
+        want = piece_holds(float(p["src0"]), frames, fps, shown, offset)
         want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
         loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}
