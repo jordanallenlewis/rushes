@@ -52,7 +52,7 @@ from typing import Any
 
 from . import __version__
 from .cache import read_text_shared
-from .contract import EXIT, RushesError, contract, emit, envelope
+from .contract import EXIT, RushesError, contract, emit, envelope, name_error
 from .folders import FolderInUse
 from .profiles import ProfileError
 
@@ -3699,6 +3699,12 @@ def _read_bounded(name: str, limit: int) -> bytes:
     return raw
 
 
+def _named_badly(e: UnicodeEncodeError) -> RushesError | None:
+    """The plain error when the text that could not be written holds a path that is no UTF-8."""
+    line = e.object[: e.start].rpartition('"')[2] + e.object[e.start :].partition('"')[0]
+    return name_error(line) if any("\udc80" <= c <= "\udcff" for c in line) else None
+
+
 def _as_error(e: BaseException) -> RushesError:
     if isinstance(e, ProfileError):
         return RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)
@@ -3708,6 +3714,8 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if isinstance(e, UnicodeEncodeError) and (named := _named_badly(e)):
+        return named
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 

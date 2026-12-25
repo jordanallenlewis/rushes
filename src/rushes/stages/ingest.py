@@ -25,7 +25,7 @@ from scipy.signal import fftconvolve
 
 from ..artifacts import write_artifact
 from ..cache import atomic_write
-from ..contract import RushesError
+from ..contract import RushesError, name_error
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
@@ -739,6 +739,9 @@ def ingest(ctx: Ctx) -> None:
     main, cam, brolls = choose_rushes(ctx, files)
     inserts = {f for f in brolls.values() if f is not None}
     clips = clip_files(ctx, [f for f in files if f.suffix.lower() in VIDEO_EXT and f not in inserts])
+    for f in dict.fromkeys([main, cam, *inserts, *clips]):
+        if f is not None and (bad_name := name_error(f)):
+            raise bad_name
     spans: list[dict] = []
     if clips and (ctx.p("ingest.cam") or ctx.p("ingest.audio")):
         raise StageFailed(
@@ -751,6 +754,8 @@ def ingest(ctx: Ctx) -> None:
         main, spans = join_clips(ctx, clips)
     aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
+    if ext_audio is not None and (bad_name := name_error(ext_audio)):
+        raise bad_name
     pr = probe(main)
     vs = video_stream(pr)
     if vs is None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import contextvars
 import json
+import os
 import sys
 from typing import Any
 
@@ -68,6 +69,27 @@ class RushesError(Exception):
 
     def as_dict(self) -> dict[str, Any]:
         return {"kind": self.envelope_kind, "message": self.message, "stage": self.stage, "file": self.file, "fix": self.fix}
+
+
+def readable_name(path: str | os.PathLike) -> str:
+    """The name of ``path`` for a person: "?" where its bytes are no text."""
+    return os.fspath(path).encode("utf-8", "replace").decode()
+
+
+def name_error(path: str | os.PathLike) -> RushesError | None:
+    """The plain error for a file or folder whose name is not UTF-8 (copied from an old disk or out of an old ZIP file),
+    which only Linux keeps; None for any other name. No JSON file, subtitle or page can hold such a name."""
+    try:
+        os.fspath(path).encode("utf-8")
+        return None
+    except UnicodeEncodeError:
+        name = readable_name(path)
+        return RushesError(
+            "usage",
+            f"the name {name} is written in an old text encoding that Rushes cannot use",
+            fix="give the file or folder a new name (any language will do), then run again",
+            file=name,
+        )
 
 
 def envelope(
