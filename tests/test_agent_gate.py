@@ -294,6 +294,19 @@ def test_failed_retranscription_with_old_sentences_is_withheld(tmp_path, monkeyp
     assert _withheld(_call(tmp_path, "rushes_status"), "transcribe did not finish")
 
 
+def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
+    """One random id in a hundred has only digits: a review pack or a status must not be withheld for it."""
+    digest = "a2125551234bcdef"  # holds a ten-digit run
+    made = {
+        "cuts": [{"id": "cut:2125551234", "ref": "music:2125551234"}],
+        "stages": {"cut": {"asked_key": digest, "inputs": {"work/sentences.json": f"sentences.json:{digest}"}}},
+    }
+    assert "2125551234" not in gate.outgoing_text({"data": made})
+    for text in ("cut:2125551234", "call 2125551234", f"sentences.json:{digest}"):
+        assert "2125551234" in gate.outgoing_text({"data": {"text": text}})
+    assert "2125551234" in gate.outgoing_text({"data": {"id": "call me: 2125551234"}})
+
+
 def test_thumbnail_digest_is_exempt_only_in_the_run_file_index():
     digest = "a1037945926bcdef" * 4
     path = f"work/thumbs/candidate-1/generated/none/{digest}.png.json"
