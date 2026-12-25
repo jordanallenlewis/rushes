@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from rushes import llm, pipeline, wake
+from rushes import llm, pipeline, skill_guides, wake
 from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
@@ -235,6 +235,87 @@ def test_a_server_that_is_not_there_is_not_asked_again_and_again(project, monkey
     monkeypatch.setattr(llm._DIRECT, "open", lambda r, *a, **k: asked.append(r.full_url) or real(r, *a, **k))
     project(closed_port_url())()
     assert 1 <= len(asked) <= 2, asked
+
+
+def _started(url: str, how: str, size: int) -> FakeLLM:
+    """A server that somebody starts now, at an address where nothing was. It says its context as llama.cpp does
+    (``props``) or in its list of models."""
+    models = {"data": [{"id": "small", "max_model_len": size}]} if how == "models" else None
+    server = FakeLLM([PLAN], models_doc=models, port=int(url.split(":")[2].split("/")[0]))
+    server.props = {"n_ctx": size} if how == "props" else None
+    return server
+
+
+@pytest.mark.parametrize("how", ["props", "models"])
+def test_a_model_started_after_a_look_in_vain_is_asked_for_its_size(how):
+    """It counted as one of unknown size for 5 minutes: a text too large for it was sent, and one that fits went with the
+    short skills only."""
+    cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "package", "detect_timeout": 5}
+    assert skill_guides.context(cfg) == 0
+    server = _started(cfg["base_url"], how, 2048)
+    try:
+        with pytest.raises(llm.NoRoom, match="2048 tokens"):
+            llm.ask_json(llm.Provider(cfg), "job", "word " * 4000, ONE)
+        assert not [r for r in server.completions if r["path"] == "/v1/chat/completions"], "nothing is sent that does not fit"
+    finally:
+        server.close()
+
+    llm.reset_probes()
+    assert skill_guides.context(cfg) == 0
+    before = skill_guides.fingerprint("package", cfg)
+    server = _started(cfg["base_url"], how, 200_000)
+    try:
+        provider = llm.Provider(cfg)
+        llm.ask_json(provider, "job", "word", ONE)
+        assert {s["form"] for s in provider.skills} == {"full"}
+        now = skill_guides.fingerprint("package", cfg)
+        llm.reset_probes()
+        assert before != now == skill_guides.fingerprint("package", cfg), "a step made now is not made again for nothing"
+    finally:
+        server.close()
+
+
+def test_a_busy_server_that_answers_again_says_its_size(monkeypatch):
+    """It took the connection without a word at the last look; that look is no answer either."""
+    server = FakeLLM(models_doc={"data": [{"id": "small", "max_model_len": 2048}]})
+    try:
+        cfg = {"provider": "openai-compatible", "base_url": server.url, "job": "package", "detect_timeout": 5}
+        monkeypatch.setitem(llm._PROBES, (server.url, False), (time.monotonic(), False, None, True))
+        assert skill_guides.context(cfg) == 2048
+    finally:
+        server.close()
+
+
+def test_a_question_to_a_server_that_is_not_there_looks_once(monkeypatch):
+    """Its skills and the earlier talk both ask for the size: one look, then the question itself."""
+    asked = []
+    real = llm._DIRECT.open
+    monkeypatch.setattr(llm._DIRECT, "open", lambda r, *a, **k: asked.append(r.full_url) or real(r, *a, **k))
+    cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "copilot", "talk": ["one", "two"]}
+    for _ in range(2):
+        asked.clear()
+        with pytest.raises(llm.LLMError):
+            llm.Provider(cfg).complete("job", "word")
+        assert [u.rsplit("/", 1)[1] for u in asked] == ["models", "completions"]
+
+
+def test_a_model_started_between_two_steps_is_used_and_the_step_stays_finished(project):
+    """The plan looks for it anew, though the run found nothing there when it began."""
+    url, servers = closed_port_url(), []
+
+    def start_it():
+        _until(lambda: _state(url) == "down")
+        servers.append(_started(url, "props", 64_000))
+
+    run = project(url, start_it)
+    try:
+        ctx, plan, _ = run()
+        assert "without_model" not in pipeline.load_state(ctx)["stages"]["plan"] and plan["text_tier"]["tier"] == "local"
+        run()
+        assert project.ran == [], "its key says the size the model has"
+    finally:
+        for s in servers:
+            s.close()
 
 
 def test_without_any_server_nothing_is_missing(project):

@@ -676,6 +676,14 @@ def forget(base_url: str) -> None:
             _PROBES.pop((base_url.rstrip("/"), strict), None)
 
 
+def forget_down(base_url: str) -> None:
+    """Ask this server anew the next time if it did not answer the last time."""
+    key = (base_url.rstrip("/"), False)
+    with _PROBE_LOCK:
+        if (hit := _PROBES.get(key)) and not hit[1]:
+            _PROBES.pop(key, None)
+
+
 def model_window(cfg: dict) -> int:
     """The selected model's advertised capacity, if included in the detection response."""
     base = cfg["base_url"].rstrip("/")
