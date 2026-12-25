@@ -42,8 +42,8 @@ describe('VersionHistory', () => {
     const done = vi.fn();
     render(VersionHistory, { take: 't', profile: 'p', versions: [v(1), v(2)], onreverted: done });
     await fireEvent.click(screen.getByRole('button', { name: 'Versions 2' }));
-    expect(screen.getAllByRole('button', { name: 'Go back to this' })).toHaveLength(1); // version 2 is current
-    await fireEvent.click(screen.getByRole('button', { name: 'Go back to this' }));
+    expect(screen.getAllByRole('button', { name: 'Go back to this, version 1' })).toHaveLength(1); // version 2 is current
+    await fireEvent.click(screen.getByRole('button', { name: 'Go back to this, version 1' }));
     expect(revert).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
     expect(revert).toHaveBeenCalledWith('t', 'p', 1);

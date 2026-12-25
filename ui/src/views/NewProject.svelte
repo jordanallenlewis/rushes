@@ -56,7 +56,7 @@
   let firstStep = true;
   $effect(() => { const current = step; if (firstStep) { firstStep = false; return; } announce = `Step ${idx + 1} of ${STEPS.length}: ${STEPS[idx].label}`; void focusStep(current); });
 
-  async function create(existOk = false) { touched = true; if (problem) return; if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await app.client.newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take }); } catch (e) { if (e instanceof ApiError && e.status === 409) exists = true; else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
+  async function create(existOk = false) { touched = true; if (problem) { nameInput?.focus(); return; } if (take && name.trim() === take) { onward('start'); return; } creating = true; try { const r = await app.client.newTake(name.trim(), existOk); folder = r.path; exists = false; app.go({ view: 'new', take: r.take }); } catch (e) { if (e instanceof ApiError && e.status === 409) exists = true; else app.error(e, 'Could not create the project folder'); } finally { creating = false; } }
   let last = new Map<string, string>();
   /** Asks for itself what the server can do when the page is so new that this is not known yet. */
   async function stillCopying(name: string): Promise<boolean> {

@@ -39,6 +39,12 @@
   } = $props();
 
   const visible = $derived(filterDecisions(list, filter, agent, worth));
+  /** What Keep and Reject are said to be about. Several at one second (three words removed at 0:12) are told apart by their number. */
+  const about = $derived.by(() => {
+    const same: Record<string, string[]> = {};
+    for (const d of list) (same[`${d.label} ${fmtTime(d.t0)}`] ??= []).push(d.id);
+    return new Map(Object.entries(same).flatMap(([name, ids]) => ids.map((id, i) => [id, ids.length > 1 ? `${name}, ${i + 1} of ${ids.length}` : name] as const)));
+  });
   const counts = $derived(tally(fb, list));
   const badge = $derived<Partial<Record<FilterId, number>>>({ worth: worth.size, unsure: list.filter((d) => isUnsure(agent.get(d.id))).length });
   const currentId = $derived(current >= 0 ? list[current]?.id : undefined);
@@ -108,8 +114,8 @@
           </button>
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
-              <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label} {fmtTime(d.t0)}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
-              <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label} {fmtTime(d.t0)}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
+              <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {about.get(d.id)}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
+              <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {about.get(d.id)}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
           </span>
         </li>

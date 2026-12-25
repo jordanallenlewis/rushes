@@ -57,8 +57,9 @@
     const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
     if (!draft) draft = { shape, x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 };
     else if (d && e.shiftKey) {
-      // right and down make it larger, whichever way it was drawn: the end goes on from the start, or comes nearer, never past it
-      const grown = (a: number, b: number, by: number) => { const way = b < a ? -1 : 1; return by ? clamp(b + way * by * 0.02, way < 0 ? 0 : Math.min(1, a + 0.02), way < 0 ? Math.max(0, a - 0.02) : 1) : b; };
+      // right and down make it larger, whichever way it was drawn: the end goes on from the start, or comes nearer, never past it;
+      // an arrow has a tip, and that goes anywhere
+      const grown = (a: number, b: number, by: number) => { if (shape === 'arrow') return clamp(b + by * 0.02, 0, 1); const way = b < a ? -1 : 1; return by ? clamp(b + way * by * 0.02, way < 0 ? 0 : Math.min(1, a + 0.02), way < 0 ? Math.max(0, a - 0.02) : 1) : b; };
       draft = { ...draft, x1: grown(draft.x0, draft.x1, d[0]), y1: grown(draft.y0, draft.y1, d[1]) };
     }
     else if (d) {
@@ -66,7 +67,7 @@
       draft = { ...draft, x0: draft.x0 + x, x1: draft.x1 + x, y0: draft.y0 + y, y1: draft.y1 + y };
     }
     const pc = (v: number) => Math.round(v * 100);
-    said = `${draft.shape}, ${pc(Math.min(draft.x0, draft.x1))} % from the left, ${pc(Math.min(draft.y0, draft.y1))} % from the top, ${pc(Math.abs(draft.x1 - draft.x0))} % wide, ${pc(Math.abs(draft.y1 - draft.y0))} % high`;
+    said = draft.shape === 'arrow' ? `arrow, from ${pc(draft.x0)} % across and ${pc(draft.y0)} % down, to ${pc(draft.x1)} % across and ${pc(draft.y1)} % down` : `${draft.shape}, ${pc(Math.min(draft.x0, draft.x1))} % from the left, ${pc(Math.min(draft.y0, draft.y1))} % from the top, ${pc(Math.abs(draft.x1 - draft.x0))} % wide, ${pc(Math.abs(draft.y1 - draft.y0))} % high`;
   }
   const head = (m: Shape) => {
     const a = Math.atan2(m.y1 - m.y0, m.x1 - m.x0);

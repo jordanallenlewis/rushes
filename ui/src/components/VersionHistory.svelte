@@ -63,7 +63,7 @@
             <b>Version {v.n}</b>{#if v.n === newest}<span class="now">current</span>{/if}</label>
           <p>{v.summary}</p>
           <small class="num">{figures(v)}{v.size_bytes != null ? ` · ${fmtBytes(v.size_bytes)}` : ''}{v.pinned ? ' · pinned' : ''}{v.run ? ` · run ${v.run}` : ''}</small>
-          {#if v.n !== newest}<button class="btn sm" disabled={busy} onclick={() => (asking = v)}>Go back to this</button>{/if}
+          {#if v.n !== newest}<button class="btn sm" disabled={busy} aria-label="Go back to this, version {v.n}" onclick={() => (asking = v)}>Go back to this</button>{/if}
         </li>
       {/each}
     </ol>
