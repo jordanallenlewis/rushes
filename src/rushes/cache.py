@@ -140,12 +140,12 @@ def code_fingerprint(module: str) -> str:
     if not module.startswith("rushes."):
         return _code_fingerprint(module)
     here, memo = Path(__file__).parent, user_cache_dir() / "code-fingerprints.json"
-    stats = [(p.as_posix(), (st := p.stat()).st_size, st.st_mtime_ns) for p in sorted(here.rglob("*.py"))]
+    stats = [(p.as_posix(), (st := p.stat()).st_size, st.st_mtime_ns) for p in sorted(here.rglob("*.py")) if p.is_file()]
     files = hashlib.sha256(json.dumps(stats).encode()).hexdigest()
     with _FINGERPRINT_LOCK:
         if _FINGERPRINTS.get("files") != files:
             _FINGERPRINTS.clear()
-            with contextlib.suppress(OSError, ValueError, TypeError):
+            with contextlib.suppress(OSError, ValueError, TypeError, RecursionError):
                 _FINGERPRINTS.update(json.loads(memo.read_text(encoding="utf-8")))
             if _FINGERPRINTS.get("files") != files:
                 _FINGERPRINTS.clear()

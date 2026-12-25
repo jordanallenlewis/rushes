@@ -452,6 +452,14 @@ def test_a_real_run_to_the_check_leaves_the_shorts_behind(sample_run, capsys):
     assert rc == 0 and "not up to date" in env["data"]["shorts_outdated"]["why"]
     rc, env = answer(dry)
     assert rc == 1 and env["error"]["stage"] == "shorts"
+    cut, words = (sample_run.take / "edits.json").read_bytes(), sample_run.take / "transcript.json"
+    (sample_run.take / "edits.json").unlink()
+    assert answer(dry)[0] == 0, "undone: the next run brings the rest back and leaves them alone"
+    was = words.read_text()
+    words.write_text(was.replace('"w": "', '"w": "x', 1))
+    assert answer(dry)[0] == 1, "undone, and the words are other ones"
+    words.write_text(was)
+    (sample_run.take / "edits.json").write_bytes(cut)
     if os.name != "nt":
         rc, ran = answer([*shlex.split(env["error"]["fix"])[1:], "--json"])
         assert rc == 0 and "shorts_outdated" not in ran["data"]

@@ -62,7 +62,7 @@ def clip_name(item: dict) -> str:
 class Shorts:
     """The Shorts of one run folder. They are current when ``rushes run``, given again what the newest run was given (its
     --set and --hardware, ``state.json`` ``newest_run``; this command's own after them), would leave the step that makes
-    them alone, and every step it is made from. Publish, status, the Outputs page and the agent tools all ask here.
+    them alone. Publish, status, the Outputs page and the agent tools all ask here.
 
     Times say nothing (ADR 0020): a Short that is still right keeps its older time, and Shorts are made beside the
     master."""
@@ -215,25 +215,35 @@ def _entries(ctx: Ctx) -> dict:
 
 
 def _stands(ctx: Ctx, records: dict, asks: dict) -> bool:
-    """Whether a run would leave the Shorts alone, and every step they are made from: their keys are still right, no edit
-    waits (one made while a run reads edits.json), and the storyboard asks of them (``asks``) what it asked then."""
-    from .. import edit_log  # noqa: PLC0415
+    """Whether a run would leave the Shorts alone: no edit waits (one made while a run reads edits.json), their key and
+    that of every step they are made from is still right, or their results are kept and come back, and the storyboard
+    asks of them (``asks``) what it asked then."""
+    from .. import edit_log, kept  # noqa: PLC0415
     from ..pipeline import load_stages, stage_graph  # noqa: PLC0415
     from ..storyboard import approve  # noqa: PLC0415
 
     if not edit_log.settle(ctx.take):
         return False
-    stages = load_stages()
-    deps, todo, seen = stage_graph(ctx.profile, stages), ["shorts"], set(ctx.p("stages.skip") or [])
+    stages, skip = load_stages(), set(ctx.p("stages.skip") or [])
+    deps, todo, chain = stage_graph(ctx.profile, stages), ["shorts"], set()
     while todo:
-        n = todo.pop()
-        if n not in seen:
-            seen.add(n)
-            if not _finished(ctx, stages[n], records.get(n) or {}):
-                return False
+        if (n := todo.pop()) not in chain | skip:
+            chain.add(n)
             todo += deps[n]
-    was = approve.asked(ctx)
-    return all((was.get(n) or []) == (asks.get(n) or []) for n in seen)
+    late, was = {n for n in chain if not _finished(ctx, stages[n], records.get(n) or {})}, approve.asked(ctx)
+    if not late and all((was.get(n) or []) == (asks.get(n) or []) for n in chain | skip):
+        return True
+
+    def read(names: set[str]) -> set[Path]:
+        """The files from outside the run folder and Rushes itself."""
+        own = (ctx.outdir, Path(__file__).parents[1], ctx.take / "edits.json")
+        return {p for n in names for p in map(Path, stages[n].input_paths(ctx)) if not any(p.is_relative_to(o) for o in own)}
+
+    # an undone edit, a draft or a stopped run: the next run brings the earlier results back, and these Shorts are of them
+    decided = ctx.edits(), ctx.profile.values, asks
+    made = kept._states(ctx).get(kept.decisions(ctx, *decided)) or {}  # noqa: SLF001
+    same = made.get("shorts") == records["shorts"].get("key") and kept.still_there(ctx, *decided)
+    return same and read(late) <= read(chain - late)  # a file that only a late step reads can be another one by now
 
 
 def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:

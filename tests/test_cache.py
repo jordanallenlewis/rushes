@@ -103,7 +103,8 @@ def test_own_fingerprints_are_kept_until_a_source_file_changes(tmp_path, monkeyp
     with open(pkg / "stages/cut.py", "a", encoding="utf-8") as f:
         f.write("# changed\n")
     assert code_fingerprint(stages[0]) == fresh(stages[0]) != before[stages[0]]
-    for damaged in ("{", "[]", "null", '{"files": 5}'):
+    (pkg / "gone.py").symlink_to(pkg / "nowhere.py")
+    for damaged in ("[" * 100_000, "{", "[]", "null", '{"files": 5}'):
         cache._FINGERPRINTS.clear()
         (cache.user_cache_dir() / "code-fingerprints.json").write_text(damaged)
         assert code_fingerprint(stages[1]) == before[stages[1]]
