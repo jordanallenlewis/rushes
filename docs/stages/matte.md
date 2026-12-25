@@ -86,18 +86,19 @@ put back. The log names the restored frames.
 
 **A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
 a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
-makes such a patch clearly subject or clearly room, where the model itself says which: it must be sure for the same,
-unchanged picture on enough frames next to the doubt (5 on one side of it, or 3 in all when they lie on both sides). A sure
-answer that lasts 7 frames or less between doubtful ones is taken for a slip and does not count, so one wrong frame opens no
-hole and fills no gap. The patch gets its answer as a whole and keeps it while the picture there stands still.
+makes such a patch clearly subject or clearly room, where the model itself says which just before or after: a sure answer that
+lasts at least 8 frames, 5 of them with the same, unchanged picture as the frame in doubt. A shorter sure answer is taken for a
+slip, so a few wrong frames open no hole and fill no gap, also at the start or end of a piece. A doubt is decided once: all
+its frames and the whole patch, or nothing.
 On doubt nothing is done: the patch stays half see-through, exactly as without this step, and the final check reports it.
-That is so when the model is never sure of the place, when a hand moves over the gap, when the camera moves or a screen
-plays behind the gap, when a shadow falls on the room, and in a very noisy picture. An open gap can then go back to half
-see-through in the middle of the doubt, once. If the model is surely wrong for as long as an answer has to last, the patch
-follows it. Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
-stay as the model made them. A frame without such a patch costs about a millisecond more, one with a patch 0.1 to 0.15 s on
-one processor core. Up to 12 later full-size frames are read for it (300 MB at 4K, 75 MB at 1080p) beside the frame budget.
-The log names the settled frames.
+That is so when a doubt lasts longer than about 12 frames, when the model is not sure for long enough around it, when a hand
+moves over the gap, when the camera moves or a screen plays behind the gap, when a shadow falls on the room, when sleeve and
+room have nearly the same colour, and in a very noisy picture. Two mistakes are left: if the model is surely wrong for 8 frames
+or more, the patch follows it, and a sleeve within about 5 of 255 steps of the room it uncovers can open early.
+Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
+stay as the model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch up to about
+0.1 s on one processor core, a large patch more. Where a doubt begins, up to 12 later full-size frames are read (300 MB at
+4K, 75 MB at 1080p) beside the frame budget. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside

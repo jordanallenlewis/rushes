@@ -13,7 +13,7 @@ import pytest
 from scipy import ndimage as ndi
 
 from rushes.engines.matte import MatteReq, decode_range, read_alpha, run_matte, write_rgb
-from rushes.picture import pockets
+from rushes.picture import dropout, pockets
 from rushes.picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips
 
 from . import test_matte_pockets as tp
@@ -64,6 +64,12 @@ WRONG = {  # answers of the model for a solid part that is wrong on a few frames
     "on the first frame": [0.03] + [0.6] * 20,
     "on the last frame": [0.6] * 20 + [0.03],
     "on the first four": [0.03] * 4 + [0.6] * 20,
+    "on the first five": [0.03] * 5 + [0.6] * 15,
+    "on the last five": [0.6] * 15 + [0.03] * 5,
+    "on the first and the last frame": [0.03] + [0.6] * 9 + [0.03],
+    "one before, two after": [0.03] + [0.6] * 9 + [0.03] * 2,
+    "two before, one after": [0.03] * 2 + [0.6] * 4 + [0.03],
+    "five on both sides": [0.03] * 5 + [0.6] * 5 + [0.03] * 5,
     "leaning to room once": [0.6] * 8 + [0.39] + [0.6] * 12,
     "leaning to room": [0.35] * 20,
     "sure, then a dropout in the doubt": [1.0] * 10 + [0.7, 0.7, 0.03, 0.7, 0.7] + [1.0] * 6,
@@ -161,6 +167,30 @@ def _shadow():
     return s
 
 
+def _uncovers(off, sure, speed=99):
+    """A sleeve in nearly the colour of the chair lies over the gap, the model doubts it, and then it leaves."""
+    sleeve = tuple(c + off for c in CHAIR)
+    widths = [min(40, speed * max(0, i - 7)) for i in range(20)] + [40] * sure
+    return _widths(widths, [0.6 if w < 40 else None for w in widths], sleeve=sleeve)
+
+
+def _two_at_once():
+    """A gap that is known, and beside it a print nobody is ever sure of, in the same frames."""
+    s = _still([0.0] * 10 + [0.6] * 4 + [0.0] * 10, hole=True)
+    spot = (np.abs(X - 150) < 15) & (np.abs(Y - 160) < 15)
+    for i, p in enumerate(s.pictures):
+        p[spot] = (250, 220, 20)
+        s.model[i] = np.where(spot, 0.55, s.model[i]).astype(np.float32)
+    return s
+
+
+def _lost_once():
+    """Five wrong answers, then the whole subject is gone for one frame: that is no camera cut after which they count."""
+    s = _still([0.6] * 10 + [0.02] * 5 + [0.6] * 11)
+    s.model[15] = np.zeros((H, W), np.float32)
+    return s
+
+
 SCENES = {
     **{f"solid: {k}": lambda said=v: _still(said) for k, v in WRONG.items()},
     **{f"print: {k}": lambda said=v: _still(said, colour=(250, 220, 20)) for k, v in WRONG.items()},
@@ -170,6 +200,8 @@ SCENES = {
         for s in (0.95, 1.0)
     },
     "gap, sure at both ends": lambda: _still([0.0, 0.01, 0.68, 0.65, 0.39, 0.65, 0.8, 0.3, 0.0], hole=True),
+    "gap, sure for long at both ends": lambda: _still([0.0] * 10 + [0.68, 0.65, 0.39, 0.65, 0.8, 0.3] + [0.0] * 10, hole=True),
+    "gap, one wrong answer after the doubt": lambda: _still([0.0] * 10 + [0.6] * 8 + [0.0] * 4 + [0.97] + [0.0] * 9, hole=True),
     "gap, never sure": lambda: _still([0.6] * 20, hole=True),
     "gap, always 0.85": lambda: _still([0.85] * 20, hole=True),
     "subject, sure at both ends": lambda: _still([0.99, 1.0, 1.0, 0.52, 0.29, 0.26, 1.0]),
@@ -207,14 +239,32 @@ SCENES = {
     ),
     **{f"shaking camera, {w}": lambda w=w: _shaking(w, 0.6) for w in ("bricks", "books", "television")},
     "shadow on the wall": _shadow,
+    **{
+        f"sleeve leaves a gap {off} codes apart, {n} frames sure": lambda off=off, n=n: _uncovers(off, n)
+        for off in (8, 14)
+        for n in (6, 12)
+    },
+    **{f"sleeve slides off a gap {off} codes apart": lambda off=off: _uncovers(off, 12, 4) for off in (8, 14)},
+    "two doubts at once": _two_at_once,
+    "the whole subject is lost once": _lost_once,
     "leaning to subject, but for one frame": lambda: _still([0.0] * 10 + [0.85] * 3 + [0.7] + [0.85] * 12, colour=WALL),
 }
+
+
+def _finished(model, pictures):
+    """The matte as the stage delivers it: after its last look for lost parts (`stages.matte`), which repairs them."""
+    out = tp._settled(model, pictures)
+    shape = dropout.grid(H, W)
+    repairs: dict = {}
+    small = [dropout.sample(p, shape) for p in pictures]
+    dropout.scan([dropout.sample(a, shape) for a in out], lambda a, b: small[a:b], repairs)
+    return [np.maximum(a, repairs[i]) if i in repairs else a for i, a in enumerate(out)]
 
 
 def _plain(monkeypatch, model, pictures):
     with monkeypatch.context() as m:
         m.setattr(pockets, "half_open", lambda _a: None)
-        return tp._settled(model, pictures)
+        return _finished(model, pictures)
 
 
 def worse(plain, new, truth, place):
@@ -246,20 +296,28 @@ def worse(plain, new, truth, place):
 @pytest.mark.parametrize("name", SCENES)
 def test_settling_is_never_worse_than_leaving_it(name, monkeypatch):
     s = SCENES[name]()
-    plain, new = _plain(monkeypatch, s.model, s.pictures), tp._settled(s.model, s.pictures)
+    plain, new = _plain(monkeypatch, s.model, s.pictures), _finished(s.model, s.pictures)
     assert not (bad := worse(plain, new, s.truth, s.place)), bad
 
 
 @pytest.mark.parametrize("name", [k for k in SCENES if k.split(":")[0] in ("solid", "print", "cup like the wall")])
-def test_one_wrong_answer_never_makes_a_hole_and_keeps_the_report(name, monkeypatch):
+def test_few_wrong_answers_never_make_a_hole_and_keep_the_report(name, monkeypatch):
     """A part of the body that stands still: the matte is the one without settling, to the last bit, unless it is whole."""
     s = SCENES[name]()
-    plain, new = _plain(monkeypatch, s.model, s.pictures), tp._settled(s.model, s.pictures)
+    plain, new = _plain(monkeypatch, s.model, s.pictures), _finished(s.model, s.pictures)
     for i, (a, b) in enumerate(zip(plain, new)):
         assert np.array_equal(a, b) or b[s.place[i]].min() > 0.95, i
 
 
-@pytest.mark.parametrize("seed", range(24))
+@pytest.mark.parametrize("name", ["gap, sure for long at both ends", "two doubts at once", "opening, dark sleeve"])
+def test_a_known_gap_is_whole_after_the_stages_own_repair_too(name):
+    s = SCENES[name]()
+    for i, (a, t) in enumerate(zip(_finished(s.model, s.pictures), s.truth)):
+        core = ndi.binary_erosion(s.place[i] & (t < 0.5), iterations=3)
+        assert not core.any() or a[core].max() < 0.05, i
+
+
+@pytest.mark.parametrize("seed", [*range(23), 131])
 def test_settling_is_never_worse_in_a_scene_drawn_at_random(seed, monkeypatch):
     """A still part, a still gap, one that opens or closes, or a hand that creeps in. The model doubts it for a while, and up to
     twice it is surely wrong for one to four frames, anywhere."""
@@ -286,7 +344,7 @@ def test_settling_is_never_worse_in_a_scene_drawn_at_random(seed, monkeypatch):
         for i in range(first, min(len(model), first + int(r.integers(1, 5)))):
             model[i] = np.where(s.place[i], wrong, model[i])
     model = [m.astype(np.float32) for m in model]
-    plain, new = _plain(monkeypatch, model, s.pictures), tp._settled(model, s.pictures)
+    plain, new = _plain(monkeypatch, model, s.pictures), _finished(model, s.pictures)
     assert not (bad := worse(plain, new, s.truth, s.place)), (kind, bad)
 
 

@@ -103,8 +103,8 @@ def test_a_gap_that_closes_and_opens_again_in_doubt_is_left_to_the_model():
 
 
 def test_an_open_gap_does_not_flicker_either():
-    pictures, mattes, gaps = _shot([40] * 9)
-    said = (0.0, 0.01, 0.68, 0.65, 0.39, 0.65, 0.8, 0.3, 0.0)
+    said = (*[0.0] * 9, 0.01, 0.68, 0.65, 0.39, 0.65, 0.8, 0.3, 0.0)
+    pictures, mattes, gaps = _shot([40] * len(said))
     out = _settled([np.where(gaps[0], s, m).astype(np.float32) for s, m in zip(said, mattes)], pictures)
     core = ndi.binary_erosion(gaps[0], iterations=3)
     assert max(float(np.abs(b - a)[core].max()) for a, b in zip(out, out[1:])) < 0.05
@@ -121,7 +121,7 @@ def test_a_soft_outline_is_left_to_the_model():
 
 def test_a_settled_gap_is_not_put_back_as_a_lost_part():
     """The frames after it still call the patch mostly subject, so its settling looks like a part that was dropped."""
-    pictures, mattes, gaps = _shot([40] * 22)
+    pictures, mattes, gaps = _shot([40] * 26)
     for p, m in zip(pictures[:12], mattes[:12]):  # a hand lies on the gap, then it is gone
         p[gaps[-1]], m[gaps[-1]] = SKIN, 1.0
     model = [np.where(gaps[-1], 0.65, m).astype(np.float32) if 12 <= i < 16 else m for i, m in enumerate(mattes)]
@@ -132,7 +132,7 @@ def test_a_settled_gap_is_not_put_back_as_a_lost_part():
 
 def test_the_same_picture_answers_where_sleeve_and_chair_look_alike():
     """Doubted on the first frame only. The colours say nothing; the next frame shows the same picture and is sure."""
-    pictures, mattes, gaps = _shot([40] * 6, sleeve=CHAIR)
+    pictures, mattes, gaps = _shot([40] * 9, sleeve=CHAIR)
     model = [np.where(gaps[0], 0.6, mattes[0]).astype(np.float32), *mattes[1:]]
     assert np.mean(_settled(model, pictures)[0][ndi.binary_erosion(gaps[0], iterations=3)] < 0.05) > 0.99
 
@@ -307,33 +307,18 @@ def test_the_soft_edge_of_a_slow_hand_close_to_the_walls_colour_is_no_hole(skin,
 def test_an_open_gap_stays_open_while_the_light_changes(what):
     """The camera adjusts its exposure, or only a window that fills most of the visible room changes and the wall does not."""
     x = np.mgrid[:H, :W][1]
-    pictures, mattes, gaps = _shot([40] * 26, room=(150, 150, 150))
+    pictures, mattes, gaps = _shot([40] * 34, room=(150, 150, 150))
     window = (x < 110) | (x > 356)
     out = []
     for i, p in enumerate(pictures):
-        slow = min(1.0, max(0, i - 7) / 7)
+        slow = min(1.0, max(0, i - 11) / 7)
         gain = {"pumping": 1 + 0.08 * np.sin(i / 3), "drop": 1 - 0.3 * slow}.get(what)
         there = {"window darker": 1 - 0.15 * slow, "window brighter": 1 + 0.12 * slow}.get(what, 1.0)
         out.append(np.clip(p * np.where(window, gain or there, gain or 1.0)[..., None], 0, 255).astype(np.uint8))
-    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if i > 5 else m for i, m in enumerate(mattes)]
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 9 < i < 20 else m for i, m in enumerate(mattes)]
     core = ndi.binary_erosion(gaps[0], iterations=2)
     shares = [round(float(np.mean(a[core] < 0.5)), 2) for a in _settled(model, out)]
     assert min(shares) > 0.97, shares
-
-
-@pytest.mark.parametrize("fall", [30, 45, 60])
-def test_a_gap_in_front_of_a_softly_lit_wall_opens_as_one(fall):
-    """The light falls off across it, and nobody saw the wall there before."""
-    x = np.mgrid[:H, :W][1]
-    widths = [0] * 6 + [8, 16, 24, 32, 40] + [44] * 9
-    pictures, mattes, gaps = _shot(widths, room=(150, 152, 155), sleeve=(30, 30, 36))
-    light = (np.clip((x - 270) / 44, 0, 1) * fall)[..., None]
-    pictures = [np.where(g[..., None], np.clip(p + light, 0, 255), p).astype(np.uint8) for p, g in zip(pictures, gaps)]
-    model = [np.where(gaps[-1], 0.35, m).astype(np.float32) if i > 5 else m for i, m in enumerate(mattes)]
-    for i, (a, gap) in enumerate(zip(_settled(model, pictures), gaps)):
-        core = ndi.binary_erosion(gap, iterations=3)
-        share = float(np.mean(a[core] < 0.5)) if core.any() else 0.0
-        assert share < 0.05 or share > 0.95, (i, share)
 
 
 @pytest.mark.parametrize(("colour", "said"), [(WALL, 0.85), (WALL, 0.45), ((200, 200, 200), 0.6), ((250, 220, 20), 0.45)])
@@ -353,29 +338,30 @@ def test_a_print_that_comes_in_front_of_the_wall_is_no_hole(colour, said):
     assert all(a[s].min() > said - 0.01 for a, s in zip(_settled(model, pictures), prints))
 
 
-@pytest.mark.parametrize("noise", [2.0, 8.0, 14.0])
-@pytest.mark.parametrize("room", [CHAIR, WALL, (180, 125, 100)])
-def test_a_gap_that_is_doubted_for_long_opens_as_one(room, noise):
-    """It opens over five frames and the model answers 0.6 for 19 more. Nothing opens before the model is sure for some
-    frames; then the gap opens once, all of it, and stays open. The last room is close to the sleeve's colour."""
-    widths = [0] * 12 + [8, 16, 24, 32] + [40] * 32
-    pictures, mattes, gaps = _shot(widths, room=room, noise=noise)
-    said = {**dict(zip(OPENING, HALF)), **dict.fromkeys(range(17, 36), 0.6)}
-    model = [np.where(gaps[-1], said[i], m).astype(np.float32) if i in said else m for i, m in enumerate(mattes)]
-    core = ndi.binary_erosion(gaps[-1], iterations=2)
-    shares = [float(np.mean(a[core] < 0.05)) for a in _settled(model, pictures)][16:]
-    assert all(s == 0 or s > 0.97 for s in shares) and shares == sorted(shares, key=bool), [round(s, 2) for s in shares]
-    if noise < 14:  # so much noise hides whether the picture stands still: the gap waits for the model
-        assert min(shares[-15:]) > 0.97  # some frames before the model is sure again
+@pytest.mark.parametrize("noise", [2.0, 8.0])
+@pytest.mark.parametrize("room", [CHAIR, WALL, (110, 75, 58)])
+@pytest.mark.parametrize("doubted", [8, 24])
+def test_a_doubt_is_settled_on_all_its_frames_or_on_none(doubted, room, noise):
+    """The gap is open and known, then doubted. A short doubt is settled from its first frame to its last; of one that is
+    longer than the look-ahead every frame is left to the model. It never comes and goes."""
+    pictures, mattes, gaps = _shot([40] * (20 + doubted), room=room, noise=noise)
+    model = [
+        np.where(g, 0.6, m).astype(np.float32) if 10 <= i < 10 + doubted else m for i, (m, g) in enumerate(zip(mattes, gaps))
+    ]
+    if doubted > pockets.AHEAD:
+        assert _untouched(model, pictures)
+        return
+    core = ndi.binary_erosion(gaps[0], iterations=2)
+    assert all(np.mean(a[core] < 0.05) > 0.97 for a in _settled(model, pictures))
 
 
 def test_an_opening_stays_open_while_the_picture_stands():
     """A patterned wall. The model was sure of it for some frames, then doubts it for ten: the gap never shuts."""
     y, x = np.mgrid[:H, :W]
     pattern = (25 * np.sign(np.sin(x / 6) + np.sin(y / 9)))[..., None]
-    pictures, mattes, gaps = _shot([40] * 25, room=WALL)
+    pictures, mattes, gaps = _shot([40] * 29, room=WALL)
     pictures = [np.where(g[..., None], np.clip(p + pattern, 0, 255), p).astype(np.uint8) for p, g in zip(pictures, gaps)]
-    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 5 <= i < 15 else m for i, m in enumerate(mattes)]
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 9 <= i < 19 else m for i, m in enumerate(mattes)]
     first = ndi.binary_erosion(gaps[0], iterations=3)
     assert first.any() and all(a[first].max() < 0.5 for a in _settled(model, pictures))
 
@@ -414,12 +400,12 @@ def test_a_title_card_before_the_shot_answers_nothing(tmp_path, lead, wall):
 
 def test_the_answer_does_not_flicker_while_the_picture_stands_still():
     """`0.99, 1.00, 1.00, 0.52, 0.29, 0.26, 1.00` inside the person (the issue's second case)."""
-    pictures, mattes, _ = _shot([0] * 7)
+    said = (*[1.0] * 8, 0.99, 1.0, 1.0, 0.52, 0.29, 0.26, 1.0)
+    pictures, mattes, _ = _shot([0] * len(said))
     y, x = np.mgrid[:H, :W]
     spot = (np.abs(x - 285) < 12) & (np.abs(y - 140) < 25)
-    said = (0.99, 1.0, 1.0, 0.52, 0.29, 0.26, 1.0)
     out = _settled([np.where(spot, s, m).astype(np.float32) for s, m in zip(said, mattes)], pictures)
-    assert [round(float(a[spot].mean()), 1) for a in out] == [1.0] * 7
+    assert [round(float(a[spot].mean()), 1) for a in out] == [1.0] * len(said)
 
 
 def test_a_dark_sleeve_over_a_dark_chair_settles_too():

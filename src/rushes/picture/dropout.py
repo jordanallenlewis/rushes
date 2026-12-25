@@ -30,8 +30,12 @@ import warnings
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from . import pockets
 
 __all__ = ["DROPOUT_VERSION", "HISTORY", "REACH", "Dropout", "find_dropout", "grid", "recovered", "sample", "scan", "suspects"]
 
@@ -232,9 +236,9 @@ def recovered(
     settled: Callable[[int], None] | None = None,
 ) -> Iterator[tuple]:
     """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back and every half
-    see-through patch made subject or room (`rushes.picture.pockets`), in order.
+    see-through patch made subject or room where the frames around it say which (`rushes.picture.pockets`), in order.
 
-    A frame is passed on at once unless its subject just shrank or it has such a patch. Then up to `REACH` later frames,
+    A frame is passed on at once unless its subject just shrank or such a patch begins. Then up to `REACH` later frames,
     or `pockets.AHEAD` for a patch, are read first, so at most that many full-size frames and one more wait here; of
     earlier ones only the small grid is kept. ``note(frame, dropout)`` is told about each frame a part was put back in,
     ``settled(frame)`` about each one in which a patch got an answer. A patch without one is left as it is."""
@@ -242,13 +246,13 @@ def recovered(
     from .plate import resize  # noqa: PLC0415
 
     source = iter(items)
-    # The search for lost parts never sees what was settled: a frame, or a part of one, that `pockets` leaves alone is then
-    # the same to the last bit as without it.
     past: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=HISTORY)
-    finished: deque[np.ndarray] = deque(maxlen=HISTORY)  # ... with the settled patches
-    marks: deque[np.ndarray | None] = deque(maxlen=HISTORY)  # what was done to each one (`pockets.Settled.marks`)
+    said: deque[np.ndarray] = deque(maxlen=HISTORY)  # the model's own mattes, with nothing put back: evidence for `pockets`
     recent: deque[float] = deque(maxlen=REACH)
     waiting: deque[tuple[tuple, np.ndarray, np.ndarray]] = deque()
+    patches: deque[np.ndarray | None] = deque()  # of the waiting frames, as far as they were asked for
+    plans: list[pockets.Plan] = []  # ... and what happens to them; none without a doubt
+    before: pockets.Plan | None = None
     shape: tuple[int, int] | None = None
     index, ended = 0, False
 
@@ -265,58 +269,81 @@ def recovered(
 
     while waiting or pull():
         item, alpha, rgb = waiting[0]
-        got = None
-        if pockets.half_open(alpha) is not None:
-            while len(waiting) <= pockets.AHEAD and pull():
-                pass
-            got = pockets.settle(
-                [*finished, *(a for _, a, _ in waiting)],
-                [r for _, r in past] + [r for _, _, r in waiting],
-                len(past),
-                marks,
-                (index <= len(past), ended),
-            )
-        mark = None if got is None else got.marks
+        raw = alpha
+        if not patches:
+            patches.append(pockets.half_open(alpha))
+        patch = patches[0]
+        planned = plans[0] if plans else pockets.Plan.empty(alpha.shape) if patch is not None else None
+        if patch is not None and planned is not None:
+            _carry_on(patch, planned, before)
+            if np.any(patch & ~planned.where & ~planned.left):  # a doubt begins
+                while len(waiting) <= pockets.AHEAD and pull():
+                    pass
+                later = [a for _, a, _ in itertools.islice(waiting, len(patches), None)]
+                patches.extend(pockets.half_open(a) for a in later)
+                plans = plans or [planned]
+                plans += [pockets.Plan.empty(alpha.shape) for _ in range(len(waiting) - len(plans))]
+                pockets.plan(
+                    [*said, *(a for _, a, _ in waiting)],
+                    [*(r for _, r in past), *(r for _, _, r in waiting)],
+                    patches,
+                    len(said),
+                    plans,
+                    ended,
+                )
+                planned = plans[0]
         area = _area(alpha)
         # Only reject losses below the absolute floor before lookahead. As in suspects(), find_dropout
         # applies the subject-relative limit to the smaller of the two peaks via _loss.
         if recent and max(recent) - area >= MIN_LOSS:
             while len(waiting) <= REACH and pull():
                 pass
-            later = list(itertools.islice(waiting, 1, REACH + 1))  # a patch may have read more: the same evidence always
+            # Nothing here sees what was settled, and a doubt that read more frames changes nothing: a frame, or a part of
+            # one, that `pockets` leaves alone is the same to the last bit as without it.
+            after = list(itertools.islice(waiting, 1, REACH + 1))
             found = find_dropout(
-                [a for a, _ in past] + [alpha] + [a for _, a, _ in later],
-                [r for _, r in past] + [rgb] + [r for _, _, r in later],
+                [a for a, _ in past] + [alpha] + [a for _, a, _ in after],
+                [r for _, r in past] + [rgb] + [r for _, _, r in after],
                 len(past),
             )
             if found is not None and found.alpha is not None:
                 low = item[0]
                 part = np.rint(resize(found.alpha, (low.shape[1], low.shape[0])) * 65535.0).astype(low.dtype)
                 item = (np.maximum(low, part), *item[1:])
-                back = np.where(found.alpha > alpha, pockets.PUT_BACK, 0).astype(np.uint8)
-                mark = back if mark is None else mark | back
                 alpha = np.maximum(alpha, found.alpha)
                 area = _area(alpha)
                 if note is not None:
                     note(index, found)
-        whole = alpha
-        if got is not None and got.where.any():  # a decided patch keeps its answer, also where a part was put back
-            whole = np.where(got.where, got.alpha, alpha)
+        if planned is not None and planned.where.any():  # a settled patch keeps its answer, also where a part was put back
             low = item[0]
             size = (low.shape[1], low.shape[0])
-            share = np.clip(2.0 * resize(got.where.astype(np.float32), size), 0.0, 1.0)
-            mixed = low + share * (resize(whole, size) * 65535.0 - low)
+            share = np.clip(2.0 * resize(planned.where.astype(np.float32), size), 0.0, 1.0)
+            mixed = low + share * (resize(np.where(planned.where, planned.alpha, alpha), size) * 65535.0 - low)
             item = (np.rint(np.clip(mixed, 0.0, 65535.0)).astype(low.dtype), *item[1:])
             if settled is not None:
                 settled(index)
         waiting.popleft()
+        patches.popleft()
+        plans = plans[1:]
+        before = planned
         past.append((alpha, rgb))
-        finished.append(whole)
-        marks.append(mark)
+        said.append(raw)
         recent.append(area)
         index += 1
         yield item
         del item  # the consumer's frame: nothing here keeps it
+
+
+def _carry_on(patch: np.ndarray, planned: pockets.Plan, before: pockets.Plan | None) -> None:
+    """A patch that touches one that was judged, on this frame or the one before, is the rest of that doubt: left alone."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    labels, _ = ndi.label(patch)
+    known = planned.where | planned.left
+    if before is not None:
+        known = known | before.where | before.left
+    rest = np.isin(labels, np.unique(labels[known & patch])) & patch & ~planned.where
+    planned.left |= rest
 
 
 def scan(
