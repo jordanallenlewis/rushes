@@ -608,8 +608,10 @@ test('says that a clip runs on into the next part, and why (#994)', async ({ pag
   await open(page, { board: { ...data.board, beats: data.board.beats.map((b: { id: string }) => (b === own ? { ...own, seen: on, why } : b)) } });
   await page.locator('.cell').nth(2).click();
   await expect(page.getByText('runs on until harbour.mov comes').first()).toBeVisible();
-  await expect(page.getByText('“low water” runs on').first()).toBeVisible();
-  await expect(page.getByText('Then your clip “harbour”').first()).toBeVisible();
+  const rows = page.getByTestId('pictures').locator('.row');
+  await expect(rows.nth(0)).toContainText('Runs on from the part before');
+  await expect(rows.nth(1)).toContainText('harbour');
+  await expect(rows.nth(1)).toContainText('From “water” on');
 });
 
 const A = data.board.beats[0].id as string, D = data.board.beats[3].id as string;
