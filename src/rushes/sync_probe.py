@@ -125,6 +125,23 @@ def _jaw_open(frames: Iterable[np.ndarray], model: Path) -> np.ndarray:
     return np.array(out, float)
 
 
+def can_see_a_mouth() -> bool:
+    return mediapipe_available() and _default_landmarker()[0] is not None
+
+
+def mouth_open(rush: Path, start: float, seconds: float) -> float | None:
+    """The widest the speaker's mouth opens in ``rush`` from ``start`` for ``seconds`` (``jawOpen``, 0 closed to 1 open), or
+    None where that cannot be told: no landmarker, no face in a frame."""
+    model, _why = _default_landmarker()
+    if model is None or not mediapipe_available() or not Path(rush).is_file():
+        return None
+    try:
+        got = _jaw_open(_frames(Path(rush), max(0.0, start), max(seconds, 1 / FPS) + 0.5 / FPS), model)
+    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+    return float(got.max()) if len(got) and np.isfinite(got).all() else None
+
+
 def _mouth_motion(frames: Iterable[np.ndarray]) -> np.ndarray:
     """Per-frame mouth-region motion; NaN where no face is found."""
     from .engines.face import YUNET_MODEL, _yunet_session, yunet_detect  # noqa: PLC0415

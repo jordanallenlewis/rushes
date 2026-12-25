@@ -40,7 +40,20 @@ from typing import Any
 
 import numpy as np
 
-from .. import cold_open, damage, decisions, highlights, loud_moments, pauses, privacy, selector, single_words, word_over_scene
+from .. import (
+    cold_open,
+    damage,
+    decisions,
+    highlights,
+    loud_moments,
+    pauses,
+    privacy,
+    selector,
+    single_words,
+    split_edits,
+    sync_probe,
+    word_over_scene,
+)
 from .. import cut_spans as spanlib
 from .. import edges as edgelib
 from .. import holds as holdslib
@@ -1693,6 +1706,41 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
     return held
 
 
+NO_MOUTH = "nobody could look at the speaker's mouth: it needs the face engine (`rushes models fetch --core`, extra `face`)"
+
+
+def sight_of(ctx: Ctx, ing: dict) -> split_edits.Sight:
+    """What analyze saw of the speaker in every camera, and the mouth on request: measured in the
+    recording (``sync_probe.mouth_open``), or read from face samples that carry ``mouth_open``."""
+    p = ctx.w("analysis.json")
+    rushes = (jload(p).get("rushes") or {}) if p.exists() else {}
+    roles = [r for r in ("main", "cam") if ing.get(r)]
+    tracks = {r: (x.get("faces") if (x := rushes.get(r) or {}).get("face_engine") or x.get("faces") else None) for r in roles}
+
+    def mouth(t0: float, t1: float) -> float | None:
+        widest = None
+        for role, track in tracks.items():
+            if not split_edits.Sight([track]).face(t0, t1):
+                continue
+            own = [s for s in track or [] if s.get("mouth_open") is not None]
+            if own:
+                near = [float(s["mouth_open"]) for s in own if t0 - 0.1 <= float(s["t"]) <= t1 + 0.1]
+                got = max(near) if near else None
+            else:
+                got = sync_probe.mouth_open(Path(str(ing[role])), t0 + video_offset_s(ing, role), t1 - t0)
+            if got is None:
+                return None
+            widest = got if widest is None else max(widest, got)
+        return widest
+
+    return split_edits.Sight(list(tracks.values()), mouth)
+
+
+def redact_boxes(ctx: Ctx) -> list[dict]:
+    """The boxes a person drew over something private (edits.json ``redact``): no picture is made longer over one."""
+    return [b for b in ctx.edits().get("redact") or [] if b.get("t0") is not None and b.get("t1") is not None]
+
+
 def intro_clip_frames(file: str, out_fps: float) -> int:
     """How many frames the intro clip of ``render.intro`` takes in the video."""
     ip = Path(file).expanduser()
@@ -2541,6 +2589,26 @@ def build_edl(
             did = decision_key("split", ["word", ms(e["t"])])
             decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "word_end", "reason": e["why"], **e})
             ctx.events.decided("word end", e["why"], chosen=e["how"], decision_id=did, rejected=["end on the scene cut"])
+    split_rows: list[dict] = []
+    split_mode = str(ctx.p("cut.split_edits", "off"))
+    if split_mode != "off" and eng == "words" and env is not None:
+        private = [*frame_drops, *avoid, *((float(b["t0"]), float(b["t1"])) for b in redact_boxes(ctx))]
+        starts = {int(c["id"]) for c in chs if c.get("id") is not None}
+        split_rows = split_edits.plan(
+            pieces, words, plays, every, env, floor, out_fps, split_mode, sight_of(ctx, ing), duration=float(ing["duration"]),
+            scenes=scenes, blocked=private, chapters=starts, straight=set(ctx.p("cut.straight_joins") or ()),
+        )  # fmt: skip
+        for row in split_rows:
+            if "id" in row:
+                decisions.record(ctx.work, {**row, "stage": "cut", "kind": "split", "join": row["kind"]})
+                ctx.events.decided(f"join at {row['out']:.2f} s", row["reason"], chosen=row["kind"], decision_id=row["id"],
+                                   rejected=[x for x in ("J", "L", "straight") if x != row["kind"]])  # fmt: skip
+        if (
+            split_rows
+            and all(r["kind"] == "straight" for r in split_rows)
+            and any("nobody can tell" in r["reason"] for r in split_rows)
+        ):
+            warn.append(f"cut.split_edits: every join stays straight, because {NO_MOUTH}")
     hold_foreign_shots(ctx, pieces, out_fps, video_offset_s(ing, "main"))
     for p in pieces:
         p.pop("over", None)
@@ -2574,6 +2642,8 @@ def build_edl(
         "reject": rej,
         "warnings": warn,
     }
+    if split_rows:
+        edl["joins"] = split_rows
     if edge_info:
         fade = float(ctx.p("cut.edge_fade", 0.0))
         hands_off = not bool(ctx.p("review.signoff", False))
@@ -2750,6 +2820,11 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
     """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
     values = soundrun.mood_key({k: v for k, v in values.items() if not music_unread(ctx, k)})
+    split = values.get("cut.split_edits", "off") != "off"
+    if not split:  # ids that change nothing then
+        values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}
+    else:  # with the means to look at a mouth more joins may be split
+        values = {**values, "mouth": sync_probe.can_see_a_mouth()}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values

@@ -1435,12 +1435,15 @@ def lip_sync_windows(layout: dict, edl: dict, fps: float, master_head_s: float) 
     6 s long, capped at 12 s around its centre. The take start maps the window back to the source through the EDL."""
     pieces = [p for p in from_dicts(edl.get("pieces") or [], fps) if not p.hold]
     out = []
+    # beside a split join the first or last frames carry the sound of the other piece
+    own = {(p.f0, p.f1): (p.f0 + max(0, math.ceil(p.sound0 * fps)), p.f1 + min(0, math.floor(p.sound1 * fps))) for p in pieces}
     for appearance in layout.get("appearances") or []:
         f0, f1 = (appearance.get("body") or (appearance.get("f0"), appearance.get("f1")))[:2]
         if f0 is None or f1 is None:
             continue
         for p in pieces:
-            a, b = max(int(f0), p.f0), min(int(f1), p.f1)
+            lo, hi = own[p.f0, p.f1]
+            a, b = max(int(f0), lo), min(int(f1), hi)
             duration = (b - a) / fps
             if duration + 1e-9 < LIP_SYNC_MIN_WINDOW_S:
                 continue
@@ -2373,6 +2376,207 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
         "off_ms": [round(d, 1) for _, d in off],
     }
     r.gates["cuts_on_beat"] = abs(worst[1]) <= limit
+
+
+JOIN_LOOK_S = 0.7  # the sound around a join is compared this far on both sides
+JOIN_TOLERANCE_F = 1.0  # frames the sound or the picture may change away from where the plan has it
+JOIN_FADE_S = 0.025  # nor is this heard, however short a frame is: the fade at a join (``audio.fade_ms``) lies on it
+JOIN_SHOWS = 3.0  # mean luma (0..255) the two sides of a join differ by where its picture can be judged
+JOIN_LOOKS = 40  # straight joins whose picture is looked at in the master
+JOIN_QUIET = 3e-5  # a difference in level (full scale) under this between the two sides cannot be heard or measured
+JOIN_VOTE_S = 0.005  # so much sound has one vote on which side it comes from
+JOIN_SURE = 0.6  # of the votes between the plan and what is found have to agree (0 is a tie, 1 is all)
+JOIN_ALIGN = 3  # samples the splice and the plan may round apart
+JOIN_EDGE_S = 0.03  # the fade at the far end of a piece is no part of what is compared
+
+
+def _join_slack_s(fps: float) -> float:
+    return max(JOIN_TOLERANCE_F / fps, JOIN_FADE_S)
+
+
+def sound_change(
+    heard: np.ndarray, before: np.ndarray, after: np.ndarray, sr: int, planned: float, fps: float, left: int | None = None
+) -> float | None:
+    """How many frames after the picture's cut the sound of the spliced voice changes from one side to the other.
+    ``heard``: the spliced voice around that cut, which is ``left`` samples in (default: the middle); ``before`` and
+    ``after``: the recording at the same moments, as it runs on across the end of the one piece and up to the start of the
+    other, each with ``JOIN_ALIGN`` samples more at both ends. The sound changes where following first the one and then the
+    other explains what is heard best. ``planned``: seconds the plan has it later. None where that cannot be told: the two
+    sides sound alike between there and the plan, or what is heard there is neither (a click the splice took out)."""
+    n = len(heard) // 2 if left is None else left
+
+    def off(side: np.ndarray, part: slice) -> np.ndarray:
+        """The squared error of following ``side``, at the lag that fits its own end of the stretch best."""
+        lags = [np.square(heard - side[i : i + len(heard)], dtype=np.float64) for i in range(2 * JOIN_ALIGN + 1)]
+        return min(lags, key=lambda e: float(e[part].sum()))
+
+    want, slack = min(max(n + round(planned * sr), 0), len(heard)), round(_join_slack_s(fps) * sr)
+    ea, eb = (
+        off(before, slice(0, max(1, min(n, want) - slack))),
+        off(after, slice(min(len(heard) - 1, max(n, want) + slack), None)),
+    )
+    late = _all_late(heard, np.concatenate([before[JOIN_ALIGN : JOIN_ALIGN + want], after[JOIN_ALIGN + want : -JOIN_ALIGN]]))
+    if late is not None and abs(late) > slack:
+        return round((want + late - n) * fps / sr, 2)
+    # every few milliseconds have one vote, however loud: the splice takes clicks out of a pause and fades at the join
+    step = max(1, round(JOIN_VOTE_S * sr))
+    edges = np.arange(0, len(heard), step)
+    sa, sb = np.add.reduceat(ea, edges), np.add.reduceat(eb, edges)
+    told = np.maximum(sa, sb) > 2 * step * JOIN_QUIET**2
+    after_it = np.where(told, sa**2 / np.maximum(sa**2 + sb**2, 1e-60), 0.5)  # 0: heard as the one side has it, 1: as the other
+    cost = np.concatenate([[0.0], np.cumsum(after_it)]) + np.concatenate([np.cumsum(1 - after_it[::-1])[::-1], [0.0]])
+    at = np.minimum(np.arange(len(cost)) * step, len(heard))
+    near = np.flatnonzero(np.abs(at - want) <= slack + step / 2)
+    best = int(np.argmin(cost))
+    if abs(int(at[best]) - want) > slack:
+        apart = max(1, int(np.abs(near - best).min()))
+        if float(cost[near].min() - cost[best]) < JOIN_SURE * apart:
+            return None  # most of what is heard between the two is neither side, or both
+    fine = np.concatenate([[0.0], np.cumsum(ea)]) + np.concatenate([np.cumsum(eb[::-1])[::-1], [0.0]])
+    lo, hi = max(0, int(at[best]) - step), min(len(heard), int(at[best]) + step)
+    return round((lo + int(np.argmin(fine[lo : hi + 1])) - n) * fps / sr, 2)
+
+
+def _all_late(heard: np.ndarray, planned: np.ndarray) -> int | None:
+    """How many samples later the whole stretch is heard than planned, where it is the same sound but not in its place:
+    then neither side explains it. None where it is in its place, or is another sound."""
+    power = float(np.sqrt(np.square(heard, dtype=np.float64).sum() * np.square(planned, dtype=np.float64).sum()))
+    if power <= len(heard) * JOIN_QUIET**2 or float(heard @ planned) > 0.5 * power:
+        return None
+    size = 2 ** math.ceil(math.log2(2 * len(heard)))
+    fits = np.fft.irfft(np.fft.rfft(heard, size) * np.conj(np.fft.rfft(planned, size)), size)
+    lag = int(np.argmax(fits))
+    return (lag if lag < size // 2 else lag - size) if float(fits[lag]) > 0.6 * power else None
+
+
+def join_sync_gate(r: QARun) -> None:
+    """``join_sync``: at every join the sound changes where the plan has it: on the picture's cut, or as many frames away
+    as the join is split (``split``: a J-cut, an L-cut or a word that sounds on). Measured in the spliced voice against the
+    recording (``audio_offset`` lines the delivered sound up with it). The picture is measured in the master too,
+    at every split join and at up to ``JOIN_LOOKS`` straight ones, where nothing else changes near it."""
+    pieces, voice, edit = r.edl.get("pieces") or [], r.ctx.w("voice.wav"), r.ctx.w("voice_edit.wav")
+    if len(pieces) < 2 or not voice.exists() or not edit.exists() or any("src0" not in p or "out0" not in p for p in pieces):
+        return
+    import soundfile as sf  # noqa: PLC0415
+
+    rates = {f: sf.info(str(f)).samplerate for f in (voice, edit)}
+    sr = rates[edit]
+    # the picture: every split join, and of the others as many as a long edit has time for, spread over it
+    plain = [k for k in range(1, len(pieces)) if not pieces[k].get("split")]
+    looked = {k for k in range(1, len(pieces)) if pieces[k].get("split")} | set(
+        plain[:: max(1, math.ceil(len(plain) / JOIN_LOOKS))]
+    )
+    looked = looked if r.master.exists() else set()
+    changes = planned_changes(r) | _scenes_shown(r) if looked else set()
+    head, rows, wrong = round(master_offset_s(r.edl, r.master_json) * r.fps), [], []
+    starts = _heard_starts(pieces, rates[voice], sr)
+    for k, (p, q) in enumerate(zip(pieces, pieces[1:]), 1):
+        split = q.get("split") or {}
+        if int(p["f1"]) != int(q["f0"]) or p.get("loud") or abs(float(q["src0"]) - float(p["src1"])) < 0.5 / r.fps:
+            continue
+        plan = float(split.get("s") or 0.0)
+        cut, look, edge = starts[k][0] - round(plan * sr), round(JOIN_LOOK_S * sr), round(JOIN_EDGE_S * sr)
+        # no further than the two pieces are heard: behind them comes the next join
+        left, right = min(look, cut - starts[k - 1][0] - edge), min(look, starts[k][1] - cut - edge)
+        got, least = None, max(sr // 40, round((abs(plan) + _join_slack_s(r.fps)) * sr))
+        if min(left, right) >= least:
+            at = (
+                (edit, cut, 0),
+                (voice, round(float(p["src1"]) * sr), JOIN_ALIGN),
+                (voice, round(float(q["src0"]) * sr), JOIN_ALIGN),
+            )
+            parts = [_sound_at(f, t - left - more, left + right + 2 * more, sr, rates[f]) for f, t, more in at]
+            got = sound_change(*parts, sr, plan, r.fps, left)
+        row = {"piece": k, "out": round(float(q["out0"]), 3), "planned_frames": round(plan * r.fps, 2), "measured_frames": got}
+        rows.append(row)
+        off = got is not None and abs(got - plan * r.fps) > _join_slack_s(r.fps) * r.fps + 0.05
+        if k in looked:
+            seen = _join_picture(r, head + int(q["f0"]), changes)
+            if seen is not None and abs(seen) > JOIN_TOLERANCE_F and not _join_shows(r, k, seen):
+                seen = None
+            row["picture_frames"] = seen
+            off = off or (seen is not None and abs(seen) > JOIN_TOLERANCE_F)
+        if off:
+            wrong.append(row)
+    if not rows:
+        return
+    r.info["join_sync"] = {
+        "tolerance_frames": JOIN_TOLERANCE_F, "joins": len(rows), "measured": sum(x["measured_frames"] is not None for x in rows),
+        "pictures_measured": sum(x.get("picture_frames") is not None for x in rows),
+        "split": [x for x in rows if x["planned_frames"]], "wrong": wrong,
+    }  # fmt: skip
+    r.gates["join_sync"] = not wrong
+
+
+def _heard_starts(pieces: list[dict], own: int, sr: int) -> list[tuple[int, int]]:
+    """Where every piece is heard in the spliced voice, in samples: each as long as the splice makes it (``splice_pcm``, at
+    the voice's ``own`` rate), which rounds otherwise than the plan's own times, and what is put between two (an intro)."""
+    out, t = [], round(float(pieces[0]["out0"]) * own)
+    for k, h in enumerate(heard_pieces(pieces)):
+        if k and int(pieces[k]["f0"]) != int(pieces[k - 1]["f1"]):
+            t += round((float(pieces[k]["out0"]) - float(pieces[k - 1]["out1"])) * own)
+        n = round(float(h["src1"]) * own) - round(float(h["src0"]) * own)
+        out.append((round(t * sr / own), round((t + n) * sr / own)))
+        t += n
+    return out
+
+
+def _sound_at(path: Path, start: int, count: int, sr: int, own: int) -> np.ndarray:
+    """``count`` mono samples at ``sr`` from sample ``start`` of a file recorded at ``own`` samples a second."""
+    import soundfile as sf  # noqa: PLC0415
+
+    pad = max(0, -start)  # before the file starts there is nothing
+    start, count = start + pad, count - pad
+    x = sf.read(str(path), start=start * own // sr, frames=math.ceil(count * own / sr), dtype="float32", always_2d=True)[0]
+    x = x.mean(axis=1)
+    if own != sr:
+        from scipy.signal import resample_poly  # noqa: PLC0415
+
+        x = resample_poly(x, sr, own).astype(np.float32)
+    return np.pad(x[:count], (pad, max(0, count - len(x))))
+
+
+def _join_picture(r: QARun, frame: int, planned: set[int]) -> int | None:
+    """How many frames after master frame ``frame`` the picture of the join there really changes; None where another planned
+    change lies near it, or where no change shows."""
+    first = max(0, frame - VL.BEFORE)
+    if any(first <= f < frame + VL.AFTER and abs(f - frame) > 1 for f in planned):
+        return None
+    frames = gray_frames(r.master, first, VL.BEFORE + VL.AFTER, r.fps)
+    if len(frames) < 3 or frame <= first:
+        return None
+    step = np.concatenate([[0.0], np.abs(np.diff(frames.astype(np.int16), axis=0)).mean(axis=(1, 2))])
+    at = seen_cut(step, frame - first, VL.AFTER)  # one step that stands well out of everything around it, or no verdict
+    return None if at is None else at + first - frame
+
+
+def _join_shows(r: QARun, k: int, at: int) -> bool:
+    """Whether the change found ``at`` frames from the join into piece ``k`` can be that join: the recording looks different
+    on its two sides, and does not itself change that far from it (a box that pops up on a slide)."""
+    ing, pieces = r.art("work/ingest.json", "ingest", {}) or {}, r.edl["pieces"]
+    if any(str(p.get("rush", "main")) != "main" for p in pieces[k - 1 : k + 1]):
+        return False
+    measure = importlib.import_module("rushes.stages.moves")  # by name, so that no key takes the planner in
+    sides = measure.join_windows(ing, pieces, r.fps, measure.decoded_size(ing), k, abs(at) + 3)
+    before, after = ([np.asarray(x.convert("L"), np.int16) for x in side] for side in sides)
+    if not before or not after:
+        return False
+    join = float(np.abs(before[0] - after[0]).mean())
+    plays = after if at > 0 else before  # nearest the join first
+    own = [float(np.abs(a - b).mean()) for a, b in zip(plays, plays[1:])]
+    return join >= JOIN_SHOWS and join >= 2 * max(own[max(0, abs(at) - 3) :], default=0.0)
+
+
+def _scenes_shown(r: QARun) -> set[int]:
+    """Master frames where the recording itself cuts to another picture inside a piece."""
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    head = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    return {
+        head + int(p["f0"]) + round((float(x["t"]) - float(p["src0"])) * r.fps)
+        for x in main.get("scenes") or []
+        for p in r.edl["pieces"]
+        if float(p["src0"]) + 0.02 < float(x["t"]) < float(p["src1"]) - 0.02
+    }
 
 
 def scene_cut_in_piece_gate(r: QARun) -> None:
@@ -3880,13 +4084,12 @@ def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last
 def voice_lead_gate(r: QARun) -> None:
     """``voice_lead`` (``cut.voice_lead_frames``): at every picture change the stages tied to the voice (B-roll, layout
     switches, full-frame cards), the voice leads the picture, or trails it, by more than 0 and at most
-    ``VL.LIMIT_FRAMES`` frames. Both are measured in the master: the voice's edge in its level, the picture's in the
+    ``VL.LIMIT_FRAMES`` frames (more where ``cut.split_edits`` gives a video with many frames a second a longer lead). Both are measured in the master: the voice's edge in its level, the picture's in the
     difference between frames. A change with no pause at it, or with no visible step, is listed as not measured."""
-    if not int(r.ctx.p("cut.voice_lead_frames", 0)):
+    if not VL.overlay_lead(r.ctx.p, 30.0):
         return
-    changes = [
-        dict(s["voice"], id=s["id"]) for s in (r.art("work/broll.json", "broll", {}) or {}).get("spans") or [] if s.get("voice")
-    ]
+    spans = (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+    changes = [dict(s[side], id=s["id"]) for s in spans for side in ("voice", "voice_out") if s.get(side)]
     changes += [dict(s, id="layout") for s in (r.art("work/layout.json", "layout", {}) or {}).get("switches") or []]
     changes += [
         dict(c["voice"], id=c["id"])
@@ -3904,10 +4107,12 @@ def voice_lead_gate(r: QARun) -> None:
     thr = edgelib.speech_relative_floor(env) + edgelib.VOICED_DB
     offset = master_offset_s(r.edl, r.master_json)
     off = round(offset * fps)
+    joins = [off + int(p["f0"]) for p in r.edl.get("pieces") or [] if "f0" in p]
     rows = []
     for c in sorted(changes, key=lambda c: c["f"]):
         first = max(0, off + int(c["f"]) - VL.BEFORE)
-        seen = VL.measure_picture(gray_frames(r.master, first, VL.BEFORE + VL.AFTER, fps), first)
+        others = [f for f in joins if abs(f - off - int(c["f"])) > 1]
+        seen = VL.measure_picture(gray_frames(r.master, first, VL.BEFORE + VL.AFTER, fps), first, others)
         heard = VL.measure_voice(env, thr, c, fps, offset)
         row = {
             "id": c["id"],
@@ -3920,10 +4125,11 @@ def voice_lead_gate(r: QARun) -> None:
         else:
             row["measured_frames"] = round((seen / fps - heard) * fps * (1 if c["lead"] > 0 else -1), 1)
         rows.append(row)
-    r.info["voice_lead"] = {"limit_frames": VL.LIMIT_FRAMES, "changes": rows}
+    limit = max(VL.LIMIT_FRAMES, abs(VL.overlay_lead(r.ctx.p, fps)) + VL.LIMIT_FRAMES - VL.MAX_FRAMES)
+    r.info["voice_lead"] = {"limit_frames": limit, "changes": rows}
     measured = [row["measured_frames"] for row in rows if row["measured_frames"] is not None]
     if measured:
-        r.gates["voice_lead"] = all(0 < m <= VL.LIMIT_FRAMES for m in measured)
+        r.gates["voice_lead"] = all(0 < m <= limit for m in measured)
 
 
 def final_picture_family(r: QARun) -> None:
@@ -4426,6 +4632,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     subject_exposure_family,
     tail_continuity_gate,
     lip_sync_gate,
+    join_sync_gate,
     screen_master_gates,
     edit_gates,
     static_stretch_gate,
@@ -4854,7 +5061,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
-        *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),
+        *("cut.max_restart_words", *VL.READS, "transcribe"),
         # master_speech: the recogniser that reads the master (qa.retranscribe)
         *("asr", "hardware.accel", "hardware.remote", "hardware.remote_families", "plugins.allow"),
     ],

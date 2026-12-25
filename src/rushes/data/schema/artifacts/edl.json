@@ -47,6 +47,24 @@
         }
       }
     },
+    "joins": {
+      "type": "array",
+      "description": "with cut.split_edits: every join of the edit, J (the sound first), L (the picture first) or straight, and why; the offset itself is the split of the piece after it",
+      "items": {
+        "type": "object",
+        "required": ["piece", "out", "kind", "frames", "reason"],
+        "properties": {
+          "piece": {"type": "integer", "minimum": 1, "description": "the piece after the join"},
+          "out": {"type": "number", "minimum": 0, "description": "output time (s) of the join, where a straight cut lies"},
+          "kind": {"enum": ["J", "L", "straight"]},
+          "frames": {"type": "integer", "minimum": 0},
+          "reason": {"type": "string", "minLength": 1},
+          "id": {"type": "string", "pattern": "^split:[0-9a-f]{10,}(-[0-9]+)?$", "description": "cut.straight_joins takes this one back"},
+          "key": {"type": "array"}
+        },
+        "additionalProperties": false
+      }
+    },
     "runtime": {"type": "number", "minimum": 0},
     "source_duration": {"type": "number", "minimum": 0},
     "cut_sentences": {"type": "array", "items": {"type": "integer"}},

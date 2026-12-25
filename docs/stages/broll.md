@@ -50,7 +50,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    the spoken item and its caption, not mid-phrase) and runs to the end of that word's sentence
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
-   moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` set, the start is
+   moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, the start is
    that many frames after the clause's first word instead (negative: before the end of the word in front of it).
 
    **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),

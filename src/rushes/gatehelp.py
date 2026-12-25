@@ -772,6 +772,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "late or is cut short, or they are too far apart; qa.json info.voice_lead lists the measured frames.",
         "Set cut.voice_lead_frames to 4 to 8 (negative to let the voice finish after the change), or 0 to turn it off.",
     ),
+    "join_sync": GateHelp(
+        "The sound and the picture change at the wrong moment at a cut.",
+        "cut.split_edits",
+        "At a join of two pieces the sound changes more than one frame away from where the edit plans it: on the picture's "
+        "cut, or as many frames before or after it as the join is split; qa.json info.join_sync.wrong lists the joins with "
+        "the planned and the measured frames.",
+        'Re-run from the audio stage. If it happens again, set cut.split_edits = "off" and report it.',
+        rerun_from="audio",
+    ),
     "scene_cut_in_piece": GateHelp(
         "An unexpected shot appears in the middle of a clip.",
         None,

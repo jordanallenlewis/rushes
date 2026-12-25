@@ -12,6 +12,49 @@ With `cut.cold_open = "auto"` the edit opens on its strongest line from later in
 
 `cut.voice_lead_frames` lets the voice lead or trail a picture change (a J-cut or an L-cut; 0, the default, is off; -12 to 12). With 5, B-roll, a full-frame card and a layout switch start 5 frames after the words they belong to; with -5 they start 5 frames before the words in front of them end. Only the picture moves: the voice is still cut between words, and lip sync does not change. The change itself therefore falls inside the first (or last) word. It replaces `broll.lead_s` and `broll.join_guard_s` for those starts, and a start set in review wins over it. Cards drawn over the picture stay where they were. QA measures it in the master (`voice_lead`).
 
+### J-cuts and L-cuts
+
+At a straight cut the picture and the sound change on the same frame. With `cut.split_edits` they may lie a few frames apart,
+which makes a cut feel less abrupt. It is off by default.
+
+- **J-cut:** the sound of the next piece starts while the last picture still shows.
+- **L-cut:** the next picture comes first and the sound of the last piece runs on under it.
+
+| `cut.split_edits` | Between two views of the speaker | To another picture and back |
+|---|---|---|
+| `off` (default) | 0 | 0 |
+| `subtle` | 4 frames | 6 frames |
+| `strong` | 7 frames | 10 frames |
+
+The frames are for 30 a second; another rate gets the same time. The cut looks at every join by itself (`src/rushes/split_edits.py`):
+
+1. **Is it a good place?** From the speaker to another picture (the picture first, L), back to the speaker (the voice first, J), and
+   where a new thought starts (J): a new chapter, or a sentence that does not lean on the one before it ("And ...", "It
+   ..."). Inside a sentence, where the recording runs straight on, and beside a loud moment the cut stays straight.
+2. **Is there room?** The offset lies in the pause at the join, clear of the words on both sides. It gets shorter where
+   the pause is short; under 3 frames the cut stays straight.
+3. **May the picture stay?** Between the picture's cut and the sound's cut one of the two pictures shows for longer. A face in it must have its
+   mouth closed all that time, or the lips would not match. The picture never runs into another scene of the recording, damage, or
+   something you hid. When one kind does not fit, the other is tried.
+
+Only the picture's cut moves. Every word and every pause is heard exactly as without it, the captions stay on their words, and the
+length does not change.
+
+The mouth is measured in the recording with the face landmarker (`rushes models fetch --core`, extra `face`), only at the
+joins that need it. Without it, or without the face engine in `analyze`, the cut stays straight and a warning says so.
+
+Every join is in `work/edl.json` `joins` with its kind, frames and reason, also the straight ones, and every one that could be split has an id (`split:...`).
+To take one back, reject it in the review pack, or name it:
+
+```
+rushes run <take> --set cut.split_edits=subtle --set 'cut.straight_joins=["split:0123456789"]'
+```
+
+B-roll and the presenter's full-frame appearances are laid over the edit after the cut. With `cut.split_edits` the voice leads them by 6 or 10 frames, into the picture
+and back out of it, as `cut.voice_lead_frames` does; where that key is set it wins there. The lead counts from where the voice
+is heard, also where the transcript has the word earlier. Those leads have ids and reasons of their own
+in the review pack. QA measures both (`join_sync` and `voice_lead`).
+
 ## Status
 
 **Full** for the four engines: word-boundary cutting from the transcript, silence detection, auto-editor, and highlights (the best moments by picture and sound, to a set length). Speaker-driven multicam switching (cut to whoever is talking, for podcasts and interviews) is on the roadmap.
@@ -143,6 +186,8 @@ Alternatives:
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
 | `cut.loud_moments` | `true` | `words` engine: a wait in which something much louder than the voice happens stays in ([below](#loud-moments-without-words)). `false` closes it like any other wait. |
 | `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), around where the sound rises. |
+| `cut.split_edits` | `"off"` | J-cuts and L-cuts: `off`, `subtle` or `strong` (see [above](#j-cuts-and-l-cuts)). |
+| `cut.straight_joins` | `[]` | Ids of joins that stay straight with `cut.split_edits`. |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
 | `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. `0` starts on the first breath. |
@@ -194,7 +239,7 @@ sentence the privacy scan dropped, or a word you took out.
 - **Over a held picture**, where there is no room: after the last word of the video, before a sting, or when the next piece starts
   right with its first word. The piece runs on until the word is over and the last picture of its shot is held.
 
-Each one is in the review warnings and in `work/decisions.json`. The captions show the word for as long as it sounds. QA's
+This is part of the `words` engine; the others do not cut by words. Each one is in the review warnings and in `work/decisions.json`. It mends a fault, so `cut.straight_joins` does not take it back. The captions show the word for as long as it sounds. QA's
 `word_endings` looks for such a word in the recording itself and fails an edit that still loses one.
 
 **Sound beside the picture.** `src0`/`src1`, `out0`/`out1` and `f0`/`f1` of a piece are its picture. `split.s` on a
