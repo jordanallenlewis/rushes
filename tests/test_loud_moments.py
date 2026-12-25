@@ -324,6 +324,7 @@ def test_the_storyboard_plays_the_loud_moments_the_cut_keeps(tmp_path, case):
     assert len(kept) == len(silent) == (0 if case.startswith("music") else 1)
     for b, (a, z) in zip(silent, kept):
         assert (b["at"]["t0"], b["at"]["t1"]) == pytest.approx((a, z), abs=0.1)
+        assert b["seen"]["kind"] == "scene" and "speaker" not in board.seen_text(b["seen"])
         assert b["title"] == "The loud moment" and b["why"].startswith("Something much louder than the voice")
         assert b["plays"]["s"] == pytest.approx(z - a, abs=0.1)
     rest = [(b["at"]["t0"], b["at"]["t1"], b["why"]) for b in doc["left_out"] if not b["heard"]["text"]]

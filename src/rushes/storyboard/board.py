@@ -516,6 +516,8 @@ def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict
         }
     if main and main.get("shows"):
         filmed["shows"] = main["shows"]
+    elif filmed["kind"] in ("speaker", "scene") and not us[0]["text"]:  # nobody speaks there
+        filmed |= {"kind": "scene", "shows": visible(main) if main else "What was filmed there"}
     if main and main.get("still"):
         filmed["shot"] = main["n"]
     turns = [n for n in dict.fromkeys(u["shot"] for u in us) if n in shots]
