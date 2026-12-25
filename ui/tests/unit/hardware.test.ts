@@ -217,15 +217,17 @@ describe('the parts of the settings', () => {
 
 it('asks the app to install from the Hardware button', async () => {
   const before = app.caps.setup;
-  app.caps.setup = true;
+  app.caps.setup = app.caps.readiness = true;
   vi.spyOn(app.client, 'hardware').mockResolvedValue(hw({ graphics_mb: 1500 }));
+  vi.spyOn(app.client, 'readiness').mockResolvedValue({ tasks: [], parts: [{ id: 'nvidia-cuda-libraries', name: 'NVIDIA support', licence: 'NVIDIA', size: 1500e6, download: false, finish: true, fix: 'In Hardware choose Install NVIDIA support.' }] });
   try {
     render(HardwareView);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Install NVIDIA support (1500 MB)' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Install NVIDIA support (1.5 GB)' }));
     expect(platform.requestGraphicsInstall).toHaveBeenCalledOnce();
   } finally {
     cleanup();
     app.caps.setup = before;
+    app.caps.readiness = false;
     vi.restoreAllMocks();
   }
 });
