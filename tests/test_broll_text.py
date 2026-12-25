@@ -26,6 +26,7 @@ from rushes.fonts import BOLD
 from rushes.screen import tesseract_available
 from rushes.stages.qa import caption_band_gate, caption_broll_text_gate
 
+needs_ocr = pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
 CFG = {"size": 0.05, "position": 0.915, "outline": 0.05, "shadow": 0.06, "bold": True, "box": 0.0, "lines": 2}
 W, H = 1920, 1080
 
@@ -81,6 +82,28 @@ def test_a_headline_is_type_for_the_captions_and_a_tall_shape_is_not():
     assert text_in_frame(img, ocr_of(tokens), 0.0) == []  # the cards of other steps keep their measure
     half = [("HEAT", (0.4, 0.55, 0.2, 0.1), 90), ("ABOVE", (0.4, 0.49, 0.2, 0.08), 90)]
     assert {round(b[1], 2) for b in text_in_frame(img, ocr_of(half), 0.6, HEADLINE_H)} == {0.55}  # also when the limit cuts it
+
+
+def test_small_type_that_reads_as_one_tall_box_in_the_small_copy_keeps_its_height():
+    line, tall = (0.3, 0.82, 0.3, 0.035), ocr_of([("Source", (0.3, 0.78, 0.2, 0.117), 95)])
+    img = Image.new("L", (W, H))
+    got = text_in_frame(img, ocr_of([("Source", line, 95)]), 0.6, HEADLINE_H, tall)
+    assert [b[3] for b in got] == [0.035]
+    assert len(text_in_frame(img, ocr_of([]), 0.6, HEADLINE_H, tall)) == 1
+
+
+@needs_ocr
+@pytest.mark.parametrize("line", [(0.85, 3), (0.86, 8)], ids=["divider", "progress bar"])
+def test_a_thin_line_is_no_obstacle(tmp_path, line):
+    img = Image.new("RGB", (W, H), (18, 18, 22))
+    ImageDraw.Draw(img).line([(0.1 * W, line[0] * H), (0.9 * W, line[0] * H)], fill=(230, 230, 230), width=line[1])
+    c = put_over(drawn_clip(tmp_path / "clip.mp4", (0.9,), on=img, title=("OCEAN HEAT RISES", 110, 0.11)))
+    assert c["slot"] == "lifted" and c["text_overlap"] == 0
+
+
+def test_a_large_figure_alone_is_a_headline_and_a_pole_or_a_ring_is_not():
+    read = lambda word: text_in_frame(Image.new("L", (W, H)), ocr_of([(word, (0.4, 0.5, 0.1, 0.15), 95)]), 0.0, HEADLINE_H)  # noqa: E731
+    assert all(map(read, ("7", "2.4", "+3", "42%", "No.1", "HEAT"))) and not any(map(read, ("1", "0", "tf", "NO")))
 
 
 def test_span_text_reads_each_clip(tmp_path):
@@ -318,7 +341,6 @@ def _read_once(img, real):
 
 
 ROWS = (0.6, 0.66, 0.74, 0.82, 0.9)
-needs_ocr = pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")
 
 
 def put_over(span, ctx=None):
@@ -358,7 +380,7 @@ def test_a_single_huge_figure_is_no_free_place(tmp_path, text):
 
 @needs_ocr
 def test_a_headline_that_comes_and_goes_between_two_readings_is_seen(tmp_path):
-    parts = [drawn_clip(tmp_path / f"{k}.mp4", (0.92,), title=t) for k, t in enumerate((None, ("OCEAN HEAT", 190, 0.76), None))]
+    parts = [drawn_clip(tmp_path / f"{k}.mp4", (0.92,), title=t) for k, t in enumerate((None, ("OCEAN HEAT", 190, 0.79), None))]
     (tmp_path / "list.txt").write_text("".join(f"file '{Path(p['clip']).name}'\n" * n for p, n in zip(parts, (2, 1, 5))))
     clip = tmp_path / "long.mp4"  # 24 s, read every 4.7 s; the headline shows from 6 to 9 s
     subprocess.run(

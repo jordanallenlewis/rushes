@@ -28,11 +28,12 @@ def recording(
     sure: bool = True,
     joined: bool = False,
     noise: float = 0.001,
+    late: float = 0.0,
 ):
     """(samples, letter probabilities, seconds of each word): ``SAID`` read out, a tone under every word and its letters
     40 ms apart. ``start`` is a real false start before "fifth", ``broken_s`` long (``letters``: the model hears it);
     ``pause_s`` a silence there. ``held_s``: the "a" before it goes on for that long (``sure``: its letter is heard).
-    ``joined``: the false start follows it without a gap, in a sound of its own."""
+    ``late``: every sound sets in that long after the edge of a frame. ``joined``: the false start follows it without a gap, in a sound of its own."""
     t, spikes, at, tones = 0.6, {}, [], []
 
     def say(word: str, seconds: float | None = None, heard: bool = True, pitch: float = 140) -> None:
@@ -62,7 +63,7 @@ def recording(
     for f, tok in spikes.items():
         lp[f, align.BLANK], lp[f, tok] = -8.0, 0.0
     x = noise * np.random.default_rng(0).standard_normal(n * align.HOP)
-    s = np.arange(len(x)) / align.RATE
+    s = np.arange(len(x)) / align.RATE - late
     for a, b, pitch in tones:
         x += np.where((s >= a) & (s < b), 0.3 * np.sin(2 * np.pi * pitch * s), 0)
     return x.astype(np.float32), align.log_softmax(lp), at
@@ -188,6 +189,27 @@ def test_a_long_mumbled_start_is_not_taken_for_a_short_word_before_it(held, join
         x, lp, at = recording("fi", letters=False, broken_s=broken_s, held_s=held, joined=joined, sure=sure)
         words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x, lp=lp: lp)
         assert not any(w.get("unheard") for w in words)
+
+
+@pytest.mark.parametrize("sure", [True, False], ids=["heard", "guessed"])
+@pytest.mark.parametrize("late", [0.004, 0.008, 0.012, 0.016])
+def test_where_in_a_frame_a_sound_sets_in_decides_nothing(late, sure):
+    for held in (0.14, 0.3, 0.8):
+        x, lp, at = recording(held_s=held, sure=sure, late=late)
+        words, _n = align.align_words(x, heard_by_recogniser(at, real=False), lambda _x, lp=lp: lp)
+        assert [w["w"] for w in words if w.get("unheard")] == ["fi-"], held
+    x, lp, at = recording("fi", letters=False, broken_s=0.3, held_s=-0.01, joined=True, sure=sure, late=late)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x: lp)
+    assert not any(w.get("unheard") for w in words)
+
+
+def test_a_sound_is_measured_without_the_one_after_it():
+    s = np.arange(10 * align.HOP) / align.RATE
+    x = np.where(s < 5 * align.HOP / align.RATE, np.sin(2 * np.pi * 150 * s), np.sin(2 * np.pi * 2000 * s))
+    timbre = align._timbre(x)
+    away = np.sqrt(((timbre - timbre[0]) ** 2).mean(axis=1))
+    assert away[:5].max() < 1 and away[5:].min() > align.HELD_DB
+    assert align._held(timbre, np.ones(10, bool), 0) == align._held(timbre, np.ones(10, bool), 3) == 5
 
 
 def test_a_fragment_in_the_very_sound_of_the_word_before_stays():

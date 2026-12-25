@@ -73,6 +73,8 @@ BROKEN = re.compile(r"\W*[^\W\d_]+[-‐‑–—]+[,.…]*")  # "fi-": the recog
 FRAGMENT_ROOM_S = 0.12  # voiced time between the letters of the words around it that a broken-off word needs at least
 SLACK_WORD_S = 0.12  # more, when the short word before it ("a") was itself not heard surely and its place is a guess
 HELD_DB = 5.0  # a frame's bands lie this near (rms) to those of a sound that is held; the next sound is 7 dB away or more
+TAIL_FRAMES = 3  # a word's sound goes on after its last letter for up to this long before a silence
+ONSET = 40  # samples (2.5 ms) in which the start of a sound is looked for
 VOICED_SHARE = 0.03  # a frame under this share of the take's loud frames (30 dB below) holds no word
 MIN_ROOM_S = 0.02  # an unaligned word needs at least this much room between the aligned words around it
 MIN_ANCHOR_S = 0.001  # a contained unheard anchor still has a positive interval
@@ -436,6 +438,17 @@ def _held(timbre: np.ndarray, voiced: np.ndarray, start: int) -> int:
     return best
 
 
+def _held_until(samples: np.ndarray, voiced: np.ndarray, f: int) -> int:
+    """The frame at which the sound of frame ``f`` ends (`_held`). The frames it is measured in begin where the sound sets
+    in, not at a fixed edge: a frame that is half silence sounds like nothing after it."""
+    blocks = np.asarray(samples[f * HOP : (f + 2) * HOP], dtype=np.float64)
+    blocks = np.sqrt((blocks[: len(blocks) // ONSET * ONSET].reshape(-1, ONSET) ** 2).mean(axis=1))
+    on = int(np.argmax(blocks >= 0.25 * blocks.max())) * ONSET if len(blocks) else 0
+    timbre = _timbre(samples[f * HOP + on :])
+    at = f + (np.arange(len(timbre)) * HOP + on + HOP // 2) // HOP
+    return round(f + on / HOP + _held(timbre, voiced[np.minimum(at, len(voiced) - 1)], 0)) if len(timbre) else f + 1
+
+
 def _room(words: list[dict], prev: int, gone: list[int], voiced: np.ndarray, samples: np.ndarray | None, guess: bool) -> float:
     """The voiced seconds that could hold the broken-off words ``gone``: ``voiced`` and ``samples`` from the last letter of
     the word ``prev`` up to the first letter after them. The sound of that last letter does not count for as long as it
@@ -445,13 +458,15 @@ def _room(words: list[dict], prev: int, gone: list[int], voiced: np.ndarray, sam
     count = float(voiced[1:].sum())
     first = tokens_of(words[gone[0]]["w"])[:1]
     if samples is not None and len(samples) >= 2 * HOP:
-        timbre = _timbre(samples)
         alike = lambda k: tokens_of(words[k]["w"])[-1:] == first  # noqa: E731
-        own = 1 if alike(prev) else _held(timbre, voiced, 0)
+        own = 1 if alike(prev) else _held_until(samples, voiced, 0)
+        n = min(len(voiced), len(samples) // HOP)
         count -= float(voiced[1:own].sum())
         if guess and not alike(gone[0] - 1):
-            f = next((f for f in range(own, len(timbre)) if voiced[f]), len(timbre))
-            held = _held(timbre, voiced, f) - f if f < len(timbre) else 0  # what sounds first is that word
+            tail = next((f for f in range(1, n) if not voiced[f]), n)  # the last sound of ``prev`` up to a silence
+            own = max(own, tail) if tail <= TAIL_FRAMES else own
+            f = next((f for f in range(own, n) if voiced[f]), n)
+            held = _held_until(samples, voiced, f) - f if f < n else 0  # what sounds first is that word
             count -= max(0.0, held - SLACK_WORD_S * RATE / HOP)
     return count * HOP / RATE
 

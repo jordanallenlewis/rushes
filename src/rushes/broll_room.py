@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 LOOK_WIDTH = 320  # clips are looked at this wide, as the captions' other picture measures are
 TOP_KEPT = 0.4  # of every picture this share is kept in colour, from the top
+MOST_LOOKS = 1200  # a clip over five minutes is looked at less often than ``CLIP_FPS``, to hold it in memory
 LOW_FROM = 0.3  # and from here down it is kept in gray: a long clip has thousands of pictures
 INSET = 0.006  # a raised place is looked at this much smaller (share of the height): the text it clears is soft-edged
 FACE_WIDTH = 640  # and this wide for faces
@@ -57,8 +58,9 @@ def on_head(box: Box, face: Box) -> bool:
 
 
 def drawn_on_plain(reg: np.ndarray, busy: float) -> bool:
-    """Whether ``reg`` (RGB) has a ground of one colour and something is drawn on it: ``busy`` is its share of strong edges."""
-    return busy > ON_PLAIN and float(near_ground(reg).mean()) >= GROUND_SHARE
+    """Whether ``reg`` (RGB) has a ground of one colour and something is drawn on it: ``busy`` is its share of strong edges.
+    Lines thinner than three pixels (a divider, a progress bar) do not count."""
+    return busy > ON_PLAIN and not flat(reg) and float(near_ground(reg).mean()) >= GROUND_SHARE
 
 
 def near_ground(reg: np.ndarray) -> np.ndarray:
@@ -92,7 +94,7 @@ class Clips:
         s = self.spans[k]
         n = math.ceil((float(s["out1"]) - float(s["out0"])) * CLIP_FPS) + 1
         try:
-            return _decode(Path(str(s["clip"])), CLIP_FPS, LOOK_WIDTH, set(range(n)), "rgb24", both)
+            return _decode(Path(str(s["clip"])), CLIP_FPS, LOOK_WIDTH, set(range(0, n, math.ceil(n / MOST_LOOKS))), "rgb24", both)
         except (RushesError, OSError, ValueError, subprocess.SubprocessError) as e:
             log(f"captions: {Path(str(s['clip'])).name} could not be read ({e})")
             return {}
