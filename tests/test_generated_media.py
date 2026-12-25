@@ -568,6 +568,13 @@ def test_a_choice_that_ends_when_an_earlier_result_is_brought_back_is_said(tmp_p
     assert "was true for the run before, not for this one: auto" in capsys.readouterr().err
     kept._restore(run.ctx, SimpleNamespace(name="package"), "k")
     assert "for the run before" not in capsys.readouterr().err  # nothing was lost
+    write_artifact(path, "meta", meta)
+    meta["snippet"] = {"title": "Another", "description": "d"}
+    for status in ({**meta["status"], M.FIELD: True}, {**meta["status"], M.FIELD: "perhaps"}):
+        first = json.dumps({**meta, "schema": "rushes.meta/1", "status": status})
+        write_artifact(path, "meta", {**meta, "snippet": META["snippet"]})
+        kept._restore(run.ctx, SimpleNamespace(name="package"), "k")  # the same yes, then a word nobody can read
+        assert "for the run before" not in capsys.readouterr().err
 
 
 def test_a_word_for_yes_does_not_make_the_file_unusable(tmp_path):
@@ -856,6 +863,13 @@ def test_a_changed_copy_as_broll_is_asked_about(tmp_path, sent):
     assert "sky.mp4 may be made from gen-full.mp4, which was generated" in run.meta()["generated"]["text"]
 
 
+def test_a_second_look_never_turns_not_known_into_no(tmp_path):
+    """The record that made the B-roll step unsure is gone when the video is rendered."""
+    (tmp_path / "sky.mp4").write_bytes(b"cut")
+    assert F.look(tmp_path / "sky.mp4").generated is False
+    assert F.of_span({"file": str(tmp_path / "sky.mp4"), "made": "unknown"}, tmp_path).generated is None
+
+
 def test_a_recording_that_plays_longer_is_no_copy_of_a_generated_clip(tmp_path, monkeypatch):
     long = {"talk.mp4": 60.0, "short.mp4": 3.0, "gen.mp4": 5.0, "talk.wav": 60.0}
     monkeypatch.setattr(F, "_length", lambda path, *_: long.get(path.name))
@@ -944,6 +958,11 @@ def test_a_file_with_an_unlisted_ending_is_known_by_what_is_inside(tmp_path):
     _record(film, "video-clip"), _record(song, "music")
     _ff("-i", film, "-map_metadata", "-1", tmp_path / "intro.ts")
     _ff("-i", song, "-map_metadata", "-1", tmp_path / "bed.ac3")
+    Image.new("RGB", (64, 64), "red").save(tmp_path / "cover.png")
+    Image.new("RGB", (64, 64), "red").save(tmp_path / "own.tga")
+    _ff("-i", song, "-i", tmp_path / "cover.png", "-map", "0", "-map", "1", "-disposition:v", "attached_pic", "-f", "mp3",
+        tmp_path / "cover.mp2")  # fmt: skip
+    assert [F._type(tmp_path / n) for n in ("own.tga", "cover.mp2", "gone.xyz")] == ["still", "sound", ""]
     assert F.look(tmp_path / "intro.ts").generated is None
     assert F.track(tmp_path / "bed.ac3") == "unknown"
 
@@ -958,6 +977,9 @@ def test_signed_content_credentials_of_a_generated_clip_are_kept(tmp_path):
     _ff("-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", source)
     source.write_bytes(source.read_bytes() + box(b"uuid", G.C2PA + b"signed"))
     assert G._signed(source)
+    large = tmp_path / "large.mp4"  # a box over 4 GB gives its size in 8 more bytes
+    large.write_bytes((1).to_bytes(4, "big") + b"mdat" + (24).to_bytes(8, "big") + b"x" * 8 + box(b"uuid", G.C2PA))
+    assert G._signed(large)
     G._normalise_media(source, tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
     assert (tmp_path / "out.mp4").read_bytes() == source.read_bytes()
     source.write_bytes(box(b"ftyp", b"isom") + box(b"uuid", b"another kind of box") + b"\0" * 9)
