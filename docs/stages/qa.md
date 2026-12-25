@@ -312,7 +312,7 @@ rushes deps bump vmaf-ffmpeg-quality-metrics
 
 The storyboard asks the same rule as `edges_clean` (`rushes.edges.unclean_words`) for every word of the recording. The
 proposal starts on the first sentence and ends on the last one that pass; what lies outside is left out, unless that
-is half of the video or something loud. A last sentence after which the recording simply stops is kept. A small first word ("So", also as
+is more than half of the video, all looks at the plan together, or something loud. A last sentence after which the recording simply stops is kept. A small first word ("So", also as
 a sentence of its own: "So. Today we ...") stays when the next one follows it without a pause. When you move the start or the end to a place that does not pass, the
 storyboard says why at once and names the nearest line that does.
 

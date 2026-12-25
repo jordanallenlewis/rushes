@@ -1,6 +1,8 @@
 """Where the video could not start or end, said on the storyboard before anything is made (#993): the rule is the final
 check's own (``rushes.edges.unclean_words``)."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -10,9 +12,9 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages.cut import build_edl
 from rushes.storyboard import bind, board, edits, pins, read
 from rushes.storyboard.board import Plan
-from rushes.storyboard.propose import rules_plan
+from rushes.storyboard.propose import Story, rules_plan
 from rushes.voice_activity import voice_envelope
-from tests.storyboard_look import profile, spoken
+from tests.storyboard_look import profile, spoken, words_of
 from tests.test_edges import _cut_ctx, _qa_edges_hands_off
 from tests.test_storyboard_bind import approved, part
 
@@ -221,6 +223,31 @@ def test_half_of_the_video_never_goes_for_a_pause():
     said = edits.words_of(doc, {"talk.mp4": row["words"]}, {"talk.mp4": row["edges"]})
     (note,) = edits.resolve(doc, said, {})["edges"]
     assert note["side"] == "start" and note["why"] == edges.RUNS_ON  # so the page says it
+
+
+def test_half_of_the_video_never_goes_however_often_the_plan_is_settled():
+    """The proposal looks at its start and end more than once: what an earlier look left out counts as gone."""
+    texts = [
+        "This boat was under water .",
+        "Two divers found her keel .",
+        "Oak planks hold very long .",
+        "Nobody believed our first plan .",
+        "A crane lifted everything up .",
+        "Fresh paint dries within days .",
+        "Children named every single rope .",
+        "Tomorrow she sails again north .",
+    ]
+    size = len(words_of(texts[:1]))
+    bad = [k * size for k in range(2)], [k * size + size - 1 for k in range(5, 8)]  # no start in two lines, no end in three
+    units, _, _ = _sketch(*bad, texts=texts)
+    look, prof = spoken(texts), profile()
+    story, plan = Story(SimpleNamespace(profile=prof, take=None), look, units, lambda *a, **k: None), rules_plan(look, units, prof)
+    assert list(plan.drop.values()) == [board.NO_START] * 2  # three more would be over half
+    seconds = {u["n"]: u["s"] for u in units}
+    for _ in range(3):
+        story.settle(plan)
+        assert sum(s for n, s in seconds.items() if n not in plan.drop) >= 0.5 * sum(seconds.values())
+    assert list(plan.drop.values()) == [board.NO_START] * 2
 
 
 def test_a_chosen_order_is_checked_too():
