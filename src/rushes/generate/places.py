@@ -27,9 +27,12 @@ def place_of(address: str) -> tuple[str, str]:
     runs inside Rushes."""
     from .. import workers  # noqa: PLC0415
 
-    if not address or is_loopback(address):
-        return "here", "this computer"
-    host = (urllib.parse.urlsplit(address).hostname or "").lower()
+    try:
+        if not address or is_loopback(address):
+            return "here", "this computer"
+        host = (urllib.parse.urlsplit(address).hostname or "").lower()
+    except ValueError:
+        return "online", "an address that cannot be read"  # nobody knows where that is
     near = _in_the_house(host)
     at = _addresses(host) if near else {host}
     for w in workers.entries():

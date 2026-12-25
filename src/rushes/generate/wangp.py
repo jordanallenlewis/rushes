@@ -26,6 +26,7 @@ not wait on them once per asset.
 from __future__ import annotations
 
 import contextvars
+import http.client
 import itertools
 import json
 import math
@@ -38,7 +39,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .. import net
+from .. import net, origin
 from ..media import play_rate
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, StillWorking, register
 
@@ -75,6 +76,7 @@ OK_STATES = {"done", "completed", "complete", "succeeded", "success", "finished"
 # timeout_s bounds an attempt end to end (probe, submit, polling, download). Cancelling a job that ran out of time is
 # the one call made after it, and it gets at most this long.
 CANCEL_GRACE_S = 5.0
+NAME_GRACE_AGENT_S = 6.0  # an agent program kills what does not end within ten seconds (rushes.agent.procs)
 NAME_GRACE_S = 20.0  # stopped while the server took the request: how long its answer, which names the job, is waited for
 WATCHED_S = 2  # how long one poll waits while somebody watches the progress and may stop it
 LOOK_S = 4.0  # a question whether the server is there, asked while a person waits for the page
@@ -83,6 +85,8 @@ _READ_BYTES = 1 << 20
 _LOCK = threading.Lock()
 _UNREACHABLE: dict[str, float] = {}
 _PROBES: dict[str, tuple[float, dict[str, Any]]] = {}
+_ASKING: dict[str, threading.Thread] = {}
+SLOW = "It answers too slowly."
 _IDS = itertools.count(1)
 TICK_S = 0.05
 
@@ -526,18 +530,24 @@ class WanGPProvider(Provider):
         if not endpoint(settings):
             return {"ready": False, "why": "It has no address yet."}
         got: list[dict[str, Any]] = []
+        with _LOCK:
+            before = _ASKING.get(endpoint(settings))
+        if before is not None and before.is_alive():
+            return {"ready": False, "why": SLOW}  # it never answered the last question: one is enough
         asking = threading.Thread(
             target=contextvars.copy_context().run, args=(lambda: got.append(self._ask(settings)),), daemon=True
         )
+        with _LOCK:
+            _ASKING[endpoint(settings)] = asking
         asking.start()
         asking.join(LOOK_S + 1.0)  # a person waits: no trick of a server makes this longer
-        return got[0] if got else {"ready": False, "why": "It answers too slowly."}
+        return got[0] if got else {"ready": False, "why": SLOW}
 
     @staticmethod
     def _ask(settings: dict[str, Any]) -> dict[str, Any]:
         try:
             info = probe({**settings, "timeout_s": LOOK_S}, deadline=time.monotonic() + LOOK_S)
-        except (OSError, ValueError, WanGPError) as e:
+        except Exception as e:  # noqa: BLE001 - what a server sends back has no limits
             return {"ready": False, "why": _why(e)}
         with _LOCK:
             _UNREACHABLE.pop(info["url"], None)  # it is back
@@ -583,9 +593,10 @@ class WanGPProvider(Provider):
             reply = self._submit(client, {"settings": wanted, "wait": False}, known)
             job = known[0] if known else ""
             result = self._wait(client, job, reply, timeout, deadline, request.progress)
-        except BaseException:  # stopped by a person, out of time or broken off: the graphics card stops too
-            for job in known:
-                self._cancel(client, job)
+        except BaseException as e:  # stopped by a person, out of time or broken off: the graphics card stops too
+            ended = [self._cancel(client, job) for job in known]
+            if not all(ended) and isinstance(e, KeyboardInterrupt):
+                raise StillWorking from e
             raise
         if problem := _failure(result):
             raise WanGPError(f"WanGP job {job or '?'} {problem}")
@@ -636,7 +647,7 @@ class WanGPProvider(Provider):
             while thread.is_alive():
                 thread.join(0.1)  # short waits: on Windows nothing interrupts a long one
         except BaseException:
-            thread.join(NAME_GRACE_S)
+            thread.join(NAME_GRACE_AGENT_S if origin.guarded() else NAME_GRACE_S)
             if thread.is_alive():
                 raise StillWorking from None
             raise
@@ -645,12 +656,14 @@ class WanGPProvider(Provider):
         return got["reply"]
 
     @staticmethod
-    def _cancel(client: McpClient, job: str) -> None:
+    def _cancel(client: McpClient, job: str) -> bool:
+        """End a job at the service; whether it said that it does."""
         client.deadline = None  # the one call past the budget, bounded by its own grace
         try:
-            client.call("wangp_session", {"action": "cancel_job", "arguments": {"job_id": job}}, timeout=CANCEL_GRACE_S)
-        except (OSError, ValueError, WanGPError):
-            pass  # the job is abandoned either way
+            said = client.call("wangp_session", {"action": "cancel_job", "arguments": {"job_id": job}}, timeout=CANCEL_GRACE_S)
+        except (OSError, ValueError, WanGPError, http.client.HTTPException):
+            return False
+        return bool(said) and not said.get("error") and str(said.get("status") or "").lower() not in ("error", "failed")
 
     def _wait(
         self, client: McpClient, job: str, result: dict[str, Any], timeout: float, deadline: float, tell: Any

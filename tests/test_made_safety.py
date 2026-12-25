@@ -162,6 +162,8 @@ def test_a_picture_that_starts_a_program_is_not_opened(hostile, tmp_path, kind, 
         "https://0x7f.1/x",
         "https://localhost./x",
         "https://127.0.0.1./x",
+        "https://0.0.0.0/x",
+        "https://[::]/x",
     ],
 )
 def test_a_service_outside_sends_nobody_into_the_house(inside, monkeypatch):
@@ -251,6 +253,11 @@ def test_a_picture_the_style_asks_for_needs_no_transcript_yet(codex, ctx_factory
         assert ask(PRIVATE["mail"]) == (None, None) and codex.sent == []
         ask("A rope on a pier")
         assert len(codex.sent) == 1
+        other = ctx.take / "_rushes" / "other" / "work" / "sentences.json"  # read before, with another style
+        other.parent.mkdir(parents=True)
+        write_artifact(other, "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": PRIVATE["mail"]}])
+        assert ask("A third rope") == (None, None) and len(codex.sent) == 1
+        other.unlink()
         write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": PRIVATE["card"]}])
         assert ask("Another rope") == (None, None) and len(codex.sent) == 1
 

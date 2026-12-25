@@ -33,8 +33,7 @@ def key_of(provider: Any, own: dict[str, Any]) -> str:
 
     env = str(own.get("api_key_env") or "")
     address = _endpoint_identity(own, provider)
-    # one that runs inside Rushes loads what its model names, from anywhere: there the model takes the place of the address
-    model = "" if address else str(own.get("model") or "")
+    model = str(own.get("model") or "")  # one that runs inside Rushes loads what this names, from anywhere
     return " ".join(x for x in (provider.id, address, f"key={env}" if env else "", f"model={model}" if model else "") if x)
 
 

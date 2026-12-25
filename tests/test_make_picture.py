@@ -437,6 +437,68 @@ def test_stop_when_the_service_never_says_which_job(it, service, monkeypatch):
     assert got["state"] == "stopped" and "may still work" in got["problems"][0]
 
 
+@pytest.mark.parametrize("answer", [[], {"structuredContent": {"status": "error", "error": "cannot cancel"}}])
+def test_a_stop_the_service_does_not_take_is_said(it, service, answer):
+    real = service.answer
+
+    def answered(body):
+        args = body["params"].get("arguments") or {}
+        return answer if args.get("action") == "cancel_job" else real(body)
+
+    service.answer = answered
+
+    def stop():
+        while not service.jobs:
+            time.sleep(0.02)
+        made.stop(it.take)
+
+    threading.Thread(target=stop, daemon=True).start()
+    got = it.make(request="slow water")
+    assert got["state"] == "stopped" and "may still work" in got["problems"][0]
+
+
+def test_an_agent_session_waits_no_longer_than_its_program_lets_it(it):
+    from rushes.agent import procs
+    from rushes.serve import pictures
+
+    assert wangp.NAME_GRACE_AGENT_S + 2 < procs.GRACE_S
+    assert wangp.NAME_GRACE_S + 2 < min(pictures.GRACE_S, pictures.CLOSE_S)
+
+
+def test_a_server_that_is_something_else_says_so(it):
+    import socket
+
+    door = socket.create_server(("127.0.0.1", 0))
+
+    def greet():
+        line, _ = door.accept()
+        line.recv(65536)
+        line.sendall(b"hello there\r\n")
+        line.close()
+
+    threading.Thread(target=greet, daemon=True).start()
+    it.prof = Style(**{"generate.providers": {"local:wangp": {"url": f"http://127.0.0.1:{door.getsockname()[1]}"}}})
+    assert make_picture.services(it.prof, "clip")[0]["why"] == "It answers in a way Rushes does not understand."
+    door.close()
+
+
+def test_tidying_survives_a_job_that_writes_at_that_moment(it):
+    over = threading.Event()
+
+    def write():
+        while not over.is_set():
+            made.save_job(it.take, {"id": "ba9876543210", "part": B, "state": "running", "started": 1.0, "made": []})
+
+    thread = threading.Thread(target=write)
+    thread.start()
+    try:
+        for _ in range(1500):
+            made.tidy(it.take)
+    finally:
+        over.set()
+        thread.join()
+
+
 @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="no terminals to close here")
 def test_a_closed_terminal_stops_the_work(it, service):
     def close():
@@ -468,8 +530,12 @@ def test_a_service_that_drips_does_not_hold_up_the_page(it):
     it.prof = Style(**{"generate.providers": {"local:wangp": {"url": f"http://127.0.0.1:{door.getsockname()[1]}"}}})
     before = time.monotonic()
     row = make_picture.services(it.prof, "clip")[0]
-    door.close()
     assert not row["ready"] and time.monotonic() - before < wangp.LOOK_S + 2
+    count = threading.active_count()
+    for _ in range(3):  # asked again and again, it holds one thread and no more
+        make_picture.services(it.prof, "clip")
+    door.close()
+    assert threading.active_count() <= count + 1
 
 
 def test_a_length_nobody_asked_for_is_a_doubt(it, service, tmp_path):

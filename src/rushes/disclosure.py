@@ -23,6 +23,8 @@ from .artifacts import read_artifact
 from .privacy import _scan, restricted, transcript_digest
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from .pipeline import Ctx
 
 DETECTOR = "rushes.scan.text/1"  # the built-in patterns and scan.words; gitleaks is recorded beside it
@@ -202,6 +204,12 @@ def words_of_the_style() -> Iterator[None]:
         _STYLE.reset(token)
 
 
+def _elsewhere(ctx: Ctx, transcript: Path) -> dict:
+    from .pipeline import Ctx as Run  # noqa: PLC0415
+
+    return transcript_coverage(Run(take=ctx.take, outdir=transcript.parent.parent, profile=ctx.profile, apply_take_profile=False))
+
+
 def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
@@ -212,6 +220,12 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
         return f"no take is bound to this call, so nothing can be checked before it goes to the {target}"
     rec = transcript_coverage(ctx)
     early = _STYLE.get() and text is not None and not ctx.w("sentences.json").exists()
+    if early:  # not read in this run, but perhaps in another of the same take: what is known to be private stays so
+        others = [
+            _elsewhere(ctx, p) for n in ("", "work/storyboard/") for p in ctx.take.glob(f"_rushes/*/{n}work/sentences.json")
+        ]
+        rec = next((r for r in others if r["hits"] or r["state"] != "complete"), rec)
+        early = rec["source"] is None
     if rec["state"] != "complete" and not early:
         why = "gitleaks failed" if rec.get("gitleaks") == "failed" else "no work/sentences.json yet"
         return f"the transcript is unchecked ({why}), so nothing may go to the {target}"

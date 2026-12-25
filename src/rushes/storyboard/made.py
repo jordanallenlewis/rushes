@@ -204,11 +204,17 @@ def jobs(take: Path) -> list[dict]:
 def tidy(take: Path) -> None:
     """Old requests go; what they made stays. So does what a killed one left half done."""
     now = time.time()
-    going = {p.stem for p in folder(take).glob(f"{JOBS}/*.json") if now - p.stat().st_mtime < ALIVE_S}
+    ages: dict[Path, float] = {}
+    for p in (folder(take) / JOBS).glob("*"):
+        try:
+            ages[p] = p.stat().st_mtime
+        except OSError:
+            continue  # another job wrote or tidied at this moment
+    going = {p.stem for p, at in ages.items() if p.suffix == ".json" and now - at < ALIVE_S}
     for p in folder(take).glob(f"{NEW}*"):
         if p.is_dir() and not p.is_symlink() and p.name.removeprefix(NEW).partition("-")[0] not in going:
             shutil.rmtree(p, ignore_errors=True)
-    files = sorted((folder(take) / JOBS).glob("*"), key=lambda p: p.stat().st_mtime)
+    files = sorted(ages, key=lambda p: ages[p])
     for p in files[: -2 * KEEP_JOBS]:
         p.unlink(missing_ok=True)
 

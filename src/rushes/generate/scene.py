@@ -100,6 +100,9 @@ class SceneProvider(Provider):
             )
         return reason
 
+    def address(self, settings: dict[str, Any]) -> str:
+        return ""  # it runs here, whatever else its table holds
+
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         return self.unavailable_reason(settings) is None
 

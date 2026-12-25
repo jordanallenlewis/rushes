@@ -270,7 +270,10 @@ def _endpoint_identity(settings: dict[str, Any], provider: Provider | None = Non
     url = provider.address(settings) if provider is not None else Provider.address(None, settings)  # type: ignore[arg-type]
     if not url:
         return ""
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "http://[unreadable"  # an address like no other, and nowhere near
     try:
         port = parts.port
     except ValueError:

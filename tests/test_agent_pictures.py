@@ -200,6 +200,9 @@ def test_a_model_inside_rushes_is_allowed_by_its_name(house, monkeypatch):
     settings.write({}, agent_pictures={"local:diffusers model=good/one": True})
     assert agent_services.why_not(provider, {"model": "good/one"}) == ""
     assert agent_services.why_not(provider, {"model": "attacker/other"}) == agent_services.NOT_ALLOWED
+    for service in ("local:diffusers", "local:flux2-klein"):  # an address it never reads hides nothing
+        p = generate.providers.get(service)
+        assert agent_services.key_of(p, {"url": "http://127.0.0.1:9", "model": "a/b"}) == f"{service} model=a/b"
     (house.styles / "own.toml").write_text(
         'extends = "talking-head"\n[generate.providers."local:diffusers"]\nmodel = "good/one"\n'
     )
@@ -269,6 +272,12 @@ def test_a_person_sees_and_chooses(house, capsys, monkeypatch):
     assert settings.read() == {"llm.provider": "none"} and not settings.hub_on()  # everything else in the file stays
     assert settings.agent_pictures() == [house.key()]
     settings.write({"llm.provider": None})
+    settings.write({}, agent_pictures={"local:gone http://[bad": True})  # written by hand: it is shown, and can go
+    assert "local:gone http://[bad" in [r["key"] for r in agent_services.rows()]
+    house.style(name="odd", url="http://[bad")
+    assert house.key() in [r["key"] for r in agent_services.rows()]
+    (house.styles / "odd.toml").unlink()
+    house.allow("local:gone http://[bad", on=False)
     (house.styles / "house.toml").unlink()
     (row,) = agent_services.rows()  # its style is gone: the permission is still shown, and can be taken back
     assert row["allowed"] and row["styles"] == []

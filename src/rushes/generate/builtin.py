@@ -6,6 +6,7 @@ import base64
 import importlib
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
@@ -226,12 +227,8 @@ def _validate_image_url(url: str, api: str) -> None:
     local = parsed.scheme == "http" and bool(parsed.hostname) and is_loopback(f"http://{parsed.hostname}")
     if parsed.scheme != "https" and not local:
         raise RuntimeError("image reply URL must use HTTPS (HTTP is allowed only for loopback hosts)")
-    if _origin_host(url) != _origin_host(api) and _nearness(url) < _nearness(api):
+    if _nearness(url) < _nearness(api):
         raise RuntimeError("image reply URL points into your own network, and the service is outside it")
-
-
-def _origin_host(url: str) -> str:
-    return (urlparse(url).hostname or "").lower().rstrip(".")
 
 
 def _nearness(url: str) -> int:
@@ -239,12 +236,13 @@ def _nearness(url: str) -> int:
     name can lead home too."""
     from ..engines.remote import _addresses, own_network  # noqa: PLC0415
 
-    host = _origin_host(url)
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
     at = _addresses(host) or {host}
     near = [2]
     for a in at:
         try:
-            near.append(0 if is_loopback(f"http://[{a}]" if ":" in a else f"http://{a}") else 1 if own_network(a) else 2)
+            ip = ipaddress.ip_address(a.split("%")[0])
+            near.append(0 if ip.is_loopback or ip.is_unspecified else 1 if own_network(a) else 2)
         except ValueError:
             near.append(0 if host == "localhost" else 1 if "." not in host else 2)
     return min(near)
@@ -353,6 +351,9 @@ class DiffusersProvider(Provider):
     capabilities = IMAGE
     limits = Limits()
     quality_rank = 40
+
+    def address(self, settings: dict[str, Any]) -> str:
+        return ""  # it runs here, whatever else its table holds
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         try:
