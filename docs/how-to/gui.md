@@ -124,15 +124,15 @@ Everything in the studio works without a mouse, from a new project to the finish
 
 - **Tab** goes through the page in the order you see it, and a gold ring shows where you are. The first stop is **Skip to
   the page**, past the sidebar; in Review, **Skip the decisions** goes past the list to the video.
-- **Enter** or **Space** presses what has the ring. On a row of a list and on a picture only Enter does: Space plays the
-  video there, or shows the picture large. Tabs and choices are one stop: the arrow keys move inside them, as they do
-  in a menu.
+- **Enter** or **Space** presses the button that has the ring. A link opens with **Enter** only. On a link, a row of a
+  list, a picture and a grip that the arrow keys move, **Space** belongs to the page: it plays the video, or shows the
+  picture large. Tabs and choices are one stop: the arrow keys move inside them, as they do in a menu.
 - **Escape** closes a dialog or a menu, and you are back where you were.
 - **Ctrl+K** (Cmd+K on a Mac) finds any command by its name, and **?** lists the shortcuts of the page. Change a shortcut,
   or switch it off, under **Settings**, **Shortcuts**.
 - In Review, the up and down arrows go from decision to decision, **A** keeps and **R** rejects. With **Edit cuts** on, the
-  arrow keys carry the edge of a piece by a tenth of a second (with Shift by half a second); **Enter** puts it down and
-  **Escape** takes it back.
+  arrow keys carry the edge of a piece by a tenth of a second (with Shift by half a second); **Enter** puts it down,
+  **Escape** or Undo takes it back. Going on, or saving, puts it down as well.
 - A graphic or a clip that lies over the picture is carried the same way: Tab to it on the timeline, left
   and right move it, up and down change how long it stays.
 - To mark a part of the picture, choose a shape and press Shift+Tab until the picture has the ring. **Enter** puts the shape
