@@ -21,6 +21,7 @@ SHUTTER = 0.5  # of a frame: a 180 degree shutter
 STILL = 4  # moments of a frame in which nothing moves
 MOST = 56
 GAP = 3.5  # output pixels between two moments of the fastest thing
+FULL = 2560  # from this long side on a frame is drawn at its own size
 _BITS = 5  # sub-pixel bits of the coordinates handed to OpenCV
 _ONE = 1 << _BITS
 
@@ -38,8 +39,10 @@ def moments(score: dict, f: int, scale: float) -> int:
 class Painter:
     def __init__(self, score: dict, width: int, height: int):
         self.score = play.ready(score)
-        self.w, self.h = width, height
-        self.scale = width / score["w"]
+        # OpenCV's smooth edges make every shape about a pixel wider: small frames are drawn at twice their size
+        self.fine = 2 if max(width, height) < FULL else 1
+        self.w, self.h = width * self.fine, height * self.fine
+        self.scale = self.w / score["w"]
         self.palette = {k: rgb(v) for k, v in score["palette"].items()}
         self.shapes = {
             k: [(c, [np.asarray(p, float).reshape(-1, 2) for p in polys]) for c, polys in v] for k, v in score["shapes"].items()
@@ -55,7 +58,8 @@ class Painter:
             jx, jy = ((k + 0.5) / n) - 0.5, ((k * 0.61803398875) % 1.0) - 0.5
             self._moment(one, f + SHUTTER * k / n, f, jx, jy)
             np.add(total, one, out=total)
-        return ((total + n // 2) // n).astype(np.uint8)
+        img = ((total + n // 2) // n).astype(np.uint8)
+        return img if self.fine == 1 else cv2.resize(img, (self.w // 2, self.h // 2), interpolation=cv2.INTER_AREA)
 
     # ------------------------------------------------------------------------------------------------ one moment
     def _colour(self, role: str, mix: list) -> tuple[float, ...]:

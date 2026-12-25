@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { boardDuration, soundPieces } from '../../src/lib/boardPlayer';
 import { addUp, type Operation } from '../../src/lib/editLog';
 import examples from '../../../tests/data/storyboard-edits.json';
+import type { Score } from '../../src/lib/scenePlayer';
 import * as sb from '../../src/lib/storyboard';
 
 const data = examples as unknown as {
@@ -44,6 +45,20 @@ describe('playing', () => {
     const { got } = play();
     expect(got.inserts).toHaveLength(1);
     expect(got.inserts![0]).toMatchObject({ picture: { kind: 'missing', say: 'the old iron ring in the harbour wall' }, box: expect.any(Array) });
+  });
+  it('plays a drawn scene where its words are, also after a part before it went', () => {
+    const score = { w: 1920, h: 1080, fps: 30, frames: 60, palette: {}, camera: { x: [[0, 0]], y: [[0, 0]], z: [[0, 1]] }, shapes: {}, nodes: [] } as unknown as Score;
+    const at = (entries = {}) => {
+      const now = sb.resolve(board, words, entries);
+      const got = sb.playBoard(board, now, { files, captions: {}, scenes: [{ part: C, at: 0.5, dur: 2, score }] }, media);
+      return { from: now.parts.find((p) => p.id === C)!.from, scenes: got.scenes };
+    };
+    const before = at();
+    expect(before.scenes).toEqual([{ at: before.from + 0.5, dur: 2, score }]);
+    const cut = at({ [`beats/${A}/keep`]: { keep: false } });
+    expect(cut.from).toBeLessThan(before.from);
+    expect(cut.scenes![0].at).toBeCloseTo(cut.from + 0.5, 3);
+    expect(at({ [`beats/${C}/keep`]: { keep: false } }).scenes).toEqual([]);
   });
   it('puts the board’s title on the title card, also after the title was changed', () => {
     const carded = { ...board, beats: board.beats.map((b, i) => (i ? b : { ...b, cards: [{ kind: 'title-card' as const, text: 'Words the engine wrote' }] })) };
