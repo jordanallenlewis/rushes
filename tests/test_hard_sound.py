@@ -292,6 +292,24 @@ def test_sound_behind_a_roar_keeps_its_time_when_it_starts_late(tmp_path, monkey
     np.testing.assert_allclose(after[6 * 48000 :], before[6 * 48000 :], atol=0.02)
 
 
+def test_joined_clips_whose_sound_is_short_stay_in_step(tmp_path):
+    """Cameras often write a little less sound than picture; from clip to clip the voice came earlier."""
+    take = tmp_path / "take"
+    take.mkdir()
+    beep = "aevalsrc='0.5*sin(2*PI*900*t)*between(t,1,1.05)':s=48000:d=3.7"
+    for k in range(4):
+        argv = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=4", "-f", "lavfi", "-i", beep]
+        subprocess.run([*argv, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", take / f"clip{k}.mp4"], check=True)
+    ctx = Ctx(take=take, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    ctx.profile.values["ingest.clips"] = "clip*"
+    ctx.stage = "ingest"
+    loud = np.flatnonzero(np.abs(_heard(ctx)) > 0.1) / 48000
+    starts = loud[np.concatenate([[True], np.diff(loud) > 1])]
+    spans = [c["t0"] for c in jload(ctx.w("ingest.json"))["clips"]]
+    np.testing.assert_allclose(starts, np.array(spans) + 1, atol=0.03)
+    assert not any("damaged" in w for w in jload(ctx.w("ingest.json"))["warnings"])
+
+
 def _retimed(tmp_path, when: str, *more: str) -> Path:
     """Eight seconds of the sample's voice whose packets carry other times (``when``, in seconds), as recorders write them."""
     argv = ["ffmpeg", "-v", "error", "-y", "-t", "8", "-i", SAMPLE / "take.mp4", "-vn", "-c:a", "aac", tmp_path / "steady.m4a"]
