@@ -83,8 +83,8 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
 - **The gate checks a render that would run.** A cached master is not re-checked; a render whose inputs changed is.
 - **Your changes come first.** When `edits.json` changed since the stages of a sign-off ran, those stages are listed as
   `waiting` and the sign-off (and every later one) is refused: run first, then sign the result. The studio offers the
-  build instead of the sign-off. A change that changes nothing (a default asked for again, a value set back) makes no
-  stage again: nothing waits for it, or one build ends the waiting without making anything. Stages finished by an older
+  build instead of the sign-off. A change that changes nothing (a default asked for again, a change taken
+  back before a build made it) holds up nothing; at most one build, which makes nothing again, ends the waiting. Stages finished by an older
   Rushes do not say which edits they were made with, so nothing waits for them until the next build.
 - **Style changes are not looked for.** Signing records the keys in `state.json`: the stages as they last ran. A profile
   change (`--set`, an edited profile file) that has not been run yet is not part of what you sign; the next run re-keys

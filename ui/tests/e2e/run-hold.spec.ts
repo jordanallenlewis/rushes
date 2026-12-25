@@ -49,4 +49,14 @@ test('after the last sign-off the page says that the build starts', async ({ pag
   go(); // the build could not start: it can be started again, and nothing says that the video failed
   await expect(title).toHaveText('Everything is signed off');
   await expect(page.locator('.status-strip').getByRole('button', { name: 'Build' })).toBeVisible();
+
+  // the build was started but has not said anything yet: the page still has the end of the one before it
+  await page.unroute(/\/api\/takes\/sample-take\/run/);
+  await page.route(/\/api\/takes\/sample-take\/run/, (route) => route.fulfill({ status: 202, json: { rushes_json: 1, command: 'run', ok: true, error: null, warnings: [], data: { run_id: 'late' } } }));
+  await page.route(/\/api\/runs(\?|$)/, (route) => route.fulfill({ json: { rushes_json: 1, command: 'serve runs', ok: true, error: null, warnings: [], data: [{ run_id: 'late', take: 'sample-take', profile: 'talking-head', state: 'running', started: Date.now() / 1000 + 3600, argv: [], exit: null }] } }));
+  const known = page.waitForResponse(/\/api\/runs(\?|$)/);
+  await page.locator('.status-strip').getByRole('button', { name: 'Build' }).click();
+  await known;
+  await page.waitForTimeout(1500); // the request itself is long over
+  await expect(title).toHaveText('Starting the run');
 });

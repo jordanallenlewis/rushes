@@ -42,8 +42,8 @@ run_start
   start  ingest      ... done (cache hit | miss | skip)
   start  transcribe  ... done
   ...
-  start  render      progress* preview  done
-  start  qa          gate* preview      done | error | held
+  start  render      progress* preview  done | error | held
+  start  qa          gate* preview      done | error
 run_end  (ok, failed)
 ```
 

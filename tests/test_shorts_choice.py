@@ -99,6 +99,36 @@ def test_chosen_shorts_are_made_in_that_order_whatever_the_settings_say(tmp_path
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_moved_opening_and_a_backwards_range_in_the_default_style(tmp_path):
+    """The whole step, reframed as every style has it: sentences 2 and 3 open the video. 3 to 0 runs through the seam,
+    2 to 3 is in the opening, and 0 to 2 runs backwards: it is left out, never swapped."""
+    ctx = _take_ctx(tmp_path)
+    doc = read_artifact(ctx.w("edl.json"), "edl")
+    (a, b), t = doc["pieces"], 0.0
+    pieces = [dict(b), dict(a)]
+    for p in pieces:
+        long = p["src1"] - p["src0"]
+        p |= {"out0": t, "out1": t + long}
+        t += long
+    write_artifact(ctx.w("edl.json"), "edl", doc | {"pieces": pieces})
+    _choose(ctx, (3, 0), (0, 2), (2, 3))
+    items = _run_shorts(ctx)
+    where = {
+        p["id"]: p for p in shorts_choice.places(doc | {"pieces": pieces}, read_artifact(ctx.w("sentences.json"), "sentences"))
+    }
+    assert where[3]["t1"] <= where[0]["t0"]
+    assert [(i["from"], i["to"], i["fit"]) for i in items] == [(3, 0, "reframe"), (2, 3, "reframe")]
+    words = read_artifact(ctx.w("words_out.json"), "words_out")
+    for i in items:
+        t0, t1 = where[i["from"]]["t0"], where[i["to"]]["t1"]
+        assert (i["t0"], i["t1"]) == (t0, t1) and (ctx.out / i["file"].rsplit("/")[-1]).is_file()
+        lo, hi = shorts_choice.room(words, t0, t1, 0.2, 0.35)
+        assert abs(i["frames"] / 30 - (min(hi, t) - max(lo, 0))) <= 1.5 / 30, "no word of a neighbour"
+    [lost] = json.loads(ctx.o("shorts.json").read_text())["not_made"]
+    assert (lost["from"], lost["to"]) == (0, 2) and "comes after" in lost["message"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_a_cut_sentence_says_so_and_makes_no_other_short(tmp_path, monkeypatch):
     ctx = _take_ctx(tmp_path, fit="crop")
     doc = read_artifact(ctx.w("edl.json"), "edl")

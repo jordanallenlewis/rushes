@@ -70,7 +70,7 @@ After a failed check, `status` reports `qa_inputs_changed` when a comparison is 
 |---|---|---|
 | `bad_input` | 2 | an input file, manifest or downloaded file failed validation |
 | `engine_unavailable` | 1 | no backend of the chosen engine can run here |
-| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master |
+| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard |
 | `internal` | 1 | a bug: please report it |
 | `interrupted` | 130 | stopped by Ctrl-C |
 | `licence_blocked` | 1 | an engine's licence needs `plugins.allow` |
