@@ -142,7 +142,7 @@ Alternatives:
 | `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
 | `cut.loud_moments` | `true` | `words` engine: a wait in which something much louder than the voice happens stays in ([below](#loud-moments-without-words)). `false` closes it like any other wait. |
-| `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), counted from where the sound rises. |
+| `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), around where the sound rises. |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
 | `cut.lead_in` | `0.25` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. `0` starts on the first breath. |
@@ -184,11 +184,11 @@ Every number is a profile key; `short-vertical` keeps its tighter values.
 
 ### Loud moments without words
 
-An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. A stretch longer than `cut.loud_max_s` ends at the quietest instant of the last second before the limit, and its sound fades out over 0.4 s.
+An edit by words closes every wait. A wait is no wait when an engine lights or a crowd roars in it: a stretch without words that is at least 8 dB louder than the voice's own median level (measured as the mean of 1 s) for 1 s or longer stays in, as a piece of its own, in its place. It starts up to 0.3 s before the sound rises and ends where it has fallen; the quiet before and after it is closed as ever. Of a stretch longer than `cut.loud_max_s` only that much is kept, from its start; when the sound rises once more (6 dB or more) in the second half of that, the kept part moves on until this is in its middle. It ends at the quietest instant of the last second before the limit, or before the picture goes black for 1 s or longer (a shorter fade in the footage stays), and its sound fades out over 0.4 s. When the video ends there while it is still loud, the picture does not fade.
 
 The review warnings say what was kept and what was left out ("Kept 8 s without words at 0:29: something much louder than the voice happens here"). In Review the piece can be left out, made longer or shorter, and the rest of a long one is listed under what was removed, to be put back.
 
-It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). An approved storyboard decides by itself; the storyboard maker names the loud moments its parts do not play.
+It stays out next to (within 1 s of) a sentence the privacy scan dropped, where the picture is damaged, and between two sentences that are both cut (that one is listed). The storyboard goes by the same rule (`loud_moments.moments`): each such stretch is a part of its own, and what the cut would not play is under "Left out", to be brought back. An approved storyboard then decides by itself; only privacy and damage come before it.
 
 ### Pauses the edit keeps on purpose
 

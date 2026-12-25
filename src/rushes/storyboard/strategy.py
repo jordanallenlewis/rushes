@@ -379,6 +379,8 @@ def _can_go(s: Sheet, held: set[str]) -> list[str]:
         key = a["id"]
         if key in held or s.bold(key) or s.touched_by_hand(key) or s.beats[key].get("again"):
             continue
+        if s.speech and not s.text(key):  # a loud moment nobody talks over is no weak line
+            continue
         if s.speech and (leans(s.text(b["id"])) or s.text(key).rstrip().endswith("?")):
             continue
         out.append(key)

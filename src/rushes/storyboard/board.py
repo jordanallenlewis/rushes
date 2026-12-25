@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import broll, trims
+from .. import broll, loud_moments, trims
 from ..decision_id import decision_key, ms, rev_of
 from ..phrases import is_function
 
@@ -154,7 +154,10 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
                 )  # fmt: skip
-    if not out:
+        out += _loud(r, [u for u in out if u["file"] == r["name"]])
+    if speaks(out):
+        out.sort(key=lambda u: u["rank"])
+    else:
         out = _looks(look, prof)
     for n, u in enumerate(out, 1):
         u["n"] = n
@@ -162,8 +165,33 @@ def units_of(look: dict, prof: Any) -> list[dict]:
     return out
 
 
+def speaks(units: list[dict]) -> bool:
+    """Whether anybody speaks in the material. A part without words may stand among the spoken ones: a loud moment."""
+    return any(u["text"] for u in units)
+
+
+def _loud(r: dict, said: list[dict]) -> list[dict]:
+    """The loud moments nobody talks over, each a part of its own; what the cut would not play of them is left out: the rest
+    of a long one, and one between two lines (of ``said``) that are left out themselves."""
+    out = []
+    for m in r.get("loud") or []:
+        near = [u for u in said if u["t1"] <= m["kept"][0] + 0.5][-1:] + [u for u in said if u["t0"] >= m["kept"][1] - 0.5][:1]
+        around = "around" if near and all(u["flag"] for u in near) else None
+        for t0, t1, why in sorted([(*m["kept"], None), *map(tuple, m["rest"])], key=lambda x: x[0]):
+            flag = around if why is None else "black" if why == loud_moments.BLACK else "more"
+            out.append(
+                {
+                    "file": r["name"], "t0": round(t0, 3), "t1": round(t1, 3), "s": round(t1 - t0, 2), "idx": [], "trims": [],
+                    "text": "", "sentence": None, "first": True, "last": True, "pause": 0.0, "flag": flag, "loud": True,
+                    "rank": round(r["start"] + t0, 3),
+                }
+            )  # fmt: skip
+    return out
+
+
 def _looks(look: dict, prof: Any) -> list[dict]:
-    """No speech: one part per shot worth seeing, its calmest-to-liveliest stretch, 2 to 6 s."""
+    """No speech: one part per shot worth seeing, its calmest-to-liveliest stretch, 2 to 6 s; where something loud happens
+    in the shot, one of its parts is that."""
     out = []
     most = min(LOOK_MAX_S, max(LOOK_MIN_S, float(prof.get("cut.shot_max_s", LOOK_MAX_S))))
     for r in look["files"]:
@@ -174,15 +202,20 @@ def _looks(look: dict, prof: Any) -> list[dict]:
             length = 3.0 if still else s["t1"] - s["t0"]
             flag = "empty" if s["empty"] else "short" if length < 1.0 else None
             n = 1 if still or length < 3 * most else min(4, int(length // (3 * most)) + 1)
-            for k in range(n):  # a long shot offers several moments
-                part = length / n
-                hold = min(part, most) if still or part <= most else most
-                a = 0.0 if still else s["t0"] + k * part + (part - hold) / 2
+            part = length / n
+            hold = min(part, most) if still or part <= most else most
+            starts = [0.0 if still else s["t0"] + k * part + (part - hold) / 2 for k in range(n)]
+            event = next((m["kept"][0] for m in r.get("loud") or [] if s["t0"] <= m["kept"][0] < s["t1"] - 1.0), None)
+            if event is not None:
+                k = min(n - 1, int((event - s["t0"]) / part))
+                starts[k] = max(s["t0"], min(event, s["t1"] - hold))
+            for a in starts:  # a long shot offers several moments
                 out.append(
                     {
                         "file": r["name"], "t0": round(a, 3), "t1": round(a + hold, 3), "s": round(hold, 2), "idx": [],
                         "trims": [], "text": "", "sentence": None, "first": True, "last": True, "pause": 0.0, "flag": flag,
                         "rank": round(r["start"] + a, 3), "motion": s["motion"],
+                        **({"loud": True} if event is not None and a <= event + hold / 2 < a + hold else {}),
                     }
                 )  # fmt: skip
     return out
@@ -244,12 +277,17 @@ def group(units: dict[int, dict], plan: Plan) -> list[list[int]]:
     if plan.fixed:
         out: list[list[int]] = []
         for n in row:
-            if not out or n in plan.starts:
+            if not out or n in plan.starts or _alone(units[n]) or _alone(units[out[-1][-1]]):
                 out.append([n])
             else:
                 out[-1].append(n)
         return [b for g in out for b in _fit(units, g)]
     return _best(units, row, plan.starts)
+
+
+def _alone(u: dict) -> bool:
+    """Without words every part is a beat of its own."""
+    return not u["text"]
 
 
 def _length(units: dict[int, dict], part: list[int], pause: float = 0.35) -> float:
@@ -271,14 +309,14 @@ def _best(units: dict[int, dict], row: list[int], starts: set[int]) -> list[list
             s = _length(units, part)
             if s > BEAT_MAX_S and len(part) > 1:
                 break
-            if not units[part[0]]["text"] and len(part) > 1:
-                break  # without speech every shot is a beat of its own
+            if len(part) > 1 and (_alone(units[part[0]]) or _alone(units[part[1]])):
+                break
             if any(units[b]["file"] != units[a]["file"] or b < a for a, b in zip(part, part[1:])):
                 break
             c = cost[i] + max(0.0, BEAT_MIN_S - s) * 0.9 + max(0.0, s - BEAT_LONG_S) * 0.5
             if i:
                 a, b = units[row[i - 1]], units[row[i]]
-                c += 0.0 if a["last"] else 1.2 if _CLAUSE.search(a["text"]) or broll.norm(b["text"].split()[0]) in _TURN else 3.0
+                c += 0.0 if a["last"] else 1.2 if _CLAUSE.search(a["text"]) or first_word(b["text"]) in _TURN else 3.0
                 c -= 1.6 * (a["shot"] != b["shot"]) + 0.4 * (b["pause"] > 1.0)
                 if starts:
                     c += -1.2 if row[i] in starts else 0.8
@@ -298,6 +336,10 @@ def spell(text: str, spelling: dict[str, str]) -> str:
     for heard, write in spelling.items():
         text = re.sub(rf"(?<!\w){re.escape(heard)}(?!\w)", write, text)
     return text
+
+
+def first_word(text: str) -> str:
+    return broll.norm(text.split()[0]) if text.split() else ""
 
 
 def _opening(text: str) -> tuple[str, int]:
@@ -354,7 +396,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
     """The document. ``extra``: ``questions``, ``review``, ``made``."""
     by_n = {u["n"]: u for u in units}
     shots = number_shots(look)
-    if units and not units[0]["text"]:
+    if units and not speaks(units):
         shots = {n: dict(s, shows=visible(s)) for n, s in shots.items()}
     rows = {r["name"]: r for r in look["files"]}
     beats: list[dict] = []
@@ -365,6 +407,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         note = plan.notes.get(part[0], {})
         us = [by_n[n] for n in part]
         length = round(_length(by_n, part), 2)
+        loud = us[0].get("loud") and speaks(units)
         text = spell(" ".join(u["text"] for u in us), plan.spelling)
         lead = 0
         if k == 0 and text:
@@ -389,13 +432,13 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
             "keep": True,
             "at": at,
             "plays": {"from": round(clock, 2), "s": length},
-            "title": note.get("title", ""),
+            "title": note.get("title") or (LOUD_TITLE if loud else ""),
             "heard": {"text": text, "trims": sorted(cuts)},
             "seen": seen(note.get("seen"), us, shots, rows, length),
             "next": None,
             "cards": [c for c in note.get("cards", []) if c],
             "camera": {"kind": "push-in"} if note.get("push") else None,
-            "why": note.get("why", ""),
+            "why": note.get("why") or (loud_moments.WHY.capitalize() + ", and nobody speaks." if loud else ""),
             "from": plan.by if note.get("why") or note.get("title") else "rules",
             "open": [],
         }
@@ -404,7 +447,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         if note.get("long"):
             beat["long"] = note["long"]
         elif length > BEAT_MAX_S:
-            beat["long"] = "one unbroken line: there is no breath to cut at"
+            beat["long"] = "the loud moment goes on that long" if loud else "one unbroken line: there is no breath to cut at"
         if chapter:
             beat["chapter"] = chapter["id"]
         if note.get("alternatives"):
@@ -446,7 +489,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
         "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
-        "problems": [r["problem"] for r in look["files"] if r["problem"]] + _loud(look["files"], beats),
+        "problems": [r["problem"] for r in look["files"] if r["problem"]],
         "questions": [],
         "review": [],
         "made": {"by": plan.by},
@@ -473,6 +516,8 @@ def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict
         }
     if main and main.get("shows"):
         filmed["shows"] = main["shows"]
+    elif filmed["kind"] in ("speaker", "scene") and not us[0]["text"]:  # nobody speaks there
+        filmed |= {"kind": "scene", "shows": visible(main) if main else "What was filmed there"}
     if main and main.get("still"):
         filmed["shot"] = main["n"]
     turns = [n for n in dict.fromkeys(u["shot"] for u in us) if n in shots]
@@ -577,21 +622,11 @@ FLAG_WHY = {
     "cut_off": "the recording stops in the middle of it",
     "empty": "a black or empty picture",
     "short": "over before anyone can see what it is",
+    "around": loud_moments.AROUND_OUT,
+    "more": loud_moments.MORE,
+    "black": loud_moments.BLACK,
 }
-
-
-def _loud(files: list[dict], beats: list[dict]) -> list[str]:
-    """A line per loud moment without words that no beat plays: a storyboard of a talk is made of its words alone."""
-    out = []
-    for r in files:
-        for a, b in r.get("loud") or []:
-            at = [x["at"] for x in beats if x["at"]["file"] == r["name"] and not x["heard"]["text"]]
-            if not any(x["t0"] < b and a < x["t1"] for x in at):
-                out.append(
-                    f"{r['name']} at {clock_text(a)}: something much louder than the voice happens for {b - a:.0f} s and nobody "
-                    "speaks. No part of this storyboard plays it."
-                )
-    return out
+LOUD_TITLE = "The loud moment"
 
 
 def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict]:
@@ -612,6 +647,7 @@ def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict
                 "id": decision_key("beat", [u["file"], ms(u["t0"])]), "units": [u["n"]], "keep": False,
                 "at": {"file": u["file"], "t0": round(u["t0"], 2), "t1": round(u["t1"], 2)}, "rank": u["rank"],
                 "heard": {"text": spell(u["text"], plan.spelling), "trims": []}, "s": u["s"], "why": why,
+                **({"title": LOUD_TITLE} if u.get("loud") and speaks(units) else {}),
             }
         )  # fmt: skip
     return out

@@ -42,6 +42,7 @@ from ..media import (
 from ..pipeline import Ctx
 from ..source_tags import DROP
 from ..util import log, run
+from ..voice_activity import SPEECH_MIN_S, voiced
 
 LOOK_DIR = ".look"
 RECIPE = 3  # raise it when anything below changes what a stored part holds
@@ -58,7 +59,6 @@ FACE_MIN = 0.004  # share of the picture a face must fill to count as someone ta
 DARK = 0.03  # mean brightness under this is a black picture
 BLEND_S, BLEND_MIN = 0.7, 0.10  # half of a slow blend between two shots, and how far apart the pictures around it are
 RUN_S = 1.2  # a face must come or go for this long before it is another shot (a glance away is not)
-SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
 HOLE_S, HOLES_MOST = 1.2, 6  # voice without words for this long is heard again, at most so many times
 WORD_MAX_S = 1.8  # no word lasts this long: the recogniser stretched it over others it missed
 LONG_S = 20 * 60.0  # over this, or on few cores, the smaller recogniser
@@ -172,25 +172,21 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     return play, hear
 
 
-def loud_parts(row: dict) -> list[list[float]]:
-    """Where something much louder than the voice happens between the words of a file (``rushes.loud_moments``)."""
+def loud_parts(row: dict, most: float) -> list[dict]:
+    """Where something much louder than the voice happens between the words of a file, by the rule the cut keeps it by
+    (``loud_moments.moments``): ``{kept, rest}``, in seconds."""
     import soundfile as sf  # noqa: PLC0415
 
     from .. import loud_moments  # noqa: PLC0415
+    from ..media import black_runs  # noqa: PLC0415
 
-    if len(row["words"]) < 2:
-        return []
     y, rate = sf.read(str(voice_files(row)[1]), dtype="float32")
-    return [[round(a, 2), round(b, 2)] for (a, b), _ in loud_moments.find(y, rate, row["words"])]
-
-
-def _voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
-    """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
-    if spans is None:
-        return words
-    if sum(b - a for a, b in spans) < SPEECH_MIN_S:
-        return []
-    return [w for w in words if any(w["t0"] < b + pad and w["t1"] > a - pad for a, b in spans)]
+    black = lambda a, b: black_runs(row["path"], a, b) if row["kind"] == "video" else []  # noqa: E731
+    two = lambda t: round(t, 2)  # noqa: E731
+    return [
+        {"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]}
+        for m in loud_moments.moments(y, rate, row["words"], most, black)
+    ]
 
 
 def holes_of(words: list[dict], spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -222,7 +218,7 @@ def _refilled(words: list[dict], spans: list[tuple[float, float]], wav: Path, he
             found = [dict(w, t0=round(w["t0"] + start, 3), t1=round(w["t1"] + start, 3)) for w in hear(part)]
         finally:
             part.unlink(missing_ok=True)
-        inside = [w for w in _voiced(found, spans) if a - 0.05 <= (w["t0"] + w["t1"]) / 2 <= b + 0.05]
+        inside = [w for w in voiced(found, spans) if a - 0.05 <= (w["t0"] + w["t1"]) / 2 <= b + 0.05]
         if inside:
             words = [w for w in words if not a - 0.05 <= (w["t0"] + w["t1"]) / 2 <= b + 0.05]
             words = sorted([*words, *inside], key=lambda w: w["t0"])
@@ -269,7 +265,7 @@ def hear_words(row: dict, ctx: Ctx, threads: int, cores: int = 0) -> dict:
 
     # this computer only: a light read must not wait for, or fail on, a busy worker
     result = ctx.engines.select("asr", remote="off").run(AsrReq(hear, model, lang, None, context, "off", True), ctx)
-    words = join_words(_voiced(list(result.words), spans))
+    words = join_words(voiced(list(result.words), spans))
     words = _refilled(words, spans or [], hear, lambda wav: ctx.engines.select("asr", remote="off").run(
         AsrReq(wav, model, lang, None, context, "off", True), ctx).words)  # fmt: skip
     timing = "asr"
@@ -608,7 +604,7 @@ class Reader:
                     got = hear_words(r, self.ctx, n, self.threads)
                 r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "timing": got["timing"]}
                 if self.ctx.p("cut.loud_moments", True):
-                    r["loud"] = loud_parts(r)
+                    r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)

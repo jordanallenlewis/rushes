@@ -22,6 +22,7 @@ import numpy as np
 from . import edges
 from .trims import envelope_file
 
+SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
 RATE = 16000  # the detector's own rate
 THRESHOLD = 0.45  # a little under Silero's usual 0.5: a doubtful frame stays voice, so a cut-off word is still caught
 RELEASE = 0.4  # Silero's usual 0.3 keeps a sentence going up to 0.2 s into a loud background
@@ -51,6 +52,15 @@ def speech_spans(path: Path) -> list[tuple[float, float]] | None:
         return None
     opts = VadOptions(threshold=THRESHOLD, neg_threshold=RELEASE, min_silence_duration_ms=100, speech_pad_ms=0)
     return [(s["start"] / RATE, s["end"] / RATE) for s in get_speech_timestamps(_samples(path), opts)]
+
+
+def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
+    """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
+    if spans is None:
+        return words
+    if sum(b - a for a, b in spans) < SPEECH_MIN_S:
+        return []
+    return [w for w in words if any(w["t0"] < b + pad and w["t1"] > a - pad for a, b in spans)]
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:
