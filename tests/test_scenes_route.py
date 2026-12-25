@@ -12,6 +12,7 @@ from tests.scene_words import timed
 
 SHIP = "A container ship leaves Shanghai, passes Singapore and reaches Rotterdam in thirty days."
 SMALL = (640, 360)
+FLY = "The plane leaves Tokyo, stops in Honolulu and lands in Los Angeles after fifteen hours."
 ROUTES = {
     "long": SHIP,
     "short": "The ferry leaves Marseille and reaches Algiers after twenty hours.",
@@ -145,7 +146,7 @@ def test_the_number_comes_in_firmly_and_can_be_read_on_a_phone(routed):
     big, unit = t.said
     assert big.role == "number" and unit.role == "label"
     assert unit.size / min(t.wide, t.high) * 390 * (9 / 16 if t.wide > t.high else 1) > 13  # pixels of a capital on a phone
-    assert unit.f - big.f <= 0.1 * t.fps
+    assert unit.f - big.f <= 0.7 * t.fps and t.frames - unit.f >= 0.8 * t.fps  # on its own word, and long enough
     x, y = int(big.x * routed.k), int((big.y - big.size / 2) * routed.k)
     late = routed.frame(int(big.f) + 30)[y - 12 : y + 12, x : x + 24].astype(int)
     soon = routed.frame(int(big.f) + 6)[y - 12 : y + 12, x : x + 24].astype(int)
@@ -239,24 +240,37 @@ def test_a_name_keeps_its_place_and_never_covers_its_own(routed):
         assert moved < 100, (n.text, moved)  # beside it all the time, not from one side to the other
 
 
+def test_the_unit_comes_on_its_own_word(tmp_path):
+    t = trip(SHIP, tmp_path)[0].film.trip
+    number, unit = (next(w for w in t.said if w.role == r) for r in ("number", "label"))
+    assert unit.f >= number.f + 5
+
+
 def test_the_light_has_run_before_the_scene_ends(routed):
     t = routed.trip
     assert t.comes <= t.said[0].f + 1  # it has arrived when the number is said
     assert t.comes < t.flash and t.flash + 1.25 * t.runs <= t.frames - 0.5 * t.fps
 
 
-def test_the_stage_slides_off_the_map_and_nothing_shows_through(tmp_path):
-    film = trip(SHIP, tmp_path)[0].film
+@pytest.mark.parametrize("text", [SHIP, FLY], ids=["ship", "plane"])
+def test_the_map_grows_out_of_the_ground_and_nothing_shows_through(tmp_path, text):
+    film = trip(text, tmp_path)[0].film
     a, b = film.trip.rises
-    sheets = [film._falls(a + u * (b - a), 0.5) for u in np.linspace(0, 0.6, 13)]
-    there = [s for s in sheets if s is not None]
-    assert there[0] == 0 and all(x <= y for x, y in zip(there, there[1:])) and there[-1] > 100
-    f = a + 0.3 * (b - a)
-    v = film.trip.view(f)
-    img, land = film._rise(v, f).astype(int), film._land(v).astype(int)
-    far = int((v.horizon + 0.42 * film._new(f) * route.LONG * np.tan(v.pitch) + 12) * film.k)  # nearer than the hills
-    off = np.abs(img - land).mean(-1)[far:]
-    off[:8] = 0  # there the hills' foot is
-    top = np.argmax(off > 12, 0)  # in each column the map ends at the edge of a sheet
-    assert np.percentile(top, 5) > 20
-    assert np.mean([off[:y, x].mean() for x, y in enumerate(top)]) < 3  # above it is the map, and nothing else
+    much = []
+    for u in (0.3, 0.45, 0.6, 0.75, 0.95):
+        f = a + u * (b - a)
+        v = film.trip.view(f)
+        img, land = film._rise(v, f).astype(int), film._land(v).astype(int)
+        plain = np.zeros_like(img, np.uint8)
+        film._plain(plain, film.stage.set.camera(f), v, f)
+        low = int((max(0.0, v.horizon) + 40) * film.k) + 1
+        new, old = (np.abs(img - q.astype(int)).mean(-1)[low:] for q in (land, plain))
+        much.append(float((new < 6).mean()))
+        # each point is the map or the ground it comes out of; only at its edge something else (its shadow)
+        assert (np.minimum(new, old) < 14).mean() > 0.93, u
+    assert much[0] < much[-1] and much[-1] > 0.97
+
+
+def test_a_name_that_can_stay_never_moves(routed):
+    still = [len({tuple(q) for q in np.round(n.track[:, 1:], 1).tolist()}) == 1 for n in routed.trip.names]
+    assert sum(still) >= len(still) - 1

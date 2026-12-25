@@ -100,7 +100,7 @@ def sheet(look: Look, box: Box, middle: float, per: float, thick: float, borders
     ``borders``: faint lines between countries, where the data has them."""
     w, h = round((box[2] - box[0]) * per), round((box[3] - box[1]) * per)
     t = float(thick * per)
-    over = round(14 * t) + 8
+    over = round(30 * t) + 8  # as far as the shelves of a coast reach
     out = np.empty((h, w, 3), np.uint8)
     rings = [
         ((q - box[:2]) * per, q[:, 1].min(), q[:, 1].max())
