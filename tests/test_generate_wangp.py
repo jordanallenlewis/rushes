@@ -463,6 +463,9 @@ def test_a_run_uses_a_generated_broll_clip_and_music_bed(tmp_path, server):
     ing = read_artifact(work / "ingest.json", "ingest")
     made = ing["broll"]["sky"]["generated"]
     assert made["provider"] == "local:wangp" and made["asset"].startswith("generate/")
+    if ing["fps"] != 24:  # made at 24, it plays at a rate that fits the video (#1082)
+        assert made["rate"]["made_fps"] == 24 and made["rate"]["plays_fps"] == pytest.approx(ing["fps"], abs=0.001)
+        assert ing["broll"]["sky"]["fps"] == pytest.approx(ing["fps"], abs=0.01)
     spans = read_artifact(work / "broll.json", "broll")["spans"]
     assert len(spans) == 1 and spans[0]["generated"]["provider"] == "local:wangp"
     assert spans[0]["generated"]["version"] == "1.30.0"

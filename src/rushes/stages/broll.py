@@ -37,7 +37,17 @@ from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..hardware import mezzanine_encoder
 from ..made_media import marked
-from ..media import cfr_filter, count_frames, format_duration, fps_rational, output_colour, probe, video_stream
+from ..media import (
+    cfr_filter,
+    count_frames,
+    even_rates,
+    format_duration,
+    fps_of,
+    fps_rational,
+    output_colour,
+    probe,
+    video_stream,
+)
 from ..picture import transitions as T
 from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
@@ -141,7 +151,9 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path), "of": str(own)}
+        out[name] = {"file": str(path), "duration": format_duration(pr, path), "of": str(own)} | (
+            {} if name in stills else {"fps": fps_of(video_stream(pr) or {})}
+        )
     return out
 
 
@@ -696,6 +708,9 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
         pic = sp["picture"]
+        own = float(found[sp["insert"]].get("fps") or 0.0)
+        if not pic["still"] and not even_rates(own, fps):  # qa says it plainly
+            sp["uneven_fps"] = round(own, 3)
         box = pic["box"]
         sw, sh = src_size
         if box:
