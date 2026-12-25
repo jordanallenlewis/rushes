@@ -53,6 +53,7 @@ import importlib
 import inspect
 import io
 import json
+import re
 import shutil
 import textwrap
 import tokenize
@@ -61,8 +62,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import __version__, cache
-from . import util
+from . import __version__, cache, util
 from .profiles import BUILTIN, Profile, _locked, _read, flatten, value_errors
 from .setkeys import is_safe_set_key
 from .util import jsave, log
@@ -84,6 +84,11 @@ def jload(p: Path) -> Any:
         return util.jload(p)
     except RecursionError:
         raise ValueError("nested too deep") from None
+
+
+def _holds_on(key: str) -> bool:
+    """Whether an open edit keeps the default of ``key``: what ``edits.json`` may set, without the device of a step."""
+    return is_safe_set_key(key) and not key.startswith("hardware.")
 
 
 def _texts(v: Any) -> bool:
@@ -199,7 +204,7 @@ def _layers(prof: Profile) -> list[str]:
 def frozen(prof: Profile, outdir: Path) -> Profile:
     """``prof`` with the creative built-in defaults this open edit began with. A value somebody chose or locked, and one that
     comes from another built-in style than before, stays as it is now. So does every key a project folder may not set."""
-    was = {n: {k: v for k, v in d.items() if is_safe_set_key(k)} for n, d in (read(outdir).get("defaults") or {}).items()}
+    was = {n: {k: v for k, v in d.items() if _holds_on(k)} for n, d in (read(outdir).get("defaults") or {}).items()}
     if not was:
         return prof
     here = [name for name in _layers(prof) if name in was]
@@ -448,7 +453,7 @@ def _digests(reads: list[str], layers: dict[str, dict[str, Any]]) -> dict[str, s
     """Per built-in profile file one digest of the defaults a step reads and an open edit does not hold on to."""
     out = {}
     for name, values in layers.items():
-        mine = {k: v for k, v in values.items() if any(k == r or k.startswith(r + ".") for r in reads) and not is_safe_set_key(k)}
+        mine = {k: v for k, v in values.items() if any(k == r or k.startswith(r + ".") for r in reads) and not _holds_on(k)}
         if mine:
             out[name] = _digest(mine)
     return out
@@ -565,7 +570,7 @@ def _profile(run: Path) -> Profile:
 
 def _of_someone(key: str, value: Any) -> bool:
     """A setting only a person can have chosen, of the kind a project folder may not decide."""
-    return not is_safe_set_key(key) and all(value != layer_[key] for layer_ in _shipped() if key in layer_)
+    return not _holds_on(key) and all(value != layer_[key] for layer_ in _shipped() if key in layer_)
 
 
 @functools.cache
@@ -623,6 +628,15 @@ def _standing(run: Path, finished: dict[str, dict], doc: dict) -> set[str]:
     return kept | (_proved(run, tuple(sorted(unknown)), (run / "state.json").stat().st_mtime_ns) if unknown else set())
 
 
+_NETWORK = re.compile(rb'"(?://|\\\\\\\\)[^/\\"]')  # "//computer/..." and "\\\\computer\\..." as they stand in a JSON file
+
+
+def _names_another_computer(run: Path) -> bool:
+    """Whether a file a key is worked out from names a path on another computer: looking at one signs in there on Windows."""
+    files = [run / "state.json", _take(run) / "edits.json", *(run / "work").glob("*.json")]
+    return any(f.is_file() and _NETWORK.search(f.read_bytes()) for f in files)
+
+
 _PROVED: dict[tuple, set[str]] = {}
 
 
@@ -631,6 +645,8 @@ def _proved(run: Path, names: tuple[str, ...], mtime_ns: int) -> set[str]:
     at, on a drive that is away say, may stand: it counts, and is asked again."""
     if (key := (run, names, mtime_ns)) in _PROVED:
         return _PROVED[key]
+    if _names_another_computer(run):
+        return set(names)  # it is not looked at, so all of it may stand
     pipeline = importlib.import_module("rushes.pipeline")
     ctx = pipeline.Ctx(take=_take(run), outdir=run, profile=_profile(run), apply_take_profile=False)
     stages, was, out, sure = pipeline.load_stages(), records(run), set(), True

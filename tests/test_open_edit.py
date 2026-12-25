@@ -251,12 +251,15 @@ def other(v):
 def test_a_project_folder_sets_no_address_path_or_gate(desk):
     """Someone else's folder: it may not choose who gets the transcript, what is checked, or a file of this computer."""
     was = load("talking-head").values
-    unsafe = {k: other(v) for k, v in was.items() if not is_safe_set_key(k)}
+    unsafe = {k: other(v) for k, v in was.items() if not is_safe_set_key(k) or k.startswith("hardware.")}
     assert {"llm.provider", "llm.base_url", "publish.privacy", "plugins.allow", "sound.library", "scan.enabled", "stages.skip",
             "review.signoff", "hardware.remote", "qa.max_pause"} <= unsafe.keys()  # fmt: skip
     assert from_someone(desk, {**unsafe, "made.up": 1}) == was
+    prof, out = load("talking-head"), desk.take / "_rushes" / "t"
     for k, v in unsafe.items():  # one by one: a value that does not fit must not hide one that does
-        assert from_someone(desk, {k: v}).get(k) == was[k], k
+        doc = {"schema": open_edit.SCHEMA, "open": True, "defaults": {str(n): {k: v} for n in open_edit._layers(prof)}}
+        (out / open_edit.FILE).write_text(json.dumps(doc))
+        assert open_edit.frozen(prof, out).values == was, k
 
 
 def test_a_creative_default_is_held_on_to_and_a_locked_one_is_not(desk, monkeypatch):
@@ -291,6 +294,17 @@ def test_a_look_before_an_update_asks_no_address_of_a_project(desk, monkeypatch)
     file.write_text(json.dumps(state))
     open_edit.before_update(desk.take.parent, published(desk))
     assert seen and all(v[k] != x for v in seen for k, x in bad.items() if k in v)
+
+
+@pytest.mark.parametrize("path", ["//elsewhere/share/take.mp4", "\\\\elsewhere\\share\\take.mp4"])
+def test_a_look_before_an_update_opens_no_file_on_another_computer(desk, monkeypatch, path):
+    """The recording an old project names, for one."""
+    desk.begin()
+    monkeypatch.setattr(open_edit, "released", desk.released().copy)
+    desk.forget()
+    (desk.take / "_rushes/t/work/ingest.json").write_text(json.dumps({"main": path}))
+    monkeypatch.setattr(pipeline, "finished_key", lambda *a, **k: pytest.fail("it was looked at"))
+    assert open_edit.open_edits(desk.take.parent)[0]["done"] == ["cut", "matte", "captions"]
 
 
 def test_a_project_kept_elsewhere_names_no_other_computer(tmp_path):
@@ -605,6 +619,17 @@ def test_one_damaged_project_hides_no_other(desk, bad):
     (other / "state.json").write_text(bad)
     got = open_edit.before_update(desk.take.parent, published(desk, matte={"is": "matte 2"}))
     assert [e["take"] for e in got["edits"]] == ["take"] and "again" in got["say"]
+
+
+def test_a_file_entry_without_its_step_stops_no_run(desk):
+    desk.begin()
+    file = desk.take / "_rushes/t/state.json"
+    doc = json.loads(file.read_text())
+    doc["files"]["work/cut.json"] = {"a": 1}
+    file.write_text(json.dumps(doc))
+    desk.values["cut.fade_ms"] = 9
+    desk.own.add("cut.fade_ms")
+    assert "cut" in desk.go()
 
 
 DEEP = "[" * 100_000
