@@ -353,6 +353,7 @@ PASS1_SHARE = 0.25  # in-piece progress: the analysis pass's share of a piece's 
 POOL_MEM_SHARE = 0.4  # share of the memory headroom (at the piece's start) the frames in flight may use
 ITEM_BYTES_PER_PIXEL = 13  # full-size float32/bool temporaries of one frame in flight (alpha, grain, clip masks)
 DECODE_WEIGHT = 4  # `_planes`: share of its threads for the decoder (against one each for the filter and output)
+GPU_WORKERS = 8  # frame-pool threads when a GPU does the frames' work: they copy pictures and wait for it
 CHECK_WORKERS = 8  # frame-pool threads of the delivered-file subject check
 IO_SHARE = 4  # each ffmpeg pipe (base and alpha decode, depth decode, encode) gets 1/IO_SHARE of the stage's threads
 IO_MAX = 8  # ... at most this many: a 4K H.264 decode on one thread delivers only about 8 frames/s
@@ -428,22 +429,9 @@ def _pool_limits(size: tuple[int, int], work: tuple[int, int], lay: Layout, work
     return max(1, min(workers, pending)), pending
 
 
-def _bokeh_piece(
-    base: Path, b0: int, frames: int, fps: float, alpha: Path, depth: Path | None, dst: Path, p: dict, fmt: dict, ctx_info: dict
-) -> dict:
-    """Blur one piece's background into ``dst``; returns its record (the measurements)."""
-    budget = frame_workers(ctx_info.get("threads"), reserve=0)
-    device = ctx_info.get("device")
-    gpu_frames = device is not None and depth is None and p["face_sharpen"] <= 0  # the static-plate path may use it
-    pool_threads, base_threads, alpha_threads, encode_threads, depth_threads = _thread_plan(
-        budget, depth is not None, decode_bound=gpu_frames
-    )
-    size, colour, lay, out_pix, kind = fmt["size"], fmt["colour"], fmt["lay"], fmt["out_pix"], fmt["kind"]
-    W, H = size
-    work = (min(W, WORK_WIDTH), max(2, round(min(W, WORK_WIDTH) * H / W)))
-    grow = grow_for(work[0])
-    static, track, s0, t0 = ctx_info["static"], ctx_info["track"], ctx_info["s0"], ctx_info["t0"]
-    tail_clone = int(ctx_info.get("tail_clone", TAIL_CLONE))
+def _sample_plan(frames: int, ctx_info: dict) -> tuple[list[bool], set[int], set[int]]:
+    """``(static, picks, grain picks)``: which frames stand still, build the clean plate and have their noise measured."""
+    static = ctx_info["static"]
     # damaged source frames show no background: no plate, grain or flicker sample comes from one
     broken = {k for a, b in ctx_info.get("damaged") or () for k in range(a, b)}
     good = [i for i in range(frames) if i not in broken] or list(range(frames))
@@ -452,6 +440,24 @@ def _bokeh_piece(
         {good[k] for k in np.linspace(0, len(good) - 1, min(len(good), count)).round().astype(int)}
         for count in (PLATE_SAMPLES, GRAIN_SAMPLES)
     )
+    return static, picks, gpicks
+
+
+def _bokeh_piece(
+    base: Path, b0: int, frames: int, fps: float, alpha: Path, depth: Path | None, dst: Path, p: dict, fmt: dict, ctx_info: dict
+) -> dict:
+    """Blur one piece's background into ``dst``; returns its record (the measurements)."""
+    if ctx_info.get("device") is not None and depth is None and p["face_sharpen"] <= 0:  # the flat blur
+        return _bokeh_piece_torch(base, b0, frames, fps, alpha, dst, p, fmt, ctx_info)
+    budget = frame_workers(ctx_info.get("threads"), reserve=0)
+    pool_threads, base_threads, alpha_threads, encode_threads, depth_threads = _thread_plan(budget, depth is not None)
+    size, colour, lay, out_pix, kind = fmt["size"], fmt["colour"], fmt["lay"], fmt["out_pix"], fmt["kind"]
+    W, H = size
+    work = (min(W, WORK_WIDTH), max(2, round(min(W, WORK_WIDTH) * H / W)))
+    grow = grow_for(work[0])
+    track, s0, t0 = ctx_info["track"], ctx_info["s0"], ctx_info["t0"]
+    tail_clone = int(ctx_info.get("tail_clone", TAIL_CLONE))
+    static, picks, gpicks = _sample_plan(frames, ctx_info)
     rgb_of = lambda pl: yuv_to_rgb(*pl, colour.matrix, colour.src_range, lay)  # noqa: E731
     small_of = lambda pl: yuv_to_rgb_resized(*pl, colour.matrix, colour.src_range, lay, work)  # noqa: E731
 
@@ -530,10 +536,8 @@ def _bokeh_piece(
             bg = fill_background(small, subject, bg, grow)
         return bg, changed
 
-    gpu = None
     try:
-        # The flat blur without face sharpening runs on the frame pool, the composite on the GPU when there is one:
-        # with the piece's shared clean plate, or (``fill``: the light steps, the camera moves) each frame's own.
+        # The flat blur without face sharpening runs on the frame pool.
         pooled = maps is None and p["face_sharpen"] <= 0
         if pooled:
             try:
@@ -545,10 +549,6 @@ def _bokeh_piece(
             scale = float(1 << (lay.bits - 8))
             span = float((1 << lay.bits) - 1) if colour.src_range == "pc" else 219.0 * scale
             workers, pending = _pool_limits(size, work, lay, pool_threads)
-            if device is not None:
-                from ..picture.bokeh_torch import TorchFrames  # noqa: PLC0415
-
-                gpu = TorchFrames(device, lay, colour.matrix, colour.src_range, size, work, static_backgrounds, sigma)
 
             def halos_of(i, a, a_s, out_y, src_y, qa_out, qa_src):  # noqa: ANN001, ANN202
                 """Every `HALO_EVERY`-th frame's halo pair: a filled frame measures it at full size, as it always has."""
@@ -566,10 +566,6 @@ def _bokeh_piece(
                 seen = ~hole_mask(a_s, grow) if plate is None else a_s < HOLE_ALPHA
                 blurred = layered_blur(bg, None, max_coc) if recovered else static_blurred
                 assert blurred is not None
-                if gpu is not None:  # composite, grain and QA proxies on the GPU; the gates' measurements here
-                    planes, (qa_out, qa_src, qa_blur, qa_clipped) = gpu.frame(pl, a, s0 + i, (blurred, bg) if recovered else None)
-                    bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
-                    return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
                 backgrounds = (
                     composite_yuv_backgrounds(blurred, bg, size, colour.matrix, colour.src_range, lay)
                     if recovered
@@ -748,6 +744,14 @@ def _bokeh_piece(
         raise
     flicker = plate_flicker.value(), src_flicker.value()
     measure.shutdown()
+    _close_piece(proc, tmp, dst, n, frames)
+    changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone)
+    measured = (halos, halos_src, (band_bad, band_px, band_clipped), flicker)
+    return _piece_record(plate is not None, sigma, *measured, changed, "cpu")
+
+
+def _close_piece(proc: Pipe, tmp: Path, dst: Path, n: int, frames: int) -> None:
+    """The encoder's end: the written file at its place, or the reason there is none."""
     code, err = proc.finish()
     if code != 0:
         tmp.unlink(missing_ok=True)
@@ -763,9 +767,21 @@ def _bokeh_piece(
             reportable=True,
         )
     put_in_place(tmp, dst)
-    changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone)
+
+
+def _piece_record(
+    shared: bool,
+    sigma: float,
+    halos: list[np.ndarray],
+    halos_src: list[np.ndarray],
+    band: tuple[int, int, int],
+    flicker: tuple[float | None, float | None],
+    changed: int | None,
+    frames_on: str,
+) -> dict:
+    band_bad, band_px, band_clipped = band
     return {
-        "plate": "median" if plate is not None else "fill",
+        "plate": "median" if shared else "fill",
         "grain_sigma": round(sigma, 4),
         "halo": round(float(np.mean([h.mean() for h in halos])), 5) if halos else None,
         "halo_source": round(float(np.mean([h.mean() for h in halos_src])), 5) if halos_src else None,
@@ -777,17 +793,121 @@ def _bokeh_piece(
         "plate_flicker": flicker[0],
         "source_flicker": flicker[1],
         "subject_changed": changed,
-        "frames_on": _frames_on(gpu),
+        "frames_on": frames_on,  # what composited the piece's frames: ``cpu`` (numpy) or the torch device's label
     }
 
 
-def _frames_on(gpu) -> str:  # noqa: ANN001
-    """What composited the piece's frames: ``cpu`` (numpy) or the torch device's label."""
-    if gpu is None:
-        return "cpu"
-    from ..picture.bokeh_torch import device_label  # noqa: PLC0415
+def _bokeh_piece_torch(
+    base: Path, b0: int, frames: int, fps: float, alpha: Path, dst: Path, p: dict, fmt: dict, ctx_info: dict
+) -> dict:
+    """`_bokeh_piece` for the flat blur with the frames' work on the GPU (`rushes.picture.bokeh_torch.TorchPiece`):
+    the same two passes, decisions and record; the threads here decode, move pictures and encode."""
+    from ..picture.bokeh_torch import TorchPiece, device_label  # noqa: PLC0415
+    from ..picture.plate_torch import Flicker  # noqa: PLC0415
 
-    return device_label(gpu.dev)
+    budget = frame_workers(ctx_info.get("threads"), reserve=0)
+    pool_threads, base_threads, alpha_threads, encode_threads, _ = _thread_plan(budget, False, decode_bound=True)
+    size, colour, lay, out_pix, kind = fmt["size"], fmt["colour"], fmt["lay"], fmt["out_pix"], fmt["kind"]
+    W, H = size
+    work = (min(W, WORK_WIDTH), max(2, round(min(W, WORK_WIDTH) * H / W)))
+    s0, tail_clone = ctx_info["s0"], int(ctx_info.get("tail_clone", TAIL_CLONE))
+    static, picks, gpicks = _sample_plan(frames, ctx_info)
+    scale = float(1 << (lay.bits - 8))
+    off, span = (0.0, float((1 << lay.bits) - 1)) if colour.src_range == "pc" else (16.0 * scale, 219.0 * scale)
+    gpu = TorchPiece(ctx_info["device"], lay, colour.matrix, colour.src_range, size, work, grow_for(work[0]))
+    workers, pending = _pool_limits(size, work, lay, min(pool_threads, GPU_WORKERS))
+    log_name = f"bokeh: {dst.stem}"
+
+    def decoded():  # noqa: ANN202
+        planes = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+        return enumerate(zip(planes, read_alpha(alpha, raw=True, threads_=alpha_threads)))
+
+    def looked(item):  # noqa: ANN001, ANN202
+        i, (pl, raw) = item
+        near = p["grain"] and (i in gpicks or (i + 1) in gpicks)
+        y = np.clip((pl[0].astype(np.float32) - off) / span, 0.0, 1.0) * 255.0 if near else None
+        return i, *gpu.look(pl, raw), y, _alpha_float(raw) if p["grain"] and i in gpicks else None
+
+    samples, sample_a, sigmas = [], [], []
+    src_flicker, plate_flicker = Flicker(), Flicker()
+    prev_y = None
+    for i, small, a_s, background, y, a in ordered_frame_pool(
+        decoded(), looked, workers=workers, max_pending=pending, thread_name_prefix="rushes-bokeh-scan"
+    ):
+        if i in picks:
+            samples.append(small)
+            sample_a.append(a_s)
+        if a is not None:
+            pair = prev_y is not None and i < len(static) and static[i] and static[i - 1]
+            sigmas.append(grain_sigma_luma(y, a, prev_y if pair else None))
+        prev_y = y
+        src_flicker.add(small, background, bool(static[i]) if i < len(static) else True)
+        tick(PASS1_SHARE * (i + 1))
+    still = sum(1 for s in static[:frames] if s) >= STATIC_SHARE * frames
+    sigma = float(np.median(sigmas)) if sigmas else 0.0
+    why = gpu.settle(samples, sample_a, still, p["strength"] * MAX_COC_SHARE * work[0] / 2.0, sigma)
+    if why:
+        said = "changes light inside the piece" if why == "light" else "has a clean plate that holds part of the subject"
+        log(f"{log_name} {said}; each frame's background is filled from itself")
+    del samples, sample_a
+
+    tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
+    proc = _encoder(tmp, size, fps, colour, lay, out_pix, kind, encode_threads)
+    assert proc.stdin is not None
+    halos: list[np.ndarray] = []
+    halos_src: list[np.ndarray] = []
+    band, changed, sums = [0, 0, 0], 0, []
+
+    def prepare(item):  # noqa: ANN001, ANN202
+        i, (pl, raw) = item
+        got = gpu.blur(pl, raw, s0 + i, i in picks, i % HALO_EVERY == 0)
+        data = join_planes(*got["planes"])
+        return i, got, data, hashlib.blake2b(data, digest_size=16).digest()
+
+    try:
+        for i, got, data, digest in ordered_frame_pool(
+            decoded(), prepare, workers=workers, max_pending=pending, thread_name_prefix="rushes-bokeh"
+        ):
+            band = [x + y for x, y in zip(band, got["counts"])]
+            changed += got["changed"]
+            plate_flicker.add(got["blurred"], got["seen"], bool(static[i]) if i < len(static) else True)
+            if got["halo"] is not None and all(h is not None for h in got["halo"]):
+                halos.append(got["halo"][0])
+                halos_src.append(got["halo"][1])
+            tick(
+                PASS1_SHARE * frames + (1 - PASS1_SHARE) * (i + 1),
+                image=lambda q=got["planes"]: yuv_to_rgb(*q, colour.matrix, colour.src_range, lay),
+                at=i + 1,
+            )
+            proc.stdin.write(data)
+            sums.append(digest)
+    except BaseException:
+        proc.abort()
+        tmp.unlink(missing_ok=True)
+        raise
+    _close_piece(proc, tmp, dst, len(sums), frames)
+    if kind != "ffv1":  # `_subject_changed`: not checked, near-lossless by design
+        changed = None
+    elif not _holds(dst, sums, fps, lay, size, base_threads):
+        changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, None, 0.0, budget, tail_clone)
+    flicker = plate_flicker.value(), src_flicker.value()
+    return _piece_record(
+        gpu.plate is not None, sigma, halos, halos_src, (band[0], band[1], band[2]), flicker, changed, device_label(gpu.dev)
+    )
+
+
+def _holds(path: Path, sums: list[bytes], fps: float, lay: Layout, size: tuple[int, int], threads_: int) -> bool:
+    """Whether the written file decodes to exactly the frames with these digests: what was measured on them before the
+    encoder then holds for the file, without decoding its sources again."""
+
+    def digest(planes) -> bytes:  # noqa: ANN001
+        return hashlib.blake2b(join_planes(*planes), digest_size=16).digest()
+
+    frames = _planes(path, 0, len(sums), fps, lay, size, threads_)
+    got = ordered_frame_pool(
+        frames, digest, workers=max(1, min(CHECK_WORKERS, threads_)), thread_name_prefix="rushes-bokeh-check"
+    )
+    return list(got) == sums
 
 
 def _subject_changed(
@@ -1092,7 +1212,8 @@ def bokeh(ctx: Ctx) -> None:
             "alpha": _sha(job["alpha"]),
             "depth": [bound.manifest.id, _sha(job["depth"]) if job["depth"] is not None else None],
             **({"damaged": job["damaged"]} if job["damaged"] else {}),
-            **({"frames_on": on} if on is not None else {}),  # grain draws differ by device
+            # grain draws differ by device; "2": the background is made there too
+            **({"frames_on": on, "frames_algo": 2} if on is not None else {}),
             **{k_: str(v) for k_, v in fmt.items()},
         }
         job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="bokeh")
