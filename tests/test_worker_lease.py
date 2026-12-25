@@ -277,3 +277,12 @@ def test_an_idle_worker_rests_and_still_ends_a_lease_in_time(tmp_path):
     worker._finish_job(control)
     watcher.join(3)
     assert not watcher.is_alive()
+
+
+def test_a_closed_worker_takes_no_job(tmp_path):
+    """Its watcher has gone, so nothing would end the lease of a client that is lost."""
+    worker = Worker(token=TOKEN, root=tmp_path / "worker", engines=["leasetest/slow"], type_prefixes=("rushes.",))
+    worker.close()
+    with pytest.raises(EngineError, match="the worker is stopping") as e:
+        worker._start_job({"job": "b" * 32, "lease_s": MIN_LEASE_S})
+    assert e.value.kind == "unavailable" and not worker.active

@@ -1141,6 +1141,8 @@ class Worker:
             raise EngineError("protocol", f"job lease must be {MIN_LEASE_S:g}..{MAX_LEASE_S:g} seconds")
         control = JobControl(jid, lease)
         with self.active_lock:
+            if self._closed:  # the watcher ends with the last job: nobody would end the lease of a new one
+                raise EngineError("unavailable", "the worker is stopping")
             if self.preparation.job.get("state") == "downloading":
                 raise EngineError("unavailable", "Downloading missing parts. Try again shortly.")
             if jid in self.active:
@@ -1730,7 +1732,8 @@ class Worker:
         with self._warm_lock:
             if self._closed:
                 return
-            self._closed = True
+            with self.active_lock:  # so that every job is there before the watcher asks whether one still runs
+                self._closed = True
             children = list(self._warm_children)
         for child in children:
             self._stop_warm_child(child, graceful=not child.busy)
