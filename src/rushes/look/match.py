@@ -2,7 +2,8 @@
 
 The edit is read the same way as the video whose look it follows, from its finished picture and sound, so the score holds
 what a viewer sees and not what the settings promised. A trait nearly every video has (plain letters, a wide picture, no
-music) counts little when both have it: agreeing there proves little.
+music) counts little when both have it: agreeing there proves little. From the whole, what two unrelated videos agree on by
+chance is taken off, so that 0 is a stranger and 100 the video itself.
 
 Invariants:
 - A video scores 100 against itself; two unlike looks score under 40. Test: tests/test_look_match.py::test_the_score_is_honest
@@ -21,6 +22,7 @@ from .read import apart, rgb_of
 
 SCHEMA = "rushes.look-match/1"
 ENOUGH = 0.5  # with less of the look compared than this share of its weight, a score would say nothing
+CHANCE = 0.3  # what two videos that have nothing to do with each other agree on (1560 pairs of made clips: 0.35 in the middle)
 COMMON = 0.25  # the weight of agreeing on what nearly every video has
 TITLES = {
     "words": "How words are shown", "letters": "Letters", "case": "Capitals", "size": "Size of the letters", "place": "Where they stand",
@@ -149,7 +151,12 @@ def compare(look: dict, edit: dict, kept: list[dict] | None = None) -> dict:
             w = WEIGHT[name] * (COMMON if common and like > 0.5 else 1.0)
             total, full, compared = total + w * like, full + w, compared + WEIGHT[name]
         parts.append(row)
-    out = {"schema": SCHEMA, "score": round(100 * total / full) if full else None, "parts": parts, "kept": list(kept or [])}
+    out = {
+        "schema": SCHEMA,
+        "score": round(100 * max(0.0, total / full - CHANCE) / (1 - CHANCE)) if full else None,
+        "parts": parts,
+        "kept": list(kept or []),
+    }
     known = {p["part"] for p in parts if p["score"] is not None and not p["on_purpose"]}
     if compared < ENOUGH * might or "words" not in known:
         out |= {"score": None, "why": "Too little of the look could be read, or is wanted, to give a score."}

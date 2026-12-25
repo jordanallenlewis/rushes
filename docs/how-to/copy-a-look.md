@@ -1,14 +1,14 @@
 # Use the look of a video
 
 Give Rushes one finished video whose look you like. It reads the look on your computer and makes a profile that edits your recordings
-that way: letters, colours, where words stand, how they come in, pace and sound.
+that way: letters, colours, where words stand, how they come in, how the picture moves and changes, pace and sound.
 
 It copies a manner. No picture, music, logo, font or text of the video goes into the profile, and the profile does not name the video.
 
 ## In the studio
 
 1. Open **Profiles** and choose **Use the look of a video**.
-2. Choose the video. The copy is deleted once it is read.
+2. Choose the video. The copy is deleted once it is read. **Cancel** stops the reading at once.
 3. Look through what was read. A still shows it on the sample; choose one of your projects under **Shown on** to see your own recording.
 4. Answer the questions at the top: these are the things Rushes could not read well. What you leave open stays as it is.
 5. Give it a name and save. Choose the profile when you start a project.
@@ -30,7 +30,8 @@ A line that starts with `?` is a question. Answer it, or change anything else, w
 rushes profile suggest film.mp4 --look --as my-look --answer letters=serif --answer ink=#ffcc00 --answer music=leave
 ```
 
-`leave` keeps the setting of the profile it builds on (`--extends`, `talking-head` if you name none).
+`leave` keeps the setting of the profile it builds on (`--extends`, `talking-head` if you name none). Everything the look does not set
+stays as it is there. With `--dir` the profile goes into a folder of your own, and the printed command names that folder.
 
 ## With a connected agent
 
@@ -38,10 +39,14 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
 
 ## Good to know
 
-- Use a finished video with words on screen and at least four phrases. A small or blurry copy leads to more questions.
+- Use a finished video with words on screen and at least four phrases, and a sharp copy. A small or blurry copy leads to more
+  questions, also when Rushes finds no words in it.
 - The letters are matched to a free face that comes with Rushes: Inter, Instrument Serif, Anton or Abril Fatface.
-- What Rushes has no setting for yet is listed with what happens instead.
+- What Rushes has no setting for yet, such as black bars or two pictures side by side, is listed with what happens instead.
+- A video of over two minutes is read in pieces from start to end. An hour took 76 seconds on a computer with 4 cores.
+- **The comparison** counts only what could be read. A question you left open is shown as "could not be told", and where little is
+  left to compare there is no score. A setting you change later in the profile is named and not counted.
 - `<name>.look.json` beside the profile holds the numbers that were read, for the comparison. It stays on your computer when you
-  share the profile.
+  share the profile, and it is not used for another profile that later gets the same name.
 
-How it is measured, and how well: [the design](../design/look-copy.md).
+How it is measured, and how often it is right: [the design](../design/look-copy.md).

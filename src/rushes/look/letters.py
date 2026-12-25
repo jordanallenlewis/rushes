@@ -399,6 +399,8 @@ class Shape:
     @property
     def serif(self) -> float:
         """Over 0: feet and thin level strokes, a face with serifs; under 0: a plain one. 0.1 is a clear answer either way."""
+        if self.wide <= 0.56 and self.pen >= 0.16 and self.feet < 1.2:
+            return min(-0.06, 0.645 + 0.25 * (self.feet - 1.5) - self.thin)  # a poster face: heavy, narrow and without feet
         feet = min(2.2, max(1.0, self.feet))
         lean = 0.11 if self.slant >= 6 else 0.0  # a leaning letter's level strokes run longer
         return 0.645 + 0.25 * (feet - 1.5) + lean - self.thin
