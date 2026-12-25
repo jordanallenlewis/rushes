@@ -226,7 +226,7 @@ describe('StylePanel', () => {
     render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
     const menu = within(await screen.findByTestId('style-menu'));
     expect(screen.getByTestId('style-menu')).not.toHaveAttribute('open');
-    expect(menu.getByText(/3 December 2026, 10:15/)).toHaveTextContent(/Before: set (Caption size|captions\.size)/);
+    expect(menu.getByText(/3 December 2026, 10:15/)).toHaveTextContent(/Before: (Caption size|captions\.size) changed/);
     await fireEvent.click(menu.getByRole('button', { name: 'Go back to version 1', hidden: true }));
     expect((c as unknown as { restoreProfile: unknown }).restoreProfile).toHaveBeenCalledWith('mine', 1);
     await fireEvent.click(menu.getByRole('button', { name: 'Export mine', hidden: true }));

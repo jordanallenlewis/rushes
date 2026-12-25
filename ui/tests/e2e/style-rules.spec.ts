@@ -100,7 +100,7 @@ test('transitions and locks are set in the look, and the menu holds history and 
   await expect(page.getByRole('button', { name: 'Go back to version 1' })).toBeHidden();
   await page.getByTestId('style-menu').locator('summary').click();
   await expect(page.getByRole('button', { name: 'Go back to version 1' })).toBeVisible();
-  await expect(page.getByTestId('style-menu')).toContainText('Before: set Caption size'); // never the key
+  await expect(page.getByTestId('style-menu')).toContainText('Before: Caption size changed'); // never the key
   const files = Promise.all([page.waitForEvent('download')]);
   await page.getByRole('button', { name: /^Export/ }).click();
   expect((await files)[0].suggestedFilename()).toMatch(/^mine\./);

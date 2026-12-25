@@ -11,7 +11,15 @@
   // 20261225T154812Z -> a date `when` reads
   const day = (at: string) => when(at.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, '$1-$2-$3T$4:$5:$6Z'));
   const clock = (at: string) => at.replace(/^\d{8}T(\d\d)(\d\d)\d\dZ$/, '$1:$2');
-  const why = (v: ProfileVersion) => (v.reason ? `Before: ${v.reason.replace(/^rushes profile (\w+) --write/, '$1').replace(/^rules: /, '').replace(/\b[a-z_]+\.[a-z_]+(\.[a-z_]+)*\b/g, (k) => nameOf(k))}` : 'No reason given');
+  // the reasons of rule changes, one word each, as people say them
+  const DONE: Record<string, string> = { set: 'changed', off: 'switched off', on: 'switched on', undo: 'undone', remove: 'taken out', lock: 'locked', unlock: 'unlocked' };
+  const plain = (key: string) => nameOf(key).replace(/ \([^)]*\)$/, ''); // without the unit of the raw value
+  const named = (text: string) => text.replace(/\b[a-z_]+\.[a-z_]+(\.[a-z_]+)*\b/g, plain);
+  function why(v: ProfileVersion): string {
+    if (!v.reason) return 'No reason given';
+    if (!v.reason.startsWith('rules: ')) return `Before: ${named(v.reason.replace(/^rushes profile (\w+) --write/, '$1'))}`;
+    return `Before: ${v.reason.slice(7).split('; ').map((x) => { const [did, ...keys] = x.split(' '); return DONE[did] ? `${named(keys.join(' '))} ${DONE[did]}` : named(x); }).join('; ')}`;
+  }
   function save(name: string, text: string) {
     const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
