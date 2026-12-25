@@ -251,6 +251,11 @@ def test_one_piece_at_a_time_reckons_with_the_heaviest(ctx, tmp_path, monkeypatc
     ctx.room_gb = lambda: 1.5 * light / 1000
     assert several.plan(ctx, ws, S, 12.0) == several.Plan(ws, 1, 1, 12.0)
     assert several.plan(ctx, [ws[0]], S, 12.0).threads is None
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: 0)  # other programs took it
+    assert several.plan(ctx, [ws[0]], S, 12.0).threads == 1
+    monkeypatch.setattr(several, "THREADS", 2)
+    ctx.room_gb = lambda: 2.5 * several.window_mb(ws[1], S, 12.0, 2) / 1000  # side by side too: two of the heaviest
+    assert several.plan(ctx, ws, S, 12.0).jobs == 2
 
 
 def test_a_piece_that_starts_alone_gets_the_threads_that_fit(ctx, tmp_path, monkeypatch):

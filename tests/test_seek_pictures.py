@@ -19,7 +19,7 @@ from rushes.render.windows import Window
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg missing")
 W, H, FPS, N = 160, 96, 30.0, 10
 # ten pictures a second for a second, then one every 1.5 s: with B-frames a keyframe is decoded seconds before it is shown
-GAPS = [i / 10 for i in range(10)] + [1 + 1.5 * i for i in range(16)]
+GAPS = [i / 10 for i in range(10)] + [1 + 1.5 * i for i in range(60)]  # many: near its end an H.264 file is read from earlier on
 X264 = ("libx264", "-pix_fmt", "yuv420p")
 B = (*X264, "-g", 8, "-bf", 3)
 
@@ -63,7 +63,7 @@ def window(path: Path, f0: int, dst: Path, n: int = N) -> list[int]:
     return read("-i", dst)
 
 
-def check(rec: Path, tmp_path: Path, monkeypatch, step: int = 47) -> None:
+def check(rec: Path, tmp_path: Path, monkeypatch, step: int = 149) -> None:
     """Every ``step`` frames and at the very end, and without a second attempt: the first read is right."""
     monkeypatch.setattr(compose, "_held_to_the_end", lambda w, s: pytest.fail(f"window {s.base} came out short"))
     want = from_the_start(rec)
@@ -81,7 +81,7 @@ def test_b_frames_and_long_gaps(tmp_path, monkeypatch, name):
     "options",
     [
         ("-ss", 0.45, "-i", "SRC", "-c", "copy"),  # starts inside a group: an edit list skips what is before
-        ("-itsoffset", 1.7, "-i", "SRC", "-f", "lavfi", "-i", "sine=d=26", "-map", 0, "-map", 1, "-c:v", "copy"),  # begins late
+        ("-itsoffset", 1.7, "-i", "SRC", "-f", "lavfi", "-i", "sine=d=92", "-map", 0, "-map", 1, "-c:v", "copy"),  # begins late
         ("-i", "SRC", "-c", "copy", "-use_editlist", 0),
         ("-i", "SRC", "-c", "copy", "-movflags", "negative_cts_offsets"),
         ("-i", "SRC", "-c", "copy", "-movflags", "frag_keyframe+empty_moov"),
@@ -93,17 +93,17 @@ def test_edit_lists_and_offsets(tmp_path, monkeypatch, options, suffix):
     src = record(tmp_path / "src.mp4")
     rec = tmp_path / f"rec{suffix}"
     _ff(*(src if o == "SRC" else o for o in options), rec)
-    check(rec, tmp_path, monkeypatch, 61)
+    check(rec, tmp_path, monkeypatch, 211)
 
 
-@pytest.mark.parametrize("name", ["a.mp4", "a.mkv"])
+@pytest.mark.parametrize("name", ["a.mp4", "a.mkv", "a.ts"])
 @pytest.mark.parametrize(
     "params", ["keyint=12:bframes=3:open-gop=1", "keyint=3:min-keyint=1:bframes=3:open-gop=1", "keyint=10:intra-refresh=1"]
 )
 def test_keyframes_that_are_no_clean_start(tmp_path, monkeypatch, name, params):
     """An open group (the decoder loses the file's last picture when it starts too near to the end), and pictures renewed
     strip by strip: FFmpeg calls the first of a round a keyframe, and drops all pictures until the round is over."""
-    check(record(tmp_path / name, (*X264, "-x264-params", params)), tmp_path, monkeypatch, 61)
+    check(record(tmp_path / name, (*X264, "-x264-params", params)), tmp_path, monkeypatch, 211)
 
 
 @pytest.mark.parametrize("name, codec", [("a.avi", B), ("a.mxf", ("mpeg2video", "-g", 12, "-bf", 2, "-q:v", 2))])
@@ -113,11 +113,25 @@ def test_containers_that_count_in_frames(tmp_path, monkeypatch, name, codec):
     check(tmp_path / name, tmp_path, monkeypatch, 23)
 
 
+@pytest.mark.parametrize(
+    "name, codec",
+    [
+        ("a.mp4", ("libx265", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error:keyint=12:bframes=3:open-gop=1")),
+        ("a.mkv", ("libx265", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error:keyint=12:bframes=3:open-gop=1")),
+        ("b.mp4", ("mpeg4", "-pix_fmt", "yuv420p", "-g", 12, "-bf", 2, "-q:v", 2)),
+        ("a.webm", ("libvpx-vp9", "-pix_fmt", "yuv420p", "-g", 10, "-deadline", "realtime", "-cpu-used", 8)),
+    ],
+    ids=["hevc-mp4", "hevc-mkv", "mpeg4-mp4", "webm"],
+)
+def test_other_codecs(tmp_path, monkeypatch, name, codec):
+    check(record(tmp_path / name, codec), tmp_path, monkeypatch)
+
+
 def test_the_steps_beside_the_render_read_them_too(tmp_path):
     """Matte, skin, bokeh and the close-ups all read through `media.conformed_read`."""
     rec = record(tmp_path / "a.mp4")
     want = from_the_start(rec)
-    for f0 in range(31, len(want) - N, 47):
+    for f0 in range(31, len(want) - N, 211):
         got = numbers(b"".join(f[:, :, 1].tobytes() for f in decode_range(rec, f0, f0 + N, FPS)))
         change = [a != b for a, b in zip(got, got[1:])]  # (full range: other levels, the same changes)
         assert change == [a != b for a, b in zip(want[f0:], want[f0 + 1 : f0 + N])], f0

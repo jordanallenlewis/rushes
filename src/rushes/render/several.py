@@ -138,7 +138,7 @@ def plan(ctx: Ctx, windows: list[Window], sources: WindowSources, read_mb: ReadM
         jobs = max(1, min(jobs, int(CARD_SHARE * memory[0] * 1.048576 // most)))
     if jobs == 1:
         # as it always was, unless that many decoder threads would not fit: then fewer pictures are held
-        free = max(window_mb(w, sources, read_mb, share + 1) for w in windows) <= ctx.memory_room_gb() * 1000
+        free = max(window_mb(w, sources, read_mb, share + 1) for w in windows) <= _Room(ctx).limit()
         return Plan(windows, 1, None if free else 1, read_mb)
     return Plan(parts, jobs, max(THREADS, ceil(share / jobs)), read_mb)
 
@@ -187,8 +187,11 @@ class _Room:
     def threads_alone(self, reckon: Callable[[int], float], most: int) -> int:
         """Threads for a window that starts with none beside it. It runs however little memory there is, so with less than
         it is reckoned to take (``reckon(threads)``) it gets fewer: each holds pictures of its own."""
-        limit = min(self.ctx.memory_room_gb() * 1000, self.unused())
-        return next((k for k in range(most, 1, -1) if reckon(k) * self.ratio <= limit), 1)
+        return next((k for k in range(most, 1, -1) if reckon(k) * self.ratio <= self.limit()), 1)
+
+    def limit(self) -> float:
+        """MB a window may take that has none beside it."""
+        return min(self.ctx.memory_room_gb() * 1000, self.unused())
 
 
 def compose_all(

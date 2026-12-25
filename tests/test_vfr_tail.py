@@ -131,7 +131,7 @@ def test_a_window_past_the_last_picture_holds_it_and_says_so(tmp_path, monkeypat
 def test_a_plan_far_past_the_end_of_a_recording_fails(tmp_path, name):
     """A recording replaced by a shorter one: no finished video that shows a still where the rest should be."""
     rec = screen(tmp_path / name, 9.3)
-    for f0, n, hold in ((6000, 60, False), (270, 90, False), (6000, 60, True), (0, 6000, False)):
+    for f0, n, hold in ((6000, 60, False), (270, 30, False), (6000, 60, True), (0, 6000, False)):
         S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source(str(rec), f0, n, hold=hold))])
         with pytest.raises(StageFailed, match=f"needs {name} up to .* but it is 9.3 s long") as e:
             compose_window(Window(0, n / FPS, 0, n, ()), S, None, mezzanine_encoder("ffv1", "yuv420p"), tmp_path / "w.mkv")
@@ -214,10 +214,14 @@ def test_an_edit_to_the_end_of_a_screen_recording_renders(tmp_path, monkeypatch,
     master = json.loads(ctx.o("master.json").read_text())
     assert master["path"] == path
     assert not [m for m in noticed if "last picture is held" in m]  # planned by the ingest, and said there
-    if path == "windows":  # an older version's project does not know where the picture ends
-        ctx.w("ingest.json").write_text(json.dumps({k: v for k, v in ing.items() if k != "picture_end"}))
+    # an older version's project does not know where the picture ends
+    ctx.w("ingest.json").write_text(json.dumps({k: v for k, v in ing.items() if k != "picture_end"}))
+    render(ctx)
+    assert count_frames(ctx.o("master.mp4")) == round(runtime * fps)
+    assert len([m for m in noticed if "screen.mkv ends at 9.2" in m]) == 1
+    screen(take / "screen.mkv", 5, TIMES[:6])  # replaced by a shorter one behind the project's back
+    with pytest.raises(StageFailed, match="needs screen.mkv up to 10.0 s, but it is 5.0 s long"):
         render(ctx)
-        assert len([m for m in noticed if "screen.mkv ends at 9.2" in m]) == 1
     assert count_frames(ctx.o("master.mp4")) == master["frames"] == round(runtime * fps)
 
 

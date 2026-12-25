@@ -45,6 +45,7 @@ from ..render.compose import (
     held_runs,
     hold_frame,
     join_audio,
+    runs_past,
     soften_part_join,
 )
 from ..render.moves_io import load_dissolves, load_segments, moves_input
@@ -691,6 +692,13 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
     }
 
 
+def _picture_ends_early(ing: dict, edl: dict) -> bool:
+    fps = output_fps(edl, ing)
+    runs = fastpath.piece_starts(from_dicts(edl["pieces"], fps), fps, video_offset_s(ing, "main"))
+    last = max((a + (1 if any(held) else n) for a, n, *held in runs), default=0)
+    return runs_past(ing["main"], last, video_tail_clone_frames(ing, "main", fps), fps)
+
+
 def in_source_order(pieces: list[dict]) -> bool:
     """The fast path decodes once, forward: pieces must start in increasing source order."""
     return all(float(a["src0"]) < float(b["src0"]) for a, b in zip(pieces, pieces[1:]))
@@ -766,6 +774,7 @@ def render(ctx: Ctx) -> None:
         and not lead_pad_frames(edl, output_fps(edl, ing))
         and not tail_pad_frames(edl, output_fps(edl, ing))
         and in_source_order(edl["pieces"])
+        and not _picture_ends_early(ing, edl)  # the window path holds the last picture and says so, or says why it cannot
     )
     rd = ctx.w(RENDER_DIR)
     try:

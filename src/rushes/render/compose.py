@@ -430,6 +430,12 @@ def _frames_in(path: str, size: int, mtime_ns: int, fps: float) -> tuple[int, in
     return pictures, max(pictures, ceil((length + PAST_END_S) * fps)), max(length, pictures / fps)
 
 
+def runs_past(path: str, last: int, tail_clone: int, fps: float) -> bool:
+    """Whether a plan that reads ``path`` up to frame ``last`` asks for more than its picture and the planned hold give."""
+    st = Path(path).stat()
+    return last > _frames_in(path, st.st_size, st.st_mtime_ns, fps)[0] + tail_clone
+
+
 def _say_held(held: list[_Held], sources: WindowSources) -> None:
     for h in held:
         text = f"the picture of {Path(h.path).name} ends at {h.ends_s:.2f} s, before its file does; its last picture is held"
