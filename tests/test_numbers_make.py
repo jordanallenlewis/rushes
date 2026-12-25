@@ -101,5 +101,6 @@ def test_the_numbers_wait_for_their_word(tmp_path):
     score = made(tmp_path, "bars", start={"word": "decades"}).score
     words, _ = case("bars")
     said = next(w.t0 for w in words if w.text == "decades")
-    first = min(n["on"][0] for n in score["nodes"] if n["id"].startswith("bar"))
-    assert first == round(said * 30) - round(words[0].t0 * 30) == score["facts"][0]["f"]
+    on = [n["on"][0] for n in score["nodes"] if n["id"].startswith("bar")]
+    assert on.count(0) == 22  # the first of them stand from the start: an axis alone says nothing
+    assert min(f for f in on if f) == round(said * 30) - round(words[0].t0 * 30) == score["facts"][0]["f"]

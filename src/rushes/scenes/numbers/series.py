@@ -2,80 +2,172 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import itertools
 import math
 
 import numpy as np
 
 from ..build import disc
-from .base import AXIS, NAME, NOTE, SETTLE_S, Box, Page, column_shape, paced
+from ..play import digits
+from .base import AXIS, NAME, NOTE, SETTLE_S, SMALLEST, Box, Page, column_shape
+from .doc import Series
+from .table import MOST_DECIMALS
 
-GROW_S = 0.55  # how long one bar takes
+GROW_S = 0.55  # how long one bar takes at least
 BACK = 0.62  # how far what is not talked about goes towards the paper
 WIDEST = 120.0
+THIN = 2.2  # a bar and the air beside it take at least this much
+FEW = 12  # so many rows are named one by one, and have their values on them when nothing is pointed out
+LABEL = 40.0
+WAVE_S, WAVE = 3.2, 0.07  # a faint shade runs through what stands, this long and this strong
+
+
+# ------------------------------------------------------------------------------------------- what the rows are called
+class Names:
+    """What stands under the rows. Rows with names of their own (countries, products) are all named, on up to three lines or
+    turned upwards; years and dates follow one another, so with many of them the first and the last are enough."""
+
+    def __init__(self, p: Page, each: float, room: float):
+        self.p, self.texts = p, p.s.names
+        self.turned, self.rows, self.size = False, None, AXIS
+        self.deep = 2.0 * AXIS  # how far they reach below the picture
+        must = any(not any(c.isdigit() for c in t) for t in self.texts)
+        if not must and len(self.texts) > FEW:
+            return
+        for size in (AXIS, SMALLEST):
+            try:
+                rows = [p.wrap(t, size, 0.94 * each) for t in self.texts]
+            except ValueError:
+                continue
+            if max(map(len, rows)) <= (3 if must else 1):
+                self.rows, self.size, self.deep = rows, size, 2.0 * AXIS + 1.2 * size * (max(map(len, rows)) - 1)
+                return
+        if not must:
+            return
+        long = max(p.wide(t, SMALLEST) for t in self.texts)
+        if each < 1.25 * SMALLEST or long > room:
+            raise ValueError(f"there is no room to name all {len(self.texts)} rows. Show fewer of them, or shorten the names")
+        self.turned, self.size, self.deep = True, SMALLEST, long + 1.1 * AXIS
+
+    def draw(self, xs: list[float], y: float, left: float, right: float, edge: float | None = None) -> None:
+        """Under the points ``xs``, from the line ``y`` on; the first and the last name reach from ``left`` to ``right``."""
+        p = self.p
+        edge = p.area[0] if edge is None else edge
+        if self.turned:
+            for t, x in zip(self.texts, xs):
+                p.text(t, self.size, x, y + 0.5 * AXIS, "quiet", turned=True)
+        elif self.rows:
+            for lines, x in zip(self.rows, xs):
+                for k, t in enumerate(lines):
+                    em = p.wide(t, self.size)
+                    p.text(
+                        t,
+                        self.size,
+                        min(max(x, edge + em / 2), p.area[2] - em / 2),
+                        y + 1.3 * AXIS + 1.2 * self.size * k,
+                        "quiet",
+                        align=0.5,
+                    )
+        else:
+            p.text(self.texts[0], AXIS, left, y + 1.3 * AXIS, "quiet")
+            p.text(self.texts[-1], AXIS, right, y + 1.3 * AXIS, "quiet", align=1.0)
+
+
+def _apart(at: list[float]) -> float:
+    """The least distance of two rows, as a share of the way from the first to the last."""
+    return min(b - a for a, b in zip(at, at[1:])) / (at[-1] - at[0])
 
 
 class Bars:
-    """One bar a row, on a zero line, with the first and the last row named under them."""
+    """One bar a row, on a zero line. A year without a value keeps its empty place."""
 
-    def __init__(self, p: Page, roles: tuple[str, str] = ("mark", "cool")):
+    def __init__(self, p: Page, roles: tuple[str, str] = ("mark", "cool"), values: bool = False):
         self.p, s = p, p.s
         self.values = [float(s.value(k) or 0.0) for k in range(len(s.rows))]
-        x0, _, x1, _ = p.area
-        self.each = (x1 - x0) / len(self.values)
-        self.wide = min(WIDEST, max(2.0, self.each - 3.0) if self.each < 12 else 0.76 * self.each)
-        self.x = [x0 + (k + 0.5) * self.each for k in range(len(self.values))]
+        x0, y0, x1, y1 = p.area
+        at = list(s.at)
+        if s.table.column(s.x).months:  # months are as wide as one another
+            at = [float(d.year * 12 + d.month) for d in (dt.date.fromordinal(int(a)) for a in at)]
+        near = _apart(at)
+        self.each = (x1 - x0) * near / (1 + near)
+        if self.each < THIN:
+            raise ValueError(
+                f"{len(at)} rows are too many for bars, or some lie too close together. Show a part of them (from, to), or draw lines"
+            )
+        self.wide = min(WIDEST, max(1.5, self.each - 3.0) if self.each < 12 else 0.76 * self.each)
+        self.x = [x0 + self.each / 2 + (a - at[0]) / (at[-1] - at[0]) * (x1 - x0 - self.each) for a in at]
         self.roles = roles
         self.role = lambda k: self.roles[self.values[k] < 0]
         self.faded: dict[int, float] = {}  # rows that begin stepped back
         self.nodes: list[dict] = []
+        self.under = Names(p, self.each, 0.36 * (y1 - y0))
+        self.labels = [p.write(v) for v in self.values] if values and len(at) <= FEW else []
+        if self.labels and max(p.wide(t, LABEL, True) for t in self.labels) > 0.98 * self.each:
+            self.labels = []
 
     def fit(self, top: float) -> None:
         """Between ``top`` and the names under the bars."""
-        p = self.p
-        self.low = p.foot - 2.0 * AXIS
+        p, air = self.p, 1.25 * LABEL if self.labels else 0.0
+        self.low = p.foot - self.under.deep - (air if min(self.values) < 0 else 0.0)
         hi, lo = max(0.0, *self.values), min(0.0, *self.values)
         if hi == lo:
             raise ValueError("every value is zero")
-        self.one = (self.low - top) / (hi - lo)
-        self.zero = top + hi * self.one
+        self.one = (self.low - top - air) / (hi - lo)
+        self.zero = top + air + hi * self.one
 
     def tip(self, k: int) -> float:
         return self.zero - self.values[k] * self.one
 
     def boxes(self) -> list[Box]:
-        w = self.wide / 2
-        rows = [(x - w, min(self.zero, t), x + w, max(self.zero, t)) for x, t in zip(self.x, map(self.tip, range(len(self.x))))]
+        w, air = self.wide / 2, 1.25 * LABEL if self.labels else 0.0
+        if self.labels:
+            w = max(w, max(self.p.wide(t, LABEL, True) for t in self.labels) / 2)
+        rows = [
+            (x - w, min(self.zero, t) - (air if v >= 0 else 0), x + w, max(self.zero, t) + (air if v < 0 else 0))
+            for x, t, v in zip(self.x, map(self.tip, range(len(self.x))), self.values)
+        ]
         return [*rows, (self.p.area[0], self.zero - 2, self.p.area[2], self.zero + 2)]
 
     def clear(self, head: Box) -> bool:
-        return not any(a < head[2] + 40 and b < head[3] + 26 and d > head[1] for a, b, _, d in self.boxes()[:-1])
+        """No bar comes near the title."""
+        return not any(a < head[2] + 40 and b < head[3] + 24 for a, b, _, _ in self.boxes())
 
-    def draw(self, f0: float, f1: float) -> None:
-        p = self.p
-        d = p.when.fr(GROW_S)
-        for k, f in enumerate(paced(len(self.values), f0, max(f0, f1 - d)).round(1)):
+    def draw(self, marks: list[int]) -> None:
+        """The bars come from left to right, each growing from the zero line; the first ones stand on the first frame."""
+        p, n = self.p, len(self.values)
+        done, p.spans = p.when.arrive(n, marks)
+        for k in range(n):
             flat, full = column_shape(self.x[k], self.wide, self.zero, self.tip(k))
+            f, d = float(done[k]), 0.0
+            if f >= 0:
+                begin = next(a for a, b in p.spans if a <= f <= b + 1e-6)
+                near = f - max(begin, float(done[k - 1]) if k else begin)  # with few bars one grows all the while
+                d = max(p.when.fr(GROW_S), 1.15 * near)
+                f = max(begin, f - d)
+                d = max(1.0, float(done[k]) - f)
+            grow = (
+                [[round(f, 1), 0.0, "lin"], [round(f + d, 1), 1.0, "out" if d < p.when.fr(1.2) else "io"]]
+                if f >= 0
+                else [[0, 1.0, "lin"]]
+            )
             node = p.add({
-                "id": p.id("bar"), "kind": "turn", "pairs": [[flat, full]], "u": [[f, 0.0, "lin"], [f + d, 1.0, "out"]], "width": 0,
+                "id": p.id("bar"), "kind": "turn", "pairs": [[flat, full]], "u": grow, "width": 0,
                 "x": [[0, 0.0, "lin"]], "y": [[0, 0.0, "lin"]], "s": [[0, 1.0, "lin"]], "fill": self.role(k), "line": "ink",
-                "mix": [["paper", [[0, self.faded.get(k, 0.0), "lin"]]]], "on": [int(f), p.when.frames],
+                "mix": [["paper", [[0, self.faded.get(k, 0.0), "lin"]]]], "on": [int(max(0, f)), p.when.frames],
             })  # fmt: skip
             p.stands_for(node, "bar", k)
             self.nodes.append(node)
+            if self.labels:
+                v = self.values[k]
+                y = self.tip(k) - 0.32 * LABEL if v >= 0 else self.tip(k) + 1.05 * LABEL
+                made = p.text(self.labels[k], LABEL, self.x[k], y, bold=True, f=max(0.0, f + 0.55 * d), align=0.5)
+                p.stands_for(made, "text", k, format=p.format())
         p.scale = {"zero": self.zero, "one": self.one}
         p.hair([p.area[0], self.zero, p.area[2], self.zero])
 
     def names(self) -> None:
-        """What the rows are called: all of them when they are few, else the first and the last."""
-        p, s, n = self.p, self.p.s, len(self.values)
-        y = self.low + 1.3 * AXIS
-        if n <= 12 and all(p.wide(t, AXIS) < 0.94 * self.each for t in s.names):
-            for t, x in zip(s.names, self.x):
-                p.text(t, AXIS, x, y, "quiet", align=0.5)
-            return
-        p.text(s.names[0], AXIS, self.x[0] - self.wide / 2, y, "quiet")
-        p.text(s.names[-1], AXIS, self.x[-1] + self.wide / 2, y, "quiet", align=1.0)
+        self.under.draw(self.x, self.p.foot - self.under.deep, self.x[0] - self.wide / 2, self.x[-1] + self.wide / 2)
 
     def back(self, but: set[int], f: float) -> None:
         """Everything steps back, except the rows ``but``."""
@@ -86,38 +178,66 @@ class Bars:
             if to != now:
                 track += [[f, now, "lin"], [f + d, to, "io"]]
 
+    def wave(self) -> None:
+        """While no bar comes, a shade runs through the ones that stand."""
+        p, n = self.p, max(1, len(self.nodes) - 1)
+        for a, b in p.quiet():
+            b -= p.when.fr(0.3)  # and is gone on the last frames
+            one = max(p.when.fr(WAVE_S), (b - a) / 12)
+            times = max(1, math.ceil((b - a) / one))
+            for k, node in enumerate(self.nodes):
+                if node["on"][0] > a:
+                    continue
+                if len(node["mix"]) == 1:
+                    node["mix"].append(["ink", [[0, 0.0, "lin"]]])
+                for i in range(times):
+                    f = a + (i + 0.62 * k / n) * one
+                    node["mix"][1][1] += [
+                        [round(f, 1), 0.0, "lin"],
+                        [round(f + 0.19 * one, 1), WAVE, "io"],
+                        [round(f + 0.38 * one, 1), 0.0, "io"],
+                    ]
+
 
 def bars(p: Page) -> None:
     x0, y0, x1, _ = p.area
     head = p.head(0.62 * (x1 - x0) if not p.tall else x1 - x0)
-    b = Bars(p)
-    f0, f1 = p.when.sweep()
+    alone = not p.s.marks
+    b = Bars(p, values=alone)
+    own = []
+    if alone and not b.labels:  # with nothing pointed out, the picture ends on its last value
+        own = [{"k": len(b.values) - 1}]
     # as high as the title lets them: low bars leave the title its place, and high ones stand beside it
-    texts, nodes = list(p.texts), len(p.nodes)
-    for top in [*np.linspace(y0 + 10, head[3] + 40, 6), None]:
-        if top is None:
-            raise ValueError("there is no room for what is pointed out. Point out less, or show fewer rows")
-        b.fit(float(top))
+    texts, nodes, shapes = list(p.texts), len(p.nodes), dict(p.shapes)
+    last = p.when.last()
+    marked: list[int] = []
+    tries = [(float(t), own) for t in np.linspace(y0 + 10, head[3] + 40, 6)]
+    if own:
+        tries += [(head[3] + 40, [])]  # without that value rather than without a picture
+    for top, more in tries:
+        b.fit(top)
         if not b.clear(head):
             continue
         try:
             b.names()
-            marked = [_mark(p, b, m, f) for m, f in zip(p.s.marks, p.when.marks)]
+            marked = [_mark(p, b, m, f) for m, f in zip([*p.s.marks, *more], [*p.when.marks, *([last] if more else [])])]
             break
         except ValueError:
-            if top == head[3] + 40:
+            if (top, more) == tries[-1]:
                 raise
-            for n in p.nodes[nodes:]:
-                p.shapes.pop(n.get("shape", ""), None)
             p.texts, p.nodes[nodes:], p.drawn[:] = list(texts), [], []
+            p.shapes = dict(shapes)
+    else:
+        raise ValueError("there is no room for what is pointed out. Point out less, or show fewer rows")
     told = p.nodes[nodes:]
     p.nodes[nodes:] = []  # the bars lie under what is written
-    b.draw(f0, f1)
+    b.draw([m["k"] for m in p.s.marks])
     p.nodes += told
-    p.happens("start", f0)
+    p.happens("start", p.spans[0][0] if p.spans else 0.0)
     for so_far, f in zip(itertools.accumulate([{k} for k in marked], set.union), p.when.marks):
         b.back(so_far, f)
         p.happens("mark", f)
+    b.wave()
 
 
 def _mark(p: Page, b: Bars, m: dict, f: float) -> int:
@@ -133,10 +253,16 @@ def _mark(p: Page, b: Bars, m: dict, f: float) -> int:
 
 # ------------------------------------------------------------------------------------------------- the highest so far
 class Plane:
-    """Rows from left to right at their values, between ``box``'s sides; the scale need not begin at zero."""
+    """Rows from left to right at their values, between ``box``'s sides; the scale need not begin at zero. What the rows are
+    called stands under the box, which ends higher for it."""
 
     def __init__(self, p: Page, box: Box, columns: list[str]):
-        self.p, self.box, s = p, box, p.s
+        s, wide = p.s, box[2] - box[0]
+        near = _apart(s.at)
+        self.under = Names(p, wide * near / (1 + near), 0.36 * (box[3] - box[1]))
+        inset = wide * near / (1 + near) / 2 if self.under.rows or self.under.turned else 0.0
+        box = (box[0] + inset, box[1], box[2] - inset, box[3] - (self.under.deep - 2.0 * AXIS))
+        self.p, self.box, self.edge = p, box, box[0] - inset
         have = [v for c in columns for k in range(len(s.rows)) if (v := s.value(k, c)) is not None]
         lo, hi = min(have), max(have)
         if hi == lo:
@@ -151,27 +277,46 @@ class Plane:
         return self.zero - value * self.one
 
     def names(self) -> None:
-        p, s = self.p, self.p.s
-        y = self.box[3] + 1.9 * AXIS
-        p.text(s.names[0], AXIS, self.box[0], y, "quiet")
-        p.text(s.names[-1], AXIS, self.box[2], y, "quiet", align=1.0)
+        self.under.draw(self.x, self.box[3] + 0.6 * AXIS, self.box[0], self.box[2], self.edge)
 
-    def dots(self, rows: list[int], frames: np.ndarray, size: float, role: str, column: str = "") -> None:
-        """A dot for each row, there from its frame on."""
+    def dots(self, rows: list[int], at: np.ndarray, size: float, role: str, column: str = "") -> None:
+        """A dot for each row, there from its frame on (``at``; below 0: from the start)."""
         p = self.p
         p.shapes[name := f"dot-{role}"] = [[role, [disc(28)]]]
-        at = [[self.x[k], self.y(p.s.value(k, column) or 0.0)] for k in rows]
-        d = p.when.fr(0.3)
+        where = [(self.x[k], self.y(p.s.value(k, column) or 0.0)) for k in rows]
+        d, come = p.when.fr(0.3), at[at >= 0]
+        begin = float(come.min()) if len(come) else 0.0
+        forms: list[dict] = [
+            {
+                "at": 0,
+                "dur": 1,
+                "ease": "lin",
+                "p": [round(v, 2) for (x, y), f in zip(where, at) for v in (x, y, size if f < 0 else 0, 0)],
+            }
+        ]
+        if len(come):
+            forms.append({
+                "at": begin, "dur": d, "ease": "out", "p": [round(v, 2) for x, y in where for v in (x, y, size, 0)],
+                "wait": [round(max(0.0, float(f) - begin), 1) for f in at],
+            })  # fmt: skip
         node = p.add({
-            "id": p.id("dots"), "kind": "many", "shape": name, "crisp": True, "_loose": True, "on": [int(frames.min()), p.when.frames],
-            "forms": [
-                {"at": 0, "dur": 1, "ease": "lin", "p": [round(v, 2) for x, y in at for v in (x, y, 0, 0)]},
-                {"at": float(frames.min()), "dur": d, "ease": "out", "p": [round(v, 2) for x, y in at for v in (x, y, size, 0)],
-                 "wait": [round(float(f - frames.min()), 1) for f in frames]},
-            ],
+            "id": p.id("dots"), "kind": "many", "shape": name, "crisp": True, "_loose": True,
+            "on": [int(begin) if at.min() >= 0 else 0, p.when.frames], "forms": forms,
         })  # fmt: skip
         for n, k in enumerate(rows):
             p.stands_for(node, "dot", k, column, copy=n)
+
+
+def _keys(p: Page, at: np.ndarray, values: list[float], digits: int = 5) -> list[list]:
+    """A track that is at ``values[k]`` on frame ``at[k]``; it waits where no row comes in."""
+    first = max((k for k, f in enumerate(at) if f < 0), default=0)
+    out = [[0.0 if at[0] < 0 else round(float(at[0]), 1), round(values[first], digits), "lin"]]
+    for k in range(first + 1, len(at)):
+        begin = max((a for a, _ in p.spans if a <= at[k]), default=0.0)
+        if out[-1][0] < begin:
+            out.append([round(begin, 1), out[-1][1], "lin"])
+        out.append([round(float(at[k]), 1), round(values[k], digits), "lin"])
+    return out
 
 
 def beside(p: Page, share: float = 0.355, high: float = 420) -> tuple[Box, Box]:
@@ -190,11 +335,10 @@ def record(p: Page) -> None:
     values = [float(s.value(k) or 0.0) for k in range(len(s.rows))]
     words, box = beside(p)
     plane = Plane(p, box, s.y)
-    f0, f1 = p.when.sweep(most=8.0)
-    at = paced(len(values), f0, f1)
+    at, p.spans = p.when.arrive(len(values), [m["k"] for m in s.marks])
+    f0 = p.spans[0][0] if p.spans else 0.0
     tops = [k for k, v in enumerate(values) if k == 0 or v > max(values[:k])]
-    rest = [k for k in range(len(values)) if k not in tops]
-    if rest:
+    if rest := [k for k in range(len(values)) if k not in tops]:
         plane.dots(rest, at[rest], 9.0, "rest")
     # the stairs: level until a row goes higher, then up
     points, shares, high = [(plane.x[0], plane.y(values[0]))], [0.0], values[0]
@@ -204,32 +348,39 @@ def record(p: Page) -> None:
             high = values[k]
             points.append((plane.x[k], plane.y(high)))
         shares.append(float(np.hypot(*np.diff(np.array(points), axis=0).T).sum()))
-    keys = [[round(float(f), 1), round(v / shares[-1], 5), "lin"] for f, v in zip(at, shares)]
     line = p.add({
         "id": p.id("line"), "kind": "line", "points": [round(v, 2) for q in points for v in q], "width": 8.0, "colour": "mark",
-        "a": [[0, 0.0, "lin"]], "b": keys, "on": [int(f0), p.when.frames],
+        "a": [[0, 0.0, "lin"]], "b": _keys(p, at, [v / shares[-1] for v in shares]),
     })  # fmt: skip
     p.stands_for(line, "stairs", 0)
     plane.dots(tops, at[tops], 15.0, "mark")
+    rings = []
+    for a, b in p.quiet():  # while nothing comes in: round the highest so far
+        k = max(k for k in tops if at[k] <= a)
+        rings.append((plane.x[k], plane.y(values[k])))
+        p.ring(*rings[-1], a, b)
     plane.names()
     # the counter: only ever on a value that was the highest
-    steps = [float(math.floor(at[k])) for k in tops]
+    seen = max(n for n, k in enumerate(tops) if at[k] < 0)
+    steps = [max(0.0, float(math.floor(at[k]))) for k in tops][seen:]
+    shown = tops[seen:]
     fmt = p.format()
-    em = max(p.wide(p.write(values[k]), 1.0, True) for k in tops)
+    em = max(p.wide(p.write(values[k]), 1.0, True) for k in shown)
     size = min(200.0, (words[2] - words[0]) / em)
     low = words[3] - 104.0
-    said = p.text("Highest so far", NAME, words[0], low - 0.74 * size - 0.75 * NAME, "quiet", f=f0)
+    said = p.text("Highest so far", NAME, words[0], low - 0.74 * size - 0.75 * NAME, "quiet")
     number = p.number(
-        [[f, values[k], "hold"] for f, k in zip(steps, tops)], fmt, size, words[0], low, [values[k] for k in tops], f0
+        [[f, values[k], "hold"] for f, k in zip(steps, shown)], fmt, size, words[0], low, [values[k] for k in shown]
     )
-    p.stands_for(number, "counter", 0, rows=[s.rows[k] for k in tops], frames=steps)
-    p.ticker([s.names[k] for k in tops], steps, 56.0, words[0] + 4, low + 84.0, f0)
+    p.stands_for(number, "counter", 0, rows=[s.rows[k] for k in shown], frames=steps)
+    p.ticker([s.names[k] for k in shown], steps, 56.0, words[0] + 4, low + 84.0, 0.0)
     if said["y"][0][1] - NAME < words[1]:
         raise ValueError("the title and the note leave no room for the counter. Make them shorter")
     p.happens("start", f0)
     for m, f in zip(s.marks, p.when.marks):
         k = m["k"]
         near = [(x - 14, y - 14, x + 14, y + 14) for x, y in ((plane.x[i], plane.y(v)) for i, v in enumerate(values))]
+        near += [(x - 38, y - 38, x + 38, y + 38) for x, y in rings]
         name = f"{s.names[k]}, {m['label']}" if m.get("label") else s.names[k]
         made = p.callout(p.write(values[k]), name, (plane.x[k], plane.y(values[k])), box, [*near, *_along(points)], f)
         p.stands_for(made[0], "text", k, format=fmt)
@@ -255,15 +406,16 @@ def averages(p: Page) -> None:
     x0, y0, x1, _ = p.area
     head = p.head(0.62 * (x1 - x0) if not p.tall else x1 - x0)
     b = Bars(p)
-    f0, f1 = p.when.sweep(most=2.5)
     b.fit(head[3] + (40 if p.tall else 60))
     b.names()
     mine = {k: n for n, g in enumerate(s.groups) for k in g["rows"]}
     b.role = lambda k: ("cool", "mark")[mine[k]] if k in mine else "rest"
     b.faded = {k: BACK for k in mine}
-    b.draw(f0, f1)
-    p.happens("start", f0)
-    d = p.when.fr(SETTLE_S)
+    b.draw([g["rows"][-1] for g in s.groups])
+    p.happens("start", p.spans[0][0] if p.spans else 0.0)
+    d, fmt = p.when.fr(SETTLE_S), p.format()
+    if s.most is None:  # the average of 1 and 2 is no whole number
+        fmt["decimals"] = min(MOST_DECIMALS, fmt["decimals"] + 1)
     for g, f in zip(s.groups, p.when.marks):
         for k in g["rows"]:
             b.nodes[k]["mix"][0][1] += [[f, BACK, "lin"], [f + d, 0.25, "io"]]
@@ -272,23 +424,34 @@ def averages(p: Page) -> None:
         p.stands_for(line, "level", g["rows"][0], rows=[s.rows[k] for k in g["rows"]])
         name = f"average {g['names'][0]} to {g['names'][1]}"
         made = p.callout(
-            p.write(g["mean"]), f"{g['label']}, {name}" if g.get("label") else name, ((left + right) / 2, y),
+            digits({"format": fmt}, g["mean"]), f"{g['label']}, {name}" if g.get("label") else name, ((left + right) / 2, y),
             (x0, y0, x1, p.foot - NOTE), [*b.boxes(), (left, y - 8, right, y + 8)], f + p.when.fr(0.1),
         )  # fmt: skip
-        p.stands_for(made[0], "mean", g["rows"][0], rows=[s.rows[k] for k in g["rows"]], format=p.format())
+        p.stands_for(made[0], "mean", g["rows"][0], rows=[s.rows[k] for k in g["rows"]], format=fmt)
         p.happens("group", f)
+    b.wave()
 
 
 # --------------------------------------------------------------------------------------------------------------- lines
 COLOURS = ("mark", "cool", "ink", "hair")
 
 
+def _runs(s: Series, column: str) -> list[list[int]]:
+    """The rows of a column that follow one another; a gap in the file parts them."""
+    out: list[list[int]] = [[]]
+    for k in range(len(s.rows)):
+        if s.value(k, column) is None:
+            out.append([])
+        else:
+            out[-1].append(k)
+    return [r for r in out if r]
+
+
 def lines(p: Page) -> None:
     s, one = p.s, len(p.s.y) == 1
     x0, y0, x1, _ = p.area
     head = p.head(0.62 * (x1 - x0) if not p.tall else x1 - x0)
-    f0, f1 = p.when.sweep()
-    at = paced(len(s.rows), f0, f1)
+    at, p.spans = p.when.arrive(len(s.rows), [m["k"] for m in s.marks])
     ends = [max(k for k in range(len(s.rows)) if s.value(k, c) is not None) for c in s.y]
     side = (
         30.0
@@ -300,58 +463,86 @@ def lines(p: Page) -> None:
     plane = Plane(p, (x0 + 14, head[3] + 70, x1 - side, p.foot - 2.6 * AXIS), s.y)
     plane.names()
     ways: list[Box] = []
+    pens = []
     for n, c in reversed(list(enumerate(s.y))):  # the first column lies on top
-        have = [k for k in range(len(s.rows)) if s.value(k, c) is not None]
-        points = [(plane.x[k], plane.y(s.value(k, c) or 0.0)) for k in have]
-        far = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.array(points), axis=0).T))])
-        keys = [[round(float(at[k]), 1), round(float(v / far[-1]), 5), "lin"] for k, v in zip(have, far)]
-        line = p.add({
-            "id": p.id("line"), "kind": "line", "points": [round(v, 2) for q in points for v in q], "width": 10.0 if n == 0 else 7.0,
-            "colour": COLOURS[n], "a": [[0, 0.0, "lin"]], "b": keys, "on": [int(at[have[0]]), p.when.frames],
-        })  # fmt: skip
-        p.stands_for(line, "line", have[0], c, rows=[s.rows[k] for k in have])
+        wide = 10.0 if n == 0 else 7.0
         p.shapes[f"head-{n}"] = [["paper", [[1.35 * v for v in disc(28)]]], [COLOURS[n], [disc(28)]]]
-        p.add({  # the pen: where the line is now
-            "id": p.id("pen"), "kind": "shape", "shape": f"head-{n}", "on": [int(at[have[0]]), p.when.frames],
-            "x": [[round(float(at[k]), 1), round(q[0], 2), "lin"] for k, q in zip(have, points)],
-            "y": [[round(float(at[k]), 1), round(q[1], 2), "lin"] for k, q in zip(have, points)],
-            "s": [[at[have[0]], 0.0, "lin"], [at[have[0]] + p.when.fr(0.3), 26.0 if n == 0 else 20.0, "out"]],
+        p.shapes[f"point-{n}"] = [[COLOURS[n], [disc(28)]]]
+        runs = _runs(s, c)
+        for run in runs:
+            points = [(plane.x[k], plane.y(s.value(k, c) or 0.0)) for k in run]
+            f = max(0.0, float(at[run[0]]))
+            if len(run) == 1:  # a value between two gaps
+                (px, py), grow = (
+                    points[0],
+                    [[f, 0.0, "lin"], [f + p.when.fr(0.3), 2.0 * wide, "out"]] if f else [[0, 2.0 * wide, "lin"]],
+                )
+                node = p.add({
+                    "id": p.id("point"), "kind": "shape", "shape": f"point-{n}", "on": [int(f), p.when.frames], "x": [[0, round(px, 2), "lin"]],
+                    "y": [[0, round(py, 2), "lin"]], "s": grow,
+                })  # fmt: skip
+                p.stands_for(node, "point", run[0], c)
+                ways.append((px - wide, py - wide, px + wide, py + wide))
+                continue
+            far = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.array(points), axis=0).T))])
+            line = p.add({
+                "id": p.id("line"), "kind": "line", "points": [round(v, 2) for q in points for v in q], "width": wide,
+                "colour": COLOURS[n], "a": [[0, 0.0, "lin"]], "b": _keys(p, at[run], [float(v / far[-1]) for v in far]),
+                "on": [int(f), p.when.frames],
+            })  # fmt: skip
+            p.stands_for(line, "line", run[0], c, rows=[s.rows[k] for k in run])
+            ways += _along(points)
+        have = [k for run in runs for k in run]
+        where = [(plane.x[k], plane.y(s.value(k, c) or 0.0)) for k in have]
+        f = float(at[have[0]])
+        size = 26.0 if n == 0 else 20.0
+        pens.append({  # the pen: where the line is now
+            "id": p.id("pen"), "_pen": True, "kind": "shape", "shape": f"head-{n}", "on": [int(max(0.0, f)), p.when.frames],
+            "x": _keys(p, at[have], [q[0] for q in where], 2), "y": _keys(p, at[have], [q[1] for q in where], 2),
+            "s": [[f, 0.0, "lin"], [f + p.when.fr(0.3), size, "out"]] if f >= 0 else [[0, size, "lin"]],
         })  # fmt: skip
-        ways += _along(points)
-    p.happens("start", f0)
-    fmt = p.format()
-    if one and (v := s.value(0)) is not None:  # where the line begins, above or below it, when there is room
-        first = p.write(v)
-        right, y = x0 + p.wide(first, 44.0, True), plane.y(v)
-        near = [q for q in ways if q[0] < right + 24]
-        spots = [(top, top + 44.0) for top in (y - 82, y - 110, y + 32, y + 60)]
-        for top, low in spots:
-            if low < plane.box[3] + 6 and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head]):
-                made = p.text(first, 44.0, x0, low - 6, bold=True, f=f0 + p.when.fr(0.2))
-                p.stands_for(made, "text", 0, format=fmt)
-                break
-    if not one:
-        _ends(p, plane, ends, f1)
+        if n == 0:
+            first = (at[have], where)
+    p.happens("start", p.spans[0][0] if p.spans else 0.0)
     if one and not s.marks:  # one line alone ends on its last value
         s.marks.append({"k": len(s.rows) - 1})
-        p.when.marks.append(f1)
-    for m, f in zip(s.marks, p.when.marks):
+        p.when.marks.append(float(at[-1]))
+    tips = [(plane.x[m["k"]], plane.y(s.value(m["k"]) or 0.0)) for m in s.marks]
+    rings = []
+    for a, b in p.quiet():  # while no row comes in: round what was pointed out last, or where the line is
+        n = max((n for n, f in enumerate(p.when.marks) if f <= a + 1), default=None)
+        rings.append(tips[n] if n is not None and tips else first[1][max(0, int((first[0] <= a).sum()) - 1)])
+        p.ring(*rings[-1], a, b, 34.0)
+    for pen in pens:
+        p.add(pen)
+    if one and (v := s.value(0)) is not None:  # where the line begins, above or below it, when there is room
+        begin = p.write(v)
+        right, y = max(x0, plane.x[0] - 14) + p.wide(begin, 44.0, True), plane.y(v)
+        near = [q for q in ways if q[0] < right + 24]
+        spots = [(top, top + 44.0) for top in (y - 90, y - 118, y + 38, y + 66)]
+        for top, low in spots:
+            if low < plane.box[3] + 6 and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head]):
+                made = p.text(begin, 44.0, right - p.wide(begin, 44.0, True), low - 6, bold=True)
+                p.stands_for(made, "text", 0, format=p.format())
+                break
+    if not one:
+        _ends(p, plane, ends, float(at[-1]))
+    round_it = [(x - 38, y - 38, x + 38, y + 38) for x, y in rings]
+    for m, f, tip in zip(s.marks, p.when.marks, tips):
         k = m["k"]
         if (v := s.value(k)) is None:
             raise ValueError(f"{s.names[k]} has no value to point at")
         name = f"{s.names[k]}, {m['label']}" if m.get("label") else s.names[k]
-        tip = (plane.x[k], plane.y(v))
         made = p.callout(
             p.write(v),
             name,
             (tip[0] - 16, tip[1]),
-            (x0, y0, x1, p.foot - 2.6 * AXIS),
-            [*ways, (tip[0] - 22, tip[1] - 22, tip[0] + 22, tip[1] + 22)],
+            (x0, y0, x1, plane.box[3]),
+            [*ways, *round_it, (tip[0] - 22, tip[1] - 22, tip[0] + 22, tip[1] + 22)],
             f,
         )
-        p.stands_for(made[0], "text", k, format=fmt)
+        p.stands_for(made[0], "text", k, format=p.format())
         if k != len(s.rows) - 1:
-            p.shapes.setdefault("head-0", [["mark", [disc(28)]]])
             p.add({"id": p.id("spot"), "kind": "shape", "shape": "head-0", "on": [int(f), p.when.frames], "x": [[0, tip[0], "lin"]],
                    "y": [[0, tip[1], "lin"]], "s": [[f, 0.0, "lin"], [f + p.when.fr(0.3), 30.0, "back"]]})  # fmt: skip
         p.happens("mark", f)

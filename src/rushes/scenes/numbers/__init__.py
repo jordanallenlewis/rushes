@@ -29,7 +29,8 @@ BUILD: dict[str, base.Builder] = {
     "map": places.flat,
     "globe": places.globe,
 }
-NEAR_S = 0.25
+NEAR_S = 0.25  # a word that was heard again may have moved so far
+SAME_S = 0.03  # and one that was not, so far
 AFTER_S = 0.1  # the picture stays this long after its last word
 
 __all__ = ["BUILD", "D", "T", "build", "clock", "is_one", "moments", "place", "read"]
@@ -74,7 +75,7 @@ def place(
     the picture."""
     doc = row["scene"]["data"]
     until = float(row.get("until", row["t"]))
-    inside = [k for k, t in enumerate(took) if float(row["t"]) - NEAR_S <= t <= until + 0.02]
+    inside = [k for k, t in enumerate(took) if float(row["t"]) - SAME_S <= t <= until + SAME_S]
     if not inside:
         return None, "the words it is shown on are not in the video any more"
     runs: list[list[int]] = [[inside[0]]]
@@ -93,14 +94,26 @@ def place(
         return None, "; ".join(wrong)
 
     def on(m: dict) -> int:
-        """The word a moment falls on: its own, or the next one that is still there."""
+        """The word a moment falls on: its own, or, when that was cut, the next one that is still there. Somebody who
+        speaks fast says three words in half a second: the word before is not close enough."""
         if "t" not in m:
             return 0
-        return next((n for n, k in enumerate(run) if took[k] >= float(m["t"]) - NEAR_S), len(run) - 1)
+        t, said = float(m["t"]), Y.bare(str(m.get("word", "")))
+        near = [
+            (abs(took[k] - t), n)
+            for n, k in enumerate(run)
+            if said and abs(took[k] - t) <= NEAR_S and Y.bare(words[k].text) == said
+        ]
+        if near:
+            return min(near)[1]
+        return next((n for n, k in enumerate(run) if took[k] >= t - SAME_S), len(run) - 1)
 
     at = [on(m) for m in moments(doc)]
     last = max([*at, 0])
-    label = max((len(str(m.get("label", "")).split()) + 2 for m in moments(doc)), default=4)
+    rows = D.resolve(doc, table)
+    told = [len(f"{m.get('label', '')} {rows.names[m['k']]}".split()) for m in rows.marks]
+    told += [len(f"{g['label']} average {g['names'][0]} to {g['names'][1]}".split()) for g in rows.groups]
+    label = max(told, default=4)
     need = part[last].t0 + base.SETTLE_S + check.rest(label) + (0.0 if at else 2.0)
     t1 = max(part[-1].t1 + AFTER_S, min(need, stop))
     return plan.Scene(part[0].t0, t1, run[0], run[-1], {"data": doc, "on": at}, 0.0, by), ""

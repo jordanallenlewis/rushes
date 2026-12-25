@@ -4,13 +4,14 @@ years, and how far they reach."""
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 import numpy as np
 
 from .. import shapes as S
 from ..build import disc
-from .base import NAME, SETTLE_S, VALUE, Box, Page, paced
+from .base import LEAST_S, NAME, SETTLE_S, VALUE, Box, Page, paced
 from .series import beside
 
 GROW_S = 0.45
@@ -110,31 +111,41 @@ def sizes(p: Page) -> list[float]:
 
 
 def timeline(p: Page) -> tuple[list[float], list[float]]:
-    """The frame each row comes on, and the one it leaves on: time runs evenly from the first row to the last."""
-    f0, f1 = p.when.sweep(least=1.4, most=10.0)
-    at, stay = p.s.at, float(p.doc.get("stay", 0))
+    """The frame each row comes on, and the one it leaves on: time runs evenly from the first row to the last, for as long as
+    the words before the first thing that is pointed out, or all of them. What came first is there from the start (below 0)."""
+    w, at, stay = p.when, p.s.at, float(p.doc.get("stay", 0))
+    f0, f1 = w.start, w.marks[0] - w.fr(0.25) if w.marks else w.last()
+    if w.marks and f1 - f0 < w.fr(LEAST_S):
+        raise ValueError("what is pointed out comes too soon after the numbers begin. Start them on an earlier word")
+    f1 = max(f1, f0 + w.fr(LEAST_S)) - w.fr(GROW_S)  # the last one has grown by then
+    p.spans = [(f0, f1 + w.fr(GROW_S))]
     one = (f1 - f0) / max(1e-9, at[-1] - at[0])
-    come = [f0 + (a - at[0]) * one for a in at]
+    come = [f0 + (a - at[0]) * one if a > at[0] else -100.0 for a in at]
     marked = {m["k"] for m in p.s.marks}
-    gone = [
-        math.inf if not stay or k in marked or at[-1] - a < stay else f + stay * one for k, (a, f) in enumerate(zip(at, come))
-    ]
+    gone = [math.inf if not stay or k in marked or at[-1] - a < stay else f0 + (a - at[0] + stay) * one for k, a in enumerate(at)]
     return come, gone
 
 
 def clock(p: Page, words: Box, come: list[float]) -> None:
-    """Large, on the left: the year or the day of the row that came last."""
+    """Large, on the left: the year or the day of the row that came last; when a row is pointed out, that one's."""
     names = p.s.names
     size = min(CLOCK, (words[2] - words[0]) / max(p.wide(n, 1.0, True) for n in names))
     low = words[3] - (60 if p.tall else 24)
     if low - 0.8 * size < words[1]:
         raise ValueError("the title and the note leave no room for the year. Make them shorter")
+    rows = list(zip(names, come))
+    first, last = p.s.at[0], p.s.at[-1]
+    if all(re.fullmatch(r"\d{4}", n) for n in names) and p.spans[0][1] - p.spans[0][0] > 2 * (last - first):
+        f0, f1 = p.spans[0][0], max(come)  # years without a dot pass as well
+        rows = [
+            (str(y), f0 + (y - first) / (last - first) * (f1 - f0) if y > first else -1.0)
+            for y in range(int(first), int(last) + 1)
+        ]
     frames: list[tuple[str, float]] = []
-    for n, f in zip(names, come):
+    for n, f in [*rows, *((names[m["k"]], f) for m, f in zip(p.s.marks, (f + 2 for f in p.when.marks)))]:
         if not frames or frames[-1][0] != n:
-            frames.append((n, float(math.floor(f))))
-    f0 = frames[0][1]
-    p.ticker([n for n, _ in frames], [f for _, f in frames], size, words[0], low, f0)
+            frames.append((n, max(0.0, float(math.floor(f)))))
+    p.ticker([n for n, _ in frames], [f for _, f in frames], size, words[0], low, 0.0)
 
 
 def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
@@ -148,7 +159,7 @@ def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
     if s.y:
         return p.write(s.value(k) or 0.0), ", ".join([*more, s.names[k]]), {"column": s.y[0], "format": p.format()}
     if s.reach:
-        fmt = {"before": "", "after": " km", "decimals": s.table.decimals(s.reach), "group": False}
+        fmt = {"before": "", "after": " km", "decimals": s.decimals(s.reach), "group": False}
         far = s.table.number(s.rows[k], s.reach) or 0.0
         return digits({"format": fmt}, far), ", ".join([*more, s.names[k]]), {"column": s.reach, "format": fmt}
     return s.names[k], more[0] if more else s.x, {}
@@ -179,7 +190,7 @@ def flat(p: Page) -> None:
     order = sorted(range(len(s.rows)), key=lambda k: k in {m["k"] for m in s.marks})  # what is pointed out lies on top
     at, size = world.at(lon, lat)[order], np.array(sizes(p))[order]
     come, gone = [come[k] for k in order], [gone[k] for k in order]
-    d, f0 = p.when.fr(GROW_S), min(come)
+    d, f0 = p.when.fr(GROW_S), p.spans[0][0]
 
     def form(size: np.ndarray, back: np.ndarray, f: float, ease: str, wait: Any = None, dur: float = d) -> dict:
         rows = np.concatenate([at, size[:, None], back[:, None]], 1).round(2).reshape(-1).tolist()
@@ -192,7 +203,11 @@ def flat(p: Page) -> None:
         }
 
     none = np.zeros(len(size))
-    forms = [form(none, none, 0, "lin", dur=1), form(size, none, f0, "out", np.array(come) - f0)]
+    there = np.array(come) < 0  # from the first frame on
+    forms = [
+        form(np.where(there, size, 0.0), none, 0, "lin", dur=1),
+        form(size, none, f0, "out", np.maximum(0.0, np.array(come) - f0)),
+    ]
     leaves = np.isfinite(gone)
     now, back = size.copy(), none.copy()
     if leaves.any():
@@ -213,16 +228,25 @@ def flat(p: Page) -> None:
             "shape": "place",
             "crisp": True,
             "_loose": True,
-            "on": [int(f0), p.when.frames],
             "forms": forms,
         }
     )
     for n, k in enumerate(order):
-        p.stands_for(node, "spot", k, s.lat, copy=n, frame=min(come[n] + d + 1, p.when.frames - 1.0), gone=gone[n])
+        p.stands_for(node, "spot", k, s.lat, copy=n, frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=gone[n])
     p.scale = {"middle": world.middle, "one": world.one, "dx": world.dx, "dy": world.dy}
     p.happens("start", f0)
     dots = [(x - z / 2 - 6, y - z / 2 - 6, x + z / 2 + 6, y + z / 2 + 6) for (x, y), z in zip(at.tolist(), now.tolist()) if z > 0]
     room = (box[0], p.area[1], p.area[2], p.foot + NAME)
+    landed = sorted((max(f, p.spans[0][0]), i) for i, f in enumerate(come))
+    for (a, i), (b, _) in zip(landed, landed[1:]):  # a long time in which nothing happened
+        if b - a > p.when.fr(1.2):
+            p.ring(*at[i].tolist(), round(a + d), round(b), 1.3 * max(PLAIN, float(size[i])))
+    for a, b in p.quiet():  # while time stands still: round what is pointed out, or what came last
+        n = max((n for n, f in enumerate(p.when.marks) if f <= a + p.when.fr(0.5)), default=None)
+        k = order.index(s.marks[n]["k"]) if n is not None else max(range(len(order)), key=lambda i: (come[i] <= a, come[i]))
+        x, y = at[k].tolist()
+        p.ring(x, y, a, b, 1.3 * max(PLAIN, float(size[k])))
+        dots.append((x - 40, y - 40, x + 40, y + 40))
     for m, f in zip(s.marks, p.when.marks):
         k = m["k"]
         value, name, cell = told(p, k, m)
@@ -271,9 +295,10 @@ def globe(p: Page) -> None:
     (lon0, lat0), (lon1, lat1) = turning(lon, lat, (float(lon[k]), float(lat[k])))
     order = sorted(range(len(s.rows)), key=lambda n: n in told_)  # what is pointed out lies on top
     lon, lat, reach, size, come, gone = ([v[n] for n in order] for v in (lon.tolist(), lat.tolist(), reach, size, come, gone))
-    f0, f1 = min(come), max(come)
-    u = paced(24, 0.0, 1.0)
-    frames = np.linspace(f0, f1, 24).round(1)
+    f0, f1 = p.spans[0]
+    u, frames = paced(24, 0.0, 1.0), np.linspace(f0, f1, 24).round(1)
+    if f0 > p.when.fr(0.5):  # it turns a little already while the numbers wait for their word
+        u, frames = np.concatenate([[0.0], 0.12 + 0.88 * u]), np.concatenate([[0.0], frames])
     p.shapes["place"] = [["paper", [[1.25 * v for v in disc(28)]]], ["mark", [disc(28)]]]
     dim = [[0, 0.0, "lin"]]
     if s.marks:
@@ -294,12 +319,14 @@ def globe(p: Page) -> None:
     for n, row in enumerate(order):
         p.stands_for(node, "ball", row, s.lat, copy=n)
     p.happens("start", f0)
-    if not s.marks:
-        return
     from ..play import globe_spots  # noqa: PLC0415
 
-    f, last = p.when.marks[0], p.when.frames - 1
+    last = p.when.frames - 1
     spots = globe_spots(node, {"x": x, "y": y, "s": r, "lon": lon1, "lat": lat1}, last)
+    p.ring(float(spots[-1, 0]), float(spots[-1, 1]), f1, None, 1.3 * max(PLAIN, size[-1]))
+    if not s.marks:
+        return
+    f = p.when.marks[0]
     dots = [(a - z / 2 - 6, b - z / 2 - 6, a + z / 2 + 6, b + z / 2 + 6) for a, b, z, *_ in spots.tolist() if z > 0]
     value, name, cell = told(p, k, s.marks[0])
     room = (box[0], p.area[1], p.area[2], p.foot + NAME)

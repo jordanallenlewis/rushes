@@ -30,7 +30,7 @@ CASES = {
         "text": "Take the years our great grandparents lived through, around 1900, and put them beside the last thirty years. "
         "That is a different planet, and we did it in one lifetime.",
         "data": {
-            "kind": "averages", "file": "temperature.csv", "title": "Two different worlds", "unit": " °C",
+            "kind": "averages", "file": "temperature.csv", "title": "Two different worlds", "unit": " °C", "decimals": 2,
             "note": "Yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
             "groups": [{"from": 1885, "to": 1914, "word": "1900"}, {"from": 1996, "to": 2025, "word": "thirty"}],
         },

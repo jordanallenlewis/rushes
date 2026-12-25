@@ -1,15 +1,20 @@
 """The page a data picture is drawn on (#1098): its colours, its large calm type, and where a text finds room.
 
 Everything here makes nodes of a score (`rushes.scenes.play`), in units of a 1920 (upright: 1080) wide frame. The title,
-the note and the source stand from the first frame on; what the numbers do starts on its word.
+the note, the source and the first values stand from the first frame on. The rest comes in while the words are said, for as
+long as they are (`When.arrive`), and something keeps moving a little until the last of them (`Page.wave`, `Page.ring`).
 
 Invariants:
+- The first frame has values on it, and the last value comes with the last words. Test: tests/test_numbers_pace.py::test_the_first_frame_has_values,
+  ::test_the_drawing_takes_as_long_as_the_words
+- Something moves in every second while somebody speaks. Test: tests/test_numbers_pace.py::test_it_never_stands_still
 - Text is readable on every ground it can stand on, and a mark can be told from the paper, whatever the profile's
   colours. Test: tests/test_numbers_build.py::test_colours_are_readable_in_every_profile
 """
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -18,14 +23,17 @@ from typing import Any
 import numpy as np
 
 from .. import shapes as S
-from ..build import OPEN, box
+from ..build import OPEN, box, disc
 from ..style import Style, _mix
 from .doc import Series
 
 Box = tuple[float, float, float, float]
 TITLE, NOTE, SOURCE, VALUE, NAME, AXIS = 72.0, 36.0, 30.0, 108.0, 38.0, 34.0
+SMALLEST = 30.0  # of all text
 LEAD = 1.12  # of a title's size, from line to line
 WRITE_S, SETTLE_S = 0.40, 0.70
+LEAST_S = 0.9  # rows that come in take at least this long
+OPENING = 0.15  # the share of the rows that is there on the first frame
 END_S = 2.4  # with nothing pointed out, the last number comes this long before the end: time to read it
 MARK_CONTRAST, TEXT_CONTRAST = 3.0, 4.6
 MINUS = "\u2212"
@@ -99,13 +107,38 @@ class When:
     def fr(self, seconds: float) -> float:
         return max(1.0, round(seconds * self.fps))
 
-    def sweep(self, least: float = 0.9, most: float = 5.0) -> tuple[float, float]:
-        """From when until when the numbers come in: before the first mark is talked about, never in a hurry."""
-        until = min(self.marks) - self.fr(0.25) if self.marks else self.end
-        until = min(until, self.start + self.fr(most), self.frames - self.fr(1.0 if self.marks else END_S))
-        if self.marks and until - self.start < self.fr(least):
-            raise ValueError("what is pointed out comes too soon after the numbers begin. Start them on an earlier word")
-        return self.start, max(until, self.start + self.fr(least))
+    def last(self) -> float:
+        """When the last number may come: with the last word, and early enough to be read."""
+        return min(self.end, self.frames - self.fr(END_S))
+
+    def arrive(self, n: int, marks: Sequence[int]) -> tuple[np.ndarray, list[tuple[float, float]]]:
+        """The frame each of ``n`` rows has come on, and the stretches in which rows come. The first ones are there from the
+        start (-1). ``marks``: the row that has to be there before each of the moments; the others share the words that are left."""
+        there = max(1, round(OPENING * n))
+        at = np.full(n, -1.0)
+        stops = [(k, f) for k, f in zip(marks, self.marks)]
+        after = (self.marks[-1] if stops else self.start) + self.fr(SETTLE_S)
+        # what is left after the last moment needs time of its own, and enough rows to be worth it
+        most = max((k for k, _ in stops), default=-1)
+        if stops and (n - 1 - most < 0.1 * n or self.last() - after < self.fr(2.5 * LEAST_S)):
+            soon = next((i for i, (k, _) in enumerate(stops) if k == most), 0)
+            stops = [(n - 1 if i >= soon else k, f) for i, (k, f) in enumerate(stops)]
+        begin, spans = self.start, []
+        for k, f in stops:
+            if k < there:
+                begin = max(begin, f + self.fr(SETTLE_S))
+                continue
+            until = f - self.fr(0.25)
+            if until - begin < self.fr(LEAST_S):
+                raise ValueError("what is pointed out comes too soon after the numbers begin. Start them on an earlier word")
+            at[there : k + 1] = paced(k + 2 - there, begin, until)[1:]
+            spans.append((begin, until))
+            there, begin = k + 1, f + self.fr(SETTLE_S)
+        if there < n:
+            until = max(self.last(), begin + self.fr(LEAST_S))
+            at[there:] = paced(n + 1 - there, begin, until)[1:]
+            spans.append((begin, until))
+        return at, spans
 
 
 def paced(n: int, f0: float, f1: float) -> np.ndarray:
@@ -130,6 +163,7 @@ class Page:
         self.facts: list[dict] = []
         self.scale: dict[str, float] = {}
         self.source = ""
+        self.spans: list[tuple[float, float]] = []  # when rows come in
         self._n = 0
 
     def id(self, name: str) -> str:
@@ -152,13 +186,29 @@ class Page:
     def tracking(bold: bool) -> float:
         return -0.022 if bold else -0.012
 
+    def letters(self, text: str, bold: bool) -> None:
+        """A text the face has no letters for would be a row of boxes: it is refused."""
+        if odd := missing(self.face(bold), text):
+            raise ValueError(f"the letters of this style have no {odd!r} ({text!r}). Write it in other letters")
+
     def text(
-        self, text: str, size: float, x: float, y: float, role: str = "ink", bold: bool = False, f: float = 0.0, align: float = 0.0
+        self, text: str, size: float, x: float, y: float, role: str = "ink", bold: bool = False, f: float = 0.0, align: float = 0.0,
+        turned: bool = False,
     ) -> dict:  # fmt: skip
         """One line with its baseline at ``y``; ``align`` 0 starts it at ``x``, 1 ends it there. From frame ``f`` on it
-        is uncovered from left to right."""
+        is uncovered from left to right. ``turned``: it reads upwards and ends at ``y``, with its middle on ``x``."""
+        self.letters(text, bold)
         polys, em = S.text(self.face(bold), text, self.tracking(bold))
         id_ = self.id("text")
+        if turned:
+            half = 0.35
+            polys = [[round(v, 4) for a, b in zip(p[::2], p[1::2]) for v in (b + half, em - a)] for p in polys]
+            self.shapes[id_] = [[role, polys]]
+            self.texts.append((x - 0.6 * size, y, x + 0.6 * size, y + em * size))
+            return self.add({
+                "id": id_, "kind": "shape", "shape": id_, "_text": text, "_role": role,
+                "x": [[0, round(x, 2), "lin"]], "y": [[0, round(y, 2), "lin"]], "s": [[0, round(size, 2), "lin"]],
+            })  # fmt: skip
         self.shapes[id_] = [[role, polys]]
         left = x - em * size * align
         node = {
@@ -171,7 +221,7 @@ class Page:
         return self.add(node)
 
     def uncover(self, node: dict, f: float, em: float) -> None:
-        d = self.when.fr(WRITE_S)
+        f, d = float(round(f)), self.when.fr(WRITE_S)
         node["cover"] = [
             [[0, -OPEN, "lin"]],
             [[f, -0.06, "lin"], [f + d, round(em + 0.08, 3), "io"], [f + d + 1, OPEN, "hold"]],
@@ -184,6 +234,8 @@ class Page:
         figures stand as in a text, not on one width."""
         from ..play import digits  # noqa: PLC0415
 
+        for v in values:
+            self.shown(v, fmt)
         face, letters = self.style.big, {}
         for ch in sorted({c for v in values for c in digits({"format": fmt}, v)}):
             name, wide = f"glyph-{ord(ch)}", S.advance(face, ch)
@@ -271,15 +323,29 @@ class Page:
     def format(self, column: str = "") -> dict:
         """How a value of the column is written: with a sign when there are values on both sides of zero."""
         have = [v for k in range(len(self.s.rows)) if (v := self.s.value(k, column)) is not None]
+        col = self.s.table.column(column or self.s.y[0])
+        before, after = ("", self.doc["unit"]) if "unit" in self.doc else (col.before, col.unit)  # as the file writes it
         return {
-            "before": "", "after": self.doc.get("unit", ""), "decimals": self.s.decimals, "group": max(map(abs, have)) >= 10_000,
+            "before": before, "after": after, "decimals": self.s.decimals(column), "group": max(map(abs, have)) >= 10_000,
             "sign": min(have) < 0 < max(have),
         }  # fmt: skip
 
     def write(self, value: float, column: str = "") -> str:
         from ..play import digits  # noqa: PLC0415
 
-        return digits({"format": self.format(column)}, value)
+        fmt = self.format(column)
+        self.shown(value, fmt)
+        return digits({"format": fmt}, value)
+
+    @staticmethod
+    def shown(value: float, fmt: dict) -> None:
+        """A value is never written as a zero it is not."""
+        from ..play import rounded  # noqa: PLC0415
+
+        if value and not rounded(value, fmt["decimals"]):
+            raise ValueError(
+                f"{value:g} would read as 0 with {fmt['decimals']} decimals. Allow more, or give it in a smaller unit"
+            )
 
     # -- where a text finds room
     def callout(
@@ -341,6 +407,30 @@ class Page:
             }
         )  # fmt: skip
 
+    # -- what keeps moving a little while somebody speaks
+    def quiet(self) -> list[tuple[float, float]]:
+        """The stretches in which no row comes in."""
+        out, at = [], 0.0
+        for a, b in [*self.spans, (float(self.when.frames), 0.0)]:
+            if a - at > self.when.fr(0.5):
+                out.append((at, a))
+            at = max(at, b)
+        return out
+
+    def ring(self, x: float, y: float, f: float, until: float | None = None, size: float = 30.0) -> dict:
+        """A thin ring that breathes round a point: here is what this is about."""
+        until = float(self.when.frames) if until is None else until
+        self.shapes.setdefault("ring", [["mark", [disc(28), [0.86 * v for v in disc(28)]]]])
+        half = max(self.when.fr(0.9), 1.0)
+        n = max(1, math.ceil((until - f) / half))
+        s = [[f + k * half, round(size * (2.1 if k % 2 else 1.25), 2), "io"] for k in range(n + 1)]
+        if f > 0:
+            s = [[f, 0.0, "lin"], *([a + self.when.fr(0.4), b, e] for a, b, e in s)]
+        return self.add({
+            "id": self.id("ring"), "kind": "shape", "shape": "ring", "on": [int(f), int(until)], "_alive": True,
+            "x": [[0, round(x, 2), "lin"]], "y": [[0, round(y, 2), "lin"]], "s": s,
+        })  # fmt: skip
+
     def stands_for(self, node: dict, how: str, k: int, column: str = "", **more: Any) -> None:
         """Say which cell a node shows: the check reads the file again and measures the node."""
         self.drawn.append({"node": node["id"], "how": how, "row": self.s.rows[k], "column": column or self.s.y[0], **more})
@@ -368,6 +458,20 @@ def column_shape(x: float, wide: float, zero: float, tip: float) -> tuple[list[f
     ring = [(x + wide / 2, zero), *right, *left, (x - wide / 2, zero)]
     flat = [(px, zero) for px, _ in ring]
     return [round(v, 2) for p in flat for v in p], [round(v, 2) for p in ring for v in p]
+
+
+@functools.lru_cache(maxsize=4096)
+def _drawn(path: str, ch: str) -> bytes:
+    from PIL import ImageFont  # noqa: PLC0415
+
+    mask = ImageFont.truetype(path, 48).getmask(ch)
+    return bytes(mask) + bytes(str(mask.size), "ascii")
+
+
+def missing(path: str, text: str) -> str:
+    """The first letter of ``text`` the face has no shape for: it would draw the box that stands for none."""
+    none = _drawn(path, "\U0010ffff")
+    return next((c for c in text if not c.isspace() and _drawn(path, c) == none), "")
 
 
 Builder = Callable[[Page], None]

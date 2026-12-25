@@ -1,0 +1,1 @@
+A picture of numbers has values on its first frame, takes as long as the words that explain it, keeps moving a little and leaves its last value time to be read. All bars with names are named, and a year without a value keeps its empty place

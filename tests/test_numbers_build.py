@@ -56,7 +56,9 @@ def test_four_lines_with_a_gap_and_ends_that_lie_close(tmp_path, size, floor):
     change["note"] = "Made up for this test"
     score = made(tmp_path, "lines", size, floor, **change).score
     assert {n["_text"] for n in score["nodes"] if "_text" in n} >= {"Oslo", "Lagos", "Lima", "Pune", "32.0 °C", "19.0 °C"}
-    assert len([d for d in score["_drawn"] if d["how"] == "line"]) == 4
+    lines = [d for d in score["_drawn"] if d["how"] == "line"]
+    assert sorted(d["column"] for d in lines) == ["Lagos", "Lagos", "Lima", "Oslo", "Pune"]  # the gap in Lagos stays open
+    assert [d["rows"] for d in lines if d["column"] == "Lagos"] == [[0, 1, 2], [5, 6, 7, 8, 9, 10, 11]]
 
 
 def test_columns_in_two_units_have_one_scale(tmp_path):
@@ -100,3 +102,96 @@ def test_a_part_of_the_world_is_shown_large(tmp_path):
     change = {"file": "near.csv", "title": "In the north", "note": "Made up", "y": None, "marks": None, "name": None}
     near, far = (made(tmp_path, "map", **c).score["_scale"]["one"] for c in (change, {}))
     assert near > 2 * far
+
+
+def small(tmp_path, raw, name="bars", size=(1920, 1080), floor=0.8, **change):
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data" / "small.csv").write_text(raw, encoding="utf-8")
+    change = {"file": "small.csv", "title": "A small table", "note": None, "unit": None, "marks": None} | change
+    return made(tmp_path, name, size, floor, **change).score
+
+
+def texts(score):
+    return [n["_text"] for n in score["nodes"] if "_text" in n]
+
+
+COUNTRIES = [
+    ("Germany", 84.5), ("United States of America", 334.9), ("United Kingdom", 68.3), ("Bosnia and Herzegovina", 3.2), ("France", 68.1),
+    ("Papua New Guinea", 10.3),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("size, floor", [((1920, 1080), 0.8), ((1080, 1920), 0.65), ((1080, 1080), 0.8)])
+def test_every_name_is_there_or_none(tmp_path, size, floor):
+    raw = "country,people\n" + "".join(f"{c},{v}\n" for c, v in COUNTRIES)
+    said = " ".join(texts(small(tmp_path, raw, size=size, floor=floor)))
+    for name, value in COUNTRIES:
+        assert all(w in said for w in name.split()) and str(value) in said
+    many = "country,people\n" + "".join(
+        f"The very long name of country {'abcdefgh'[k // 10]}{'jklmnopqrs'[k % 10]},{k + 1}.5\n" for k in range(60)
+    )
+    with pytest.raises(M.Refused, match="no room to name all 60 rows"):
+        small(tmp_path, many, size=size, floor=floor)
+
+
+def test_an_empty_year_keeps_its_place(tmp_path):
+    for raw in ("year,v\n2000,5\n2002,7\n2004,9\n2010,15\n", "year,v\n2000,5\n2001,\n2002,7\n2004,9\n2005,n/a\n2010,15\n"):
+        score = small(tmp_path, raw)
+        left = [n["pairs"][0][1][-2] for n in score["nodes"] if n["id"].startswith("bar")]
+        a, b, c, d = (x - left[0] for x in left)
+        assert b == pytest.approx(a + d / 5, abs=0.1) and c == pytest.approx(2 * d / 5, abs=0.1)
+    months = small(tmp_path, "month,v\n2020-01,5\n2020-02,7\n2020-03,9\n2020-05,15\n")
+    left = [n["pairs"][0][1][-2] for n in months["nodes"] if n["id"].startswith("bar")]
+    assert np.diff(left) == pytest.approx([(left[1] - left[0]) * k for k in (1, 1, 2)], abs=0.1)  # as wide as one another
+
+
+@pytest.mark.parametrize(
+    "cells, shown",
+    [
+        (["2.9e-8", "3.1e-8"], ["0.000000029", "0.000000031"]), (["14%", "7%"], ["14%", "7%"]), (["$1200", "-$5"], ["+$1200", "\u2212$5"]),
+        (["1.5M", "12M"], ["1.5M", "12.0M"]), (["12 km", "3.5 km"], ["12.0 km", "3.5 km"]), (['"1,234,567"', "950000"], ["1,234,567", "950,000"]),
+        (["2.5e13", "1e13"], ["25,000,000,000,000", "10,000,000,000,000"]),
+    ],
+)  # fmt: skip
+def test_a_value_is_written_as_the_file_means_it(tmp_path, cells, shown):
+    score = small(tmp_path, "year\tv\n" + "".join(f"{2001 + k}\t{c}\n" for k, c in enumerate(cells)))
+    assert set(shown) <= set(texts(score))
+
+
+def test_fewer_decimals_never_make_a_zero(tmp_path):
+    raw = "year,v\n2001,0.04\n2002,2.5\n2003,1.5\n"
+    with pytest.raises(M.Refused, match="0.04 would read as 0"):
+        small(tmp_path, raw, decimals=0)
+    assert {"0.0", "2.5"} & set(texts(small(tmp_path, raw.replace("0.04", "0.14"), decimals=1))) == {"2.5"}
+
+
+def test_averages_of_whole_numbers(tmp_path):
+    raw = "year,v\n2001,1\n2002,2\n2003,2\n2004,3\n"
+    groups = [{"from": 2001, "to": 2002, "word": "1900"}, {"from": 2003, "to": 2004, "word": "thirty"}]
+    assert {"1.5", "2.5"} <= set(texts(small(tmp_path, raw, "averages", groups=groups, decimals=None)))
+    assert {"2", "3"} <= set(texts(small(tmp_path, raw, "averages", groups=groups, decimals=0)))
+
+
+@pytest.mark.parametrize(
+    "change", [{"title": "\u5730\u7403"}, {"title": "It is hot \U0001f525"}, {"note": "\u6c17\u6e29"}, {"unit": " \u5ea6"}]
+)
+def test_letters_the_style_does_not_have_are_refused(tmp_path, change):
+    with pytest.raises(M.Refused, match="the letters of this style have no"):
+        small(tmp_path, "year,v\n2001,1\n2002,2\n", **change)
+
+
+@pytest.mark.parametrize("title", ["Größer als früher", "Ça a changé", "Žlutý kůň", "Łódź rośnie", "Стало теплее", "Θερμότερα"])
+def test_letters_of_europe_are_there(tmp_path, title):
+    assert any(title.split()[0] in t for t in texts(small(tmp_path, "year,v\n2001,1\n2002,2\n", title=title)))
+
+
+def test_ten_thousand_rows_are_shown_in_part(tmp_path):
+    raw = "n,v\n" + "".join(f"{n},{n % 97 + 0.5}\n" for n in range(10_000))
+    with pytest.raises(M.Refused, match="too many for bars"):
+        small(tmp_path, raw)
+    assert len([d for d in small(tmp_path, raw, **{"from": 100, "to": 300})["_drawn"] if d["how"] == "bar"]) == 201
+
+
+def test_a_last_row_without_a_value_is_not_the_last_value(tmp_path):
+    score = small(tmp_path, "year,v\n" + "".join(f"{2001 + k},{k * 3 + 1}\n" for k in range(15)) + "2016,\n")
+    assert "43" in texts(score) and "2015" in texts(score) and "2016" not in texts(score)

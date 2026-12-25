@@ -11,6 +11,7 @@ Invariants:
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 import numpy as np
 
@@ -23,6 +24,8 @@ from .doc import Series
 LATE = C.LATE
 REST_S = 1.2  # nothing changes any more for at least this long
 WORD_S = 0.22  # and longer for every word that came last
+ALIVE = "ink"  # a shade towards the ink runs through bars that stand (`series.Bars.wave`)
+SEEN = 8.0  # units of the page: less is a speck
 OFF = 0.75  # units of the page a mark may be beside its value
 
 
@@ -35,13 +38,12 @@ def problems(score: dict, s: Series, again: Series, text_px: float = 30.0) -> li
     """What is wrong with ``score``, in words. ``again``: the rows of the file, read once more."""
     play.ready(score)
     found = values(score, s, again)
-    found += [f"the picture is empty on frame {f}" for f in C.empty(score)]
+    found += [f"there is no value on frame {f}" for f in (0, score["frames"] - 1) if not _values_there(score, f)]
     found += C.frames(score, text_px)
     found += _texts(score, text_px)
     found += _covered(score)
-    starts = sorted(
-        {float(v) for n in score["nodes"] for v in C._starts(n)} | {float(v) for n in score["nodes"] for v in _mixed(n)}
-    )  # noqa: SLF001
+    nodes = [n for n in score["nodes"] if not n.get("_alive")]
+    starts = sorted({float(v) for n in nodes for v in C._starts(n)} | {float(v) for n in nodes for v in _mixed(n)})  # noqa: SLF001
     for fact in score["facts"]:
         if not any(fact["f"] <= v <= fact["f"] + LATE for v in starts):
             found.append(f"nothing changes within {LATE} frames of its word ({fact['do']})")
@@ -51,15 +53,29 @@ def problems(score: dict, s: Series, again: Series, text_px: float = 30.0) -> li
 
 
 def _mixed(node: dict) -> list[float]:
-    return [a[0] for _, t in node.get("mix", ()) for a, b in zip(t, t[1:]) if a[1] != b[1]]
+    tracks = [t for role, t in node.get("mix", ()) if role != ALIVE] + ([node["lon"]] if "lon" in node else [])
+    return [a[0] for t in tracks for a, b in zip(t, t[1:]) if a[1] != b[1]]
+
+
+def _values_there(score: dict, f: int) -> bool:
+    """Whether a bar, a dot, a line or a figure that stands for a value can be seen on frame ``f``: an axis alone is no
+    picture of numbers."""
+    stands = {d["node"] for d in score["_drawn"]}
+    for n, op, box in C.boxes(score, f):
+        if (n["id"] in stands or n.get("_pen")) and max(box[2] - box[0], box[3] - box[1]) >= SEEN:
+            if n["kind"] != "globe" or (op["spots"][:, 2] > SEEN / 2).any():
+                return True
+    return False
 
 
 def last_change(score: dict) -> float:
-    """The frame from which on nothing moves (the slow push of the whole page apart)."""
+    """The frame from which on nothing new comes (the slow push of the page and what keeps it alive apart)."""
     ends = [0.0]
     for n in score["nodes"]:
+        if n.get("_alive"):
+            continue
         tracks = [n[k] for k in ("x", "y", "s", "u", "a", "b", "value", "lon", "lat") if k in n]
-        tracks += [t for _, t in n.get("mix", ())] + ([n["cover"][1][:-1]] if "cover" in n else [])
+        tracks += [t for role, t in n.get("mix", ()) if role != ALIVE] + ([n["cover"][1][:-1]] if "cover" in n else [])
         ends += [b[0] for t in tracks for a, b in zip(t, t[1:]) if a[1] != b[1]]
         ends += [g["at"] + g["dur"] + max(g.get("wait") or [0]) for g in n.get("forms", ())[1:]]
     return max(ends)
@@ -108,6 +124,8 @@ def values(score: dict, s: Series, again: Series) -> list[str]:
     nodes = {n["id"]: n for n in score["nodes"]}
     found = []
     last = score["frames"] - 1
+    if missing := _left_out(score, again):
+        found.append(missing)
     for d in score["_drawn"]:
         want = again.table.number(d["row"], d["column"])
         shown = _MEASURE[d["how"]](score, nodes[d["node"]], d, want, last, again)
@@ -117,13 +135,23 @@ def values(score: dict, s: Series, again: Series) -> list[str]:
     return found
 
 
+def _left_out(score: dict, s: Series) -> str:
+    """Every value of the rows is drawn, or it is said which one is not."""
+    hows = {d["how"] for d in score["_drawn"]}
+    if not hows & {"bar", "line", "point"}:
+        return ""
+    there = {(r, d["column"]) for d in score["_drawn"] if d["how"] in ("bar", "line", "point") for r in d.get("rows", [d["row"]])}
+    gone = [(k, c) for c in s.y for k in range(len(s.rows)) if s.value(k, c) is not None and (s.rows[k], c) not in there]
+    return f"{s.names[gone[0][0]]} is not drawn" if gone else ""
+
+
 def _bar(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
     ring = np.asarray(n["pairs"][0][1], float).reshape(-1, 2)
     y = ring[:, 1] * play.value(n["s"], last) + play.value(n["y"], last)
     ax, u = score["_scale"], play.value(n["u"], last)
     far = y[int(np.argmax(np.abs(y - ax["zero"])))]
     got = (ax["zero"] - far) / ax["one"] * u
-    return None if want is not None and abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals + 1}f}"
+    return None if want is not None and abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals() + 1}f}"
 
 
 def _text(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
@@ -133,7 +161,7 @@ def _text(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
 
 def _average(s: Series, rows: list[int]) -> float:
     have = [v for r in rows if (v := s.table.number(r, s.y[0])) is not None]
-    return math.fsum(have) / len(have)
+    return float(sum(Fraction(repr(v)) for v in have) / len(have))
 
 
 def _level(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
@@ -141,7 +169,7 @@ def _level(score: dict, n: dict, d: dict, want: float | None, last: int, s: Seri
     y, ax = play.way(n, last)[:, 1], score["_scale"]
     got = (ax["zero"] - y) / ax["one"]
     mean = _average(s, d["rows"])
-    return None if np.abs(got - mean).max() * ax["one"] <= OFF else f"an average of {got[0]:.{s.decimals + 1}f}"
+    return None if np.abs(got - mean).max() * ax["one"] <= OFF else f"an average of {got[0]:.{s.decimals() + 1}f}"
 
 
 def _mean(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
@@ -157,19 +185,31 @@ def _dot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series
     if abs(x - left) > OFF:
         return "a dot in another place"
     got = (ax["zero"] - y) / ax["one"]
-    return None if abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals + 1}f}"
+    return None if abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals() + 1}f}"
 
 
 def _line(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
-    """A line goes through the value of every row that has one, in their order."""
+    """A line goes through the value of every row of its stretch, in their order, and through no gap."""
     points, ax = play.way(n, last), score["_scale"]
-    have = [k for k in range(len(s.rows)) if s.value(k, d["column"]) is not None]
+    first = s.rows.index(d["rows"][0])
+    have = list(range(first, first + len(d["rows"])))
+    if any(s.value(k, d["column"]) is None for k in have):
+        return "a line through a gap"
     if len(points) != len(have) or play.value(n["b"], last) < 1:
         return f"a line of {len(points)} points"
     for (x, y), k in zip(points, have):
         left = ax["x0"] + (s.at[k] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
         if abs(x - left) > OFF or abs((ax["zero"] - y) - (s.value(k, d["column"]) or 0.0) * ax["one"]) > OFF:
             return f"a line that is wrong at {s.names[k]}"
+    return None
+
+
+def _point(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """A value between two gaps."""
+    x, y, ax = play.value(n["x"], last), play.value(n["y"], last), score["_scale"]
+    left = ax["x0"] + (s.at[s.rows.index(d["row"])] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
+    if want is None or abs(x - left) > OFF or abs((ax["zero"] - y) - want * ax["one"]) > OFF:
+        return "a point in another place"
     return None
 
 
@@ -253,6 +293,7 @@ _MEASURE = {
     "level": _level,
     "mean": _mean,
     "line": _line,
+    "point": _point,
     "spot": _spot,
     "ball": _ball,
 }
