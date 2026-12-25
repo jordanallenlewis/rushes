@@ -97,6 +97,35 @@ def test_words_that_start_together_stay_together(tmp_path):
     assert (s.i0, s.i1) == (0, len(words) - 1)
 
 
+def _marked_on(take, moved=0.0, gone=(), other=(), t=None):
+    """Which word a mark on the second "two" falls on, in fast speech that was heard again."""
+    from rushes.scenes.say import Word
+
+    said = "here is how it went one two two three and then it all went up again for a good while until now and on".split()
+    at = [round(0.4 + 0.15 * k, 3) for k in range(len(said))]
+    first = [Word(a, a + 0.12, w) for a, w in zip(at, said)]
+    data = {
+        "kind": "bars", "file": "temperature.csv", "title": "Warmer", "source": "NASA",
+        "marks": [{"x": 2024, "word": "two", "t": at[7] if t is None else t}],
+    }  # fmt: skip
+    r = row(first, data)
+    now = [k for k in range(len(said)) if k not in gone]
+    words = [Word(at[k], at[k] + 0.12, dict(other).get(k, said[k])) for k in now]
+    took = [at[k] + (moved if k >= 5 else 0.0) for k in now]
+    (s,), _ = plans(take, words, took, {**r, "until": r["until"] + 1})
+    return now[s.doc["on"][0]]
+
+
+def test_a_mark_finds_its_own_word_again(tmp_path):
+    assert _marked_on(tmp_path) == 7  # the nearer one of two that are the same
+    assert _marked_on(tmp_path, moved=0.05) == 7  # heard again a little later
+    assert _marked_on(tmp_path, moved=-0.06) == 7
+    assert _marked_on(tmp_path, gone={7}) == 6  # the same word right beside it stands in for it
+    assert _marked_on(tmp_path, gone={6, 7}) == 8  # both are cut: the next word that is there
+    assert _marked_on(tmp_path, gone={7}, other={6: "to"}) == 8  # another word a moment before is not the one
+    assert _marked_on(tmp_path, gone={6, 7}, other={9: "two"}) == 8  # the same word 0.3 s later is another one
+
+
 def test_the_numbers_wait_for_their_word(tmp_path):
     score = made(tmp_path, "bars", start={"word": "decades"}).score
     words, _ = case("bars")
