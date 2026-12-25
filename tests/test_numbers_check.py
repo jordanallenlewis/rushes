@@ -133,9 +133,11 @@ def test_a_reach_that_is_not_the_file_s_is_found(faulty):
 
 
 def test_a_text_under_the_globe_is_found(tmp_path):
-    score = made(tmp_path, "globe", (1080, 1920), 0.65).score  # upright it runs down behind the source
+    score = made(tmp_path, "globe").score
     assert check._covered(check.play.ready(score)) == []
-    score["nodes"].append(score["nodes"].pop(0))
+    globe = score["nodes"].pop(0)
+    globe["x"][0][1] -= 500  # over the words, and painted after them
+    score["nodes"].append(globe)
     assert "lies under the globe" in check._covered(score)[0]
 
 

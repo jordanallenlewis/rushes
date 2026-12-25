@@ -90,10 +90,10 @@ def test_dots_come_and_go(tmp_path):
         return [int((play.formation(play.ready(score) and dots, f)[:, 2] > 1).sum()) for f in range(score["frames"])]
 
     all_of_them = there(stay=0, trail=False)
-    assert all_of_them[-1] == 46 and all_of_them == sorted(all_of_them)
+    assert all_of_them[-1] == 47 and all_of_them == sorted(all_of_them)
     some = there(stay=15, trail=False)
-    assert 0 < some[-1] < max(some) < 46
-    assert there(stay=15, trail=True)[-1] == 46
+    assert 0 < some[-1] < max(some) < 47
+    assert there(stay=15, trail=True)[-1] == 47
 
 
 def test_a_part_of_the_world_is_shown_large(tmp_path):
@@ -228,9 +228,9 @@ def test_a_line_has_its_first_and_its_last_value(tmp_path, size, floor):
 
 
 def test_a_figure_on_a_map_says_what_it_is(tmp_path):
-    assert {"9.5", "magnitude, Chile, 1960", "1905 to 2021"} <= set(texts(made(tmp_path, "map").score))
+    assert {"9.5", "magnitude, Chile, 1960", "1905 to 2025"} <= set(texts(made(tmp_path, "map").score))
     said = " ".join(texts(made(tmp_path, "globe").score))
-    assert "907 km" in said and "reach from its" in said and "22 October to 30 October 2012" in said
+    assert "778 km" in said and "reach from its" in said and "22 October to 29 October 2012" in said
 
 
 def test_the_example_places_on_a_globe(tmp_path):

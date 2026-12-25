@@ -57,9 +57,9 @@ CASES = {
         "text": "It was born in the warm water south of Jamaica. For six days it moved north, and its winds reached further and further "
         "from its middle. Then it turned left, towards the coast, and the whole city behind it went dark.",
         "data": {
-            "kind": "globe", "file": "hurricane.csv", "title": "A storm that kept growing", "reach": "reach (km)", "stay": 0.25, "to": "2012-10-30 00:00",
-            "note": "How far the strong winds of Hurricane Sandy reached", "source": "NOAA National Hurricane Center", "trail": True,
-            "marks": [{"x": "2012-10-30 00:00", "label": "at the coast", "word": "coast"}],
+            "kind": "globe", "file": "hurricane.csv", "title": "Hurricane Sandy comes ashore", "reach": "reach (km)", "stay": 0.25, "to": "2012-10-29 18:00",
+            "note": "How far its gale-force winds reached", "source": "NOAA National Hurricane Center", "trail": True,
+            "marks": [{"x": "2012-10-29 18:00", "label": "on its widest side", "word": "coast"}],
         },
     },
 }  # fmt: skip

@@ -345,8 +345,8 @@ def closer(
     low = p.foot if p.tall else p.area[3]
     top, right = (words[3] + 50, p.w) if p.tall else (0.0, p.w)
     best = None
-    for big in np.linspace(2.2 if p.tall else 1.9, 1.15, 20) * r:
-        if p.tall:  # its upper edge under the words, the rest runs down behind the captions
+    for big in np.linspace(2.8 if p.tall else 1.9, 1.15, 24) * r:
+        if p.tall:  # its upper edge under the words, and as large as it can be above the source
             x, y = p.w / 2, top + big
         else:  # its left edge beside the words
             x, y = max(box[0] + big, (box[0] + p.w) / 2), 0.46 * low
@@ -417,6 +417,8 @@ def globe(p: Page) -> None:
             "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": (1 if s.y else SMALL) if p.doc.get("trail") else 0,
         },
     })  # fmt: skip
+    if near and p.tall:  # it ends above the source, like a map of a part of the world
+        node["clip"] = [[[0, v, "lin"]] for v in (-50.0, -50.0, p.w + 50, p.foot - 4)]
     p.nodes.insert(0, p.nodes.pop())  # everything that is written lies on it
     for n, row in enumerate(order):
         p.stands_for(node, "ball", row, s.lat, copy=n)
