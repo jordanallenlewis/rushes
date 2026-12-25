@@ -10,11 +10,16 @@
   import { outdated, type Decision } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
+  import type { ReviewPack } from '../lib/types';
+  import CaptionText from './CaptionText.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import WordRow from './WordRow.svelte';
 
-  let { s, d, a = null, fps = 30, open = 0, onvote }: { s: Session; d: Decision | null; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
+  const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
+  const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
   const voted = $derived(d ? rowState(s.fb, d) : 'open');
   const conf = $derived(confidenceWord(a?.confidence ?? null));
   let asking = $state(false);
@@ -27,11 +32,12 @@
   function nudge(c: Decision, frames: number) {
     const dt = frames / (fps || 30);
     s.edit((fb, changes) => {
-      const prev = changes.find((x) => x.id === c.id);
+      const id = `${c.id} time`; // beside new words, which are a change of their own
+      const prev = changes.find((x) => x.id === id);
       const shift = ((prev?.value as { shift?: number } | undefined)?.shift ?? 0) + dt;
       return {
         fb,
-        changes: [...changes.filter((x) => x.id !== c.id), { id: c.id, rev: c.rev, value: { shift: Math.round(shift * 1000) / 1000 }, t: c.t0, stage: 'captions', label: `move caption ${shift >= 0 ? '+' : ''}${shift.toFixed(2)} s` }],
+        changes: [...changes.filter((x) => x.id !== id), { id, rev: c.rev, value: { shift: Math.round(shift * 1000) / 1000 }, t: c.t0, stage: 'captions', label: `move caption ${shift >= 0 ? '+' : ''}${shift.toFixed(2)} s` }],
       };
     });
   }
@@ -47,7 +53,9 @@
       <h2>{d.label}</h2>
       <p class="when"><span>{KIND_WORD[d.kind]}</span><span class="mono num">{fmtTime(d.t0, true)}{#if d.t1 > d.t0}{' – '}{fmtTime(d.t1, true)}{/if}</span>{#if voted !== 'open'}<span class="state {voted}">{voted}</span>{/if}</p>
     </header>
-    {#if d.text}<p class="text">{d.text}</p>{/if}
+    {#if caption}<CaptionText {s} {d} {caption} />{/if}
+    {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
+    {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
 

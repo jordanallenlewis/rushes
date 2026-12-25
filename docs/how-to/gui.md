@@ -131,6 +131,7 @@ The rows under the picture hold the cuts, camera, type, scenes, pictures and sou
 - Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
   and beats of the music. Hold `Alt` to place it freely.
 - **Edit cuts** moves the start and end of a piece.
+- The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
 
 A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
@@ -184,6 +185,27 @@ in it yet. It takes you to the part where each belongs: **Show it** or **Leave i
 is offered too, on the part that says its name, or on any part you choose. Nothing changes until you decide, and an approved
 storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
 style that were left out.
+## Take out one word, or put it back
+
+Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.
+
+- Click a word to take it out, or to put it back. Drag over several, or click one and `Shift`-click another, to switch
+  all of them. On a phone, tap.
+- With the keys: `Tab` into the words, the arrow keys to walk, `Shift` with them to mark several, `Space` or `Enter` to
+  switch.
+- The line below says what happens to the word you touched. **Listen** plays from a second before it.
+- Some words run into the word beside them without a gap, and you may hear that cut. The studio says so before you apply
+  it, and **Only out of the captions** leaves the sound as it is.
+- **Cut it closer** is there for a word that the cut left out but that can still be heard a little.
+
+**Live** plays without the word at once. The final cut is made from the sound when you apply it, so it can lie a few
+frames beside what Live shows. This also works for a part of a storyboard you have approved.
+
+## Correct a caption
+
+Select the caption, change its text under **Caption** and press `Enter`. `Escape` puts back what was there. Only the
+caption changes, not the sound. An empty caption is refused; **Hide caption** takes it away instead. The video, the SRT
+and the VTT show the new words after **Apply**.
 
 ## Undo anything, in any order
 

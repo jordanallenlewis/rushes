@@ -1542,6 +1542,7 @@ def write_trims(
     share: float | None = None,
     hand: list[dict] | None = None,
     no_word: list[str] | None = None,
+    tight: list[int] | None = None,
 ) -> None:
     keys = (
         "anchor",
@@ -1577,6 +1578,8 @@ def write_trims(
         doc["hand"] = hand
     if no_word:
         doc["unmatched_words"] = no_word
+    if tight:
+        doc["tight_words"] = tight
     write_artifact(ctx.w("trims.json"), "trims", doc)
 
 
@@ -2599,7 +2602,10 @@ def build_edl(
             t |= {"action": "cut", "why": None, "cut0": got["cut0"], "cut1": got["cut1"]}
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans)
     share = aligned_share(words)
-    write_trims(ctx, found, timing, joins, unmatched, share, hand=hand_rows(by_word, taken, words), no_word=no_word)
+    playing = [i for i, sid in sent_of.items() if sid in kept and i not in removed]
+    tight = wordlib.run_together(env, edgelib.HOP, words, playing) if env is not None else []
+    hand = hand_rows(by_word, taken, words)
+    write_trims(ctx, found, timing, joins, unmatched, share, hand=hand, no_word=no_word, tight=tight)
     for t in found:
         if t["action"] == "cut" and "explanation" in t:
             ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])

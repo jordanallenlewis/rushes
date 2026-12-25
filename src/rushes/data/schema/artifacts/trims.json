@@ -14,6 +14,7 @@
     "joins": {"type": "integer", "minimum": 0, "description": "joins the cut trims made (counted apart from cut.max_cuts_per_min)"},
     "unmatched_vetoes": {"type": "array", "items": {"type": "string"}, "description": "edits.json keep_trims entries that name no trim (not even the same words within 150 ms)"},
     "unmatched_words": {"type": "array", "items": {"type": "string"}, "description": "edits.json cut_words entries that name no word any more"},
+    "tight_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "words of the edit (indices into work/words.json) that run into the word beside them: taken out by hand, their cut may be heard"},
     "hand": {
       "type": "array",
       "description": "what became of every edits.json cut_words entry",
